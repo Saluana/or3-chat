@@ -59,6 +59,8 @@ export function useChatModelSelection(options: {
     restoreDraftModel: (model: string | undefined, variant: OpenRouterModelVariant) => void;
     /** Call right before a new-chat composer sends; the chat that send creates keeps an explicit choice. */
     armNewChatSelection: () => void;
+    /** Switch only this chat (or its unsent draft); unlike a picker choice, other chats' default stays. */
+    chooseForThisChat: (model: string) => void;
 } {
     const { favoriteModels, getFavoriteModels, catalog, fetchModels, loadCachedModels } =
         useModelStore();
@@ -191,6 +193,14 @@ export function useChatModelSelection(options: {
         await reset;
         if (!disposed && revision === selectionRevision && id === options.threadId()
             && db === getDb() && generation === getWorkspaceGeneration()) await applyChatDefault();
+    }
+    function chooseForThisChat(model: string) {
+        selectionRevision++;
+        modelInherited.value = false;
+        stopPolicySubscription();
+        applySelection(model, modelVariant.value);
+        const id = options.threadId();
+        if (id) persistChoice(id, model, modelVariant.value);
     }
     function restoreDraftModel(model: string | undefined, variant: OpenRouterModelVariant) {
         // Existing chats hydrate their durable override or project policy;
@@ -353,5 +363,6 @@ export function useChatModelSelection(options: {
         useInheritedModel,
         restoreDraftModel,
         armNewChatSelection,
+        chooseForThisChat,
     };
 }

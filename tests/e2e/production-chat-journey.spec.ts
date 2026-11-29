@@ -3787,9 +3787,9 @@ test('catalog keeps platform identity, honest prices, recent choices and mobile 
     await page.getByRole('button', { name: /^Model catalog/ }).click();
     await catalog.getByRole('button', { name: /^All models/ }).click();
     await catalog.locator('[data-model-id="openai/catalog-old"]').getByRole('button', { name: 'Use model', exact: true }).click();
-    await expect(page.getByText('This model can’t use plugins or connectors. Choose another model or continue without them.')).toBeVisible();
-    await page.getByRole('button', { name: 'Continue without plugins or connectors' }).click();
-    await expect(page.getByText('This model can’t use plugins or connectors. Choose another model or continue without them.')).toHaveCount(0);
+    await expect(page.getByText(/^Catalog old can’t use plugins\./)).toBeVisible();
+    await page.getByRole('button', { name: 'Continue without plugins', exact: true }).click();
+    await expect(page.getByText(/^Catalog old can’t use plugins\./)).toHaveCount(0);
     const chooser = page.waitForEvent('filechooser');
     await page.getByRole('button', { name: 'Add attachments' }).click();
     await (await chooser).setFiles(fixturePng);

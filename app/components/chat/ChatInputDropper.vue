@@ -42,11 +42,13 @@
                     </div>
                 </details>
             </div>
-            <div v-if="modelCompatibilityMessage" role="status" class="space-y-2 text-xs">
+            <div v-if="modelCompatibilityMessage" ref="compatibilityNotice" role="status" aria-live="polite" class="space-y-2 text-xs">
                 <p>{{ modelCompatibilityMessage }}</p>
-                <div class="flex gap-2">
-                    <UButton size="xs" variant="ghost" color="neutral" @click.stop="showModelCatalog = true">Choose model</UButton>
-                    <UButton v-if="!modelCannotReadAttachments" size="xs" variant="soft" color="neutral" @click.stop="toolsAcknowledged = true">Continue without plugins or connectors</UButton>
+                <p v-if="!modelCannotReadAttachments && toolModelOffer && toolModelPriceChange">{{ toolModelPriceChange }}</p>
+                <div class="flex flex-wrap gap-2">
+                    <UButton v-if="!modelCannotReadAttachments && toolModelOffer" size="xs" variant="soft" color="primary" @click.stop="resolveToolBlock(toolModelOffer.id)">Use {{ toolModelOfferName }} in this chat</UButton>
+                    <UButton v-if="!modelCannotReadAttachments" size="xs" variant="soft" color="neutral" @click.stop="resolveToolBlock()">Continue without {{ blockedToolsLabel }}</UButton>
+                    <UButton v-if="modelCannotReadAttachments || toolModelOffer" size="xs" variant="ghost" color="neutral" @click.stop="showModelCatalog = true">Choose model</UButton>
                 </div>
             </div>
             <ChatConnectorKeyNotice :thread-id="props.threadId" :draft-id="promptOwnerId" @open="openConnectorSettings" />
@@ -407,7 +409,11 @@
 
 <script setup lang="ts">
 import { useCachedViewActivity } from '~/composables/core/useCachedViewActivity';
-import { acceptsImageInput } from '~/utils/modelCatalog';
+import { acceptsImageInput, findToolCapableAlternative, formatModelName, formatPerMillion } from '~/utils/modelCatalog';
+import { modelPrices } from '~~/shared/ai/model-catalog';
+import { isModelHidden } from '~~/shared/ai/workspace-models';
+import { useWorkspaceModels } from '~/composables/chat/useWorkspaceModels';
+import { useChatConnectors } from '~/composables/connectors/useConnectors';
 import { useChatToolPreferences } from '~/composables/chat/useChatToolPreferences';
 import { openRouterCatalogLookupId, openRouterToolCapability, stripLegacyThinkingSuffix } from '~~/shared/openrouter/selection';
 import { presentError } from '~~/shared/errors';
@@ -886,6 +892,7 @@ const {
     useInheritedModel,
     restoreDraftModel,
     armNewChatSelection,
+    chooseForThisChat,
 } = useChatModelSelection({
     threadId: () => props.threadId,
     shouldFetchCatalog: () => Boolean(props.threadId || connected.value || apiKey.value || hasInstanceKey.value || chatSettingsOpen.value || showModelCatalog.value),
@@ -1401,15 +1408,59 @@ const compatibilityModel = computed(() => previewModels.catalog.value.find(model
 const modelCannotReadAttachments = computed(() => {
     return !acceptsImageInput(compatibilityModel.value) && attachments.value.some(file => file.kind === 'image');
 });
-const TOOLS_UNSUPPORTED_MESSAGE = 'This model can’t use plugins or connectors. Choose another model or continue without them.';
+const compatibilityConnectors = useChatConnectors({ threadId: () => props.threadId, draftId: () => promptOwnerId.value });
+const workspaceModelPolicy = useWorkspaceModels().policy;
 // Same per-chat selection send preparation advertises: plugins behind the master
 // switch plus connectors granted to this chat, which the master switch does not gate.
+const blockedToolsLabel = computed(() => {
+    if (toolsAcknowledged.value || openRouterToolCapability(compatibilityModel.value) !== 'unsupported') return '';
+    const definitions = contextTools.getEnabledDefinitions({ workspaceId: getActiveWorkspaceId(), threadId: props.threadId ?? null },
+        compatibilityTools.preferences.value);
+    if (!definitions.length) return '';
+    const connectorTools = definitions.filter(definition => contextTools.getTool(definition.function.name)?.chatOptInKey).length;
+    if (!connectorTools) return 'plugins';
+    if (connectorTools < definitions.length) return 'plugins or connectors';
+    const missing = new Set(compatibilityConnectors.missingKeys.value.map(entry => entry.id));
+    const names = compatibilityConnectors.connectors.value.filter(entry => entry.selected && !missing.has(entry.id)).map(entry => entry.name);
+    return names.length && names.length <= 2 ? names.join(' and ') : 'connectors';
+});
+// One model this person can already use that can, preferring the same maker and price.
+const toolModelOffer = computed(() => {
+    const current = compatibilityModel.value;
+    if (!blockedToolsLabel.value || !current) return undefined;
+    const images = attachments.value.some(file => file.kind === 'image');
+    const openRouterReady = connected.value || Boolean(apiKey.value) || hasInstanceKey.value;
+    return findToolCapableAlternative(previewModels.catalog.value, current, model =>
+        (isOpenAiModel(model.id) || openRouterReady) && !isModelHidden(workspaceModelPolicy.value, model.id)
+        && (!images || acceptsImageInput(model)));
+});
+const toolModelOfferName = computed(() => toolModelOffer.value ? formatModelName(toolModelOffer.value.name) : '');
+// Prices use the catalog's unit: dollars per 1M tokens in and out.
+const toolModelPriceChange = computed(() => {
+    const offer = toolModelOffer.value;
+    const current = compatibilityModel.value;
+    if (!offer || !current) return '';
+    const next = modelPrices(offer);
+    const now = modelPrices(current);
+    if (next.input === null || next.output === null) return 'Price unavailable.';
+    const price = `${formatPerMillion(next.input)} in and ${formatPerMillion(next.output)} out per 1M tokens`;
+    if (now.input === null || now.output === null) return `Costs ${price}.`;
+    if (next.input === now.input && next.output === now.output) return '';
+    const direction = next.input >= now.input && next.output >= now.output ? 'Costs more'
+        : next.input <= now.input && next.output <= now.output ? 'Costs less' : 'Price changes';
+    return `${direction}: ${price}, instead of ${formatPerMillion(now.input)} and ${formatPerMillion(now.output)}.`;
+});
+const compatibilityNotice = ref<HTMLElement | null>(null);
+// Either choice removes the notice, so the draft takes focus back.
+function resolveToolBlock(modelId?: string) {
+    if (modelId) chooseForThisChat(modelId);
+    else toolsAcknowledged.value = true;
+    editor.value?.commands.focus('end');
+}
 const toolCompatibilityMessage = computed(() => {
-    if (!toolsAcknowledged.value && openRouterToolCapability(compatibilityModel.value) === 'unsupported'
-        && contextTools.getEnabledDefinitions({ workspaceId: getActiveWorkspaceId(), threadId: props.threadId ?? null },
-            compatibilityTools.preferences.value).length > 0)
-        return TOOLS_UNSUPPORTED_MESSAGE;
-    return '';
+    if (!blockedToolsLabel.value) return '';
+    const name = compatibilityModel.value ? formatModelName(compatibilityModel.value.name) : 'This model';
+    return `${name} can’t use ${blockedToolsLabel.value}.${toolModelOffer.value ? ` ${toolModelOfferName.value} can.` : ''}`;
 });
 const modelCompatibilityMessage = computed(() => modelCannotReadAttachments.value
     ? 'This model cannot read these attachments. Choose another model or remove the attachments.'
@@ -1424,6 +1475,9 @@ watch([attachments, largeTextBlocks, imageSettings], invalidateContextDecision, 
 async function handleSend(decision: { inspectLossyRequest?: boolean; lossyConfirmation?: import('~/utils/chat/lossy-request').LossyRequestPreview } = {}, explicitText?: string): Promise<SendResult> {
     const result = await performSend(decision, explicitText);
     if (explicitText !== undefined) return result;
+    // A blocked send moves keyboard focus to the notice's first way forward.
+    if (result.status === 'rejected' && result.reason === 'client_limit' && modelCompatibilityMessage.value)
+        void nextTick(() => compatibilityNotice.value?.querySelector('button')?.focus());
     if ((result.status === 'rejected' || result.status === 'failed') && ['context_full', 'model_metadata_unavailable', 'invalid_context_limit', 'invalid_output_limit', 'unsupported_input'].includes(result.reason)) {
         sendBlock.value = result;
         if (result.status === 'rejected') lossyPreview.value = result.lossyPreview;

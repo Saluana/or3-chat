@@ -649,3 +649,32 @@ export function isChatModel(model: OpenRouterModel): boolean {
     const output = model.architecture?.output_modalities;
     return !getCapabilities(model).embedding && (!output || output.includes('text') || output.includes('image'));
 }
+
+/**
+ * The one model to offer when the chosen model can't use plugins or connectors:
+ * same maker first, then the closest known price, then catalog order.
+ * `usable` decides access (connected platform, workspace policy, attachments).
+ */
+export function findToolCapableAlternative(
+    models: readonly OpenRouterModel[],
+    current: OpenRouterModel,
+    usable: (model: OpenRouterModel) => boolean,
+): OpenRouterModel | undefined {
+    const maker = modelIdentity(current).maker;
+    const price = totalPrice(current);
+    const rank = (model: OpenRouterModel) => {
+        const candidate = totalPrice(model);
+        return [modelIdentity(model).maker === maker ? 0 : 1, candidate === null ? 1 : 0,
+            price === null || candidate === null ? 0 : Math.abs(candidate - price)] as const;
+    };
+    const currentId = modelIdentity(current).routeId;
+    let best: { model: OpenRouterModel; rank: readonly number[] } | undefined;
+    for (const model of models) {
+        if (modelIdentity(model).routeId === currentId || !getCapabilities(model).tools
+            || !isChatModel(model) || !usable(model)) continue;
+        const next = rank(model);
+        const differs = best ? next.findIndex((value, index) => value !== best!.rank[index]) : -1;
+        if (!best || (differs !== -1 && next[differs]! < best.rank[differs]!)) best = { model, rank: next };
+    }
+    return best?.model;
+}

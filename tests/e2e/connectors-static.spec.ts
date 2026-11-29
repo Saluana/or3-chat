@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { expect, test as base, type Page, type Request, type Route, type TestInfo } from '@playwright/test';
 import { sseFrame, toolHistoryError, toolResponse } from './fixtures/chat-tool-script';
 
@@ -70,11 +71,12 @@ function observe(page: Page) {
             receipt.counts[label] = counts;
             return counts;
         },
-        async launch() {
+        /** `catalog` replaces the one-model list when a journey needs other models. */
+        async launch(catalog?: object[]) {
             await page.route('https://openrouter.ai/**', async route => {
                 const path = new URL(route.request().url()).pathname;
                 if (path === '/api/v1/models') {
-                    await route.fulfill({ json: { data: [{
+                    await route.fulfill({ json: { data: catalog ?? [{
                         id: model, canonical_slug: model, name: 'Connector fixture model', created: 0,
                         context_length: 100_000, supported_parameters: ['tools'], default_parameters: null,
                         per_request_limits: null, supported_voices: null, endpoints: ['/api/v1/chat/completions'],
@@ -82,7 +84,7 @@ function observe(page: Page) {
                         architecture: { input_modalities: ['text'], output_modalities: ['text'], modality: 'text->text' },
                         pricing: { prompt: '0.000001', completion: '0.000001' },
                         top_provider: { context_length: 100_000, max_completion_tokens: 4096, is_moderated: false },
-                    }], total_count: 1, links: { next: null } } });
+                    }], total_count: catalog?.length ?? 1, links: { next: null } } });
                     return;
                 }
                 if (path === '/api/v1/key' || path === '/api/v1/auth/key') {
@@ -507,5 +509,160 @@ test('Usage · a provider retry after mid-turn revocation saves measured usage',
     }, id);
     evidence.receipt.notes.savedReplyUsage = saved;
     expect(saved).toMatchObject(usage);
+    evidence.verify();
+});
+
+function catalogModel(id: string, name: string, tools: boolean, prompt: string, completion: string) {
+    return {
+        id, canonical_slug: id, name, created: 0, context_length: 100_000,
+        supported_parameters: tools ? ['max_tokens', 'tools'] : ['max_tokens'], default_parameters: null,
+        per_request_limits: null, supported_voices: null, endpoints: ['/api/v1/chat/completions'],
+        links: { details: 'https://example.test/model' },
+        architecture: { input_modalities: ['text'], output_modalities: ['text'], modality: 'text->text' },
+        pricing: { prompt, completion },
+        top_provider: { context_length: 100_000, max_completion_tokens: 4096, is_moderated: false },
+    };
+}
+const fixtureModel = catalogModel(model, 'Connector fixture model', true, '0.000001', '0.000001');
+const quillMini = catalogModel('acme/quill-mini', 'Quill Mini', false, '0.0000002', '0.0000006');
+const quillPro = catalogModel('acme/quill-pro', 'Quill Pro', true, '0.000003', '0.000015');
+// Closer in price than Quill Pro, but from another maker.
+const wrenLite = catalogModel('wren/wren-lite', 'Wren Lite', true, '0.00000025', '0.0000007');
+const offerNotice = (page: Page) => page.locator('#chat-input-main [role="status"]').filter({ hasText: 'can’t use' });
+
+/** The chat settings model page: the same choice a person makes, which also becomes the default for new chats. */
+async function pickCatalogModel(page: Page, entry: { id: string; name: string }) {
+    await page.getByRole('tabpanel').getByRole('button', { name: 'Settings', exact: true }).click();
+    await button(page, /^Model catalog/).click();
+    await page.locator(`[data-model-id="${entry.id}"]`).getByRole('button', { name: new RegExp(`^${entry.name}`) }).click();
+    await button(page, `Switch to ${entry.name}`).click();
+    await expect(button(page, /^Model catalog/)).toBeVisible();
+    await button(page, 'Close chat settings').click();
+}
+
+/** Desktop and 320px, light and dark, under test-results/connectors-model-offer. */
+async function offerScreenshots(page: Page, info: TestInfo, name: string) {
+    for (const [width, height, scheme] of [[1440, 960, 'light'], [1440, 960, 'dark'], [320, 850, 'light'], [320, 850, 'dark']] as const) {
+        await page.setViewportSize({ width, height });
+        await page.emulateMedia({ colorScheme: scheme });
+        await expect(offerNotice(page)).toBeInViewport();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+        const path = resolve('test-results/connectors-model-offer', `${name}-${width === 320 ? '320px' : 'desktop'}-${scheme}.png`);
+        await page.screenshot({ path, animations: 'disabled' });
+        await info.attach(`${name}-${width}-${scheme}`, { path, contentType: 'image/png' });
+    }
+    await page.setViewportSize({ width: 1440, height: 960 });
+    await page.emulateMedia({ colorScheme: 'light' });
+}
+
+test('Model offer · switch only this chat, disclose the price, keep the draft', async ({ page, evidence }, info) => {
+    const { requests, replies } = evidence;
+    await evidence.launch([fixtureModel, quillMini, wrenLite, quillPro]);
+    replies.push(completion('First chat saved.'));
+    await send(page, 'First chat keeps its own model');
+    await finished(page, 'First chat saved.');
+    const firstUrl = await currentThread(page);
+    const firstTab = page.getByRole('tab', { name: /^First chat keeps its own/ });
+    await pickCatalogModel(page, wrenLite);
+
+    await openDashboard(page);
+    await addConnector(page, team, 'open');
+    await closeDashboard(page);
+    await button(page, 'New chat').first().click();
+    replies.push(completion('Second chat saved.'));
+    await send(page, 'Second chat asks Team Notes');
+    await finished(page, 'Second chat saved.');
+    const secondUrl = await currentThread(page);
+    await pickCatalogModel(page, quillMini);
+    await enable(page, team);
+
+    const before = requests.length;
+    const calls = (await evidence.counts('before model offer')).call;
+    await input(page).fill(question);
+    const offer = offerNotice(page);
+    const use = offer.getByRole('button', { name: 'Use Quill Pro in this chat', exact: true });
+    await expect(offer).toHaveAttribute('aria-live', 'polite');
+    await expect(offer.locator('p')).toHaveText([
+        'Quill Mini can’t use Team Notes. Quill Pro can.',
+        'Costs more: $3.00 in and $15.00 out per 1M tokens, instead of $0.20 and $0.60.',
+    ]);
+    await expect(offer.getByRole('button')).toHaveText(['Use Quill Pro in this chat', 'Continue without Team Notes', 'Choose model']);
+    await input(page).press('Enter');
+    await expect(use).toBeFocused();
+    expect(requests).toHaveLength(before);
+    await expect(input(page)).toHaveText(question);
+    await offerScreenshots(page, info, 'offer');
+
+    await use.focus();
+    await page.keyboard.press('Enter');
+    await expect(offer).toHaveCount(0);
+    await expect(input(page)).toHaveText(question);
+    await expect(input(page)).toBeFocused();
+    replies.push((route, body) => call(connectorNames(body)[0] ?? 'missing_connector', 'offer-read')(route, body),
+        completion(decision));
+    await button(page, 'Send message').click();
+    await finished(page, decision);
+    expect(requests.slice(before).map(body => body.model)).toEqual([quillPro.id, quillPro.id]);
+    expect(connectorNames(requests[before]!)).toHaveLength(1);
+    expect(requests[before + 1]!.messages.at(-1)).toMatchObject({ role: 'tool', tool_call_id: 'offer-read' });
+    expect((await evidence.counts('after model offer answer')).call).toBe(calls + 1);
+
+    await firstTab.click();
+    await expect(page).toHaveURL(firstUrl);
+    replies.push(completion('First chat kept Wren Lite.'));
+    await send(page, 'Is this chat unchanged?');
+    await finished(page, 'First chat kept Wren Lite.');
+    expect(requests.at(-1)!.model).toBe(wrenLite.id);
+
+    // New chats still start from the last catalog choice, not the offer.
+    await button(page, 'New chat').first().click();
+    replies.push(completion('New chat started from Quill Mini.'));
+    await send(page, 'Which model starts a new chat?');
+    await finished(page, 'New chat started from Quill Mini.');
+    expect(requests.at(-1)!.model).toBe(quillMini.id);
+
+    await page.getByRole('tab', { name: /^Second chat asks Team/ }).click();
+    await expect(page).toHaveURL(secondUrl);
+    await page.reload();
+    await expect(page).toHaveURL(secondUrl);
+    await expect(replyText(page, decision)).toBeVisible();
+    replies.push(completion('Still on Quill Pro after reload.'));
+    await send(page, 'Still the same model here?');
+    await finished(page, 'Still on Quill Pro after reload.');
+    expect(requests.at(-1)!.model).toBe(quillPro.id);
+    expect(connectorNames(requests.at(-1)!)).toHaveLength(1);
+    evidence.receipt.notes = { offered: quillPro.id, otherChat: wrenLite.id, newChatDefault: quillMini.id };
+    evidence.verify();
+});
+
+test('Model offer · with no compatible model, only continue without', async ({ page, evidence }, info) => {
+    const { requests, replies } = evidence;
+    await evidence.launch([quillMini]);
+    await openDashboard(page);
+    await addConnector(page, team, 'open');
+    await closeDashboard(page);
+    await pickCatalogModel(page, quillMini);
+    await enable(page, team);
+
+    const calls = (await evidence.counts('before no-offer send')).call;
+    await input(page).fill(question);
+    const offer = offerNotice(page);
+    await expect(offer.locator('p')).toHaveText(['Quill Mini can’t use Team Notes.']);
+    await expect(offer.getByRole('button')).toHaveText(['Continue without Team Notes']);
+    await input(page).press('Enter');
+    const proceed = offer.getByRole('button', { name: 'Continue without Team Notes', exact: true });
+    await expect(proceed).toBeFocused();
+    expect(requests).toHaveLength(0);
+    await offerScreenshots(page, info, 'no-offer');
+
+    await proceed.click();
+    await expect(offer).toHaveCount(0);
+    await expect(input(page)).toHaveText(question);
+    replies.push(completion('Answered without Team Notes.'));
+    await button(page, 'Send message').click();
+    await finished(page, 'Answered without Team Notes.');
+    expect(requests.map(body => body.model)).toEqual([quillMini.id]);
+    expect(toolNames(requests[0]!)).toEqual([]);
+    expect((await evidence.counts('after no-offer send')).call).toBe(calls);
     evidence.verify();
 });
