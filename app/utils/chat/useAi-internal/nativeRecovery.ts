@@ -9,9 +9,11 @@ import { latestRetryUser } from '~/db/messages';
 import { newId, getWriteTxTableNames } from '~/db/util';
 import { useAiSettings } from '~/composables/chat/useAiSettings';
 import { useModelStore } from '~/composables/chat/useModelStore';
+import { filterTurnTools } from '~/utils/chat/turn-model';
 import { useToolRegistry } from '~/utils/chat/tool-registry';
 import { cloudMode } from '~/utils/connectors/cloud-client';
 import { isConnectorToolName } from '~/utils/connectors/connector-result';
+import { toolsWithToolRouting } from '~~/shared/chat/tool-routing';
 import { readChatToolPreferences } from '~/utils/chat/tool-preferences';
 import { placeHistoryTools } from '~/utils/chat/history-placement';
 import { getBackgroundClientToolCapability, prepareOpenRouterRequest } from '~/utils/chat/openrouterStream';
@@ -22,10 +24,11 @@ import { createForegroundGenerationLease } from '~/utils/chat/generation-lease';
 import { resolveOpenRouterLegacySelection, openRouterToolCapability } from '~~/shared/openrouter/selection';
 import { resolveReasoningConfig } from '~~/shared/openrouter/reasoning';
 import { toolDefinitionEquals } from '~~/shared/chat/tool-policy';
+import { cloudConnectorBindingEquals } from '~~/shared/chat/cloud-connectors';
 import { ChatContextAdmissionError, contextAdmissionFailureReason, type ContextRequestPolicy } from '~~/shared/chat/context-budget';
 import { DELEGATE_CHAT_TOOL } from '~~/shared/chat/delegation';
 import { DelegationDefaultsSchema } from '~~/shared/chat/delegation-checkpoint';
-import { delegationPreparationFilters, hasUnsafeDelegationFilter, canUseDurableDelegation, placeServerModelSearch, withoutOpenRouterOnlyTools } from './delegationPolicy';
+import { delegationPreparationFilters, hasUnsafeDelegationFilter, canUseDurableDelegation, placeServerModelSearch } from './delegationPolicy';
 
 /** Tracks only recovery eligibility; request finalization remains with requestController. */
 export function createNativeRecoveryCandidates() {
@@ -98,7 +101,6 @@ export function createNativeRecovery(ports: {
         const { resolveChatProject } = await import('~/db/project-workspace');
         const projectId = await resolveChatProject(db, checkpoint.thread_id);
         requestScope.expectedProjectId = projectId;
-        const { projectToolEnabled } = await import('~/utils/projects/context');
         const store = useModelStore(); const preference = await useAiSettings().captureContextPreference();
         const selection = resolveOpenRouterLegacySelection({ ...params, model: params.model || ports.defaultModel });
         const modelId = selection.requestModel;
@@ -119,14 +121,18 @@ export function createNativeRecovery(ports: {
                 return unavailable('Project context changed. Edit the draft to prepare a fresh request.');
             requestScope.projectContext = snapshot;
         } else if (checkpoint.project_fingerprint) return unavailable('The saved chat changed projects. Prepare a fresh request.');
-        const filterProjectTools = (tools: import('~/utils/chat/types').ToolDefinition[]) => withoutOpenRouterOnlyTools(requestScope.projectContext
-            ? tools.filter(tool => projectToolEnabled(requestScope.projectContext!.settings, tool.function.name)) : tools, modelId);
+        const filterProjectTools = (tools: import('~/utils/chat/types').ToolDefinition[]) =>
+            filterTurnTools(tools, modelId, { project: requestScope.projectContext?.settings, cloud: cloudMode.value });
         const advertisedToolDefs = openRouterToolCapability(metadata) === 'unsupported' ? []
             : filterProjectTools(useToolRegistry().getEnabledDefinitions({ workspaceId: requestScope.workspaceId, threadId: checkpoint.thread_id }, await readChatToolPreferences(db, checkpoint.thread_id))
                 .filter(tool => !ports.excludedTools?.includes(tool.function.name)));
-        if (advertisedToolDefs.length !== checkpoint.tools.length || advertisedToolDefs.some((tool, index) => !toolDefinitionEquals(tool, checkpoint.tools[index]!)))
+        if (advertisedToolDefs.length !== checkpoint.tools.length || advertisedToolDefs.some((tool, index) => {
+            const saved = checkpoint.tools[index]!;
+            return !toolDefinitionEquals(tool, saved) || !cloudConnectorBindingEquals(tool.ui?.cloudConnector, saved.ui?.cloudConnector);
+        }))
             return unavailable('The saved attempt’s tools changed or this model cannot use them. Restore its tools or edit the draft for a new request.');
-        const connectorForeground = cloudMode.value && advertisedToolDefs.some(tool => isConnectorToolName(tool.function.name));
+        const connectorForeground = (cloudMode.value || preference.experimentalToolRouting) &&
+            advertisedToolDefs.some(tool => isConnectorToolName(tool.function.name));
         let enabledToolDefs = await placeHistoryTools(structuredClone(advertisedToolDefs), { background: !connectorForeground && !ports.forceForeground && !projectId && ports.backgroundAllowed(), threadId: checkpoint.thread_id, signal });
         const hasBrowserTools = enabledToolDefs.some((tool) => tool.runtime === 'client');
         const browserToolCapability = connectorForeground || ports.forceForeground || !hasBrowserTools || !ports.backgroundAllowed()
@@ -138,6 +144,8 @@ export function createNativeRecovery(ports: {
         const contextPolicy: ContextRequestPolicy = { model: readiness.metadata, source: readiness.source,
             userMaxContextTokens: preference.maxContextTokens, requestedCompletionTokens: params.maxCompletionTokens };
         const orMessages = structuredClone(checkpoint.messages);
+        const executionTools = allowBackgroundStreaming ? enabledToolDefs : foregroundToolDefs;
+        const providerTools = preference.experimentalToolRouting ? toolsWithToolRouting(executionTools) : executionTools;
         const savedDelegationDefaults = DelegationDefaultsSchema.safeParse(checkpoint.delegation_defaults);
         const delegationDefaults = allowBackgroundStreaming && browserToolCapability?.defaultsCapture
             && enabledToolDefs.some(tool => tool.function.name === DELEGATE_CHAT_TOOL) && savedDelegationDefaults.success
@@ -147,7 +155,7 @@ export function createNativeRecovery(ports: {
             allowBackgroundStreaming && browserToolCapability?.durableDelegation === true);
         try {
             await prepareOpenRouterRequest({ projectContext: requestScope.projectContext, model: modelId, orMessages, modalities, reasoning, contextPolicy, signal,
-                tools: (allowBackgroundStreaming ? enabledToolDefs : foregroundToolDefs).length ? (allowBackgroundStreaming ? enabledToolDefs : foregroundToolDefs) : undefined });
+                tools: providerTools.length ? providerTools : undefined });
         } catch (error) {
             if (!(error instanceof ChatContextAdmissionError)) throw error;
             return { status: 'failed', requestId, reason: contextAdmissionFailureReason(error) ?? 'context_full',
@@ -183,7 +191,8 @@ export function createNativeRecovery(ports: {
         ports.onAdmitted(requestScope, userDbMsg.id, assistantDbMsg.id, newStreamId);
         return await ports.execute({ requestScope, userDbMsg, assistantDbMsg, newStreamId, modelId, orMessages, modalities, reasoning, contextPolicy,
             enabledToolDefs, foregroundToolDefs, allowBackgroundStreaming, delegationDefaults, durableDelegation, startedAt: Date.now(),
-            recoveryInput: { ...checkpoint.input, ...params, content: checkpoint.input.content }, projectQuery: checkpoint.project_query, advertisedToolDefs });
+            recoveryInput: { ...checkpoint.input, ...params, content: checkpoint.input.content }, projectQuery: checkpoint.project_query, advertisedToolDefs,
+            capturedPreference: preference });
     }
 
 }

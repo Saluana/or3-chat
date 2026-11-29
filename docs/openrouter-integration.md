@@ -18,6 +18,7 @@ OpenRouter entry point supplies the current operation and credential closure.
 The surrounding native chat preparation and compatibility messages are still
 OpenRouter-specific.
 
+Tool rounds are unlimited by default. Users can set their own cap in AI Settings.
 Instance administrators can configure tool iterations and generated images
 saved per response, with lower workspace overrides. These controls apply to
 both adapters; see [chat limits](../public/_documentation/cloud/background-execution.md#chat-limits)
@@ -58,11 +59,15 @@ server (`server/secrets/openai.ts`).
 The workspace **fast model** ([shared/ai/fast-model.ts](../shared/ai/fast-model.ts),
 stored under the original `ai.title_generation_model` key) names chats and
 documents, drives editor autocomplete and extracts project memories. Its router
-also runs memory classification: OpenRouter Decisions with
-`perplexity/pplx-decider-v1.2`, or [OpenAI Decisions](../shared/openai/decisions.ts)
+also runs memory classification and experimental tool selection. The user
+can pick a shared OpenRouter decision model in AI Settings, which defaults to
+`perplexity/pplx-decider-v1.2`. A direct OpenAI fast model uses [OpenAI Decisions](../shared/openai/decisions.ts)
 (`POST /v1/decisions`, `gpt-6-luna`). With an OpenAI fast model, OR3 needs no
 OpenRouter key; local installs send OpenAI memory inference through the server
-with the device key, so it always reaches `OR3_OPENAI_BASE_URL`. Plugin
+with the device key, so it always reaches `OR3_OPENAI_BASE_URL`. Static tool
+selection calls the provider directly. Cloud tool selection uses
+`POST /api/openrouter/route-tools` with account authorization and resolves
+the selected provider's credentials on the server. Plugin
 `ai.complete` routes allowlisted `@openai/` models to OpenAI (prices are the
 operator's `OR3_PLUGIN_MODEL_PRICES`, for either router). Delegation, model
 search and the installed Workflows gateway remain OpenRouter-only; the chat

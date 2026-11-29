@@ -1,3 +1,6 @@
+import { TOOL_ROUTING_TOOL, toolsWithToolRouting, isRoutableTool, parseToolRoutingCall, describeRoutingAction,
+    findRoutingActions, toolRoutingAdmission, invalidRoutingCall, unknownRoutedAction, emptyRoutingSearch,
+    type ToolRoutingAdmission } from '~~/shared/chat/tool-routing';
 import { retainBackgroundToolResult } from './history';
 import { parseToolResultArtifact } from '~~/shared/chat/tool-result-artifact';
 import { getChatJobExecution } from './types';
@@ -8,7 +11,7 @@ import { normalizeOpenAiUsage } from '~~/shared/ai/events';
 import { readRequestUsage } from '~~/shared/chat/compaction';
 import type { CountableChatMessage, ContextRequestPolicy } from '~~/shared/chat/context-budget';
 import { captureContextEnvelope } from '~~/shared/chat/context-budget';
-import { resolveServerContextPolicy, admitServerProviderBody, withoutOr3RequestMetadata } from '../chat/context-admission';
+import { resolveServerContextPolicy, admitServerProviderBody, admitBackgroundProviderBody } from '../chat/context-admission';
 import { countTokensApprox } from '~/utils/chat/tokens';
 /**
  * @module server/utils/background-jobs/stream-handler
@@ -67,7 +70,7 @@ import { logBackgroundEvent } from './logging';
 import type { ToolCall, ToolDefinition } from '~/utils/chat/types';
 import { CONNECTOR_TOOLS_UNAVAILABLE, executeServerTool, getServerTool, hasReservedConnectorTools } from '../chat/tool-registry';
 import { createOpenRouterClient, fetchOpenRouterCatalog } from '~~/shared/openrouter';
-import { MAX_TOOL_ITERATIONS } from '~/utils/chat/constants';
+import { DEFAULT_CHAT_LIMITS } from '~~/shared/chat/chat-limits';
 import { decodeOpenRouterStream } from '~~/shared/openrouter/adapter';
 import { decodeOpenAiResponseStream } from '~~/shared/openai/responses';
 import { openChatUpstream } from '../ai/chat-router';
@@ -336,8 +339,7 @@ export async function startBackgroundStream(
     params = { ...params, body: JSON.parse(JSON.stringify(params.body)) as Record<string, unknown> };
     if (hasReservedConnectorTools(params.body.tools)) throw new Error(CONNECTOR_TOOLS_UNAVAILABLE);
     const contextPolicy = params.contextPolicy ?? await resolveServerContextPolicy(params.body, params.apiKey, useRuntimeConfig().openrouterBaseUrl);
-    const { hostBody } = await admitServerProviderBody(withoutOr3RequestMetadata(params.body), contextPolicy);
-    params.body = { ...params.body, ...hostBody };
+    params.body = await admitBackgroundProviderBody(params.body, contextPolicy);
     if (contextPolicy) params.body._context = captureContextEnvelope(contextPolicy);
     let delegationDefaults: BackgroundJobExecution['delegationDefaults'];
     if (params.body._delegationDefaults !== undefined) {
@@ -754,7 +756,7 @@ export async function consumeBackgroundStream(params: {
         }
         normalizedState = finishNormalizedIteration(
             normalizedState,
-            MAX_TOOL_ITERATIONS
+            params.context.execution?.chatLimits?.toolIterations ?? DEFAULT_CHAT_LIMITS.toolIterations
         ).state;
 
         const latestJob = await params.provider.getJob(
@@ -966,12 +968,13 @@ export async function consumeBackgroundStreamWithTools(params: {
     provider: DurableBackgroundJobProvider;
     context: BackgroundStreamParams;
     toolRuntime?: Record<string, string>;
+    toolRouting?: ToolRoutingAdmission;
     shouldNotify?: () => boolean;
     abortSignal?: AbortSignal;
     streamedFieldMode?: StreamedFieldMode;
     contextPolicy?: ContextRequestPolicy;
 }): Promise<void> {
-    const toolIterationLimit = params.context.execution?.chatLimits?.toolIterations ?? MAX_TOOL_ITERATIONS;
+    const toolIterationLimit = params.context.execution?.chatLimits?.toolIterations ?? DEFAULT_CHAT_LIMITS.toolIterations;
     const historyAdmission = params.context.execution?.history;
     const historyJob = historyAdmission ? await params.provider.getJob(params.jobId, params.context.userId) : null;
     const contentBase = params.context.execution?.contentBase ?? '';
@@ -1000,6 +1003,15 @@ export async function consumeBackgroundStreamWithTools(params: {
     const admittedByName = new Map(
         (tools ?? []).map((definition) => [definition.function.name, definition])
     );
+    const routing = params.toolRouting;
+    const routedActions = routing ? (tools ?? []).flatMap(tool => {
+        const name = tool.function.name;
+        const category = Object.hasOwn(routing.categories, name) ? routing.categories[name] : undefined;
+        return category && isRoutableTool(name) ? [describeRoutingAction(tool, category)] : [];
+    }) : [];
+    const eligible = new Set(routedActions.map(action => action.name));
+    const known = new Set(routing?.known.filter(name => eligible.has(name)));
+    const providerTools = routing && tools ? toolsWithToolRouting(tools) : tools;
     const requestedToolChoice = params.body.tool_choice;
     let activeToolChoice: unknown = requestedToolChoice;
 
@@ -1115,6 +1127,7 @@ export async function consumeBackgroundStreamWithTools(params: {
                 ...params.context.body,
                 messages: orMessages,
                 tool_choice: nextToolChoice,
+                ...(routing ? { _toolRouting: { ...routing, known: [...known].slice(0, 384) } } : {}),
             },
             contentBase: fullContent,
             reasoningBase: fullReasoning,
@@ -1155,8 +1168,15 @@ export async function consumeBackgroundStreamWithTools(params: {
                 jobId: params.jobId,
                 abortSignal: params.abortSignal,
             });
-            const runtimeHint = toolRuntime[toolCall.function.name];
-            const admittedDefinition = admittedByName.get(toolCall.function.name);
+            const name = toolCall.function.name;
+            const routed = routing && name === TOOL_ROUTING_TOOL;
+            const route = routed ? parseToolRoutingCall(toolCall.function.arguments) : undefined;
+            const target = route?.action === 'call' ? route.name : name;
+            const runtimeHint = toolRuntime[target];
+            // Only exposed targets can run. Retaining definitions for the
+            // executor must not make them callable as standalone functions.
+            const admittedDefinition = (!routing || !isRoutableTool(name) &&
+                (!routed || route?.action === 'call' && known.has(target))) ? admittedByName.get(target) : undefined;
             const decision = decideToolCall(toolLedger.get(toolCall.id), {
                 id: toolCall.id,
                 name: toolCall.function.name,
@@ -1284,6 +1304,12 @@ export async function consumeBackgroundStreamWithTools(params: {
                 status = 'error';
                 errorMessage = decision.error;
                 toolResultText = errorMessage;
+            } else if (routed && route?.action === 'find') {
+                const actions = findRoutingActions(routedActions, route.category, route.query);
+                for (const action of actions) known.add(action.name);
+                toolResultText = actions.length ? JSON.stringify({ actions }) : emptyRoutingSearch;
+            } else if (routed && !admittedDefinition) {
+                toolResultText = route ? unknownRoutedAction : invalidRoutingCall;
             } else if (!admittedDefinition) {
                 status = 'skipped';
                 errorMessage = `Tool "${toolCall.function.name}" was not advertised for this request.`;
@@ -1309,8 +1335,8 @@ export async function consumeBackgroundStreamWithTools(params: {
                 });
                 await emitToolState(true);
                 const execution = await executeServerTool(
-                    toolCall.function.name,
-                    toolCall.function.arguments,
+                    target,
+                    route?.action === 'call' ? JSON.stringify(route.arguments) : toolCall.function.arguments,
                     {
                         subject: params.context.userId,
                         workspaceId: params.context.workspaceId,
@@ -1322,7 +1348,7 @@ export async function consumeBackgroundStreamWithTools(params: {
                             params.abortSignal ?? new AbortController().signal,
                     },
                     { definition: admittedDefinition },
-                    toolCall.function.name === 'search_models' ? {
+                    target === 'search_models' ? {
                         modelCatalog: async (signal) => {
                             // The OpenRouter catalog never receives an OpenAI chat's key.
                             if (isOpenAiModel(params.body.model)) throw new Error('Model search is available only for OpenRouter models.');
@@ -1462,12 +1488,12 @@ export async function consumeBackgroundStreamWithTools(params: {
             const requestBody = JSON.parse(JSON.stringify({
                 ...params.body,
                 messages: orMessages,
-                tools,
+                tools: providerTools,
                 tool_choice:
-                    tools &&
+                    providerTools &&
                     activeToolChoice !== undefined
                         ? activeToolChoice
-                        : tools
+                        : providerTools
                         ? 'auto'
                         : undefined,
                 stream: true,
@@ -1887,6 +1913,7 @@ export async function executeBackgroundJob(
         _backgroundAdmissionId,
         _backgroundMode,
         _toolRuntime,
+        _toolRouting,
         _clientDeviceId,
         _streamedFieldMode,
         _history,
@@ -1914,6 +1941,7 @@ export async function executeBackgroundJob(
             provider,
             context: params,
             toolRuntime,
+            toolRouting: toolRoutingAdmission.safeParse(_toolRouting).data,
             shouldNotify: () => !hasJobViewers(jobId),
             abortSignal: signal,
             streamedFieldMode,

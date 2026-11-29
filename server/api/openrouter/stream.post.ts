@@ -1,3 +1,5 @@
+import { effectiveToolRoundLimit, ToolRoundLimitSchema } from '~~/shared/chat/chat-limits';
+import { toolRoutingAdmission } from '~~/shared/chat/tool-routing';
 import { readWorkspaceModels, requireWorkspaceModel } from '../../utils/chat/workspace-models';
 import { openChatUpstream, resolveChatCredential } from '../../utils/ai/chat-router';
 import { readChatLimits } from '../../utils/chat/chat-limits';
@@ -64,7 +66,7 @@ import {
 } from '../../utils/webhooks/foreground-stream-monitor';
 import { hasReservedConnectorTools, validateServerToolRequest } from '../../utils/chat/tool-registry';
 import { verifyCloudConnectorTools } from '../../connectors/service';
-import { resolveServerContextPolicy, admitServerProviderBody, contextAdmissionResponse, withoutOr3RequestMetadata, OpenRouterCatalogUnavailableError } from '../../utils/chat/context-admission';
+import { resolveServerContextPolicy, admitServerProviderBody, admitBackgroundProviderBody, contextAdmissionResponse, OpenRouterCatalogUnavailableError } from '../../utils/chat/context-admission';
 import { ChatContextAdmissionError, captureContextEnvelope } from '~~/shared/chat/context-budget';
 import { normalizeProviderResponseError } from '~~/shared/openrouter/errors';
 import { sendWithAffordableReply } from '~~/shared/openrouter/credit-retry';
@@ -121,6 +123,17 @@ export default defineEventHandler(async (event) => {
         return { error: 'Fallback model lists are not accepted in chat requests.', code: 'unsupported_model_routing' };
     }
     const backgroundRequested = isBackgroundModeRequest(body);
+    const toolRoundLimit = ToolRoundLimitSchema.safeParse(body._maxToolRounds ?? null);
+    if (!toolRoundLimit.success || (!backgroundRequested && body._maxToolRounds !== undefined)) {
+        setResponseStatus(event, 400);
+        return { error: 'Invalid tool round limit.' };
+    }
+    // Store the effective policy on the job, outside of the provider request.
+    delete body._maxToolRounds;
+    if (body._toolRouting !== undefined && (!backgroundRequested || !toolRoutingAdmission.safeParse(body._toolRouting).success)) {
+        setResponseStatus(event, 400);
+        return { error: 'Invalid background tool selection.' };
+    }
     if (!backgroundRequested && body._durableDelegation !== undefined) {
         setResponseStatus(event, 400);
         return { error: 'Durable delegation requires background execution.', code: 'background_delegation_unsupported' };
@@ -303,14 +316,14 @@ export default defineEventHandler(async (event) => {
 
         try {
             const contextPolicy = await resolveServerContextPolicy(body, apiKey, config.openrouterBaseUrl);
-            const { hostBody } = await admitServerProviderBody(withoutOr3RequestMetadata(body), contextPolicy);
-            body = { ...body, ...hostBody };
+            body = await admitBackgroundProviderBody(body, contextPolicy);
             if (contextPolicy) body._context = captureContextEnvelope(contextPolicy);
 
+            const chatLimits = (await readChatLimits(event, workspaceId)).effective;
             const result = await startBackgroundStream({
                 body,
                 contextPolicy,
-                chatLimits: (await readChatLimits(event, workspaceId)).effective,
+                chatLimits: { ...chatLimits, toolIterations: effectiveToolRoundLimit(chatLimits.toolIterations, toolRoundLimit.data) },
                 workspaceModels: await readWorkspaceModels(event, workspaceId),
                 apiKey,
                 credentialSource: selected.source,

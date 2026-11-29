@@ -34,6 +34,7 @@ export type ErrorCode =
     | 'ERR_UNKNOWN'
     | 'ERR_UNSUPPORTED_MODEL'
     | 'ERR_HOOK_FAILURE'
+    | 'ERR_TOOL_ROUND_LIMIT'
     | 'ERR_TOOL_OUTCOME_UNKNOWN'
     | 'ERR_MODEL_OUTCOME_UNKNOWN'
     | 'ERR_SYNC_PAYLOAD_TOO_LARGE'
@@ -249,6 +250,7 @@ export function normalizeError(
     if (e.name === 'SyncPayloadTooLargeError')
         code = 'ERR_SYNC_PAYLOAD_TOO_LARGE';
     const domainCodes: Record<string, ErrorCode> = {
+        tool_iteration_limit: 'ERR_TOOL_ROUND_LIMIT',
         ATTACHMENT_HYDRATION_FAILED: 'ERR_ATTACHMENT_HYDRATION_FAILED',
         context_full: 'ERR_CONTEXT_FULL', model_metadata_unavailable: 'ERR_MODEL_METADATA_UNAVAILABLE',
         invalid_context_limit: 'ERR_CONTEXT_LIMIT_INVALID', invalid_output_limit: 'ERR_OUTPUT_LIMIT_INVALID',
@@ -285,7 +287,7 @@ export function normalizeError(
             'ERR_TOOL_OUTCOME_UNKNOWN',
             'ERR_MODEL_OUTCOME_UNKNOWN',
             'ERR_SYNC_PAYLOAD_TOO_LARGE',
-            'ERR_CONTEXT_FULL', 'ERR_MODEL_METADATA_UNAVAILABLE', 'ERR_CONTEXT_LIMIT_INVALID', 'ERR_OUTPUT_LIMIT_INVALID',
+            'ERR_CONTEXT_FULL', 'ERR_MODEL_METADATA_UNAVAILABLE', 'ERR_CONTEXT_LIMIT_INVALID', 'ERR_OUTPUT_LIMIT_INVALID', 'ERR_TOOL_ROUND_LIMIT',
         ].includes(code) ||
         (status !== undefined &&
             status >= 400 &&
@@ -338,6 +340,7 @@ const copy: Record<ErrorCode, [string, string]> = {
     ERR_MODEL_METADATA_UNAVAILABLE: ['Model capacity unavailable', 'Model capacity is unavailable. Refresh models or choose a model with known capacity.'],
     ERR_CONTEXT_LIMIT_INVALID: ['Invalid context maximum', 'Choose a positive maximum context value or use the model limit.'],
     ERR_OUTPUT_LIMIT_INVALID: ['Invalid reply allowance', 'The requested reply allowance exceeds this model’s output limit or is invalid.'],
+    ERR_TOOL_ROUND_LIMIT: ['Tool round limit reached', 'This reply reached its tool round limit. Check AI Settings or your workspace limits.'],
     ERR_TOOL_OUTCOME_UNKNOWN: [
         'Tool outcome unknown',
         'A tool may have already run. Check its result before retrying to avoid repeating a side effect.',
@@ -548,7 +551,7 @@ export function presentError(
             'ERR_OVERLOADED',
             'ERR_PLUGIN_LOADER_DISABLED',
             'ERR_ATTACHMENT_HYDRATION_FAILED',
-            'ERR_CONTEXT_FULL', 'ERR_MODEL_METADATA_UNAVAILABLE', 'ERR_CONTEXT_LIMIT_INVALID', 'ERR_OUTPUT_LIMIT_INVALID',
+            'ERR_CONTEXT_FULL', 'ERR_MODEL_METADATA_UNAVAILABLE', 'ERR_CONTEXT_LIMIT_INVALID', 'ERR_OUTPUT_LIMIT_INVALID', 'ERR_TOOL_ROUND_LIMIT',
         ].includes(e.code)
     ) {
         message = redactErrorText(context.fallbackMessage);

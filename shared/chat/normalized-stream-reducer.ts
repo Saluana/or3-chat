@@ -248,10 +248,10 @@ export function settleNormalizedTool(
 
 export function finishNormalizedIteration(
     state: NormalizedStreamState,
-    maxIterations: number
+    maxIterations: number | null
 ): { state: NormalizedStreamState; requiresFollowup: boolean } {
     const requiresFollowup = state.iterationToolCallIds.length > 0;
-    if (requiresFollowup && state.iteration >= maxIterations) {
+    if (requiresFollowup && maxIterations !== null && state.iteration >= maxIterations) {
         throw new ToolIterationLimitError(maxIterations);
     }
     return {

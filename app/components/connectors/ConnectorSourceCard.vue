@@ -57,7 +57,10 @@ async function openSource() {
 </script>
 
 <template>
-    <details v-if="source || excerpt" class="connector-source text-sm text-[var(--md-on-surface-variant)]">
+    <p v-if="result?.isError" class="connector-source connector-source-unavailable text-sm text-[var(--md-on-surface-variant)]">
+        This connector couldn’t complete the request.
+    </p>
+    <details v-else-if="source || excerpt" class="connector-source text-sm text-[var(--md-on-surface-variant)]">
         <summary class="connector-source-summary">
             <UIcon :name="searched ? 'i-lucide-search' : 'i-lucide-plug'" class="size-4 shrink-0" aria-hidden="true" />
             <span class="min-w-0 truncate leading-5" :title="summary">{{ summary }}</span>

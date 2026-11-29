@@ -18,5 +18,6 @@ export type NativeExecutionInput = {
     delegationDefaults?: DelegationDefaults;
     durableDelegation: boolean;
     stopAcceptanceHeartbeat?: () => void;
+    capturedPreference?: import('~/composables/chat/useAiSettings').CapturedContextPreference;
     recoveryInput: SendMessageParams & { content: string }; projectQuery?: string; advertisedToolDefs: import('~/utils/chat/types').ToolDefinition[];
 };

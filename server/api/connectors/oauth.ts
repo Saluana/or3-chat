@@ -1,8 +1,8 @@
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createError, defineEventHandler, deleteCookie, getCookie, getHeader, getQuery, parseCookies, sendRedirect, setCookie, setResponseHeader } from 'h3';
 import { z } from 'zod';
 import { changed, connectorFailure, connectorRequestAccess, denied } from '../../connectors/access';
-import { discoverSignIn, exchangeCode, signInUrl, transactionRevision } from '../../connectors/oauth';
+import { discoverSignIn, exchangeCode, registerSignInClient, signInUrl, transactionRevision } from '../../connectors/oauth';
 import { getConnector, withMemberOperation } from '../../connectors/service';
 import { assertReconnectable, connectedMember, openVault, saveMemberCredential } from '../../connectors/store';
 import { requireCloudMutation } from '../../utils/security/cloud-mutation';
@@ -16,6 +16,38 @@ const transactionLifetime = 600;
 const maxPendingTransactions = 4;
 const returnPath = z.string().regex(/^\/(?:chat\/[A-Za-z0-9_-]{1,128})?$/);
 const equal = (a: string, b: string) => Buffer.byteLength(a) === Buffer.byteLength(b) && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+
+type Registration = { clientId: string; issuer: string; redirect: string } | { claim: string; expiresAt: number };
+async function signInClient({ service, settings }: Awaited<ReturnType<typeof getConnector>>,
+    authorization: Awaited<ReturnType<typeof discoverSignIn>>, redirect: string,
+    authorize?: () => Promise<void>) {
+    if (service.clientId) return service.clientId;
+    const key = 'chat.connectors.registration.' + service.id;
+    const { issuer } = authorization.oauth;
+    const previous = await settings.read<Registration | null>(key, null);
+    const registration = previous.value;
+    if (registration && 'clientId' in registration) {
+        if (registration.issuer !== issuer || registration.redirect !== redirect)
+            throw createError({ statusCode: 409, statusMessage: 'This service was set up for a different sign-in address. Ask a workspace admin for help.' });
+        return registration.clientId;
+    }
+    if (!authorize) throw changed();
+    if (registration && registration.expiresAt > Date.now())
+        throw createError({ statusCode: 409, statusMessage: 'Sign-in is being set up for this service. Try again in a moment.' });
+    const claim = { claim: randomUUID(), expiresAt: Date.now() + 30_000 };
+    const raw = JSON.stringify(claim);
+    await authorize();
+    await settings.write(key, previous.raw, claim);
+    try {
+        const clientId = await registerSignInClient(authorization, redirect, authorize);
+        await authorize();
+        await settings.write(key, raw, { clientId, issuer, redirect });
+        return clientId;
+    } catch (error) {
+        await settings.write(key, raw, null).catch(() => undefined);
+        throw error;
+    }
+}
 
 export default defineEventHandler(async event => {
     setResponseHeader(event, 'Cache-Control', 'no-store');
@@ -33,19 +65,24 @@ export default defineEventHandler(async event => {
         if (Object.keys(parseCookies(event)).filter(name => name.startsWith(cookiePrefix) &&
             opaque.safeParse(name.slice(cookiePrefix.length)).success).length >= maxPendingTransactions)
             throw createError({ statusCode: 429, statusMessage: 'Finish an existing connector sign-in or wait for it to expire.' });
-        const { service, member } = await getConnector(event, access, input.data.id);
-        if (!service.clientId) throw denied();
+        const connection = await getConnector(event, access, input.data.id);
+        const { service, member } = connection;
+        if (service.anonymous || (!service.clientId && !service.autoRegister)) throw denied();
         const current = await member();
         assertReconnectable(current.value, await openVault(access, service.id).inspect());
         const authorization = await discoverSignIn(service, access.authorize);
         const state = randomBytes(32).toString('base64url');
         const verifier = randomBytes(32).toString('base64url');
         const redirect = new URL(callbackPath, origin).href;
+        const clientId = await signInClient(connection, authorization, redirect, async () => {
+            await access.authorize();
+            if ((await getConnector(event, access, service.id)).service.revision !== service.revision) throw changed();
+        });
         setCookie(event, cookiePrefix + state, JSON.stringify({ id: service.id, revision: service.revision, state, verifier, redirect,
             userId: access.userId, workspaceId: access.workspaceId, member: transactionRevision(current.raw), expires: Date.now() + transactionLifetime * 1000, returnPath: input.data.returnPath ?? '/',
             readRecovery: input.data.readRecovery }),
         { ...options, maxAge: transactionLifetime });
-        return { url: signInUrl(authorization, service, redirect, state, verifier) };
+        return { url: signInUrl(authorization, service, clientId, redirect, state, verifier) };
     }
     if (event.method !== 'GET') throw createError({ statusCode: 405 });
     let outcome = 'incomplete';
@@ -71,9 +108,11 @@ export default defineEventHandler(async event => {
             throw denied();
         }
         if (query.error !== undefined || typeof code !== 'string' || !code || code.length > 2048) throw denied();
-        await withMemberOperation(event, access, transaction.id, async ({ service, member, setMember }, assertLease) => {
+        await withMemberOperation(event, access, transaction.id, async (connection, assertLease) => {
+            const { service, member, setMember } = connection;
             const current = await member();
-            if (!service.clientId || service.revision !== transaction.revision || transactionRevision(current.raw) !== transaction.member) throw changed();
+            if (service.anonymous || (!service.clientId && !service.autoRegister) || service.revision !== transaction.revision ||
+                transactionRevision(current.raw) !== transaction.member) throw changed();
             const authorize = async () => {
                 await access.authorize();
                 if ((await member()).raw !== current.raw ||
@@ -86,7 +125,8 @@ export default defineEventHandler(async event => {
             const vault = openVault(access, service.id);
             const meta = await vault.inspect();
             assertReconnectable(current.value, meta);
-            const { credential, account, accountId } = await exchangeCode(service, authorization.oauth, code,
+            const clientId = await signInClient(connection, authorization, transaction.redirect);
+            const { credential, account, accountId } = await exchangeCode(service, { ...authorization.oauth, clientId }, code,
                 transaction.verifier, transaction.redirect, authorize);
             const next = connectedMember(current.value, account, accountId);
             if (!next.grant) throw connectorFailure('temporary-failure');

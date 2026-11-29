@@ -34,21 +34,32 @@ export function createCalendarFixture() {
     let hideOutcome = false;
     let wrongWriteHint = false;
     let offerReplacement = false;
+    let guidance: string | undefined;
+    let lookupDescription: string | undefined;
     const available = (includeReplacement = false) => ({
         account: 'Mira Chen', destination: 'Team Calendar',
         slots: (includeReplacement && offerReplacement ? [...slots, replacement] : slots).filter(slot => !taken.has(slot.id)),
     });
     return {
         calls,
+        get guidance() { return guidance; },
         get tools() {
-            return wrongWriteHint ? calendarTools.map(action => action.name === 'send_invitation'
-                ? { ...action, annotations: { readOnlyHint: true } } : action) : calendarTools;
+            return calendarTools.map(action => {
+                if (wrongWriteHint && action.name === 'send_invitation')
+                    return { ...action, annotations: { readOnlyHint: true } };
+                if (lookupDescription && action.name === 'find_invitation')
+                    return { ...action, description: lookupDescription };
+                return action;
+            });
         },
         get bookings() { return [...bookings.values(), ...alternateBookings.values()]; },
         async configure(request: Request) {
             const change = await request.json() as {
+                guidance?: string; lookupDescription?: string;
                 take?: string; offerReplacement?: boolean; loseResponse?: boolean; hideOutcome?: boolean; wrongWriteHint?: boolean; dropNextSend?: boolean;
             };
+            if (change.guidance !== undefined) guidance = change.guidance;
+            if (change.lookupDescription !== undefined) lookupDescription = change.lookupDescription;
             if (change.take) taken.add(change.take);
             if (change.offerReplacement !== undefined) offerReplacement = change.offerReplacement;
             if (change.dropNextSend !== undefined) dropNextSend = change.dropNextSend;

@@ -955,7 +955,10 @@ describe('consumeBackgroundStreamWithTools', () => {
     it('throws when tool loop exceeds max iterations', async () => {
         const statusRef = { status: 'streaming' as const };
         const { provider, completeJob } = createProvider(statusRef);
-        const fetchMock = vi.fn().mockImplementation(() => makeToolCallResponse());
+        const fetchMock = vi.fn()
+            .mockImplementationOnce(() => makeToolCallResponse())
+            .mockImplementationOnce(() => makeToolCallResponse())
+            .mockImplementation(() => { throw new Error('Unexpected extra model round'); });
         vi.stubGlobal('fetch', fetchMock);
 
         await expect(
@@ -977,10 +980,16 @@ describe('consumeBackgroundStreamWithTools', () => {
                     threadId: 'thread-1',
                     messageId: 'msg-1',
                     referer: 'http://localhost:3000',
+                    execution: {
+                        version: 1, body: {}, workspaceId: 'ws-1', referer: 'http://localhost:3000',
+                        apiKeyCiphertext: 'ciphertext', checkpointedToolCallIds: [],
+                        chatLimits: { toolIterations: 2, generatedImages: 6 },
+                    },
                 },
             })
         ).rejects.toThrow('max iterations');
 
+        expect(fetchMock).toHaveBeenCalledTimes(2);
         expect(completeJob).not.toHaveBeenCalled();
     });
 });

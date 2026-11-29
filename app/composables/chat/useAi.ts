@@ -14,7 +14,7 @@ import { isConnectorToolName } from '~/utils/connectors/connector-result';
 import { reportError, err } from '~/utils/errors';
 import { errorDiagnostics } from '~~/shared/errors';
 import { ToolIterationLimitError } from '~~/shared/chat/stream-errors';
-import { DEFAULT_CHAT_LIMITS } from '~~/shared/chat/chat-limits';
+import { DEFAULT_CHAT_LIMITS, configuredToolRoundLimit } from '~~/shared/chat/chat-limits';
 import { resolveWorkspaceChatLimits } from '~/utils/chat/workspace-chat-limits';
 import { MAX_CANONICAL_MESSAGE_OUTPUT_BYTES } from '~~/shared/chat/tool-limits';
 import { ChatContextAdmissionError, contextAdmissionFailureReason } from '~~/shared/chat/context-budget';
@@ -116,7 +116,7 @@ export function useChat(
         ? await resolveWorkspaceChatLimits(workspaceId,
             // An explicit result type keeps Nitro's typed-route inference shallow.
             loadSignal => $fetch<unknown>('/api/chat/limits', { query: { workspaceId }, signal: loadSignal }), signal)
-        : { toolIterations: publicChatConfig.chatToolIterations ?? DEFAULT_CHAT_LIMITS.toolIterations,
+        : { toolIterations: configuredToolRoundLimit(publicChatConfig.chatToolIterations),
             generatedImages: publicChatConfig.chatGeneratedImages ?? DEFAULT_CHAT_LIMITS.generatedImages };
     // Nuxt UI resolves its toast service through Vue injection. Capture it
     // while useChat is still running inside setup; calling useToast() later

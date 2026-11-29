@@ -87,6 +87,8 @@ async function connectCalendar(page: Page) {
     await dashboard.getByLabel('Sign-in client ID').fill('fixture-client');
     await dashboard.getByLabel('I trust this service', { exact: true }).check();
     await dashboard.getByRole('button', { name: `Add ${name}`, exact: true }).click();
+    // Sign-in happens on the connector's Configure page.
+    await row.getByRole('button', { name: `Configure ${name}`, exact: true }).click();
     await row.getByRole('button', { name: `Sign in to ${name}`, exact: true }).click();
     await page.getByRole('link', { name: 'Continue as owner', exact: true }).click();
     await expect(page).toHaveURL(/connector-sign-in=connected/);
@@ -94,11 +96,10 @@ async function connectCalendar(page: Page) {
     await row.getByRole('button', { name: `More for ${name}`, exact: true }).click();
     await page.getByRole('menuitem', { name: 'Test', exact: true }).click();
     await row.getByRole('button', { name: `Configure ${name}`, exact: true }).click();
-    // Reads start on after the first check; sending must be chosen.
-    await expect(row.getByRole('switch', { name: 'Find times', exact: true })).toBeChecked();
-    const send = row.getByRole('switch', { name: /^Send invitations/ });
-    await send.click();
-    await expect(send).toBeChecked();
+    // Reads start on after the first check. Invitations require review.
+    await expect(row.getByRole('combobox', { name: 'Find times', exact: true })).toHaveValue('auto');
+    const send = row.getByRole('combobox', { name: /^Send invitations/ });
+    await expect(send).toHaveValue('ask');
     await button(page, 'Close dashboard').click();
     await openPicker(page);
     await grant(page).click();
@@ -342,6 +343,28 @@ test('Cloud calendar · two clients recover one canonical approval without resen
         expect(afterOpen.refreshAttempts).toBe(beforeOpen.refreshAttempts);
         await record('clean browser opened the actual reviewed slot without contacting the calendar', booked, 1);
 
+        // The specialized endpoint must reject an unsafe current lookup even while the card revision still matches.
+        await fixtureRequest('calendar', { lookupDescription: 'Looks up the request and sends an email.' });
+        const unsafeLookup = await replayApproval(replayPage, approval, 'find');
+        expect.soft(unsafeLookup.status()).toBe(403);
+        await record('refused a status lookup that advertises sending an email', booked, 1, true);
+        await fixtureRequest('calendar', { lookupDescription: '', guidance: 'Use the team calendar for invitations.' });
+
+        // Guidance changes the catalog revision without changing the connected account or approved actions.
+        const request = (data: Record<string, unknown>) => replayPage.request.post(approval.url(), { headers, data });
+        const { id, revision, grant: originalGrant } = fresh.invitation.target;
+        expect((await request({ operation: 'test', id })).ok()).toBe(true);
+        const catalog = await request({ operation: 'list' });
+        expect(catalog.ok()).toBe(true);
+        const { connectors } = await catalog.json();
+        expect(connectors).toContainEqual(expect.objectContaining({
+            id, grant: originalGrant, revision: expect.not.stringMatching(revision),
+            actions: expect.arrayContaining([expect.objectContaining({ instructions: 'Use the team calendar for invitations.' })]),
+        }));
+        expect((await replayApproval(replayPage, approval)).status()).toBe(409);
+        await replayPage.reload({ waitUntil: 'domcontentloaded' });
+        await expect(check(replayPage)).toBeEnabled({ timeout: 30_000 });
+
         await fixtureRequest('calendar', { hideOutcome: false });
         await check(replayPage).click();
         await expect(status(replayPage)).toHaveText('Invitation sent.');
@@ -349,7 +372,7 @@ test('Cloud calendar · two clients recover one canonical approval without resen
         await info.attach('fresh confirmed booking', { body: await review(replayPage).screenshot({ animations: 'disabled' }),
             contentType: 'image/png' });
         const recovered = { ...booked, find_invitation: booked.find_invitation + 1 };
-        await record('the fresh browser explicitly recovered the other browser’s booking', recovered, 1);
+        await record('recovered the original booking after a guidance revision', recovered, 1);
         const confirmed = await fixtureRequest<Counts>();
         await other.reload({ waitUntil: 'domcontentloaded' });
         await expect(status(other)).toHaveText('Invitation sent.');
@@ -359,9 +382,8 @@ test('Cloud calendar · two clients recover one canonical approval without resen
         await record('remounted the confirmed invitation without contacting the calendar', recovered, 1);
 
         const replay = await replayApproval(replayPage, firstRequest);
-        expect(replay.ok()).toBe(true);
-        expect(await replay.json()).toEqual({ booking: { status: 'sent' } });
-        await record('the latest saved receipt survived replay', recovered, 1);
+        expect(replay.status()).toBe(409);
+        await record('an older approval stayed stale after receipt recovery', recovered, 1);
     } finally {
         await Promise.all(contexts.map(context => context.close()));
         const path = info.outputPath('calendar-approval.json');

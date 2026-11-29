@@ -1,19 +1,23 @@
 import { computed, ref, shallowReactive } from 'vue';
 import { z } from 'zod';
 import { cloudConnectors, cloudMode } from '~/utils/connectors/cloud-client';
-import type { CloudConnectorFailure } from '~~/shared/chat/cloud-connectors';
+import { CONNECTOR_APPROVAL_WAIT_MS, connectorApproval, connectorModelDescription, connectorPermission, connectorPermissionSchema,
+    connectorPermissionUpdate, connectorUncertainResult, discoveredConnectorPermissions, isConnectorRead, mustAskConnectorAction,
+    type CloudConnectorFailure, type ConnectorPermission } from '~~/shared/chat/cloud-connectors';
 import { getActiveWorkspaceId, getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
 import { useChatToolPreferences } from '~/composables/chat/useChatToolPreferences';
 import { readChatToolPreferences, type ChatToolPreferences } from '~/utils/chat/tool-preferences';
 import { useToolRegistry, type RegisteredTool } from '~/utils/chat/tool-registry';
 import { classifyConnectorAction } from '~/utils/connectors/action-policy';
 import { connectorToolParameters } from '~/utils/connectors/tool-parameters';
-import { asConnectorRecord, ConnectorRequestError, withMcpSession, type McpSession } from '~/utils/connectors/mcp-client';
+import { asConnectorRecord, CONNECTOR_ACTION_TIMEOUT_MS, ConnectorRequestError, withMcpSession, type McpSession } from '~/utils/connectors/mcp-client';
 import { microsoftLearn } from '~/utils/connectors/preset';
-import { CONNECTOR_TOOL_PREFIX, isConnectorToolName, serializeConnectorResult } from '~/utils/connectors/connector-result';
-import { calendarModelResult, calendarOperation, calendarProposalParameters, checkedCalendarReply, type CalendarTarget } from '~/utils/connectors/calendar-actions';
+import { CONNECTOR_TOOL_PREFIX, isConnectorToolName, readConnectorResult, serializeConnectorResult } from '~/utils/connectors/connector-result';
+import { calendarModelResult, calendarOperation, calendarProposalParameters, checkedCalendarReply, readCalendarResult,
+    type CalendarTarget } from '~/utils/connectors/calendar-actions';
 import { bindCalendarCredential, discardLegacyCalendarFingerprint, readCalendarCredentialTag } from '~/utils/connectors/calendar-credential-binding';
 import { bookCalendarInvitation, calendarWritePrefix, findCalendarInvitation, type CalendarWriteConnection } from '~/utils/connectors/write-actions';
+import { onConnectorWriteDispatched, withConnectorReview, type ConnectorReviewContext } from '~/utils/connectors/action-review';
 import { captureWorkspaceOperation } from '~/utils/chat/workspace-access';
 import { containsConnectorKey } from '~/utils/connectors/credential-echo';
 import { CONNECTOR_GRANT_PREFIX } from '~~/shared/chat/connector-tool-names';
@@ -31,6 +35,9 @@ const actionSchema = z.object({
     label: z.string(),
     toolName: z.string().refine(isConnectorToolName),
     description: z.string(),
+    instructions: z.string().max(1200).optional(),
+    readOnly: z.boolean().optional(),
+    alwaysAsk: z.boolean().optional(),
     parameters: z.custom<JsonSchemaObject>(value => asConnectorRecord(value)?.type === 'object'),
     calendar: z.enum(['calendar-times', 'calendar-invitation']).optional(),
 });
@@ -48,6 +55,7 @@ const connectorSchema = z.object({
     lastUsedAt: z.number().nullable(),
     actions: z.array(actionSchema),
     selectedActions: z.array(z.string()),
+    actionModes: z.record(z.string(), connectorPermissionSchema).optional(),
 });
 type SavedConnector = z.infer<typeof connectorSchema>;
 type SavedAction = SavedConnector['actions'][number];
@@ -70,7 +78,7 @@ const keys = shallowReactive(new Map<string, string>());
 const temporaryFailures = shallowReactive(new Set<string>());
 const checking = shallowReactive(new Map<string, AbortController>());
 const lifetimes = new Map<string, AbortController>();
-const registrations = new Map<string, Map<string, { tool: RegisteredTool; signature: string }>>();
+const registrations = new Map<string, Map<string, { tool: RegisteredTool; signature: string; category: string }>>();
 
 const eligible = (entry: SavedConnector) => !entry.disconnected && entry.compatibility === 'compatible'
     && entry.selectedActions.length > 0;
@@ -90,14 +98,16 @@ function connectorStatus(entry: SavedConnector): ConnectorStatus {
 
 const connectors = computed(() => Array.from(saved.values(), entry => ({
     id: entry.id, name: entry.name, url: entry.url, revision: entryRevision(entry),
-    cloud: false as const, signIn: false, account: null, accountId: null, disconnectPending: false,
+    cloud: false as const, anonymous: false, signIn: false, account: null, accountId: null, disconnectPending: false,
     status: connectorStatus(entry), testing: checking.has(entry.id),
     // Independent of status: a temporary failure can outrank a missing key.
     requiresKey: entry.requiresKey, missingKey: needsKey(entry), compatibility: entry.compatibility,
     lastTestedAt: entry.lastTestedAt, lastUsedAt: entry.lastUsedAt,
     selectedActions: [...entry.selectedActions],
-    actions: entry.actions.map(({ name, label, toolName, description, calendar }) => ({
-        name, label, toolName, description, write: calendar === 'calendar-invitation',
+    actions: entry.actions.map(action => ({
+        name: action.name, label: action.label, toolName: action.toolName, description: action.description,
+        write: action.calendar === 'calendar-invitation', mode: connectorPermission(entry, action),
+        alwaysAsk: mustAskConnectorAction(action), personalAuto: false, workspaceMode: connectorPermission(entry, action),
     })),
     canEnable: eligible(entry), retired: false,
 })));
@@ -133,6 +143,7 @@ function save(entry: SavedConnector, changeRevision = true) {
         throw new Error('Could not save connector settings on this device.');
     }
     applyEntry(entry.id, entry);
+    return entryRevision(entry);
 }
 
 class StaleConnectorSettings extends Error {
@@ -208,25 +219,30 @@ const toolDefinition = (action: SavedAction) => {
         definition.function.description = 'Propose an invitation for review using a slot ID returned by Find times. This does not send the invitation.';
         definition.function.parameters = calendarProposalParameters;
     }
+    definition.function.description = connectorModelDescription(definition.function.description, action.instructions);
     return definition;
 };
 
 const sameAction = (left: SavedAction, right: SavedAction) => left.calendar === right.calendar &&
-    left.label === right.label && toolDefinitionEquals(remoteDefinition(left), remoteDefinition(right));
+    left.label === right.label && isConnectorRead(left) === isConnectorRead(right) &&
+    mustAskConnectorAction(left) === mustAskConnectorAction(right) && toolDefinitionEquals(remoteDefinition(left), remoteDefinition(right));
 
 function discoverActions(entry: SavedConnector, value: unknown[], key?: string, retainedKey = key) {
     const echoesKey = (field: unknown) => containsConnectorKey(field, key) ||
         (retainedKey !== key && containsConnectorKey(field, retainedKey));
     const actions = new Map<string, SavedAction>();
     const previous = new Map(entry.actions.map(action => [action.name, action.toolName]));
+    const names = new Set<string>();
     for (const item of value) {
         const raw = asConnectorRecord(item);
         if (!raw) continue;
-        if (echoesKey(raw)) continue;
         const name = raw.name;
-        const kind = classifyConnectorAction(raw);
-        if (typeof name !== 'string' || !validActionName.test(name) || actions.has(name) || !kind) continue;
-        const calendar = kind === 'read' ? undefined : kind;
+        if (typeof name !== 'string' || !validActionName.test(name) || name === '__proto__') continue;
+        if (names.has(name)) { actions.delete(name); continue; }
+        names.add(name);
+        const policy = classifyConnectorAction(raw);
+        if (!policy || echoesKey(raw)) continue;
+        const { calendar, readOnly, alwaysAsk } = policy;
         const title = calendar === 'calendar-invitation' ? 'Send invitations'
             : raw.title ?? asConnectorRecord(raw.annotations)?.title;
         const words = name.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_.-]+/g, ' ').trim();
@@ -236,7 +252,7 @@ function discoverActions(entry: SavedConnector, value: unknown[], key?: string, 
             name, label,
             toolName: previous.get(name) ?? CONNECTOR_TOOL_PREFIX + createRuntimeUuid(),
             description: typeof raw.description === 'string' ? raw.description.slice(0, 2000) : label,
-            parameters: connectorToolParameters(raw.inputSchema), calendar,
+            parameters: connectorToolParameters(raw.inputSchema), calendar, readOnly, alwaysAsk,
         });
         if (!parsed.success || echoesKey(parsed.data) || !validateToolDefinition(remoteDefinition(parsed.data)).valid) continue;
         actions.set(name, parsed.data);
@@ -245,11 +261,11 @@ function discoverActions(entry: SavedConnector, value: unknown[], key?: string, 
 }
 
 function syncRegistrations(id: string, entry?: SavedConnector) {
-    const existing = registrations.get(id) ?? new Map<string, { tool: RegisteredTool; signature: string }>();
+    const existing = registrations.get(id) ?? new Map<string, { tool: RegisteredTool; signature: string; category: string }>();
     const actions = entry && eligible(entry) ? entry.actions.filter(action => entry.selectedActions.includes(action.name)) : [];
     const optInKey = entry && grantKey(entry);
     for (const [name, registration] of existing) {
-        if (!actions.some(action => action.toolName === name && registration.tool.chatOptInKey === optInKey && registration.signature === JSON.stringify(action))) {
+        if (registration.category !== entry?.name || !actions.some(action => action.toolName === name && registration.tool.chatOptInKey === optInKey && registration.signature === JSON.stringify(action))) {
             registration.tool.dispose();
             existing.delete(name);
         }
@@ -260,13 +276,18 @@ function syncRegistrations(id: string, entry?: SavedConnector) {
         const approved = (candidate?: SavedConnector) => candidate?.grant === entry.grant &&
             candidate.url === entry.url && eligible(candidate) && candidate.selectedActions.includes(action.name) &&
             candidate.actions.some(item => item.toolName === action.toolName && JSON.stringify(item) === signature);
-        const tool = useToolRegistry().registerTool(toolDefinition(action), async (args, context) => {
+        const definition = toolDefinition(action);
+        const tool = useToolRegistry().registerTool({ ...definition, ui: { ...definition.ui, category: entry.name } }, async (args, context) => {
             const { threadId, workspaceId } = context;
             const unavailable = () => new Error('This connector is unavailable for this chat.');
             if (!threadId || (workspaceId !== null && workspaceId !== 'local')) throw unavailable();
             const db = getDb();
             const generation = getWorkspaceGeneration();
-            const current = requireSaved(id);
+            const storedAtStart = readStored(id);
+            if (!storedAtStart || !approved(storedAtStart)) throw unavailable();
+            const current = storedAtStart;
+            const mode = connectorPermission(current, action);
+            const needsReview = mode === 'ask' && action.calendar !== 'calendar-invitation';
             const key = keys.get(id);
             const signal = AbortSignal.any([lifetime(id), context.abortSignal]);
             const findTimes = current.actions.find(item => item.calendar === 'calendar-times' &&
@@ -275,11 +296,12 @@ function syncRegistrations(id: string, entry?: SavedConnector) {
                 // Catch a disconnect from another tab before its storage event arrives.
                 const stored = readStored(id);
                 if (current.grant !== entry.grant || !stored || !approved(stored) ||
-                    stored.credentialFingerprint !== current.credentialFingerprint ||
+                    stored.credentialFingerprint !== current.credentialFingerprint || connectorPermission(stored, action) !== mode ||
+                    (needsReview && entryRevision(stored) !== entryRevision(current)) ||
                     keys.get(id) !== key || (stored.requiresKey && !key))
                     throw new ConnectorRequestError('temporary-failure');
                 if (action.calendar === 'calendar-invitation' && (!findTimes ||
-                    !stored.selectedActions.includes(findTimes.name) || !stored.actions.some(item => sameAction(item, findTimes))))
+                    connectorPermission(stored, findTimes) !== 'auto' || !stored.actions.some(item => sameAction(item, findTimes))))
                     throw new Error('Enable Find times for this calendar before proposing an invitation.');
                 signal.throwIfAborted();
             };
@@ -291,86 +313,121 @@ function syncRegistrations(id: string, entry?: SavedConnector) {
                 await assertReadPolicy?.();
                 assertConnection();
             };
-            let result: string;
-            try {
-                async function withAction<T>(
-                    operation: (session: McpSession, listed: unknown[]) => Promise<T>,
-                    assertReadPolicy?: () => Promise<void>,
-                ) {
-                    if (action.calendar === 'calendar-invitation') assertConnection();
-                    if (assertReadPolicy) await assertGrant(assertReadPolicy);
-                    return withMcpSession(current.url, key, async session => {
-                        const listed = await session.list();
-                        const matches = listed.filter(item => asConnectorRecord(item)?.name === action.name);
-                        const [fresh] = matches.length === 1 ? discoverActions(current, matches, key) : [];
-                        if (!fresh || !sameAction(action, fresh)) {
-                            await withCurrentEntry(current, latest => {
-                                save({ ...latest, actions: latest.actions.filter(item => item.name !== action.name),
-                                    selectedActions: latest.selectedActions.filter(name => name !== action.name) });
-                            }).catch(() => { /* The current call still fails closed. */ });
-                            throw new ConnectorRequestError('temporary-failure', `Test ${current.name} again in Connectors before using it in chat.`);
-                        }
-                        return operation(session, listed);
-                    }, signal, () => assertGrant(assertReadPolicy));
-                }
-                if (!action.calendar) {
-                    result = await withAction(async session => serializeConnectorResult(await session.call(action.name, args), key,
-                        current.url === microsoftLearn.url &&
-                        (action.name === 'microsoft_docs_search' || action.name === 'microsoft_code_sample_search')));
-                } else {
-                    if (containsConnectorKey(args, key)) throw new Error('Private information was withheld.');
-                    const write = current.actions.find(item => item.calendar === 'calendar-invitation'
-                        && current.selectedActions.includes(item.name));
-                    const target = write && {
-                        id, tool: write.toolName, grant: current.grant, revision: entryRevision(current),
-                        threadId, projectId: context.projectId ?? null, service: current.name,
-                    };
-                    result = await calendarModelResult(action.calendar, args, target, async participants => {
-                        let assertReadPolicy: (() => Promise<void>) | undefined;
-                        if (action.calendar === 'calendar-invitation' && findTimes && context.projectId) {
-                            const projectId = context.projectId;
-                            const scope = captureWorkspaceOperation(context);
-                            const { assertProjectToolAllowed } = await import('~/utils/projects/context');
-                            assertReadPolicy = () =>
-                                assertProjectToolAllowed(scope, threadId, findTimes.toolName, participants, undefined, projectId);
-                        }
-                        const reply = await withAction(async (session, listed) => {
-                            if (action.calendar === 'calendar-invitation') {
-                                const definition = assertCalendarOperation(listed, 'find_times', key);
-                                const [fresh] = discoverActions(current, [definition], key);
-                                if (!findTimes || !fresh || !sameAction(findTimes, fresh))
-                                    throw new Error('Test this calendar again before proposing an invitation.');
-                            }
-                            return checkedCalendarReply(await session.call('find_times', participants), key);
-                        }, assertReadPolicy);
+            if (containsConnectorKey(args, key)) throw new Error('Private information was withheld.');
+            const runAction = async () => {
+                const dispatch = { dispatched: false };
+                const write = action.calendar !== 'calendar-invitation' && !isConnectorRead(action);
+                const beforeDispatch = () => {
+                    dispatch.dispatched = true;
+                    if (write) (context as ConnectorReviewContext)[onConnectorWriteDispatched]?.();
+                };
+                let result: string;
+                try {
+                    async function withAction<T>(
+                        operation: (session: McpSession, listed: unknown[]) => Promise<T>,
+                        assertReadPolicy?: () => Promise<void>,
+                    ) {
+                        if (action.calendar === 'calendar-invitation') assertConnection();
                         if (assertReadPolicy) await assertGrant(assertReadPolicy);
-                        return reply;
-                    });
-                    if (containsConnectorKey(result, key)) throw new Error('Private information was withheld.');
+                        return withMcpSession(current.url, key, async session => {
+                            const listed = await session.list();
+                            const matches = listed.filter(item => asConnectorRecord(item)?.name === action.name);
+                            const [fresh] = matches.length === 1 ? discoverActions(current, matches, key) : [];
+                            if (!fresh || !sameAction(action, fresh)) {
+                                await withCurrentEntry(current, latest => {
+                                    // Recorded as Off so the next check can't treat the changed action as returning.
+                                    save({ ...latest, actions: latest.actions.filter(item => item.name !== action.name),
+                                        selectedActions: latest.selectedActions.filter(name => name !== action.name),
+                                        actionModes: { ...latest.actionModes, [action.name]: 'off' } });
+                                }).catch(() => { /* The current call still fails closed. */ });
+                                throw new ConnectorRequestError('temporary-failure', `Test ${current.name} again in Connectors before using it in chat.`);
+                            }
+                            return operation(session, listed);
+                        }, signal, () => assertGrant(assertReadPolicy));
+                    }
+                    if (!action.calendar) {
+                        result = await withAction(async session => serializeConnectorResult(await session.call(action.name, args, beforeDispatch), key,
+                            current.url === microsoftLearn.url &&
+                            (action.name === 'microsoft_docs_search' || action.name === 'microsoft_code_sample_search')));
+                    } else {
+                        const write = current.actions.find(item => item.calendar === 'calendar-invitation'
+                            && current.selectedActions.includes(item.name));
+                        const target = write && {
+                            id, tool: write.toolName, grant: current.grant, revision: entryRevision(current),
+                            threadId, projectId: context.projectId ?? null, service: current.name,
+                        };
+                        result = await calendarModelResult(action.calendar, args, target, async participants => {
+                            let assertReadPolicy: (() => Promise<void>) | undefined;
+                            if (action.calendar === 'calendar-invitation' && findTimes && context.projectId) {
+                                const projectId = context.projectId;
+                                const scope = captureWorkspaceOperation(context);
+                                const { assertProjectToolAllowed } = await import('~/utils/projects/context');
+                                assertReadPolicy = () =>
+                                    assertProjectToolAllowed(scope, threadId, findTimes.toolName, participants, undefined, projectId);
+                            }
+                            const reply = await withAction(async (session, listed) => {
+                                if (action.calendar === 'calendar-invitation') {
+                                    const definition = assertCalendarOperation(listed, 'find_times', key);
+                                    const [fresh] = discoverActions(current, [definition], key);
+                                    if (!findTimes || !fresh || !sameAction(findTimes, fresh))
+                                        throw new Error('Test this calendar again before proposing an invitation.');
+                                }
+                                return session.call('find_times', participants, beforeDispatch);
+                            }, assertReadPolicy);
+                            if (assertReadPolicy) await assertGrant(assertReadPolicy);
+                            return reply;
+                        }, key ? [key] : []);
+                        if (containsConnectorKey(result, key)) throw new Error('Private information was withheld.');
+                    }
+                } catch (error) {
+                    if (dispatch.dispatched && write) return connectorUncertainResult();
+                    if (!signal.aborted && saved.get(id)?.grant === current.grant && keys.get(id) === key &&
+                        error instanceof ConnectorRequestError) {
+                        if (error.status === 'needs-key') {
+                            try {
+                                await withStoredEntry(id, latest => {
+                                    if (latest?.grant !== current.grant || latest.url !== current.url ||
+                                        signal.aborted || keys.get(id) !== key) return;
+                                    keys.delete(id);
+                                    temporaryFailures.delete(id);
+                                    if (!latest.requiresKey) save({ ...latest, requiresKey: true });
+                                });
+                            } catch { /* A newer change or a failed write cannot restore the old settings. */ }
+                        } else temporaryFailures.add(id);
+                    }
+                    throw error;
                 }
-            } catch (error) {
-                if (!signal.aborted && saved.get(id)?.grant === current.grant && keys.get(id) === key &&
-                    error instanceof ConnectorRequestError) {
-                    if (error.status === 'needs-key') {
-                        try {
-                            await withStoredEntry(id, latest => {
-                                if (latest?.grant !== current.grant || latest.url !== current.url ||
-                                    signal.aborted || keys.get(id) !== key) return;
-                                keys.delete(id);
-                                temporaryFailures.delete(id);
-                                if (!latest.requiresKey) save({ ...latest, requiresKey: true });
-                            });
-                        } catch { /* A newer change or a failed write cannot restore the old settings. */ }
-                    } else temporaryFailures.add(id);
-                }
-                throw error;
-            }
+                if (!write) await assertGrant();
+                if (!readConnectorResult(result)?.isError) await recordLastUse(current);
+                temporaryFailures.delete(id);
+                return result;
+            };
+            if (!needsReview) return runAction();
             await assertGrant();
-            await recordLastUse(current);
-            temporaryFailures.delete(id);
-            return result;
+            const preview = connectorApproval({ requestId: createRuntimeUuid(), connectorId: id, revision: entryRevision(current),
+                grant: current.grant, threadId, toolName: action.toolName, service: current.name,
+                action: action.label, alwaysAsk: mustAskConnectorAction(action) });
+            return withConnectorReview(context, preview, signal, async decision => {
+                await assertGrant();
+                const result = await runAction();
+                if (decision === 'always') {
+                    const value = asConnectorRecord(JSON.parse(result));
+                    const outcome = readConnectorResult(value);
+                    if (outcome && !outcome.isError && value?.kind !== 'connector-decision') {
+                        const revision = await setActionPermission(id, action.name, 'auto', entryRevision(current)).catch(() => undefined);
+                        const calendar = readCalendarResult(value);
+                        if (revision && calendar?.kind === 'calendar-times' && calendar.choices.target) {
+                            // The settings lock verified the card's original revision before saving the permission.
+                            calendar.choices.target.revision = revision;
+                            return JSON.stringify({ ...value, ...calendar });
+                        }
+                    }
+                }
+                return result;
+            });
         }, {
             runtime: 'client',
+            timeoutMs: CONNECTOR_ACTION_TIMEOUT_MS + CONNECTOR_APPROVAL_WAIT_MS + 10_000,
             enabled: false,
             chatOptInKey: optInKey,
             available: context => {
@@ -382,7 +439,7 @@ function syncRegistrations(id: string, entry?: SavedConnector) {
                     stored.credentialFingerprint === current.credentialFingerprint);
             },
         });
-        existing.set(action.toolName, { tool, signature });
+        existing.set(action.toolName, { tool, signature, category: entry.name });
     }
     if (existing.size) registrations.set(id, existing);
     else registrations.delete(id);
@@ -553,7 +610,7 @@ function saveConnector(input: ConnectorInput & { id?: string; revision?: string 
         const entry: SavedConnector = previous?.url === url ? { ...previous, name } : {
             id: previous?.id ?? createRuntimeUuid(), name, url, grant: createRuntimeUuid(),
             requiresKey: false, disconnected: false, compatibility: 'unknown',
-            lastTestedAt: null, lastUsedAt: previous?.lastUsedAt ?? null, actions: [], selectedActions: [],
+            lastTestedAt: null, lastUsedAt: previous?.lastUsedAt ?? null, actions: [], selectedActions: [], actionModes: {},
         };
         save(entry);
         return entry.id;
@@ -563,9 +620,14 @@ function saveConnector(input: ConnectorInput & { id?: string; revision?: string 
     return withCurrentEntry(expectEntry(input.id, input.revision), write);
 }
 
-/** Reads are safe to offer by default; actions that change data must be chosen explicitly. */
-function defaultActionNames(actions: readonly SavedAction[]) {
-    return actions.filter(action => action.calendar !== 'calendar-invitation').map(action => action.name);
+async function setActionPermission(id: string, name: string, mode: ConnectorPermission, revision?: string) {
+    return withCurrentEntry(expectEntry(id, revision), entry => {
+        const action = entry.actions.find(action => action.name === name);
+        if (!action || (mode === 'auto' && mustAskConnectorAction(action)))
+            throw new Error('This choice is unavailable for this action.');
+        return connectorPermission(entry, action) === mode
+            ? entryRevision(entry) : save({ ...entry, ...connectorPermissionUpdate(entry, name, mode) });
+    });
 }
 
 async function setSelectedActions(id: string, names: readonly string[], revision?: string) {
@@ -573,7 +635,14 @@ async function setSelectedActions(id: string, names: readonly string[], revision
     await withCurrentEntry(expectEntry(id, revision), entry => {
         if (selectedActions.some(name => !entry.actions.some(action => action.name === name)))
             throw new Error('Check this connector again before choosing what it can do.');
-        save({ ...entry, selectedActions });
+        save({ ...entry, selectedActions, actionModes: Object.fromEntries(
+            [
+            ...Object.entries(entry.actionModes ?? {}).filter(([name]) => !entry.actions.some(action => action.name === name)
+                || (entry.selectedActions.includes(name) && selectedActions.includes(name))),
+            // Record turned-off actions so a later check can't switch them back on by default.
+            ...entry.actions.filter(action => !selectedActions.includes(action.name)).map(action => [action.name, 'off'] as const),
+        ],
+        ) });
     });
 }
 
@@ -594,8 +663,12 @@ async function check(id: string, input: { key?: string; revision?: string } = {}
         let actions: SavedAction[] = [];
         let status: ConnectorTestStatus = 'ready';
         try {
-            const raw = await withMcpSession(entry.url, key, session => session.list(), controller.signal);
+            const { raw, instructions } = await withMcpSession(entry.url, key, async session => {
+                const raw = await session.list();
+                return { raw, instructions: session.instructions(retainedKey && retainedKey !== key ? [retainedKey] : []) };
+            }, controller.signal);
             actions = discoverActions(entry, raw, key, retainedKey);
+            if (instructions) actions = actions.map(action => ({ ...action, instructions }));
             if (actions.some(action => action.calendar === 'calendar-invitation')) {
                 try {
                     for (const name of ['find_times', 'check_time', 'find_invitation'] as const) {
@@ -618,11 +691,7 @@ async function check(id: string, input: { key?: string; revision?: string } = {}
                 next.requiresKey = latest.requiresKey || Boolean(key);
                 next.credentialFingerprint = fingerprint;
                 next.actions = actions;
-                // A first successful check turns on every read; anything that changes data stays off.
-                next.selectedActions = latest.actions.length ? latest.selectedActions.filter(name => {
-                    const approved = latest.actions.find(action => action.name === name);
-                    return approved && actions.some(action => action.name === name && sameAction(approved, action));
-                }) : defaultActionNames(actions);
+                Object.assign(next, discoveredConnectorPermissions(latest, actions, sameAction));
                 if (reconnect && (key || !next.requiresKey)) next.disconnected = false;
             }
             if (status === 'needs-key') next.requiresKey = true;
@@ -664,10 +733,14 @@ export function useConnectors() {
         error: computed(() => cloudMode.value ? cloud.error.value : storageError.value),
         connectors: computed(() => cloudMode.value ? cloud.list.value : connectors.value),
         pickerConnectors: computed(() => cloudMode.value ? cloud.list.value.filter(row => !row.retired) : pickerConnectors.value),
-        addCloudConnector: cloud.add, signInConnector: cloud.signIn, reloadCloudConnectors: cloud.reload,
+        addCloudConnector: cloud.add, renameCloudConnector: cloud.rename, undoAutomaticApproval: cloud.undoAutomaticApproval,
+        signInConnector: cloud.signIn, reloadCloudConnectors: cloud.reload,
         saveConnector,
         removeConnector: (id: string, revision?: string) =>
             cloudMode.value ? cloud.remove(id, revision) : removeConnector(id, revision),
+        setActionPermission: async (id: string, name: string, mode: ConnectorPermission, revision?: string) => {
+            await (cloudMode.value ? cloud.setActionPermission(id, name, mode, revision) : setActionPermission(id, name, mode, revision));
+        },
         setSelectedActions: (id: string, names: readonly string[], revision?: string) =>
             cloudMode.value ? cloud.approve(id, names, revision) : setSelectedActions(id, names, revision),
         disconnect: (id: string, revision?: string) =>

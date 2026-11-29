@@ -158,6 +158,8 @@ export interface ToolDefinition {
         descriptionHint?: string;
         defaultEnabled?: boolean;
         category?: string;
+        /** Host-only connection identity captured with an admitted Cloud connector tool. */
+        cloudConnector?: import('~~/shared/chat/cloud-connectors').CloudConnectorBinding;
     };
     runtime?: ToolRuntime;
 }

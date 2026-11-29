@@ -10,9 +10,9 @@ function isLocalFixture(url: URL) {
         && url.origin === process.env.OR3_CONNECTORS_E2E_ORIGIN;
 }
 
-export function connectorUrl(value: string, origin?: string): URL {
+export function connectorUrl(value: string, origin?: string, legacyMessages = false): URL {
     const url = new URL(value.trim());
-    if (url.href.length > 2048 || url.username || url.password || url.hash || url.search ||
+    if (url.href.length > 2048 || url.username || url.password || url.hash || (!legacyMessages && url.search) ||
         (origin && url.origin !== origin) || (!isLocalFixture(url) &&
         (url.protocol !== 'https:' || isBlockedWebhookAddress(url.hostname) || url.hostname.endsWith('.localhost'))))
         throw new Error('Invalid connector destination');
@@ -20,13 +20,16 @@ export function connectorUrl(value: string, origin?: string): URL {
 }
 
 /** Resolve and vet DNS in the dispatcher so authorization covers the actual socket. */
-export async function connectorFetch(url: URL, init: RequestInit = {}): Promise<Response> {
-    connectorUrl(url.href, url.origin);
+export async function connectorFetch(url: URL, init: RequestInit = {},
+    mcp?: { origin: string; legacyMessages?: boolean }): Promise<Response> {
+    connectorUrl(url.href, mcp?.origin ?? url.origin, mcp?.legacyMessages);
     try {
+        const signal = mcp && init.signal ? init.signal
+            : AbortSignal.any([...(init.signal ? [init.signal] : []), AbortSignal.timeout(8_000)]);
         const response = await safeFetch(url, {
             method: init.method, body: typeof init.body === 'string' ? init.body : undefined,
             headers: Object.fromEntries(new Headers(init.headers)),
-            signal: AbortSignal.any([init.signal ?? AbortSignal.timeout(8_000), AbortSignal.timeout(8_000)]),
+            signal,
             redirect: 'error', ...(isLocalFixture(url) ? {} : { dispatcher }),
         });
         return response as unknown as Response;

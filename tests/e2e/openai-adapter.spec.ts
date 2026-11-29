@@ -399,7 +399,7 @@ test('administrators can bound chat limits for the instance and workspace', asyn
     await page.goto('/admin/workspace');
     const workspaceId = await page.evaluate(async () => (await (await fetch('/api/auth/session')).json()).session.workspace.id as string);
     await expect(page.getByRole('heading', { name: 'Chat limits' })).toBeVisible();
-    await expect(page.getByLabel('Instance tool iterations')).toHaveValue('10');
+    await expect(page.getByLabel('Instance tool iterations')).toHaveValue('');
     await expect(page.getByLabel('Instance generated images')).toHaveValue('6');
     await page.getByLabel('Instance tool iterations').fill('4');
     await page.getByLabel('Instance generated images').fill('3');

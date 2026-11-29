@@ -1,21 +1,25 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { useRuntimeConfig } from '#imports';
 import type { H3Event } from 'h3';
-import type { CloudConnectorAction } from '~~/shared/chat/cloud-connectors';
+import type { CloudConnectorAction, ConnectorPermission } from '~~/shared/chat/cloud-connectors';
 import { getWorkspaceSettingsStore } from '../admin/stores/registry';
 import { getActiveSecretStore, type SecretMeta } from '../secrets/registry';
 import { changed, connectorFailure, type ConnectorAccess } from './access';
 
 export type Service = {
     id: string; revision: string; name: string; url: string; clientId?: string; issuer?: string;
-    actions: CloudConnectorAction[]; selectedActions: string[]; lastTestedAt: number | null; retired?: true;
+    anonymous?: true;
+    autoRegister?: true;
+    actions: CloudConnectorAction[]; selectedActions: string[]; actionModes?: Record<string, ConnectorPermission>; lastTestedAt: number | null; retired?: true;
 };
 export type Member = {
     grant: string | null; status: 'connected' | 'connecting' | 'disconnecting' | 'disconnected' | 'expired';
     account: string | null; accountId: string | null; lastUsedAt?: number;
-    failedTest?: { status: 'temporary-failure' | 'incompatible'; credentialId: string; credentialRevision: number };
+    lastTestedAt?: number;
+    autoActions?: Record<string, string>;
+    failedTest?: { status: 'temporary-failure' | 'incompatible'; credentialId?: string; credentialRevision?: number };
 };
-export type OAuthEndpoints = { issuer: string; token: string; revocation?: string; userinfo?: string };
+export type OAuthEndpoints = { issuer: string; token: string; revocation?: string; userinfo?: string; clientId?: string };
 export type Credential = {
     grant: string; accessToken: string; refreshToken?: string; expiresAt?: number; oauth?: OAuthEndpoints;
 };
@@ -45,9 +49,26 @@ export async function updateCatalog(settings: ReturnType<typeof openSettings>, p
 }
 
 export const emptyMember: Member = { grant: null, status: 'disconnected', account: null, accountId: null };
+export async function readMember(settings: ReturnType<typeof openSettings>, access: ConnectorAccess, service: Service) {
+    const stored = await settings.read(memberKey(service.id, access.userId), emptyMember);
+    if (!service.anonymous || stored.raw !== null) return stored;
+
+    // A public service starts with a stable member identity. Any stored record
+    // takes precedence, so disconnect can revoke this grant without a vault entry.
+    const bytes = createHash('sha256')
+        .update(JSON.stringify(['or3.anonymous-connector', access.workspaceId, access.userId, service.id])).digest();
+    bytes[6] = (bytes[6]! & 0x0f) | 0x80;
+    bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+    const hex = bytes.subarray(0, 16).toString('hex');
+    const grant = [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
+    const value: Member = { ...emptyMember, status: 'connected', grant };
+    return { raw: null, value };
+}
+
 export function connectedMember(previous: Member, account: string | null, accountId: string | null): Member {
     return { grant: accountId && previous.accountId === accountId && previous.grant ? previous.grant : randomUUID(),
-        status: 'connected', account, accountId, lastUsedAt: previous.lastUsedAt };
+        status: 'connected', account, accountId, lastUsedAt: previous.lastUsedAt,
+        autoActions: accountId && previous.accountId === accountId ? previous.autoActions : undefined };
 }
 
 // A missing or deleted vault entry can leave the member marked connected until the next operation.

@@ -8,6 +8,8 @@ import {
 import type { ToolCallInfo } from '~/utils/chat/uiMessages';
 import type { ToolCardMessage } from '~/utils/chat/tool-card-context';
 import ToolCallIndicator from '../ToolCallIndicator.vue';
+import { toolCallForDisplay } from '~/utils/chat/tool-routing';
+import { isConnectorToolName } from '~/utils/connectors/connector-result';
 import ToolCardSlot from './ToolCardSlot.vue';
 import DelegationActivity from '../DelegationActivity.vue';
 import { DELEGATE_CHAT_TOOL } from '~~/shared/chat/delegation';
@@ -18,11 +20,14 @@ const props = defineProps<{
 const emit = defineEmits<{ resize: [] }>();
 const blocks = computed(() => {
     const out: { calls: ToolCallInfo[]; binding?: ToolCardBinding; delegation?: boolean }[] = [];
-    for (const call of props.toolCalls) {
+    for (const rawCall of props.toolCalls) {
+        const call = toolCallForDisplay(rawCall);
+        if (!call) continue;
         if (call.name === DELEGATE_CHAT_TOOL) { out.push({ calls: [call], delegation: true }); continue; }
         const binding = resolveToolCard(call.name);
         const ready =
-            binding && (binding.renderWhile === 'always' || call.status === 'complete');
+            binding && (binding.renderWhile === 'always' || call.status === 'complete' ||
+                (isConnectorToolName(call.name) && typeof call.result === 'string'));
         if (ready && binding.placement === 'end') continue;
         if (ready) out.push({ calls: [call], binding });
         else {

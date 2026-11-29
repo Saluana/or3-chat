@@ -6,6 +6,7 @@ import { resolveSessionContext } from '../auth/session';
 import { getAuthWorkspaceStore } from '../auth/store/registry';
 import { checkRateLimit } from '../utils/rate-limit';
 import { isSsrAuthEnabled } from '../utils/auth/is-ssr-auth-enabled';
+import { isServerProjectExecutionSupported } from '../utils/chat/project-policy';
 import { canonicalHistoryContext } from '../utils/chat/canonical-history-context';
 import { cloudConnectorMessages, type CloudConnectorFailure } from '~~/shared/chat/cloud-connectors';
 
@@ -38,7 +39,7 @@ export function connectorAccess(session: SessionContext | null) {
 }
 export type ConnectorAccess = ReturnType<typeof connectorAccess>;
 
-export async function requireConnectorThread(access: ConnectorAccess, threadId: unknown, signal: AbortSignal) {
+export async function requireConnectorThread(access: ConnectorAccess, threadId: unknown, signal: AbortSignal, options: { allowProject?: boolean } = {}) {
     signal.throwIfAborted();
     if (typeof threadId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(threadId)) throw denied();
     await access.authorize();
@@ -48,19 +49,20 @@ export async function requireConnectorThread(access: ConnectorAccess, threadId: 
         signal, permission: 'workspace.write' });
     const result = await history.read({ kind: 'thread', thread_id: threadId });
     if (result.status !== 'ok' || result.thread?.id !== threadId || result.thread.deleted) throw denied();
+    if (!options.allowProject && !isServerProjectExecutionSupported(result)) throw denied();
     await access.authorize();
     signal.throwIfAborted();
-    return { history, thread: result.thread, projectOwnership: result.project_ownership };
+    return { history, thread: result.thread };
 }
 
-export async function connectorRequestAccess(event: H3Event, compareTab: boolean) {
+export async function connectorRequestAccess(event: H3Event, compareTab: boolean, rateScope = 'cloud-connectors') {
     setResponseHeader(event, 'Cache-Control', 'no-store');
     setResponseHeader(event, 'Referrer-Policy', 'no-referrer');
     if (!isSsrAuthEnabled(event)) throw createError({ statusCode: 404 });
     const access = connectorAccess(await resolveSessionContext(event));
     if (compareTab && getHeader(event, 'x-or3-account') !== JSON.stringify([access.provider, access.userId, access.workspaceId]))
         throw changed();
-    if (!await checkRateLimit('cloud-connectors:' + access.userId, { max: 60, window: 60 })) {
+    if (!await checkRateLimit(rateScope + ':' + access.userId, { max: 60, window: 60 })) {
         setResponseHeader(event, 'Retry-After', 60);
         throw createError({ statusCode: 429, statusMessage: 'Too many connector requests. Wait a minute and try again.' });
     }

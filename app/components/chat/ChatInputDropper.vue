@@ -1522,7 +1522,7 @@ const effectiveToolsFor = (modelId: string) => {
     const project = projectToolSettings.value;
     if (project === 'unavailable' || (props.threadId && project === undefined)) return [];
     return filterTurnTools(selectedToolDefinitions.value, modelId, {
-        project, foreground: Boolean(project) || !canRunBackgroundTools.value,
+        project, cloud: runtimeConfig.public.ssrAuthEnabled === true, foreground: Boolean(project) || !canRunBackgroundTools.value,
     });
 };
 const blockedToolNames = computed(() => {

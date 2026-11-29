@@ -1,4 +1,6 @@
+import { ToolRoundLimitSchema } from '~~/shared/chat/chat-limits';
 import { DEFAULT_FAST_MODEL, FastModelSchema } from '~~/shared/ai/fast-model';
+import { DEFAULT_OPENROUTER_DECISION_MODEL, OpenRouterDecisionModelSchema } from '~~/shared/ai/decision-model';
 /**
  * @module composables/chat/useAiSettings
  *
@@ -69,13 +71,16 @@ export interface AiSettingsV1 {
     version: 1;
     /** The fast model for titles, editor autocomplete and project memory; named for its original use. */
     titleGenerationModel: string;
+    decisionModel: string;
     masterSystemPrompt: string;
     defaultModelMode: 'lastSelected' | 'fixed';
     fixedModelId: string | null;
     defaultModelVariant: OpenRouterModelVariant;
     /** Null means the full advertised model capacity; values remain independent of model selection. */
     maxContextTokens: number | null;
+    maxToolRounds: number | null;
     defaultToolsEnabled: boolean;
+    experimentalToolRouting: boolean;
     autoCompactContext: boolean;
     /** Estimated context usage that triggers automatic compaction, in 10% steps. */
     autoCompactThresholdPercent: number;
@@ -86,6 +91,10 @@ export interface CapturedContextPreference {
     readonly db: Or3DB;
     readonly workspaceGeneration: number;
     readonly maxContextTokens: number | null;
+    readonly maxToolRounds: number | null;
+    readonly experimentalToolRouting: boolean;
+    readonly decisionModel: string;
+    readonly fastModel: string;
 }
 
 const AI_SETTINGS_KV_KEY = 'ai_settings';
@@ -97,12 +106,15 @@ export const AI_SETTINGS_STORAGE_KEY = LEGACY_STORAGE_KEY;
 export const DEFAULT_AI_SETTINGS: AiSettingsV1 = {
     version: 1,
     titleGenerationModel: DEFAULT_FAST_MODEL,
+    decisionModel: DEFAULT_OPENROUTER_DECISION_MODEL,
     masterSystemPrompt: '',
     defaultModelMode: 'lastSelected',
     fixedModelId: null,
     defaultModelVariant: DEFAULT_MODEL_VARIANT,
     maxContextTokens: null,
+    maxToolRounds: null,
     defaultToolsEnabled: false,
+    experimentalToolRouting: false,
     autoCompactContext: false,
     autoCompactThresholdPercent: 80,
 };
@@ -147,17 +159,21 @@ export function sanitizeAiSettings(
             ? coerceStringOrNull(inObj.fixedModelId)
             : null;
 
+    const toolRounds = ToolRoundLimitSchema.safeParse(inObj.maxToolRounds);
     return {
         version: 1,
         titleGenerationModel: FastModelSchema.safeParse(inObj.titleGenerationModel).data ?? defaults.titleGenerationModel,
+        decisionModel: OpenRouterDecisionModelSchema.safeParse(inObj.decisionModel).data ?? defaults.decisionModel,
         masterSystemPrompt,
         defaultModelMode,
         fixedModelId: fixedModelId ?? defaults.fixedModelId,
         maxContextTokens: typeof inObj.maxContextTokens === 'number' && Number.isSafeInteger(inObj.maxContextTokens) && inObj.maxContextTokens > 0
             ? inObj.maxContextTokens : null,
+        maxToolRounds: toolRounds.success ? toolRounds.data : defaults.maxToolRounds,
         autoCompactThresholdPercent: isAutoCompactThreshold(inObj.autoCompactThresholdPercent)
             ? inObj.autoCompactThresholdPercent : defaults.autoCompactThresholdPercent,
         defaultToolsEnabled: typeof inObj.defaultToolsEnabled === 'boolean' ? inObj.defaultToolsEnabled : defaults.defaultToolsEnabled,
+        experimentalToolRouting: inObj.experimentalToolRouting === true,
         autoCompactContext: typeof inObj.autoCompactContext === 'boolean' ? inObj.autoCompactContext : defaults.autoCompactContext,
         defaultModelVariant: sanitizeModelVariant(
             inObj.defaultModelVariant,
@@ -240,20 +256,20 @@ async function captureContextPreference(): Promise<CapturedContextPreference> {
     const workspaceGeneration = getWorkspaceGeneration();
     await loadSettings();
     assertSettingsOrigin(db, workspaceGeneration, 'captured');
-    let maximum: number | null;
+    let current: AiSettingsV1;
     try {
         // Use the existing strict read owner. getKvByName's UI fallback cannot
         // distinguish a missing preference from a failed read, and an in-memory
         // settings value can lag a write from another tab or sync handle.
         const { row } = await getKvRecordByName(AI_SETTINGS_KV_KEY, db);
-        maximum = row?.value
-            ? sanitizeAiSettings(JSON.parse(row.value) as unknown).maxContextTokens
-            : DEFAULT_AI_SETTINGS.maxContextTokens;
+        current = row?.value ? sanitizeAiSettings(JSON.parse(row.value) as unknown) : DEFAULT_AI_SETTINGS;
     } catch (error) {
         throw new Error('Maximum context preference could not be read. Retry settings.', { cause: error });
     }
     assertSettingsOrigin(db, workspaceGeneration, 'captured');
-    return Object.freeze({ db, workspaceGeneration, maxContextTokens: maximum });
+    return Object.freeze({ db, workspaceGeneration, maxContextTokens: current.maxContextTokens,
+        maxToolRounds: current.maxToolRounds, experimentalToolRouting: current.experimentalToolRouting, decisionModel: current.decisionModel,
+        fastModel: current.titleGenerationModel });
 }
 
 /** Serialize calls within a navigation origin; a new workspace generation never waits on an old hook. */

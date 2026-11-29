@@ -1,4 +1,4 @@
-/** Cloud connections currently require a saved sign-in or key. This service is anonymous. */
+/** This service is public and can be added to Cloud with signIn: 'none'. */
 export const microsoftLearn = {
     name: 'Microsoft Learn',
     url: 'https://learn.microsoft.com/api/mcp',

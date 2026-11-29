@@ -21,6 +21,10 @@ A settings change applies to the next generation, not an already admitted
 foreground or background loop. See [chat lifecycle](/documentation/architecture/chat-lifecycle)
 and [model catalog](/documentation/auth/models-service) for those boundaries.
 
+## Tool round limit
+
+Native chat replies can use as many tool rounds as needed by default. Open **Tool round limit** under Advanced to set an optional maximum of 1–100 rounds per reply. Clear the field and select **Save limit** to restore Unlimited. A round is one model request that can discover or call several tools. The limit applies to new replies on static and Cloud, including background jobs. Cloud workspace and instance limits still apply. **Stop** ends a reply at any time.
+
 ## Workspace loading and migration recovery
 
 Existing settings consumers clear their former workspace values and load the

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { createError } from 'h3';
 import { containsConnectorKey } from '~/utils/connectors/credential-echo';
 import { connectorFetch, connectorJson, connectorUrl } from './destination';
 import { connectorFailure } from './access';
@@ -56,14 +57,48 @@ export async function discoverSignIn(service: Service, authorize: () => Promise<
     const scopeChallenge = /(?:^|[ ,])scope="([^"]+)"/i.exec(challenge ?? '')?.[1];
     const scopes = scopeChallenge ?? (Array.isArray(protectedResource.scopes_supported)
         ? protectedResource.scopes_supported.filter(value => typeof value === 'string').join(' ') : '');
-    return { authorizeUrl, scopes: scopes.slice(0, 1024), issuerParameter: authorizationServer.authorization_response_iss_parameter_supported === true,
+    return { authorizeUrl, registrationEndpoint: authorizationServer.registration_endpoint,
+        scopes: scopes.slice(0, 1024), issuerParameter: authorizationServer.authorization_response_iss_parameter_supported === true,
         oauth: { issuer, token, revocation: endpoint(authorizationServer.revocation_endpoint), userinfo: endpoint(authorizationServer.userinfo_endpoint) } };
 }
 
+export async function registerSignInClient(authorization: Awaited<ReturnType<typeof discoverSignIn>>, redirect: string,
+    authorize: () => Promise<void>) {
+    const registration = authorization.registrationEndpoint;
+    if (typeof registration !== 'string')
+        throw createError({ statusCode: 422, statusMessage: 'This service requires a sign-in setup. Ask a workspace admin for help.' });
+    await authorize();
+    try {
+        const response = await connectorFetch(connectorUrl(registration, new URL(authorization.oauth.issuer).origin), {
+            method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' },
+            body: JSON.stringify({
+                client_name: 'OR3 Chat',
+                redirect_uris: [redirect],
+                grant_types: ['authorization_code', 'refresh_token'],
+                response_types: ['code'],
+                token_endpoint_auth_method: 'none',
+            }),
+        });
+        if (!response.ok) {
+            await response.body?.cancel();
+            throw new Error('Registration rejected');
+        }
+        const result = await connectorJson(response);
+        const clientId = result.client_id;
+        if (typeof clientId !== 'string' || !clientId.trim() || clientId.length > 512 || /[\p{C}]/u.test(clientId) ||
+            (result.token_endpoint_auth_method !== undefined && result.token_endpoint_auth_method !== 'none') ||
+            (result.redirect_uris !== undefined && (!Array.isArray(result.redirect_uris) ||
+                result.redirect_uris.length !== 1 || result.redirect_uris[0] !== redirect))) throw new Error('Invalid registration');
+        return clientId;
+    } catch {
+        throw createError({ statusCode: 502, statusMessage: 'Could not set up sign-in with this service. Try again or ask a workspace admin for help.' });
+    }
+}
+
 export function signInUrl(authorization: Awaited<ReturnType<typeof discoverSignIn>>, service: Service,
-    redirect: string, state: string, verifier: string) {
+    clientId: string, redirect: string, state: string, verifier: string) {
     const url = new URL(authorization.authorizeUrl);
-    url.search = new URLSearchParams({ response_type: 'code', client_id: service.clientId!, redirect_uri: redirect,
+    url.search = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: redirect,
         state, code_challenge: pkceHash(verifier), code_challenge_method: 'S256', resource: service.url,
         ...(authorization.scopes ? { scope: authorization.scopes } : {}) }).toString();
     return url.href;
@@ -75,10 +110,12 @@ function bearerValue(value: unknown) {
 }
 
 async function exchange(service: Service, oauth: OAuthEndpoints, parameters: Record<string, string>, authorize: () => Promise<void>) {
+    const clientId = oauth.clientId ?? service.clientId;
+    if (!clientId) throw connectorFailure('temporary-failure');
     await authorize();
     const reply = await connectorFetch(connectorUrl(oauth.token, new URL(oauth.issuer).origin), {
         method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
-        body: new URLSearchParams({ ...parameters, client_id: service.clientId!, resource: service.url }).toString(),
+        body: new URLSearchParams({ ...parameters, client_id: clientId, resource: service.url }).toString(),
     });
     const result = await connectorJson(reply);
     if (!reply.ok && (result.error === 'invalid_grant' || result.error === 'invalid_token')) return null;
@@ -126,12 +163,14 @@ export async function refreshCredential(service: Service, credential: Credential
 
 export async function revokeCredential(service: Service, credential: Credential, authorize: () => Promise<void>) {
     if (!credential.oauth?.revocation) return;
+    const clientId = credential.oauth.clientId ?? service.clientId;
+    if (!clientId) throw connectorFailure('temporary-failure');
     const destination = connectorUrl(credential.oauth.revocation, new URL(credential.oauth.issuer).origin);
     for (const [kind, token] of [['refresh_token', credential.refreshToken], ['access_token', credential.accessToken]]) {
         if (!token) continue;
         await authorize();
         const response = await connectorFetch(destination, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
-            body: new URLSearchParams({ client_id: service.clientId!, token, token_type_hint: kind! }).toString() });
+            body: new URLSearchParams({ client_id: clientId, token, token_type_hint: kind! }).toString() });
         await response.body?.cancel();
         if (!response.ok) throw connectorFailure('temporary-failure');
     }

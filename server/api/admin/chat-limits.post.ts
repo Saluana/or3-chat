@@ -24,13 +24,14 @@ export default defineEventHandler(async event => {
         if (!isSuperAdmin(context)) throw createError({ statusCode: 403 });
         if (!limits || !revision) throw createError({ statusCode: 400, statusMessage: 'Instance limits and revision are required.' });
         return saveSiteSettings(useRuntimeConfig(event), [
-            { key: 'OR3_CHAT_TOOL_ITERATIONS', value: String(limits.toolIterations) },
+            { key: 'OR3_CHAT_TOOL_ITERATIONS', value: String(limits.toolIterations ?? 0) },
             { key: 'OR3_CHAT_GENERATED_IMAGES', value: String(limits.generatedImages) },
         ], revision);
     }
     const target = resolveAdminWorkspaceTarget(context, workspaceId);
     const instance = instanceChatLimits(event);
-    if (limits && (limits.toolIterations > instance.toolIterations || limits.generatedImages > instance.generatedImages))
+    if (limits && ((limits.toolIterations !== null && instance.toolIterations !== null &&
+        limits.toolIterations > instance.toolIterations) || limits.generatedImages > instance.generatedImages))
         throw createError({ statusCode: 400, statusMessage: 'Workspace limits cannot exceed the instance limits.' });
     await getWorkspaceSettingsStore(event).set(target, CHAT_LIMITS_KEY, JSON.stringify(limits));
     return { ok: true };

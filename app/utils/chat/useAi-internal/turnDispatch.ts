@@ -274,7 +274,7 @@ export function createTurnDispatch(ports: {
             }
             const durableDelegation = canUseDurableDelegation(enabledToolDefs, delegationDefaults,
                 allowBackgroundStreaming && browserToolCapability?.durableDelegation === true);
-            return await runPreparedNative({ requestScope, userDbMsg, assistantDbMsg, newStreamId, modelId, orMessages, modalities, reasoning, contextPolicy, enabledToolDefs, foregroundToolDefs, allowBackgroundStreaming, startedAt, reviewedLossyMessages, delegationDefaults, durableDelegation, recoveryInput: { ...sendMessagesParams, content }, projectQuery: persistedUserText, advertisedToolDefs, stopAcceptanceHeartbeat });
+            return await runPreparedNative({ requestScope, userDbMsg, assistantDbMsg, newStreamId, modelId, orMessages, modalities, reasoning, contextPolicy, enabledToolDefs, foregroundToolDefs, allowBackgroundStreaming, startedAt, reviewedLossyMessages, delegationDefaults, durableDelegation, recoveryInput: { ...sendMessagesParams, content }, projectQuery: persistedUserText, advertisedToolDefs, stopAcceptanceHeartbeat, capturedPreference: preparation.model.capturedPreference });
         } catch (err) {
             if (err instanceof Error && err.name === 'AbortError') {
                 if (isDetached()) {

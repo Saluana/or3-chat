@@ -93,6 +93,8 @@ async function setupChat(page: Page, baseURL: string, name: string, resource: st
     await signIntoOr3(page, baseURL);
     await openConnectors(page);
     await addConnector(page, name, resource);
+    // Sign-in happens on the connector's Configure page.
+    await connector(page, name).getByRole('button', { name: 'Configure ' + name }).click();
     await connector(page, name).getByRole('button', { name: 'Sign in to ' + name }).click();
     await finishSignIn(page);
     await expect(input(page)).toBeVisible();
@@ -101,7 +103,7 @@ async function setupChat(page: Page, baseURL: string, name: string, resource: st
     await page.getByRole('menuitem', { name: 'Test', exact: true }).click();
     await connector(page, name).getByRole('button', { name: 'Configure ' + name }).click();
     // The first successful check turns on every read.
-    await expect(connector(page, name).getByRole('switch', { name: 'Search notes' })).toBeChecked();
+    await expect(connector(page, name).getByRole('combobox', { name: 'Search notes' })).toHaveValue('auto');
     await button(page, 'Close dashboard').click();
     await enable(page, name);
 }
@@ -334,8 +336,10 @@ for (const order of ['oldest', 'newest'] as const) {
         await expect(input(other)).toBeVisible();
         await openConnectors(other);
         await expect(connector(other, second)).toBeVisible();
+        await connector(page, first).getByRole('button', { name: 'Configure ' + first }).click();
         await connector(page, first).getByRole('button', { name: 'Sign in to ' + first }).click();
         await expect(page.getByRole('link', { name: 'Continue as alice' })).toBeVisible();
+        await connector(other, second).getByRole('button', { name: 'Configure ' + second }).click();
         await connector(other, second).getByRole('button', { name: 'Sign in to ' + second }).click();
         await expect(other.getByRole('link', { name: 'Continue as bob' })).toBeVisible();
         const outcomes: string[] = [];

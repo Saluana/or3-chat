@@ -34,8 +34,12 @@
  */
 
 import { createOrRefFile } from '~/db/files';
+import { showConnectorApproval, type ConnectorReviewContext } from '~/utils/connectors/action-review';
 import { onConnectorReadInterrupted, offerInterruptedConnectorRead, type ConnectorReadContext } from '~/utils/connectors/read-recovery';
+import { connectorUncertainResult } from '~~/shared/chat/cloud-connectors';
 import { isConnectorToolName } from '~/utils/connectors/connector-result';
+import { TOOL_ROUTING_TOOL, parseToolRoutingCall } from '~~/shared/chat/tool-routing';
+import type { prepareToolRouting } from '~/utils/chat/tool-routing';
 import { readChatToolPreferences } from '~/utils/chat/tool-preferences';
 import type { useToolRegistry } from '~/utils/chat/tool-registry';
 import { captureChatMediaScope } from '~/utils/chat/media-scope';
@@ -215,6 +219,7 @@ export type ForegroundStreamContext = {
     contextPolicy?: ContextRequestPolicy;
     onProviderAccepted?: () => void;
     tools?: ToolDefinition[];
+    toolRouting?: Awaited<ReturnType<typeof prepareToolRouting>>;
     abortSignal: AbortSignal;
     assistantId: string;
     parentTurnId?: string;
@@ -649,7 +654,7 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
                             argumentFingerprint: decision.fingerprint,
                             state: 'running',
                         });
-                        const context: ConnectorReadContext = {
+                        const context: ConnectorReadContext & ConnectorReviewContext = {
                             projectId: ctx.projectContext?.projectId ?? null,
                             subject: null,
                             workspaceId: ctx.workspaceId ?? null,
@@ -658,6 +663,14 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
                             callId: toolCall.id,
                             requestId: ctx.streamId,
                             abortSignal: ctx.abortSignal,
+                            [showConnectorApproval]: async preview => {
+                                ctx.abortSignal.throwIfAborted();
+                                ctx.activeToolCalls.set(toolCall.id, { ...ctx.activeToolCalls.get(toolCall.id)!, result: preview });
+                                const toolCalls = Array.from(ctx.activeToolCalls.values());
+                                await ctx.persistAssistant({ content: current.text,
+                                    reasoning: current.reasoning_text ?? null, toolCalls, requireCurrent: true });
+                                current.toolCalls = toolCalls;
+                            },
                             [onConnectorReadInterrupted]: read => {
                                 interruptedRead = { ...read, argumentFingerprint: decision.fingerprint };
                             },
@@ -667,7 +680,9 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
                                 reasoningEffort: ctx.reasoning?.effort ?? null,
                             },
                         };
-                        execution = await ctx.toolRegistry.executeTool(
+                        execution = toolCall.function.name === TOOL_ROUTING_TOOL && ctx.toolRouting
+                            ? await ctx.toolRouting.execute(toolCall.function.arguments, context)
+                            : await ctx.toolRegistry.executeTool(
                             toolCall.function.name,
                             toolCall.function.arguments,
                             context,
@@ -691,12 +706,16 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
                         toolResultText = execution.result || '';
                     }
                     const projectedResult = projectToolResult(toolResultText);
+                    const routed = toolCall.function.name === TOOL_ROUTING_TOOL ? parseToolRoutingCall(toolCall.function.arguments) : undefined;
+                    const uncertainConnectorWrite = isConnectorToolName(routed?.action === 'call' ? routed.name : toolCall.function.name) &&
+                        execution.result === connectorUncertainResult();
 
                     const completedTool: ToolCallInfo = {
                         id: toolCall.id,
                         name: toolCall.function.name,
                         status: toolStatus,
-                        outcome: ctx.abortSignal.aborted ? 'canceled'
+                        outcome: uncertainConnectorWrite ? 'unresolved'
+                            : ctx.abortSignal.aborted ? 'canceled'
                             : execution.timedOut ? 'timed_out'
                             : execution.error ? 'failed' : 'completed',
                         executionReceipt: ctx.activeToolCalls.get(toolCall.id)?.executionReceipt,
@@ -739,7 +758,7 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
                         // Both writes must be durable before the next request.
                         const receipt = completedTool.executionReceipt;
                         if (receipt) completedTool.executionReceipt = { ...receipt,
-                            state: ctx.abortSignal.aborted || execution.timedOut ? 'unresolved' : 'settled' };
+                            state: uncertainConnectorWrite || ctx.abortSignal.aborted || execution.timedOut ? 'unresolved' : 'settled' };
                         const completedToolCalls = Array.from(ctx.activeToolCalls.values(), call =>
                             call.id === toolCall.id ? completedTool : call);
                         await ctx.persistAssistant({

@@ -22,6 +22,7 @@ import { placeHistoryTools } from '~/utils/chat/history-placement';
 import { inferMimeFromUrl } from '~/utils/chat/files';
 import { acceptsImageInput, unsupportedImageInputMessage } from '~/utils/modelCatalog';
 import { useAiSettings } from '~/composables/chat/useAiSettings';
+import { toolsWithToolRouting } from '~~/shared/chat/tool-routing';
 import { missingConnectorKeys } from '~/composables/connectors/useConnectors';
 import { isConnectorToolName } from '~/utils/connectors/connector-result';
 import { useModelStore } from '~/composables/chat/useModelStore';
@@ -477,7 +478,8 @@ export function createTurnPreparation(ports: {
         let orMessages = await buildOpenRouterMessagesForSend({ effectiveMessages: sanitizedEffectiveMessages,
             assistantHashes, prevAssistantId: prevAssistant?.id, contextHashes: context_hashes,
             fileHashes: Array.isArray(file_hashes) ? file_hashes : [], maxImageInputs: 5, imageInclusionPolicy: 'all',
-            acceptsImageInput: imageInput, signal: preparationSignal });
+            acceptsImageInput: imageInput, signal: preparationSignal,
+            toolRouting: capturedPreference.experimentalToolRouting });
         const preparation: ChatSendPreparation = { requestId, workspaceId: requestScope.workspaceId,
             workspaceGeneration, model: modelId, messages: JSON.parse(JSON.stringify(orMessages)) as ChatSendPreparation['messages'],
             editorDoc: sendMessagesParams.editorDoc, signal: preparationSignal };
@@ -503,14 +505,15 @@ export function createTurnPreparation(ports: {
             modelSupportsTools ? filterTurnTools(toolRegistry.getEnabledDefinitions({
                 workspaceId: requestScope.workspaceId, threadId: admissionThreadId,
             }, preferences).filter(tool => keepTool(tool) && !options.excludedTools?.includes(tool.function.name)),
-            readiness.modelId, { project: projectSettings }) : [];
+            readiness.modelId, { project: projectSettings, cloud: ports.ssrAuthEnabled() }) : [];
         const { preferences: chatToolPreferences, revision: reviewedToolRevision } = await readChatToolPreferenceSnapshot(
             requestScope.originDb, preparationThreadId, toolDraftId);
         const connectorDraft = !preparationThreadId && hasConnectorGrant(chatToolPreferences);
         const missingBeforeAdvertisement = connectorDraft ? undefined : checkConnectorKeys(chatToolPreferences);
         if (missingBeforeAdvertisement) return missingBeforeAdvertisement;
         const advertisedToolDefs = JSON.parse(JSON.stringify(getTurnTools(chatToolPreferences))) as ToolDefinition[];
-        const connectorForeground = ports.ssrAuthEnabled() && advertisedToolDefs.some(tool => isConnectorToolName(tool.function.name));
+        const connectorForeground = (ports.ssrAuthEnabled() || capturedPreference.experimentalToolRouting) &&
+            advertisedToolDefs.some(tool => isConnectorToolName(tool.function.name));
         let enabledToolDefs = await placeHistoryTools(advertisedToolDefs, { background: !connectorForeground && !options.forceForeground && backgroundStreamingAllowed.value,
             threadId: preparationThreadId, signal: preparationSignal });
         const hasBrowserTools = enabledToolDefs.some((tool) => tool.runtime === 'client');
@@ -521,9 +524,10 @@ export function createTurnPreparation(ports: {
             && modalities.length === 1 && modalities[0] === 'text';
         enabledToolDefs = placeServerModelSearch(enabledToolDefs, allowBackgroundStreaming && browserToolCapability?.serverModelSearch === true);
         const foregroundToolDefs = filterTurnTools(enabledToolDefs, readiness.modelId, { foreground: true });
+        const executionTools = allowBackgroundStreaming ? enabledToolDefs : foregroundToolDefs;
+        const providerTools = capturedPreference.experimentalToolRouting ? toolsWithToolRouting(executionTools) : executionTools;
         const providerPreparation = { projectContext: requestScope.projectContext, model: modelId, orMessages, modalities, reasoning,
-            tools: (allowBackgroundStreaming ? enabledToolDefs : foregroundToolDefs).length
-                ? (allowBackgroundStreaming ? enabledToolDefs : foregroundToolDefs) : undefined,
+            tools: providerTools.length ? providerTools : undefined,
             contextPolicy, signal: preparationSignal };
         const lossyScope = { db: requestScope.originDb, generation: workspaceGeneration,
             threadId: preparationThreadId, sourceFingerprint };
@@ -578,7 +582,7 @@ export function createTurnPreparation(ports: {
                 captureAction: () => { hadPreparationAction ||= typeof hooks.hasAction === 'function' && Boolean(hooks.hasAction('ai.chat.send:action:before')); },
                 hadAction: () => hadPreparationAction, hadFilter: () => hadPreparationFilter,
                 markFilter: () => { hadPreparationFilter = true; } },
-            model: { startedAt, modelId, reasoning, contextPolicy, systemMessage, effectiveMessages, orMessages,
+            model: { startedAt, modelId, reasoning, contextPolicy, systemMessage, effectiveMessages, orMessages, capturedPreference,
                 prepared, modalities, chatToolPreferences, advertisedToolDefs: advertisedToolDefs.filter(keepTool),
                 enabledToolDefs: enabledToolDefs.filter(keepTool), browserToolCapability, allowBackgroundStreaming,
                 foregroundToolDefs: foregroundToolDefs.filter(keepTool), reviewedLossyMessages },

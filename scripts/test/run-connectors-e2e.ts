@@ -69,6 +69,9 @@ try {
     const origin = server.url.origin;
     const fixtures = {
         open: startConnectorFixture({ origin }),
+        unlabelled: startConnectorFixture({ origin, mode: 'unlabelled' }),
+        'routing-notes': startConnectorFixture({ origin }),
+        'routing-other': startConnectorFixture({ origin, mode: 'unlabelled' }),
         calendar: startConnectorFixture({ origin, mode: 'calendar' }),
         'calendar-recovery': startConnectorFixture({ origin, mode: 'calendar', key: fixtureKey,
             alternateCalendarKey: fixtureKey + '-alternate' }),

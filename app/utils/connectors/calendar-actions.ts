@@ -1,6 +1,8 @@
+import { serializeConnectorResult } from './connector-result';
 import { z } from 'zod';
 import { asConnectorRecord } from './mcp-client';
 import { containsConnectorKey } from './credential-echo';
+import { looksHighImpact } from '../../../shared/chat/cloud-connectors';
 
 const display = z.string().trim().min(1).max(160).regex(/^[^\p{Cc}\p{Bidi_Control}]+$/u);
 const slotId = z.string().regex(/^[A-Za-z0-9_.:-]{1,128}$/);
@@ -46,18 +48,25 @@ export function readCalendarResult(value: unknown) {
     return result.success ? result.data : null;
 }
 
+export function isHighImpactConnectorDefinition(value: Record<string, unknown>) {
+    const hints = asConnectorRecord(value.annotations);
+    const title = typeof value.title === 'string' && value.title.trim() ? value.title : hints?.title;
+    return hints?.destructiveHint === true ||
+        looksHighImpact(String(value.name), String(value.description ?? ''), typeof title === 'string' ? title : '');
+}
+
 export function calendarOperation(value: Record<string, unknown>) {
     if (asConnectorRecord(value._meta)?.['or3.chat/calendar'] !== 1 ||
         asConnectorRecord(value.execution)?.taskSupport === 'required' ||
         asConnectorRecord(value.inputSchema)?.type !== 'object') return;
     const read = asConnectorRecord(value.annotations)?.readOnlyHint;
     if (value.name === 'send_invitation' && read === false) return 'calendar-invitation';
-    if (read !== true) return;
+    if (read !== true || isHighImpactConnectorDefinition(value)) return;
     if (value.name === 'find_times') return 'calendar-times';
     if (value.name === 'check_time' || value.name === 'find_invitation') return value.name;
 }
 
-export { calendarProposalParameters } from '~~/shared/chat/cloud-connectors';
+export { calendarProposalParameters } from '../../../shared/chat/cloud-connectors';
 
 export function calendarSlotOffset(slot: CalendarSlot) {
     const format = new Intl.DateTimeFormat('en-US', { timeZone: slot.timeZone, timeZoneName: 'longOffset' });
@@ -131,11 +140,16 @@ function readChoices(value: Record<string, unknown>, participants: z.infer<typeo
 export async function calendarModelResult(
     kind: CalendarResult['kind'], args: Record<string, unknown>, target: CalendarTarget | undefined,
     findTimes: (people: { organizer: string; guest: string }) => Promise<Record<string, unknown>>,
+    secrets: readonly string[] = [],
 ) {
     const participants = people.parse(args);
     if (kind === 'calendar-invitation' && !target) throw new Error('Invitations are unavailable for this chat.');
     const id = kind === 'calendar-invitation' ? slotId.parse(args.slotId) : undefined;
-    const choices = readChoices(await findTimes(participants), participants, target);
+    const reply = await findTimes(participants);
+    if (reply.isError === true) return serializeConnectorResult(reply, secrets);
+    if (secrets.some(secret => containsConnectorKey(reply, secret)))
+        throw new Error('The calendar reply could not be verified.');
+    const choices = readChoices(checkedCalendarReply(reply), participants, target);
     if (kind === 'calendar-times') return JSON.stringify({
         kind, choices, text: 'Available times are shown in a card. Use a returned slot ID to propose an invitation if requested.',
     });

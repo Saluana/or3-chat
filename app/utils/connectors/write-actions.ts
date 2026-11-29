@@ -1,4 +1,11 @@
 import { z } from 'zod';
+import { getActiveWorkspaceId, type Or3DB } from '~/db/client';
+import type { Message } from '~/db/schema';
+import { getWriteTxTableNames, nextClock, nowSec } from '~/db/util';
+import { generateHLC } from '~/core/sync/hlc';
+import type { ToolCallInfo } from '~/utils/chat/uiMessages';
+import { prepareToolResultStorage } from '~~/shared/chat/tool-result-artifact';
+import type { ConnectorRequestCard } from '~~/shared/chat/cloud-connectors';
 import { createRuntimeUuid } from '~~/shared/runtime-id';
 import { readCalendarResult, sameCalendarSlot, type CalendarChoices, type Invitation } from './calendar-actions';
 import { readCalendarCredentialTag } from './calendar-credential-binding';
@@ -91,16 +98,16 @@ export function approveCalendarWrite(
             credentialFingerprint: connection.credentialFingerprint,
         };
         save(key, approved);
-        let dispatched = false;
+        const dispatch = { dispatched: false };
         let result: Awaited<ReturnType<CalendarWriteConnection['book']>>;
         try {
             result = await connection.book(invitation, approved.requestId, () => {
                 signal.throwIfAborted();
                 save(key, { ...approved, phase: 'sending' });
-                dispatched = true;
+                dispatch.dispatched = true;
             });
         } catch {
-            if (!dispatched) {
+            if (!dispatch.dispatched) {
                 save(key, { ...approved, phase: 'failed' });
                 return;
             }
@@ -115,3 +122,32 @@ export function approveCalendarWrite(
 }
 
 export { bookCalendarInvitation, findCalendarInvitation } from './calendar-protocol';
+
+type SavedCall = { assistant: Message; data: Record<string, unknown>; calls: ToolCallInfo[]; call: ToolCallInfo };
+type SavedCallLocation = ConnectorRequestCard & { threadId: string; toolName: string };
+
+export async function replaceSavedConnectorResult(db: Or3DB, location: SavedCallLocation, result: string,
+    load: () => Promise<SavedCall>, assertCurrent: () => void) {
+    const { threadId, messageId, callId } = location;
+    const storage = await prepareToolResultStorage(result, { threadId, parentAssistantId: messageId, callId });
+    const updates = (row: Message, data: Record<string, unknown>) =>
+        ({ data, updated_at: nowSec(), clock: nextClock(row.clock), hlc: generateHLC() });
+    await db.transaction('rw', getWriteTxTableNames(db, 'messages', { include: ['threads', 'kv'] }), async () => {
+        const { assistant, data, calls, call } = await load();
+        const linked = await db.messages.where('thread_id').equals(threadId).filter(row => {
+            const data = row.data as Record<string, unknown> | undefined;
+            return !row.deleted && row.role === 'tool' && data?.parent_assistant_id === messageId &&
+                data.tool_call_id === callId && data.tool_name === call.name && data.tool_status === call.status;
+        }).limit(2).toArray();
+        assertCurrent();
+        if (linked.length !== 1) throw new Error('The saved result is unavailable.');
+        const toolResult = linked[0]!;
+        if (storage.rows.length) await db.kv.bulkPut(storage.rows);
+        const completed: ToolCallInfo = { ...call, status: 'complete', outcome: 'completed',
+            error: undefined, result: storage.result, completedAt: Date.now() };
+        await db.messages.update(messageId, updates(assistant, { ...data,
+            tool_calls: calls.map(item => item.id === callId ? completed : item) }));
+        await db.messages.update(toolResult.id, updates(toolResult, { ...(toolResult.data as Record<string, unknown>),
+            content: storage.result, tool_status: 'complete', tool_error: null }));
+    });
+}

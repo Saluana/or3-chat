@@ -45,12 +45,17 @@ try {
     const port = probe.port!;
     await probe.stop(true);
     const child = Bun.spawn(['node', 'node_modules/@playwright/test/cli.js', 'test', 'tests/e2e/' + spec,
-        '--workers=1', '--reporter=line,json', '--retries=0', '--trace=off', '--output=' + output + '/browser', ...args.filter(arg => arg !== '--read-recovery')], {
+        '--workers=1', '--reporter=line,json', '--retries=0', '--trace=off', '--output=' + output + '/browser', ...args.filter(arg => arg !== '--read-recovery' && arg !== '--background-routing')], {
         stdout: 'inherit', stderr: 'inherit', env: {
             PATH: process.env.PATH, HOME: process.env.HOME, CI: 'true', TEST: 'true',
             TMPDIR: process.env.TMPDIR, PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH,
             DOTENV_CONFIG_PATH: join(dir, 'fixture.env'), PLAYWRIGHT_JSON_OUTPUT_FILE: join(output, 'playwright.json'),
             OR3_PRODUCTION_JOURNEY_TEST_HARNESS: 'true',
+            // All browser contexts share loopback, and multiple journeys reuse the bootstrap account.
+            NUXT_LIMITS_OPERATION_RATE_LIMITS: JSON.stringify({
+                'auth:session': { maxRequests: 180 },
+                'auth:session:account': { maxRequests: 180 },
+            }),
             SSR_AUTH_ENABLED: 'true', AUTH_PROVIDER: 'basic-auth', OR3_AUTH_PROVIDER: 'basic-auth',
             OR3_AUTH_REGISTRATION_MODE: 'invite_only', OR3_AUTH_AUTO_PROVISION: 'false', OR3_GUEST_ACCESS_ENABLED: 'false',
             OR3_LOCAL_PROVIDERS: 'false', OR3_USE_LOCAL_PACKAGES: 'false',
@@ -62,13 +67,18 @@ try {
             OR3_SYNC_ENABLED: 'true', OR3_CLOUD_SYNC_ENABLED: 'true', OR3_SYNC_PROVIDER: 'sqlite', OR3_SQLITE_DB_PATH: join(dir, 'sync.sqlite'),
             OR3_STORAGE_ENABLED: 'true', OR3_STORAGE_PROVIDER: 'fs', NUXT_PUBLIC_STORAGE_PROVIDER: 'fs',
             OR3_STORAGE_FS_ROOT: join(dir, 'files'), OR3_STORAGE_FS_TOKEN_SECRET: crypto.randomUUID() + crypto.randomUUID(),
-            OR3_ADMIN_DATA_DIR: join(dir, 'admin'), OR3_BACKGROUND_STREAMING_ENABLED: 'false',
+            OR3_ADMIN_DATA_DIR: join(dir, 'admin'),
+            OR3_CONNECTORS_BACKGROUND_ROUTING: String(args.includes('--background-routing')),
+            OR3_BACKGROUND_STREAMING_ENABLED: String(args.includes('--background-routing')),
+            OR3_BACKGROUND_STREAMING_PROVIDER: 'sqlite', OR3_BACKGROUND_ENCRYPTION_KEY: crypto.randomUUID() + crypto.randomUUID(),
             OR3_SQLITE_DRIVER: 'better-sqlite3',
             // The fixture model bills the instance, so stopping the vault isolates connector custody.
             OR3_OPENROUTER_ALLOW_USER_OVERRIDE: 'false',
             OPENROUTER_API_KEY: 'disposable-fixture-model-key', OR3_OPENROUTER_API_KEY: 'disposable-fixture-model-key',
             NUXT_OPENROUTER_API_KEY: 'disposable-fixture-model-key', OR3_OPENROUTER_BASE_URL: fixture.url.origin + '/api/v1',
             NUXT_OPENROUTER_BASE_URL: fixture.url.origin + '/api/v1',
+            OR3_OPENAI_API_KEY: 'disposable-fixture-openai-key', NUXT_OPENAI_API_KEY: 'disposable-fixture-openai-key',
+            OR3_OPENAI_BASE_URL: fixture.url.origin + '/openai/v1', NUXT_OPENAI_BASE_URL: fixture.url.origin + '/openai/v1',
             ...Object.fromEntries(Object.entries(env).filter(([key]) => key.startsWith('NUXT_SECRETS_'))),
             OR3_CONNECTORS_E2E_ORIGIN: fixture.url.origin, OR3_CONNECTORS_E2E_CONTROL: control, PW_PORT: String(port),
         },

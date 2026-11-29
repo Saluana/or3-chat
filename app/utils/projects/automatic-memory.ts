@@ -7,7 +7,7 @@ import {
     getUserApiKeyGeneration,
 } from '~/core/auth/useUserApiKey';
 import { captureProjectOperation } from './operation';
-import { resolveFastModel, resolveLocalInference } from '~/utils/fast-model';
+import { readDecisionModel, resolveFastModel, resolveLocalInference } from '~/utils/fast-model';
 import { isOpenAiModel } from '~~/shared/openai/models';
 import {
     readProjectPolicy,
@@ -190,6 +190,7 @@ export async function captureAutomaticMemories(
     const local = server ? null : await resolveLocalInference(scope.db);
     if (!server && !local) return;
     const fastModel = local?.fastModel ?? await resolveFastModel(scope.db);
+    const decisionModel = local?.decisionModel ?? await readDecisionModel(scope.db);
     const policy = await readProjectPolicy(scope.db, projectId);
     if (
         policy.settings.excluded_chat_ids.includes(threadId) ||
@@ -330,7 +331,7 @@ export async function captureAutomaticMemories(
     // Admission comes after the snapshot and before any request: a duplicate
     // tab spends nothing, and an interrupted holder leaves the cursor unmoved so
     // the next completed turn forms a superset batch from the same evidence.
-    const release = await claimBatch(await automaticMemoryBatchId(scope.workspaceId, state, fastModel));
+    const release = await claimBatch(await automaticMemoryBatchId(scope.workspaceId, state, fastModel, decisionModel));
     if (!release) return;
     try {
         await validate();
@@ -352,6 +353,7 @@ export async function captureAutomaticMemories(
                     body: JSON.stringify({
                         workspaceId: scope.workspaceId,
                         capture: state,
+                        decisionModel,
                         ...(local ? { model: local.fastModel } : {}),
                     }),
                     signal: AbortSignal.any([

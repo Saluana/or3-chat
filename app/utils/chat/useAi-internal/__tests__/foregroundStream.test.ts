@@ -767,9 +767,14 @@ describe('runForegroundStreamLoop', () => {
     });
 
     it('fails with a typed terminal error when the final iteration requests another tool', async () => {
+        const toolIterations = 2;
         let iteration = 0;
         openRouterStreamMock.mockImplementation(async function* () {
             iteration += 1;
+            if (iteration > toolIterations) {
+                yield { type: 'text', text: 'Unexpected extra model round' };
+                return;
+            }
             yield {
                 type: 'tool_call',
                 tool_call: {
@@ -787,6 +792,7 @@ describe('runForegroundStreamLoop', () => {
         );
         const ctx = {
             apiKey: 'key', modelId: 'model',
+            chatLimits: { toolIterations, generatedImages: 6 },
             orMessages: [{ role: 'user' as const, content: [{ type: 'text' as const, text: 'go' }] }],
             modalities: ['text'],
             tools: [{ type: 'function' as const, function: {
@@ -807,7 +813,7 @@ describe('runForegroundStreamLoop', () => {
         await expect(runForegroundStreamLoop(ctx)).rejects.toBeInstanceOf(
             ToolIterationLimitError
         );
-        expect(iteration).toBe(10);
+        expect(iteration).toBe(toolIterations);
     });
 
     it.each(['result', 'assistant'])('does not continue after a failed %s tool persistence write', async failedWrite => {

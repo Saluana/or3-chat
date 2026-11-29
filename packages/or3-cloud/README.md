@@ -273,6 +273,19 @@ For a destructive purge, export a fresh backup to a new directory on another
 filesystem first; `remove --purge-data --yes` verifies that export before it
 will delete anything.
 
+## Chat tool rounds
+
+Chat replies have no default round limit. Users can cap their replies in **Dashboard → Settings → AI Settings → Tool round limit**. Use **Admin → Workspace → Chat limits** to set a ceiling for an instance or workspace.
+
+## Chat connectors
+
+Enabled actions that publish, send messages, delete data or spend money require
+approval each time. When an owner tests a connector and its service guidance
+changes, members need a new request to use the updated connector. Members can
+still check the status of an uncertain calendar invitation from its receipt
+when the account, chat grant, and invitation permission are current and the
+service offers a safe status lookup.
+
 ## Dashboard updates
 
 New managed Linux deployments expose a **Dashboard Update** card only when a

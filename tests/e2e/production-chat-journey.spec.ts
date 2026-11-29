@@ -878,14 +878,29 @@ for (const mode of ['native', 'reader-fails', 'both-reads-fail'] as const) {
         await page.context().route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1'
             ? route.continue() : route.abort('blockedbyclient'));
         const dbModule = page.waitForRequest(request => /\/db\/client\.ts(?:\?|$)/.test(request.url()));
-        await page.goto(`${chatPage}?attachment=1`);
-        const input = page.getByRole('textbox', { name: 'Message input' });
+        await page.goto(`${chatPage}?attachment=1&workspace=1`);
+        const pane = page.locator('.chat-container-root:visible').first();
+        const input = pane.getByRole('textbox', { name: 'Message input' });
         const prompt = 'Describe this synthetic PNG.';
         await expect(input).toBeVisible({ timeout: 45_000 });
+        if (mode === 'native') {
+            await input.fill('Start the conversation.');
+            await input.press('Enter');
+            await expect(page.getByText('Hello from deterministic stream.', { exact: true })).toBeVisible();
+            await page.getByRole('button', { name: 'New split', exact: true }).click();
+            await expect(page.locator('.chat-container-root:visible')).toHaveCount(2);
+            await input.focus();
+            await input.evaluate((element, bytes) => {
+                const clipboardData = new DataTransfer();
+                clipboardData.items.add(new File([Uint8Array.from(bytes)], 'composer.png', { type: 'image/png' }));
+                element.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+            }, [...fixturePng.buffer]);
+        } else {
+            const chooser = page.waitForEvent('filechooser');
+            await page.getByRole('button', { name: 'Add attachments', exact: true }).click();
+            await (await chooser).setFiles(fixturePng);
+        }
         await input.fill(prompt);
-        const chooser = page.waitForEvent('filechooser');
-        await page.getByRole('button', { name: 'Add attachments', exact: true }).click();
-        await (await chooser).setFiles(fixturePng);
         const attachment = page.getByRole('button', { name: 'Remove image', exact: true });
         await expect(attachment).toBeVisible();
         const dbUrl = (await dbModule).url();
@@ -899,7 +914,12 @@ for (const mode of ['native', 'reader-fails', 'both-reads-fail'] as const) {
         // Fault only the send-time read of the selected PNG. Intake, the blob
         // store, and the deterministic provider still run their usual paths.
         const requests: unknown[] = [];
-        await page.exposeFunction('recordPngSend', (body: unknown) => { requests.push(body); });
+        let releaseReply!: () => void;
+        const replyGate = new Promise<void>(resolve => { releaseReply = resolve; });
+        await page.exposeFunction('recordPngSend', async (body: unknown) => {
+            requests.push(body);
+            await replyGate;
+        });
         await page.evaluate(({ mode, size }) => {
             const isFixture = (blob: Blob) => blob.type === 'image/png' && blob.size === size;
             const fetch = window.fetch.bind(window);
@@ -929,7 +949,10 @@ for (const mode of ['native', 'reader-fails', 'both-reads-fail'] as const) {
             }
         }, { mode, size: fixturePng.buffer.length });
 
-        await page.getByRole('button', { name: 'Send message', exact: true }).click();
+        const send = pane.getByRole('button', { name: 'Send message', exact: true });
+        await expect(send).toBeEnabled();
+        if (mode === 'native') await input.press('Enter');
+        else await send.click();
         if (mode === 'both-reads-fail') {
             await expect(page.getByText('Attachment could not be read', { exact: true }).first()).toBeVisible();
             await expect(input).toHaveText(prompt);
@@ -937,7 +960,14 @@ for (const mode of ['native', 'reader-fails', 'both-reads-fail'] as const) {
             await expect(page.locator('.cm-text-user').getByText(prompt, { exact: true })).toHaveCount(0);
             expect(requests).toHaveLength(0);
         } else {
-            await expect(page.getByText('Hello from deterministic stream.', { exact: true })).toBeVisible();
+            try {
+                await expect.poll(() => requests.length).toBe(1);
+                await expect(input).toHaveText('');
+                await expect(attachment).toHaveCount(0);
+            } finally {
+                releaseReply();
+            }
+            await expect(page.getByText('Hello from deterministic stream.', { exact: true })).toHaveCount(mode === 'native' ? 2 : 1);
             expect(requests).toHaveLength(1);
             expect(requests[0]).toMatchObject({
                 messages: expect.arrayContaining([{
@@ -948,6 +978,13 @@ for (const mode of ['native', 'reader-fails', 'both-reads-fail'] as const) {
                     ]),
                 }]),
             });
+        }
+        if (mode === 'native') {
+            const card = pane.getByRole('button', { name: 'View attachment 1' });
+            await card.hover();
+            await page.screenshot({ path: info.outputPath('split-pane-thumbnail-hover.png') });
+            await card.click();
+            await expect(card).toHaveCount(0);
         }
         await info.attach('png-send', { contentType: 'application/json', body: JSON.stringify({ mode, requests }) });
     });

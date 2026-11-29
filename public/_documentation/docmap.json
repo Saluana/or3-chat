@@ -629,7 +629,7 @@
                     "category": "Using Cloud",
                     "categoryOrder": 1,
                     "order": 4,
-                    "summary": "Understand server-side jobs, browser and server requirements for delegated chats, retained tool results, incremental text and reasoning polling, output-limit continuation, and recovery after detachment."
+                    "summary": "Understand server-side jobs, optional tool round limits, browser and server requirements for delegated chats, retained tool results, incremental text and reasoning polling, output-limit continuation, and recovery after detachment."
                 },
                 {
                     "name": "notifications.md",
@@ -882,11 +882,11 @@
                 {
                     "name": "ai-preferences.md",
                     "path": "/architecture/ai-preferences",
-                    "title": "AI preferences and context maximum",
+                    "title": "AI preferences and chat limits",
                     "category": "Architecture",
                     "categoryOrder": 0,
                     "order": 2,
-                    "summary": "Use model limit, custom context maximum, validation, workspace persistence, and recoverable settings migration; current admission boundaries."
+                    "summary": "Document custom context and tool round limits, workspace persistence, settings migration, and admission behavior."
                 }
             ]
         },
@@ -991,7 +991,7 @@
                     "category": "Reference",
                     "categoryOrder": 3,
                     "order": 4,
-                    "summary": "Connect static or Cloud OR3 Chat to MCP services with workspace removal, per-member Test status and last use, the draft-aware static Microsoft Learn preset, per-chat grants, canonical Cloud chat checks, project-aware model offers, saved sources, same-account Cloud read recovery with draft and attachment preservation, and calendar invitations with synced review checks, replacement times, fresh approval for retries, selected times on unconfirmed invitations, and cross-browser receipt recovery without contacting the calendar on open."
+                    "summary": "Connect static or Cloud OR3 Chat to public or credentialed MCP services with automatic Cloud sign-in setup, editable connector details, workspace removal, per-member Test status and last use, the draft-aware static Microsoft Learn preset, per-chat grants, per-action permissions, inline approvals that resume the same reply, interrupted write outcomes, personal approvals and undo, Cloud connector revision checks including service guidance changes, canonical Cloud chat checks, project-aware model offers, legacy HTTP+SSE, bounded service guidance and saved sources, same-account Cloud read recovery with draft and attachment preservation, and calendar invitations with synced review checks, replacement times, fresh approval for retries, selected times on unconfirmed invitations, and cross-browser receipt recovery after guidance changes, with no calendar contact on open. Smart tool selection remembers tool, plugin, and connector actions across a chat and shares the decision model setting with Projects."
                 },
                 {
                     "name": "runtime-and-security.md",

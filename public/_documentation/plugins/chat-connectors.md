@@ -1,9 +1,15 @@
 # Chat connectors
 
-Chat connectors let OR3 Chat use an MCP Streamable HTTP service. The static
+Chat connectors let OR3 Chat use an MCP service over Streamable HTTP or legacy HTTP+SSE. The static
 build connects from the browser. Authenticated Cloud connects through OR3. They are an OR3 Chat feature. The declaration and
 dispatch contracts for portable plugins live in the
 [Connections reference](/documentation/plugins/connections).
+
+## Smart tool selection
+
+Turn on **Smart tool selection** in **Dashboard → Settings → Experimental**. It is off by default. A chat starts without selected actions. OR3 selects from the built-in tools, plugin tools, and connectors available to that chat, and remembers actions it finds for follow-ups. It can search by category, such as **Appearance**, a plugin name, or a connector name. Your existing per-chat access and approval settings still apply.
+
+**AI Settings → Decision model** is shared with Projects. For initial selection, the decision model receives a short excerpt of the latest message, up to three recent user messages, and descriptions of eligible actions. The chat model sees a stable finder and receives action details as needed. Category lookup still works if the decision model is unavailable. Static connects to the provider from the browser. Cloud resolves the provider credentials on the server and supports smart selection in background chats for actions that already support background execution.
 
 ## Static transport and custody
 
@@ -11,11 +17,15 @@ The client opens a bounded session for each check or invocation. It negotiates
 MCP 2025-06-18, sends the initialized notification, and uses the same URL
 for discovery and calls. Responses can be JSON or POST SSE. The client
 answers server pings during the stream and uses individual JSON-RPC messages.
-Later protocol versions can require SSE resumption, which this client does
-not implement.
-The client follows paginated discovery and makes a best-effort session DELETE.
-Each operation has an eight-second deadline. A session HTTP 404 can restart
-discovery once within that deadline. Tool calls are dispatched once. The service must allow the chat site's origin, allow the
+A 404 or 405 from the initial POST triggers a GET for legacy HTTP+SSE
+(2024-11-05). The advertised message address must use the same origin.
+OR3 uses that address for POSTs and reads replies from the open stream.
+The client follows paginated discovery and makes a best-effort session DELETE
+for Streamable HTTP. Discovery has eight seconds, including a single restart
+if the session expires. The first action dispatch starts a 60-second window
+so slower searches can finish. Stop aborts requests in either phase. OR3
+dispatches a call once per session. The static service must allow the chat
+site's origin, allow the
 Content-Type, Authorization, MCP-Protocol-Version and Mcp-Session-Id request
 headers, and expose Mcp-Session-Id if it assigns sessions. The static host's
 CSP must permit the connection. URLs use HTTPS, with an HTTP loopback exception
@@ -35,50 +45,120 @@ connector configuration. Disconnect, removal, or changing the URL invalidates
 the grant ID immediately. Old boolean entries have no authority and reconnect
 does not restore them.
 
+Open **Configure → Edit details** to change the name or address. Renaming keeps
+existing chat access. A new address clears the tab's key and turns the connector
+off in every chat. Select **Test** to check the new address, then turn it on again
+in each chat that needs it. Select **Replace key** in **Configure** to check and
+save a new key for the current tab.
+
 A bearer key is held only in the current tab's memory and sent only in the
-Authorization header to the configured URL. Only a successful check retains a
-key. Connector results project only answer text and the validated source.
+Authorization header to the configured origin. Only a successful check retains a
+key.
 Discovery checks for echoes of both the submitted and retained tab keys,
 including during anonymous checks. Discovery and replies check raw and saved
 fields for literal, form-encoded and nested URL-encoded echoes. Fields that
 still have decodable escapes at the decoding limit are withheld. Replies also
-check the normalized source URL. Raw responses and
-remote error bodies are not exposed to the model, saved in chat or logged.
-Use a service you trust with the key and chat-supplied arguments. OR3 admits
-reads with `annotations.readOnlyHint: true` and a usable object input schema.
-The service must enforce that its advertised reads are safe. Calendar
-invitations use the separate reviewed write contract below.
+check normalized source URLs. OR3 saves bounded result projections. Protocol
+and transport errors continue to use connection statuses.
+Use a service you trust with the key and chat-supplied arguments. OR3 discovers
+actions with a usable object input schema, including actions with no annotations.
+The service must enforce that its advertised reads are safe.
+
+## Action permissions and review
+
+Open **Configure** to choose **Runs automatically**, **Asks first**, or **Off**
+for each action. Each chat also needs its own opt-in. Actions run automatically
+by default, including actions the service leaves unlabelled. Actions known to
+publish, send messages, delete data or spend money always ask when enabled.
+OR3 checks the action name, title and description for these operations and
+rechecks the live definition and your settings before dispatch. An action
+named `chat.postMessage` or described as “finds slots and sends invitations”
+requires approval even if the service marks it read-only. Reads such as
+“List messages” and “Show sent emails” stay automatic by default.
+
+Static permission settings stay on this device. On Cloud, workspace owners
+manage the workspace defaults in **Configure**. Members can approve actions
+for themselves and can turn the connector off in any of their chats. Existing
+action choices are preserved, including actions that are off. Changes to the
+action definition require a new test. Cloud checks the connector revision and
+member connection captured when the turn offered the action. If the connector
+changed, review it and make a new request. This applies to automatic actions
+and actions waiting for approval.
+
+When an action needs approval, the reply pauses and shows the service, action
+and details for review. **Allow once** runs that request. **Always allow**
+remembers your choice for that connector action in your own chats. You can undo
+the choice under **Configure** on Cloud. Cloud still requires the workspace to
+allow the action. After **Always allow** for **Find times**, the returned times
+card is ready for invitation review.
+**Don’t allow** dismisses the request without calling the service. Multiple
+requests have individual, collapsible cards. Calendar invitations keep their
+specialized review.
+
+The assistant continues the same reply with the action result or your decision
+to decline. Stop cancels a pending review, and an undecided card expires when
+you reload. If a write was dispatched before you stopped, or you reopen a reply
+whose approved action never recorded an outcome, it may have completed. Check
+the connected service before trying again. Opening an old card never runs the
+action. Cloud binds each short-lived approval to the member, workspace, chat,
+reply, call, connection, action and arguments. It claims the approval once
+before dispatch and cancels pending approvals when you stop, decline or the
+review times out.
+
+### Service guidance
+
+A service can include instructions when the connection starts. OR3 keeps up
+to 1,200 characters of guidance after checking for credential echoes. It adds
+the guidance to the model descriptions of that connector's approved actions
+when enabled for the chat. OR3 treats the guidance as untrusted content and
+continues to enforce the chat's permissions. When a Cloud workspace owner
+tests a connector and its guidance changes, start a new request to use the
+updated connector.
 
 ## Cloud setup and account custody
 
 A workspace owner adds a service under **Dashboard → Connectors**. Enter its
-HTTPS address and, for browser sign-in, the client ID of a public OAuth client
-registered with the service. Register the exact OR3 callback
-`https://<your-or3-host>/api/connectors/oauth` and enable authorization code
-with PKCE S256. Use **Sign-in web address** when the issuer differs from the
-service's origin. OR3 verifies the resource and issuer metadata, pins the
+HTTPS address. Choose **No sign-in needed** for a public MCP service or require
+members to connect their own accounts. Member sign-in is the default. When
+someone first signs in, OR3 can register a public OAuth client automatically
+if the service supports Dynamic Client Registration. OR3 stores the registration
+on the server and reuses it for the connector in that workspace. If the service
+requires a pre-registered client, enter its client ID in **Sign-in settings**.
+Register the exact OR3 callback `https://<your-or3-host>/api/connectors/oauth`
+and enable authorization code with PKCE S256. With a pre-registered client,
+use **Sign-in web address** if the issuer differs from the service's origin.
+OR3 verifies the resource and issuer metadata, pins the
 configured origins, and sends the resource indicator on authorization, exchange
 and refresh. Endpoints must serve HTTPS on public destinations. Outbound
 requests refuse redirects. DNS checks reject private and reserved addresses.
 
-The owner connects with their own account, selects **Test** to discover
-actions, then chooses which actions members may use. OR3 discovers verified
-reads and calendar invitation proposals. Each member
-with workspace write access connects their own account using **Sign in to
-<name>** or a separately pasted key. Each chat needs its own opt-in and must
+Workspace admins can rename a connector under **Configure → Edit details**.
+Members keep their saved sign-ins and chat access after a rename. To change
+the address, remove the connector and add it again. Members sign in and enable
+the new connector in their chats.
+
+The owner selects **Test** to discover actions, then chooses how members may
+use them.
+When the service requires member sign-in, the owner connects their own account
+before testing. Each member with workspace write access then uses **Sign in to
+<name>** or pastes their own key. A public connector is ready for those members
+after the owner's first passing check. Members can run **Test** themselves or
+reconnect a public service directly in **Configure**.
+OR3 sends public connector requests without an Authorization header or a vault
+lookup. Each chat needs its own opt-in and must
 have synced before Cloud connector tools can run. The server checks the
 active workspace and canonical chat when saving an opt-in, admitting tool
 definitions and dispatching a tool. Deleting a chat makes its grants unusable.
-The live action definition must match the workspace approval. Unchecking all
-actions withdraws workspace approval. Cloud currently runs connector reads
+The live action definition must match the workspace approval. Turning every
+action off withdraws workspace approval. Cloud currently runs connector actions
 in the foreground and refuses connector definitions in background jobs. A
-Cloud calendar invitation proposal also requires the owner to enable **Find
-times** with its current definition. Only the **Send
+Cloud calendar invitation proposal also requires **Find times** to be set to
+**Runs automatically** with its current definition. Only the **Send
 invitation** button on a saved chat card can request a booking. OR3 checks
 the current write permission, canonical chat, saved card, account, selection
 and availability immediately before booking. Cloud connectors require a sync
-provider with canonical chat history. Calendar booking runs in chats outside
-projects.
+provider with canonical chat history. Cloud leaves connector actions out of
+project chats because it cannot verify their project permissions.
 A durable receipt scoped to the member and card fences duplicate submissions.
 An uncertain send checks the receipt’s original request ID before allowing
 another attempt. The same member can check the matching invitation from
@@ -95,18 +175,25 @@ revocation, and deletes the credential from the vault. If revocation or
 deletion fails, OR3 keeps the connection disabled and offers **Retry
 disconnecting**. Other workspace members keep their own connections. If a new connection was
 interrupted while saving, **Retry disconnecting** clears any saved credential
-before you connect again.
+before you connect again. For a public service, OR3 derives the initial grant
+identity from the workspace, member and service IDs. **Disconnect** revokes it
+in workspace settings. A successful **Test** issues a fresh grant, and each
+chat needs a new opt-in.
 
 Workspace owners can remove a connector under **Configure → Remove**. This
 disables it across the workspace and frees its address for a replacement.
 Members who had signed in can still disconnect the removed entry to revoke
-and clear their own credentials. A replacement needs a fresh sign-in and
-chat opt-in.
+and clear their own credentials. Changing a service's sign-in requirement
+requires removing it and adding it again. A replacement needs a fresh chat
+opt-in and, when required, a new sign-in.
 See [Cloud credential custody](/documentation/cloud/secret-store).
 
-For host UI integrations, a Cloud connector row exposes `account` (the
-service's account label, or `null`) and `accountId` (an opaque hash of the
-issuer and the subject from UserInfo, or `null`). Its `lastUsedAt` is the Unix
+Host UI integrations add a Cloud connector with
+`addCloudConnector({ name, url, clientId?, issuer?, signIn? })`. Use
+`signIn: 'none'` for a public service. Omit it or pass `'members'` to
+require member credentials. Cloud rows expose `anonymous: boolean`,
+`account` (the service's account label, or `null`) and `accountId` (an
+opaque hash of the issuer and the subject from UserInfo, or `null`). Its `lastUsedAt` is the Unix
 timestamp in milliseconds of the last successful use by this member of this
 workspace, or `null` before first use. **Test** runs discovery. If the action definitions are unchanged, it
 preserves pending sign-ins and calendar approvals. Concurrent reads on the
@@ -169,7 +256,7 @@ Import `useConnectors()` and `useChatConnectors(options)` from
   `testing`, `requiresKey`, `compatibility` (`unknown`, `compatible`,
   `incompatible`), `lastTestedAt`, `lastUsedAt` (Unix milliseconds or null),
   `canEnable`, `selectedActions: string[]` and
-  `actions: { name, label, toolName, description, write }[]`. Use `label` for people, `name` for the
+  `actions: { name, label, toolName, description, write, mode, alwaysAsk }[]`. Use `label` for people, `name` for the
   approval API, and `toolName` for the registry or card binding.
 - `saveConnector({ name, url }): string` to create and return the connector ID.
   `await saveConnector({ id, name, url, revision? })` edits an existing
@@ -184,8 +271,10 @@ Import `useConnectors()` and `useChatConnectors(options)` from
   key is needed, anonymous discovery preserves that requirement. `null` means
   the check was superseded. Input or
   storage errors reject with displayable messages.
-- `await setSelectedActions(id, names, revision?)` replaces the approved set with discovered
-  action names. Approving an action does not grant it to any chat.
+- `await setActionPermission(id, name, mode, revision?)` saves `auto`, `ask`, or
+  `off` for a discovered action. `setSelectedActions(id, names, revision?)` keeps
+  the legacy enabled-list API. Newly selected actions take their default mode.
+  Each chat still needs its own grant.
 - `reconnect(id, { key?, revision? }?)` runs the same check and restores access on
   success. `await disconnect(id, revision?)` clears this tab's key, aborts
   ongoing work and revokes chat grants while retaining dashboard settings.
@@ -198,7 +287,7 @@ Import `useConnectors()` and `useChatConnectors(options)` from
 | `ready` | Check succeeded. Choose what people can use. |
 | `needs-key` | Enter your key to reconnect. A readable 401/403 reports this outcome. Reloading a previously verified keyed connector also requires its key. |
 | `temporary-failure` | Could not reach the connector right now. Fetch errors, blocked browser requests, timeouts, empty or malformed replies and unrecognized HTTP failures retain the last confirmed compatibility. |
-| `incompatible` | Positive incompatibility evidence includes HTTP 404/405 or a non-MCP content type on initialization, an unsupported protocol version, an unavailable initialize method, a valid capabilities object without tools or discovery with no usable reads or reviewed writes. This state filters the row out of the picker. A successful check or address change clears it. |
+| `incompatible` | Positive incompatibility evidence includes HTTP 404/405 or a non-MCP content type on initialization, an unsupported protocol version, an unavailable initialize method, a valid capabilities object without tools or discovery with no usable actions. This state filters the row out of the picker. A successful check or address change clears it. |
 | `disconnected` | Reconnect to use it again. Dashboard checks still return their own test outcome. |
 
 ### Per-chat selection
@@ -239,11 +328,15 @@ this chat to send. Other chats can continue.
 
 A successful call returns durable JSON `{ text, source? }`, where `text` is
 answer-ready text and `source` is `{ title, url, excerpt }`. The connector can
-supply text via `structuredContent.text` or MCP text content blocks. For the
-source it supplies `structuredContent.source`. OR3 accepts one absolute HTTPS
-URL without embedded credentials. It limits the title, excerpt and answer so
-the saved result fits the card limit. An invalid or absent source leaves the
-answer readable.
+supply text via `structuredContent.text` or MCP text content blocks. OR3 adds
+short descriptions of images and bounded text from embedded resources.
+It includes valid HTTPS resource links in the answer and can use the first
+link as a source when the reply has no other source. OR3 accepts one source
+card URL and limits the title, excerpt and answer so the saved result fits
+the card limit. OR3 skips URLs with embedded credentials.
+If the service returns `isError: true`, the model receives bounded, checked
+error text as `{ text, isError: true }` so it can correct the request.
+The source card shows a short failure message.
 
 Use `isConnectorToolName(name)` and `readConnectorResult(value)` from
 `~/utils/connectors/connector-result`. OR3 registers one host card renderer
@@ -270,12 +363,14 @@ service.
 A calendar advertises the following four actions with an object input schema
 and `_meta: { "or3.chat/calendar": 1 }` on each definition. Set
 `annotations.readOnlyHint` to `true` for the reads and `false` for
-`send_invitation`. OR3 leaves the write unchecked during setup and labels it
-**Send invitations — asks you first**. The model can request an invitation
+`send_invitation`. OR3 also checks the names, titles, descriptions, and
+destructive hints of calendar reads for high-impact actions. Availability and
+status shortcuts require reads that pass this check. OR3 sets **Send
+invitations — asks you first** to **Asks every time**. The model can request an invitation
 preview using `{ organizer, guest, slotId }`. A person can also click a time
 in the saved availability card to prefill the review.
-In the static app, model previews require **Find times** to be enabled on
-the connector as well as **Send invitations — asks you first**. Project tool
+In the static app, model previews require **Find times** to be set to
+**Runs automatically** and **Send invitations — asks you first** to be enabled. Project tool
 policy applies to both actions. OR3 checks the slot ID format and the project's
 Find times policy before contacting the calendar and rechecks that policy during
 the request.
@@ -327,8 +422,11 @@ operation. A busy response requires a new click after the previous outcome
 is known. Each click approves the attempt state shown in
 that tab. If another tab changes it, the card shows the current state and a
 retry requires a fresh click.
-A changed connection revision requires a new preview. In the static app,
-status checks require the original connection grant and credential. If a reload
+A changed connection revision requires a new preview before booking. Cloud can
+still check an uncertain invitation using its receipt when the same account
+and chat grant have current permission and the service still offers a safe
+status lookup. In the static app, status checks require the original
+connection grant and credential. If a reload
 clears the session key, restore the original key to check the existing
 invitation. Changing the address or disconnecting revokes the original grant.
 The static app keeps the connector key in tab memory and saves a connection-scoped
@@ -397,6 +495,8 @@ Run `bun tests/e2e/fixtures/connectors-mcp.ts`. The default address is
 require a test bearer key. `CONNECTORS_FIXTURE_MODE=incompatible` returns HTML.
 `CONNECTORS_FIXTURE_MODE=outage` returns 503 and `locked` returns 423. Use
 `ping`, `expire-list`, or `expire-call` to exercise SSE pings and session expiry.
+The HTTP smoke also covers `slow-call`, `tool-error`, `rich-result`, `instructions`,
+and `legacy` (including rejection of cross-origin message addresses).
 Use `call-key` with a test key for anonymous discovery and protected calls,
 `echo` with a test key for encoded echoes, or `changed` to withdraw the read
 hint after the first list. Stop the fixture to simulate a network failure. Tests can also import `startConnectorFixture({ port?, origin?,
@@ -437,6 +537,10 @@ look in `test-results/connectors-calendar/` for the calendar receipt and screens
 Run `bun run test:e2e:connectors --grep 'Model offer'` for the focused model
 offer journeys. Find the receipt and screenshots in
 `test-results/connectors-model-offer-2/`.
+
+To verify live anonymous discovery with DeepWiki, run
+`OR3_CONNECTORS_LIVE_DEEPWIKI=true bun run test:e2e:connectors --grep 'live anonymous DeepWiki'`.
+The check uses the real service to list actions and verifies they default to **Runs automatically**.
 
 To test the bundled preset in Chromium against the generated static site,
 run `OR3_CONNECTORS_LIVE_PRESET=true bun run test:e2e:connectors --grep 'Preset ·'`.

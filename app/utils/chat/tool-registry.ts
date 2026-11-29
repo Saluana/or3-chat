@@ -30,6 +30,8 @@ import {
     MAX_TOOL_DURABLE_RESULT_BYTES,
 } from '~~/shared/chat/tool-limits';
 import type { ChatToolPreferences } from './tool-preferences';
+import { cloudConnectorBindingEquals, cloudConnectorChangedText, connectorUncertainResult } from '~~/shared/chat/cloud-connectors';
+import { onConnectorWriteDispatched } from '~/utils/connectors/action-review';
 import { isConnectorToolName } from '~/utils/connectors/connector-result';
 import type { WorkflowToolRegistrationPolicy } from '~~/shared/chat/workflow-tool-policy';
 import { getContributionSurfaceSelection } from '~/composables/plugins/contribution-surface-selection';
@@ -491,6 +493,9 @@ export function useToolRegistry() {
             if (tool.runtime === 'server') {
                 return { result: null, toolName, error: `Tool "${toolName}" is server-only.`, timedOut: false };
             }
+            if (!cloudConnectorBindingEquals(tool.definition.ui?.cloudConnector, admission.definition.ui?.cloudConnector)) {
+                return { result: null, toolName, error: cloudConnectorChangedText, timedOut: false };
+            }
             if (!toolDefinitionEquals(tool.definition, admission.definition)) {
                 return { result: null, toolName, error: `Tool "${toolName}" no longer matches its admitted definition.`, timedOut: false };
             }
@@ -551,7 +556,10 @@ export function useToolRegistry() {
             context?.abortSignal.throwIfAborted();
             if (context?.threadId && (getDb() !== chatDb || getWorkspaceGeneration() !== chatGeneration))
                 throw new Error('The originating workspace is no longer available.');
-            if (getTool(toolName) !== tool
+            const liveTool = getTool(toolName);
+            if (!cloudConnectorBindingEquals(liveTool?.definition.ui?.cloudConnector, capturedDefinition.ui?.cloudConnector))
+                throw new Error(cloudConnectorChangedText);
+            if (liveTool !== tool
                 || !toolDefinitionEquals(tool.definition, capturedDefinition)
                 || !isToolAvailable(tool, context ?? { workspaceId: null, threadId: null })
                 || !await isEnabled()
@@ -593,10 +601,13 @@ export function useToolRegistry() {
         };
         // Registrations created before a hot reload may not have a timeout.
         const timeoutMs = tool.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+        const connectorHandler = connectorHandlers.get(tool);
+        const dispatch = { connectorWriteDispatched: false };
         const execution = await withTimeout(
-            (abortSignal) => (connectorHandlers.get(tool) ?? tool.handler)(
+            (abortSignal) => (connectorHandler ?? tool.handler)(
                 parsed.value,
                 { ...baseContext, ...(context?.threadId ? { projectId: projectOwner } : {}), abortSignal,
+                    ...(connectorHandler && { [onConnectorWriteDispatched]: () => { dispatch.connectorWriteDispatched = true; } }),
                     assertToolAuthorized: async () => {
                         // The timeout cancels this child signal, not the caller's.
                         abortSignal.throwIfAborted();
@@ -609,6 +620,10 @@ export function useToolRegistry() {
             timeoutMs
         );
 
+        // The abort race stops waiting for the handler, so it may never deliver this result itself.
+        const uncertain = () => ({ result: connectorUncertainResult(), toolName, timedOut: false });
+        if (dispatch.connectorWriteDispatched && (baseContext.abortSignal.aborted || execution.timedOut)) return uncertain();
+
         if (!execution.error && context?.threadId) {
             try {
                 await assertToolAuthorized();
@@ -617,6 +632,7 @@ export function useToolRegistry() {
                     execution.result = await filterProjectToolResult(projectScope, context.threadId, projectOwner, toolName, execution.result);
                 }
             } catch (error) {
+                if (dispatch.connectorWriteDispatched) return uncertain();
                 return { result: null, toolName, error: toolExecutionErrorMessage(error), timedOut: false };
             }
         }

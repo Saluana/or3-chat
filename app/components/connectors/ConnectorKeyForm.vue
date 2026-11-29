@@ -5,13 +5,14 @@ import { connectorCheckMessage, connectorErrorMessage } from './connector-status
 
 /** Reconnects one connector, asking for its key when it needs one. */
 const props = defineProps<{
-    connector: { id: string; name: string; revision: string; status: ConnectorStatus; requiresKey: boolean; missingKey: boolean; cloud?: boolean; signIn?: boolean; disconnectPending?: boolean };
+    connector: { id: string; name: string; revision: string; status: ConnectorStatus; requiresKey: boolean; missingKey: boolean; cloud?: boolean; anonymous?: boolean; signIn?: boolean; disconnectPending?: boolean };
     size?: 'xs' | 'sm';
+    replace?: boolean;
 }>();
 
 // A passing check removes this form, often before `reconnect` returns, so leaving while in use
 // tells the parent to move focus somewhere that still exists.
-const emit = defineEmits<{ leave: [] }>();
+const emit = defineEmits<{ leave: []; closeReplace: [] }>();
 const form = ref<HTMLFormElement | null>(null);
 
 const { reconnect, signInConnector } = useConnectors();
@@ -23,12 +24,13 @@ const errorId = useId();
 // A disconnect clears this tab's key; a passing check keeps it for the session.
 const cloudRetry = computed(() => props.connector.cloud &&
     (props.connector.status === 'vault-unavailable' || props.connector.status === 'temporary-failure'));
-const askForKey = computed(() => props.connector.cloud
-    ? !cloudRetry.value && (!props.connector.signIn || usingKey.value)
+const askForKey = computed(() => props.replace || (props.connector.cloud
+    ? !props.connector.anonymous && !cloudRetry.value && (!props.connector.signIn || usingKey.value)
     : props.connector.missingKey
-    || (props.connector.status === 'disconnected' && props.connector.requiresKey));
-const label = computed(() => props.connector.cloud
+    || (props.connector.status === 'disconnected' && props.connector.requiresKey)));
+const label = computed(() => props.replace ? 'Save new key' : props.connector.cloud
     ? cloudRetry.value ? `Retry ${props.connector.name}`
+        : props.connector.anonymous ? `Reconnect ${props.connector.name}`
         : askForKey.value ? `Save key for ${props.connector.name}` : `Sign in to ${props.connector.name}`
     : props.connector.status === 'disconnected' ? `Reconnect ${props.connector.name}`
     : props.connector.status === 'temporary-failure' ? `Try ${props.connector.name} again` : `Connect ${props.connector.name}`);
@@ -43,8 +45,10 @@ async function submit() {
             return;
         }
         const status = await reconnect(props.connector.id, { revision: props.connector.revision, ...(askForKey.value ? { key: key.value } : {}) });
-        if (status === 'ready') key.value = '';
-        else message.value = connectorCheckMessage(status, props.connector.name, askForKey.value);
+        if (status === 'ready') {
+            key.value = '';
+            if (props.replace) emit('closeReplace');
+        } else message.value = connectorCheckMessage(status, props.connector.name, askForKey.value);
     } catch (error) {
         message.value = connectorErrorMessage(error, `Couldn’t connect ${props.connector.name}. Try again.`);
     } finally {
@@ -86,6 +90,8 @@ onBeforeUnmount(() => {
                 :disabled="askForKey && !key.trim()"
                 class="max-w-full whitespace-normal wrap-anywhere"
             />
+            <UButton v-if="replace" type="button" :size="size ?? 'sm'" variant="ghost"
+                color="neutral" label="Cancel" :disabled="busy" @click="emit('closeReplace')" />
             <UButton
                 v-if="connector.cloud && connector.signIn && !cloudRetry && !usingKey"
                 type="button"

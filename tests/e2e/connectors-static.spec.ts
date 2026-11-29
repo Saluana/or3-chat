@@ -4,7 +4,7 @@ import { connectorScreenshots } from './fixtures/connector-status-screenshots';
 import { sseFrame, toolHistoryError, toolResponse } from './fixtures/chat-tool-script';
 
 type CalendarFixture = 'calendar' | 'calendar-recovery' | 'calendar-privacy' | 'calendar-race';
-type Fixture = 'open' | 'keyed' | 'incompatible' | 'outage' | CalendarFixture;
+type Fixture = 'unlabelled' | 'open' | 'keyed' | 'incompatible' | 'outage' | 'routing-notes' | 'routing-other' | CalendarFixture;
 type Counts = {
     initialize: number; list: number; call: number;
     calendar?: Record<'find_times' | 'check_time' | 'send_invitation' | 'find_invitation', number>;
@@ -26,6 +26,7 @@ const locked = 'Locked Notes';
 const question = 'What did the team decide about Friday’s launch?';
 const decision = 'The team decided to launch on Friday at 10 a.m. Pacific with the staged rollout.';
 const sourceUrl = 'https://example.com/team-notes/friday-launch';
+const routingTool = 'or3_find_or_use';
 const toolNames = (body: RequestBody) => body.tools?.flatMap(tool => tool.function ? [tool.function.name] : []) ?? [];
 const connectorNames = (body: RequestBody) => toolNames(body).filter(name => name.startsWith('or3_connector_'));
 const completion = (text: string, usage?: { prompt_tokens: number; completion_tokens: number }): Reply => route =>
@@ -57,6 +58,7 @@ const test = base.extend<{ evidence: ReturnType<typeof observe> }>({
 
 function observe(page: Page) {
     const requests: RequestBody[] = [];
+    const decisions: { model: string; authorization?: string; state: { request: string }; questions: Record<string, { criteria: Record<string, string> }> }[] = [];
     const replies: Reply[] = [];
     const receipt = {
         counts: {} as Record<string, Counts>,
@@ -69,6 +71,7 @@ function observe(page: Page) {
     return {
         receipt,
         requests,
+        decisions,
         replies,
         async counts(label: string, fixture: Fixture = 'open') {
             const response = await page.request.get(new URL('/counts', fixtures[fixture]).href);
@@ -82,6 +85,11 @@ function observe(page: Page) {
             await page.route('https://openrouter.ai/**', async route => {
                 const path = new URL(route.request().url()).pathname;
                 if (path === '/api/v1/models') {
+                    if (new URL(route.request().url()).searchParams.get('output_modalities') === 'decisions') {
+                        await route.fulfill({ json: { data: [{ id: 'perplexity/pplx-decider-v1.3:free', name: 'Perplexity Decider V1.3 Free',
+                            endpoints: ['/api/alpha/decisions'] }] } });
+                        return;
+                    }
                     await route.fulfill({ json: { data: catalog ?? [{
                         id: model, canonical_slug: model, name: 'Connector fixture model', created: 0,
                         context_length: 100_000, supported_parameters: ['tools'], default_parameters: null,
@@ -95,6 +103,15 @@ function observe(page: Page) {
                 }
                 if (path === '/api/v1/key' || path === '/api/v1/auth/key') {
                     await route.fulfill({ json: { data: { label: 'Disposable fixture', limit: null, usage: 0, is_free_tier: false } } });
+                    return;
+                }
+                if (path === '/api/alpha/decisions') {
+                    const body = route.request().postDataJSON() as Omit<(typeof decisions)[number], 'authorization'>;
+                    decisions.push({ ...body, authorization: route.request().headers().authorization });
+                    const criteria = body.questions.connector!.criteria;
+                    const choice = body.state.request.includes('Friday') ? Object.keys(criteria).find(key => criteria[key]!.includes('Team Notes')) ?? 'none' : 'none';
+                    await route.fulfill({ json: { model: body.model, usage: { input_tokens: 12, output_tokens: 1 },
+                        answers: { connector: { type: 'choice', choice, probabilities: Object.fromEntries(Object.keys(criteria).map(key => [key, key === choice ? 1 : 0])) } } } });
                     return;
                 }
                 if (path !== '/api/v1/chat/completions') {
@@ -159,10 +176,10 @@ async function connectDraft(page: Page, name: string, url: string, sessionKey?: 
 async function addConnector(page: Page, name: string, fixture: Fixture, sessionKey?: string) {
     const panel = dashboard(page);
     await connectDraft(page, name, fixtures[fixture], sessionKey);
-    if (fixture === 'open' || fixture === 'keyed') {
+    if (fixture === 'open' || fixture === 'keyed' || fixture === 'unlabelled' || fixture.startsWith('routing-')) {
         // A passing connect opens its settings with every read turned on.
         await expect(row(page, name).getByRole('status').getByText('Ready', { exact: true })).toBeVisible();
-        await expect(row(page, name).getByRole('switch', { name: 'Search notes' })).toBeChecked();
+        await expect(row(page, name).getByRole('combobox', { name: 'Search notes' })).toHaveValue('auto');
         await expect(row(page, name).getByText('Not used yet', { exact: true })).toBeVisible();
         await button(page, 'Back to Connectors').click();
         await expect(row(page, name).getByRole('button', { name: `Configure ${name}`, exact: true })).toBeVisible();
@@ -183,8 +200,11 @@ async function testFromList(page: Page, name: string) {
 
 async function picker(page: Page) {
     await page.getByRole('tabpanel').getByRole('button', { name: 'Settings', exact: true }).click();
-    await button(page, /^Plugins & Connectors/).click();
-    await expect(page.getByRole('heading', { name: 'Plugins & Connectors', exact: true })).toBeVisible();
+    const link = button(page, /^Plugins & Connectors/);
+    const heading = page.getByRole('heading', { name: 'Plugins & Connectors', exact: true });
+    await expect(link.or(heading).first()).toBeVisible();
+    if (await link.isVisible()) await link.click();
+    await expect(heading).toBeVisible();
 }
 
 async function enable(page: Page, name: string) {
@@ -218,6 +238,335 @@ async function screenshot(page: Page, info: TestInfo, name: string) {
 }
 
 test.use({ viewport: { width: 1440, height: 960 } });
+
+test('Experimental routing keeps a stable interface, reuses selections after reload and searches another category', async ({ page, evidence }, info) => {
+    test.setTimeout(60_000);
+    await evidence.launch();
+    await openDashboard(page);
+    await addConnector(page, team, 'routing-notes');
+    await addConnector(page, locked, 'routing-other');
+    await dashboard(page).getByRole('button', { name: 'Settings', exact: true }).click();
+    await dashboard(page).getByRole('button', { name: /^AI Settings/ }).click();
+    await dashboard(page).getByRole('button', { name: /Decision model/ }).click();
+    await dashboard(page).getByRole('button', { name: 'Decision model', exact: true }).click();
+    await page.getByRole('option', { name: 'Perplexity Decider V1.3 Free' }).click();
+    await expect(dashboard(page).getByRole('button', { name: 'Decision model', exact: true })).toContainText('Perplexity Decider V1.3 Free');
+    await dashboard(page).getByRole('button', { name: 'Settings', exact: true }).click();
+    await dashboard(page).getByRole('button', { name: 'Experimental', exact: true }).click();
+    const toggle = dashboard(page).getByRole('switch', { name: 'Smart tool selection' });
+    await expect(toggle).not.toBeChecked();
+    await toggle.click();
+    await expect(toggle).toBeChecked();
+    await screenshot(page, info, 'experimental-connector-routing');
+    await closeDashboard(page);
+    await picker(page);
+    await grant(page, team).click();
+    await grant(page, locked).click();
+    await button(page, 'Close chat settings').click();
+
+    let notesAction = '';
+    const brokerCall = (id: string, args: object): Reply => route => route.fulfill({ contentType: 'text/event-stream',
+        body: toolResponse([{ name: routingTool, id, args: JSON.stringify(args) }]) });
+    evidence.replies.push(async (route, body) => {
+        notesAction = /or3_connector_[\w-]+/.exec(JSON.stringify(body.messages.at(-1)))?.[0] ?? '';
+        expect(notesAction).toBeTruthy();
+        expect(JSON.stringify(body.messages.at(-1))).not.toContain('Actions for this turn: [{"category":"Locked Notes"');
+        return brokerCall('read-friday', { action: 'call', name: notesAction, arguments: { query: 'Friday launch' } })(route, body);
+    }, completion('Friday notes found.'));
+    await send(page, question);
+    await finished(page, 'Friday notes found.');
+    await expect(replyText(page, 'Searched Team Notes')).toBeVisible();
+    expect(evidence.decisions[0]).toMatchObject({ model: 'perplexity/pplx-decider-v1.3:free', authorization: 'Bearer sk-or-connectors-e2e-disposable' });
+    expect(await evidence.counts('after decider call', 'routing-notes')).toMatchObject({ call: 1 });
+    const openingUser = evidence.requests[0]!.messages.find(message => message.role === 'user');
+    const openingTools = evidence.requests[0]!.tools;
+    expect(toolNames(evidence.requests[0]!)).toContain(routingTool);
+    expect(connectorNames(evidence.requests[0]!)).toEqual([]);
+
+    await page.reload();
+    await expect(replyText(page, 'Searched Team Notes')).toBeVisible();
+    evidence.replies.push(brokerCall('read-again', { action: 'call', name: notesAction, arguments: { query: 'Friday launch' } }),
+        completion('Same notes found.'));
+    await send(page, 'Look for the Friday decision again.');
+    await finished(page, 'Same notes found.');
+    const followUp = evidence.requests[2]!;
+    expect(followUp.messages.find(message => message.role === 'user')).toEqual(openingUser);
+    expect(followUp.tools).toEqual(openingTools);
+    expect(JSON.stringify(followUp.messages.at(-1))).not.toContain(notesAction);
+
+    evidence.replies.push(brokerCall('find-locked', { action: 'find', category: locked, query: 'search notes' }), async (route, body) => {
+        const content = JSON.stringify(body.messages.at(-1)?.content);
+        const found = /or3_connector_[\w-]+/.exec(content)?.[0];
+        expect(found).toBeTruthy();
+        expect(found).not.toBe(notesAction);
+        return brokerCall('read-locked', { action: 'call', name: found, arguments: { query: 'launch' } })(route, body);
+    }, completion('Locked notes found.'));
+    await send(page, 'Look in Locked Notes for the launch.');
+    await finished(page, 'Locked notes found.');
+    await expect(replyText(page, 'Searched Locked Notes')).toBeVisible();
+    await expect(page.getByText(routingTool, { exact: false })).toHaveCount(0);
+    expect(evidence.requests.every(body => JSON.stringify(body.tools) === JSON.stringify(openingTools))).toBe(true);
+    expect(await evidence.counts('after category lookup', 'routing-other')).toMatchObject({ call: 1 });
+
+    await picker(page);
+    await grant(page, team).click();
+    await expect(grant(page, team)).not.toBeChecked();
+    await button(page, 'Close chat settings').click();
+    evidence.replies.push(brokerCall('revoked-notes', { action: 'call', name: notesAction, arguments: { query: 'Friday launch' } }),
+        async (route, body) => {
+            expect(JSON.stringify(body.messages.at(-1)?.content)).toContain('That action is unavailable');
+            return completion('Team Notes is turned off.')(route, body);
+        });
+    await send(page, 'Repeat the earlier search.');
+    await finished(page, 'Team Notes is turned off.');
+    expect(await evidence.counts('after revoking a remembered action', 'routing-notes')).toMatchObject({ call: 2 });
+    evidence.verify();
+});
+
+test('Smart tool routing searches Appearance and keeps the built-in available after reload', async ({ page, evidence }) => {
+    test.setTimeout(60_000);
+    await evidence.launch();
+    await openDashboard(page);
+    await dashboard(page).getByRole('button', { name: 'Settings', exact: true }).click();
+    await dashboard(page).getByRole('button', { name: 'Experimental', exact: true }).click();
+    const routing = dashboard(page).getByRole('switch', { name: 'Smart tool selection' });
+    await routing.click();
+    await expect(routing).toBeChecked();
+    await closeDashboard(page);
+    await picker(page);
+    const plugins = page.getByRole('switch', { name: 'Use plugins in this chat' });
+    if (!await plugins.isChecked()) await plugins.click();
+    await expect(plugins).toBeChecked();
+    await expect(page.getByRole('button', { name: /^Appearance/ })).toBeVisible();
+    await button(page, 'Close chat settings').click();
+    const call = (id: string, args: object): Reply => route => route.fulfill({ contentType: 'text/event-stream',
+        body: toolResponse([{ name: routingTool, id, args: JSON.stringify(args) }]) });
+    const inspect = { action: 'call', name: 'get_appearance', arguments: {} };
+    evidence.replies.push(async (route, body) => {
+        expect(toolNames(body)).toContain(routingTool);
+        expect(toolNames(body)).not.toContain('get_appearance');
+        expect(JSON.stringify(body.messages.at(-1))).not.toContain('get_appearance');
+        return call('appearance-premature', inspect)(route, body);
+    }, async (route, body) => {
+        expect(JSON.stringify(body.messages.at(-1)?.content)).toContain('That action is unavailable');
+        return call('appearance-find', { action: 'find', category: 'Appearance', query: 'read active theme' })(route, body);
+    }, async (route, body) => {
+        expect(JSON.stringify(body.messages.at(-1)?.content)).toContain('get_appearance');
+        return call('appearance-inspect', inspect)(route, body);
+    }, async (route, body) => {
+        expect(JSON.stringify(body.messages.at(-1)?.content)).toContain('mode');
+        return completion('Appearance checked.')(route, body);
+    });
+    await send(page, 'What theme am I using?');
+    await finished(page, 'Appearance checked.');
+    await page.reload();
+    await expect(replyText(page, 'Appearance checked.')).toBeVisible();
+    evidence.replies.push(call('appearance-again', inspect), async (route, body) => {
+        expect(JSON.stringify(body.messages.at(-1)?.content)).toContain('mode');
+        return completion('Appearance checked again.')(route, body);
+    });
+    await send(page, 'Check my theme again.');
+    await finished(page, 'Appearance checked again.');
+    expect(evidence.requests.every(body => JSON.stringify(body.tools) === JSON.stringify(evidence.requests[0]!.tools))).toBe(true);
+    await expect(page.getByText(routingTool, { exact: false })).toHaveCount(0);
+    evidence.verify();
+});
+
+test('Tool round limit is unlimited by default and an optional dashboard cap survives reload', async ({ page, evidence }) => {
+    test.setTimeout(60_000);
+    await evidence.launch();
+    await picker(page);
+    const plugins = page.getByRole('switch', { name: 'Use plugins in this chat' });
+    if (!await plugins.isChecked()) await plugins.click();
+    await expect(plugins).toBeChecked();
+    await button(page, 'Close chat settings').click();
+
+    const inspect = (id: string): Reply => (route, body) => {
+        expect(toolNames(body)).toContain('get_appearance');
+        return route.fulfill({ contentType: 'text/event-stream', body: toolResponse([{ name: 'get_appearance', id, args: '{}' }]) });
+    };
+    evidence.replies.push(...Array.from({ length: 11 }, (_, index) => inspect('inspect-long-' + index)),
+        completion('Finished all eleven rounds.'));
+    await send(page, 'Inspect the theme through eleven sequential checks.');
+    await finished(page, 'Finished all eleven rounds.');
+
+    const openLimit = async () => {
+        await openDashboard(page);
+        await dashboard(page).getByRole('button', { name: 'Settings', exact: true }).click();
+        await dashboard(page).getByRole('button', { name: /^AI Settings/ }).click();
+        await dashboard(page).getByRole('button', { name: /Tool round limit/ }).click();
+    };
+    await openLimit();
+    const limit = dashboard(page).getByRole('textbox', { name: 'Tool round limit' });
+    await expect(limit).toHaveValue('');
+    await limit.fill('2');
+    await dashboard(page).getByRole('button', { name: 'Save limit' }).click();
+    await expect(limit).toHaveValue('2');
+    await closeDashboard(page);
+    await page.reload();
+    await expect(replyText(page, 'Finished all eleven rounds.')).toBeVisible();
+    await openLimit();
+    await expect(limit).toHaveValue('2');
+    await closeDashboard(page);
+
+    const before = evidence.requests.length;
+    evidence.replies.push(inspect('inspect-capped-1'), inspect('inspect-capped-2'));
+    await send(page, 'Run the theme checks again.');
+    await expect(page.getByRole('alert', { name: 'Response failed' })).toBeVisible();
+    expect(evidence.requests.length - before).toBe(2);
+    evidence.verify();
+});
+
+test('Permissions · live anonymous DeepWiki discovery', async ({ page, evidence }) => {
+    test.skip(process.env.OR3_CONNECTORS_LIVE_DEEPWIKI !== 'true', 'Requires public network access.');
+    const service = 'DeepWiki';
+    await evidence.launch();
+    await openDashboard(page);
+    await connectDraft(page, service, 'https://mcp.deepwiki.com/mcp');
+    await expect(row(page, service).getByRole('status').getByText('Ready', { exact: true })).toBeVisible();
+    const choices = row(page, service).getByRole('combobox');
+    await expect(choices).toHaveCount(3);
+    for (const choice of await choices.all()) await expect(choice).toHaveValue('auto');
+    evidence.verify();
+});
+
+test('Permissions · unlabelled actions run by default and approval resumes the same reply', async ({ page, evidence }) => {
+    const service = 'Draft Notes';
+    await evidence.launch();
+    await openDashboard(page);
+    await addConnector(page, service, 'unlabelled');
+    await closeDashboard(page);
+    await enable(page, service);
+    const request = (id: string): Reply => (route, body) => {
+        const search = body.tools?.find(tool => tool.function?.description?.startsWith('Search Team Notes'));
+        expect(search?.function?.name).toBeTruthy();
+        return call(search!.function!.name, id)(route, body);
+    };
+    const before = (await evidence.counts('before approval', 'unlabelled')).call;
+    const assertToolResult = (expected: string, answer: string): Reply => async (route, body) => {
+        const result = body.messages.at(-1);
+        expect(result?.role).toBe('tool');
+        expect(JSON.stringify(result?.content)).toContain(expected);
+        await completion(answer)(route, body);
+    };
+    const answer = 'The notes say to ship Friday at 10 a.m.';
+    evidence.replies.push(request('default-auto'), assertToolResult('Ship Friday', answer));
+    await send(page, 'Find the Friday launch notes automatically.');
+    await finished(page, answer);
+    await expect(button(page, 'Allow once')).toHaveCount(0);
+    expect((await evidence.counts('after default automatic action', 'unlabelled')).call).toBe(before + 1);
+
+    await openDashboard(page);
+    await button(page, 'Configure Draft Notes').click();
+    const searchMode = row(page, service).getByRole('combobox', { name: 'Search notes' });
+    await searchMode.selectOption('ask');
+    await expect(searchMode).toHaveValue('ask');
+    for (const name of ['Create a public post', 'Buy credits', 'Erase records', 'Pay invoice']) {
+        const permission = row(page, service).getByRole('combobox', { name, exact: true });
+        await expect(permission).toHaveValue('ask');
+        await expect(permission.locator('option[value=auto]')).toBeDisabled();
+    }
+    await expect(row(page, service).getByRole('combobox', { name: 'List orders' })).toHaveValue('auto');
+    await closeDashboard(page);
+
+    const allowedAnswer = 'I found the launch time in the approved search.';
+    const initialRequests = evidence.requests.length;
+    evidence.replies.push(request('allow-once'), assertToolResult('Ship Friday', allowedAnswer));
+    await send(page, 'Look up the Friday launch.');
+    await expect(button(page, 'Allow once')).toBeEnabled();
+    await expect(button(page, 'Stop generation')).toBeVisible();
+    await expect(page.getByText('Friday launch', { exact: true })).toBeVisible();
+    expect(evidence.requests).toHaveLength(initialRequests + 1);
+    expect((await evidence.counts('while waiting', 'unlabelled')).call).toBe(before + 1);
+    const reply = page.locator('[data-msg-id]').filter({ has: button(page, 'Allow once') });
+    const approvedReplyId = await reply.getAttribute('data-msg-id');
+    await button(page, 'Allow once').click();
+    await finished(page, allowedAnswer);
+    await expect(page.locator(`[data-msg-id="${approvedReplyId}"]`).getByText(allowedAnswer)).toBeVisible();
+    const source = page.locator(`[data-msg-id="${approvedReplyId}"] .connector-source summary`);
+    await expect(source).toBeVisible();
+    await source.click();
+    await expect(page.getByRole('link', { name: /Open .* in a new tab/ })).toBeVisible();
+    const afterOnce = await evidence.counts('after allow once', 'unlabelled');
+    expect(afterOnce.call).toBe(before + 2);
+
+    const declinedAnswer = 'I left the service alone because you declined.';
+    evidence.replies.push(request('decline'), assertToolResult('You declined this action.', declinedAnswer));
+    await send(page, 'Search again.');
+    await expect(button(page, 'Don’t allow')).toBeEnabled();
+    await button(page, 'Don’t allow').click();
+    await finished(page, declinedAnswer);
+    expect(await evidence.counts('after decline', 'unlabelled')).toEqual(afterOnce);
+
+    evidence.replies.push(request('reload-pending'));
+    await send(page, 'Start a search and leave before approving.');
+    await expect(button(page, 'Allow once')).toBeEnabled();
+    await page.reload();
+    await expect(replyText(page, 'This request expired. Ask again to start a new request.')).toBeVisible();
+    await expect(button(page, 'Allow once')).toHaveCount(0);
+    expect(await evidence.counts('after reloading a pending approval', 'unlabelled')).toEqual(afterOnce);
+
+    const unknown = replyText(page, 'The outcome is unknown. Check what happened in the connected service before trying again.');
+    for (const interruption of ['stop', 'reload']) {
+        const received = Promise.withResolvers<void>();
+        const release = Promise.withResolvers<void>();
+        const holdResponse = async (route: Route) => {
+            if (route.request().method() !== 'POST' || route.request().postDataJSON()?.method !== 'tools/call')
+                return route.continue();
+            const response = await route.fetch();
+            expect(response.ok()).toBe(true);
+            await response.dispose();
+            received.resolve();
+            await release.promise;
+            await route.abort('failed').catch(() => undefined);
+        };
+        await page.route(fixtures.unlabelled, holdResponse);
+        try {
+            evidence.replies.push(request('approved-' + interruption));
+            await send(page, 'Look up the notes and ' + interruption + ' after dispatch.');
+            await button(page, 'Allow once').click();
+            await received.promise;
+            if (interruption === 'stop') await button(page, 'Stop generation').click();
+            else await page.reload();
+            await expect(unknown).toHaveCount(interruption === 'stop' ? 1 : 2);
+            await expect(replyText(page, 'This request expired. Ask again to start a new request.')).toHaveCount(1);
+        } finally {
+            release.resolve();
+            await page.unroute(fixtures.unlabelled, holdResponse);
+        }
+    }
+    expect((await evidence.counts('after interrupting two dispatched calls', 'unlabelled')).call).toBe(before + 4);
+
+    const alwaysAnswer = 'I found the notes and will remember your choice.';
+    evidence.replies.push(request('always'), assertToolResult('Ship Friday', alwaysAnswer));
+    await send(page, 'Try another search.');
+    await expect(button(page, 'Always allow')).toBeEnabled();
+    await button(page, 'Always allow').click();
+    await finished(page, alwaysAnswer);
+    await openDashboard(page);
+    await button(page, 'Configure Draft Notes').click();
+    await expect(searchMode).toHaveValue('auto');
+    await closeDashboard(page);
+    expect((await evidence.counts('after always allow', 'unlabelled')).call).toBe(before + 5);
+
+    await page.route(fixtures.unlabelled, async route => {
+        if (route.request().method() !== 'POST' || route.request().postDataJSON()?.method !== 'tools/call')
+            return route.continue();
+        // The service receives the action, but OR3 never sees the response.
+        const response = await route.fetch();
+        expect(response.ok()).toBe(true);
+        await response.dispose();
+        await route.abort('failed');
+    });
+    evidence.replies.push(request('lost-response'), completion('Check what happened before requesting another search.'));
+    await send(page, 'Search when the service can receive the request but loses its reply.');
+    await finished(page, 'Check what happened before requesting another search.');
+    await expect(unknown).toHaveCount(3);
+    await page.reload();
+    await expect(unknown).toHaveCount(3);
+    expect((await evidence.counts('after an unconfirmed action and reload', 'unlabelled')).call).toBe(before + 6);
+    evidence.verify();
+});
 
 test('A · per-chat opt-in, one saved source, and execution denial', async ({ page, evidence }, info) => {
     const { requests, replies } = evidence;
@@ -324,9 +673,9 @@ test('A · per-chat opt-in, one saved source, and execution denial', async ({ pa
     await expect(cards).toHaveCount(0);
     await openDashboard(page);
     await button(page, `Configure ${team}`).click();
-    const readPermission = row(page, team).getByRole('switch', { name: 'Search notes', exact: true });
-    await readPermission.click();
-    await expect(readPermission).not.toBeChecked();
+    const readPermission = row(page, team).getByRole('combobox', { name: 'Search notes', exact: true });
+    await readPermission.selectOption('off');
+    await expect(readPermission).toHaveValue('off');
     await closeDashboard(page);
     await picker(page);
     await expect(grant(page, team)).toBeDisabled();
@@ -379,6 +728,58 @@ test('B · setup, last used, reconnect, incompatible and temporary states', asyn
     await expect(button(page, 'Try Outage Notes again')).toBeVisible();
     evidence.receipt.notes = { testLastUse: 'Not used yet', reconnect: 'Disconnected → Ready',
         incompatibleInPicker: false, outageInPicker: true };
+    evidence.verify();
+});
+
+test('Editing keeps a chat opt-in after renaming and revokes it after an address change', async ({ page, evidence }) => {
+    await evidence.launch();
+    await openDashboard(page);
+    await connectDraft(page, team, fixtures.keyed, key);
+    await expect(row(page, team).getByRole('status').getByText('Ready', { exact: true })).toBeVisible();
+    await closeDashboard(page);
+    await enable(page, team);
+    evidence.replies.push(completion('The original chat is saved.'));
+    await send(page, 'Keep this chat for the connector edit');
+    await finished(page, 'The original chat is saved.');
+    expect(connectorNames(evidence.requests.at(-1)!)).toHaveLength(1);
+
+    const renamed = 'Renamed Notes';
+    const panel = dashboard(page);
+    await openDashboard(page);
+    await button(page, `Configure ${team}`).click();
+    await button(page, 'Edit details').click();
+    await panel.getByLabel('Name', { exact: true }).fill(renamed);
+    await button(page, 'Save changes').click();
+    await expect(row(page, renamed)).toBeVisible();
+    await closeDashboard(page);
+    await picker(page);
+    await expect(grant(page, renamed)).toBeChecked();
+    await button(page, 'Close chat settings').click();
+
+    await openDashboard(page);
+    await button(page, `Configure ${renamed}`).click();
+    await button(page, 'Edit details').click();
+    await panel.getByLabel('Web address', { exact: true }).fill(fixtures['calendar-recovery']);
+    await button(page, 'Save changes').click();
+    await expect(panel.getByLabel('Web address', { exact: true })).toBeHidden();
+    await button(page, `Test ${renamed}`).click();
+    await row(page, renamed).getByLabel(`Key for ${renamed}`, { exact: true }).fill(key);
+    await button(page, `Connect ${renamed}`).click();
+    await expect(row(page, renamed).getByRole('status').getByText('Ready', { exact: true })).toBeVisible();
+    await button(page, 'Replace key').click();
+    await row(page, renamed).getByLabel(`Key for ${renamed}`, { exact: true }).fill(key + '-alternate');
+    await button(page, 'Save new key').click();
+    await expect(button(page, 'Replace key')).toBeVisible();
+    await closeDashboard(page);
+    await picker(page);
+    await expect(grant(page, renamed)).toBeEnabled();
+    await expect(grant(page, renamed)).not.toBeChecked();
+    await button(page, 'Close chat settings').click();
+    evidence.replies.push(completion('The new address stays off in this chat.'));
+    await send(page, 'Check that the replacement needs a new opt-in');
+    await finished(page, 'The new address stays off in this chat.');
+    expect(connectorNames(evidence.requests.at(-1)!)).toEqual([]);
+    evidence.receipt.notes = { renameKeptOptIn: true, addressChangeRevokedOptIn: true, addressChangeClearedKey: true, replacedKey: true };
     evidence.verify();
 });
 
@@ -566,21 +967,23 @@ const calendarCall = (description: RegExp, id: string, args: object): Reply => (
         body: toolResponse([{ name: action!.name, id, args: JSON.stringify(args) }]) });
 };
 
-async function addCalendar(page: Page, fixture: CalendarFixture, options: { sessionKey?: string; writeOnly?: boolean } = {}) {
+async function addCalendar(page: Page, fixture: CalendarFixture, options: {
+    sessionKey?: string; writeOnly?: boolean; askForTimes?: boolean;
+} = {}) {
     await openDashboard(page);
     await connectDraft(page, calendarName, fixtures[fixture], options.sessionKey);
     const card = row(page, calendarName);
     await expect(card.getByRole('status').getByText('Ready', { exact: true })).toBeVisible();
-    // Reads start on; sending always has to be chosen.
-    const findTimes = card.getByRole('switch', { name: 'Find times', exact: true });
-    const send = card.getByRole('switch', { name: 'Send invitations — asks you first', exact: true });
-    await expect(findTimes).toBeChecked();
-    await expect(send).not.toBeChecked();
-    await send.click();
-    await expect(send).toBeChecked();
-    if (options.writeOnly) {
-        await findTimes.click();
-        await expect(findTimes).not.toBeChecked();
+    // Reads start on and invitations always require review.
+    const findTimes = card.getByRole('combobox', { name: 'Find times', exact: true });
+    const send = card.getByRole('combobox', { name: 'Send invitations — asks you first', exact: true });
+    await expect(findTimes).toHaveValue('auto');
+    await expect(send).toHaveValue('ask');
+    await expect(send.locator('option[value=auto]')).toBeDisabled();
+    if (options.writeOnly || options.askForTimes) {
+        const mode = options.writeOnly ? 'off' : 'ask';
+        await findTimes.selectOption(mode);
+        await expect(findTimes).toHaveValue(mode);
     }
     await closeDashboard(page);
     await enable(page, calendarName);
@@ -632,10 +1035,12 @@ test('Calendar · select, reload, edit, cancel, recheck and send once', async ({
     await openDashboard(page);
     await addConnector(page, team, 'open');
     await closeDashboard(page);
-    await addCalendar(page, 'calendar');
+    await addCalendar(page, 'calendar', { askForTimes: true });
     expect(await calendarLastUse(page, 'calendar')).toBeNull();
     evidence.replies.push(calendarCall(/Find times/, 'find-times-for-mira', people), completion('Here are the available times.'));
     await send(page, 'Find half an hour for Mira and Sam.');
+    await expect(button(page, 'Always allow')).toBeEnabled();
+    await button(page, 'Always allow').click();
     await finished(page, 'Here are the available times.');
     const chat = await currentThread(page);
     await expect(slotCard(page).getByRole('button', { name: /^Pick / })).toHaveCount(2);
@@ -721,6 +1126,8 @@ test('Calendar · select, reload, edit, cancel, recheck and send once', async ({
     await openDashboard(page);
     await expect(row(page, calendarName).locator('time')).toHaveAttribute('datetime', new Date(sent!).toISOString());
     await expect(row(page, team).getByText('Not used yet')).toBeVisible();
+    await button(page, `Configure ${calendarName}`).click();
+    await expect(row(page, calendarName).getByRole('combobox', { name: 'Find times', exact: true })).toHaveValue('auto');
     evidence.receipt.notes.lastUse = { previewUse, rechecked, sent, reopened: sent, otherConnection: null };
     expect(await evidence.counts('after reopening sent invitation', 'calendar')).toEqual(booked);
     evidence.verify();
@@ -841,8 +1248,8 @@ test('Calendar · model proposal and lost reply recover without resending', asyn
     await openDashboard(page);
     await testFromList(page, calendarName);
     await button(page, `Configure ${calendarName}`).click();
-    await expect(row(page, calendarName).getByRole('switch', { name: 'Find times', exact: true })).toBeChecked();
-    await expect(row(page, calendarName).getByRole('switch', { name: /^Send invitations/ })).toHaveCount(0);
+    await expect(row(page, calendarName).getByRole('combobox', { name: 'Find times', exact: true })).toHaveValue('auto');
+    await expect(row(page, calendarName).getByRole('combobox', { name: /^Send invitations/ })).toHaveCount(0);
     expect((await evidence.counts('after testing the changed calendar again', fixture)).calendar).toEqual(recovered.calendar);
     expect(await calendarLastUse(page, fixture)).toBe(foundAt);
     evidence.verify();
@@ -976,9 +1383,9 @@ test('Calendar · proposals honor read grants and private drafts require a conne
 
     await openDashboard(page);
     await button(page, `Configure ${calendarName}`).click();
-    const findTimes = row(page, calendarName).getByRole('switch', { name: 'Find times', exact: true });
-    await findTimes.click();
-    await expect(findTimes).toBeChecked();
+    const findTimes = row(page, calendarName).getByRole('combobox', { name: 'Find times', exact: true });
+    await findTimes.selectOption('auto');
+    await expect(findTimes).toHaveValue('auto');
     await closeDashboard(page);
     const granted = await evidence.counts('with Find times enabled', fixture);
     evidence.replies.push(calendarCall(/Propose an invitation/, 'malformed-slot', { ...people, slotId: 'bad slot!' }),
@@ -1022,18 +1429,29 @@ const quillPro = catalogModel('acme/quill-pro', 'Quill Pro', true, '0.000003', '
 const wrenLite = catalogModel('wren/wren-lite', 'Wren Lite', true, '0.00000025', '0.0000007');
 const offerNotice = (page: Page) => page.locator('#chat-input-main [role="status"]').filter({ hasText: 'can’t use' });
 
-/** The chat settings model page: the same choice a person makes, which also becomes the default for new chats. */
+/** Picks a model the way a person does: the in-panel picker on narrow composers, the full catalog on wide ones. */
 async function pickCatalogModel(page: Page, entry: { id: string; name: string }, favorite = false) {
     await page.getByRole('tabpanel').getByRole('button', { name: 'Settings', exact: true }).click();
-    await button(page, /^Model catalog/).click();
-    await page.locator(`[data-model-id="${entry.id}"]`).getByRole('button', { name: new RegExp(`^${entry.name}`) }).click();
-    if (favorite) {
-        await button(page, 'Add to favorites').click();
-        await expect(button(page, 'Remove from favorites')).toHaveAttribute('aria-pressed', 'true');
+    const currentModel = button(page, 'Current model');
+    if (await currentModel.isVisible()) {
+        await currentModel.click();
+        await page.locator(`[data-model-id="${entry.id}"]`).getByRole('button', { name: new RegExp(`^${entry.name}`) }).click();
+        if (favorite) {
+            await button(page, 'Add to favorites').click();
+            await expect(button(page, 'Remove from favorites')).toHaveAttribute('aria-pressed', 'true');
+        }
+        await button(page, `Switch to ${entry.name}`).click();
+        await button(page, 'Close chat settings').click();
+        return;
     }
-    await button(page, `Switch to ${entry.name}`).click();
-    await expect(button(page, /^Model catalog/)).toBeVisible();
-    await button(page, 'Close chat settings').click();
+    await button(page, /^Model catalog/).click();
+    const card = page.locator(`[data-model-id="${entry.id}"]`).first();
+    if (favorite) {
+        await card.getByRole('button', { name: 'Add to favorites', exact: true }).click();
+        await expect(card.getByRole('button', { name: 'Remove from favorites', exact: true })).toBeVisible();
+    }
+    await card.getByRole('button', { name: 'Use model', exact: true }).click();
+    await expect(card).toBeHidden();
 }
 
 /** Desktop and 320px, light and dark, under test-results/connectors-model-offer-2. */
@@ -1426,7 +1844,7 @@ test('Preset · split panes wait for restored drafts and preserve edits', async 
     await dashboard(page).getByRole('button', { name: /Find answers in Microsoft documentation/ }).click();
     await dashboard(page).getByLabel('I trust this service', { exact: true }).check();
     await button(page, 'Connect Microsoft Learn').click();
-    await expect(row(page, service).getByRole('switch', { name: 'Search notes' })).toBeChecked();
+    await expect(row(page, service).getByRole('combobox', { name: 'Search notes' })).toHaveValue('auto');
     await closeDashboard(page);
     const panes = page.locator('.chat-container-root:visible');
     const pane = (index: number) => panes.nth(index);

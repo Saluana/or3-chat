@@ -75,7 +75,7 @@
                         v-for="(hash, idx) in displayedHashes"
                         :key="`${hash}-${idx}`"
                         type="button"
-                        class="attachment-item flex items-center gap-2.5 pl-1.5 pr-3 py-1.5 rounded-[var(--md-border-radius-small,var(--md-border-radius))] bg-white/10 hover:bg-white/15 active:bg-white/20 transition-all cursor-pointer shadow-sm"
+                        class="attachment-item flex items-center gap-2.5 pl-1.5 pr-3 py-1.5 rounded-[var(--md-border-radius-small,var(--md-border-radius))] bg-white/10 hover:bg-white/15 active:bg-white/20 transition-colors cursor-pointer shadow-sm"
                         @click="toggleExpanded"
                         :aria-label="'View attachment ' + (idx + 1)"
                     >
@@ -177,7 +177,7 @@
                     <button
                         v-if="hashList.length > maxDisplayedThumbs"
                         type="button"
-                        class="attachment-more flex items-center justify-center px-4 py-1.5 rounded-[var(--md-border-radius-small,var(--md-border-radius))] bg-white/10 hover:bg-white/15 active:bg-white/20 transition-all cursor-pointer text-[13px] font-medium shadow-sm"
+                        class="attachment-more flex items-center justify-center px-4 py-1.5 rounded-[var(--md-border-radius-small,var(--md-border-radius))] bg-white/10 hover:bg-white/15 active:bg-white/20 transition-colors cursor-pointer text-[13px] font-medium shadow-sm"
                         @click="toggleExpanded"
                     >
                         +{{ hashList.length - maxDisplayedThumbs }} more
@@ -1414,13 +1414,7 @@ const streamMdClasses = [
     min-height: 44px;
 }
 
-.attachment-item:hover .attachment-thumb {
-    transform: scale(1.02);
-}
-
 .attachment-thumb {
-    transition: transform var(--app-motion-duration-fast, 0.15s)
-        var(--app-motion-easing-standard, ease);
     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
 }
 

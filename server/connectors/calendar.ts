@@ -6,6 +6,7 @@ import { bookCalendarInvitation, findCalendarInvitation } from '~/utils/connecto
 import { containsConnectorKey } from '~/utils/connectors/credential-echo';
 import type { CloudConnectorAction } from '~~/shared/chat/cloud-connectors';
 import { readToolCardStates } from '~~/shared/chat/tool-card-data';
+import { TOOL_ROUTING_TOOL, parseToolRoutingCall } from '~~/shared/chat/tool-routing';
 import { matchesToolResultStorage, parseToolResultArtifact } from '~~/shared/chat/tool-result-artifact';
 import { denied, requireConnectorThread, type ConnectorAccess } from './access';
 import type { openSettings, Service } from './store';
@@ -30,8 +31,7 @@ export async function authorizeCalendarCard(access: ConnectorAccess,
     service: Service, signal: AbortSignal) {
     const { target } = input.invitation;
     if (target.projectId !== null) throw denied();
-    const { history, thread, projectOwnership } = await requireConnectorThread(access, target.threadId, signal);
-    if (thread.project_id || projectOwnership !== 'resolved') throw denied();
+    const { history } = await requireConnectorThread(access, target.threadId, signal);
     const result = await history.read({ kind: 'messages', message_ids: [input.card.messageId] });
     if (result.status !== 'ok') throw denied();
     const message = result.messages?.find(item => item.id === input.card.messageId && item.thread_id === target.threadId
@@ -39,7 +39,9 @@ export async function authorizeCalendarCard(access: ConnectorAccess,
     const data = asConnectorRecord(message?.data);
     const calls = data?.tool_calls;
     const call = Array.isArray(calls) ? calls.map(asConnectorRecord).find(item => item?.id === input.card.callId) : undefined;
-    if (call?.status !== 'complete' || !service.actions.some(action => action.toolName === call.name && action.calendar
+    const routed = call?.name === TOOL_ROUTING_TOOL && typeof call.args === 'string' ? parseToolRoutingCall(call.args) : undefined;
+    const name = routed?.action === 'call' ? routed.name : call?.name;
+    if (call?.status !== 'complete' || !service.actions.some(action => action.toolName === name && action.calendar
         && service.selectedActions.includes(action.name))) throw denied();
     await access.authorize();
     signal.throwIfAborted();
@@ -101,7 +103,11 @@ export function calendarPreview(kind: NonNullable<CloudConnectorAction['calendar
     const write = service.actions.find(item => item.calendar === 'calendar-invitation' && service.selectedActions.includes(item.name));
     const target = write && { id: service.id, tool: write.toolName, grant, revision: service.revision, threadId,
         projectId: null, service: service.name };
-    return calendarModelResult(kind, args, target, async people => checked(await call('find_times', people), secrets));
+    return calendarModelResult(kind, args, target, async people => {
+        const reply = await call('find_times', people);
+        if (secrets.some(secret => containsConnectorKey(reply, secret))) throw denied();
+        return reply;
+    }, secrets);
 }
 
 export async function bookCloudInvitation(input: CalendarApproval, call: Call, listed: unknown[], secrets: readonly string[],

@@ -8,7 +8,8 @@ import type { ToolExecutionContext } from '~/utils/chat/types';
 import type { ToolCallInfo } from '~/utils/chat/uiMessages';
 import { isSupersededMessage } from '~/utils/chat/transcript';
 import { toolCallFingerprint } from '~~/shared/chat/tool-ledger';
-import { prepareToolResultStorage } from '~~/shared/chat/tool-result-artifact';
+import { replaceSavedConnectorResult } from './write-actions';
+import { toolCallForDisplay } from '~/utils/chat/tool-routing';
 import { cloudReadBindingSchema } from '~~/shared/chat/cloud-connectors';
 
 const readSchema = cloudReadBindingSchema.extend({
@@ -106,15 +107,17 @@ export async function claimInterruptedConnectorRead(db: Or3DB, read: PendingConn
         const [thread, assistant] = await Promise.all([db.threads.get(read.threadId), db.messages.get(read.messageId)]);
         const data = assistant?.data as Record<string, unknown> | undefined;
         const calls = Array.isArray(data?.tool_calls) ? data.tool_calls as ToolCallInfo[] : [];
-        const call = calls.find(item => item.id === read.callId && item.name === read.toolName && item.status === 'error');
+        const call = calls.find(item => item.id === read.callId && item.status === 'error');
+        const display = call && toolCallForDisplay(call);
         assertCurrent();
         if (!thread || thread.deleted || !assistant || assistant.deleted || assistant.pending || assistant.role !== 'assistant' ||
             assistant.thread_id !== read.threadId || !data || data.generation_id !== read.generationId ||
             data.generation_mode !== 'foreground' || isSupersededMessage(assistant) || !call || typeof call.args !== 'string' ||
             call.executionReceipt?.state !== 'settled' || call.executionReceipt.argumentFingerprint !== read.argumentFingerprint ||
-            toolCallFingerprint(read.toolName, call.args) !== read.argumentFingerprint)
+            toolCallFingerprint(call.name, call.args) !== read.argumentFingerprint ||
+            display?.name !== read.toolName || typeof display.args !== 'string')
             throw new Error('The original read is unavailable.');
-        return { assistant, data, calls, call, args: call.args };
+        return { assistant, data, calls, call, args: display.args };
     };
     const args = await db.transaction('rw', getWriteTxTableNames(db, 'messages', { include: ['threads'] }), async () => {
         const original = await load();
@@ -126,28 +129,10 @@ export async function claimInterruptedConnectorRead(db: Or3DB, read: PendingConn
     });
     return {
         args,
-        async save(result: string) {
-            const storage = await prepareToolResultStorage(result, { threadId: read.threadId,
-                parentAssistantId: read.messageId, callId: read.callId });
-            await db.transaction('rw', getWriteTxTableNames(db, 'messages', { include: ['threads', 'kv'] }), async () => {
-                const { assistant, data, calls, call } = await load();
-                if (!claimedCalls(data).includes(read.callId)) throw new Error('The original read changed.');
-                const linked = await db.messages.where('thread_id').equals(read.threadId).filter(row => {
-                    const data = row.data as Record<string, unknown> | undefined;
-                    return !row.deleted && row.role === 'tool' && data?.parent_assistant_id === read.messageId &&
-                        data.tool_call_id === read.callId && data.tool_name === read.toolName && data.tool_status === 'error';
-                }).limit(2).toArray();
-                assertCurrent();
-                if (linked.length !== 1) throw new Error('The saved read result is unavailable.');
-                const toolResult = linked[0]!;
-                if (storage.rows.length) await db.kv.bulkPut(storage.rows);
-                const completed: ToolCallInfo = { ...call, status: 'complete', outcome: 'completed',
-                    error: undefined, result: storage.result, completedAt: Date.now() };
-                await db.messages.update(read.messageId, updates({ ...data,
-                    tool_calls: calls.map(item => item.id === call.id ? completed : item) }, assistant));
-                await db.messages.update(toolResult.id, updates({ ...(toolResult.data as Record<string, unknown>),
-                    content: storage.result, tool_status: 'complete', tool_error: null }, toolResult));
-            });
-        },
+        save: (result: string) => replaceSavedConnectorResult(db, read, result, async () => {
+            const original = await load();
+            if (!claimedCalls(original.data).includes(read.callId)) throw new Error('The original read changed.');
+            return original;
+        }, assertCurrent),
     };
 }

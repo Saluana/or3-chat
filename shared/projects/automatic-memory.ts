@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { MEMORY_CONTEXT_MAX_BYTES, inferenceHttpError, memoryClassifierModel, memoryInferenceOrigin, type MemoryInference } from './memory-classification';
+import { MEMORY_CONTEXT_MAX_BYTES, inferenceHttpError, memoryInferenceOrigin, type MemoryInference } from './memory-classification';
+import { decisionModelFor, matchesDecisionModel } from '../ai/decision-model';
 import { DEFAULT_HEADERS } from '../openrouter/request-options';
 import { sha256Hex } from '../runtime-crypto';
 import { createOpenAiDecisions } from '../openai/decisions';
@@ -55,10 +56,11 @@ export function automaticMemoryBatchId(
     workspaceId: string,
     state: AutomaticMemoryState,
     fastModel: string,
+    decisionModel?: string,
 ): Promise<string> {
     return sha256Hex(
         JSON.stringify([
-            memoryClassifierModel(fastModel),
+            decisionModelFor(fastModel, decisionModel),
             fastModel,
             workspaceId,
             state.project.name,
@@ -108,7 +110,7 @@ export async function analyzeAutomaticMemory(
     // OpenRouter-compatible gateways may not implement Decisions: capture nothing rather than leave the configured host.
     const origin = openAi ? null : memoryInferenceOrigin(baseUrl);
     if (!openAi && !origin) return { memories: [] };
-    const classifierModel = memoryClassifierModel(fastModel);
+    const classifierModel = decisionModelFor(fastModel, inference.decisionModel);
     const request = async (url: string, body: unknown, timeout: number): Promise<unknown> => {
         await beforeDispatch?.();
         const response = await fetch(url, {
@@ -156,15 +158,7 @@ export async function analyzeAutomaticMemory(
         })
         .strict()
         .safeParse(answer?.probabilities);
-    const model = gate?.model;
-    if (
-        typeof model !== 'string' ||
-        (model !== classifierModel &&
-            !(
-                model.startsWith(classifierModel + '-') &&
-                /^\d{8}$/.test(model.slice(classifierModel.length + 1))
-            ))
-    )
+    if (!matchesDecisionModel(gate?.model, classifierModel))
         throw new Error('Unexpected memory gate model.');
     if (
         answer?.type !== 'choice' ||

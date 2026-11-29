@@ -7,11 +7,14 @@ import { readChatToolPreferences, type ChatToolPreferences } from '~/utils/chat/
 import type { CalendarTarget, Invitation } from './calendar-actions';
 import type { CalendarWriteConnection, WriteRecord } from './write-actions';
 import type { CalendarBooking } from './calendar-protocol';
-import { asConnectorRecord } from './mcp-client';
-import { cloudConnectorDefinition, cloudConnectorMessages, type CloudConnectorFailure, type CloudConnectorRow } from '~~/shared/chat/cloud-connectors';
+import { asConnectorRecord, CONNECTOR_ACTION_TIMEOUT_MS } from './mcp-client';
+import { CONNECTOR_APPROVAL_WAIT_MS, connectorApprovalSchema, cloudConnectorDefinition, cloudConnectorMessages, connectorPermission, connectorUncertainResult, isConnectorRead, mustAskConnectorAction,
+    type CloudConnectorFailure, type CloudConnectorInput, type CloudConnectorRow,
+    type ConnectorPermission } from '~~/shared/chat/cloud-connectors';
 import { CONNECTOR_GRANT_PREFIX } from '~~/shared/chat/connector-tool-names';
 import { claimInterruptedConnectorRead, interruptedConnectorReads, interruptedReadKey, onConnectorReadInterrupted,
     resumeConnectorReadBinding, saveConnectorReadSignIn, type ConnectorReadContext, type PendingConnectorRead } from './read-recovery';
+import { onConnectorWriteDispatched, showConnectorApproval, withConnectorReview, type ConnectorReviewContext } from './action-review';
 import { CLOUD_MUTATION_INTENT } from '~~/shared/sync/types';
 
 type Owner = { provider: string | undefined; userId: string; workspaceId: string; signal: AbortSignal };
@@ -43,21 +46,32 @@ export const lastCloudConnectorFailure = shallowRef<{
     accountId: string | null;
 } | null>(null);
 
-async function request<T>(body: object, options: { oauth?: boolean; signal?: AbortSignal; calendarApproval?: boolean } = {}): Promise<T> {
+class UnconfirmedCloudWrite extends Error {}
+
+async function request<T>(body: object, options: { oauth?: boolean; signal?: AbortSignal;
+    approval?: 'calendar' | 'action'; write?: boolean; onDispatch?: () => void } = {}): Promise<T> {
     const current = owner;
     if (!current) throw new CloudConnectorError('Sign in to use connectors.');
+    const signal = options.signal ? AbortSignal.any([current.signal, options.signal]) : current.signal;
+    const json = JSON.stringify(body);
+    signal.throwIfAborted();
+    const unconfirmed = (error: unknown): never => {
+        if (options.write && owner === current) throw new UnconfirmedCloudWrite();
+        throw error;
+    };
+    options.onDispatch?.();
     const response = await fetch(options.oauth ? '/api/connectors/oauth' : '/api/connectors', {
         method: 'POST', credentials: 'same-origin', redirect: 'error', cache: 'no-store',
         headers: { 'content-type': 'application/json', 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT,
-            ...(options.calendarApproval ? { 'x-or3-connector-approval': 'calendar' } : {}),
+            ...(options.approval ? { 'x-or3-connector-approval': options.approval } : {}),
             'x-or3-account': ownerKey(current) },
-        body: JSON.stringify(body),
-        signal: options.signal ? AbortSignal.any([current.signal, options.signal]) : current.signal,
-    });
+        body: json, signal,
+    }).catch(unconfirmed);
     if (owner !== current) throw new CloudConnectorError('The signed-in account changed. Open the connector again.');
     if (response.ok) {
-        const value = await response.json() as T;
+        const value = await response.json().catch(unconfirmed) as T;
         if (owner !== current) throw new CloudConnectorError('The signed-in account changed. Open the connector again.');
+        if (options.write && typeof asConnectorRecord(value)?.result !== 'string') throw new UnconfirmedCloudWrite();
         return value;
     }
     const payload = await response.json().catch(() => ({})) as {
@@ -66,6 +80,7 @@ async function request<T>(body: object, options: { oauth?: boolean; signal?: Abo
     const status = payload.data?.status;
     if (status && Object.hasOwn(cloudConnectorMessages, status))
         throw new CloudConnectorError(cloudConnectorMessages[status], status, payload.data?.account, payload.data?.accountId);
+    if (options.write && (response.status === 408 || response.status >= 500)) throw new UnconfirmedCloudWrite();
     throw new CloudConnectorError(response.status === 403 ? 'This connector is unavailable here.'
         : payload.statusMessage || 'Couldn’t complete the request. Try again.');
 }
@@ -76,7 +91,7 @@ function synchronizeTools() {
         if (row.retired || !row.grant || row.status === 'disconnected') continue;
         for (const action of row.actions) if (row.selectedActions.includes(action.name)) wanted.set(action.toolName, { row, action });
     }
-    const signature = (selected: NonNullable<ReturnType<typeof wanted.get>>) => JSON.stringify([selected.row.grant, selected.action]);
+    const signature = (selected: NonNullable<ReturnType<typeof wanted.get>>) => JSON.stringify([selected.row.grant, selected.row.revision, selected.row.name, selected.action]);
     for (const [name, registration] of registrations) {
         const next = wanted.get(name);
         if (!next || signature(next) !== registration.signature) {
@@ -87,32 +102,64 @@ function synchronizeTools() {
     for (const [name, selected] of wanted) {
         if (registrations.has(name)) continue;
         const { row, action } = selected;
+        if (!row.grant) continue;
+        const binding = { grant: row.grant, revision: row.revision };
         const current = owner;
-        const tool = useToolRegistry().registerTool(cloudConnectorDefinition(action), async (args, context) => {
+        const definition = cloudConnectorDefinition(action);
+        const tool = useToolRegistry().registerTool({ ...definition, ui: { ...definition.ui, category: row.name, cloudConnector: binding } }, async (args, context) => {
             const { threadId } = context;
             if (!threadId || !current || owner !== current || context.workspaceId !== current.workspaceId)
                 throw new CloudConnectorError('This connector is unavailable for this chat.');
             await context.assertToolAuthorized?.();
             const connection = rows.get(row.id);
+            const needsReview = connection && connectorPermission(connection, action) === 'ask' &&
+                action.calendar !== 'calendar-invitation';
             const readContext = context as ConnectorReadContext;
             const resumeRead = readContext[resumeConnectorReadBinding];
             try {
-                const { result, lastUsedAt } = await request<{ result: string; lastUsedAt?: number }>({ operation: 'call',
-                    id: row.id, threadId, toolName: name, args, resumeRead },
-                    { signal: context.abortSignal });
-                await context.assertToolAuthorized?.();
+                const foreground = context as ConnectorReviewContext;
+                const write = action.calendar !== 'calendar-invitation' && !isConnectorRead(action);
+                const onDispatch = write ? foreground[onConnectorWriteDispatched] : undefined;
+                if (needsReview && (!context.messageId || resumeRead || !foreground[showConnectorApproval]))
+                    throw new CloudConnectorError('This action needs a new request.');
+                const { result, lastUsedAt } = await request<{ result: string; lastUsedAt?: number }>({
+                    operation: needsReview ? 'prepare-action' : 'call', id: row.id, ...binding, threadId, toolName: name, args, resumeRead,
+                    ...(needsReview && { card: { messageId: context.messageId, callId: context.callId } }),
+                },
+                    { signal: context.abortSignal, write: !needsReview && write, onDispatch: needsReview ? undefined : onDispatch });
+                if (needsReview) {
+                    const target = connectorApprovalSchema.parse(JSON.parse(result));
+                    if (target.connectorId !== row.id || target.toolName !== name || target.threadId !== threadId ||
+                        target.revision !== binding.revision || target.grant !== binding.grant)
+                        throw new CloudConnectorError('This action needs a new request.');
+                    const card = { messageId: context.messageId!, callId: context.callId };
+                    const signal = AbortSignal.any([context.abortSignal, current.signal]);
+                    const review = { operation: 'review-action', target, card, args };
+                    return await withConnectorReview(foreground, result, signal, async decision => {
+                        await context.assertToolAuthorized?.();
+                        const reply = await request<{ result: string; lastUsedAt?: number }>({ ...review, decision },
+                            { approval: 'action', signal, write, onDispatch });
+                        updateLastUse(row.id, reply.lastUsedAt);
+                        if (decision === 'always') await reload();
+                        return reply.result;
+                    }, async () => {
+                        // Stop aborts the tool's signal. Use the originating account's signal for cleanup.
+                        if (owner === current) await request({ ...review, decision: 'decline' }, { approval: 'action' });
+                    });
+                }
+                if (!write) await context.assertToolAuthorized?.();
                 if (owner === current) updateLastUse(row.id, lastUsedAt);
                 if (lastCloudConnectorFailure.value?.connectorId === row.id) lastCloudConnectorFailure.value = null;
                 return result;
             } catch (failure) {
+                if (failure instanceof UnconfirmedCloudWrite && owner === current) return connectorUncertainResult();
                 if (owner === current && !context.abortSignal.aborted && failure instanceof CloudConnectorError && failure.status) {
                     lastCloudConnectorFailure.value = { connectorId: row.id, threadId, status: failure.status,
                         account: failure.account ?? rows.get(row.id)?.account ?? null,
                         accountId: failure.accountId ?? rows.get(row.id)?.accountId ?? null };
                     if (failure.status === 'sign-in-expired' && connection?.signIn &&
                         connection.grant === row.grant && connection.grant && connection.accountId &&
-                        failure.accountId === connection.accountId && context.messageId && action.calendar !== 'calendar-invitation' &&
-                        action.name !== 'send_invitation') {
+                        failure.accountId === connection.accountId && context.messageId && !needsReview && isConnectorRead(action)) {
                         readContext[onConnectorReadInterrupted]?.({
                             owner: ownerKey(current), threadId, messageId: context.messageId,
                             callId: context.callId, generationId: context.requestId, projectId: context.projectId ?? null,
@@ -124,7 +171,7 @@ function synchronizeTools() {
                 }
                 throw failure;
             }
-        }, { runtime: 'client', timeoutMs: 26_000, enabled: false, chatOptInKey: CONNECTOR_GRANT_PREFIX + row.grant,
+        }, { runtime: 'client', timeoutMs: CONNECTOR_ACTION_TIMEOUT_MS + CONNECTOR_APPROVAL_WAIT_MS + 35_000, enabled: false, chatOptInKey: CONNECTOR_GRANT_PREFIX + row.grant,
             available: context => owner === current && context.workspaceId === current?.workspaceId });
         registrations.set(name, { tool, signature: signature(selected) });
     }
@@ -205,8 +252,10 @@ export function startCloudConnectors(session: Readonly<Ref<SessionContext | null
 
 const list = computed(() => [...rows.values()].map(row => ({
     ...row, cloud: true as const, compatibility: row.actions.length ? 'compatible' as const : 'unknown' as const,
-    requiresKey: !row.signIn, missingKey: row.status === 'needs-key',
-    actions: row.actions.map(action => ({ ...action, write: action.calendar === 'calendar-invitation' })), testing: checking.has(row.id), canEnable: row.status === 'ready' && row.selectedActions.length > 0,
+    requiresKey: !row.anonymous && !row.signIn, missingKey: row.status === 'needs-key',
+    actions: row.actions.map(action => ({ ...action, write: action.calendar === 'calendar-invitation',
+        mode: connectorPermission(row, action), workspaceMode: connectorPermission({ ...row, personalAutoActions: undefined }, action),
+        personalAuto: row.personalAutoActions?.includes(action.toolName) ?? false, alwaysAsk: mustAskConnectorAction(action) })), testing: checking.has(row.id), canEnable: row.status === 'ready' && row.selectedActions.length > 0,
 })));
 
 async function mutation<T>(body: object): Promise<T> {
@@ -295,9 +344,14 @@ export const cloudConnectors = {
         if (!grant) throw new CloudConnectorError('This connector is unavailable for this chat.');
         await persistGrants(threadId, [{ id, grant, enabled }]);
     },
-    async add(input: { name: string; url: string; clientId?: string; issuer?: string }) {
+    async add(input: CloudConnectorInput) {
         return (await mutation<{ id: string }>({ operation: 'add', ...input })).id;
     },
+    rename: (id: string, name: string, revision: string) => mutation({ operation: 'rename', id, name, revision }),
+    setActionPermission: (id: string, name: string, mode: ConnectorPermission, revision?: string) =>
+        mutation({ operation: 'permission', id, name, mode, revision }),
+    undoAutomaticApproval: (id: string, name: string, revision: string) =>
+        mutation({ operation: 'undo-automatic-approval', id, name, revision }),
     approve: (id: string, names: readonly string[], revision?: string) => mutation({ operation: 'approve', id, names, revision }),
     remove: (id: string, revision?: string) => mutation({ operation: 'remove', id, revision }),
     disconnect: (id: string) => mutation({ operation: 'disconnect', id }),
@@ -318,8 +372,7 @@ export function ownsInterruptedConnectorRead(read: PendingConnectorRead, threadI
 function matchingReadConnection(read: PendingConnectorRead) {
     const row = rows.get(read.connectorId);
     return row?.signIn && row.grant === read.grant && row.accountId === read.accountId && row.revision === read.revision &&
-        row.actions.some(action => action.toolName === read.toolName && action.calendar !== 'calendar-invitation' &&
-            action.name !== 'send_invitation' && row.selectedActions.includes(action.name)) ? row : undefined;
+        row.actions.some(action => action.toolName === read.toolName && isConnectorRead(action) && connectorPermission(row, action) === 'auto') ? row : undefined;
 }
 
 export function canResumeConnectorRead(read: PendingConnectorRead) {
@@ -386,17 +439,19 @@ export function cloudCalendarConnection(target: CalendarTarget, card: { messageI
     const db = getDb();
     const generation = getWorkspaceGeneration();
     const run = async <T>(mode: 'book' | 'find' | 'validate', invitation: Invitation, requestId: string, dispatch?: () => void) => {
-        const row = rows.get(target.id);
         const thread = await db.threads.get(target.threadId);
         const preferences = await readChatToolPreferences(db, target.threadId);
+        const row = rows.get(target.id);
         if (!current || owner !== current || getDb() !== db || getWorkspaceGeneration() !== generation ||
-            !thread || thread.deleted || thread.project_id || !row || row.retired || row.grant !== target.grant || row.revision !== target.revision ||
-            !cloudConnectors.selected(target.id, preferences)) throw new CloudConnectorError('This calendar is unavailable for this chat.');
+            !thread || thread.deleted || thread.project_id || !row || row.retired || row.grant !== target.grant ||
+            (mode !== 'find' && row.revision !== target.revision) || !cloudConnectors.selected(target.id, preferences) ||
+            !row.actions.some(action => action.toolName === target.tool && action.calendar === 'calendar-invitation' &&
+                connectorPermission(row, action) === 'ask')) throw new CloudConnectorError('This calendar is unavailable for this chat.');
         signal.throwIfAborted();
         dispatch?.();
         const reply = await request<T & { lastUsedAt?: number }>({ operation: 'calendar', mode, invitation, card, requestId,
             ...(mode === 'book' && { preview }) },
-            { calendarApproval: true, signal });
+            { approval: 'calendar', signal });
         if (owner === current) updateLastUse(target.id, reply.lastUsedAt);
         return reply;
     };
