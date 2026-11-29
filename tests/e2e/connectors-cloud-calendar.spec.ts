@@ -91,7 +91,8 @@ async function connectCalendar(page: Page) {
     await page.getByRole('link', { name: 'Continue as owner', exact: true }).click();
     await expect(page).toHaveURL(/connector-sign-in=connected/);
     await openConnectors();
-    await row.getByRole('button', { name: `Test ${name}`, exact: true }).click();
+    await row.getByRole('button', { name: `More for ${name}`, exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Test', exact: true }).click();
     await row.getByRole('button', { name: `Configure ${name}`, exact: true }).click();
     // Reads start on after the first check; sending must be chosen.
     await expect(row.getByRole('switch', { name: 'Find times', exact: true })).toBeChecked();

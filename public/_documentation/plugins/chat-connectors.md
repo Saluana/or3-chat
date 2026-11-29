@@ -93,14 +93,24 @@ exchange for each connection so only one submits the refresh token.
 when the service advertises
 revocation, and deletes the credential from the vault. If revocation or
 deletion fails, OR3 keeps the connection disabled and offers **Retry
-disconnecting**. Other workspace members keep their own connections.
+disconnecting**. Other workspace members keep their own connections. If a new connection was
+interrupted while saving, **Retry disconnecting** clears any saved credential
+before you connect again.
+
+Workspace owners can remove a connector under **Configure → Remove**. This
+disables it across the workspace and frees its address for a replacement.
+Members who had signed in can still disconnect the removed entry to revoke
+and clear their own credentials. A replacement needs a fresh sign-in and
+chat opt-in.
 See [Cloud credential custody](/documentation/cloud/secret-store).
 
 For host UI integrations, a Cloud connector row exposes `account` (the
 service's account label, or `null`) and `accountId` (an opaque hash of the
 issuer and the subject from UserInfo, or `null`). Its `lastUsedAt` is the Unix
 timestamp in milliseconds of the last successful use by this member of this
-workspace, or `null` before first use. **Test** runs discovery. A failed or
+workspace, or `null` before first use. **Test** runs discovery. If the action definitions are unchanged, it
+preserves pending sign-ins and calendar approvals. Concurrent reads on the
+same connection can wait briefly for each other. A failed or
 incompatible Test stays on that member’s connection after reopening the dashboard
 or reloading. A successful recheck clears it. Replacing the credential starts a
 fresh status. An expired or missing credential and a vault outage take precedence.

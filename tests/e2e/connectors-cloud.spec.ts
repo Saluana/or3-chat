@@ -15,6 +15,11 @@ const name = 'Team Notes';
 const button = (page: Page, text: string | RegExp) => page.getByRole('button', { name: text, exact: true });
 const panel = (page: Page) => page.getByRole('dialog').filter({ has: button(page, 'Close dashboard') });
 const row = (page: Page) => panel(page).getByRole('group', { name, exact: true });
+/** On the list, Test and Disconnect live in each connector's menu. */
+const fromMenu = async (page: Page, label: string, item: string) => {
+    await panel(page).getByRole('button', { name: 'More for ' + label, exact: true }).click();
+    await page.getByRole('menuitem', { name: item, exact: true }).click();
+};
 const message = (page: Page, text: string | RegExp) => page.locator('[data-msg-id]').getByText(text, { exact: typeof text === 'string' });
 
 async function openConnectors(page: Page) {
@@ -36,17 +41,10 @@ async function closeDashboard(page: Page) {
     await button(page, 'Close dashboard').click();
 }
 async function enable(page: Page, account: string) {
-    const openPicker = async () => {
-        await page.getByRole('tabpanel').getByRole('button', { name: 'Settings', exact: true }).click();
-        await button(page, /^Plugins & Connectors/).click();
-    };
-    await openPicker();
+    await page.getByRole('tabpanel').getByRole('button', { name: 'Settings', exact: true }).click();
+    await button(page, /^Plugins & Connectors/).click();
     const toggle = page.getByRole('switch', { name: 'Use Team Notes in this chat' });
     await expect(toggle).toHaveAccessibleDescription(new RegExp('Signed in as ' + account + ' at Team Notes'));
-    if (account === 'alice') {
-        await connectorScreenshots(page, 'cloud-picker', toggle, openPicker);
-        if (!await toggle.isVisible()) await openPicker();
-    }
     await expect(toggle).not.toBeChecked();
     await toggle.click();
     await expect(toggle).toBeChecked();
@@ -158,7 +156,22 @@ test('Cloud connectors keep separate accounts and recover custody without browse
         return (await response.json()).connectors[0];
     };
     try {
+        const draft = await connector(page.context(), { operation: 'add', name: 'Incorrect registration',
+            url: fixture + '/mcp', clientId: 'wrong-client' });
+        expect(draft.ok()).toBe(true);
+        const { id: discarded } = await draft.json();
+        const orphan = { user: home.user.id, workspace: workspaceId, id: discarded };
+        expect(await operation('seed-interrupted-connection', orphan)).toBe('available');
         await page.goto('/', { waitUntil: 'domcontentloaded' });
+        await openConnectors(page);
+        const draftRow = panel(page).getByRole('group', { name: 'Incorrect registration', exact: true });
+        await fromMenu(page, 'Incorrect registration', 'Retry disconnecting');
+        await expect.poll(() => operation('inspect', orphan)).toBe('deleted');
+        await draftRow.getByRole('button', { name: 'Configure Incorrect registration', exact: true }).click();
+        await draftRow.getByRole('button', { name: 'Remove Incorrect registration', exact: true }).click();
+        await draftRow.getByRole('button', { name: 'Remove Incorrect registration', exact: true }).click();
+        await expect(draftRow).toHaveCount(0);
+        await closeDashboard(page);
         await openConnectors(page);
         await panel(page).getByRole('button', { name: /Add a custom connector/ }).click();
         await panel(page).getByLabel('Name', { exact: true }).fill(name);
@@ -169,7 +182,7 @@ test('Cloud connectors keep separate accounts and recover custody without browse
         await panel(page).getByRole('button', { name: 'Add Team Notes', exact: true }).click();
         await signInConnector(page, 'owner');
         expect(await operation('calendar-hint', { readOnly: 'true' })).toBe(true);
-        await row(page).getByRole('button', { name: 'Test Team Notes' }).click();
+        await fromMenu(page, name, 'Test');
         await expect(row(page).getByText('Not used yet', { exact: true })).toBeVisible();
         await row(page).getByRole('button', { name: 'Configure Team Notes' }).click();
         // The first successful check turns on every read.
@@ -190,7 +203,13 @@ test('Cloud connectors keep separate accounts and recover custody without browse
         await openConnectors(alice);
         await openConnectors(bob);
         await expect(panel(bob).getByRole('button', { name: /Add a custom connector/ })).toHaveCount(0);
-        await signInConnector(alice, 'alice');
+        await row(alice).getByRole('button', { name: 'Sign in to Team Notes' }).click();
+        const initialRevision = (await status(page)).revision;
+        expect((await connector(page.context(), { operation: 'test', id: (await status(page)).id })).ok()).toBe(true);
+        expect((await status(page)).revision).toBe(initialRevision);
+        await alice.getByRole('link', { name: 'Continue as alice' }).click();
+        await expect(alice).toHaveURL(/connector-sign-in=connected/);
+        await openConnectors(alice);
         await signInConnector(bob, 'bob');
         await connectorScreenshots(alice, 'cloud-dashboard', row(alice).getByText('Signed in as alice at Team Notes', { exact: true }));
         const aliceRow = await status(alice), bobRow = await status(bob);
@@ -218,7 +237,7 @@ test('Cloud connectors keep separate accounts and recover custody without browse
         await expect(row(alice).locator('time')).toHaveAttribute('datetime', new Date(usedAt).toISOString());
         const tested = alice.waitForResponse(response => new URL(response.url()).pathname === '/api/connectors'
             && response.request().postDataJSON()?.operation === 'test');
-        await row(alice).getByRole('button', { name: 'Test Team Notes' }).click();
+        await fromMenu(alice, name, 'Test');
         expect((await tested).ok()).toBe(true);
         const afterTest = (await status(alice)).lastUsedAt;
         const otherMemberBeforeUse = (await status(bob)).lastUsedAt;
@@ -256,10 +275,10 @@ test('Cloud connectors keep separate accounts and recover custody without browse
             await operation('expire');
             await operation('hold-refresh');
             const first = connector(alice.context(), request);
-            let competing: { status: number; body: string };
+            let competing: Promise<{ status: number; body: string }>;
             try {
                 await expect.poll(async () => (await operation()).refreshAttempts, { timeout: 4_000 }).toBe(1);
-                competing = await new Promise((resolve, reject) => {
+                competing = new Promise((resolve, reject) => {
                     const second = httpRequest({ socketPath: address.socketPath, path: '/api/connectors', method: 'POST',
                         headers: { ...mutation, host: new URL(origin).host, 'content-type': 'application/json',
                             'content-length': Buffer.byteLength(data), cookie: sessionCookies.map(({ name, value }) => `${name}=${value}`).join('; '),
@@ -273,12 +292,13 @@ test('Cloud connectors keep separate accounts and recover custody without browse
                     second.setTimeout(3_000, () => second.destroy(new Error('Second worker did not respond.')));
                     second.on('error', reject).end(data);
                 });
+                const settled = await Promise.race([competing.then(() => true), new Promise(resolve => setTimeout(resolve, 300, false))]);
+                expect(settled).toBe(false);
             } finally {
                 await operation('release-refresh');
                 expect((await first).ok()).toBe(true);
             }
-            expect(competing.status).toBe(409);
-            expect(JSON.parse(competing.body).data?.status).toBeUndefined();
+            expect((await competing).status).toBe(200);
             expect((await operation()).refreshAttempts).toBe(1);
             expect((await operation()).refreshed).toEqual(['alice']);
             expect((await connector(alice.context(), request)).ok()).toBe(true);
@@ -301,7 +321,7 @@ test('Cloud connectors keep separate accounts and recover custody without browse
         await connectorScreenshots(alice, 'cloud-unavailable', vaultStatus);
         expect((await operation()).calls).toHaveLength(before);
         expect(await operation('start')).toBe(true);
-        await row(alice).getByRole('button', { name: 'Test Team Notes' }).click();
+        await fromMenu(alice, name, 'Test');
         await expect(row(alice).getByRole('status').getByText('Ready', { exact: true })).toBeVisible();
         await closeDashboard(alice);
         await send(alice, 'Search notes after recovery');
@@ -340,6 +360,7 @@ test('Cloud connectors keep separate accounts and recover custody without browse
         expect(cardMessageId).toBeTruthy();
         await expect.poll(() => hasBackedUpRow('messages', row => row.id === cardMessageId
             && (row.data as { tool_calls?: { status: string }[] }).tool_calls?.some(call => call.status === 'complete') === true)).toBe(true);
+        expect((await connector(page.context(), { operation: 'test', id: aliceRow.id })).ok()).toBe(true);
         await review.getByRole('button', { name: 'Send invitation', exact: true }).click();
         await expect(alice.getByRole('group', { name: 'Invitation details' }).getByRole('status')).toHaveText('Invitation sent.');
         expect((await operation()).calendarCalls.send_invitation).toBe(1);
@@ -369,7 +390,7 @@ test('Cloud connectors keep separate accounts and recover custody without browse
         await openConnectors(alice);
         await closeDashboard(alice);
         await openConnectors(bob);
-        await row(bob).getByRole('button', { name: 'Disconnect Team Notes' }).click();
+        await fromMenu(bob, name, 'Disconnect');
         await expect(row(bob).getByText('Disconnected', { exact: true })).toBeVisible();
         expect(await operation('inspect', { ...vaultScope, user: bobSession.user.id })).toBe('deleted');
         expect((await operation()).revoked).toContain('bob');
@@ -435,6 +456,20 @@ test('Cloud connectors keep separate accounts and recover custody without browse
         } })).status()).toBe(403);
         expect((await connector(alice.context(), { operation: 'grant', threadId: aliceThread,
             entries: [{ id: aliceRow.id, grant: aliceRow.grant, enabled: false }] })).status()).toBe(403);
+        const current = await status(bob);
+        const removal = { operation: 'remove', id: current.id, revision: current.revision };
+        expect((await connector(bob.context(), removal)).status()).toBe(403);
+        expect((await connector(bob.context(), { operation: 'grant', threadId: bobThread,
+            entries: [{ id: current.id, grant: current.grant, enabled: true }] })).ok()).toBe(true);
+        expect((await connector(page.context(), removal)).ok()).toBe(true);
+        const retired = await status(bob);
+        expect(retired).toMatchObject({ id: current.id, retired: true, status: 'disconnected' });
+        expect((await connector(bob.context(), { ...request, threadId: bobThread, toolName: search.toolName })).status()).toBe(403);
+        await bob.reload();
+        await openConnectors(bob);
+        await fromMenu(bob, name, 'Disconnect');
+        await expect(row(bob)).toHaveCount(0);
+        expect(await operation('inspect', { ...vaultScope, user: bobSession.user.id })).toBe('deleted');
         await info.attach('observations', { contentType: 'application/json', body: JSON.stringify({
             browser: browser.version(), calendarCalls: observations.calendarCalls, bookings: observations.bookings, calls: observations.calls, refreshed: observations.refreshed, revoked: observations.revoked,
             checked: ['chat opt-in', 'canonical thread deletion', 'reserved name admission', 'account isolation', 'cross-worker refresh',
@@ -721,7 +756,7 @@ test('Cloud Test remembers discovery per member and connection across reloads', 
         await connect(member, tested);
         for (const [mode, badge] of [['temporary-failure', 'Unavailable'], ['incompatible', 'Not usable']] as const) {
             await configure('discovery', mode);
-            await button(page, 'Test ' + tested).click();
+            await fromMenu(page, tested, 'Test');
             await check(page, tested, badge);
             await reopen(page);
             await check(page, tested, badge);
@@ -738,13 +773,13 @@ test('Cloud Test remembers discovery per member and connection across reloads', 
         await reopen(page);
         await check(page, tested, 'Not usable');
         await configure('discovery', 'ready');
-        await button(page, 'Test ' + tested).click();
+        await fromMenu(page, tested, 'Test');
         await check(page, tested, 'Ready');
         await reopen(page);
         await check(page, tested, 'Ready');
         await expect(panel(page).getByRole('group', { name: tested }).getByText('Not used yet')).toBeVisible();
         await configure('discovery', 'incompatible');
-        await button(page, 'Test ' + tested).click();
+        await fromMenu(page, tested, 'Test');
         await check(page, tested, 'Not usable');
         const list = await page.request.post('/api/connectors', { headers: { ...mutate,
             'x-or3-account': JSON.stringify([session.provider, session.user.id, session.workspace.id]) },

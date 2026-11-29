@@ -8,10 +8,10 @@ import { changed, connectorFailure, type ConnectorAccess } from './access';
 
 export type Service = {
     id: string; revision: string; name: string; url: string; clientId?: string; issuer?: string;
-    actions: CloudConnectorAction[]; selectedActions: string[]; lastTestedAt: number | null;
+    actions: CloudConnectorAction[]; selectedActions: string[]; lastTestedAt: number | null; retired?: true;
 };
 export type Member = {
-    grant: string | null; status: 'connected' | 'disconnecting' | 'disconnected' | 'expired';
+    grant: string | null; status: 'connected' | 'connecting' | 'disconnecting' | 'disconnected' | 'expired';
     account: string | null; accountId: string | null; lastUsedAt?: number;
     failedTest?: { status: 'temporary-failure' | 'incompatible'; credentialId: string; credentialRevision: number };
 };
@@ -52,8 +52,26 @@ export function connectedMember(previous: Member, account: string | null, accoun
 
 // A missing or deleted vault entry can leave the member marked connected until the next operation.
 export function assertReconnectable(member: Member, credential: SecretMeta | null) {
-    if (member.status === 'disconnecting' || (member.status === 'connected' && credential?.state === 'available'))
+    if (member.status === 'connecting' || member.status === 'disconnecting' ||
+        ((member.status === 'connected' || member.status === 'disconnected') && credential?.state === 'available'))
         throw changed();
+}
+
+/** Persist a recoverable state before touching custody in the vault. */
+export async function saveMemberCredential(
+    vault: ReturnType<typeof openVault>,
+    credential: Credential,
+    expectedRevision: number,
+    previous: { raw: string | null; value: Member },
+    next: Member,
+    setMember: (raw: string | null, value: Member) => Promise<void>,
+    authorize: () => Promise<void>,
+) {
+    const pending: Member = { ...previous.value, status: 'connecting' };
+    await authorize();
+    await setMember(previous.raw, pending);
+    await vault.put(credential, expectedRevision);
+    await setMember(JSON.stringify(pending), next);
 }
 
 function vaultError(error: unknown): never {

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { createError, isError, type H3Event } from 'h3';
 import { classifyConnectorAction } from '~/utils/connectors/action-policy';
 import { asConnectorRecord, ConnectorRequestError, withMcpSession } from '~/utils/connectors/mcp-client';
@@ -14,39 +15,56 @@ import { assertCalendarReview, authorizeCalendarCard, bookCloudInvitation, calen
     findCloudInvitation, saveCalendarReplacementChoices, type CalendarApproval } from './calendar';
 import { calendarReceipt, claimCalendarAttempt } from './calendar-receipt';
 import { bearer, refreshCredential, revokeCredential } from './oauth';
-import { assertReconnectable, connectedMember, emptyMember, grantsKey, memberKey, openCatalog, openSettings, openVault, updateCatalog,
+import { assertReconnectable, connectedMember, emptyMember, grantsKey, memberKey, openCatalog, openSettings, openVault, saveMemberCredential, updateCatalog,
     type Credential, type Member, type Service } from './store';
 
 const maxServices = 24;
 const maxActions = 24;
-const active = new Set<string>();
+let active = 0;
 type OperationLease = { id: string; expiresAt: number };
 export async function withMemberOperation<T>(event: H3Event, access: ConnectorAccess, id: string,
-    operation: (state: Awaited<ReturnType<typeof getConnector>>, assertLease: (minimumRemainingMs?: number) => Promise<void>) => Promise<T>) {
-    const key = JSON.stringify([access.userId, access.workspaceId, id]);
-    if (active.has(key)) throw changed();
-    if (active.size >= 32) throw connectorFailure('temporary-failure');
-    active.add(key);
+    operation: (state: Awaited<ReturnType<typeof getConnector>>, assertLease: (minimumRemainingMs?: number) => Promise<void>) => Promise<T>,
+    options: { allowRetired?: boolean; waitForRead?: AbortSignal } = {}) {
+    if (active >= 32) throw connectorFailure('temporary-failure');
+    active++;
     try {
-        const state = await getConnector(event, access, id);
-        const { settings } = state;
+        const { settings } = await getConnector(event, access, id, options.allowRetired);
         const leaseKey = `chat.connectors.operation.${id}.${access.userId}`;
-        const previous = await settings.read<OperationLease | null>(leaseKey, null);
-        if (previous.value && previous.value.expiresAt > Date.now()) throw changed();
-        // All custody mutations share this claim. The deadline lets a later worker recover after a crash.
-        const lease = { id: randomUUID(), expiresAt: Date.now() + 120_000 };
-        await settings.write(leaseKey, previous.raw, lease);
-        const raw = JSON.stringify(lease);
-        try {
-            return await operation(state, async (minimumRemainingMs = 0) => {
-                if ((await settings.read(leaseKey, null)).raw !== raw || lease.expiresAt <= Date.now() + minimumRemainingMs)
-                    throw changed();
-            });
-        } finally {
-            // A replacement claim must survive a late release. An unavailable store leaves a bounded lease.
-            await settings.write(leaseKey, raw, null).catch(() => undefined);
+        const wait = options.waitForRead;
+        const deadline = Date.now() + 12_000;
+        // Only reads wait for a busy connection. Never retry an operation after dispatch.
+        while (true) {
+            wait?.throwIfAborted();
+            const previous = await settings.read<OperationLease | null>(leaseKey, null);
+            const now = Date.now();
+            if (!previous.value || previous.value.expiresAt <= now) {
+                const lease = { id: randomUUID(), expiresAt: now + 120_000 };
+                try {
+                    await settings.write(leaseKey, previous.raw, lease);
+                } catch (error) {
+                    if (!wait || !isError(error) || error.statusCode !== 409) throw error;
+                    if (Date.now() >= deadline) throw connectorFailure('temporary-failure');
+                    await delay(80, undefined, { signal: wait });
+                    continue;
+                }
+                const raw = JSON.stringify(lease);
+                try {
+                    wait?.throwIfAborted();
+                    const state = await getConnector(event, access, id, options.allowRetired);
+                    return await operation(state, async (minimumRemainingMs = 0) => {
+                        if ((await settings.read(leaseKey, null)).raw !== raw || lease.expiresAt <= Date.now() + minimumRemainingMs)
+                            throw changed();
+                    });
+                } finally {
+                    // A replacement claim must survive a late release.
+                    await settings.write(leaseKey, raw, null).catch(() => undefined);
+                }
+            }
+            if (!wait) throw changed();
+            if (Date.now() >= deadline) throw connectorFailure('temporary-failure');
+            await delay(80, undefined, { signal: wait });
         }
-    } finally { active.delete(key); }
+    } finally { active--; }
 }
 
 const operationSettings = (event: H3Event, access: ConnectorAccess, id: string) => {
@@ -57,11 +75,11 @@ const operationSettings = (event: H3Event, access: ConnectorAccess, id: string) 
     return { settings, member, setMember };
 };
 
-export async function getConnector(event: H3Event, access: ConnectorAccess, id: string) {
+export async function getConnector(event: H3Event, access: ConnectorAccess, id: string, allowRetired = false) {
     const state = operationSettings(event, access, id);
     const catalog = await openCatalog(state.settings);
     const service = catalog.value.find(item => item.id === id);
-    if (!service) throw denied();
+    if (!service || (service.retired && !allowRetired)) throw denied();
     return { ...state, catalog, service };
 }
 
@@ -73,10 +91,18 @@ export async function listConnectors(event: H3Event, access: ConnectorAccess) {
         try { await openVault(access, catalog.value[0]!.id).available(); }
         catch { available = false; }
     }
-    const connectors: CloudConnectorRow[] = await Promise.all(catalog.value.map(async service => {
+    const connectors = await Promise.all(catalog.value.map(async (service): Promise<CloudConnectorRow | null> => {
         const { value: member } = await settings.read(memberKey(service.id, access.userId), emptyMember);
-        let status: CloudConnectorRow['status'];
-        if (!available) status = 'vault-unavailable';
+        let status: CloudConnectorRow['status'] | undefined;
+        let disconnectPending = member.status === 'connecting' || member.status === 'disconnecting';
+        if (available && member.status === 'disconnected') {
+            // Recover credentials written by older builds that stopped before recording the connection.
+            try { disconnectPending = (await openVault(access, service.id).inspect())?.state === 'available'; }
+            catch { status = 'vault-unavailable'; }
+        }
+        if (service.retired && !(disconnectPending || member.grant || status === 'vault-unavailable')) return null;
+        if (status === 'vault-unavailable' || !available) status = 'vault-unavailable';
+        else if (disconnectPending || service.retired) status = 'disconnected';
         else if (member.status === 'connected' && member.grant) {
             try {
                 const credential = await openVault(access, service.id).inspect();
@@ -89,11 +115,12 @@ export async function listConnectors(event: H3Event, access: ConnectorAccess) {
         else status = member.status === 'disconnected' && !member.grant && member.account === null && !service.clientId
             ? 'needs-key' : 'disconnected';
         return { id: service.id, revision: service.revision, name: service.name, url: service.url, signIn: !!service.clientId,
-            disconnectPending: member.status === 'disconnecting', account: member.account, accountId: member.accountId, grant: member.grant, status, actions: service.actions,
+            retired: !!service.retired, disconnectPending, account: member.account, accountId: member.accountId,
+            grant: disconnectPending ? null : member.grant, status, actions: service.actions,
             selectedActions: service.selectedActions, lastTestedAt: service.lastTestedAt, lastUsedAt: member.lastUsedAt ?? null,
         };
     }));
-    return { connectors, canManage: access.canManage };
+    return { connectors: connectors.filter(row => row !== null), canManage: access.canManage };
 }
 
 export async function createService(event: H3Event, access: ConnectorAccess,
@@ -108,12 +135,23 @@ export async function createService(event: H3Event, access: ConnectorAccess,
     } catch { throw createError({ statusCode: 400, statusMessage: 'Enter a secure web address.' }); }
     const settings = openSettings(event, access);
     const catalog = await openCatalog(settings);
-    if (catalog.value.length >= maxServices || catalog.value.some(service => service.url === url))
+    const registered = catalog.value.filter(service => !service.retired);
+    if (registered.length >= maxServices || registered.some(service => service.url === url))
         throw createError({ statusCode: 409, statusMessage: 'This workspace already has this connector or has reached its limit.' });
     const service = { id: randomUUID(), revision: randomUUID(), name: input.name, url, issuer, clientId: input.clientId,
         actions: [], selectedActions: [], lastTestedAt: null };
     await updateCatalog(settings, catalog, [...catalog.value, service]);
     return { id: service.id };
+}
+
+export async function removeService(event: H3Event, access: ConnectorAccess, id: string, revision: string) {
+    await access.authorize(true);
+    const { catalog, settings, service } = await getConnector(event, access, id);
+    if (service.revision !== revision) throw changed();
+    // Retain the original registration for members to revoke their own credentials
+    // and for already-submitted calendar receipts.
+    const retired = { ...service, retired: true as const, revision: randomUUID() };
+    await updateCatalog(settings, catalog, catalog.value.map(item => item.id === id ? retired : item));
 }
 
 function discoverActions(service: Service, raw: unknown[], secrets: readonly string[]) {
@@ -180,7 +218,7 @@ export async function verifyCloudConnectorTools(event: H3Event, session: Paramet
     const catalog = await openCatalog(settings);
     const allowed = new Map<string, CloudConnectorAction>();
     for (const service of catalog.value) {
-        if (!grants[service.id]) continue;
+        if (service.retired || !grants[service.id]) continue;
         const { value: member } = await settings.read(memberKey(service.id, access.userId), emptyMember);
         if (member.grant !== grants[service.id] || (member.status !== 'connected' && member.status !== 'expired')) continue;
         for (const action of service.actions) if (service.selectedActions.includes(action.name)) allowed.set(action.toolName, action);
@@ -238,8 +276,9 @@ export async function savePastedKey(event: H3Event, access: ConnectorAccess, id:
         assertReconnectable(current.value, meta);
         const authorize = async () => {
             await access.authorize();
-            if ((await member()).raw !== current.raw) throw changed();
-            await assertLease();
+            if ((await member()).raw !== current.raw ||
+                (await getConnector(event, access, id)).service.revision !== service.revision) throw changed();
+            await assertLease(10_000);
         };
         try {
             const raw = await runMcp(service, { accessToken: key }, async () => {
@@ -253,16 +292,16 @@ export async function savePastedKey(event: H3Event, access: ConnectorAccess, id:
             throw error;
         }
         const next = connectedMember(current.value, null, null);
-        await authorize();
-        await vault.put({ accessToken: key, grant: next.grant! }, meta?.ref.revision ?? 0);
-        await setMember(current.raw, next);
+        await saveMemberCredential(vault, { accessToken: key, grant: next.grant! },
+            meta?.ref.revision ?? 0, current, next, setMember, authorize);
     });
 }
 
 export async function disconnectMember(event: H3Event, access: ConnectorAccess, id: string) {
     return withMemberOperation(event, access, id, async ({ service, member, setMember }, assertLease) => {
         const current = await member();
-        if (current.value.status === 'disconnected') return;
+        if (current.value.status === 'disconnected' &&
+            (await openVault(access, id).inspect())?.state !== 'available') return;
         const disconnected = { ...emptyMember, lastUsedAt: current.value.lastUsedAt };
         const pending: Member = { ...disconnected, status: 'disconnecting' };
         if (current.value.status !== 'disconnecting') {
@@ -291,7 +330,7 @@ export async function disconnectMember(event: H3Event, access: ConnectorAccess, 
         }
         await authorize();
         await setMember(operation.raw, disconnected);
-    });
+    }, { allowRetired: true });
 }
 
 export async function useService(event: H3Event, access: ConnectorAccess, id: string,
@@ -471,8 +510,11 @@ export async function useService(event: H3Event, access: ConnectorAccess, id: st
         if (result.actions && access.canManage && result.actions.length) {
             await access.authorize(true);
             const actions = result.actions;
+            const definitionsChanged = service.actions.length !== actions.length ||
+                actions.some(action => !service.actions.some(previous => previous.name === action.name && sameAction(previous, action)));
             // A first successful check turns on every read; anything that changes data stays off.
-            const next = { ...service, revision: randomUUID(), actions, lastTestedAt: Date.now(),
+            const next = { ...service, revision: definitionsChanged ? randomUUID() : service.revision,
+                actions, lastTestedAt: Date.now(),
                 selectedActions: service.actions.length ? service.selectedActions.filter(name => {
                     const previous = service.actions.find(action => action.name === name);
                     return previous && actions.some(fresh => fresh.name === name && sameAction(previous, fresh));
@@ -484,5 +526,5 @@ export async function useService(event: H3Event, access: ConnectorAccess, id: st
         const lastUsedAt = usedAt === undefined ? undefined : Math.max(current.value.lastUsedAt ?? 0, usedAt);
         if (lastUsedAt !== undefined) await setMember(current.raw, { ...current.value, lastUsedAt });
         return { result: result.result, booking: result.booking, outcome: result.outcome, lastUsedAt };
-    });
+    }, { waitForRead: invocation && !approval ? signal : undefined });
 }

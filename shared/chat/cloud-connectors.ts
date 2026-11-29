@@ -29,6 +29,7 @@ export interface CloudConnectorRow {
     url: string;
     signIn: boolean;
     disconnectPending: boolean;
+    retired: boolean;
     grant: string | null;
     account: string | null;
     accountId: string | null;

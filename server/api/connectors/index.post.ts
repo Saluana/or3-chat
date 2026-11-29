@@ -5,7 +5,7 @@ import { invitationSchema } from '~/utils/connectors/calendar-actions';
 import { connectorRequestAccess, denied } from '../../connectors/access';
 import { authorizeCalendarCard } from '../../connectors/calendar';
 import { readCalendarReceipt } from '../../connectors/calendar-receipt';
-import { approveActions, createService, disconnectMember, getConnector, listConnectors, savePastedKey, setChatGrants, useService } from '../../connectors/service';
+import { approveActions, createService, disconnectMember, getConnector, listConnectors, removeService, savePastedKey, setChatGrants, useService } from '../../connectors/service';
 import { requireCloudMutation } from '../../utils/security/cloud-mutation';
 import { readLimitedJsonBody } from '../../utils/security/limited-json-body';
 
@@ -20,6 +20,7 @@ const body = z.discriminatedUnion('operation', [
     z.object({ operation: z.literal('key'), id, key: z.string().trim().min(1).max(4096) }),
     z.object({ operation: z.literal('approve'), id, revision: id, names: z.array(z.string().max(128)).max(24) }),
     z.object({ operation: z.literal('disconnect'), id }),
+    z.object({ operation: z.literal('remove'), id, revision: id }),
     z.object({ operation: z.literal('grant'), threadId, entries: z.array(z.object({ id, grant: id, enabled: z.boolean() })).min(1).max(24) }),
     z.object({ operation: z.literal('call'), id, threadId, toolName: z.string().max(64), args: z.record(z.string(), z.unknown()),
         resumeRead: cloudReadBindingSchema.optional() }),
@@ -46,12 +47,13 @@ export default defineEventHandler(async event => {
             case 'test': await useService(event, access, input.id, controller.signal); break;
             case 'key': await savePastedKey(event, access, input.id, input.key, controller.signal); break;
             case 'approve': await approveActions(event, access, input.id, input.revision, input.names); break;
+            case 'remove': await removeService(event, access, input.id, input.revision); break;
             case 'disconnect': await disconnectMember(event, access, input.id); break;
             case 'grant': await setChatGrants(event, access, input.threadId, input.entries, controller.signal); break;
             case 'call': return await useService(event, access, input.id, controller.signal, input);
             case 'calendar-receipt': {
                 const { target, card } = input;
-                const { service, settings } = await getConnector(event, access, target.id);
+                const { service, settings } = await getConnector(event, access, target.id, true);
                 if (!service.actions.some(action => action.toolName === target.tool &&
                     action.calendar === 'calendar-invitation')) throw denied();
                 await authorizeCalendarCard(access, { invitation: { target }, card }, service, controller.signal);

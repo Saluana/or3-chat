@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { changed, connectorFailure, connectorRequestAccess, denied } from '../../connectors/access';
 import { discoverSignIn, exchangeCode, signInUrl, transactionRevision } from '../../connectors/oauth';
 import { getConnector, withMemberOperation } from '../../connectors/service';
-import { assertReconnectable, connectedMember, openVault } from '../../connectors/store';
+import { assertReconnectable, connectedMember, openVault, saveMemberCredential } from '../../connectors/store';
 import { requireCloudMutation } from '../../utils/security/cloud-mutation';
 import { readLimitedJsonBody } from '../../utils/security/limited-json-body';
 
@@ -76,7 +76,8 @@ export default defineEventHandler(async event => {
             if (!service.clientId || service.revision !== transaction.revision || transactionRevision(current.raw) !== transaction.member) throw changed();
             const authorize = async () => {
                 await access.authorize();
-                if ((await member()).raw !== current.raw) throw changed();
+                if ((await member()).raw !== current.raw ||
+                    (await getConnector(event, access, service.id)).service.revision !== service.revision) throw changed();
                 await assertLease(10_000);
             };
             const authorization = await discoverSignIn(service, authorize);
@@ -89,9 +90,8 @@ export default defineEventHandler(async event => {
                 transaction.verifier, transaction.redirect, authorize);
             const next = connectedMember(current.value, account, accountId);
             if (!next.grant) throw connectorFailure('temporary-failure');
-            await authorize();
-            await vault.put({ ...credential, grant: next.grant }, meta?.ref.revision ?? 0);
-            await setMember(current.raw, next);
+            await saveMemberCredential(vault, { ...credential, grant: next.grant },
+                meta?.ref.revision ?? 0, current, next, setMember, authorize);
         });
         outcome = 'connected';
     } catch (error) {

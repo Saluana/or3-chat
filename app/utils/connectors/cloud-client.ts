@@ -73,7 +73,7 @@ async function request<T>(body: object, options: { oauth?: boolean; signal?: Abo
 function synchronizeTools() {
     const wanted = new Map<string, { row: CloudConnectorRow; action: CloudConnectorRow['actions'][number] }>();
     for (const row of rows.values()) {
-        if (!row.grant || row.status === 'disconnected') continue;
+        if (row.retired || !row.grant || row.status === 'disconnected') continue;
         for (const action of row.actions) if (row.selectedActions.includes(action.name)) wanted.set(action.toolName, { row, action });
     }
     const signature = (selected: NonNullable<ReturnType<typeof wanted.get>>) => JSON.stringify([selected.row.grant, selected.action]);
@@ -275,7 +275,7 @@ async function persistGrants(threadId: string, entries: { id: string; grant: str
 
 export async function persistCloudDraftGrants(threadId: string, preferences: ChatToolPreferences, signal: AbortSignal) {
     if (!cloudMode.value) return;
-    const entries = [...rows.values()].flatMap(row => row.grant && preferences.tools[CONNECTOR_GRANT_PREFIX + row.grant] === true
+    const entries = [...rows.values()].flatMap(row => !row.retired && !row.disconnectPending && row.grant && preferences.tools[CONNECTOR_GRANT_PREFIX + row.grant] === true
         ? [{ id: row.id, grant: row.grant, enabled: true }] : []);
     if (entries.length) await persistGrants(threadId, entries, signal);
 }
@@ -299,6 +299,7 @@ export const cloudConnectors = {
         return (await mutation<{ id: string }>({ operation: 'add', ...input })).id;
     },
     approve: (id: string, names: readonly string[], revision?: string) => mutation({ operation: 'approve', id, names, revision }),
+    remove: (id: string, revision?: string) => mutation({ operation: 'remove', id, revision }),
     disconnect: (id: string) => mutation({ operation: 'disconnect', id }),
     async connect(id: string, key: string) {
         await mutation({ operation: 'key', id, key });
@@ -389,7 +390,7 @@ export function cloudCalendarConnection(target: CalendarTarget, card: { messageI
         const thread = await db.threads.get(target.threadId);
         const preferences = await readChatToolPreferences(db, target.threadId);
         if (!current || owner !== current || getDb() !== db || getWorkspaceGeneration() !== generation ||
-            !thread || thread.deleted || thread.project_id || !row || row.grant !== target.grant || row.revision !== target.revision ||
+            !thread || thread.deleted || thread.project_id || !row || row.retired || row.grant !== target.grant || row.revision !== target.revision ||
             !cloudConnectors.selected(target.id, preferences)) throw new CloudConnectorError('This calendar is unavailable for this chat.');
         signal.throwIfAborted();
         dispatch?.();

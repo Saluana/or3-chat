@@ -8,6 +8,7 @@ import { readChatToolPreferences, type ChatToolPreferences } from '~/utils/chat/
 import { useToolRegistry, type RegisteredTool } from '~/utils/chat/tool-registry';
 import { classifyConnectorAction } from '~/utils/connectors/action-policy';
 import { asConnectorRecord, ConnectorRequestError, withMcpSession, type McpSession } from '~/utils/connectors/mcp-client';
+import { microsoftLearn } from '~/utils/connectors/preset';
 import { CONNECTOR_TOOL_PREFIX, isConnectorToolName, serializeConnectorResult } from '~/utils/connectors/connector-result';
 import { calendarModelResult, calendarOperation, calendarProposalParameters, checkedCalendarReply, type CalendarTarget } from '~/utils/connectors/calendar-actions';
 import { bindCalendarCredential, discardLegacyCalendarFingerprint, readCalendarCredentialTag } from '~/utils/connectors/calendar-credential-binding';
@@ -97,7 +98,7 @@ const connectors = computed(() => Array.from(saved.values(), entry => ({
     actions: entry.actions.map(({ name, label, toolName, description, calendar }) => ({
         name, label, toolName, description, write: calendar === 'calendar-invitation',
     })),
-    canEnable: eligible(entry) || readsByDefault(entry),
+    canEnable: eligible(entry), retired: false,
 })));
 const pickerConnectors = computed(() => connectors.value.filter(entry => entry.compatibility !== 'incompatible'));
 
@@ -312,7 +313,9 @@ function syncRegistrations(id: string, entry?: SavedConnector) {
                     }, signal, () => assertGrant(assertReadPolicy));
                 }
                 if (!action.calendar) {
-                    result = await withAction(async session => serializeConnectorResult(await session.call(action.name, args), key));
+                    result = await withAction(async session => serializeConnectorResult(await session.call(action.name, args), key,
+                        current.url === microsoftLearn.url &&
+                        (action.name === 'microsoft_docs_search' || action.name === 'microsoft_code_sample_search')));
                 } else {
                     if (containsConnectorKey(args, key)) throw new Error('Private information was withheld.');
                     const write = current.actions.find(item => item.calendar === 'calendar-invitation'
@@ -564,12 +567,6 @@ function defaultActionNames(actions: readonly SavedAction[]) {
     return actions.filter(action => action.calendar !== 'calendar-invitation').map(action => action.name);
 }
 
-/** A ready connector nobody has configured yet can be turned on with its reads. */
-function readsByDefault(entry: SavedConnector) {
-    return !entry.disconnected && entry.compatibility === 'compatible' && !entry.selectedActions.length
-        && defaultActionNames(entry.actions).length > 0;
-}
-
 async function setSelectedActions(id: string, names: readonly string[], revision?: string) {
     const selectedActions = [...new Set(names)];
     await withCurrentEntry(expectEntry(id, revision), entry => {
@@ -665,9 +662,11 @@ export function useConnectors() {
         ready: computed(() => cloudMode.value ? cloud.ready.value : ready.value),
         error: computed(() => cloudMode.value ? cloud.error.value : storageError.value),
         connectors: computed(() => cloudMode.value ? cloud.list.value : connectors.value),
-        pickerConnectors: computed(() => cloudMode.value ? cloud.list.value : pickerConnectors.value),
+        pickerConnectors: computed(() => cloudMode.value ? cloud.list.value.filter(row => !row.retired) : pickerConnectors.value),
         addCloudConnector: cloud.add, signInConnector: cloud.signIn, reloadCloudConnectors: cloud.reload,
-        saveConnector, removeConnector,
+        saveConnector,
+        removeConnector: (id: string, revision?: string) =>
+            cloudMode.value ? cloud.remove(id, revision) : removeConnector(id, revision),
         setSelectedActions: (id: string, names: readonly string[], revision?: string) =>
             cloudMode.value ? cloud.approve(id, names, revision) : setSelectedActions(id, names, revision),
         disconnect: (id: string, revision?: string) =>
@@ -696,12 +695,7 @@ export function useChatConnectors(options: Parameters<typeof useChatToolPreferen
         missingKeys: computed(() => missingConnectorKeys(chat.preferences.value)),
         async setEnabled(id: string, enabled: boolean) {
             if (!cloudMode.value) {
-                let entry = requireSaved(id);
-                // Turning on a ready connector with nothing chosen yet uses its reads, so it just works.
-                if (enabled && readsByDefault(entry)) {
-                    await setSelectedActions(entry.id, defaultActionNames(entry.actions), entryRevision(entry));
-                    entry = requireSaved(id);
-                }
+                const entry = requireSaved(id);
                 if (!enabled || eligible(entry)) await chat.setTools({ [grantKey(entry)]: enabled });
                 return;
             }

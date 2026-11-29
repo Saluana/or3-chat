@@ -991,7 +991,7 @@
                     "category": "Reference",
                     "categoryOrder": 3,
                     "order": 4,
-                    "summary": "Connect static or Cloud OR3 Chat to MCP services with per-member Test status and last use, the draft-aware static Microsoft Learn preset, per-chat grants, canonical Cloud chat checks, project-aware model offers, saved sources, same-account Cloud read recovery with draft and attachment preservation, and calendar invitations with synced review checks, replacement times, fresh approval for retries, selected times on unconfirmed invitations, and cross-browser receipt recovery without contacting the calendar on open."
+                    "summary": "Connect static or Cloud OR3 Chat to MCP services with workspace removal, per-member Test status and last use, the draft-aware static Microsoft Learn preset, per-chat grants, canonical Cloud chat checks, project-aware model offers, saved sources, same-account Cloud read recovery with draft and attachment preservation, and calendar invitations with synced review checks, replacement times, fresh approval for retries, selected times on unconfirmed invitations, and cross-browser receipt recovery without contacting the calendar on open."
                 },
                 {
                     "name": "runtime-and-security.md",

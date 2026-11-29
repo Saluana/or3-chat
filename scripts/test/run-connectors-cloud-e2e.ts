@@ -29,9 +29,13 @@ try {
     fixture = startCloudConnectorFixture(control, async (action, userId, workspaceId, id) => {
         if (action === 'stop') { await vault?.close(); vault = undefined; return true; }
         if (action === 'start') { vault ??= await prepare(); return true; }
-        if (action !== 'inspect' && action !== 'tombstone') throw new Error('Unexpected fixture command');
+        if (action !== 'inspect' && action !== 'tombstone' && action !== 'seed-interrupted-connection') throw new Error('Unexpected fixture command');
         const entry = { scope: { namespace: env.NUXT_SECRETS_NAMESPACE!, ownerUserId: userId,
             workspaceId, consumerId: '@or3.connector.' + id }, name: 'credential' };
+        if (action === 'seed-interrupted-connection')
+            return (await client.put({ ...entry, expectedRevision: 0, value: JSON.stringify({
+                accessToken: 'disposable-interrupted-key', grant: crypto.randomUUID(),
+            }) })).state;
         const meta = await client.inspect(entry);
         if (action === 'tombstone' && meta?.state === 'available')
             return (await client.delete({ ...entry, expectedRevision: meta.ref.revision })).state;

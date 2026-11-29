@@ -175,6 +175,12 @@ async function addConnector(page: Page, name: string, fixture: Fixture, sessionK
     }
 }
 
+/** On the list, Test lives in each connector's menu. */
+async function testFromList(page: Page, name: string) {
+    await dashboard(page).getByRole('button', { name: `More for ${name}`, exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Test', exact: true }).click();
+}
+
 async function picker(page: Page) {
     await page.getByRole('tabpanel').getByRole('button', { name: 'Settings', exact: true }).click();
     await button(page, /^Plugins & Connectors/).click();
@@ -211,7 +217,7 @@ async function screenshot(page: Page, info: TestInfo, name: string) {
     await info.attach(name, { path, contentType: 'image/png' });
 }
 
-test.use({ trace: 'on', video: 'on', viewport: { width: 1440, height: 960 } });
+test.use({ viewport: { width: 1440, height: 960 } });
 
 test('A · per-chat opt-in, one saved source, and execution denial', async ({ page, evidence }, info) => {
     const { requests, replies } = evidence;
@@ -274,7 +280,9 @@ test('A · per-chat opt-in, one saved source, and execution denial', async ({ pa
     await expect(cards).toHaveCount(1);
     await expect(source).toHaveCount(1);
     await expect(open).toBeHidden();
-    await source.locator('summary').filter({ hasText: 'Friday launch decision' }).click();
+    // The row reads like other tool calls; the source title is inside.
+    await source.locator('summary').filter({ hasText: 'Searched Team Notes' }).click();
+    await expect(source.getByText('Friday launch decision', { exact: true })).toBeVisible();
     await expect(excerpt).toBeVisible();
     await expect(open).toHaveAttribute('href', sourceUrl);
     expect((await evidence.counts('after answer and expansion')).call).toBe(1);
@@ -314,6 +322,22 @@ test('A · per-chat opt-in, one saved source, and execution denial', async ({ pa
     expect(JSON.stringify(rejection?.content)).toMatch(/not advertised|disabled/);
     expect((await evidence.counts('after ungranted model call')).call).toBe(1);
     await expect(cards).toHaveCount(0);
+    await openDashboard(page);
+    await button(page, `Configure ${team}`).click();
+    const readPermission = row(page, team).getByRole('switch', { name: 'Search notes', exact: true });
+    await readPermission.click();
+    await expect(readPermission).not.toBeChecked();
+    await closeDashboard(page);
+    await picker(page);
+    await expect(grant(page, team)).toBeDisabled();
+    await button(page, 'Close chat settings').click();
+    await page.getByRole('tab', { name: 'Check this new chat', exact: true }).click();
+    await expect(page).toHaveURL(answerUrl);
+    await expect(replyText(page, decision)).toBeVisible();
+    replies.push(completion('The read stays off in the original chat.'));
+    await send(page, 'Check the old chat after withdrawing its read permission');
+    await finished(page, 'The read stays off in the original chat.');
+    expect(connectorNames(requests.at(-1)!)).toEqual([]);
     evidence.receipt.notes = { sourceUrl, sourcesBeforeAndAfterReload: 1, rejectedCallResult: rejection?.content };
     evidence.verify();
 });
@@ -324,15 +348,15 @@ test('B · setup, last used, reconnect, incompatible and temporary states', asyn
     const before = await evidence.counts('before setup');
     await addConnector(page, team, 'open');
     const teamRow = row(page, team);
-    const retest = teamRow.getByRole('button', { name: `Test ${team}`, exact: true });
-    await retest.click();
+    await testFromList(page, team);
     await expect.poll(async () => (await evidence.counts('after setup and retest')).list).toBe(before.list + 2);
-    await expect(retest).toBeEnabled();
+    await expect(teamRow.getByText(`Checking ${team}`)).toHaveCount(0);
     await expect(teamRow.getByText('Ready', { exact: true })).toBeVisible();
     await expect(teamRow.getByText('Not used yet', { exact: true })).toBeVisible();
     const retested = await evidence.counts('after setup and retest');
     expect(retested.list - before.list).toBe(2);
     expect(retested.call).toBe(before.call);
+    await button(page, `Configure ${team}`).click();
     await button(page, `Disconnect ${team}`).click();
     await expect(teamRow.getByText('Disconnected', { exact: true })).toBeVisible();
     await button(page, `Reconnect ${team}`).click();
@@ -342,6 +366,7 @@ test('B · setup, last used, reconnect, incompatible and temporary states', asyn
     expect(reconnected.list - retested.list).toBe(1);
     expect(reconnected.call).toBe(before.call);
 
+    await button(page, 'Back to Connectors').click();
     await addConnector(page, 'Incompatible Notes', 'incompatible');
     await addConnector(page, 'Outage Notes', 'outage');
     await evidence.counts('after incompatible Test', 'incompatible');
@@ -435,7 +460,7 @@ test('D · offline Test and cold reload preserve saved connectors and draft', as
     const before = await evidence.counts('before offline Test');
     await openDashboard(page);
     await expect(row(page, team)).toBeVisible();
-    await button(page, `Test ${team}`).click();
+    await testFromList(page, team);
     await expect(row(page, team).getByText('Unavailable', { exact: true })).toBeVisible();
     await expect(row(page, team).getByText(/Couldn’t reach Team Notes/)).toBeVisible();
     expect(await evidence.counts('after offline Test')).toEqual(before);
@@ -453,7 +478,7 @@ test('D · offline Test and cold reload preserve saved connectors and draft', as
     await expect(row(page, team).getByText('Not usable', { exact: true })).toHaveCount(0);
 
     await context.setOffline(false);
-    await button(page, `Test ${team}`).click();
+    await testFromList(page, team);
     await expect.poll(async () => (await evidence.counts('after online Test')).list).toBe(before.list + 1);
     await expect(row(page, team).getByText('Ready', { exact: true })).toBeVisible();
     const after = await evidence.counts('after online Test');
@@ -490,6 +515,7 @@ test('Usage · a provider retry after mid-turn revocation saves measured usage',
         await started.promise;
         expect(connectorNames(requests[0]!)).toHaveLength(1);
         await openDashboard(page);
+        await button(page, `Configure ${team}`).click();
         await button(page, `Disconnect ${team}`).click();
         await expect(row(page, team).getByText('Disconnected', { exact: true })).toBeVisible();
         await closeDashboard(page);
@@ -813,7 +839,7 @@ test('Calendar · model proposal and lost reply recover without resending', asyn
 
     await changeCalendar(page, fixture, { wrongWriteHint: true });
     await openDashboard(page);
-    await button(page, `Test ${calendarName}`).click();
+    await testFromList(page, calendarName);
     await button(page, `Configure ${calendarName}`).click();
     await expect(row(page, calendarName).getByRole('switch', { name: 'Find times', exact: true })).toBeChecked();
     await expect(row(page, calendarName).getByRole('switch', { name: /^Send invitations/ })).toHaveCount(0);
@@ -1323,6 +1349,13 @@ if (process.env.OR3_CONNECTORS_LIVE_PRESET === 'true') test('Preset · search Mi
     await dashboard(page).getByLabel('I trust this service', { exact: true }).check();
     await button(page, 'Connect Microsoft Learn').click();
     await expect(row(page, service).getByRole('switch', { name: 'Search Microsoft documentation', exact: true })).toBeChecked();
+    for (const label of ['Find code examples', 'Read a documentation page']) {
+        const action = row(page, service).getByRole('switch', { name: label, exact: true });
+        if (await action.count() && await action.isChecked()) {
+            await action.click();
+            await expect(action).not.toBeChecked();
+        }
+    }
     await expect(row(page, service).getByText('Not used yet')).toBeVisible();
     await closeDashboard(page);
     await picker(page);
@@ -1348,6 +1381,12 @@ if (process.env.OR3_CONNECTORS_LIVE_PRESET === 'true') test('Preset · search Mi
         { method: 'tools/call', status: 200, action: 'microsoft_docs_search' },
     ]);
     expect(JSON.stringify(evidence.requests.at(-1)?.messages.at(-1)?.content)).toContain('learn.microsoft.com');
+    const source = page.locator('[data-tool-card^="or3_connector_"] details').first();
+    await source.locator('summary').click();
+    await expect(source.getByRole('link').first()).toHaveAttribute('href', /^https:\/\/learn\.microsoft\.com\//);
+    await expect(source.locator('p')).not.toContainText(/#{1,6} |"contentUrl"/);
+    expect((await source.locator('p').innerText()).length).toBeLessThanOrEqual(320);
+
     const usedAt = () => page.evaluate(endpoint => {
         const entry = Object.keys(localStorage).filter(key => key.startsWith('or3.connectors.'))
             .map(key => JSON.parse(localStorage.getItem(key)!)).find(item => item.url === endpoint);
@@ -1357,12 +1396,12 @@ if (process.env.OR3_CONNECTORS_LIVE_PRESET === 'true') test('Preset · search Mi
     expect(before).toBeGreaterThan(0);
     await openDashboard(page);
     const tested = page.waitForResponse(r => r.url() === url && r.request().postDataJSON()?.method === 'tools/list');
-    await button(page, 'Test Microsoft Learn').click();
+    await testFromList(page, 'Microsoft Learn');
     await tested;
-    await expect(button(page, 'Test Microsoft Learn')).toBeEnabled();
+    await expect(row(page, service).getByText('Checking Microsoft Learn')).toHaveCount(0);
     expect(await usedAt()).toBe(before);
     await expect(row(page, service).locator('time')).toHaveAttribute('datetime', new Date(before!).toISOString());
-    await connectorScreenshots(page, 'static-dashboard', button(page, 'Test Microsoft Learn'));
+    await connectorScreenshots(page, 'static-dashboard', button(page, 'Configure Microsoft Learn'));
     evidence.receipt.notes.lastUsedAtBeforeAndAfterTest = [before, await usedAt()];
     await closeDashboard(page);
     await input(page).fill('Keep this draft.');

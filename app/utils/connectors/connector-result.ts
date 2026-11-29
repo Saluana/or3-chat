@@ -1,3 +1,4 @@
+import { stripMarkdown } from '../../core/search/command-palette/snippets';
 import { asConnectorRecord } from './mcp-client';
 
 import { containsConnectorKey } from './credential-echo';
@@ -43,7 +44,40 @@ export function readConnectorResult(value: unknown): ConnectorResult | null {
     return source ? { text: record.text, source } : { text: record.text };
 }
 
-export function serializeConnectorResult(result: Record<string, unknown>, key?: string): string {
+export function isStructuredConnectorText(text: string) {
+    try {
+        const value = JSON.parse(text);
+        return Array.isArray(value) || !!asConnectorRecord(value);
+    } catch { return /^\s*(?:\{\s*"|\[\s*[[{"\d-])/.test(text); }
+}
+
+function sourcePreview(excerpt: string) {
+    const prose = stripMarkdown(excerpt.replace(/^#{1,6} +.+$/gm, '')).replace(/\s+/g, ' ').trim();
+    if (prose.length <= 320) return prose;
+    const end = prose.lastIndexOf(' ', 317);
+    return prose.slice(0, end > 0 ? end : 317) + '…';
+}
+
+function microsoftLearnSources(blocks: string[]): ConnectorSource[] {
+    const sources = new Map<string, ConnectorSource>();
+    for (const block of blocks) {
+        let value: unknown;
+        try { value = JSON.parse(block); } catch { continue; }
+        const records = asConnectorRecord(value)?.results ?? value;
+        for (const item of Array.isArray(records) ? records : [records]) {
+            const record = asConnectorRecord(item);
+            if (!record) continue;
+            const source = readSource({ title: record.title, url: record.contentUrl ?? record.url,
+                excerpt: record.content ?? record.description ?? record.codeSnippet });
+            if (source && new URL(source.url).hostname === 'learn.microsoft.com' && !sources.has(source.url))
+                sources.set(source.url, source);
+            if (sources.size === 5) return [...sources.values()];
+        }
+    }
+    return [...sources.values()];
+}
+
+export function serializeConnectorResult(result: Record<string, unknown>, key?: string, microsoftLearnSearch = false): string {
     if (result.isError === true) throw new Error('This connector could not complete the request. Try again.');
     const assertNoKey = (value: unknown) => {
         if (containsConnectorKey(value, key))
@@ -52,13 +86,20 @@ export function serializeConnectorResult(result: Record<string, unknown>, key?: 
     assertNoKey(result);
     const structured = asConnectorRecord(result.structuredContent);
     const content = Array.isArray(result.content) ? result.content : [];
-    const text = typeof structured?.text === 'string' && structured.text.trim() ? structured.text :
-        content.map(item => {
-            const block = asConnectorRecord(item);
-            return block?.type === 'text' && typeof block.text === 'string' ? block.text : '';
-        }).filter(Boolean).join('\n\n');
+    const blocks = content.map(item => {
+        const block = asConnectorRecord(item);
+        return block?.type === 'text' && typeof block.text === 'string' ? block.text : '';
+    }).filter(Boolean);
+    const sources = microsoftLearnSearch ? microsoftLearnSources(blocks) : [];
+    const text = sources.length
+        ? sources.map(({ title, url, excerpt }) => [title, url, excerpt.slice(0, 750)].join('\n')).join('\n\n')
+        : typeof structured?.text === 'string' && structured.text.trim() ? structured.text : blocks.join('\n\n');
     if (!text.trim()) throw new Error('This connector returned no readable answer.');
-    const source = readSource(structured?.source);
+    let source = readSource(structured?.source);
+    if (!source && sources[0]) {
+        const first = sources[0];
+        source = { ...first, excerpt: sourcePreview(first.excerpt) || first.excerpt };
+    }
     const projected: ConnectorResult = { text: text.trim().slice(0, 6000), ...(source ? { source } : {}) };
     assertNoKey(projected);
     return JSON.stringify(projected);

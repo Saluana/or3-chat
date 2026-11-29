@@ -7,7 +7,7 @@ import { useConnectors, type ConnectorTestStatus } from '~/composables/connector
 import { useIcon } from '~/composables/useIcon';
 import ConnectorKeyForm from './ConnectorKeyForm.vue';
 import { connectorCheckMessage, connectorErrorMessage, connectorLastUsed, connectorStatusBadge, savedSignInsFirst } from './connector-status';
-import { connectorActionCopy, isMicrosoftLearn, microsoftLearn } from '~/utils/connectors/preset';
+import { connectorActionChip, connectorActionCopy, isMicrosoftLearn, microsoftLearn } from '~/utils/connectors/preset';
 
 type Connector = ReturnType<typeof useConnectors>['connectors']['value'][number];
 
@@ -117,13 +117,14 @@ function rowNote(connector: Connector) {
 
 /** Explains a lasting problem once; key entry and test results speak for themselves. */
 function hint(connector: Connector) {
+    if (connector.retired) return 'Removed from the workspace. Disconnect to clear your saved sign-in.';
     if (connector.status === 'incompatible' || connector.status === 'temporary-failure')
         return connectorCheckMessage(connector.status, connector.name, false);
     return '';
 }
 
 function showKeyForm(connector: Connector) {
-    return !connector.disconnectPending && (connector.status === 'needs-key' || connector.status === 'disconnected'
+    return !connector.retired && !connector.disconnectPending && (connector.status === 'needs-key' || connector.status === 'disconnected'
         || connector.status === 'sign-in-expired');
 }
 
@@ -131,13 +132,16 @@ function canDisconnect(connector: Connector) {
     return connector.disconnectPending || (connector.cloud ? !!connector.grant : connector.status !== 'disconnected');
 }
 
-/** Cloud members can't remove a workspace connector, so their card may have nothing to manage. */
+function canRemove(connector: Connector) {
+    return !connector.cloud || (canManage.value && !connector.retired);
+}
+
 function showFooter(connector: Connector) {
-    return confirmingRemove.value === connector.id || canDisconnect(connector) || !connector.cloud;
+    return canDisconnect(connector) || canRemove(connector);
 }
 
 function showActions(connector: Connector) {
-    return canManage.value && connector.compatibility === 'compatible' && connector.actions.length > 0;
+    return !connector.retired && canManage.value && connector.compatibility === 'compatible' && connector.actions.length > 0;
 }
 
 /** Initials stand in for a logo: "Team Notes" → "TN", "Calendar" → "CA". */
@@ -166,8 +170,9 @@ const narrow = computed(() => pageWidth.value > 0 && pageWidth.value < 560);
 
 /** Short labels for what this connector can do in chat right now. */
 function enabledActions(connector: Connector) {
+    if (connector.retired) return [];
     return connector.actions.filter(action => connector.selectedActions.includes(action.name))
-        .map(action => connectorActionCopy(connector, action).label.replace(/ — asks you first$/, ''));
+        .map(action => connectorActionChip(connector, action));
 }
 
 function actionIcon(label: string) {
@@ -180,20 +185,32 @@ function actionIcon(label: string) {
     return 'i-lucide-sparkles';
 }
 
+function canTest(connector: Connector) {
+    return !connector.testing && !(connector.cloud && ((!connector.grant && connector.status !== 'vault-unavailable')
+        || connector.disconnectPending || connector.status === 'sign-in-expired'));
+}
+
+type MenuItem = { label: string; icon: string; color?: 'error'; disabled?: boolean; onSelect: () => void };
+
+/** The card keeps Configure in view; checking, disconnecting and removing live in its menu. */
 function moreItems(connector: Connector) {
-    const items: { label: string; icon: string; color?: 'error'; onSelect: () => void }[] = [];
-    if (narrow.value && canDisconnect(connector)) items.push({ label: connector.disconnectPending ? 'Retry disconnecting' : 'Disconnect',
+    const everyday: MenuItem[] = [];
+    if (!connector.retired) everyday.push({ label: connector.testing ? 'Checking…' : 'Test', icon: 'i-lucide-play',
+        disabled: !canTest(connector), onSelect: () => void test(connector) });
+    if (canDisconnect(connector)) everyday.push({ label: connector.disconnectPending ? 'Retry disconnecting' : 'Disconnect',
         icon: 'i-lucide-unplug', onSelect: () => void disconnect(connector) });
-    if (!connector.cloud) items.push({ label: 'Remove', icon: 'i-lucide-trash-2', color: 'error', onSelect: () => { confirmingRemove.value = connector.id; } });
-    return items;
+    const removal: MenuItem[] = canRemove(connector)
+        ? [{ label: 'Remove', icon: 'i-lucide-trash-2', color: 'error', onSelect: () => { confirmingRemove.value = connector.id; } }]
+        : [];
+    return [everyday, removal].filter(group => group.length);
 }
 
 // Add a custom connector: describe it, confirm trust, then connect (save and check) in one step.
 const draft = ref({ name: '', url: '', auth: 'none' as 'none' | 'key', key: '', clientId: '', issuer: '', trusted: false });
 const authOptions = [
-    { label: 'No key needed', value: 'none' },
-    { label: 'Use a key', value: 'key' },
-];
+    { label: 'No key needed', value: 'none', icon: 'i-lucide-globe' },
+    { label: 'Use a key', value: 'key', icon: 'i-lucide-key-round' },
+] as const;
 const showSignInSettings = ref(false);
 const addedId = ref<string | null>(null);
 const addMessage = ref('');
@@ -347,6 +364,7 @@ async function submitDraft() {
                             </span>
                         </span>
                         <UButton
+                            v-if="!connector.retired"
                             :disabled="connector.cloud && ((!connector.grant && connector.status !== 'vault-unavailable') || connector.disconnectPending || connector.status === 'sign-in-expired')"
                             size="sm"
                             color="neutral"
@@ -389,7 +407,7 @@ async function submitDraft() {
 
                 <p v-if="rowErrors[connector.id]" class="dashboard-list-footnote text-error" role="alert">{{ rowErrors[connector.id] }}</p>
 
-                <div v-if="canDisconnect(connector) || !connector.cloud" class="dashboard-list">
+                <div v-if="showFooter(connector)" class="dashboard-list">
                     <DashboardListRow
                         v-if="canDisconnect(connector)"
                         icon="i-lucide-unplug"
@@ -401,13 +419,13 @@ async function submitDraft() {
                     <div v-if="confirmingRemove === connector.id" class="dashboard-list-row connectors-confirm-row">
                         <span class="dashboard-list-text">
                             <span class="dashboard-list-label">Remove {{ connector.name }}?</span>
-                            <span class="dashboard-list-description">It disappears from this device and from every chat.</span>
+                            <span class="dashboard-list-description">{{ connector.cloud ? 'It stops working in every chat in this workspace.' : 'It disappears from this device and from every chat.' }}</span>
                         </span>
                         <UButton size="sm" color="neutral" variant="ghost" label="Cancel" @click="confirmingRemove = null" />
                         <UButton size="sm" color="error" variant="soft" :label="`Remove ${connector.name}`" @click="remove(connector)" />
                     </div>
                     <DashboardListRow
-                        v-else-if="!connector.cloud"
+                        v-else-if="canRemove(connector)"
                         danger
                         icon="i-lucide-trash-2"
                         label="Remove"
@@ -440,10 +458,12 @@ async function submitDraft() {
                     <div class="connectors-tile-body">
                         <div class="connectors-tile-title">
                             <span class="connectors-tile-name">{{ connector.name }}</span>
-                            <span role="status">
+                            <span role="status" class="connectors-tile-status">
                                 <UBadge size="md" variant="soft" :color="connectorStatusBadge[connector.status].color">
                                     {{ connectorStatusBadge[connector.status].label }}
                                 </UBadge>
+                                <UIcon v-if="connector.testing" name="i-lucide-loader-circle" class="size-4 animate-spin" aria-hidden="true" />
+                                <span v-if="connector.testing" class="sr-only">Checking {{ connector.name }}</span>
                             </span>
                         </div>
                         <span v-if="connector.account" class="connectors-tile-account">Signed in as {{ connector.account }}</span>
@@ -456,20 +476,22 @@ async function submitDraft() {
                             >{{ connectorLastUsed(connector.lastUsedAt) }}</time>
                             <span v-else>Not used yet</span>
                         </span>
-                        <ul v-if="enabledActions(connector).length" class="connectors-chips" aria-label="Can use in chat">
-                            <li v-for="label in enabledActions(connector).slice(0, 3)" :key="label">
-                                <UBadge size="md" color="neutral" variant="soft" :icon="actionIcon(label)" :label="label" class="connectors-chip" />
-                            </li>
-                            <li v-if="enabledActions(connector).length > 3">
-                                <UBadge size="md" color="neutral" variant="outline" :label="`+${enabledActions(connector).length - 3}`" />
-                            </li>
-                        </ul>
                         <p v-if="hint(connector)" class="connectors-hint">{{ hint(connector) }}</p>
                         <p role="status" class="connectors-hint" :class="{ 'sr-only': !rowNote(connector) }">{{ rowNote(connector) }}</p>
                         <ConnectorKeyForm v-if="showKeyForm(connector)" :connector="connector" class="connectors-tile-form" />
                         <p v-if="rowErrors[connector.id]" class="connectors-tile-error" role="alert">{{ rowErrors[connector.id] }}</p>
                     </div>
-                    <div class="connectors-tile-side">
+                    <div class="connectors-tile-controls">
+                        <UButton
+                            size="sm"
+                            color="neutral"
+                            :variant="narrow ? 'ghost' : 'outline'"
+                            icon="i-lucide-settings-2"
+                            :label="narrow ? undefined : 'Configure'"
+                            :square="narrow"
+                            :aria-label="`Configure ${connector.name}`"
+                            @click="openConfigure(connector.id)"
+                        />
                         <UDropdownMenu v-if="moreItems(connector).length" :items="moreItems(connector)" :content="{ align: 'end', sideOffset: 4 }">
                             <UButton
                                 size="sm"
@@ -480,42 +502,20 @@ async function submitDraft() {
                                 :aria-label="`More for ${connector.name}`"
                             />
                         </UDropdownMenu>
+                    </div>
+                    <div v-if="enabledActions(connector).length || confirmingRemove === connector.id" class="connectors-tile-foot">
+                        <ul v-if="enabledActions(connector).length" class="connectors-chips" aria-label="Can use in chat">
+                            <li v-for="label in enabledActions(connector).slice(0, 3)" :key="label">
+                                <UBadge size="md" color="neutral" variant="soft" :icon="actionIcon(label)" :label="label" class="connectors-chip" />
+                            </li>
+                            <li v-if="enabledActions(connector).length > 3">
+                                <UBadge size="md" color="neutral" variant="outline" :label="`+${enabledActions(connector).length - 3}`" />
+                            </li>
+                        </ul>
                         <div v-if="confirmingRemove === connector.id" class="connectors-tile-actions connectors-tile-confirm">
-                            <span class="connectors-hint">Remove from this device?</span>
+                            <span class="connectors-hint">{{ connector.cloud ? 'Remove from this workspace?' : 'Remove from this device?' }}</span>
                             <UButton size="sm" color="neutral" variant="ghost" label="Cancel" @click="confirmingRemove = null" />
                             <UButton size="sm" color="error" variant="soft" :label="`Remove ${connector.name}`" @click="remove(connector)" />
-                        </div>
-                        <div v-else class="connectors-tile-actions">
-                            <UButton
-                                :disabled="connector.cloud && ((!connector.grant && connector.status !== 'vault-unavailable') || connector.disconnectPending || connector.status === 'sign-in-expired')"
-                                size="sm"
-                                color="neutral"
-                                variant="outline"
-                                icon="i-lucide-play"
-                                label="Test"
-                                :aria-label="`Test ${connector.name}`"
-                                :loading="connector.testing"
-                                @click="test(connector)"
-                            />
-                            <UButton
-                                size="sm"
-                                color="neutral"
-                                variant="outline"
-                                icon="i-lucide-settings-2"
-                                label="Configure"
-                                :aria-label="`Configure ${connector.name}`"
-                                @click="openConfigure(connector.id)"
-                            />
-                            <UButton
-                                v-if="canDisconnect(connector) && !narrow"
-                                size="sm"
-                                color="error"
-                                variant="outline"
-                                icon="i-lucide-unplug"
-                                :label="connector.disconnectPending ? 'Retry disconnecting' : 'Disconnect'"
-                                :aria-label="connector.disconnectPending ? `Retry disconnecting ${connector.name}` : `Disconnect ${connector.name}`"
-                                @click="disconnect(connector)"
-                            />
                         </div>
                     </div>
                 </div>
@@ -596,16 +596,21 @@ async function submitDraft() {
                 </div>
 
                 <fieldset v-if="!cloudMode" class="connectors-field">
-                    <legend class="connectors-label">Sign-in</legend>
-                    <URadioGroup
-                        v-model="draft.auth"
-                        :items="authOptions"
-                        orientation="horizontal"
-                        variant="card"
-                        indicator="hidden"
-                        class="connectors-auth"
-                        @update:model-value="editDraft"
-                    />
+                    <legend class="connectors-label connectors-legend">Sign-in</legend>
+                    <div class="connectors-segmented">
+                        <label v-for="option in authOptions" :key="option.value" class="connectors-segment">
+                            <input
+                                v-model="draft.auth"
+                                type="radio"
+                                :name="`${formId}-auth`"
+                                :value="option.value"
+                                class="sr-only"
+                                @change="editDraft"
+                            >
+                            <UIcon :name="option.icon" class="size-4 shrink-0" aria-hidden="true" />
+                            <span>{{ option.label }}</span>
+                        </label>
+                    </div>
                     <template v-if="draft.auth === 'key'">
                         <label :for="`${formId}-key`" class="sr-only">Key</label>
                         <UInput
@@ -756,10 +761,54 @@ async function submitDraft() {
     line-height: 18px;
 }
 
-.connectors-auth :deep([data-slot='fieldset']) {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+.connectors-legend {
+    margin-bottom: 8px;
+}
+
+/* A compact segmented choice: a muted track with the selected option raised. */
+.connectors-segmented {
+    display: inline-flex;
+    align-self: flex-start;
+    max-width: 100%;
+    gap: 2px;
+    padding: 3px;
+    background: var(--md-surface-container-low, color-mix(in srgb, var(--md-on-surface) 5%, var(--md-surface)));
+    border: var(--md-border-width, 1px) solid var(--md-border-color);
+    border-radius: var(--md-border-radius, 10px);
+}
+
+.connectors-segment {
+    display: inline-flex;
+    align-items: center;
     gap: 8px;
+    min-height: 34px;
+    padding: 6px 14px;
+    color: var(--md-on-surface-variant, var(--md-on-surface));
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 18px;
+    white-space: nowrap;
+    cursor: pointer;
+    border: var(--md-border-width, 1px) solid transparent;
+    border-radius: calc(var(--md-border-radius, 10px) - 3px);
+    transition: background-color var(--app-motion-duration-fast, 100ms) var(--app-motion-easing-standard, ease),
+        color var(--app-motion-duration-fast, 100ms) var(--app-motion-easing-standard, ease);
+}
+
+.connectors-segment:hover {
+    color: var(--md-on-surface);
+}
+
+.connectors-segment:has(input:checked) {
+    color: var(--md-on-surface);
+    background: var(--md-surface);
+    border-color: var(--md-border-color);
+    box-shadow: 0 1px 2px color-mix(in srgb, var(--md-on-surface) 10%, transparent);
+}
+
+.connectors-segment:has(input:focus-visible) {
+    outline: var(--app-focus-ring-width, 2px) solid var(--md-focus-ring, var(--md-primary));
+    outline-offset: 1px;
 }
 
 .connectors-trust {
@@ -944,7 +993,8 @@ async function submitDraft() {
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
-    margin: 6px 0 0;
+    min-width: 0;
+    margin: 0;
     padding: 0;
     list-style: none;
 }
@@ -969,22 +1019,40 @@ async function submitDraft() {
     line-height: 18px;
 }
 
-.connectors-tile-side {
+.connectors-tile > .connectors-logo {
+    grid-row: 1 / span 2;
+}
+
+/* Chips and actions share one row under the details; actions stay right-aligned. */
+.connectors-tile-foot {
     display: flex;
-    flex-direction: column;
-    align-items: flex-end;
+    flex-wrap: wrap;
+    grid-column: 2 / -1;
+    align-items: center;
     justify-content: space-between;
-    gap: 12px;
-    align-self: stretch;
+    gap: 10px 16px;
+    min-width: 0;
 }
 
-.connectors-more {
-    margin: -6px -8px 0 0;
+.connectors-tile-foot > .connectors-tile-actions {
+    margin-inline-start: auto;
 }
 
-.connectors-tile-side > .connectors-tile-actions:only-child {
-    margin-top: auto;
+.connectors-tile-controls {
+    display: flex;
+    align-items: center;
+    align-self: start;
+    gap: 4px;
+    margin: -2px -6px 0 0;
 }
+
+.connectors-tile-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--md-on-surface-variant, var(--md-on-surface));
+}
+
 
 .connectors-tile-actions {
     display: flex;
@@ -1010,33 +1078,15 @@ async function submitDraft() {
 
 /* Narrow panels: the actions move under the details instead of squeezing them. */
 @container (max-width: 560px) {
-    .connectors-tile {
-        grid-template-columns: auto minmax(0, 1fr);
+    .connectors-tile > .connectors-logo {
+        grid-row: auto;
     }
 
-    .connectors-tile-side {
+    .connectors-tile-foot {
         grid-column: 1 / -1;
-        flex-direction: row-reverse;
-        align-items: center;
-        justify-content: space-between;
     }
 
-    .connectors-tile-actions:not(.connectors-tile-confirm) {
-        flex: 1;
-        flex-wrap: nowrap;
-        justify-content: flex-start;
-        min-width: 0;
-    }
 
-    /* Test and Configure share the row next to the menu instead of stacking. */
-    .connectors-tile-actions:not(.connectors-tile-confirm) > :deep(button) {
-        flex: 1 1 auto;
-        justify-content: center;
-    }
-
-    .connectors-more {
-        margin: 0;
-    }
 }
 
 @container (max-width: 360px) {
@@ -1059,9 +1109,6 @@ async function submitDraft() {
         justify-self: stretch;
     }
 
-    .connectors-auth :deep([data-slot='fieldset']) {
-        grid-template-columns: 1fr;
-    }
 }
 
 </style>

@@ -18,6 +18,18 @@ const learnTasks: Record<string, string> = {
     microsoft_docs_fetch: 'Read a documentation page',
 };
 
+const learnChips: Record<string, string> = {
+    microsoft_docs_search: 'Search',
+    microsoft_code_sample_search: 'Code examples',
+    microsoft_docs_fetch: 'Documentation',
+};
+
+/** A short label for an enabled action, for the summary chips. */
+export function connectorActionChip(connector: { cloud: boolean; url: string }, action: { name: string; label: string }) {
+    if (isMicrosoftLearn(connector) && Object.hasOwn(learnChips, action.name)) return learnChips[action.name]!;
+    return action.label;
+}
+
 export function connectorActionCopy(connector: { cloud: boolean; url: string }, action: {
     name: string; label: string; description: string; write?: boolean;
 }) {
