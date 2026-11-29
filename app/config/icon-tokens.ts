@@ -134,6 +134,7 @@ export const DEFAULT_ICONS = {
     'ui.refresh': 'pixelarticons:reload',
     'ui.fullscreen': 'or3-material:fullscreen',
     'ui.fullscreen.exit': 'or3-material:fullscreen-exit',
+    'ui.open-external': 'or3-material:open-in-new',
     'ui.menu': 'pixelarticons:menu',
     'ui.notes': 'pixelarticons:notes',
     'ui.notes.multiple': 'pixelarticons:notes-multiple',

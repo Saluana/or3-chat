@@ -226,7 +226,7 @@
                             </span>
                         </span>
                         <UIcon
-                            name="i-lucide-square-arrow-out-up-right"
+                            :name="iconOpenExternal"
                             class="chat-settings-option-chevron size-4 shrink-0"
                             aria-hidden="true"
                         />
@@ -248,7 +248,7 @@
                             </span>
                         </span>
                         <UIcon
-                            name="i-lucide-square-arrow-out-up-right"
+                            :name="iconOpenExternal"
                             class="chat-settings-option-chevron size-4 shrink-0"
                             aria-hidden="true"
                         />
@@ -824,6 +824,7 @@ const iconChevronDown = useIcon('ui.chevron.down');
 const iconSystemPrompt = useIcon('chat.system_prompt');
 const iconModelCatalog = useIcon('chat.model.catalog');
 const iconOpenFull = useIcon('ui.fullscreen');
+const iconOpenExternal = useIcon('ui.open-external');
 const iconNewPrompt = useIcon('ui.plus');
 
 // Theme overrides - Container

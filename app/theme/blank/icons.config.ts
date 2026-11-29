@@ -129,6 +129,7 @@ export default {
     'ui.refresh': 'blank-solar:restart-linear',
     'ui.fullscreen': 'blank-solar:full-screen-linear',
     'ui.fullscreen.exit': 'blank-solar:quit-full-screen-linear',
+    'ui.open-external': 'blank-solar:square-arrow-right-up-linear',
     'ui.menu': 'blank-solar:hamburger-menu-linear',
     'ui.notes': 'blank-solar:notes-linear',
     'ui.notes.multiple': 'blank-solar:notebook-linear',
