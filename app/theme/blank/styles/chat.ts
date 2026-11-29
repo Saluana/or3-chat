@@ -62,6 +62,13 @@ export const chatOverrides = {
             label: 'text-[14px]! max-md:text-[16px]!',
         },
     },
+    // Full-width rows are rounded by their group; the header's icon buttons keep the theme radius.
+    'button.settings#settings.header-action': {
+        class: 'rounded-[var(--md-border-radius-small,var(--md-border-radius))]',
+    },
+    'button.settings#settings.close': {
+        class: 'rounded-[var(--md-border-radius-small,var(--md-border-radius))]',
+    },
     'modal#dashboard.shell': {
         ui: {
             body: 'p-0!',

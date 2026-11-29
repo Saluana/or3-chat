@@ -212,7 +212,7 @@
                     <UButton
                         v-bind="systemPromptsButtonProps"
                         class="chat-settings-popover-button chat-settings-nav-button px-3.5!"
-                        @click="openLibraryPage('prompts')"
+                        @click="emit('open-system-prompts', 'home')"
                     >
                         <span class="chat-settings-icon" aria-hidden="true">
                             <UIcon :name="iconSystemPrompt" class="size-4" />
@@ -226,7 +226,7 @@
                             </span>
                         </span>
                         <UIcon
-                            :name="iconChevronRight"
+                            :name="iconOpenFull"
                             class="chat-settings-option-chevron size-4 shrink-0"
                             aria-hidden="true"
                         />
@@ -234,7 +234,7 @@
                     <UButton
                         v-bind="modelCatalogButtonProps"
                         class="chat-settings-popover-button chat-settings-nav-button px-3.5!"
-                        @click="openLibraryPage('models')"
+                        @click="emit('open-model-catalog')"
                     >
                         <span class="chat-settings-icon" aria-hidden="true">
                             <UIcon :name="iconModelCatalog" class="size-4" />
@@ -248,7 +248,7 @@
                             </span>
                         </span>
                         <UIcon
-                            :name="iconChevronRight"
+                            :name="iconOpenFull"
                             class="chat-settings-option-chevron size-4 shrink-0"
                             aria-hidden="true"
                         />
@@ -296,18 +296,12 @@
                     <div class="chat-settings-switch-row">
                         <div class="chat-settings-row-copy">
                             <label for="chat-plugins-enabled" class="chat-settings-row-title">Use plugins in this chat</label>
-                            <span
-                                v-if="!toolPreferences.preferences.value.enabled"
-                                id="chat-plugins-enabled-note"
-                                class="chat-settings-row-description"
-                            >Your choices are kept while plugins are off.</span>
                         </div>
                         <USwitch
                             id="chat-plugins-enabled"
                             class="chat-settings-control"
                             color="primary"
                             size="sm"
-                            :aria-describedby="toolPreferences.preferences.value.enabled ? undefined : 'chat-plugins-enabled-note'"
                             :model-value="toolPreferences.preferences.value.enabled"
                             :disabled="toolControlsDisabled"
                             @update:model-value="toolPreferences.setEnabled"
