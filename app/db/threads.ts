@@ -452,7 +452,7 @@ export async function forkThread(
     // Only project forks need the authenticated workspace boundary; ordinary
     // and guest forks keep the unscoped write path.
     const scope = projectId
-        ? (await import('~/utils/projects/context')).captureProjectOperation(undefined, sourceThreadId)
+        ? (await import('~/utils/projects/operation')).captureProjectOperation(undefined, sourceThreadId)
         : null;
     if (scope && scope.db !== db) throw new Error('Workspace changed before forking. Try again.');
     if (overrides.project_id !== undefined && overrides.project_id !== projectId)
