@@ -46,7 +46,7 @@ export function readConnectorResult(value: unknown): ConnectorResult | null {
 
 export function isStructuredConnectorText(text: string) {
     try {
-        const value = JSON.parse(text);
+        const value: unknown = JSON.parse(text);
         return Array.isArray(value) || !!asConnectorRecord(value);
     } catch { return /^\s*(?:\{\s*"|\[\s*[[{"\d-])/.test(text); }
 }

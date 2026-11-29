@@ -23,8 +23,9 @@ export async function bindCalendarCredential(grant: string, key: string) {
                 const read = store.get('binding');
                 let selected: CryptoKey;
                 read.onsuccess = () => {
-                    selected = read.result ?? candidate;
-                    if (read.result === undefined) {
+                    const stored: unknown = read.result;
+                    selected = stored instanceof CryptoKey ? stored : candidate;
+                    if (stored === undefined) {
                         try { store.add(candidate, 'binding'); }
                         catch { tx.abort(); }
                     }
@@ -50,8 +51,9 @@ export function discardLegacyCalendarFingerprint(key: string) {
     void navigator.locks.request(key, () => {
         const raw = localStorage.getItem(key);
         if (!raw) return;
-        const record = JSON.parse(raw);
-        if (typeof record?.credentialFingerprint !== 'string' || !hexDigest.test(record.credentialFingerprint)) return;
+        const record: unknown = JSON.parse(raw);
+        if (!record || typeof record !== 'object' || !('credentialFingerprint' in record)
+            || typeof record.credentialFingerprint !== 'string' || !hexDigest.test(record.credentialFingerprint)) return;
         delete record.credentialFingerprint;
         localStorage.setItem(key, JSON.stringify(record));
     }).catch(() => { /* Readers already ignore legacy values if cleanup fails. */ });
