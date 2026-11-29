@@ -321,9 +321,12 @@ describe('ChatInputDropper', () => {
             const draft = useWorkspaceTabDrafts().read('plugin-draft-tab');
             expect(draft?.attachments).toHaveLength(1);
             expect(draft?.largeTextBlocks).toHaveLength(1);
+            await waitForSendEnabled(wrapper);
             if (outcome === 'busy') await wrapper.setProps({ loading: true });
             const result = await programmaticSend('plugin-draft-pane', '<b>Plugin request</b>');
-            expect(result.status).toBe(outcome === 'accepted' ? 'complete' : 'rejected');
+            expect(result).toMatchObject(outcome === 'accepted'
+                ? { status: 'complete' }
+                : { status: 'rejected', reason: outcome === 'busy' ? 'busy' : 'filtered' });
             if (outcome !== 'busy') expect(wrapper.emitted('send')?.at(-1)?.[0]).toMatchObject({
                 text: '<b>Plugin request</b>', attachments: [], images: [], largeTexts: [],
                 editorDoc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: '<b>Plugin request</b>' }] }] },
