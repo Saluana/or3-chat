@@ -9,20 +9,24 @@ import { isOpenAiModel } from '~~/shared/openai/models';
 import { DEFAULT_OPENROUTER_DECISION_MODEL, OpenRouterDecisionModelSchema } from '~~/shared/ai/decision-model';
 import { DEFAULT_OPENROUTER_BASE_URL } from '~~/shared/config/constants';
 
+type Choice = { label: string; value: string };
+
 const { settings, set, ensureLoaded } = useAiSettings();
 const selectProps = useThemeOverrides({ component: 'selectmenu', context: 'dashboard', identifier: 'dashboard.ai.decision-model', isNuxtUI: true });
-const catalog = ref<{ label: string; value: string }[]>([]);
+const catalog = ref<Choice[]>([]);
 const busy = ref(true);
 const openAi = ref(false);
 const error = ref('');
+const defaultLabel = 'Perplexity: Decider V1.2';
 const options = computed(() => {
     const choices = [...catalog.value];
     for (const value of [settings.value.decisionModel, DEFAULT_OPENROUTER_DECISION_MODEL]) {
         if (!choices.some(item => item.value === value))
-            choices.unshift({ value, label: value === DEFAULT_OPENROUTER_DECISION_MODEL ? 'Perplexity Decider V1.2' : value });
+            choices.unshift({ value, label: value === DEFAULT_OPENROUTER_DECISION_MODEL ? defaultLabel : value });
     }
     return choices;
 });
+const isDefault = computed(() => settings.value.decisionModel === DEFAULT_OPENROUTER_DECISION_MODEL);
 
 onMounted(async () => {
     const generation = getWorkspaceGeneration();
@@ -43,7 +47,7 @@ onMounted(async () => {
             (!model.endpoints || model.endpoints.includes('/api/alpha/decisions'))
                 ? [{ label: model.name, value: model.id }] : []);
     } catch {
-        if (generation === getWorkspaceGeneration()) error.value = 'Couldn’t load the model list.';
+        if (generation === getWorkspaceGeneration()) error.value = 'Couldn’t load the model list. Your current model still works.';
     } finally { busy.value = false; }
 });
 
@@ -61,9 +65,23 @@ async function save(model: unknown) {
 
 <template>
     <section class="dashboard-list-group">
-        <p v-if="openAi">GPT-6 Luna is used with your OpenAI fast model.</p>
-        <USelectMenu v-else v-bind="selectProps" aria-label="Decision model" :items="options" value-key="value"
-            :model-value="settings.decisionModel" :disabled="busy" class="w-full" @update:model-value="save" />
+        <span v-if="openAi" class="dashboard-list-heading">Model</span>
+        <label v-else class="dashboard-list-heading" for="dashboard-decision-model">Model</label>
+        <div v-if="openAi" class="decision-fixed">GPT-6 Luna</div>
+        <USelectMenu v-else id="dashboard-decision-model" v-bind="selectProps" :items="options" value-key="value"
+            :model-value="settings.decisionModel" :disabled="busy" class="w-full"
+            aria-describedby="decision-model-about" @update:model-value="save" />
+        <p id="decision-model-about" class="dashboard-list-footnote">
+            Makes quick yes-or-no calls for project memory and smart tool selection.
+            <template v-if="openAi">Set by your OpenAI fast model.</template>
+            <UButton v-else-if="!isDefault" variant="link" color="neutral" class="decision-reset" :disabled="busy"
+                label="Use the default" @click="save(DEFAULT_OPENROUTER_DECISION_MODEL)" />
+        </p>
         <p v-if="error" class="dashboard-list-footnote text-error" role="alert">{{ error }}</p>
     </section>
 </template>
+
+<style scoped>
+.decision-reset { padding: 0; margin-inline-start: 0.25rem; font-size: inherit; line-height: inherit; vertical-align: baseline; text-decoration: underline; text-underline-offset: 2px; }
+.decision-fixed { padding: 0.5rem 0.75rem; border-radius: var(--md-border-radius); background: var(--md-surface-container); }
+</style>
