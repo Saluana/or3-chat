@@ -226,7 +226,7 @@
                             </span>
                         </span>
                         <UIcon
-                            :name="iconOpenFull"
+                            name="i-lucide-square-arrow-out-up-right"
                             class="chat-settings-option-chevron size-4 shrink-0"
                             aria-hidden="true"
                         />
@@ -248,7 +248,7 @@
                             </span>
                         </span>
                         <UIcon
-                            :name="iconOpenFull"
+                            name="i-lucide-square-arrow-out-up-right"
                             class="chat-settings-option-chevron size-4 shrink-0"
                             aria-hidden="true"
                         />
