@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { expect, request, test, type Page } from '@playwright/test';
+import { expect, request, test, type Locator, type Page } from '@playwright/test';
 
 const fixture = process.env.OR3_CONNECTORS_E2E_ORIGIN;
 const control = process.env.OR3_CONNECTORS_E2E_CONTROL;
@@ -7,6 +7,12 @@ const button = (page: Page, name: string | RegExp) => page.getByRole('button', {
 const dashboard = (page: Page) => page.getByRole('dialog').filter({ has: button(page, 'Close dashboard') });
 const connector = (page: Page, name: string) => dashboard(page).getByRole('group', { name, exact: true });
 const input = (page: Page) => page.getByRole('textbox', { name: 'Message input' });
+async function expectSourceTitleExpanded(message: Locator, title: string) {
+    const disclosure = message.locator('details.connector-source');
+    await expect(disclosure).toBeVisible();
+    await disclosure.locator('summary').click();
+    await expect(disclosure.getByText(title, { exact: true })).toBeVisible();
+}
 const recover = (page: Page) => button(page, 'Sign in and resume read');
 const paused = (page: Page) => page.getByText('The submitted read is paused.', { exact: true });
 const messages = (page: Page) => page.locator('[data-msg-id]');
@@ -180,7 +186,7 @@ test('mobile reconnect resumes one submitted read and preserves the next draft',
     const callbackPage = page.url();
     await expect(input(page)).toHaveText(draft);
     await expect(page.locator('[data-msg-id]').getByText(submitted, { exact: true })).toHaveCount(1);
-    await expect(original.getByText('Friday decision', { exact: true })).toBeVisible();
+    await expectSourceTitleExpanded(original, 'Friday decision');
     const preview = page.getByAltText('Uploaded Image 1');
     await expect(preview).toBeVisible();
     const restored = await preview.evaluate(async image =>
@@ -193,7 +199,7 @@ test('mobile reconnect resumes one submitted read and preserves the next draft',
 
     await page.goto(callbackPage, { waitUntil: 'domcontentloaded' });
     await expect(input(page)).toHaveText(draft);
-    await expect(original.getByText('Friday decision', { exact: true })).toBeVisible();
+    await expectSourceTitleExpanded(original, 'Friday decision');
     await expect(button(page, 'Remove image')).toBeVisible();
     expect(resumedCalls).toEqual([chat.split('/').at(-1), chat.split('/').at(-1)]);
     await button(page, 'Remove image').click();
@@ -308,7 +314,7 @@ test('a canceled browser navigation leaves read sign-in retryable', async ({ pag
     expect(await upstream()).toEqual(initialCalls);
     await recover(page).click();
     await finishSignIn(page);
-    await expect(original.getByText('Friday decision', { exact: true })).toBeVisible();
+    await expectSourceTitleExpanded(original, 'Friday decision');
     await expect(input(page)).toContainText('Keep this draft through a canceled navigation.');
     await expect(reference).toHaveAttribute('id', referenceId!);
     expect(await upstream()).toEqual([...initialCalls, 'alice:search_notes']);
@@ -387,7 +393,7 @@ test('two interrupted chats keep independent offers through a callback', async (
     await selectSecond();
     await recover(page).click();
     await finishSignIn(page);
-    await expect(secondMessage.getByText('Friday decision', { exact: true })).toBeVisible();
+    await expectSourceTitleExpanded(secondMessage, 'Friday decision');
     expect(new URL(page.url()).pathname).toBe(secondPath);
 
     await selectFirst();
@@ -422,6 +428,6 @@ test('an unavailable browser handoff keeps the interrupted read actionable', asy
     await page.evaluate(() => window.dispatchEvent(new Event('release-test-storage')));
     await recover(page).click();
     await finishSignIn(page);
-    await expect(original.getByText('Friday decision', { exact: true })).toBeVisible();
+    await expectSourceTitleExpanded(original, 'Friday decision');
     expect(await upstream()).toEqual([...initialCalls, 'alice:search_notes']);
 });
