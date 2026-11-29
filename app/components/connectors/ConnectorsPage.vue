@@ -101,6 +101,15 @@ function showKeyForm(connector: Connector) {
         || connector.status === 'sign-in-expired');
 }
 
+function canDisconnect(connector: Connector) {
+    return connector.disconnectPending || (connector.cloud ? !!connector.grant : connector.status !== 'disconnected');
+}
+
+/** Cloud members can't remove a workspace connector, so their card may have nothing to manage. */
+function showFooter(connector: Connector) {
+    return confirmingRemove.value === connector.id || canDisconnect(connector) || !connector.cloud;
+}
+
 function showActions(connector: Connector) {
     return canManage.value && connector.compatibility === 'compatible' && connector.actions.length > 0;
 }
@@ -306,7 +315,7 @@ async function submitDraft() {
 
                     <p v-if="rowErrors[connector.id]" class="connectors-card-error" role="alert">{{ rowErrors[connector.id] }}</p>
 
-                    <div class="connectors-card-footer">
+                    <div v-if="showFooter(connector)" class="connectors-card-footer">
                         <template v-if="confirmingRemove === connector.id">
                             <span class="connectors-hint connectors-confirm">Remove {{ connector.name }} from this device?</span>
                             <UButton size="sm" color="neutral" variant="ghost" label="Cancel" @click="confirmingRemove = null" />
@@ -314,7 +323,7 @@ async function submitDraft() {
                         </template>
                         <template v-else>
                             <UButton
-                                v-if="connector.disconnectPending || (connector.cloud ? !!connector.grant : connector.status !== 'disconnected')"
+                                v-if="canDisconnect(connector)"
                                 size="sm"
                                 color="neutral"
                                 variant="ghost"

@@ -179,7 +179,9 @@ test('Cloud connectors keep separate accounts and recover custody without browse
         await row(page).getByRole('button', { name: 'Test Team Notes' }).click();
         await row(page).getByRole('switch', { name: /Send invitations/ }).click();
         await expect(row(page).getByRole('switch', { name: /Send invitations/ })).toBeChecked();
+        // Reads start on; the owner turns Find times off to prove proposals respect it.
         const findTimes = row(page).getByRole('switch', { name: 'Find times', exact: true });
+        if (await findTimes.isChecked()) await findTimes.click();
         await expect(findTimes).not.toBeChecked();
 
         const alice = await member('alice');
@@ -691,7 +693,12 @@ test('Cloud Test remembers discovery per member and connection across reloads', 
         url.search = new URLSearchParams({ action, mode, ...scope }).toString();
         expect((await fetch(url, { headers: { 'x-fixture-control': control } })).ok).toBe(true);
     };
-    const reopen = async (tab: Page) => { await tab.reload(); await openConnectors(tab); };
+    // A reload restores the session first; check statuses only once the list has loaded.
+    const reopen = async (tab: Page) => {
+        await tab.reload();
+        await openConnectors(tab);
+        await expect(panel(tab).getByRole('region', { name: 'Your connectors' })).toBeVisible({ timeout: 30_000 });
+    };
     const observations = [];
     try {
         await page.goto('/');
