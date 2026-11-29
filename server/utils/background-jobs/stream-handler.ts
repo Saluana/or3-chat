@@ -65,7 +65,7 @@ import {
 } from './viewers';
 import { logBackgroundEvent } from './logging';
 import type { ToolCall, ToolDefinition } from '~/utils/chat/types';
-import { executeServerTool, getServerTool } from '../chat/tool-registry';
+import { CONNECTOR_TOOLS_UNAVAILABLE, executeServerTool, getServerTool, hasReservedConnectorTools } from '../chat/tool-registry';
 import { createOpenRouterClient, fetchOpenRouterCatalog } from '~~/shared/openrouter';
 import { MAX_TOOL_ITERATIONS } from '~/utils/chat/constants';
 import { decodeOpenRouterStream } from '~~/shared/openrouter/adapter';
@@ -334,6 +334,7 @@ export async function startBackgroundStream(
 ): Promise<BackgroundStreamResult> {
     // Preserve captured choices and bytes before provider/auth/history awaits.
     params = { ...params, body: JSON.parse(JSON.stringify(params.body)) as Record<string, unknown> };
+    if (hasReservedConnectorTools(params.body.tools)) throw new Error(CONNECTOR_TOOLS_UNAVAILABLE);
     const contextPolicy = params.contextPolicy ?? await resolveServerContextPolicy(params.body, params.apiKey, useRuntimeConfig().openrouterBaseUrl);
     const { hostBody } = await admitServerProviderBody(withoutOr3RequestMetadata(params.body), contextPolicy);
     params.body = { ...params.body, ...hostBody };
@@ -1871,6 +1872,7 @@ export async function executeBackgroundJob(
     if (params.leaseOwner && admittedJob?.leaseOwner !== params.leaseOwner) {
         throw createBackgroundJobLeaseLostError();
     }
+    if (hasReservedConnectorTools(admittedBody.tools)) throw new Error(CONNECTOR_TOOLS_UNAVAILABLE);
     params = { ...params, body: admittedBody, attempt: params.attempt ?? admittedJob?.attempts };
     const signal =
         abortSignal ??

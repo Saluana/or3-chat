@@ -95,7 +95,7 @@ function staleRevisionError(currentClock: number): Error {
  * `tombstones`, and revision allocation plus CAS must continue past it
  * instead of restarting a new incarnation at revision 1.
  */
-async function readKvRevisionState(
+export async function readKvRevisionState(
     targetDb: Or3DB,
     name: string
 ): Promise<{ row: Kv | undefined; clock: number }> {
@@ -435,7 +435,8 @@ export async function prepareKvByName(
             ? (filtered as Kv)
             : record;
     let committedEntity = kvEntity;
-    const commit = () => targetDb.transaction(
+    // An enclosing write transaction can reuse the revision it just checked.
+    const commit = (state?: Awaited<ReturnType<typeof readKvRevisionState>>) => targetDb.transaction(
         'rw',
         getWriteTxTableNames(targetDb, 'kv', { includeTombstones: true }),
         async () => {
@@ -448,7 +449,7 @@ export async function prepareKvByName(
         // useful fast refusal, but only this check makes ifClock a real CAS
         // boundary when two tabs race on the same key.
         const { row: current, clock: currentClockInTransaction } =
-            await readKvRevisionState(targetDb, name);
+            state ?? await readKvRevisionState(targetDb, name);
         throwIfRevoked(options);
         const liveCurrent = current && !current.deleted ? current : undefined;
         if (

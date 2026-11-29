@@ -34,6 +34,9 @@
  */
 
 import { createOrRefFile } from '~/db/files';
+import { isConnectorToolName } from '~/utils/connectors/connector-result';
+import { readChatToolPreferences } from '~/utils/chat/tool-preferences';
+import type { useToolRegistry } from '~/utils/chat/tool-registry';
 import { captureChatMediaScope } from '~/utils/chat/media-scope';
 import type { ContextRequestPolicy } from '~~/shared/chat/context-budget';
 import type { Or3DB } from '~/db/client';
@@ -58,7 +61,7 @@ import type {
     ToolResultPayload,
 } from './types';
 import type { ToolExecutionContext } from '~/utils/chat/types';
-import { snapshotToolDefinitions } from '~~/shared/chat/tool-policy';
+import { snapshotToolDefinitions, toolDefinitionEquals } from '~~/shared/chat/tool-policy';
 import {
     projectToolResult,
     utf8Bytes,
@@ -99,6 +102,7 @@ type HooksLike = {
  * Internal type. Tool execution interface from ToolRegistry.
  */
 type ToolRegistryLike = {
+    getEnabledDefinitions?: ReturnType<typeof useToolRegistry>['getEnabledDefinitions'];
     executeTool: (
         name: string,
         args: string,
@@ -250,6 +254,7 @@ type ForegroundOperationContext = {
     onProjectContext: (receipt: import('~~/shared/projects/workspace').ProjectContextReceipt, iterations: unknown[]) => void;
     signal: AbortSignal;
     onProviderAccepted?: () => void;
+    filterProviderTools?: (tools: ToolDefinition[]) => Promise<ToolDefinition[]>;
 };
 
 type ForegroundInference = (request: ForegroundInferenceRequest, context: ForegroundOperationContext) => AsyncIterable<AiEvent>;
@@ -355,17 +360,25 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
     streamInference: ForegroundInference): Promise<AiCompletionNotice | undefined> {
     const chatLimits = ctx.chatLimits ?? DEFAULT_CHAT_LIMITS;
     const imageOwner = captureChatMediaScope(ctx.originDb, ctx.abortSignal, 'write');
-    const admittedTools = snapshotToolDefinitions(ctx.tools);
-    const admittedByName = new Map(
-        (admittedTools ?? []).map((definition) => [definition.function.name, definition])
-    );
+    let admittedTools = snapshotToolDefinitions(ctx.tools);
     let normalizedState = createNormalizedStreamState({
         outputLimitBytes: ctx.outputLimitBytes,
     });
     const toolLedger = ctx.toolLedger ?? new Map<string, ToolLedgerEntry>();
 
+    const hasConnectorTools = () => admittedTools?.some(tool => isConnectorToolName(tool.function.name));
+    async function pruneConnectorTools() {
+        const preferences = ctx.originDb && await readChatToolPreferences(ctx.originDb, ctx.threadId);
+        const available = preferences && ctx.toolRegistry.getEnabledDefinitions?.({
+            workspaceId: ctx.workspaceId ?? null, threadId: ctx.threadId,
+        }, preferences);
+        admittedTools = admittedTools?.filter(tool => !isConnectorToolName(tool.function.name) ||
+            available?.some(current => toolDefinitionEquals(current, tool)));
+        ctx.abortSignal.throwIfAborted();
+    }
     while (normalizedState.terminal === 'active') {
         ctx.abortSignal.throwIfAborted();
+        if (hasConnectorTools()) await pruneConnectorTools();
         normalizedState = beginNormalizedIteration(normalizedState);
         const streamHooks = createStreamHookDispatcher(ctx.hooks);
 
@@ -374,7 +387,7 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
             messages: ctx.orMessages,
             modalities: ctx.modalities,
             reasoning: ctx.reasoning,
-            tools: admittedTools,
+            tools: admittedTools?.length ? admittedTools : undefined,
         }, {
             contextPolicy: ctx.contextPolicy ? { ...ctx.contextPolicy,
                 measuredUsage: normalizedState.requestUsage ?? ctx.contextPolicy.measuredUsage } : undefined,
@@ -389,6 +402,11 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
             },
             signal: ctx.abortSignal,
             onProviderAccepted: ctx.onProviderAccepted,
+            filterProviderTools: hasConnectorTools() ? async tools => {
+                if (hasConnectorTools()) await pruneConnectorTools();
+                return tools.filter(tool => !isConnectorToolName(tool.function.name) ||
+                    admittedTools?.some(admitted => admitted.function.name === tool.function.name));
+            } : undefined,
         });
 
         const rawAssistant: ChatMessage = {
@@ -539,6 +557,7 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
             ctx.abortSignal.throwIfAborted();
 
             if (pendingToolCalls.length > 0) {
+                const admittedByName = new Map(admittedTools?.map(tool => [tool.function.name, tool]));
                 const toolResultsForNextLoop: ToolResultPayload[] = [];
                 // How much of the row's text existed before these results; a
                 // replay sends later text after them (see messageBuild).

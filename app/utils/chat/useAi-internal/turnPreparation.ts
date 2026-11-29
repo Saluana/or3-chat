@@ -2,7 +2,7 @@ import type { Ref } from 'vue';
 import type { useToast } from '#imports';
 import type { TypedHookEngine } from '~/core/hooks/typed-hooks';
 import type { ChatSettings, ModelInfo, ExtendedSendMessageParams } from '~~/types/chat-internal';
-import type { ChatMessage, ContentPart, SendMessageParams, SendResult } from '~/utils/chat/types';
+import type { ChatMessage, ContentPart, SendMessageParams, SendResult, ToolDefinition } from '~/utils/chat/types';
 import type { WorkspaceOperationScope } from '~/utils/chat/workspace-access';
 import type { prepareLossyRequest, confirmLossyRequest } from '~/utils/chat/lossy-request';
 import { getDb, getWorkspaceGeneration } from '~/db/client';
@@ -17,11 +17,13 @@ import { waitForTranscriptToolResultSync } from '~/utils/chat/tool-result-sync';
 import { buildParts, shouldKeepAssistantMessage, getChatModalities } from '~/utils/chat/messages';
 import { prepareOpenRouterRequest, getBackgroundClientToolCapability } from '~/utils/chat/openrouterStream';
 import { useToolRegistry } from '~/utils/chat/tool-registry';
-import { readChatToolPreferences } from '~/utils/chat/tool-preferences';
+import { CHAT_CONFIGURATION_CHANGED, hasConnectorGrant, readChatToolPreferences, readChatToolPreferenceSnapshot } from '~/utils/chat/tool-preferences';
 import { placeHistoryTools } from '~/utils/chat/history-placement';
 import { inferMimeFromUrl } from '~/utils/chat/files';
 import { acceptsImageInput, unsupportedImageInputMessage } from '~/utils/modelCatalog';
 import { useAiSettings } from '~/composables/chat/useAiSettings';
+import { missingConnectorKeys } from '~/composables/connectors/useConnectors';
+import { isConnectorToolName } from '~/utils/connectors/connector-result';
 import { useModelStore } from '~/composables/chat/useModelStore';
 import { resolveDefaultModel } from '~/core/auth/models-service';
 import { DEFAULT_PROMPT_SELECTION } from '~/utils/chat/prompt-utils';
@@ -183,6 +185,11 @@ export function createTurnPreparation(ports: {
             });
         }
 
+        const checkConnectorKeys = (preferences: Awaited<ReturnType<typeof readChatToolPreferences>>) => {
+            const missing = missingConnectorKeys(preferences);
+            if (missing.length) return early({ status: 'rejected', requestId, reason: 'missing_credentials',
+                error: missing.map(connector => connector.message).join(' ') });
+        };
         // Reuse the already filtered native payload, never request/delegation hooks.
         const requiredRecoveryId = sendMessagesParams.retryRecoveryRequestId;
         if (requestScope.threadId && !sendMessagesParams.historyOverride) {
@@ -195,6 +202,10 @@ export function createTurnPreparation(ports: {
                     return early({ status: 'rejected', requestId, reason: 'unavailable', error: 'This saved attempt uses an unsupported recovery version. Update the app or edit the draft to prepare a new request.' });
                 if (sendMessagesParams.inspectLossyRequest || sendMessagesParams.lossyConfirmation)
                     return early({ status: 'rejected', requestId, reason: 'unavailable', error: 'This saved attempt has a final payload. Retry it with another model or reply allowance, or edit the draft for a new request.' });
+                const preferences = await readChatToolPreferences(requestScope.originDb, requestScope.threadId);
+                if (!ownsPreparation()) return early({ status: 'aborted', requestId, reason: 'aborted' });
+                const missingBeforeRecovery = checkConnectorKeys(preferences);
+                if (missingBeforeRecovery) return missingBeforeRecovery;
                 return early(await recoverNativeTurn(requestScope, recovery, sendMessagesParams));
             }
         }
@@ -490,7 +501,11 @@ export function createTurnPreparation(ports: {
         const { projectToolEnabled } = await import('~/utils/projects/context');
         const filterProjectTools = (tools: import('~/utils/chat/types').ToolDefinition[]) => withoutOpenRouterOnlyTools(requestScope.projectContext
             ? tools.filter(tool => projectToolEnabled(requestScope.projectContext!.settings, tool.function.name)) : tools, readiness.modelId);
-        const chatToolPreferences = await readChatToolPreferences(requestScope.originDb, preparationThreadId, toolDraftId);
+        const { preferences: chatToolPreferences, revision: reviewedToolRevision } = await readChatToolPreferenceSnapshot(
+            requestScope.originDb, preparationThreadId, toolDraftId);
+        const connectorDraft = !preparationThreadId && hasConnectorGrant(chatToolPreferences);
+        const missingBeforeAdvertisement = connectorDraft ? undefined : checkConnectorKeys(chatToolPreferences);
+        if (missingBeforeAdvertisement) return missingBeforeAdvertisement;
         const advertisedToolDefs = JSON.parse(JSON.stringify(filterProjectTools(modelSupportsTools ? toolRegistry.getEnabledDefinitions({
             workspaceId: requestScope.workspaceId, threadId: admissionThreadId }, chatToolPreferences).filter(tool => !options.excludedTools?.includes(tool.function.name)) : []))) as import('~/utils/chat/types').ToolDefinition[];
         let enabledToolDefs = await placeHistoryTools(advertisedToolDefs, { background: !options.forceForeground && backgroundStreamingAllowed.value,
@@ -533,20 +548,27 @@ export function createTurnPreparation(ports: {
             return early({ status: 'rejected', requestId, reason: 'unavailable', error: 'This chat changed projects during preparation. Retry the request.' });
         if (sourceFingerprint && requestHistoryFingerprint(await resolveThreadProjection(preparationThreadId!, requestScope.originDb)) !== sourceFingerprint)
             return early({ status: 'rejected', requestId, reason: 'unavailable', error: 'Conversation changed during preparation. Retry the request.' });
-        const currentToolPreferences = await readChatToolPreferences(requestScope.originDb, preparationThreadId, toolDraftId);
+        const current = await readChatToolPreferenceSnapshot(requestScope.originDb, preparationThreadId, toolDraftId);
         if (!ownsPreparation()) return early({ status: 'aborted', requestId, reason: 'aborted' });
-        if (JSON.stringify(currentToolPreferences) !== JSON.stringify(chatToolPreferences)
+        const draftConsumed = connectorDraft && current.cleared && current.revision === reviewedToolRevision + 1;
+        const keepTool = (tool: ToolDefinition) => !draftConsumed || !isConnectorToolName(tool.function.name);
+        const preferencesForComparison = draftConsumed ? chatToolPreferences : current.preferences;
+        if (!draftConsumed) {
+            const missingBeforeAcceptance = checkConnectorKeys(current.preferences);
+            if (missingBeforeAcceptance) return missingBeforeAcceptance;
+        }
+        if (JSON.stringify(preferencesForComparison) !== JSON.stringify(chatToolPreferences)
             || !ownsFilterChain() || useAiSettings().settings.value.masterSystemPrompt !== masterPrompt
             || (!preparationThreadId && !requestScope.navigationPendingBeforeSave && (pendingPromptIdRef.value || DEFAULT_PROMPT_SELECTION) !== newPromptSelection)
             || JSON.stringify(filterProjectTools(modelSupportsTools ? toolRegistry.getEnabledDefinitions({ workspaceId: requestScope.workspaceId,
-                threadId: admissionThreadId }, currentToolPreferences).filter(tool => !options.excludedTools?.includes(tool.function.name)) : [])) !== JSON.stringify(advertisedToolDefs))
-            return early({ status: 'rejected', requestId, reason: 'unavailable', error: 'Request configuration changed during preparation. Retry the request.' });
+                threadId: admissionThreadId }, preferencesForComparison).filter(tool => keepTool(tool) && !options.excludedTools?.includes(tool.function.name)) : [])) !== JSON.stringify(advertisedToolDefs.filter(keepTool)))
+            return early({ status: 'rejected', requestId, reason: 'unavailable', error: CHAT_CONFIGURATION_CHANGED });
         if (!preparationThreadId && !requestScope.navigationPendingBeforeSave && options.toolDraftId?.() !== toolDraftId)
             return early({ status: 'rejected', requestId, reason: 'unavailable', error: 'The active draft changed. Retry the request.' });
         if (lossyPreview) return early({ status: 'rejected', requestId, reason: 'context_full', lossyPreview,
             error: 'Review the listed omissions before sending this one request.' });
         return { done: false as const,
-            turn: { requestId, content, sendMessagesParams, workspaceGeneration, toolDraftId, preparationSignal,
+            turn: { requestId, content, sendMessagesParams, workspaceGeneration, toolDraftId, reviewedToolRevision, preparationSignal,
                 ownsPreparation, newPromptSelection, outgoing, admissionThreadId, files, file_hashes, parts,
                 persistedUserText, contextOmission },
             project: { resolveChatProject, initialProjectId, projectAttachmentScope, projectExtractionScope },
@@ -555,8 +577,9 @@ export function createTurnPreparation(ports: {
                 hadAction: () => hadPreparationAction, hadFilter: () => hadPreparationFilter,
                 markFilter: () => { hadPreparationFilter = true; } },
             model: { startedAt, modelId, reasoning, contextPolicy, systemMessage, effectiveMessages, orMessages,
-                prepared, modalities, chatToolPreferences, advertisedToolDefs, enabledToolDefs, browserToolCapability,
-                allowBackgroundStreaming, foregroundToolDefs, reviewedLossyMessages },
+                prepared, modalities, chatToolPreferences, advertisedToolDefs: advertisedToolDefs.filter(keepTool),
+                enabledToolDefs: enabledToolDefs.filter(keepTool), browserToolCapability, allowBackgroundStreaming,
+                foregroundToolDefs: foregroundToolDefs.filter(keepTool), reviewedLossyMessages },
         };
     };
 }

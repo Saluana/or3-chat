@@ -10,6 +10,7 @@
 
 import type { ToolDefinition, ToolExecutionAdmission, ToolExecutionContext, ToolRuntime } from '~/utils/chat/types';
 import { getShutdownRuntime } from '../shutdown/runtime';
+import { CONNECTOR_TOOL_PREFIX } from '~~/shared/chat/connector-tool-names';
 import { toolDefinitionEquals } from '~~/shared/chat/tool-policy';
 import { searchDelegationModels, type DelegationCatalogModel } from '~~/shared/openrouter/delegation-model-catalog';
 import { validateToolArguments, validateToolDefinition, validateToolDefinitions } from '~~/shared/chat/tool-schema';
@@ -145,14 +146,26 @@ export function listServerTools(): RegisteredServerTool[] {
     return Array.from(registry.values());
 }
 
+export const CONNECTOR_TOOLS_UNAVAILABLE = 'Browser connector tools are unavailable on OR3 Cloud.';
+
+export function hasReservedConnectorTools(tools: unknown): boolean {
+    return Array.isArray(tools) && tools.some((tool: ToolDefinition | null) => {
+        const name = tool?.function?.name;
+        return typeof name === 'string' && name.startsWith(CONNECTOR_TOOL_PREFIX);
+    });
+}
+
 /** Validate provider-visible definitions and bind server/hybrid tools to handlers. */
 export function validateServerToolRequest(
     tools: unknown,
     runtimeHints: unknown,
-    requireServerMatches: boolean
+    requireServerMatches: boolean,
+    rejectBrowserConnectors = false
 ): { valid: true } | { valid: false; error: string } {
     const definitions = validateToolDefinitions(tools);
     if (!definitions.valid) return definitions;
+    if (rejectBrowserConnectors && hasReservedConnectorTools(definitions.value))
+        return { valid: false, error: CONNECTOR_TOOLS_UNAVAILABLE };
     if (!requireServerMatches) return { valid: true };
 
     const hints = runtimeHints && typeof runtimeHints === 'object' && !Array.isArray(runtimeHints)

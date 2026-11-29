@@ -119,7 +119,8 @@ const modalUi = computed<ModalProps['ui']>(() => ({
 }
 
 @media (max-width: 767px), (pointer: coarse) {
-    .app-modal[role=dialog] button:not([role='switch']) {
+    /* Switches, and controls whose full label row is the touch target, keep their painted size. */
+    .app-modal[role=dialog] button:not([role='switch'], .app-modal-row-target) {
         min-height: calc(44px / var(--app-ui-zoom, 1)) !important;
     }
     .app-modal [data-slot='close'] {

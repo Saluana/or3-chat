@@ -78,6 +78,18 @@ export async function createThreadInDb(
     input: ThreadCreate,
     context: CreateThreadContext = {}
 ): Promise<Thread> {
+    const prepared = await prepareThreadCreate(db, input, context);
+    await prepared.commit();
+    await prepared.afterCommit();
+    return prepared.value;
+}
+
+/** Run create hooks outside the write transaction so a first turn can own it. */
+export async function prepareThreadCreate(
+    db: Or3DB,
+    input: ThreadCreate,
+    context: CreateThreadContext = {}
+) {
     context.assertCurrent?.();
     const hooks = context.hooks ?? useHooks();
 
@@ -119,12 +131,13 @@ export async function createThreadInDb(
     const tables = context.assertAuthorized
         ? ['threads', 'projects', 'posts', 'file_meta', 'kv'] as const
         : value.project_id ? ['threads', 'projects'] as const : ['threads'] as const;
-    await db.transaction('rw', getWriteTxTableNames(db, [...tables]), async () => {
+    const commit = () => db.transaction('rw', getWriteTxTableNames(db, [...tables]), async () => {
         context.assertCurrent?.();
         await context.assertAuthorized?.();
         context.assertCurrent?.();
         context.validatePrepared?.(value);
-        if (context.requireAbsent && await db.threads.get(value.id)) throw new Error('The chat already exists.');
+        const existing = await db.threads.get(value.id);
+        if (context.requireAbsent && existing) throw new Error('The chat already exists.');
         if (value.project_id) {
             const project = await db.projects.get(value.project_id);
             if (!project || project.deleted) throw new Error('Owning project unavailable.');
@@ -133,18 +146,18 @@ export async function createThreadInDb(
                 data: [...entries, { kind: 'chat', id: value.id, name: value.title || 'Chat' }], clock: nextClock(project.clock), updated_at: nowSec() });
         }
         rejectGenericCompactionTransition(value);
-        rejectGenericCompactionTransition(value, await db.threads.get(value.id));
+        rejectGenericCompactionTransition(value, existing);
         await dbRequired(
             () => db.threads.put(value),
             { op: 'write', entity: 'threads', action: 'create' }
         );
         context.assertCurrent?.();
     });
-    await hooks.doAction('db.threads.create:action:after', {
+    const afterCommit = () => hooks.doAction('db.threads.create:action:after', {
         entity: value,
         tableName: 'threads',
     });
-    return value;
+    return { value, commit, afterCommit };
 }
 
 /**

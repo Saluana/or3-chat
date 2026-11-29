@@ -42,7 +42,7 @@ source edits were needed during the responsive review.
 1. Check out the feature revision, install with `bun install`, then run
    `bun run dev` and use its printed URL. Connect OpenRouter in the app and
    select a tool-capable model; creating new live replies uses account credits.
-2. Open Chat settings → Tools → Other and enable Quiz, Weather and Map. Request
+2. Open Chat settings → Plugins & Connectors → Other and enable Quiz, Weather and Map. Request
    a quiz with long choices, Paris weather, and a Paris map. Select a quiz answer
    and wait for the reply to finish. Alternatively, reuse an existing chat with
    those saved cards.

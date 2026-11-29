@@ -314,6 +314,14 @@ Run `bun run test:e2e:ui-audit` for the focused UI audit browser regressions.
 It starts an isolated local server on port 3131, blocks AI generation, and saves
 repeatable model-selection, touch-control, prompt-editor, and draft-restoration screenshots across
 Blank, Retro, and Cyberpunk in `test-results/ui-audit`.
+
+Run `bun run test:e2e:connectors` with Node 24.22.1 and installed Playwright
+Chromium (`bunx playwright install chromium`) to qualify
+[chat connectors](/documentation/plugins/chat-connectors). It generates the static
+site, serves only the generated files, and uses disposable local MCP services
+and scripted OpenRouter replies. Find the build and journey receipt, first-run
+trace and video, and expanded-source screenshots in `test-results/connectors-e2e`.
+
 Browser suites normally start their own server and fail if their port is
 occupied, so they cannot silently test another checkout. To target a server you
 deliberately manage, set `PW_SKIP_WEB_SERVER=true` and verify that server's

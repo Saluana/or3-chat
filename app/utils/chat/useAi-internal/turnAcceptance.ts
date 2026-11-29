@@ -5,13 +5,13 @@ import type { UseMultiPaneApi } from '~/composables/core/useMultiPane';
 import type { WorkspaceOperationScope } from '~/utils/chat/workspace-access';
 import type { ChatMessage, ContentPart, SendMessageParams, SendResult } from '~/utils/chat/types';
 import type { confirmLossyRequest } from '~/utils/chat/lossy-request';
-import { createThreadInDb, type CreateThreadContext } from '~/db/threads';
+import { createThreadInDb, prepareThreadCreate, type CreateThreadContext } from '~/db/threads';
 import { appendTurnMessagesToDb } from '~/db/messages';
 import { getDb, getWorkspaceGeneration } from '~/db/client';
 import { getKvRecordByName, setKvByName } from '~/db/kv';
 import { nowSec, newId } from '~/db/util';
 import { serializeFileHashes } from '~/db/files-util';
-import { chatToolPreferenceKey } from '~/utils/chat/tool-preferences';
+import { CHAT_CONFIGURATION_CHANGED, DraftToolPreferencesChanged, chatToolPreferenceKey, prepareDraftConnectorHandoff, hasConnectorGrant, type ChatToolPreferences } from '~/utils/chat/tool-preferences';
 import { ensureUiMessage } from '~/utils/chat/uiMessages';
 import { assistantTranscriptData, userTranscriptData } from '~/utils/chat/transcript';
 import { createForegroundGenerationLease } from '~/utils/chat/generation-lease';
@@ -35,6 +35,8 @@ export async function acceptUserTurn(input: {
     admissionThreadId: string;
     newPromptSelection: string;
     toolDraftId: string | undefined;
+    reviewedToolRevision: number;
+    chatToolPreferences: ChatToolPreferences;
     workspaceGeneration: number;
     preparationSignal: AbortSignal;
     persistedUserText: string;
@@ -53,41 +55,28 @@ export async function acceptUserTurn(input: {
     limits: CreateThreadContext['limits'];
     getActivePaneContext: () => PaneContext | null;
     paneBindingOwnedByView?: boolean;
-}): Promise<{ result: SendResult } | { userDbMsg: Awaited<ReturnType<typeof appendTurnMessagesToDb>>[0]; assistantDbMsg: StoredMessage; requestThreadId: string; stopAcceptanceHeartbeat: () => void }> {
+}): Promise<{ result: SendResult } | { userDbMsg: Awaited<ReturnType<typeof appendTurnMessagesToDb>>[0]; assistantDbMsg: StoredMessage; requestThreadId: string; stopAcceptanceHeartbeat: () => void; connectorDraftTransferred?: boolean }> {
     const { requestScope, content, outgoing, sendMessagesParams, admissionThreadId, newPromptSelection,
-        toolDraftId, workspaceGeneration, preparationSignal, persistedUserText, parts, files, file_hashes,
+        toolDraftId, reviewedToolRevision, chatToolPreferences, workspaceGeneration, preparationSignal, persistedUserText, parts, files, file_hashes,
         contextOmission, initialProjectId, projectAttachmentScope, projectExtractionScope, resolveChatProject } = input;
     const { messages, rawMessages } = ports.view;
     const { threadIdRef, hooks, getActivePaneContext } = ports;
     const requestId = requestScope.requestId;
-    if (!requestScope.threadId) {
-        const newThread = await createThreadInDb(
-            requestScope.originDb,
-            {
-                id: admissionThreadId,
-                title: deriveThreadTitle(content),
-                title_source: 'temporary',
-                last_message_at: nowSec(),
-                parent_thread_id: null,
-                system_prompt_id: newPromptSelection || null,
-            },
-            {
-                hooks,
-                limits: ports.limits,
-            }
-        );
-        if (requestScope.cancelled) {
-            return { result: { status: 'aborted', requestId, reason: 'aborted' } };
-        }
-        // A later new draft in this tab inherits the dashboard default.
-        const draftKey = chatToolPreferenceKey(undefined, toolDraftId);
-        const { row: draftTools } = await getKvRecordByName(draftKey, requestScope.originDb);
-        if (draftTools?.value) await setKvByName(draftKey, null, requestScope.originDb, {
-            isValid: () => getDb() === requestScope.originDb && getWorkspaceGeneration() === workspaceGeneration,
-            ifClock: draftTools.clock,
+    const db = requestScope.originDb;
+    const isValid = () => getDb() === db && getWorkspaceGeneration() === workspaceGeneration
+        && !requestScope.cancelled && !preparationSignal.aborted;
+    const connectorDraft = !requestScope.threadId && hasConnectorGrant(chatToolPreferences);
+    let connectorDraftTransferred: boolean | undefined;
+    if (!connectorDraft) {
+        const key = chatToolPreferenceKey(admissionThreadId);
+        const { row: savedTools } = await getKvRecordByName(key, db);
+        if (!savedTools?.value) await setKvByName(key, JSON.stringify(chatToolPreferences), db, {
+            isValid, ifClock: savedTools?.clock ?? null,
         });
-        requestScope.threadId = newThread.id;
-        threadIdRef.value = newThread.id;
+    }
+    async function bindThread(id: string) {
+        requestScope.threadId = id;
+        threadIdRef.value = id;
         // Bind thread to active pane immediately (before first user message hook) if multi-pane present.
         try {
             const mpApi = (globalThis as GlobalWithPaneApi)
@@ -99,13 +88,13 @@ export async function acceptUserTurn(input: {
                         try {
                             await mpApi.setPaneThread(
                                 mpApi.activePaneIndex.value,
-                                newThread.id
+                                id
                             );
                         } catch {
-                            pane.threadId = newThread.id;
+                            pane.threadId = id;
                         }
                     } else {
-                        pane.threadId = newThread.id;
+                        pane.threadId = id;
                     }
                 }
             }
@@ -113,12 +102,59 @@ export async function acceptUserTurn(input: {
             /* intentionally empty */
         }
     }
-    const requestThreadId = requestScope.threadId!;
+    let threadToSave = requestScope.threadId;
+    let pendingThread: Awaited<ReturnType<typeof prepareThreadCreate>> | undefined;
+    if (!threadToSave) {
+        const threadInput = {
+            id: admissionThreadId,
+            title: deriveThreadTitle(content),
+            title_source: 'temporary' as const,
+            last_message_at: nowSec(),
+            parent_thread_id: null,
+            system_prompt_id: newPromptSelection || null,
+        };
+        const threadContext = { hooks, limits: ports.limits };
+        if (connectorDraft) {
+            pendingThread = await prepareThreadCreate(db, threadInput, { ...threadContext, requireAbsent: true,
+                assertCurrent: () => {
+                    preparationSignal.throwIfAborted();
+                    if (!isValid()) throw new Error('The draft conversation changed before save.');
+                },
+            });
+            threadToSave = pendingThread.value.id;
+        } else {
+            threadToSave = (await createThreadInDb(db, threadInput, threadContext)).id;
+        }
+        if (requestScope.cancelled) {
+            return { result: { status: 'aborted', requestId, reason: 'aborted' } };
+        }
+        // A later new draft in this tab inherits the dashboard default.
+        if (!connectorDraft) {
+            const draftKey = chatToolPreferenceKey(undefined, toolDraftId);
+            const { row: draftTools, revision } = await getKvRecordByName(draftKey, requestScope.originDb);
+            if (draftTools?.value && revision === reviewedToolRevision) {
+                try {
+                    await setKvByName(draftKey, null, requestScope.originDb, {
+                        isValid,
+                        ifClock: revision,
+                    });
+                } catch (error) {
+                    // Leave a concurrent draft edit intact.
+                    if (!(error instanceof Error && 'rpcCode' in error && error.rpcCode === 'conflict')) throw error;
+                }
+            }
+        }
+        if (!connectorDraft) await bindThread(threadToSave);
+    }
+    const requestThreadId = threadToSave;
+    const handoff = connectorDraft ? await prepareDraftConnectorHandoff(db, {
+        threadId: requestThreadId, draftId: toolDraftId, preferences: chatToolPreferences, revision: reviewedToolRevision, isValid,
+    }) : undefined;
     const nextUserMessageId = newId();
     const nextAssistantId = newId();
     const streamId = newId();
     let stopAcceptanceHeartbeat = () => {};
-    const [userDbMsg, assistantDbMsg] = await appendTurnMessagesToDb(requestScope.originDb, {
+    const committed = await appendTurnMessagesToDb(requestScope.originDb, {
         id: nextUserMessageId,
         thread_id: requestThreadId,
         role: 'user',
@@ -136,7 +172,11 @@ export async function acceptUserTurn(input: {
         id: nextAssistantId, thread_id: requestThreadId, role: 'assistant', stream_id: streamId, pending: true,
         data: { ...assistantTranscriptData({ turnId: nextUserMessageId, requestId, generationId: streamId, mode: 'foreground' }),
             content: '', attachments: [], reasoning_text: null, generation_state: 'streaming', ...createForegroundGenerationLease(requestId) },
-    }, { replace: sendMessagesParams.retryReplacement, onCommitted: (user, assistant) => {
+    }, { replace: sendMessagesParams.retryReplacement, newThread: pendingThread, admitToolPreferences: handoff ? async threadId => {
+        if (threadId !== requestThreadId) throw new Error('The draft conversation changed before save.');
+        connectorDraftTransferred = await handoff.commit();
+    } : undefined, onCommitted: (user, assistant) => {
+        if (connectorDraft) void bindThread(requestThreadId);
         if (sendMessagesParams.retryReplacement && requestScope.ownsView()) {
             const replaced = new Set(sendMessagesParams.retryReplacement.map(row => row.id));
             rawMessages.value = rawMessages.value.filter(row => !row.id || !replaced.has(row.id));
@@ -154,6 +194,7 @@ export async function acceptUserTurn(input: {
             status: 'persisted', requestId, userMessageId: user.id,
         });
     } }).catch((error: unknown) => {
+        if (error instanceof DraftToolPreferencesChanged) return null;
         // A storage transaction abort is a failed save, not a user Stop.
         // Keep app-owned save guidance rather than cancellation copy.
         if (error instanceof Error && error.name === 'AbortError'
@@ -163,6 +204,11 @@ export async function acceptUserTurn(input: {
             });
         }
         throw error;
+    });
+    if (!committed) return { result: { status: 'rejected', requestId, reason: 'unavailable', error: CHAT_CONFIGURATION_CHANGED } };
+    const [userDbMsg, assistantDbMsg] = committed;
+    await handoff?.afterCommit().catch(error => {
+        if (import.meta.dev) console.warn('[useChat] Tool preferences committed; notification failed', errorDiagnostics(error));
     });
     if (isMeaningfulTitleInput(persistedUserText) && !rawMessages.value.some(message => message.role === 'user'
         && isMeaningfulTitleInput(typeof message.content === 'string' ? message.content
@@ -263,5 +309,5 @@ export async function acceptUserTurn(input: {
         }
     }
 
-    return { userDbMsg, assistantDbMsg: assistantDbMsg as StoredMessage, requestThreadId, stopAcceptanceHeartbeat };
+    return { userDbMsg, assistantDbMsg: assistantDbMsg as StoredMessage, requestThreadId, stopAcceptanceHeartbeat, connectorDraftTransferred };
 }

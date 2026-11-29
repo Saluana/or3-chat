@@ -18,7 +18,7 @@ They are not registered automatically in development or production.
    `~/plugins/examples/map-card-example.client`. Install dependencies with
    `bun install` and start `bun run dev`. Remove these entries when finished.
 2. Connect OpenRouter through the app, choose a model that supports tools, then
-   open the chat composer's **Chat settings → Tools → Other** category and enable
+   open the chat composer's **Chat settings → Plugins & Connectors → Other** category and enable
    Quiz, Weather and Map. Example requests use the connected account's credits.
 3. Ask for a multiple-choice quiz, weather in Paris, or a map of Paris. Click a
    quiz choice to send an attributed reply, then reload to check saved selection.
@@ -82,7 +82,8 @@ plugins only; packaged plugins use the SDK and contribution APIs below.
 Other. `defaultEnabled` sets the registry's global preference and defaults to
 `false`. Chat has its own master switch (off by default) and saved tool selection;
 turning it on initially selects all available tools. The dashboard can change
-that starting default. Document AI keeps its separate tool selection.
+that starting default. [Chat connectors](/documentation/plugins/chat-connectors)
+require explicit per-chat grants. Document AI keeps its separate tool selection.
 For display-only tools, a handler can return a note telling the model that the
 card already shows the content and it should wait for user input.
 

@@ -62,7 +62,7 @@ import { isAdmissionCancelledError } from '../../utils/background-jobs/types';
 import {
     monitorForegroundStreamForClient,
 } from '../../utils/webhooks/foreground-stream-monitor';
-import { validateServerToolRequest } from '../../utils/chat/tool-registry';
+import { hasReservedConnectorTools, validateServerToolRequest } from '../../utils/chat/tool-registry';
 import { resolveServerContextPolicy, admitServerProviderBody, contextAdmissionResponse, withoutOr3RequestMetadata, OpenRouterCatalogUnavailableError } from '../../utils/chat/context-admission';
 import { ChatContextAdmissionError, captureContextEnvelope } from '~~/shared/chat/context-budget';
 import { normalizeProviderResponseError } from '~~/shared/openrouter/errors';
@@ -128,7 +128,8 @@ export default defineEventHandler(async (event) => {
         const toolValidation = validateServerToolRequest(
             body.tools,
             body._toolRuntime,
-            backgroundRequested
+            backgroundRequested,
+            isSsrAuthEnabled(event) || backgroundRequested
         );
         if (!toolValidation.valid) {
             setResponseStatus(event, 400);
@@ -465,7 +466,8 @@ export default defineEventHandler(async (event) => {
             const openUpstream = (requestBody: Record<string, unknown>) => openChatUpstream(requestBody, apiKey,
                 { referer: `${proto}://${host}`, signal: ac.signal });
             ({ response: upstream, errorText: upstreamErrorText } = await sendWithAffordableReply(openUpstream, admittedProviderBody,
-                { defaultAllowance: !!policy && policy.requestedCompletionTokens == null, signal: ac.signal }));
+                { defaultAllowance: !!policy && policy.requestedCompletionTokens == null
+                    && !hasReservedConnectorTools(admittedProviderBody.tools), signal: ac.signal }));
 
         } catch (e: unknown) {
             // Handle abort or network error

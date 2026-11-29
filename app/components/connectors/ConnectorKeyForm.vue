@@ -1,0 +1,79 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, ref, useId } from 'vue';
+import { useConnectors, type ConnectorStatus } from '~/composables/connectors/useConnectors';
+import { connectorCheckMessage, connectorErrorMessage } from './connector-status';
+
+/** Reconnects one connector, asking for its key when it needs one. */
+const props = defineProps<{
+    connector: { id: string; name: string; revision: string; status: ConnectorStatus; requiresKey: boolean; missingKey: boolean };
+    size?: 'xs' | 'sm';
+}>();
+
+// A passing check removes this form, often before `reconnect` returns, so leaving while in use
+// tells the parent to move focus somewhere that still exists.
+const emit = defineEmits<{ leave: [] }>();
+const form = ref<HTMLFormElement | null>(null);
+
+const { reconnect } = useConnectors();
+const key = ref('');
+const busy = ref(false);
+const message = ref('');
+const errorId = useId();
+// A disconnect clears this tab's key; a passing check keeps it for the session.
+const askForKey = computed(() => props.connector.missingKey
+    || (props.connector.status === 'disconnected' && props.connector.requiresKey));
+const label = computed(() => props.connector.status === 'disconnected' ? `Reconnect ${props.connector.name}`
+    : props.connector.status === 'temporary-failure' ? `Try ${props.connector.name} again` : `Connect ${props.connector.name}`);
+
+async function submit() {
+    if (busy.value || (askForKey.value && !key.value.trim())) return;
+    busy.value = true;
+    message.value = '';
+    try {
+        const status = await reconnect(props.connector.id, { revision: props.connector.revision, ...(askForKey.value ? { key: key.value } : {}) });
+        if (status === 'ready') key.value = '';
+        else message.value = connectorCheckMessage(status, props.connector.name, askForKey.value);
+    } catch (error) {
+        message.value = connectorErrorMessage(error, `Couldn’t connect ${props.connector.name}. Try again.`);
+    } finally {
+        busy.value = false;
+    }
+}
+
+onBeforeUnmount(() => {
+    // Disabled controls drop focus to the body; never take it from a control the user moved to.
+    const active = document.activeElement;
+    if (form.value?.contains(active) || (busy.value && (!active || active === document.body))) emit('leave');
+});
+</script>
+
+<template>
+    <form ref="form" class="connector-key-form" @submit.prevent="submit">
+        <div class="flex min-w-0 flex-wrap gap-2">
+            <UInput
+                v-if="askForKey"
+                v-model="key"
+                type="password"
+                autocomplete="off"
+                spellcheck="false"
+                :size="size ?? 'sm'"
+                :aria-label="`Key for ${connector.name}`"
+                placeholder="Key"
+                class="min-w-0 flex-[1_1_9rem]"
+                :disabled="busy"
+                :aria-invalid="message ? true : undefined"
+                :aria-describedby="message ? errorId : undefined"
+                @update:model-value="message = ''"
+            />
+            <UButton
+                type="submit"
+                :size="size ?? 'sm'"
+                :label="label"
+                :loading="busy"
+                :disabled="askForKey && !key.trim()"
+                class="shrink-0"
+            />
+        </div>
+        <p v-if="message" :id="errorId" role="alert" class="mt-1.5 text-xs text-[var(--md-error)]">{{ message }}</p>
+    </form>
+</template>

@@ -166,22 +166,22 @@ describe('ChatSettingsPopover options layout', () => {
 
         const wrapper = mountPopover();
         expect(wrapper.find('.chat-settings-tool-category').exists()).toBe(false);
-        await wrapper.findAll('button').find(button => button.text().startsWith('Tools'))!.trigger('click');
-        expect(wrapper.find('.chat-settings-title').text()).toBe('Tools');
+        await wrapper.findAll('button').find(button => button.text().startsWith('Plugins & Connectors'))!.trigger('click');
+        expect(wrapper.find('.chat-settings-title').text()).toBe('Plugins & Connectors');
         const category = wrapper.find('.chat-settings-tool-category');
-        expect(category.text()).toContain('Task list tools');
+        expect(category.text()).toContain('Task lists');
         expect(category.text()).toContain('11');
-        expect(wrapper.text()).not.toContain('Other tools');
+        expect(wrapper.findAll('.chat-settings-tool-category')).toHaveLength(1);
         expect(wrapper.findAll('.chat-settings-tool-row')).toHaveLength(0);
 
         await category.trigger('click');
-        expect(wrapper.find('.chat-settings-title').text()).toBe('Task list tools');
+        expect(wrapper.find('.chat-settings-title').text()).toBe('Task lists');
         expect(wrapper.findAll('.chat-settings-tool-row')).toHaveLength(11);
         expect(wrapper.text()).toContain('search lists');
         expect(wrapper.find('.chat-settings-body').attributes('style')).toContain('display: none');
 
-        await wrapper.find('[aria-label="Back to tools"]').trigger('click');
-        expect(wrapper.find('.chat-settings-title').text()).toBe('Tools');
+        await wrapper.find('[aria-label="Back to Plugins & Connectors"]').trigger('click');
+        expect(wrapper.find('.chat-settings-title').text()).toBe('Plugins & Connectors');
         expect(wrapper.findAll('.chat-settings-tool-row')).toHaveLength(0);
         await wrapper.find('[aria-label="Back to chat settings"]').trigger('click');
         expect(wrapper.find('.chat-settings-title').text()).toBe('Chat settings');

@@ -25,16 +25,26 @@ export function useChatToolPreferences(options: { threadId: () => string | undef
         const db = getDb();
         const threadId = options.threadId();
         const draftId = options.draftId?.();
-        subscription = liveQuery(() => readChatToolPreferences(db, threadId, draftId)).subscribe({
-            next(value) {
-                if (token !== revision) return;
-                preferences.value = value;
-                ready.value = true;
-                error.value = '';
+        const key = chatToolPreferenceKey(threadId, draftId);
+        let readRevision = 0;
+        const reportLoadError = () => {
+            if (token === revision) error.value = 'Couldn’t load chat settings. Reopen settings to try again.';
+        };
+        // Observe the indexed rows directly. The filtered snapshot read can
+        // await outside Dexie's live-query scope.
+        subscription = liveQuery(() => db.kv.where('name').anyOf(key, 'ai_settings').toArray()).subscribe({
+            next() {
+                const read = ++readRevision;
+                void readChatToolPreferences(db, threadId, draftId).then(value => {
+                    if (token !== revision || read !== readRevision) return;
+                    preferences.value = value;
+                    ready.value = true;
+                    error.value = '';
+                }, () => {
+                    if (read === readRevision) reportLoadError();
+                });
             },
-            error() {
-                if (token === revision) error.value = 'Could not load tool settings. Reopen chat settings to retry.';
-            },
+            error: reportLoadError,
         });
     }, { immediate: true });
 
@@ -56,7 +66,7 @@ export function useChatToolPreferences(options: { threadId: () => string | undef
             await setKvByName(key, JSON.stringify(next), db, { isValid: current, ifClock: row?.clock ?? null });
             if (current()) preferences.value = next;
         } catch {
-            if (current()) error.value = 'Could not save tool settings. Try the switch again.';
+            if (current()) error.value = 'Couldn’t save this change. Try again.';
         } finally {
             if (current()) saving.value = false;
         }

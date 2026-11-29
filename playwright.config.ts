@@ -14,6 +14,7 @@ export default defineConfig({
   testDir: './tests/e2e',
   testMatch: ['**/*.spec.ts', '**/*.e2e.ts'],
   testIgnore: [
+    ...process.env.CONNECTORS_E2E_FIXTURES ? [] : ['**/connectors-static.spec.ts'],
     ...isDelegationLiveHarness ? [] : ['**/chat-delegation-live.spec.ts'],
     ...process.env.OR3_HOSTED_BILLING_ENABLED === 'true' ? [] : ['**/hosted-billing.spec.ts'],
   ],

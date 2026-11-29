@@ -46,9 +46,10 @@
                 <p>{{ modelCompatibilityMessage }}</p>
                 <div class="flex gap-2">
                     <UButton size="xs" variant="ghost" color="neutral" @click.stop="showModelCatalog = true">Choose model</UButton>
-                    <UButton v-if="!modelCannotReadAttachments" size="xs" variant="soft" color="neutral" @click.stop="toolsAcknowledged = true">Continue without tools</UButton>
+                    <UButton v-if="!modelCannotReadAttachments" size="xs" variant="soft" color="neutral" @click.stop="toolsAcknowledged = true">Continue without plugins or connectors</UButton>
                 </div>
             </div>
+            <ChatConnectorKeyNotice :thread-id="props.threadId" :draft-id="promptOwnerId" @open="openConnectorSettings" />
             <ChatProjectChoice :thread-id="props.threadId" />
             <!-- Main Input Area -->
             <div class="relative">
@@ -140,6 +141,7 @@
                                             modelDefaultReasoningEffort
                                         "
                                         :thread-id="props.threadId"
+                                        :focus-connector="settingsConnectorId"
                                         :context-state="contextPreview.state.value"
                                         :compaction-state="props.compactionState"
                                         :compaction-blocked-reason="props.compactionBlockedReason"
@@ -473,6 +475,7 @@ import type { StoredAttachmentSource } from '~/components/chat/file-upload-utils
 import { FileOriginalUnavailableError } from '~/db/files-util';
 import ChatComposerShell from '~/components/chat/ChatComposerShell.vue';
 import ChatProjectChoice from '~/components/projects/ChatProjectChoice.vue';
+import ChatConnectorKeyNotice from '~/components/connectors/ChatConnectorKeyNotice.vue';
 import { useChatModelSelection } from '~/composables/chat/useChatModelSelection';
 import { SIGN_IN_PROMPT, useSignInGate } from '~/composables/auth/useSignInGate';
 import { VIEW_ONLY_NOTICE, useViewOnlyAccess } from '~/composables/auth/useViewOnlyAccess';
@@ -769,6 +772,15 @@ watch(showKeyModal, (open) => {
     if (open) keyModalActivated.value = true;
 });
 const chatSettingsOpen = ref(false);
+// The connector key notice opens settings on that connector's row.
+const settingsConnectorId = ref<string | null>(null);
+function openConnectorSettings(id: string) {
+    settingsConnectorId.value = id;
+    chatSettingsOpen.value = true;
+}
+watch(chatSettingsOpen, (open) => {
+    if (!open) settingsConnectorId.value = null;
+});
 const chatSettingsPopover = resolveComponent('UPopover');
 const chatSettingsSlideover = resolveComponent('USlideover');
 const chatSettingsSurface = computed(() => isMobile.value ? chatSettingsSlideover : chatSettingsPopover);
@@ -1389,11 +1401,14 @@ const compatibilityModel = computed(() => previewModels.catalog.value.find(model
 const modelCannotReadAttachments = computed(() => {
     return !acceptsImageInput(compatibilityModel.value) && attachments.value.some(file => file.kind === 'image');
 });
+const TOOLS_UNSUPPORTED_MESSAGE = 'This model can’t use plugins or connectors. Choose another model or continue without them.';
+// Same per-chat selection send preparation advertises: plugins behind the master
+// switch plus connectors granted to this chat, which the master switch does not gate.
 const toolCompatibilityMessage = computed(() => {
     if (!toolsAcknowledged.value && openRouterToolCapability(compatibilityModel.value) === 'unsupported'
-        && compatibilityTools.preferences.value.enabled
-        && contextTools.listTools.value.some(tool => compatibilityTools.preferences.value.tools[tool.definition.function.name] !== false))
-        return 'This model cannot use tools. Choose another model or continue without tools.';
+        && contextTools.getEnabledDefinitions({ workspaceId: getActiveWorkspaceId(), threadId: props.threadId ?? null },
+            compatibilityTools.preferences.value).length > 0)
+        return TOOLS_UNSUPPORTED_MESSAGE;
     return '';
 });
 const modelCompatibilityMessage = computed(() => modelCannotReadAttachments.value

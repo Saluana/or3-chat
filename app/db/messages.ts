@@ -601,12 +601,20 @@ export async function appendMessageToDb(
     return (await appendMessageGroupToDb(db, input, undefined, options))[0];
 }
 
+type TurnAppendOptions = {
+    replace?: readonly MessageRevision[];
+    newThread?: Awaited<ReturnType<typeof import('./threads').prepareThreadCreate>>;
+    /** Runs inside the message transaction with access to the KV table. */
+    admitToolPreferences?: (threadId: string) => Promise<void>;
+    onCommitted?: (user: Message, assistant: Message) => void;
+};
+
 /** Commit a user turn and its pending assistant together, including retry supersession. */
 export async function appendTurnMessagesToDb(
     db: Or3DB,
     user: MessageCreate,
     assistant: MessageCreate,
-    options: { replace?: readonly MessageRevision[]; onCommitted?: (user: Message, assistant: Message) => void } = {},
+    options: TurnAppendOptions = {},
 ): Promise<[Message, Message]> {
     const result = await appendMessageGroupToDb(db, user, assistant, options);
     return [result[0], result[1]!];
@@ -616,7 +624,7 @@ async function appendMessageGroupToDb(
     db: Or3DB,
     input: MessageCreate,
     companion: MessageCreate | undefined,
-    options: { replace?: readonly MessageRevision[]; onCommitted?: (user: Message, assistant: Message) => void },
+    options: TurnAppendOptions,
 ): Promise<[Message, Message?]> {
     const originals = options.replace?.length
         ? await db.messages.bulkGet(options.replace.map(row => row.id)) : [];
@@ -652,7 +660,8 @@ async function appendMessageGroupToDb(
         replacements.push({ expected, row });
     }
     const [message, assistant] = await db.transaction(
-        'rw', getWriteTxTableNames(db, 'messages', { include: ['threads'] }), async () => {
+        'rw', getWriteTxTableNames(db, options.admitToolPreferences ? ['messages', 'kv'] : 'messages',
+            { include: options.newThread?.value.project_id ? ['threads', 'projects'] : ['threads'] }), async () => {
             // Validate the complete selected revision before any writes. All old
             // rows and the admitted replacement share one outbox transaction.
             let selection: ReturnType<typeof nextAnswerSelection> | undefined;
@@ -673,14 +682,18 @@ async function appendMessageGroupToDb(
                 if (row.id === retryUser?.id && selection) row.data = { ...dataRecord(row.data), ...selection };
                 await db.messages.put(row);
             }
+            await options.newThread?.commit();
             const first = await appendMessageRows(db, selection
                 ? { ...prepared.value, data: { ...dataRecord(prepared.value.data), ...selection } }
                 : prepared.value);
             const second = preparedCompanion ? await appendMessageRows(db, preparedCompanion.value) : undefined;
+            if (options.admitToolPreferences)
+                await options.admitToolPreferences(first.thread_id);
             return [first, second] as [Message, Message?];
         },
     );
     if (assistant) options.onCommitted?.(message, assistant);
+    await options.newThread?.afterCommit();
     await prepared.afterCommit(message);
     if (assistant) await preparedCompanion!.afterCommit(assistant);
     for (const { row } of replacements) {

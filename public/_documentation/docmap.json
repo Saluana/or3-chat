@@ -50,7 +50,7 @@
                     "category": "Development",
                     "categoryOrder": 1,
                     "order": 0,
-                    "summary": "Install dependencies, run OR3 from source, select affected release checks, and troubleshoot development."
+                    "summary": "Install dependencies, run OR3 from source, qualify static chat connectors, select affected release checks, and troubleshoot development."
                 },
                 {
                     "name": "plugin-quickstart.md",
@@ -983,6 +983,15 @@
                     "categoryOrder": 3,
                     "order": 3,
                     "summary": "Declare supported connection slots, configure and test credentials, and understand ownership, custody, dispatch policy, and refusals."
+                },
+                {
+                    "name": "chat-connectors.md",
+                    "path": "/plugins/chat-connectors",
+                    "title": "Chat connectors",
+                    "category": "Reference",
+                    "categoryOrder": 3,
+                    "order": 4,
+                    "summary": "Connect a static OR3 Chat browser to a read-only MCP service with per-chat grants, project tool policy, bounded MCP 2025-06-18 sessions and saved sources."
                 },
                 {
                     "name": "runtime-and-security.md",

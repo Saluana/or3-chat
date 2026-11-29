@@ -3,6 +3,7 @@ import { shallowRef, markRaw } from 'vue';
 import type { ToolCardModule, ToolCardPresentation } from '@or3/plugin-sdk/cards';
 import { getPluginGateDecision } from '~/utils/plugins/access-gate';
 import { useToolRegistry } from '~/utils/chat/tool-registry';
+import { CONNECTOR_TOOL_PREFIX, isConnectorToolName } from '~/utils/connectors/connector-result';
 import {
     createRegistrationHandle,
     type RegistrationHandle
@@ -72,8 +73,12 @@ export function registerToolCardBinding(input: ToolCardBinding): RegistrationHan
 }
 export function resolveToolCard(tool: string): ToolCardBinding | null {
     void revision.value;
-    const binding = registry.get(tool)?.binding;
-    if (!binding || binding.available?.() === false || !useToolRegistry().getTool(tool))
+    // OR3's connector source card is bound once to the prefix so saved replies render after removal.
+    const host = isConnectorToolName(tool) ? registry.get(CONNECTOR_TOOL_PREFIX)?.binding : undefined;
+    const binding = registry.get(tool)?.binding ?? (host?.ownerPluginId === null ? host : undefined);
+    if (!binding || binding.available?.() === false) return null;
+    // Host connector cards can render saved data after their action is unregistered.
+    if (!useToolRegistry().getTool(tool) && !(binding.ownerPluginId === null && isConnectorToolName(tool)))
         return null;
     if (
         binding.ownerPluginId !== null &&
