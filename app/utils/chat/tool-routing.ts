@@ -5,6 +5,7 @@ import { readChatToolPreferences } from '~/utils/chat/tool-preferences';
 import { getCachedSessionContext } from '~/composables/auth/useSessionContext';
 import { CLOUD_MUTATION_INTENT } from '~~/shared/sync/types';
 import { readLocalOpenAiKey } from '~/core/auth/useOpenAiKey';
+import type { ORContentPart } from '~/core/auth/openrouter-build';
 import type { CapturedContextPreference } from '~/composables/chat/useAiSettings';
 import { updateMessageRecord } from '~/utils/chat/useAi-internal/persistence';
 import type { OpenRouterMessage, StoredMessage } from '~/utils/chat/useAi-internal/types';
@@ -126,11 +127,13 @@ export async function prepareToolRouting(options: {
         await persist();
     }
 
-    const providerMessages = messages.map(message => message === latest && record.hint &&
-        !textParts(message.content).includes(record.hint) ? { ...message,
-            content: [...(Array.isArray(message.content) ? message.content
-                : typeof message.content === 'string' ? [{ type: 'text' as const, text: message.content }] : []),
-                { type: 'text' as const, text: record.hint }] } : message);
+    const providerMessages = messages.map(message => {
+        const content = message.content;
+        if (message !== latest || !record.hint || textParts(content).includes(record.hint)) return message;
+        const parts: ORContentPart[] = Array.isArray(content) ? content as ORContentPart[]
+            : typeof content === 'string' ? [{ type: 'text', text: content }] : [];
+        return { ...message, content: [...parts, { type: 'text' as const, text: record.hint }] };
+    });
 
     async function execute(json: string, context: ToolExecutionContext) {
         const result = (text: string) => ({ result: text, toolName: TOOL_ROUTING_TOOL, timedOut: false });
