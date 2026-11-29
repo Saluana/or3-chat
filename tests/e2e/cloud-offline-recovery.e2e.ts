@@ -192,7 +192,10 @@ test('a normal user recovers failed changes from the workspace sync view', async
         Object.defineProperty(window, 'showSaveFilePicker', { value: undefined, configurable: true });
     });
     const { clientUrl, workspaceId, headers } = await openWorkspace(page);
-    await page.getByRole('button', { name: 'Dismiss welcome', exact: true }).click();
+    // Onboarding can cover the sync controls, but it is not part of this recovery journey.
+    const welcome = page.getByRole('button', { name: 'Dismiss welcome', exact: true });
+    await page.addLocatorHandler(welcome, () => welcome.click(), { times: 1 });
+    await expect(page.getByRole('textbox', { name: 'Message input' })).toBeVisible({ timeout: 30_000 });
     const outbox = (target: Page, url: string, name: string) => target.evaluate(async ({ url, name }) =>
         (await (await import(url)).getDb().pending_ops.toArray())
             .filter((row: any) => row.payload?.name === name)
