@@ -471,11 +471,12 @@ export async function useService(event: H3Event, access: ConnectorAccess, id: st
         if (result.actions && access.canManage && result.actions.length) {
             await access.authorize(true);
             const actions = result.actions;
+            // A first successful check turns on every read; anything that changes data stays off.
             const next = { ...service, revision: randomUUID(), actions, lastTestedAt: Date.now(),
-                selectedActions: service.selectedActions.filter(name => {
+                selectedActions: service.actions.length ? service.selectedActions.filter(name => {
                     const previous = service.actions.find(action => action.name === name);
                     return previous && actions.some(fresh => fresh.name === name && sameAction(previous, fresh));
-                }) };
+                }) : actions.filter(action => action.calendar !== 'calendar-invitation').map(action => action.name) };
             await updateCatalog(settings, catalog, catalog.value.map(item => item.id === id ? next : item));
         }
         if (!invocation && current.value.failedTest)

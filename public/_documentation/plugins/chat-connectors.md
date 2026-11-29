@@ -238,7 +238,8 @@ answer readable.
 Use `isConnectorToolName(name)` and `readConnectorResult(value)` from
 `~/utils/connectors/connector-result`. OR3 registers one host card renderer
 (`app/plugins/connectors-ui.client.ts`) under `CONNECTOR_TOOL_PREFIX` with
-`placement: 'end'` and `chrome: 'none'`. `resolveToolCard` uses that host binding
+`placement: 'inline'` and `chrome: 'none'`, so a card stays where the reply
+used the connector. `resolveToolCard` uses that host binding
 for any connector action name without its own binding. The renderer selects the
 source, times or invitation card from the saved result, so saved replies keep
 their card after the connector is removed. A completed call's `card.result` is usually a

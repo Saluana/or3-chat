@@ -83,18 +83,20 @@ async function connectCalendar(page: Page) {
     await dashboard.getByRole('button', { name: /Add a custom connector/ }).click();
     await dashboard.getByLabel('Name', { exact: true }).fill(name);
     await dashboard.getByLabel('Web address', { exact: true }).fill(`${fixture}/mcp`);
+    await dashboard.getByRole('button', { name: 'Sign-in settings' }).click();
     await dashboard.getByLabel('Sign-in client ID').fill('fixture-client');
+    await dashboard.getByLabel('I trust this service', { exact: true }).check();
     await dashboard.getByRole('button', { name: `Add ${name}`, exact: true }).click();
     await row.getByRole('button', { name: `Sign in to ${name}`, exact: true }).click();
     await page.getByRole('link', { name: 'Continue as owner', exact: true }).click();
     await expect(page).toHaveURL(/connector-sign-in=connected/);
     await openConnectors();
     await row.getByRole('button', { name: `Test ${name}`, exact: true }).click();
-    for (const action of ['Find times', /^Send invitations/]) {
-        const toggle = row.getByRole('checkbox', { name: action, exact: true });
-        await toggle.click();
-        await expect(toggle).toBeChecked();
-    }
+    // Reads start on after the first check; sending must be chosen.
+    await expect(row.getByRole('switch', { name: 'Find times', exact: true })).toBeChecked();
+    const send = row.getByRole('switch', { name: /^Send invitations/ });
+    await send.click();
+    await expect(send).toBeChecked();
     await button(page, 'Close dashboard').click();
     await openPicker(page);
     await grant(page).click();

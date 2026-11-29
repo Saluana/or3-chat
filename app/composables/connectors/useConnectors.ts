@@ -97,7 +97,7 @@ const connectors = computed(() => Array.from(saved.values(), entry => ({
     actions: entry.actions.map(({ name, label, toolName, description, calendar }) => ({
         name, label, toolName, description, write: calendar === 'calendar-invitation',
     })),
-    canEnable: eligible(entry),
+    canEnable: eligible(entry) || readsByDefault(entry),
 })));
 const pickerConnectors = computed(() => connectors.value.filter(entry => entry.compatibility !== 'incompatible'));
 
@@ -559,6 +559,17 @@ function saveConnector(input: ConnectorInput & { id?: string; revision?: string 
     return withCurrentEntry(expectEntry(input.id, input.revision), write);
 }
 
+/** Reads are safe to offer by default; actions that change data must be chosen explicitly. */
+function defaultActionNames(actions: readonly SavedAction[]) {
+    return actions.filter(action => action.calendar !== 'calendar-invitation').map(action => action.name);
+}
+
+/** A ready connector nobody has configured yet can be turned on with its reads. */
+function readsByDefault(entry: SavedConnector) {
+    return !entry.disconnected && entry.compatibility === 'compatible' && !entry.selectedActions.length
+        && defaultActionNames(entry.actions).length > 0;
+}
+
 async function setSelectedActions(id: string, names: readonly string[], revision?: string) {
     const selectedActions = [...new Set(names)];
     await withCurrentEntry(expectEntry(id, revision), entry => {
@@ -609,10 +620,11 @@ async function check(id: string, input: { key?: string; revision?: string } = {}
                 next.requiresKey = latest.requiresKey || Boolean(key);
                 next.credentialFingerprint = fingerprint;
                 next.actions = actions;
-                next.selectedActions = latest.selectedActions.filter(name => {
+                // A first successful check turns on every read; anything that changes data stays off.
+                next.selectedActions = latest.actions.length ? latest.selectedActions.filter(name => {
                     const approved = latest.actions.find(action => action.name === name);
                     return approved && actions.some(action => action.name === name && sameAction(approved, action));
-                });
+                }) : defaultActionNames(actions);
                 if (reconnect && (key || !next.requiresKey)) next.disconnected = false;
             }
             if (status === 'needs-key') next.requiresKey = true;
@@ -684,7 +696,12 @@ export function useChatConnectors(options: Parameters<typeof useChatToolPreferen
         missingKeys: computed(() => missingConnectorKeys(chat.preferences.value)),
         async setEnabled(id: string, enabled: boolean) {
             if (!cloudMode.value) {
-                const entry = requireSaved(id);
+                let entry = requireSaved(id);
+                // Turning on a ready connector with nothing chosen yet uses its reads, so it just works.
+                if (enabled && readsByDefault(entry)) {
+                    await setSelectedActions(entry.id, defaultActionNames(entry.actions), entryRevision(entry));
+                    entry = requireSaved(id);
+                }
                 if (!enabled || eligible(entry)) await chat.setTools({ [grantKey(entry)]: enabled });
                 return;
             }

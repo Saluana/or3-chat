@@ -10,7 +10,8 @@ export default defineNuxtPlugin((nuxtApp) => {
         tool: CONNECTOR_TOOL_PREFIX,
         card: vueCard(ConnectorReplyCard),
         label: 'Source',
-        placement: 'end',
+        // Inline, like every other tool: the card stays where the reply used it.
+        placement: 'inline',
         chrome: 'none',
         minHeight: 48,
     });

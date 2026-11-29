@@ -142,26 +142,32 @@ async function closeDashboard(page: Page) {
     await expect(dashboard(page)).toBeHidden();
 }
 
-async function addConnector(page: Page, name: string, fixture: Fixture, sessionKey?: string) {
+/** Fills the add form the way a person does: details, sign-in choice, trust, then Connect. */
+async function connectDraft(page: Page, name: string, url: string, sessionKey?: string) {
     const panel = dashboard(page);
     await panel.getByRole('button', { name: /Add a custom connector/ }).click();
     await panel.getByLabel('Name', { exact: true }).fill(name);
-    await panel.getByLabel('Web address', { exact: true }).fill(fixtures[fixture]);
-    if (sessionKey) await panel.getByLabel('Key (optional)', { exact: true }).fill(sessionKey);
-    await panel.getByRole('button', { name: `Test ${name}`, exact: true }).click();
+    await panel.getByLabel('Web address', { exact: true }).fill(url);
+    if (sessionKey) {
+        await panel.getByText('Use a key', { exact: true }).click();
+        await panel.getByLabel('Key', { exact: true }).fill(sessionKey);
+    }
+    await panel.getByLabel('I trust this service', { exact: true }).check();
+    await panel.getByRole('button', { name: `Connect ${name}`, exact: true }).click();
+}
+
+async function addConnector(page: Page, name: string, fixture: Fixture, sessionKey?: string) {
+    const panel = dashboard(page);
+    await connectDraft(page, name, fixtures[fixture], sessionKey);
     if (fixture === 'open' || fixture === 'keyed') {
-        await expect(panel.getByRole('status').getByText('Ready', { exact: true })).toBeVisible();
-        await expect(panel.getByRole('heading', { name: 'What people can use in chat' })).toBeVisible();
-        const action = panel.getByRole('checkbox', { name: 'Search notes' });
-        await expect(action).not.toBeChecked();
-        await action.click();
-        await expect(action).toBeChecked();
-        await panel.getByRole('button', { name: `Done with ${name}`, exact: true }).click();
+        // A passing connect returns to the list with every read turned on.
+        await expect(row(page, name).getByRole('status').getByText('Ready', { exact: true })).toBeVisible();
+        await expect(row(page, name).getByRole('switch', { name: 'Search notes' })).toBeChecked();
         await expect(row(page, name).getByText('Not used yet', { exact: true })).toBeVisible();
     } else {
         await expect(panel.getByRole('alert')).toContainText(fixture === 'incompatible'
             ? 'offers nothing OR3 can use in chat' : `Couldn’t reach ${name}`);
-        await panel.getByRole('button', { name: 'Connectors', exact: true }).last().click();
+        await panel.getByRole('button', { name: 'Cancel', exact: true }).click();
         await expect(row(page, name).getByRole('status').getByText(fixture === 'incompatible'
             ? 'Not usable' : 'Unavailable', { exact: true })).toBeVisible();
     }
@@ -534,21 +540,20 @@ const calendarCall = (description: RegExp, id: string, args: object): Reply => (
 
 async function addCalendar(page: Page, fixture: CalendarFixture, options: { sessionKey?: string; writeOnly?: boolean } = {}) {
     await openDashboard(page);
-    const panel = dashboard(page);
-    await panel.getByRole('button', { name: /Add a custom connector/ }).click();
-    await panel.getByLabel('Name', { exact: true }).fill(calendarName);
-    await panel.getByLabel('Web address', { exact: true }).fill(fixtures[fixture]);
-    if (options.sessionKey) await panel.getByLabel('Key (optional)', { exact: true }).fill(options.sessionKey);
-    await button(page, `Test ${calendarName}`).click();
-    await expect(panel.getByRole('status').getByText('Ready', { exact: true })).toBeVisible();
-    const actions = options.writeOnly ? ['Send invitations — asks you first'] : ['Find times', 'Send invitations — asks you first'];
-    for (const name of actions) {
-        const action = panel.getByRole('checkbox', { name, exact: true });
-        await expect(action).not.toBeChecked();
-        await action.click();
-        await expect(action).toBeChecked();
+    await connectDraft(page, calendarName, fixtures[fixture], options.sessionKey);
+    const card = row(page, calendarName);
+    await expect(card.getByRole('status').getByText('Ready', { exact: true })).toBeVisible();
+    // Reads start on; sending always has to be chosen.
+    const findTimes = card.getByRole('switch', { name: 'Find times', exact: true });
+    const send = card.getByRole('switch', { name: 'Send invitations — asks you first', exact: true });
+    await expect(findTimes).toBeChecked();
+    await expect(send).not.toBeChecked();
+    await send.click();
+    await expect(send).toBeChecked();
+    if (options.writeOnly) {
+        await findTimes.click();
+        await expect(findTimes).not.toBeChecked();
     }
-    await button(page, `Done with ${calendarName}`).click();
     await closeDashboard(page);
     await enable(page, calendarName);
 }
@@ -807,8 +812,8 @@ test('Calendar · model proposal and lost reply recover without resending', asyn
     await changeCalendar(page, fixture, { wrongWriteHint: true });
     await openDashboard(page);
     await button(page, `Test ${calendarName}`).click();
-    await expect(row(page, calendarName).getByRole('checkbox', { name: 'Find times', exact: true })).toBeChecked();
-    await expect(row(page, calendarName).getByRole('checkbox', { name: /^Send invitations/ })).toHaveCount(0);
+    await expect(row(page, calendarName).getByRole('switch', { name: 'Find times', exact: true })).toBeChecked();
+    await expect(row(page, calendarName).getByRole('switch', { name: /^Send invitations/ })).toHaveCount(0);
     expect((await evidence.counts('after testing the changed calendar again', fixture)).calendar).toEqual(recovered.calendar);
     expect(await calendarLastUse(page, fixture)).toBe(foundAt);
     evidence.verify();
@@ -941,7 +946,7 @@ test('Calendar · proposals honor read grants and private drafts require a conne
     await expect.soft(review(page)).toHaveCount(0);
 
     await openDashboard(page);
-    const findTimes = row(page, calendarName).getByRole('checkbox', { name: 'Find times', exact: true });
+    const findTimes = row(page, calendarName).getByRole('switch', { name: 'Find times', exact: true });
     await findTimes.click();
     await expect(findTimes).toBeChecked();
     await closeDashboard(page);
@@ -1310,12 +1315,10 @@ if (process.env.OR3_CONNECTORS_LIVE_PRESET === 'true') test('Preset · search Mi
     await entry.click();
     await expect(dashboard(page).getByLabel('Name', { exact: true })).toHaveValue(service);
     await expect(dashboard(page).getByLabel('Web address', { exact: true })).toHaveValue(url);
-    await button(page, 'Test Microsoft Learn').click();
-    const search = dashboard(page).getByRole('checkbox', { name: 'Search Microsoft documentation', exact: true });
-    await expect(search).not.toBeChecked();
-    await search.click();
-    await expect(search).toBeChecked();
-    await button(page, 'Done with Microsoft Learn').click();
+    // The preset opens the same form; the person still confirms trust and connects.
+    await dashboard(page).getByLabel('I trust this service', { exact: true }).check();
+    await button(page, 'Connect Microsoft Learn').click();
+    await expect(row(page, service).getByRole('switch', { name: 'Search Microsoft documentation', exact: true })).toBeChecked();
     await expect(row(page, service).getByText('Not used yet')).toBeVisible();
     await closeDashboard(page);
     await picker(page);
@@ -1378,9 +1381,9 @@ test('Preset · split panes wait for restored drafts and preserve edits', async 
     await evidence.launch();
     await openDashboard(page);
     await dashboard(page).getByRole('button', { name: /Find answers in Microsoft documentation/ }).click();
-    await button(page, 'Test Microsoft Learn').click();
-    await dashboard(page).getByRole('checkbox', { name: 'Search notes' }).click();
-    await button(page, 'Done with Microsoft Learn').click();
+    await dashboard(page).getByLabel('I trust this service', { exact: true }).check();
+    await button(page, 'Connect Microsoft Learn').click();
+    await expect(row(page, service).getByRole('switch', { name: 'Search notes' })).toBeChecked();
     await closeDashboard(page);
     const panes = page.locator('.chat-container-root:visible');
     const pane = (index: number) => panes.nth(index);

@@ -163,22 +163,23 @@ test('Cloud connectors keep separate accounts and recover custody without browse
         await panel(page).getByRole('button', { name: /Add a custom connector/ }).click();
         await panel(page).getByLabel('Name', { exact: true }).fill(name);
         await panel(page).getByLabel('Web address', { exact: true }).fill(fixture + '/mcp');
+        await panel(page).getByRole('button', { name: 'Sign-in settings' }).click();
         await panel(page).getByLabel('Sign-in client ID').fill('fixture-client');
+        await panel(page).getByLabel('I trust this service', { exact: true }).check();
         await panel(page).getByRole('button', { name: 'Add Team Notes', exact: true }).click();
         await signInConnector(page, 'owner');
         expect(await operation('calendar-hint', { readOnly: 'true' })).toBe(true);
         await row(page).getByRole('button', { name: 'Test Team Notes' }).click();
         await expect(row(page).getByText('Not used yet', { exact: true })).toBeVisible();
-        await row(page).getByRole('checkbox', { name: 'Search notes' }).click();
-        await expect(row(page).getByRole('checkbox', { name: 'Search notes' })).toBeChecked();
-        await row(page).getByRole('checkbox', { name: 'Read private notes' }).click();
-        await expect(row(page).getByRole('checkbox', { name: 'Read private notes' })).toBeChecked();
-        await expect(row(page).getByRole('checkbox', { name: /Send invitations/ })).toHaveCount(0);
+        // The first successful check turns on every read.
+        await expect(row(page).getByRole('switch', { name: 'Search notes' })).toBeChecked();
+        await expect(row(page).getByRole('switch', { name: 'Read private notes' })).toBeChecked();
+        await expect(row(page).getByRole('switch', { name: /Send invitations/ })).toHaveCount(0);
         expect(await operation('calendar-hint', { readOnly: 'false' })).toBe(true);
         await row(page).getByRole('button', { name: 'Test Team Notes' }).click();
-        await row(page).getByRole('checkbox', { name: /Send invitations/ }).click();
-        await expect(row(page).getByRole('checkbox', { name: /Send invitations/ })).toBeChecked();
-        const findTimes = row(page).getByRole('checkbox', { name: 'Find times', exact: true });
+        await row(page).getByRole('switch', { name: /Send invitations/ }).click();
+        await expect(row(page).getByRole('switch', { name: /Send invitations/ })).toBeChecked();
+        const findTimes = row(page).getByRole('switch', { name: 'Find times', exact: true });
         await expect(findTimes).not.toBeChecked();
 
         const alice = await member('alice');
@@ -699,7 +700,11 @@ test('Cloud Test remembers discovery per member and connection across reloads', 
             await panel(page).getByRole('button', { name: /Add a custom connector/ }).click();
             await panel(page).getByLabel('Name', { exact: true }).fill(label);
             await panel(page).getByLabel('Web address', { exact: true }).fill(fixture + path);
-            if (label === other) await panel(page).getByLabel('Sign-in client ID').fill('fixture-client');
+            if (label === other) {
+                await panel(page).getByRole('button', { name: 'Sign-in settings' }).click();
+                await panel(page).getByLabel('Sign-in client ID').fill('fixture-client');
+            }
+            await panel(page).getByLabel('I trust this service', { exact: true }).check();
             await button(page, 'Add ' + label).click();
             if (label === other) await signInConnector(page, 'owner', other);
             else await connect(page, label);

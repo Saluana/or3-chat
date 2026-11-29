@@ -69,7 +69,9 @@ async function addConnector(page: Page, name: string, resource: string) {
     await dialog.getByRole('button', { name: /Add a custom connector/ }).click();
     await dialog.getByLabel('Name', { exact: true }).fill(name);
     await dialog.getByLabel('Web address', { exact: true }).fill(fixture + resource);
+    await dialog.getByRole('button', { name: 'Sign-in settings' }).click();
     await dialog.getByLabel('Sign-in client ID').fill('fixture-client');
+    await dialog.getByLabel('I trust this service', { exact: true }).check();
     await dialog.getByRole('button', { name: 'Add ' + name, exact: true }).click();
     await expect(connector(page, name)).toBeVisible();
 }
@@ -90,9 +92,8 @@ async function setupChat(page: Page, baseURL: string, name: string, resource: st
     await expect(input(page)).toBeVisible();
     await openConnectors(page);
     await connector(page, name).getByRole('button', { name: 'Test ' + name }).click();
-    const action = connector(page, name).getByRole('checkbox', { name: 'Search notes' });
-    await action.click();
-    await expect(action).toBeChecked();
+    // The first successful check turns on every read.
+    await expect(connector(page, name).getByRole('switch', { name: 'Search notes' })).toBeChecked();
     await button(page, 'Close dashboard').click();
     await enable(page, name);
 }
