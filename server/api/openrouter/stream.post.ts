@@ -63,6 +63,7 @@ import {
     monitorForegroundStreamForClient,
 } from '../../utils/webhooks/foreground-stream-monitor';
 import { hasReservedConnectorTools, validateServerToolRequest } from '../../utils/chat/tool-registry';
+import { verifyCloudConnectorTools } from '../../connectors/service';
 import { resolveServerContextPolicy, admitServerProviderBody, contextAdmissionResponse, withoutOr3RequestMetadata, OpenRouterCatalogUnavailableError } from '../../utils/chat/context-admission';
 import { ChatContextAdmissionError, captureContextEnvelope } from '~~/shared/chat/context-budget';
 import { normalizeProviderResponseError } from '~~/shared/openrouter/errors';
@@ -129,7 +130,7 @@ export default defineEventHandler(async (event) => {
             body.tools,
             body._toolRuntime,
             backgroundRequested,
-            isSsrAuthEnabled(event) || backgroundRequested
+            backgroundRequested
         );
         if (!toolValidation.valid) {
             setResponseStatus(event, 400);
@@ -146,6 +147,8 @@ export default defineEventHandler(async (event) => {
     };
     if (isSsrAuthEnabled(event)) requireCloudMutation(event);
     const modelSession = await getSession();
+    if (isSsrAuthEnabled(event) && Array.isArray(body.tools) && hasReservedConnectorTools(body.tools))
+        await verifyCloudConnectorTools(event, modelSession, body._threadId, body.tools);
     if (backgroundRequested) await requireNotPaused(event, 'jobs');
     if (backgroundRequested && modelSession) await requireCloudAccess(event, modelSession, 'background');
     if (backgroundRequested && modelSession) await requireBackgroundAdmission(event, modelSession);

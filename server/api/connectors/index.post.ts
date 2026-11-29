@@ -1,0 +1,73 @@
+import { createError, defineEventHandler, getHeader, setResponseHeader } from 'h3';
+import { z } from 'zod';
+import { cloudReadBindingSchema } from '~~/shared/chat/cloud-connectors';
+import { invitationSchema } from '~/utils/connectors/calendar-actions';
+import { connectorRequestAccess, denied } from '../../connectors/access';
+import { authorizeCalendarCard } from '../../connectors/calendar';
+import { readCalendarReceipt } from '../../connectors/calendar-receipt';
+import { approveActions, createService, disconnectMember, getConnector, listConnectors, savePastedKey, setChatGrants, useService } from '../../connectors/service';
+import { requireCloudMutation } from '../../utils/security/cloud-mutation';
+import { readLimitedJsonBody } from '../../utils/security/limited-json-body';
+
+const id = z.string().uuid();
+const threadId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
+const cardId = z.object({ messageId: z.string().min(1).max(128), callId: z.string().min(1).max(128) });
+const body = z.discriminatedUnion('operation', [
+    z.object({ operation: z.literal('list') }),
+    z.object({ operation: z.literal('add'), name: z.string().trim().min(1).max(120), url: z.string().max(2048),
+        clientId: z.string().trim().min(1).max(512).optional(), issuer: z.string().trim().min(1).max(2048).optional() }),
+    z.object({ operation: z.literal('test'), id }),
+    z.object({ operation: z.literal('key'), id, key: z.string().trim().min(1).max(4096) }),
+    z.object({ operation: z.literal('approve'), id, revision: id, names: z.array(z.string().max(128)).max(24) }),
+    z.object({ operation: z.literal('disconnect'), id }),
+    z.object({ operation: z.literal('grant'), threadId, entries: z.array(z.object({ id, grant: id, enabled: z.boolean() })).min(1).max(24) }),
+    z.object({ operation: z.literal('call'), id, threadId, toolName: z.string().max(64), args: z.record(z.string(), z.unknown()),
+        resumeRead: cloudReadBindingSchema.optional() }),
+    z.object({ operation: z.literal('calendar'), mode: z.enum(['book', 'find', 'validate']), invitation: invitationSchema,
+        preview: z.string().max(16_384).optional(),
+        card: cardId, requestId: id }),
+    z.object({ operation: z.literal('calendar-receipt'), target: invitationSchema.shape.target, card: cardId }),
+]);
+
+export default defineEventHandler(async event => {
+    setResponseHeader(event, 'Cache-Control', 'no-store');
+    requireCloudMutation(event);
+    const access = await connectorRequestAccess(event, true);
+    const parsed = body.safeParse(await readLimitedJsonBody(event, 32_768));
+    if (!parsed.success) throw createError({ statusCode: 400, statusMessage: 'This connector request could not be read.' });
+    const input = parsed.data;
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    event.node.res.once('close', abort);
+    try {
+        switch (input.operation) {
+            case 'list': return await listConnectors(event, access);
+            case 'add': return await createService(event, access, input);
+            case 'test': await useService(event, access, input.id, controller.signal); break;
+            case 'key': await savePastedKey(event, access, input.id, input.key, controller.signal); break;
+            case 'approve': await approveActions(event, access, input.id, input.revision, input.names); break;
+            case 'disconnect': await disconnectMember(event, access, input.id); break;
+            case 'grant': await setChatGrants(event, access, input.threadId, input.entries, controller.signal); break;
+            case 'call': return await useService(event, access, input.id, controller.signal, input);
+            case 'calendar-receipt': {
+                const { target, card } = input;
+                const { service, settings } = await getConnector(event, access, target.id);
+                if (!service.actions.some(action => action.toolName === target.tool &&
+                    action.calendar === 'calendar-invitation')) throw denied();
+                await authorizeCalendarCard(access, { invitation: { target }, card }, service, controller.signal);
+                const receipt = await readCalendarReceipt(settings, access.userId, target, JSON.stringify([card.messageId, card.callId]));
+                await access.authorize();
+                controller.signal.throwIfAborted();
+                return { receipt };
+            }
+            case 'calendar': {
+                const { invitation, requestId, card, mode, preview } = input;
+                if (getHeader(event, 'x-or3-connector-approval') !== 'calendar') throw createError({ statusCode: 403 });
+                const { id, threadId, tool } = invitation.target;
+                return await useService(event, access, id, controller.signal, { threadId, toolName: tool,
+                    approval: { invitation, requestId, card, preview, operation: mode } });
+            }
+        }
+        return { ok: true };
+    } finally { event.node.res.off('close', abort); }
+});

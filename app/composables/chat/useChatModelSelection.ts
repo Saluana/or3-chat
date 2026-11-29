@@ -124,16 +124,19 @@ export function useChatModelSelection(options: {
         policySubscription = undefined;
     }
     let selectionRevision = 0;
-    async function applyChatDefault() {
-        const revision = ++selectionRevision;
-        stopPolicySubscription();
+    function applyChatDefault() {
         inheritedProjectModel = null;
         modelInherited.value = true;
+        applySelection(chatDefault(), defaultVariant());
+        return subscribeChatPolicy();
+    }
+    async function subscribeChatPolicy() {
+        const revision = ++selectionRevision;
+        stopPolicySubscription();
         const id = options.threadId();
+        if (!id) return;
         const db = getDb();
         const generation = getWorkspaceGeneration();
-        applySelection(chatDefault(), defaultVariant());
-        if (!id) return;
         const current = () =>
             !disposed &&
             revision === selectionRevision &&
@@ -349,6 +352,7 @@ export function useChatModelSelection(options: {
                     error,
                 );
             });
+        void subscribeChatPolicy();
     }
 
     return {

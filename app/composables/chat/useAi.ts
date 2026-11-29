@@ -24,6 +24,7 @@ import { CONVEX_PROVIDER_ID } from '~~/shared/cloud/provider-ids';
 import { abortBackgroundJob, abortBackgroundAdmission, pollJobStatus, isBackgroundStreamingEnabled } from '../../utils/chat/openrouterStream';
 import { createStreamAccumulator } from '~/composables/chat/useStreamAccumulator';
 import { useOpenRouterAuth } from '~/core/auth/useOpenrouter';
+import { resolveOpenRouterKeyAvailability } from '~/core/auth/openRouterKeyAvailability';
 import { useAiSettings } from '~/composables/chat/useAiSettings';
 import { useModelStore } from '~/composables/chat/useModelStore';
 import { resolveNotificationUserId } from '~/core/notifications/notification-user';
@@ -153,20 +154,9 @@ export function useChat(
     const notificationUserId = computed(() =>
         offlineWorkspace.value?.userId ?? resolveNotificationUserId(sessionContext?.data.value?.session)
     );
-    const openRouterConfig = computed(() => runtimeConfig.public.openRouter);
-    const requireUserKey = computed(
-        () => openRouterConfig.value.requireUserKey === true
-    );
-    const allowUserOverride = computed(
-        () =>
-            openRouterConfig.value.allowUserOverride !== false ||
-            requireUserKey.value
-    );
-    const hasInstanceKey = computed(
-        () =>
-            openRouterConfig.value.hasInstanceKey === true &&
-            !requireUserKey.value
-    );
+    const openRouterAvailability = computed(() => resolveOpenRouterKeyAvailability(runtimeConfig.public.openRouter));
+    const allowUserOverride = computed(() => openRouterAvailability.value.allowUserOverride);
+    const hasInstanceKey = computed(() => openRouterAvailability.value.hasInstanceKey);
     const effectiveApiKey = computed(() =>
         allowUserOverride.value ? apiKey.value : null
     );
@@ -890,8 +880,10 @@ export function useChat(
         }
         const { userDbMsg, assistantDbMsg, requestThreadId, stopAcceptanceHeartbeat } = accepted;
         requestScope.diagnosticCheckpoint = 'start_reply';
-        try { return await dispatchTurn(requestScope, preparation, userDbMsg, assistantDbMsg, requestThreadId, stopAcceptanceHeartbeat); }
-        finally { stopAcceptanceHeartbeat(); }
+        try {
+            return await dispatchTurn(requestScope, preparation, userDbMsg, assistantDbMsg, requestThreadId,
+                stopAcceptanceHeartbeat, accepted.connectorDraftTransferred === true && runtimeConfig.public.ssrAuthEnabled === true);
+        } finally { stopAcceptanceHeartbeat(); }
     }
 
     const prepareTurn = createTurnPreparation({

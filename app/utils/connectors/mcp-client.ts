@@ -100,9 +100,9 @@ async function readReply(response: Response, id: number, initializing: boolean, 
     }
 }
 
-interface McpSession {
+export interface McpSession {
     list(): Promise<unknown[]>;
-    call(name: string, args: Record<string, unknown>): Promise<Record<string, unknown>>;
+    call(name: string, args: Record<string, unknown>, beforeDispatch?: () => void | Promise<void>): Promise<Record<string, unknown>>;
 }
 
 /** One bounded Streamable HTTP session per discovery or invocation. */
@@ -112,6 +112,7 @@ export async function withMcpSession<T>(
     operation: (session: McpSession) => Promise<T>,
     parentSignal?: AbortSignal,
     assertAuthorized?: () => Promise<void>,
+    transport: (url: string, init: RequestInit) => Promise<Response> = fetch,
 ): Promise<T> {
     const deadline = AbortSignal.timeout(CONNECTOR_TIMEOUT_MS);
     const signal = parentSignal ? AbortSignal.any([parentSignal, deadline]) : deadline;
@@ -119,7 +120,7 @@ export async function withMcpSession<T>(
     let sessionId: string | undefined;
     let sequence = 0;
 
-    const send = (method: 'POST' | 'DELETE', body?: object, requestSignal = signal) => fetch(url, {
+    const send = (method: 'POST' | 'DELETE', body?: object, requestSignal = signal) => transport(url, {
         method,
         body: body ? JSON.stringify({ jsonrpc: '2.0', ...body }) : undefined,
         headers: {
@@ -136,8 +137,14 @@ export async function withMcpSession<T>(
         referrerPolicy: 'no-referrer',
     });
 
-    const post = async (body: object, initializing = false) => {
+    const post = async (body: object, initializing = false, beforeDispatch?: () => void | Promise<void>) => {
         if (assertAuthorized) await assertAuthorized();
+        signal.throwIfAborted();
+        // A write records its dispatch after the final authorization check and before fetch.
+        if (beforeDispatch) {
+            await beforeDispatch();
+            signal.throwIfAborted();
+        }
         const response = await send('POST', body);
         if (!response.ok) {
             void response.body?.cancel().catch(() => {});
@@ -156,10 +163,10 @@ export async function withMcpSession<T>(
         if (response.status !== 202) throw new ConnectorRequestError('temporary-failure');
     };
 
-    const request = async (method: string, params?: object) => {
+    const request = async (method: string, params?: object, beforeDispatch?: () => void | Promise<void>) => {
         const id = ++sequence;
         const initializing = method === 'initialize';
-        const response = await post({ id, method, params }, initializing);
+        const response = await post({ id, method, params }, initializing, beforeDispatch);
         if (initializing) sessionId = response.headers.get('Mcp-Session-Id') ?? undefined;
         return readReply(response, id, initializing, acknowledge);
     };
@@ -223,7 +230,7 @@ export async function withMcpSession<T>(
                     cursors.add(cursor);
                 } while (true);
             }),
-            call: (name, args) => request('tools/call', { name, arguments: args }),
+            call: (name, args, beforeDispatch) => request('tools/call', { name, arguments: args }, beforeDispatch),
         });
     } catch (error) {
         if (error instanceof ConnectorRequestError) throw error;

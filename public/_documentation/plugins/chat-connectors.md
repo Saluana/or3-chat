@@ -1,11 +1,11 @@
 # Chat connectors
 
-Chat connectors let a static OR3 browser connect directly to a configured MCP
-Streamable HTTP service. They are an OR3 Chat feature. The declaration and
+Chat connectors let OR3 Chat use an MCP Streamable HTTP service. The static
+build connects from the browser. Authenticated Cloud connects through OR3. They are an OR3 Chat feature. The declaration and
 dispatch contracts for portable plugins live in the
 [Connections reference](/documentation/plugins/connections).
 
-## Transport and custody
+## Static transport and custody
 
 The client opens a bounded session for each check or invocation. It negotiates
 MCP 2025-06-18, sends the initialized notification, and uses the same URL
@@ -44,12 +44,107 @@ fields for literal, form-encoded and nested URL-encoded echoes. Fields that
 still have decodable escapes at the decoding limit are withheld. Replies also
 check the normalized source URL. Raw responses and
 remote error bodies are not exposed to the model, saved in chat or logged.
-Use a service you trust with the key and chat-supplied arguments. OR3 admits only
-actions declaring `annotations.readOnlyHint: true` with a usable object input
-schema. The service must enforce that its advertised reads are safe. Authenticated
-Cloud disables this browser feature and rejects browser connector tools at
-foreground and background admission. Cloud vault custody and OAuth are future
-work.
+Use a service you trust with the key and chat-supplied arguments. OR3 admits
+reads with `annotations.readOnlyHint: true` and a usable object input schema.
+The service must enforce that its advertised reads are safe. Calendar
+invitations use the separate reviewed write contract below.
+
+## Cloud setup and account custody
+
+A workspace owner adds a service under **Dashboard → Connectors**. Enter its
+HTTPS address and, for browser sign-in, the client ID of a public OAuth client
+registered with the service. Register the exact OR3 callback
+`https://<your-or3-host>/api/connectors/oauth` and enable authorization code
+with PKCE S256. Use **Sign-in web address** when the issuer differs from the
+service's origin. OR3 verifies the resource and issuer metadata, pins the
+configured origins, and sends the resource indicator on authorization, exchange
+and refresh. Endpoints must serve HTTPS on public destinations. Outbound
+requests refuse redirects. DNS checks reject private and reserved addresses.
+
+The owner connects with their own account, selects **Test** to discover
+actions, then chooses which actions members may use. OR3 discovers verified
+reads and calendar invitation proposals. Each member
+with workspace write access connects their own account using **Sign in to
+<name>** or a separately pasted key. Each chat needs its own opt-in and must
+have synced before Cloud connector tools can run. The server checks the
+active workspace and canonical chat when saving an opt-in, admitting tool
+definitions and dispatching a tool. Deleting a chat makes its grants unusable.
+The live action definition must match the workspace approval. Unchecking all
+actions withdraws workspace approval. Cloud currently runs connector reads
+in the foreground and refuses connector definitions in background jobs. A
+Cloud calendar invitation proposal also requires the owner to enable **Find
+times** with its current definition. Only the **Send
+invitation** button on a saved chat card can request a booking. OR3 checks
+the current write permission, canonical chat, saved card, account, selection
+and availability immediately before booking. Cloud connectors require a sync
+provider with canonical chat history. Calendar booking runs in chats outside
+projects.
+A durable receipt scoped to the member and card fences duplicate submissions.
+An uncertain send checks the receipt’s original request ID before allowing
+another attempt. The same member can check the matching invitation from
+another browser.
+
+The configured secret store holds bearer and refresh credentials under
+the internal user ID, workspace ID and connection ID. OAuth state and
+PKCE use an HttpOnly transaction cookie bound to those IDs. OR3 refreshes
+on expiry or a service's sign-in challenge. Server workers coordinate the
+exchange for each connection so only one submits the refresh token.
+**Disconnect** invalidates all of that member's chat grants, revokes upstream
+when the service advertises
+revocation, and deletes the credential from the vault. If revocation or
+deletion fails, OR3 keeps the connection disabled and offers **Retry
+disconnecting**. Other workspace members keep their own connections.
+See [Cloud credential custody](/documentation/cloud/secret-store).
+
+For host UI integrations, a Cloud connector row exposes `account` (the
+service's account label, or `null`) and `accountId` (an opaque hash of the
+issuer and the subject from UserInfo, or `null`). Its `lastUsedAt` is the Unix
+timestamp in milliseconds of the last successful use by this member of this
+workspace, or `null` before first use. **Test** runs discovery. A failed or
+incompatible Test stays on that member’s connection after reopening the dashboard
+or reloading. A successful recheck clears it. Replacing the credential starts a
+fresh status. An expired or missing credential and a vault outage take precedence.
+If another worker replaces the credential while OR3 is reading it, the call returns a connection conflict (HTTP 409). A deleted credential requires sign-in again.
+A call failure can return
+`data.status: 'sign-in-expired'` with `account` and `accountId`, or
+`data.status: 'vault-unavailable'` for retry. The client also exposes
+`lastCloudConnectorFailure` in `~/utils/connectors/cloud-client` as
+transient state containing the status, connector ID, chat ID and account
+fields. It clears on a successful call for that connector or a change of
+OR3 account/workspace.
+
+### Resume an interrupted Cloud read
+
+When a foreground read stops because the connector sign-in expired, the chat
+offers **Sign in and resume read** if the service confirmed the original
+account. OR3 saves the current draft, including its attachments, before
+opening sign-in. If files are still saving, wait for them to finish or remove
+any failed files, then retry from the same chat. If the browser cancels the
+navigation, you can retry or choose **Leave read paused**.
+
+Each offer belongs to the original chat and submitted tool call. Connector
+sign-ins can run in different tabs and each expires after ten minutes. On
+return, OR3 checks the same member, workspace, chat, connection, selected
+action, grant and upstream account. If the original connection is already
+signed in, choose **Resume read**. Each read gets one recovery attempt. Its
+recovered result and source appear on the original turn, and the newer draft
+remains editable.
+
+Declining sign-in or an unsuccessful recovery attempt leaves that read paused.
+A different account or changed grant prevents recovery. Reloading or revisiting
+the return URL cannot repeat the attempt. If the browser cannot save the
+sign-in handoff, keep the chat open and retry once storage is available.
+Connectors without a confirmed upstream account need a new request after
+reconnecting.
+Static connectors keep their existing session-key behavior. Invitation
+writes use the separate review and outcome-check flow described below.
+
+Run `bun run test:e2e:connectors:cloud` for the disposable Basic Auth,
+SQLite, filesystem and real vault journey. Results go to
+`test-results/connectors-cloud/`. Run `bun run test:e2e:connectors:cloud --read-recovery`
+for the mobile sign-in journey in `test-results/connectors-read-recovery/`.
+Use a service you trust with the data
+you ask it to read.
 
 ## Host UI API
 
@@ -64,7 +159,7 @@ Import `useConnectors()` and `useChatConnectors(options)` from
   `testing`, `requiresKey`, `compatibility` (`unknown`, `compatible`,
   `incompatible`), `lastTestedAt`, `lastUsedAt` (Unix milliseconds or null),
   `canEnable`, `selectedActions: string[]` and
-  `actions: { name, label, toolName }[]`. Use `label` for people, `name` for the
+  `actions: { name, label, toolName, description, write }[]`. Use `label` for people, `name` for the
   approval API, and `toolName` for the registry or card binding.
 - `saveConnector({ name, url }): string` to create and return the connector ID.
   `await saveConnector({ id, name, url, revision? })` edits an existing
@@ -93,7 +188,7 @@ Import `useConnectors()` and `useChatConnectors(options)` from
 | `ready` | Check succeeded. Choose what people can use. |
 | `needs-key` | Enter your key to reconnect. A readable 401/403 reports this outcome. Reloading a previously verified keyed connector also requires its key. |
 | `temporary-failure` | Could not reach the connector right now. Fetch errors, blocked browser requests, timeouts, empty or malformed replies and unrecognized HTTP failures retain the last confirmed compatibility. |
-| `incompatible` | Positive incompatibility evidence includes HTTP 404/405 or a non-MCP content type on initialization, an unsupported protocol version, an unavailable initialize method, a valid capabilities object without tools or discovery with no usable read actions. This state filters the row out of the picker. A successful check or address change clears it. |
+| `incompatible` | Positive incompatibility evidence includes HTTP 404/405 or a non-MCP content type on initialization, an unsupported protocol version, an unavailable initialize method, a valid capabilities object without tools or discovery with no usable reads or reviewed writes. This state filters the row out of the picker. A successful check or address change clears it. |
 | `disconnected` | Reconnect to use it again. Dashboard checks still return their own test outcome. |
 
 ### Per-chat selection
@@ -141,11 +236,12 @@ the saved result fits the card limit. An invalid or absent source leaves the
 answer readable.
 
 Use `isConnectorToolName(name)` and `readConnectorResult(value)` from
-`~/utils/connectors/connector-result`. OR3 registers one host card
+`~/utils/connectors/connector-result`. OR3 registers one host card renderer
 (`app/plugins/connectors-ui.client.ts`) under `CONNECTOR_TOOL_PREFIX` with
 `placement: 'end'` and `chrome: 'none'`. `resolveToolCard` uses that host binding
-for any connector action name without its own binding, so saved replies keep their
-card after the connector is removed. A completed call's `card.result` is usually a
+for any connector action name without its own binding. The renderer selects the
+source, times or invitation card from the saved result, so saved replies keep
+their card after the connector is removed. A completed call's `card.result` is usually a
 saved-result reference (`or3-tool-result:v1/…`). The card reads the referenced
 chunks from this device's database with `readToolResultStorage`, which checks
 their integrity, then parses them with `readConnectorResult`, which revalidates
@@ -158,24 +254,128 @@ referenced chunks are missing or fail their check on this device, the card shows
 when they arrive (for example after sync); it never asks the network or the
 service.
 
+### Calendar invitations
+
+A calendar advertises the following four actions with an object input schema
+and `_meta: { "or3.chat/calendar": 1 }` on each definition. Set
+`annotations.readOnlyHint` to `true` for the reads and `false` for
+`send_invitation`. OR3 leaves the write unchecked during setup and labels it
+**Send invitations — asks you first**. The model can request an invitation
+preview using `{ organizer, guest, slotId }`. A person can also click a time
+in the saved availability card to prefill the review.
+In the static app, model previews require **Find times** to be enabled on
+the connector as well as **Send invitations — asks you first**. Project tool
+policy applies to both actions. OR3 checks the slot ID format and the project's
+Find times policy before contacting the calendar and rechecks that policy during
+the request.
+
+| Action | Arguments | Successful `structuredContent` |
+| --- | --- | --- |
+| `find_times` | `{ organizer, guest }` | `{ destination, account?, slots }` |
+| `check_time` | `{ organizer, guest, slot }` | `{ destination, account?, available, slots }` |
+| `send_invitation` | `{ organizer, guest, slot, destination, text, requestId }` | `{ requestId, status: "sent" }`, or `{ requestId, status: "taken", destination, account?, slots }` if a booking race was lost |
+| `find_invitation` | `{ requestId }` | `{ requestId, status: "sent" \| "not_sent" \| "unknown" }` |
+
+A slot is `{ id, start, end, timeZone }` with an ID of up to 128 ASCII
+letters, digits, underscores, dots, colons or hyphens, a strictly increasing
+pair of ISO 8601 timestamps with offsets, and an IANA time zone or `UTC`.
+Invalid and repeated IDs are dropped. Return up to 64 options. OR3 shows the
+first 12 usable times and includes UTC offsets during repeated local hours.
+Provide the connected account's display name when
+known and the exact calendar destination. Invitation text is plain text.
+
+Only an explicit **Send invitation** click can book. OR3 rechecks the original
+chat, project, connector settings and selected write, then verifies the
+reviewed time, destination and account immediately before dispatch. The
+service must check availability atomically with booking and handle
+`requestId` idempotently. A lookup can return `not_sent` only when the
+service can guarantee that the matching request did not and cannot later
+create an invitation. A missing or delayed record yields `unknown`. The
+static app sends the recorded `organizer`, `guest`, `slot`, `destination`,
+`text`, and `account` when those fields are present in the lookup input schema.
+
+The selection and edits use saved card state. Before booking, Cloud checks
+that the synced card still shows the reviewed selection and details and
+remains active. Cloud repeats this check after the availability response.
+If the time is taken, choose another time offered by the calendar and review
+the invitation again. Cloud saves the offered times with the original card
+and connection, syncs your selected time across browsers, and checks
+availability again when you click **Send invitation**.
+The review UI keeps its local dispatch state under `or3.connector-writes.`.
+Cloud keeps a durable server receipt so clients can check submitted
+invitations after an edit or cancellation. Once Cloud resolves an attempt
+as `not_sent`, a fresh **Send invitation** click creates a new request ID
+and checks the current permissions, card and availability again. Opening a
+saved Cloud card reads the member’s OR3 receipt after authorizing the synced
+card. The receipt shows the reviewed time and invitation details without
+contacting the calendar. When the receipt shows an uncertain outcome,
+**Check invitation status** is the only invitation action. A confirmed
+receipt shows **Invitation sent**. Static cards read their local record on
+open. Cloud consumes each booking click before waiting for another booking
+operation. A busy response requires a new click after the previous outcome
+is known. Each click approves the attempt state shown in
+that tab. If another tab changes it, the card shows the current state and a
+retry requires a fresh click.
+A changed connection revision requires a new preview. In the static app,
+status checks require the original connection grant and credential. If a reload
+clears the session key, restore the original key to check the existing
+invitation. Changing the address or disconnecting revokes the original grant.
+The static app keeps the connector key in tab memory and saves a connection-scoped
+HMAC-SHA-256 tag for keyed calendar writes. A non-extractable Web Crypto key in
+a separate browser IndexedDB database binds the tag to this browser profile,
+outside workspace sync and exports. The app discards older plain hashes. A
+keyed invitation with an uncertain outcome stays unresolved with sending
+disabled if the original binding cannot be verified, including when Web Crypto
+or the binding database is unavailable. After reloading, reconnect and make a
+fresh preview before saving edits to a keyed invitation.
+
+On static sites, a calendar card updates the connection’s last-use time when
+the service confirms a booking, reports a slot was taken, or replies to an
+outcome lookup with the matching request ID and a valid status (including
+`unknown`). Opening a saved card, testing the connector, and failed requests
+leave the timestamp unchanged.
+
+The groups are named **Available times** and **Review invitation**. While a
+send is unconfirmed, **Selected time** identifies the slot submitted for booking.
+Once the calendar confirms the booking, the review becomes **Invitation details**. A time
+button is named **Pick <displayed date, time and zone>**, with its selection
+exposed through `aria-pressed`. The review uses **Edit invitation**,
+**Invitation text**, **Review changes**, **Discard edits**,
+**Cancel invitation**, **Send invitation**, and **Check invitation status**.
+
 ## Where people see connectors
 
 - **Dashboard → Connectors** lists each connector with its state (green ready,
-  amber attention, red unavailable), last use and a **Test** button, plus key
+  amber attention, red unavailable), the signed-in account when known, last use
+  and a **Test** button. Testing leaves last use unchanged. The row also has key
   entry, **Reconnect**, **Disconnect** and **Remove**. **Advanced → Add a custom
   connector** takes a name, web address and optional session key, tests it, then
-  asks what people can use in chat.
+  asks what people can use in chat. On static sites, **Find answers in Microsoft
+  documentation** prefills the same form for Microsoft Learn. Test it and
+  choose what to use. Turning it on in a chat waits for that pane’s draft to
+  restore. An empty composer receives an editable starter question. Saved text,
+  attachments, pasted text blocks, and edits made during restoration take priority.
+  On Cloud, the list puts connected workspace apps first. Cloud stores last use separately for each workspace member
+  and connection, so it survives reload. Cloud currently requires a saved sign-in or key.
 - **Chat settings → Plugins & Connectors** lists each usable connector once with
-  **Use <name> in this chat**. Connection fixes (key entry, reconnect, try again)
+  **Use <name> in this chat** and the signed-in account when known. Connection fixes (key entry, reconnect, try again)
   appear under the row. **Use plugins in this chat** sits in the Plugins section
   and does not affect connectors.
 - Beside the composer, **<name> needs your key again.** has one **Enter key**
   button (accessible name **Enter key for <name>**). It opens Plugins & Connectors
   and focuses that connector's key field, where the key can be entered or the
   connector turned off for this chat.
-- On a model without tool support, the composer warns when this chat has
-  plugins or connectors selected, using the same per-chat selection that send
-  preparation advertises.
+- If the model can’t use the selected tools available to this chat, OR3 warns
+  before sending. The warning and offer account for project policy and exclude
+  server-only tools in project chats, which run in the foreground. If the model’s
+  tool support is absent or unknown, Send waits for the chat’s project policy
+  before proceeding. OR3 can offer a model that works with the available tools
+  and any attached images when you already have access. The offer shows any price
+  change and tells you which key it uses if the billing provider changes. **Use … in this
+  chat** keeps the draft and changes only this chat’s model. **Continue
+  without …** keeps the current model and sends without those tools once you
+  send again. If the current model can’t read the images, you must first
+  switch models or remove the images.
 
 ## Fixture
 
@@ -215,3 +415,19 @@ bun scripts/test/connectors-browser-smoke.ts
 The browser script uses `playwright-cli` from PATH or the executable given
 by `PLAYWRIGHT_CLI`. It writes the Chromium and provider receipts under
 `test-results/connectors-core-smoke/`.
+
+For the fictional calendar, use `CONNECTORS_FIXTURE_MODE=calendar`.
+GET `/counts` adds per-action counts and booked invitations. The fixture's
+loopback-only POST `/control` accepts `{ take: "morning" }`,
+`{ loseResponse: true }` to close the reply stream after booking, and
+`{ hideOutcome: true }` to return an unknown lookup until cleared. Run
+`bun run test:e2e:connectors` for the generated static app journeys and
+look in `test-results/connectors-calendar/` for the calendar receipt and screenshots.
+Run `bun run test:e2e:connectors --grep 'Model offer'` for the focused model
+offer journeys. Find the receipt and screenshots in
+`test-results/connectors-model-offer-2/`.
+
+To test the bundled preset in Chromium against the generated static site,
+run `OR3_CONNECTORS_LIVE_PRESET=true bun run test:e2e:connectors --grep 'Preset ·'`.
+The journey uses a fixture model and makes a real anonymous documentation search.
+Find its screenshots in `test-results/connectors-status-preset/`.

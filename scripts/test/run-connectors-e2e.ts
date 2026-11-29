@@ -4,7 +4,9 @@ import { resolve, sep } from 'node:path';
 import { startConnectorFixture } from '../../tests/e2e/fixtures/connectors-mcp';
 import type { JSONReport } from '@playwright/test/reporter';
 
-const output = 'test-results/connectors-e2e';
+const output = process.env.CONNECTORS_OUTPUT ?? 'test-results/connectors-e2e';
+const calendarOutput = process.env.CONNECTORS_CALENDAR_OUTPUT ?? 'test-results/connectors-calendar';
+const modelOfferOutput = process.env.CONNECTORS_MODEL_OUTPUT ?? 'test-results/connectors-model-offer-2';
 const reportPath = resolve(output, 'playwright.json');
 const root = resolve('.output/public');
 const fixtureKey = 'disposable-connectors-session-key';
@@ -24,6 +26,8 @@ let build: { id: string; builtAt: string; sha256: string } | undefined;
 let report: JSONReport | undefined;
 let failure: string | undefined;
 await mkdir(output, { recursive: true });
+await mkdir(calendarOutput, { recursive: true });
+await mkdir(modelOfferOutput, { recursive: true });
 await rm(reportPath, { force: true });
 
 try {
@@ -65,6 +69,11 @@ try {
     const origin = server.url.origin;
     const fixtures = {
         open: startConnectorFixture({ origin }),
+        calendar: startConnectorFixture({ origin, mode: 'calendar' }),
+        'calendar-recovery': startConnectorFixture({ origin, mode: 'calendar', key: fixtureKey,
+            alternateCalendarKey: fixtureKey + '-alternate' }),
+        'calendar-privacy': startConnectorFixture({ origin, mode: 'calendar', key: fixtureKey }),
+        'calendar-race': startConnectorFixture({ origin, mode: 'calendar' }),
         keyed: startConnectorFixture({ origin, key: fixtureKey }),
         incompatible: startConnectorFixture({ origin, mode: 'incompatible' }),
         outage: startConnectorFixture({ origin, mode: 'outage' }),
@@ -73,10 +82,11 @@ try {
         const urls = Object.fromEntries(Object.entries(fixtures).map(([name, fixture]) => [name, new URL('/mcp', fixture.url).href]));
         const playwright = Bun.spawn(['node', 'node_modules/@playwright/test/cli.js', 'test',
             'tests/e2e/connectors-static.spec.ts', '--workers=1', '--retries=0',
-            '--reporter=line,json', '--output=' + output + '/browser'], {
+            '--reporter=line,json', '--output=' + output + '/browser', ...Bun.argv.slice(2)], {
             stdout: 'inherit', stderr: 'inherit',
             env: { ...process.env, PW_SKIP_WEB_SERVER: 'true', PW_PORT: String(server.port), OR3_RESTART_E2E: 'false',
                 PLAYWRIGHT_JSON_OUTPUT_FILE: reportPath,
+                CONNECTORS_CALENDAR_OUTPUT: resolve(calendarOutput),
                 CONNECTORS_E2E_FIXTURES: JSON.stringify(urls), CONNECTORS_E2E_KEY: fixtureKey },
         });
         const exit = await playwright.exited;
@@ -100,8 +110,15 @@ try {
             error: result?.error?.message?.replace(/\x1b\[[0-9;]*m/g, ''),
         };
     })) ?? [];
-    await writeFile(resolve(output, 'receipt.json'), JSON.stringify({
-        command: 'bun run test:e2e:connectors', commit, dirty, node, build, status: failure ? 'failed' : 'passed',
+    const receipt = {
+        command: 'bun run test:e2e:connectors', arguments: Bun.argv.slice(2), commit, dirty, node, build, status: failure ? 'failed' : 'passed',
         failure, journeys, runnerErrors: report?.errors,
+    };
+    await writeFile(resolve(output, 'receipt.json'), JSON.stringify(receipt, null, 2) + '\n');
+    await writeFile(resolve(calendarOutput, 'receipt.json'), JSON.stringify({
+        ...receipt, journeys: journeys.filter(journey => journey.journey.startsWith('Calendar ·')),
+    }, null, 2) + '\n');
+    await writeFile(resolve(modelOfferOutput, 'receipt.json'), JSON.stringify({
+        ...receipt, journeys: journeys.filter(journey => journey.journey.startsWith('Model offer ·')),
     }, null, 2) + '\n');
 }

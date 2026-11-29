@@ -33,7 +33,8 @@ import { resolveReasoningConfig } from '~~/shared/openrouter/reasoning';
 import { openRouterToolCapability, resolveOpenRouterLegacySelection } from '~~/shared/openrouter/selection';
 import { isOpenAiModel } from '~~/shared/openai/models';
 import type { ChatSendPreparation } from '~~/shared/hooks/hook-domain-types';
-import { delegationPreparationFilters, hasUnsafeDelegationFilter, placeServerModelSearch, withoutOpenRouterOnlyTools } from './delegationPolicy';
+import { delegationPreparationFilters, hasUnsafeDelegationFilter, placeServerModelSearch } from './delegationPolicy';
+import { filterTurnTools } from '~/utils/chat/turn-model';
 import { buildSystemPromptMessage, buildOpenRouterMessagesForSend } from './messageBuild';
 import type { ChatRequest } from './requestController';
 import type { OpenRouterMessage } from './nativeExecutionTypes';
@@ -185,6 +186,7 @@ export function createTurnPreparation(ports: {
             });
         }
 
+        const modelStore = useModelStore();
         const checkConnectorKeys = (preferences: Awaited<ReturnType<typeof readChatToolPreferences>>) => {
             const missing = missingConnectorKeys(preferences);
             if (missing.length) return early({ status: 'rejected', requestId, reason: 'missing_credentials',
@@ -373,7 +375,6 @@ export function createTurnPreparation(ports: {
         }
         if (!model) model = ports.defaultModel;
         const selection = resolveOpenRouterLegacySelection({ model, thinking, online, modelVariant });
-        const { catalog, favoriteModels } = useModelStore();
         const requestedThinking = selection.thinking;
         model = selection.requestModel;
 
@@ -438,11 +439,10 @@ export function createTurnPreparation(ports: {
         requestScope.diagnosticCheckpoint = 'check_model';
         recordPreparationFilter('ai.chat.model:filter:select');
         const modelId = await hooks.applyFilters('ai.chat.model:filter:select', model);
-        const readiness = await useModelStore().resolveContextModel(modelId, { signal: preparationSignal });
+        const readiness = await modelStore.resolveContextModel(modelId, { signal: preparationSignal });
         if (!readiness.ok) throw new ChatContextAdmissionError(readiness);
         requestScope.diagnosticCheckpoint = 'prepare_model_request';
-        const budgetModelMeta = catalog.value.find((entry) => entry.id === readiness.modelId)
-            ?? favoriteModels.value.find((entry) => entry.id === readiness.modelId);
+        const budgetModelMeta = readiness.model;
         // Model filters can select a different model; its metadata must own
         // the reasoning options sent with the resulting request.
         const reasoning = requestedThinking
@@ -498,26 +498,29 @@ export function createTurnPreparation(ports: {
         const modalities = getChatModalities(readiness.metadata);
         const toolRegistry = useToolRegistry();
         const modelSupportsTools = openRouterToolCapability(budgetModelMeta) !== 'unsupported';
-        const { projectToolEnabled } = await import('~/utils/projects/context');
-        const filterProjectTools = (tools: import('~/utils/chat/types').ToolDefinition[]) => withoutOpenRouterOnlyTools(requestScope.projectContext
-            ? tools.filter(tool => projectToolEnabled(requestScope.projectContext!.settings, tool.function.name)) : tools, readiness.modelId);
+        const { settings: projectSettings } = requestScope.projectContext ?? {};
+        const getTurnTools = (preferences: Awaited<ReturnType<typeof readChatToolPreferences>>, keepTool = (_tool: ToolDefinition) => true) =>
+            modelSupportsTools ? filterTurnTools(toolRegistry.getEnabledDefinitions({
+                workspaceId: requestScope.workspaceId, threadId: admissionThreadId,
+            }, preferences).filter(tool => keepTool(tool) && !options.excludedTools?.includes(tool.function.name)),
+            readiness.modelId, { project: projectSettings }) : [];
         const { preferences: chatToolPreferences, revision: reviewedToolRevision } = await readChatToolPreferenceSnapshot(
             requestScope.originDb, preparationThreadId, toolDraftId);
         const connectorDraft = !preparationThreadId && hasConnectorGrant(chatToolPreferences);
         const missingBeforeAdvertisement = connectorDraft ? undefined : checkConnectorKeys(chatToolPreferences);
         if (missingBeforeAdvertisement) return missingBeforeAdvertisement;
-        const advertisedToolDefs = JSON.parse(JSON.stringify(filterProjectTools(modelSupportsTools ? toolRegistry.getEnabledDefinitions({
-            workspaceId: requestScope.workspaceId, threadId: admissionThreadId }, chatToolPreferences).filter(tool => !options.excludedTools?.includes(tool.function.name)) : []))) as import('~/utils/chat/types').ToolDefinition[];
-        let enabledToolDefs = await placeHistoryTools(advertisedToolDefs, { background: !options.forceForeground && backgroundStreamingAllowed.value,
+        const advertisedToolDefs = JSON.parse(JSON.stringify(getTurnTools(chatToolPreferences))) as ToolDefinition[];
+        const connectorForeground = ports.ssrAuthEnabled() && advertisedToolDefs.some(tool => isConnectorToolName(tool.function.name));
+        let enabledToolDefs = await placeHistoryTools(advertisedToolDefs, { background: !connectorForeground && !options.forceForeground && backgroundStreamingAllowed.value,
             threadId: preparationThreadId, signal: preparationSignal });
         const hasBrowserTools = enabledToolDefs.some((tool) => tool.runtime === 'client');
-        const browserToolCapability = options.forceForeground || !hasBrowserTools || !backgroundStreamingAllowed.value
+        const browserToolCapability = connectorForeground || options.forceForeground || !hasBrowserTools || !backgroundStreamingAllowed.value
             ? undefined : await getBackgroundClientToolCapability(preparationSignal);
         const browserToolBridgeAvailable = !browserToolCapability || browserToolCapability.available;
-        const allowBackgroundStreaming = !options.forceForeground && !requestScope.projectContext && backgroundStreamingAllowed.value && browserToolBridgeAvailable
+        const allowBackgroundStreaming = !connectorForeground && !options.forceForeground && !requestScope.projectContext && backgroundStreamingAllowed.value && browserToolBridgeAvailable
             && modalities.length === 1 && modalities[0] === 'text';
         enabledToolDefs = placeServerModelSearch(enabledToolDefs, allowBackgroundStreaming && browserToolCapability?.serverModelSearch === true);
-        const foregroundToolDefs = enabledToolDefs.filter((tool) => tool.runtime !== 'server');
+        const foregroundToolDefs = filterTurnTools(enabledToolDefs, readiness.modelId, { foreground: true });
         const providerPreparation = { projectContext: requestScope.projectContext, model: modelId, orMessages, modalities, reasoning,
             tools: (allowBackgroundStreaming ? enabledToolDefs : foregroundToolDefs).length
                 ? (allowBackgroundStreaming ? enabledToolDefs : foregroundToolDefs) : undefined,
@@ -560,8 +563,7 @@ export function createTurnPreparation(ports: {
         if (JSON.stringify(preferencesForComparison) !== JSON.stringify(chatToolPreferences)
             || !ownsFilterChain() || useAiSettings().settings.value.masterSystemPrompt !== masterPrompt
             || (!preparationThreadId && !requestScope.navigationPendingBeforeSave && (pendingPromptIdRef.value || DEFAULT_PROMPT_SELECTION) !== newPromptSelection)
-            || JSON.stringify(filterProjectTools(modelSupportsTools ? toolRegistry.getEnabledDefinitions({ workspaceId: requestScope.workspaceId,
-                threadId: admissionThreadId }, preferencesForComparison).filter(tool => keepTool(tool) && !options.excludedTools?.includes(tool.function.name)) : [])) !== JSON.stringify(advertisedToolDefs.filter(keepTool)))
+            || JSON.stringify(getTurnTools(preferencesForComparison, keepTool)) !== JSON.stringify(advertisedToolDefs.filter(keepTool)))
             return early({ status: 'rejected', requestId, reason: 'unavailable', error: CHAT_CONFIGURATION_CHANGED });
         if (!preparationThreadId && !requestScope.navigationPendingBeforeSave && options.toolDraftId?.() !== toolDraftId)
             return early({ status: 'rejected', requestId, reason: 'unavailable', error: 'The active draft changed. Retry the request.' });

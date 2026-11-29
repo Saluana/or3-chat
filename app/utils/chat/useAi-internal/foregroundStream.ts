@@ -34,6 +34,7 @@
  */
 
 import { createOrRefFile } from '~/db/files';
+import { onConnectorReadInterrupted, offerInterruptedConnectorRead, type ConnectorReadContext } from '~/utils/connectors/read-recovery';
 import { isConnectorToolName } from '~/utils/connectors/connector-result';
 import { readChatToolPreferences } from '~/utils/chat/tool-preferences';
 import type { useToolRegistry } from '~/utils/chat/tool-registry';
@@ -356,6 +357,8 @@ export function createForegroundStreamLoop(routerId: string, streamInference: Fo
     return (ctx: ForegroundStreamContext) => runForegroundWithRouter(ctx, routerId, streamInference);
 }
 
+const connectorReadPaused = Symbol('connectorReadPaused');
+
 async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: string,
     streamInference: ForegroundInference): Promise<AiCompletionNotice | undefined> {
     const chatLimits = ctx.chatLimits ?? DEFAULT_CHAT_LIMITS;
@@ -615,6 +618,7 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
                         name: toolCall.function.name,
                         arguments: toolCall.function.arguments,
                     });
+                    let interruptedRead: Parameters<typeof offerInterruptedConnectorRead>[0] | undefined;
                     let execution: Awaited<ReturnType<ToolRegistryLike['executeTool']>>;
                     if (decision.action === 'replay') {
                         execution = { result: decision.result, toolName: toolCall.function.name, timedOut: false };
@@ -645,24 +649,28 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
                             argumentFingerprint: decision.fingerprint,
                             state: 'running',
                         });
+                        const context: ConnectorReadContext = {
+                            projectId: ctx.projectContext?.projectId ?? null,
+                            subject: null,
+                            workspaceId: ctx.workspaceId ?? null,
+                            threadId: ctx.threadId,
+                            messageId: ctx.assistantId,
+                            callId: toolCall.id,
+                            requestId: ctx.streamId,
+                            abortSignal: ctx.abortSignal,
+                            [onConnectorReadInterrupted]: read => {
+                                interruptedRead = { ...read, argumentFingerprint: decision.fingerprint };
+                            },
+                            parentModel: {
+                                model: ctx.modelId,
+                                thinking: Boolean(ctx.reasoning),
+                                reasoningEffort: ctx.reasoning?.effort ?? null,
+                            },
+                        };
                         execution = await ctx.toolRegistry.executeTool(
                             toolCall.function.name,
                             toolCall.function.arguments,
-                            {
-                                projectId: ctx.projectContext?.projectId ?? null,
-                                subject: null,
-                                workspaceId: ctx.workspaceId ?? null,
-                                threadId: ctx.threadId,
-                                messageId: ctx.assistantId,
-                                callId: toolCall.id,
-                                requestId: ctx.streamId,
-                                abortSignal: ctx.abortSignal,
-                                parentModel: {
-                                    model: ctx.modelId,
-                                    thinking: Boolean(ctx.reasoning),
-                                    reasoningEffort: ctx.reasoning?.effort ?? null,
-                                },
-                            },
+                            context,
                             { definition: admittedDefinition }
                         );
                         // Keep the execution receipt unresolved until both
@@ -773,6 +781,11 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
                             ? { status: 'complete', result: ctx.activeToolCalls.get(toolCall.id)?.result ?? projectedResult.ui }
                             : { status: 'error', error: execution.error }
                     );
+                    if (interruptedRead && execution.error && !ctx.abortSignal.aborted) {
+                        // Keep the offer in the originating chat even if browser handoff storage is full.
+                        offerInterruptedConnectorRead(interruptedRead);
+                        throw connectorReadPaused;
+                    }
                 }
 
                 ctx.orMessages.push({
@@ -825,6 +838,7 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
                 });
             }
             current.toolCalls = Array.from(ctx.activeToolCalls.values());
+            if (streamError === connectorReadPaused) return normalizedState.completionNotice;
             normalizedState = failNormalizedStream(normalizedState, streamError);
             await streamHooks.flush();
             if (normalizedState.iteration > 1) {

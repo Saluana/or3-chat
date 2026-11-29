@@ -45,7 +45,7 @@ vi.mock('#imports', async (original) => ({
 }));
 vi.mock('~/core/auth/useOpenrouter', () => ({ useOpenRouterAuth: () => ({ startLogin() {} }) }));
 vi.mock('~/composables/auth/useSessionContext', () => ({ getCachedSessionContext: () => external.background ? { authenticated: true, user: { id: 'fixture-user' }, workspace: { id: external.workspace }, role: external.role } : null, getCachedSessionPayload: () => null, useSessionContext: () => ({ data: ref(external.background
-    ? { session: { authenticated: true, workspace: { id: 'scripted-workspace' } } } : null) }) }));
+    ? { session: { authenticated: true, user: { id: 'fixture-user' }, workspace: { id: 'scripted-workspace' } } } : null) }) }));
 vi.mock('@openrouter/sdk/sdk/models.js', () => ({
     Models: class { list = async () => ({
         async *[Symbol.asyncIterator]() { external.catalogEntered?.(); await external.catalogGate; yield { result: { data: [{
@@ -171,6 +171,37 @@ describe('canonical history presentation at the controller boundary', () => {
 // hooks and actual foreground transport remain production code; external
 // catalog/network inference and credential UI alone are scripted.
 describe('native context admission at the actual durable boundary', () => {
+    it('sends a direct OpenAI reply without consulting the rate-limited credential status route', async () => {
+        external.background = true;
+        await useAiSettings().set({ defaultToolsEnabled: false });
+        const model = '@openai/gpt-4o-mini';
+        const originalFetch = vi.mocked(fetch).getMockImplementation()!;
+        vi.stubGlobal('$fetch', async () => ({ toolIterations: 10, generatedImages: 6 }));
+        const transport = vi.mocked(fetch).mockImplementation(async (url, init) => {
+            if (url === '/api/openai/credentials') return new Response(null, { status: 429 });
+            if (url === '/api/openai/models') return Response.json([{
+                id: model, name: 'Direct OpenAI fixture', context_length: 128_000,
+                top_provider: { context_length: 128_000, max_completion_tokens: 4096 },
+                architecture: { input_modalities: ['text'], output_modalities: ['text'] },
+                supported_parameters: ['tools'],
+            }]);
+            if (url === '/api/openrouter/stream') {
+                external.bodies.push(JSON.parse(init?.body as string));
+                return new Response('data: {"type":"response.output_text.delta","delta":"Reply"}\n\n'
+                    + 'data: {"type":"response.completed","response":{"output":[]}}\n\n',
+                    { headers: { 'Content-Type': 'text/event-stream' } });
+            }
+            return originalFetch(url, init);
+        });
+        scope = effectScope();
+        const owner = scope.run(() => useChat([], undefined, undefined, { forceForeground: true }))!;
+
+        await expect(owner.sendMessage('Hello', { model })).resolves.toMatchObject({ status: 'complete' });
+        expect(transport).not.toHaveBeenCalledWith('/api/openai/credentials', expect.anything());
+        expect(external.bodies).toEqual([expect.objectContaining({ model })]);
+        expect(external.bodies[0]?.tools).toBeUndefined();
+    });
+
     // Failure inventory: background reconciliation changes sync bookkeeping
     // while preparation is in flight; a real transcript edit must still stop
     // the stale request before the provider is contacted.

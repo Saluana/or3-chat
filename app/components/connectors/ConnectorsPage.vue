@@ -1,15 +1,26 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, useId } from 'vue';
+import { computed, nextTick, onMounted, ref, useId, watch } from 'vue';
 import DashboardListRow from '~/components/dashboard/DashboardListRow.vue';
 import { useConnectors, type ConnectorTestStatus } from '~/composables/connectors/useConnectors';
 import { useIcon } from '~/composables/useIcon';
 import ConnectorKeyForm from './ConnectorKeyForm.vue';
-import { connectorCheckMessage, connectorErrorMessage, connectorLastUsed, connectorStatusBadge } from './connector-status';
+import { connectorCheckMessage, connectorErrorMessage, connectorLastUsed, connectorStatusBadge, savedSignInsFirst } from './connector-status';
+import { connectorActionCopy, isMicrosoftLearn, microsoftLearn } from '~/utils/connectors/preset';
 
 type Connector = ReturnType<typeof useConnectors>['connectors']['value'][number];
 
 const connectorsApi = useConnectors();
-const { supported, ready, error, connectors } = connectorsApi;
+const { supported, ready, error, connectors, cloudMode, canManage } = connectorsApi;
+const displayConnectors = computed(() => savedSignInsFirst<Connector>(connectors.value));
+const offerPreset = computed(() => canManage.value && !cloudMode.value && !connectors.value.some(isMicrosoftLearn));
+const signInError = ref('');
+onMounted(() => {
+    if (!cloudMode.value) return;
+    void connectorsApi.reloadCloudConnectors();
+    const outcome = new URLSearchParams(location.search).get('connector-sign-in');
+    if (outcome === 'incomplete') signInError.value = 'Sign-in didn’t finish. Try again.';
+    if (outcome === 'vault-unavailable') signInError.value = 'Saved sign-ins are temporarily unavailable. Try again.';
+});
 const backIcon = useIcon('ui.chevron.left');
 const formId = useId();
 const addRowId = `${formId}-add`;
@@ -41,7 +52,7 @@ async function run(id: string, action: () => unknown, fallback: string) {
 function test(connector: Connector) {
     return run(connector.id, async () => {
         const status = await connectorsApi.testConnector(connector.id, { revision: connector.revision });
-        if (!status || connector.status !== 'disconnected') return;
+        if (!status || connector.cloud || connector.status !== 'disconnected') return;
         setRowNote(connector.id, status === 'ready'
             ? `${connector.name} passed the check. Reconnect it to use it in chat.`
             : connectorCheckMessage(status, connector.name, false));
@@ -75,14 +86,14 @@ function hint(connector: Connector) {
 }
 
 // Add a custom connector: save, test, then choose what people can use.
-const draft = ref({ name: '', url: '', key: '' });
+const draft = ref({ name: '', url: '', key: '', clientId: '', issuer: '' });
 const addedId = ref<string | null>(null);
 const addStatus = ref<ConnectorTestStatus | null>(null);
 const addMessage = ref('');
 const addBusy = ref(false);
 const added = computed(() => connectors.value.find(item => item.id === addedId.value));
 const canTest = computed(() => draft.value.name.trim() && draft.value.url.trim() && !addBusy.value);
-const testLabel = computed(() => draft.value.name.trim() ? `Test ${draft.value.name.trim()}` : undefined);
+const testLabel = computed(() => draft.value.name.trim() ? `${cloudMode.value ? 'Add' : 'Test'} ${draft.value.name.trim()}` : undefined);
 // A check applies only to the fields it was started with: editing or leaving the form discards it.
 let addSession = 0;
 let draftEdits = 0;
@@ -92,9 +103,11 @@ const checkboxUi = { base: 'app-modal-row-target', wrapper: 'flex-1', label: 'bl
 let keyEdited = false;
 let keyVerified = false;
 
-async function openAdd() {
+let returnToPreset = false;
+async function openAdd(preset = false) {
+    returnToPreset = preset;
     addSession++;
-    draft.value = { name: '', url: '', key: '' };
+    draft.value = { name: preset ? microsoftLearn.name : '', url: preset ? microsoftLearn.url : '', key: '', clientId: '', issuer: '' };
     addedId.value = null;
     addStatus.value = null;
     addMessage.value = '';
@@ -110,8 +123,12 @@ async function closeAdd() {
     addSession++;
     view.value = 'list';
     await nextTick();
-    document.getElementById(addRowId)?.focus();
+    document.getElementById(returnToPreset && offerPreset.value ? formId + '-preset' : addRowId)?.focus();
 }
+
+watch(cloudMode, () => {
+    if (view.value === 'add') void closeAdd();
+});
 
 function editDraft() {
     draftEdits++;
@@ -126,6 +143,21 @@ function editKey() {
 
 async function testDraft() {
     if (!canTest.value) return;
+    if (cloudMode.value) {
+        const session = addSession;
+        addBusy.value = true;
+        addMessage.value = '';
+        try {
+            await connectorsApi.addCloudConnector({ name: draft.value.name, url: draft.value.url,
+                clientId: draft.value.clientId.trim() || undefined, issuer: draft.value.issuer.trim() || undefined });
+            if (session === addSession) await closeAdd();
+        } catch (caught) {
+            if (session === addSession) addMessage.value = connectorErrorMessage(caught, 'Couldn’t add this connector. Try again.');
+        } finally {
+            if (session === addSession) addBusy.value = false;
+        }
+        return;
+    }
     const session = addSession;
     const edits = draftEdits;
     const current = () => session === addSession && edits === draftEdits;
@@ -167,10 +199,10 @@ async function testDraft() {
         <p v-else-if="!supported" class="supporting-text">Connectors aren’t available on this site yet.</p>
 
         <template v-else-if="view === 'list'">
-            <p v-if="error" class="dashboard-list-footnote text-error" role="alert">{{ error }}</p>
+            <p v-if="error || signInError" class="dashboard-list-footnote text-error" role="alert">{{ error || signInError }}</p>
             <section v-if="connectors.length" class="dashboard-list-group" aria-label="Your connectors">
                 <div
-                    v-for="connector in connectors"
+                    v-for="connector in displayConnectors"
                     :key="connector.id"
                     class="dashboard-list"
                     role="group"
@@ -180,8 +212,12 @@ async function testDraft() {
                         static
                         icon="i-lucide-plug"
                         :label="connector.name"
-                        :description="connectorLastUsed(connector.lastUsedAt)"
+                        :description="connector.account ? 'Signed in as ' + connector.account : undefined"
                     >
+                        <time v-if="connector.lastUsedAt" class="dashboard-list-description"
+                            :datetime="new Date(connector.lastUsedAt).toISOString()"
+                            :title="new Date(connector.lastUsedAt).toLocaleString()">{{ connectorLastUsed(connector.lastUsedAt) }}</time>
+                        <span v-else class="dashboard-list-description">Not used yet</span>
                         <template #trailing>
                             <span class="connectors-row-actions">
                                 <span role="status">
@@ -190,6 +226,7 @@ async function testDraft() {
                                     </UBadge>
                                 </span>
                                 <UButton
+                                    :disabled="connector.cloud && ((!connector.grant && connector.status !== 'vault-unavailable') || connector.disconnectPending || connector.status === 'sign-in-expired')"
                                     size="sm"
                                     color="neutral"
                                     variant="outline"
@@ -207,11 +244,12 @@ async function testDraft() {
                             {{ rowNote(connector) }}
                         </p>
                         <ConnectorKeyForm
-                            v-if="connector.status === 'needs-key' || connector.status === 'disconnected'"
+                            v-if="!connector.disconnectPending && (connector.status === 'needs-key' || connector.status === 'disconnected'
+                                || connector.status === 'sign-in-expired')"
                             :connector="connector"
                         />
                         <fieldset
-                            v-if="connector.compatibility === 'compatible' && connector.actions.length"
+                            v-if="canManage && connector.compatibility === 'compatible' && connector.actions.length"
                             class="connectors-choices"
                         >
                             <legend class="connectors-legend">What people can use in chat</legend>
@@ -219,8 +257,7 @@ async function testDraft() {
                                 v-for="action in connector.actions"
                                 :key="action.name"
                                 :model-value="connector.selectedActions.includes(action.name)"
-                                :label="action.label"
-                                :description="action.description !== action.label ? action.description : undefined"
+                                v-bind="connectorActionCopy(connector, action)"
                                 :ui="checkboxUi"
                                 @update:model-value="(on: boolean | 'indeterminate') => toggleAction(connector, action.name, on === true)"
                             />
@@ -236,17 +273,18 @@ async function testDraft() {
                             </template>
                             <template v-else>
                                 <UButton
-                                    v-if="connector.status !== 'disconnected'"
+                                    v-if="connector.disconnectPending || (connector.cloud ? !!connector.grant : connector.status !== 'disconnected')"
                                     size="sm"
                                     color="neutral"
                                     variant="ghost"
-                                    :label="`Disconnect ${connector.name}`"
+                                    :label="connector.disconnectPending ? `Retry disconnecting ${connector.name}` : `Disconnect ${connector.name}`"
                                     @click="disconnect(connector)"
                                 />
                                 <UButton
                                     size="sm"
                                     color="error"
                                     variant="ghost"
+                                    v-if="!connector.cloud"
                                     label="Remove"
                                     :aria-label="`Remove ${connector.name}`"
                                     @click="confirmingRemove = connector.id"
@@ -257,7 +295,19 @@ async function testDraft() {
                 </div>
             </section>
 
-            <section class="dashboard-list-group" aria-labelledby="connectors-advanced-heading">
+            <section v-if="offerPreset" class="dashboard-list-group" aria-label="Suggested connector">
+                <div class="dashboard-list">
+                    <DashboardListRow
+                        :id="formId + '-preset'"
+                        icon="i-lucide-book-open"
+                        :label="microsoftLearn.task"
+                        :description="microsoftLearn.name"
+                        @click="openAdd(true)"
+                    />
+                </div>
+            </section>
+
+            <section v-if="canManage" class="dashboard-list-group" aria-labelledby="connectors-advanced-heading">
                 <h3 id="connectors-advanced-heading" class="dashboard-list-heading">Advanced</h3>
                 <div class="dashboard-list">
                     <DashboardListRow
@@ -265,7 +315,7 @@ async function testDraft() {
                         icon="i-lucide-plus"
                         label="Add a custom connector"
                         description="Connect a service by its web address"
-                        @click="openAdd"
+                        @click="openAdd()"
                     />
                 </div>
             </section>
@@ -301,7 +351,17 @@ async function testDraft() {
                                 @update:model-value="editDraft"
                             />
                         </div>
-                        <div class="connectors-field">
+                        <template v-if="cloudMode">
+                            <div class="connectors-field">
+                                <label :for="`${formId}-client`" class="connectors-label">Sign-in client ID <span class="font-normal opacity-70">(optional)</span></label>
+                                <UInput :id="`${formId}-client`" v-model="draft.clientId" autocomplete="off" spellcheck="false" />
+                            </div>
+                            <div v-if="draft.clientId.trim()" class="connectors-field">
+                                <label :for="`${formId}-issuer`" class="connectors-label">Sign-in web address <span class="font-normal opacity-70">(if different)</span></label>
+                                <UInput :id="`${formId}-issuer`" v-model="draft.issuer" type="url" autocomplete="off" spellcheck="false" />
+                            </div>
+                        </template>
+                        <div v-else class="connectors-field">
                             <label :for="`${formId}-key`" class="connectors-label">Key <span class="font-normal opacity-70">(optional)</span></label>
                             <UInput
                                 :id="`${formId}-key`"
@@ -317,7 +377,7 @@ async function testDraft() {
                             </p>
                         </div>
                         <div class="flex flex-wrap items-center gap-3">
-                            <UButton type="submit" label="Test" :aria-label="testLabel" :loading="addBusy" :disabled="!canTest" />
+                            <UButton type="submit" :label="cloudMode ? 'Add' : 'Test'" :aria-label="testLabel" :loading="addBusy" :disabled="!canTest" />
                             <p v-if="addStatus === 'ready'" role="status" class="connectors-hint">
                                 <UBadge color="success" variant="soft">Ready</UBadge>
                             </p>
@@ -339,8 +399,7 @@ async function testDraft() {
                             v-for="action in added.actions"
                             :key="action.name"
                             :model-value="added.selectedActions.includes(action.name)"
-                            :label="action.label"
-                            :description="action.description !== action.label ? action.description : undefined"
+                            v-bind="connectorActionCopy(added, action)"
                             :ui="checkboxUi"
                             @update:model-value="(on: boolean | 'indeterminate') => toggleAction(added!, action.name, on === true)"
                         />
@@ -356,9 +415,14 @@ async function testDraft() {
 <style scoped>
 .connectors-row-actions {
     display: flex;
-    flex-shrink: 0;
+    flex-wrap: wrap;
+    max-width: 100%;
     align-items: center;
     gap: 8px;
+}
+
+.connectors-row-actions :deep([data-slot="base"]) {
+    white-space: normal;
 }
 
 .connectors-hint {

@@ -1,39 +1,13 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from 'vue';
-import { liveQuery } from 'dexie';
+import { computed, ref } from 'vue';
 import type { ToolCardContext } from '@or3/plugin-sdk/cards';
-import { readConnectorResult, type ConnectorResult } from '~/utils/connectors/connector-result';
+import { readConnectorResult } from '~/utils/connectors/connector-result';
 import { useToolRegistry } from '~/utils/chat/tool-registry';
-import { captureChatMediaScope } from '~/utils/chat/media-scope';
-import { parseToolResultArtifact, readToolResultStorage } from '~~/shared/chat/tool-result-artifact';
 
 /** Shows a connector reply's saved source. Reading and expanding use only this device's saved data. */
-const props = defineProps<{ card: ToolCardContext<unknown, unknown, unknown> }>();
+const props = defineProps<{ card: ToolCardContext; saved: unknown; unavailable: boolean }>();
 
-const result = shallowRef<ConnectorResult | null>(null);
-const unavailable = ref(false);
-// Completed results are saved as local chunks; the call keeps only their reference.
-watch(() => props.card.result, (value, _previous, onCleanup) => {
-    unavailable.value = false;
-    if (typeof value !== 'string' || !parseToolResultArtifact(value)) {
-        result.value = readConnectorResult(value);
-        return;
-    }
-    result.value = null;
-    const scope = captureChatMediaScope(undefined, props.card.signal);
-    // Watching the local chunks re-reads them when they arrive (e.g. after sync); it never asks the service.
-    const subscription = liveQuery(() => readToolResultStorage(value, id => scope.db.kv.get(id)).catch(() => null))
-        .subscribe({
-            next: saved => {
-                try { scope.assertCurrent(); } catch { return; }
-                unavailable.value = saved === null;
-                result.value = saved === null ? null : readConnectorResult(saved);
-            },
-            error: () => { unavailable.value = true; },
-        });
-    onCleanup(() => subscription.unsubscribe());
-}, { immediate: true });
-
+const result = computed(() => readConnectorResult(props.saved));
 const source = computed(() => result.value?.source);
 // Without a source, the saved answer stays readable under the action's name.
 const summary = computed(() => source.value?.title

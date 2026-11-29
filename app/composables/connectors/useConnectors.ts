@@ -1,18 +1,25 @@
 import { computed, ref, shallowReactive } from 'vue';
 import { z } from 'zod';
+import { cloudConnectors, cloudMode } from '~/utils/connectors/cloud-client';
+import type { CloudConnectorFailure } from '~~/shared/chat/cloud-connectors';
 import { getActiveWorkspaceId, getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
 import { useChatToolPreferences } from '~/composables/chat/useChatToolPreferences';
 import { readChatToolPreferences, type ChatToolPreferences } from '~/utils/chat/tool-preferences';
 import { useToolRegistry, type RegisteredTool } from '~/utils/chat/tool-registry';
-import { asConnectorRecord, ConnectorRequestError, withMcpSession } from '~/utils/connectors/mcp-client';
+import { classifyConnectorAction } from '~/utils/connectors/action-policy';
+import { asConnectorRecord, ConnectorRequestError, withMcpSession, type McpSession } from '~/utils/connectors/mcp-client';
 import { CONNECTOR_TOOL_PREFIX, isConnectorToolName, serializeConnectorResult } from '~/utils/connectors/connector-result';
+import { calendarModelResult, calendarOperation, calendarProposalParameters, checkedCalendarReply, type CalendarTarget } from '~/utils/connectors/calendar-actions';
+import { bindCalendarCredential, discardLegacyCalendarFingerprint, readCalendarCredentialTag } from '~/utils/connectors/calendar-credential-binding';
+import { bookCalendarInvitation, calendarWritePrefix, findCalendarInvitation, type CalendarWriteConnection } from '~/utils/connectors/write-actions';
+import { captureWorkspaceOperation } from '~/utils/chat/workspace-access';
 import { containsConnectorKey } from '~/utils/connectors/credential-echo';
 import { CONNECTOR_GRANT_PREFIX } from '~~/shared/chat/connector-tool-names';
 import { toolDefinitionEquals } from '~~/shared/chat/tool-policy';
 import { validateToolDefinition, type JsonSchemaObject } from '~~/shared/chat/tool-schema';
 import { createRuntimeUuid } from '~~/shared/runtime-id';
 
-export type ConnectorTestStatus = 'ready' | ConnectorRequestError['status'];
+export type ConnectorTestStatus = 'ready' | ConnectorRequestError['status'] | CloudConnectorFailure;
 export type ConnectorStatus = 'untested' | 'disconnected' | ConnectorTestStatus;
 
 const storagePrefix = 'or3.connectors.';
@@ -23,6 +30,7 @@ const actionSchema = z.object({
     toolName: z.string().refine(isConnectorToolName),
     description: z.string(),
     parameters: z.custom<JsonSchemaObject>(value => asConnectorRecord(value)?.type === 'object'),
+    calendar: z.enum(['calendar-times', 'calendar-invitation']).optional(),
 });
 const connectorSchema = z.object({
     id: z.string().uuid(),
@@ -32,6 +40,7 @@ const connectorSchema = z.object({
     revision: z.string().uuid().optional(),
     disconnected: z.boolean(),
     requiresKey: z.boolean(),
+    credentialFingerprint: z.string().transform(readCalendarCredentialTag).optional(),
     compatibility: z.enum(['unknown', 'compatible', 'incompatible']),
     lastTestedAt: z.number().nullable(),
     lastUsedAt: z.number().nullable(),
@@ -79,12 +88,15 @@ function connectorStatus(entry: SavedConnector): ConnectorStatus {
 
 const connectors = computed(() => Array.from(saved.values(), entry => ({
     id: entry.id, name: entry.name, url: entry.url, revision: entryRevision(entry),
+    cloud: false as const, signIn: false, account: null, accountId: null, disconnectPending: false,
     status: connectorStatus(entry), testing: checking.has(entry.id),
     // Independent of status: a temporary failure can outrank a missing key.
     requiresKey: entry.requiresKey, missingKey: needsKey(entry), compatibility: entry.compatibility,
     lastTestedAt: entry.lastTestedAt, lastUsedAt: entry.lastUsedAt,
     selectedActions: [...entry.selectedActions],
-    actions: entry.actions.map(({ name, label, toolName, description }) => ({ name, label, toolName, description })),
+    actions: entry.actions.map(({ name, label, toolName, description, calendar }) => ({
+        name, label, toolName, description, write: calendar === 'calendar-invitation',
+    })),
     canEnable: eligible(entry),
 })));
 const pickerConnectors = computed(() => connectors.value.filter(entry => entry.compatibility !== 'incompatible'));
@@ -142,6 +154,18 @@ function withCurrentEntry<T>(expected: SavedConnector, operation: (current: Save
     });
 }
 
+// Last use is best-effort metadata. Never turn a confirmed remote booking into an uncertain one.
+async function recordLastUse(origin: SavedConnector) {
+    const at = Date.now();
+    try {
+        await withStoredEntry(origin.id, latest => {
+            if (latest?.grant === origin.grant && latest.url === origin.url &&
+                latest.credentialFingerprint === origin.credentialFingerprint && at > (latest.lastUsedAt ?? 0))
+                save({ ...latest, lastUsedAt: at }, false);
+        });
+    } catch { /* Storage may fill after the service completes the operation. */ }
+}
+
 function expectEntry(id: string, revision?: string) {
     const entry = saved.get(id);
     if (supported.value && revision !== undefined && (!entry || entryRevision(entry) !== revision))
@@ -168,14 +192,25 @@ function lifetime(id: string) {
     return controller.signal;
 }
 
-const toolDefinition = (action: SavedAction) => ({
+const remoteDefinition = (action: SavedAction) => ({
     type: 'function' as const,
     function: { name: action.toolName, description: action.description, parameters: action.parameters },
     ui: { label: action.label },
 });
 
-const sameAction = (left: SavedAction, right: SavedAction) =>
-    left.label === right.label && toolDefinitionEquals(toolDefinition(left), toolDefinition(right));
+const toolDefinition = (action: SavedAction) => {
+    const definition = remoteDefinition(action);
+    if (action.calendar === 'calendar-times') definition.function.description =
+        'Find times for an organizer and guest. Available times appear in an interactive card.';
+    if (action.calendar === 'calendar-invitation') {
+        definition.function.description = 'Propose an invitation for review using a slot ID returned by Find times. This does not send the invitation.';
+        definition.function.parameters = calendarProposalParameters;
+    }
+    return definition;
+};
+
+const sameAction = (left: SavedAction, right: SavedAction) => left.calendar === right.calendar &&
+    left.label === right.label && toolDefinitionEquals(remoteDefinition(left), remoteDefinition(right));
 
 function discoverActions(entry: SavedConnector, value: unknown[], key?: string, retainedKey = key) {
     const echoesKey = (field: unknown) => containsConnectorKey(field, key) ||
@@ -187,10 +222,11 @@ function discoverActions(entry: SavedConnector, value: unknown[], key?: string, 
         if (!raw) continue;
         if (echoesKey(raw)) continue;
         const name = raw.name;
-        if (typeof name !== 'string' || !validActionName.test(name) || actions.has(name) ||
-            asConnectorRecord(raw.annotations)?.readOnlyHint !== true ||
-            asConnectorRecord(raw.execution)?.taskSupport === 'required') continue;
-        const title = raw.title ?? asConnectorRecord(raw.annotations)?.title;
+        const kind = classifyConnectorAction(raw);
+        if (typeof name !== 'string' || !validActionName.test(name) || actions.has(name) || !kind) continue;
+        const calendar = kind === 'read' ? undefined : kind;
+        const title = calendar === 'calendar-invitation' ? 'Send invitations'
+            : raw.title ?? asConnectorRecord(raw.annotations)?.title;
         const words = name.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_.-]+/g, ' ').trim();
         const label = (typeof title === 'string' && title.trim() ? title.trim() :
             words ? words[0]!.toUpperCase() + words.slice(1) : 'Search').slice(0, 120);
@@ -198,9 +234,9 @@ function discoverActions(entry: SavedConnector, value: unknown[], key?: string, 
             name, label,
             toolName: previous.get(name) ?? CONNECTOR_TOOL_PREFIX + createRuntimeUuid(),
             description: typeof raw.description === 'string' ? raw.description.slice(0, 2000) : label,
-            parameters: raw.inputSchema,
+            parameters: raw.inputSchema, calendar,
         });
-        if (!parsed.success || echoesKey(parsed.data) || !validateToolDefinition(toolDefinition(parsed.data)).valid) continue;
+        if (!parsed.success || echoesKey(parsed.data) || !validateToolDefinition(remoteDefinition(parsed.data)).valid) continue;
         actions.set(name, parsed.data);
     }
     return [...actions.values()];
@@ -231,36 +267,83 @@ function syncRegistrations(id: string, entry?: SavedConnector) {
             const current = requireSaved(id);
             const key = keys.get(id);
             const signal = AbortSignal.any([lifetime(id), context.abortSignal]);
+            const findTimes = current.actions.find(item => item.calendar === 'calendar-times' &&
+                current.selectedActions.includes(item.name));
             const assertConnection = () => {
                 // Catch a disconnect from another tab before its storage event arrives.
                 const stored = readStored(id);
                 if (current.grant !== entry.grant || !stored || !approved(stored) ||
+                    stored.credentialFingerprint !== current.credentialFingerprint ||
                     keys.get(id) !== key || (stored.requiresKey && !key))
                     throw new ConnectorRequestError('temporary-failure');
+                if (action.calendar === 'calendar-invitation' && (!findTimes ||
+                    !stored.selectedActions.includes(findTimes.name) || !stored.actions.some(item => sameAction(item, findTimes))))
+                    throw new Error('Enable Find times for this calendar before proposing an invitation.');
                 signal.throwIfAborted();
             };
-            const assertGrant = async () => {
+            const assertGrant = async (assertReadPolicy?: () => Promise<void>) => {
                 await context.assertToolAuthorized?.();
                 const preferences = await readChatToolPreferences(db, threadId);
                 if (!isSelected(current, preferences) || getDb() !== db || getWorkspaceGeneration() !== generation)
                     throw unavailable();
+                await assertReadPolicy?.();
                 assertConnection();
             };
             let result: string;
             try {
-                const reply = await withMcpSession(current.url, key, async session => {
-                    const matches = (await session.list()).filter(item => asConnectorRecord(item)?.name === action.name);
-                    const [fresh] = matches.length === 1 ? discoverActions(current, matches, key) : [];
-                    if (!fresh || !sameAction(action, fresh)) {
-                        await withCurrentEntry(current, latest => {
-                            save({ ...latest, actions: latest.actions.filter(item => item.name !== action.name),
-                                selectedActions: latest.selectedActions.filter(name => name !== action.name) });
-                        }).catch(() => { /* The current call still fails closed. */ });
-                        throw new ConnectorRequestError('temporary-failure', `Test ${current.name} again in Connectors before using it in chat.`);
-                    }
-                    return session.call(action.name, args);
-                }, signal, assertGrant);
-                result = serializeConnectorResult(reply, key);
+                async function withAction<T>(
+                    operation: (session: McpSession, listed: unknown[]) => Promise<T>,
+                    assertReadPolicy?: () => Promise<void>,
+                ) {
+                    if (action.calendar === 'calendar-invitation') assertConnection();
+                    if (assertReadPolicy) await assertGrant(assertReadPolicy);
+                    return withMcpSession(current.url, key, async session => {
+                        const listed = await session.list();
+                        const matches = listed.filter(item => asConnectorRecord(item)?.name === action.name);
+                        const [fresh] = matches.length === 1 ? discoverActions(current, matches, key) : [];
+                        if (!fresh || !sameAction(action, fresh)) {
+                            await withCurrentEntry(current, latest => {
+                                save({ ...latest, actions: latest.actions.filter(item => item.name !== action.name),
+                                    selectedActions: latest.selectedActions.filter(name => name !== action.name) });
+                            }).catch(() => { /* The current call still fails closed. */ });
+                            throw new ConnectorRequestError('temporary-failure', `Test ${current.name} again in Connectors before using it in chat.`);
+                        }
+                        return operation(session, listed);
+                    }, signal, () => assertGrant(assertReadPolicy));
+                }
+                if (!action.calendar) {
+                    result = await withAction(async session => serializeConnectorResult(await session.call(action.name, args), key));
+                } else {
+                    if (containsConnectorKey(args, key)) throw new Error('Private information was withheld.');
+                    const write = current.actions.find(item => item.calendar === 'calendar-invitation'
+                        && current.selectedActions.includes(item.name));
+                    const target = write && {
+                        id, tool: write.toolName, grant: current.grant, revision: entryRevision(current),
+                        threadId, projectId: context.projectId ?? null, service: current.name,
+                    };
+                    result = await calendarModelResult(action.calendar, args, target, async participants => {
+                        let assertReadPolicy: (() => Promise<void>) | undefined;
+                        if (action.calendar === 'calendar-invitation' && findTimes && context.projectId) {
+                            const projectId = context.projectId;
+                            const scope = captureWorkspaceOperation(context);
+                            const { assertProjectToolAllowed } = await import('~/utils/projects/context');
+                            assertReadPolicy = () =>
+                                assertProjectToolAllowed(scope, threadId, findTimes.toolName, participants, undefined, projectId);
+                        }
+                        const reply = await withAction(async (session, listed) => {
+                            if (action.calendar === 'calendar-invitation') {
+                                const definition = assertCalendarOperation(listed, 'find_times', key);
+                                const [fresh] = discoverActions(current, [definition], key);
+                                if (!findTimes || !fresh || !sameAction(findTimes, fresh))
+                                    throw new Error('Test this calendar again before proposing an invitation.');
+                            }
+                            return checkedCalendarReply(await session.call('find_times', participants), key);
+                        }, assertReadPolicy);
+                        if (assertReadPolicy) await assertGrant(assertReadPolicy);
+                        return reply;
+                    });
+                    if (containsConnectorKey(result, key)) throw new Error('Private information was withheld.');
+                }
             } catch (error) {
                 if (!signal.aborted && saved.get(id)?.grant === current.grant && keys.get(id) === key &&
                     error instanceof ConnectorRequestError) {
@@ -279,10 +362,7 @@ function syncRegistrations(id: string, entry?: SavedConnector) {
                 throw error;
             }
             await assertGrant();
-            // The answer is usable even if local storage fills after dispatch.
-            try {
-                await withCurrentEntry(current, latest => save({ ...latest, lastUsedAt: Date.now() }, false));
-            } catch { /* Connection settings are already saved. */ }
+            await recordLastUse(current);
             temporaryFailures.delete(id);
             return result;
         }, {
@@ -294,7 +374,8 @@ function syncRegistrations(id: string, entry?: SavedConnector) {
                 if (!supported.value || (context.workspaceId !== null && context.workspaceId !== 'local') ||
                     current?.grant !== entry.grant || needsKey(current)) return false;
                 const stored = readStored(id);
-                return Boolean(stored && approved(stored) && !needsKey(stored));
+                return Boolean(stored && approved(stored) && !needsKey(stored) &&
+                    stored.credentialFingerprint === current.credentialFingerprint);
             },
         });
         existing.set(action.toolName, { tool, signature });
@@ -303,9 +384,92 @@ function syncRegistrations(id: string, entry?: SavedConnector) {
     else registrations.delete(id);
 }
 
+function assertCalendarOperation(listed: unknown[], name: 'find_times' | 'check_time' | 'find_invitation', key?: string) {
+    const matches = listed.map(asConnectorRecord).filter(item => item?.name === name);
+    const [raw] = matches;
+    if (matches.length !== 1 || !raw || containsConnectorKey(raw, key) ||
+        calendarOperation(raw) !== (name === 'find_times' ? 'calendar-times' : name))
+        throw new Error('This calendar no longer supports invitations.');
+    return raw;
+}
+
+export function requirePrivateCalendarDraft(target: CalendarTarget, text: string) {
+    if (cloudMode.value) return;
+    const entry = readStored(target.id);
+    const key = keys.get(target.id);
+    if (!entry || entry.disconnected || entry.grant !== target.grant ||
+        (entry.requiresKey && (!key || entry.credentialFingerprint !== saved.get(target.id)?.credentialFingerprint)))
+        throw new Error('Reconnect the calendar before saving invitation changes.');
+    if (entry.requiresKey && entryRevision(entry) !== target.revision)
+        throw new Error('Prepare a new invitation before saving changes.');
+    if (containsConnectorKey(text, key)) throw new Error('Remove your connection key from the invitation.');
+}
+
+export function staticCalendarConnection(target: CalendarTarget, cardSignal: AbortSignal): CalendarWriteConnection {
+    const { id, threadId, tool, projectId } = target;
+    const signal = AbortSignal.any([cardSignal, lifetime(id)]);
+    const scope = captureWorkspaceOperation({
+        threadId, workspaceId: 'local', subject: null, messageId: null, callId: '', requestId: '', abortSignal: signal,
+    });
+    const initial = requireSaved(id);
+    const key = keys.get(id);
+    const credentialFingerprint = key ? initial.credentialFingerprint : null;
+    const run = async <T>(
+        args: Record<string, unknown>, operation: Parameters<typeof withMcpSession<T>>[2], lookup = false,
+    ) => {
+        const canUse = (entry: SavedConnector) => entry.grant === target.grant &&
+            (lookup || entryRevision(entry) === target.revision) &&
+            entry.credentialFingerprint === initial.credentialFingerprint &&
+            eligible(entry) && keys.get(id) === key && !(entry.requiresKey && !key) &&
+            entry.actions.some(action => action.toolName === tool && action.calendar === 'calendar-invitation'
+                && entry.selectedActions.includes(action.name));
+        const { assertProjectToolAllowed } = await import('~/utils/projects/context');
+        const assertGrant = async () => {
+            const thread = await scope.db.threads.get(threadId);
+            await assertProjectToolAllowed(scope, threadId, tool, args, undefined, projectId, true);
+            const prefs = await readChatToolPreferences(scope.db, threadId);
+            const stored = readStored(id);
+            scope.assertCurrent('write');
+            if (!supported.value || !thread || thread.deleted || !stored || !canUse(stored) || !isSelected(stored, prefs))
+                throw new Error('This calendar is unavailable for this chat.');
+        };
+        if (!canUse(initial) || containsConnectorKey(args, key) || (lookup && key && !credentialFingerprint))
+            throw new Error('This calendar is unavailable for this chat.');
+        const result = await withMcpSession(initial.url, key, operation, signal, assertGrant);
+        if (lookup) await assertGrant();
+        if (result !== undefined) await recordLastUse(initial);
+        return result;
+    };
+    return {
+        credentialFingerprint,
+        book: (invitation, requestId, beforeDispatch) => run(invitation, async session => {
+            const listed = await session.list();
+            const current = requireSaved(id);
+            const original = current.actions.find(action => action.toolName === tool);
+            const matches = listed.filter(raw => asConnectorRecord(raw)?.name === 'send_invitation');
+            const [fresh] = matches.length === 1 ? discoverActions(current, matches, key) : [];
+            if (!original || !fresh || !sameAction(original, fresh))
+                throw new Error('Check this calendar again before sending invitations.');
+            assertCalendarOperation(listed, 'check_time', key);
+            return bookCalendarInvitation(invitation, requestId, async (name, args, dispatch) =>
+                checkedCalendarReply(await session.call(name, args, dispatch), key), beforeDispatch);
+        }),
+        find: (invitation, requestId) => run(invitation, async session => {
+            const definition = assertCalendarOperation(await session.list(), 'find_invitation', key);
+            const properties = asConnectorRecord(asConnectorRecord(definition.inputSchema)?.properties);
+            const { organizer, guest, slot, destination, text, account } = invitation;
+            const details = Object.fromEntries(Object.entries({ organizer, guest, slot, destination, text, account })
+                .filter(([name, value]) => value !== undefined && properties && Object.hasOwn(properties, name)));
+            return findCalendarInvitation(requestId, async (name, args) =>
+                checkedCalendarReply(await session.call(name, args), key), details);
+        }, true).then(outcome => outcome ?? 'unknown'),
+    };
+}
+
 function applyEntry(id: string, entry?: SavedConnector) {
     const previous = saved.get(id);
     if (!entry || (previous && previous.grant !== entry.grant)) retire(id);
+    else if (previous?.credentialFingerprint !== entry.credentialFingerprint) keys.delete(id);
     if (entry) saved.set(id, entry);
     else saved.delete(id);
     syncRegistrations(id, entry);
@@ -325,6 +489,8 @@ export function startConnectors(authEnabled: boolean) {
         if (supported.value) {
             try {
                 for (const key of Object.keys(localStorage)) {
+                    if (key.startsWith(storagePrefix) || key.startsWith(calendarWritePrefix))
+                        discardLegacyCalendarFingerprint(key);
                     if (!key.startsWith(storagePrefix)) continue;
                     const id = key.slice(storagePrefix.length);
                     applyEntry(id, readStored(id));
@@ -338,7 +504,11 @@ export function startConnectors(authEnabled: boolean) {
         if (event.key === null) load();
         else if (event.key.startsWith(storagePrefix)) {
             const id = event.key.slice(storagePrefix.length);
-            applyEntry(id, readStored(id));
+            const entry = readStored(id);
+            const previous = saved.get(id);
+            if (entry?.requiresKey && !entry.credentialFingerprint && previous && entryRevision(previous) !== entryRevision(entry))
+                keys.delete(id);
+            applyEntry(id, entry);
         }
     }
     const unsubscribe = subscribeActiveWorkspaceDb(load);
@@ -417,16 +587,27 @@ async function check(id: string, input: { key?: string; revision?: string } = {}
         try {
             const raw = await withMcpSession(entry.url, key, session => session.list(), controller.signal);
             actions = discoverActions(entry, raw, key, retainedKey);
+            if (actions.some(action => action.calendar === 'calendar-invitation')) {
+                try {
+                    for (const name of ['find_times', 'check_time', 'find_invitation'] as const) {
+                        assertCalendarOperation(raw, name, key);
+                        if (retainedKey !== key) assertCalendarOperation(raw, name, retainedKey);
+                    }
+                } catch { actions = actions.filter(action => action.calendar !== 'calendar-invitation'); }
+            }
             if (!actions.length) status = 'incompatible';
         } catch (error) {
             status = error instanceof ConnectorRequestError ? error.status : 'temporary-failure';
         }
+        const tracksCalendarWrites = entry.credentialFingerprint || actions.some(action => action.calendar === 'calendar-invitation');
+        const fingerprint = status === 'ready' && key && tracksCalendarWrites ? await bindCalendarCredential(entry.grant, key) : undefined;
         return await withCurrentEntry(entry, latest => {
             if (!stillCurrent()) return null;
             const next = { ...latest, lastTestedAt: Date.now() };
             if (status === 'ready') {
                 next.compatibility = 'compatible';
                 next.requiresKey = latest.requiresKey || Boolean(key);
+                next.credentialFingerprint = fingerprint;
                 next.actions = actions;
                 next.selectedActions = latest.selectedActions.filter(name => {
                     const approved = latest.actions.find(action => action.name === name);
@@ -465,29 +646,66 @@ async function removeConnector(id: string, revision?: string) {
 }
 
 export function useConnectors() {
+    const cloud = cloudConnectors;
     return {
-        supported: computed(() => supported.value), ready: computed(() => ready.value),
-        error: computed(() => storageError.value), connectors, pickerConnectors,
-        saveConnector, setSelectedActions, disconnect, removeConnector,
-        testConnector: (id: string, input?: { key?: string; revision?: string }) => check(id, input),
-        reconnect: (id: string, input?: { key?: string; revision?: string }) => check(id, input, true),
+        cloudMode, canManage: computed(() => !cloudMode.value || cloud.canManage.value),
+        supported: computed(() => cloudMode.value ? cloud.supported.value : supported.value),
+        ready: computed(() => cloudMode.value ? cloud.ready.value : ready.value),
+        error: computed(() => cloudMode.value ? cloud.error.value : storageError.value),
+        connectors: computed(() => cloudMode.value ? cloud.list.value : connectors.value),
+        pickerConnectors: computed(() => cloudMode.value ? cloud.list.value : pickerConnectors.value),
+        addCloudConnector: cloud.add, signInConnector: cloud.signIn, reloadCloudConnectors: cloud.reload,
+        saveConnector, removeConnector,
+        setSelectedActions: (id: string, names: readonly string[], revision?: string) =>
+            cloudMode.value ? cloud.approve(id, names, revision) : setSelectedActions(id, names, revision),
+        disconnect: (id: string, revision?: string) =>
+            cloudMode.value ? cloud.disconnect(id) : disconnect(id, revision),
+        testConnector: (id: string, input?: { key?: string; revision?: string }) =>
+            cloudMode.value ? cloud.test(id) : check(id, input),
+        reconnect: (id: string, input?: { key?: string; revision?: string }) =>
+            cloudMode.value ? (input?.key ? cloud.connect(id, input.key) : cloud.test(id)) : check(id, input, true),
     };
 }
 
 export function useChatConnectors(options: Parameters<typeof useChatToolPreferences>[0]) {
     const chat = useChatToolPreferences(options);
+    const api = useConnectors();
+    const cloudSaving = ref(false);
+    const cloudError = ref('');
     return {
-        ready: computed(() => ready.value && chat.ready.value),
-        saving: chat.saving, error: chat.error,
-        connectors: computed(() => pickerConnectors.value.map(entry => ({
+        ready: computed(() => api.ready.value && chat.ready.value),
+        saving: computed(() => chat.saving.value || cloudSaving.value),
+        error: computed(() => cloudError.value || chat.error.value),
+        connectors: computed(() => api.pickerConnectors.value.map(entry => ({
             ...entry,
-            selected: isSelected(requireSaved(entry.id), chat.preferences.value),
+            selected: entry.cloud ? cloudConnectors.selected(entry.id, chat.preferences.value)
+                : isSelected(requireSaved(entry.id), chat.preferences.value),
         }))),
         missingKeys: computed(() => missingConnectorKeys(chat.preferences.value)),
-        setEnabled(id: string, enabled: boolean) {
-            const entry = requireSaved(id);
-            if (enabled && !eligible(entry)) return;
-            return chat.setTools({ [grantKey(entry)]: enabled });
+        async setEnabled(id: string, enabled: boolean) {
+            if (!cloudMode.value) {
+                const entry = requireSaved(id);
+                if (!enabled || eligible(entry)) await chat.setTools({ [grantKey(entry)]: enabled });
+                return;
+            }
+            const row = cloudConnectors.list.value.find(entry => entry.id === id);
+            const key = cloudConnectors.grantKey(id);
+            if (!key || (enabled && !row?.canEnable) || cloudSaving.value) return;
+            const threadId = options.threadId();
+            if (!threadId) { await chat.setTools({ [key]: enabled }); return; }
+            const db = getDb();
+            const generation = getWorkspaceGeneration();
+            const current = () => getDb() === db && getWorkspaceGeneration() === generation && options.threadId() === threadId;
+            cloudSaving.value = true;
+            cloudError.value = '';
+            try {
+                await cloudConnectors.toggle(id, threadId, enabled);
+                if (current()) await chat.setTools({ [key]: enabled });
+            } catch {
+                if (current()) cloudError.value = 'Couldn’t save this choice. Try again.';
+            } finally {
+                cloudSaving.value = false;
+            }
         },
     };
 }

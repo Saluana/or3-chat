@@ -95,6 +95,15 @@ export const ProjectSourceSchema = z
             });
     });
 export type ProjectSettings = z.infer<typeof ProjectSettingsSchema>;
+
+/** Project chats use the chat-settings tool toggles; a project can only switch a tool off. */
+export function projectToolEnabled(
+    settings: ProjectSettings,
+    name: string,
+): boolean {
+    return settings.tools[name]?.mode !== 'disabled';
+}
+
 export type ProjectMemoryInput = z.input<typeof ProjectMemorySchema>;
 export type ProjectSource = z.infer<typeof ProjectSourceSchema>;
 export type ProjectSourceInput = z.input<typeof ProjectSourceSchema>;

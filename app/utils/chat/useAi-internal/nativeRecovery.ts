@@ -10,6 +10,8 @@ import { newId, getWriteTxTableNames } from '~/db/util';
 import { useAiSettings } from '~/composables/chat/useAiSettings';
 import { useModelStore } from '~/composables/chat/useModelStore';
 import { useToolRegistry } from '~/utils/chat/tool-registry';
+import { cloudMode } from '~/utils/connectors/cloud-client';
+import { isConnectorToolName } from '~/utils/connectors/connector-result';
 import { readChatToolPreferences } from '~/utils/chat/tool-preferences';
 import { placeHistoryTools } from '~/utils/chat/history-placement';
 import { getBackgroundClientToolCapability, prepareOpenRouterRequest } from '~/utils/chat/openrouterStream';
@@ -124,12 +126,13 @@ export function createNativeRecovery(ports: {
                 .filter(tool => !ports.excludedTools?.includes(tool.function.name)));
         if (advertisedToolDefs.length !== checkpoint.tools.length || advertisedToolDefs.some((tool, index) => !toolDefinitionEquals(tool, checkpoint.tools[index]!)))
             return unavailable('The saved attempt’s tools changed or this model cannot use them. Restore its tools or edit the draft for a new request.');
-        let enabledToolDefs = await placeHistoryTools(structuredClone(advertisedToolDefs), { background: !ports.forceForeground && !projectId && ports.backgroundAllowed(), threadId: checkpoint.thread_id, signal });
+        const connectorForeground = cloudMode.value && advertisedToolDefs.some(tool => isConnectorToolName(tool.function.name));
+        let enabledToolDefs = await placeHistoryTools(structuredClone(advertisedToolDefs), { background: !connectorForeground && !ports.forceForeground && !projectId && ports.backgroundAllowed(), threadId: checkpoint.thread_id, signal });
         const hasBrowserTools = enabledToolDefs.some((tool) => tool.runtime === 'client');
-        const browserToolCapability = ports.forceForeground || !hasBrowserTools || !ports.backgroundAllowed()
+        const browserToolCapability = connectorForeground || ports.forceForeground || !hasBrowserTools || !ports.backgroundAllowed()
             ? undefined : await getBackgroundClientToolCapability(signal);
         const bridgeReady = !browserToolCapability || browserToolCapability.available;
-        const modalities = getChatModalities(readiness.metadata); const allowBackgroundStreaming = !ports.forceForeground && !projectId && ports.backgroundAllowed() && bridgeReady && modalities.length === 1 && modalities[0] === 'text';
+        const modalities = getChatModalities(readiness.metadata); const allowBackgroundStreaming = !connectorForeground && !ports.forceForeground && !projectId && ports.backgroundAllowed() && bridgeReady && modalities.length === 1 && modalities[0] === 'text';
         enabledToolDefs = placeServerModelSearch(enabledToolDefs, allowBackgroundStreaming && browserToolCapability?.serverModelSearch === true);
         const foregroundToolDefs = enabledToolDefs.filter((tool) => tool.runtime !== 'server');
         const contextPolicy: ContextRequestPolicy = { model: readiness.metadata, source: readiness.source,

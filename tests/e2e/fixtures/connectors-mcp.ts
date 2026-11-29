@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { createCalendarFixture } from './connectors-calendar';
 
 const launchDecision = 'The team decided to launch on Friday at 10 a.m. Pacific with the staged rollout.';
 const searchNotes = {
@@ -14,7 +15,7 @@ const searchNotes = {
     annotations: { readOnlyHint: true },
 };
 
-const modes = ['mcp', 'incompatible', 'outage', 'locked', 'ping', 'expire-list', 'expire-call',
+const modes = ['calendar', 'mcp', 'incompatible', 'outage', 'locked', 'ping', 'expire-list', 'expire-call',
     'call-key', 'echo', 'changed', 'nested-echo', 'normalized-echo',
     'initialize-204', 'initialize-empty', 'malformed-capabilities', 'no-tools', 'unsupported-version', 'strict-version'] as const;
 type FixtureMode = typeof modes[number];
@@ -24,11 +25,13 @@ export function startConnectorFixture(options: {
     port?: number;
     origin?: string;
     key?: string;
+    alternateCalendarKey?: string;
     mode?: FixtureMode;
 } = {}) {
     const origin = options.origin ?? 'http://127.0.0.1:3000';
     const sessions = new Map<string, { version: string; initialized: boolean }>();
     const counts = { initialize: 0, list: 0, call: 0 };
+    const calendar = options.mode === 'calendar' ? createCalendarFixture() : undefined;
     let expired = false;
     const pendingPings = new Map<string, { id: number | string; answer: () => void }>();
     return Bun.serve({
@@ -47,14 +50,22 @@ export function startConnectorFixture(options: {
                 'Vary': 'Origin',
             };
             if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers });
-            if (path === '/counts' && request.method === 'GET') return Response.json(counts, { headers });
+            if (path === '/counts' && request.method === 'GET') return Response.json(calendar
+                ? { ...counts, calendar: calendar.calls, bookings: calendar.bookings } : counts, { headers });
+            if (calendar && path === '/control' && request.method === 'POST' && !request.headers.has('Origin')) {
+                await calendar.configure(request);
+                return new Response(null, { status: 204 });
+            }
             if (path !== '/mcp') return new Response(null, { status: 404, headers });
             if (options.mode === 'locked') return new Response(null, { status: 423, headers });
             if (options.mode === 'outage') return new Response(null, { status: 503, headers });
             if (options.mode === 'incompatible') return new Response('<h1>Team Notes</h1>', {
                 headers: { ...headers, 'Content-Type': 'text/html' },
             });
-            const needsKey = options.key && request.headers.get('Authorization') !== `Bearer ${options.key}`;
+            const authorization = request.headers.get('Authorization');
+            const alternateCalendar = Boolean(calendar && options.alternateCalendarKey &&
+                authorization === `Bearer ${options.alternateCalendarKey}`);
+            const needsKey = options.key && authorization !== `Bearer ${options.key}` && !alternateCalendar;
             if (needsKey && options.mode !== 'call-key' && options.mode !== 'nested-echo')
                 return new Response(null, { status: 401, headers });
 
@@ -104,6 +115,7 @@ export function startConnectorFixture(options: {
             }
             if (rpc.method === 'tools/list') {
                 counts.list++;
+                if (calendar) return Response.json(reply({ tools: calendar.tools }), { headers });
                 const tool = options.mode === 'changed' && counts.list > 1
                     ? { ...searchNotes, annotations: { readOnlyHint: false } }
                     : searchNotes;
@@ -144,6 +156,14 @@ export function startConnectorFixture(options: {
                     cancel() { closed = true; pendingPings.delete(sessionId!); },
                 });
                 return new Response(body, { headers: { ...headers, 'Content-Type': 'text/event-stream' } });
+            }
+            if (calendar && rpc.method === 'tools/call') {
+                counts.call++;
+                const result = calendar.call(rpc.params?.name, rpc.params?.arguments as Record<string, unknown> ?? {}, alternateCalendar);
+                if (result === null) return new Response(': connection closed before the reply\n\n', {
+                    headers: { ...headers, 'Content-Type': 'text/event-stream' },
+                });
+                return Response.json(reply(result), { headers });
             }
             if (rpc.method === 'tools/call' && rpc.params?.name === searchNotes.name) {
                 counts.call++;

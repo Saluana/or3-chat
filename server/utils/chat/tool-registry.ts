@@ -146,7 +146,7 @@ export function listServerTools(): RegisteredServerTool[] {
     return Array.from(registry.values());
 }
 
-export const CONNECTOR_TOOLS_UNAVAILABLE = 'Browser connector tools are unavailable on OR3 Cloud.';
+export const CONNECTOR_TOOLS_UNAVAILABLE = 'Connectors need an open chat. Start this reply in the foreground.';
 
 export function hasReservedConnectorTools(tools: unknown): boolean {
     return Array.isArray(tools) && tools.some((tool: ToolDefinition | null) => {

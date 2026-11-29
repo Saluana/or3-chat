@@ -343,37 +343,38 @@
             <section
                 v-if="chatConnectors.connectors.value.length"
                 class="chat-settings-section"
-                aria-labelledby="chat-settings-connectors-label"
+                :aria-labelledby="`${categoryIdPrefix}-connectors-label`"
             >
                 <div class="chat-settings-section-heading">
-                    <span id="chat-settings-connectors-label" class="chat-settings-heading">Connectors</span>
+                    <span :id="`${categoryIdPrefix}-connectors-label`" class="chat-settings-heading">Connectors</span>
                 </div>
                 <p v-if="chatConnectors.error.value" role="alert" class="m-0 text-xs text-error">{{ chatConnectors.error.value }}</p>
                 <div class="chat-settings-group">
-                    <div v-for="connector in chatConnectors.connectors.value" :id="`chat-connector-row-${connector.id}`" :key="connector.id">
+                    <div v-for="connector in pickerRows" :id="`${categoryIdPrefix}-chat-connector-row-${connector.id}`" :key="connector.id">
                         <div class="chat-settings-tool-row">
                             <span class="chat-settings-icon" aria-hidden="true"><UIcon name="i-lucide-plug" class="size-4" /></span>
-                            <label :for="`chat-connector-${connector.id}`" class="chat-settings-row-copy">
+                            <label :for="`${categoryIdPrefix}-chat-connector-${connector.id}`" class="chat-settings-row-copy">
                                 <span class="chat-settings-row-title">{{ connector.name }}</span>
-                                <span :id="`chat-connector-desc-${connector.id}`" class="chat-settings-row-description">
+                                <span :id="`${categoryIdPrefix}-chat-connector-desc-${connector.id}`" class="chat-settings-row-description">
                                     {{ connectorStatusLine(connector) }}
+                                    <span v-if="connector.account" class="block wrap-anywhere">Signed in as {{ connector.account }}</span>
                                 </span>
                             </label>
                             <USwitch
-                                :id="`chat-connector-${connector.id}`"
+                                :id="`${categoryIdPrefix}-chat-connector-${connector.id}`"
                                 class="chat-settings-control"
                                 color="primary"
                                 size="sm"
                                 :model-value="connector.selected"
                                 :aria-label="`Use ${connector.name} in this chat`"
-                                :aria-describedby="`chat-connector-desc-${connector.id}`"
+                                :aria-describedby="`${categoryIdPrefix}-chat-connector-desc-${connector.id}`"
                                 :disabled="props.loading || props.streaming || !chatConnectors.ready.value || chatConnectors.saving.value
                                     || (!connector.selected && !connector.canEnable)"
-                                @update:model-value="(on: boolean) => chatConnectors.setEnabled(connector.id, on)"
+                                @update:model-value="(on: boolean) => toggleConnector(connector, on)"
                             />
                         </div>
                         <ConnectorKeyForm
-                            v-if="['needs-key', 'disconnected', 'temporary-failure'].includes(connector.status)"
+                            v-if="!connector.disconnectPending && ['needs-key', 'disconnected', 'temporary-failure', 'sign-in-expired', 'vault-unavailable'].includes(connector.status)"
                             :connector="connector"
                             size="xs"
                             class="chat-settings-connector-key"
@@ -466,9 +467,11 @@
 
 <script setup lang="ts">
 import ChatMemorySettings from './ChatMemorySettings.vue';
+import { isMicrosoftLearn, microsoftLearn } from '~/utils/connectors/preset';
+import { connectorStatusBadge, savedSignInsFirst } from '~/components/connectors/connector-status';
 import ConnectorKeyForm from '~/components/connectors/ConnectorKeyForm.vue';
 import { useChatConnectors } from '~/composables/connectors/useConnectors';
-import { computed, nextTick, ref, useId, watch } from 'vue';
+import { computed, nextTick, onScopeDispose, ref, useId, watch } from 'vue';
 import { useIcon } from '~/composables/useIcon';
 import { useToolRegistry } from '~/utils/chat/tools-public';
 import { useChatToolPreferences } from '~/composables/chat/useChatToolPreferences';
@@ -532,6 +535,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
     (e: 'close'): void;
+    (e: 'connector-starter', text?: string): void;
     (e: 'use-default-model'): void;
     (e: 'compact' | 'cancel-compaction'): void;
     (e: 'open-system-prompts', mode: 'home' | 'new' | 'edit', promptId?: string): void;
@@ -545,13 +549,26 @@ const toolRegistry = useToolRegistry();
 const toolPreferences = useChatToolPreferences({ threadId: () => props.threadId, draftId: () => props.paneId });
 const toolControlsDisabled = computed(() => props.loading || props.streaming || !toolPreferences.ready.value || toolPreferences.saving.value);
 const chatConnectors = useChatConnectors({ threadId: () => props.threadId, draftId: () => props.paneId });
-function connectorStatusLine(connector: (typeof chatConnectors.connectors.value)[number]) {
+type PickerConnector = (typeof chatConnectors.connectors.value)[number];
+const pickerRows = computed(() => savedSignInsFirst(chatConnectors.connectors.value));
+let disposed = false;
+onScopeDispose(() => { disposed = true; });
+
+async function toggleConnector(connector: PickerConnector, on: boolean) {
+    const { threadId, paneId } = props;
+    await chatConnectors.setEnabled(connector.id, on);
+    if (disposed || props.threadId !== threadId || props.paneId !== paneId || !isMicrosoftLearn(connector)) return;
+    const current = pickerRows.value.find(item => item.id === connector.id);
+    if (current?.selected === on && current.revision === connector.revision && isMicrosoftLearn(current))
+        emit('connector-starter', on ? microsoftLearn.starter : undefined);
+}
+
+function connectorStatusLine(connector: PickerConnector) {
     if (connector.status === 'needs-key') return 'Needs your key';
-    if (connector.status === 'disconnected') return 'Disconnected';
-    if (connector.status === 'temporary-failure') return 'Unavailable right now';
     if (connector.status === 'untested') return 'Test it in Dashboard → Connectors';
+    if (connector.status !== 'ready') return connectorStatusBadge[connector.status].label;
     if (!connector.canEnable) return 'Choose what it can do in Dashboard → Connectors';
-    return 'Use in this chat';
+    return 'Ready';
 }
 const selectedModel = defineModel<string>('model');
 // OpenAI requests drop OpenRouter's variants and its delegation tools, so those
@@ -764,8 +781,8 @@ async function showConnector(id: string) {
     libraryPage.value = null;
     detailModelId.value = null;
     await navigateToCategory(null);
-    const row = document.getElementById(`chat-connector-row-${id}`);
-    (row?.querySelector<HTMLElement>('input') ?? document.getElementById(`chat-connector-${id}`))?.focus();
+    const row = document.getElementById(`${categoryIdPrefix}-chat-connector-row-${id}`);
+    (row?.querySelector<HTMLElement>('input') ?? document.getElementById(`${categoryIdPrefix}-chat-connector-${id}`))?.focus();
 }
 
 watch(() => props.focusConnector, id => { if (id) void showConnector(id); }, { immediate: true });
@@ -773,7 +790,7 @@ watch(() => props.focusConnector, id => { if (id) void showConnector(id); }, { i
 // A passing reconnect removes the key form, so focus moves to the connector's switch.
 async function focusConnectorSwitch(id: string) {
     await nextTick();
-    document.getElementById(`chat-connector-${id}`)?.focus();
+    document.getElementById(`${categoryIdPrefix}-chat-connector-${id}`)?.focus();
 }
 
 function getCategoryLabel(category: string) {

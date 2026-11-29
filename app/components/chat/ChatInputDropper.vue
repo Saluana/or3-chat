@@ -22,12 +22,13 @@
                 Attachments could not be saved: {{ failedAttachmentNames.join(', ') }}.
                 Remove and attach those files again.
             </p>
+            <p v-if="toolPolicyError" role="alert" class="text-xs text-(--md-error)">{{ toolPolicyError }}</p>
             <div v-if="sendBlock" role="status" aria-live="polite" class="space-y-2 text-xs">
                 <p>{{ sendBlock.error || 'Edit the request or choose a larger model.' }}</p>
                 <div class="flex flex-wrap gap-2">
                     <UButton v-if="sendBlock.reason !== 'unsupported_input'" size="xs" variant="soft" color="neutral" @click.stop="chatSettingsOpen = true">Chat memory</UButton>
                     <UButton size="xs" variant="ghost" color="neutral" @click.stop="showModelCatalog = true">Choose model</UButton>
-                    <UButton v-if="sendBlock.reason === 'context_full' && !('userMessageId' in sendBlock && sendBlock.userMessageId)" size="xs" variant="ghost" color="neutral" :disabled="loading" @click.stop="handleSend({ inspectLossyRequest: true })">Review messages to leave out</UButton>
+                    <UButton v-if="sendBlock.reason === 'context_full' && !('userMessageId' in sendBlock && sendBlock.userMessageId)" size="xs" variant="ghost" color="neutral" :disabled="loading || toolPolicyBlocksSend" @click.stop="handleSend({ inspectLossyRequest: true })">Review messages to leave out</UButton>
                 </div>
                 <details v-if="lossyPreview" open>
                     <summary class="cursor-pointer py-2">Leave out {{ lossyPreview.omitted_message_count }} earlier messages for this reply</summary>
@@ -37,21 +38,25 @@
                         <li v-for="row in lossyPreview.omitted_messages" :key="row.position">{{ row.position + 1 }} · {{ row.role === 'user' ? 'You' : row.role === 'assistant' ? 'Assistant' : 'Instructions' }} · {{ row.excerpt }}</li>
                     </ul>
                     <div class="flex gap-2">
-                        <UButton size="xs" variant="soft" color="warning" :disabled="loading" @click.stop="handleSend({ lossyConfirmation: lossyPreview })">Send with these omissions</UButton>
+                        <UButton size="xs" variant="soft" color="warning" :disabled="loading || toolPolicyBlocksSend" @click.stop="handleSend({ lossyConfirmation: lossyPreview })">Send with these omissions</UButton>
                         <UButton size="xs" variant="ghost" color="neutral" @click.stop="lossyPreview = undefined">Cancel</UButton>
                     </div>
                 </details>
             </div>
             <div v-if="modelCompatibilityMessage" ref="compatibilityNotice" role="status" aria-live="polite" class="space-y-2 text-xs">
                 <p>{{ modelCompatibilityMessage }}</p>
-                <p v-if="!modelCannotReadAttachments && toolModelOffer && toolModelPriceChange">{{ toolModelPriceChange }}</p>
+                <p v-if="toolModelPriceChange">{{ toolModelPriceChange }}</p>
+                <p v-if="toolModelBillingChange">{{ toolModelBillingChange }}</p>
                 <div class="flex flex-wrap gap-2">
-                    <UButton v-if="!modelCannotReadAttachments && toolModelOffer" size="xs" variant="soft" color="primary" @click.stop="resolveToolBlock(toolModelOffer.id)">Use {{ toolModelOfferName }} in this chat</UButton>
+                    <UButton v-if="toolModelOffer" size="xs" variant="soft" color="primary" @click.stop="resolveToolBlock(toolModelOffer.id)">Use {{ toolModelOfferName }} in this chat</UButton>
                     <UButton v-if="!modelCannotReadAttachments" size="xs" variant="soft" color="neutral" @click.stop="resolveToolBlock()">Continue without {{ blockedToolsLabel }}</UButton>
                     <UButton v-if="modelCannotReadAttachments || toolModelOffer" size="xs" variant="ghost" color="neutral" @click.stop="showModelCatalog = true">Choose model</UButton>
                 </div>
             </div>
             <ChatConnectorKeyNotice :thread-id="props.threadId" :draft-id="promptOwnerId" @open="openConnectorSettings" />
+            <ConnectorReadRecovery v-if="props.threadId && runtimeConfig.public.ssrAuthEnabled === true"
+                :thread-id="props.threadId" :loading="loading" :flush-draft="flushConnectorRecoveryDraft"
+                @recovered="emit('connector-read-recovered', $event)" />
             <ChatProjectChoice :thread-id="props.threadId" />
             <!-- Main Input Area -->
             <div class="relative">
@@ -131,6 +136,7 @@
                                         <span class="h-1 w-10 rounded-full bg-[color:var(--md-on-surface-variant)]/40" />
                                     </div>
                                     <ChatSettingsPopover
+                                        :key="props.paneId"
                                         :sheet="isMobile"
                                         :container-width="containerWidth"
                                         :loading="loading"
@@ -144,6 +150,7 @@
                                         "
                                         :thread-id="props.threadId"
                                         :focus-connector="settingsConnectorId"
+                                        @connector-starter="requestConnectorStarter"
                                         :context-state="contextPreview.state.value"
                                         :compaction-state="props.compactionState"
                                         :compaction-blocked-reason="props.compactionBlockedReason"
@@ -241,16 +248,15 @@
                         @click="handleSendClick"
                         :disabled="
                             loading ||
-                            viewOnly ||
+                            toolPolicyBlocksSend ||                            viewOnly ||
                             (!promptText.trim() &&
                                 uploadedImages.length === 0 &&
                                 largeTextBlocks.length === 0)
                         "
                         type="button"
                         aria-label="Send message"
-                        :aria-busy="loading"
-                    >
-                        <UIcon :name="loading ? iconLoading : iconSend" class="w-4 h-4" :class="{ 'animate-spin': loading }" aria-hidden="true" />
+                        :aria-busy="loading || toolPolicyPending"                    >
+                        <UIcon :name="loading || toolPolicyPending ? iconLoading : iconSend" class="w-4 h-4" :class="{ 'animate-spin': loading || toolPolicyPending }" aria-hidden="true" />
                     </UButton>
                     <UButton
                         class="chat-input-stop-btn"
@@ -415,13 +421,17 @@ import { isModelHidden } from '~~/shared/ai/workspace-models';
 import { useWorkspaceModels } from '~/composables/chat/useWorkspaceModels';
 import { useChatConnectors } from '~/composables/connectors/useConnectors';
 import { useChatToolPreferences } from '~/composables/chat/useChatToolPreferences';
-import { openRouterCatalogLookupId, openRouterToolCapability, stripLegacyThinkingSuffix } from '~~/shared/openrouter/selection';
+import { openRouterToolCapability, stripLegacyThinkingSuffix } from '~~/shared/openrouter/selection';
 import { presentError } from '~~/shared/errors';
 import { claimAutomaticCompaction, CompactionError } from '~/db/compaction';
 import { useContextPreview } from '~/composables/chat/useContextPreview';
 import { useBottomSheetDrag } from '~/composables/ui/useBottomSheetDrag';
 import { useModelStore } from '~/composables/chat/useModelStore';
 import { useToolRegistry } from '~/utils/chat/tool-registry';
+import { hasConnectorGrant } from '~/utils/chat/tool-preferences';
+import { useOpenAiKey } from '~/core/auth/useOpenAiKey';
+import { canAdmitTurnModel, filterTurnTools, turnCredentialSource } from '~/utils/chat/turn-model';
+import { isServerRouteAvailable } from '~/utils/chat/server-route';
 import { resolveReasoningConfig } from '~~/shared/openrouter/reasoning';
 import { appendModelVariant } from '~~/shared/openrouter/model-variants';
 import { isOpenAiModel } from '~~/shared/openai/models';
@@ -481,11 +491,14 @@ import type { StoredAttachmentSource } from '~/components/chat/file-upload-utils
 import { FileOriginalUnavailableError } from '~/db/files-util';
 import ChatComposerShell from '~/components/chat/ChatComposerShell.vue';
 import ChatProjectChoice from '~/components/projects/ChatProjectChoice.vue';
+import ConnectorReadRecovery from '~/components/connectors/ConnectorReadRecovery.vue';
 import ChatConnectorKeyNotice from '~/components/connectors/ChatConnectorKeyNotice.vue';
 import { useChatModelSelection } from '~/composables/chat/useChatModelSelection';
 import { SIGN_IN_PROMPT, useSignInGate } from '~/composables/auth/useSignInGate';
 import { VIEW_ONLY_NOTICE, useViewOnlyAccess } from '~/composables/auth/useViewOnlyAccess';
-import { useChatProjectOwner } from '~/composables/projects/useChatProjectOwner';
+import { isBackgroundStreamingEnabled } from '~/utils/chat/background-job-transport';
+import { getCachedSessionContext } from '~/composables/auth/useSessionContext';
+import { useChatProjectOwner, useChatProjectToolSettings } from '~/composables/projects/useChatProjectOwner';
 import { useChatAttachmentDisplay } from '~/composables/chat/useChatAttachmentDisplay';
 import { useChatInputTheme } from '~/composables/chat/useChatInputTheme';
 import {
@@ -693,7 +706,7 @@ async function initializeEditor(replaceExisting = false) {
                 composerRevision++;
                 if (props.tabId) tabContentRevisions.set(props.tabId, (tabContentRevisions.get(props.tabId) ?? 0) + 1);
                 const nextText = ed.getText();
-                if (nextText.trim() || promptText.value.trim()) noteDraftEdit();
+                if (nextText || promptText.value) noteDraftEdit(true);
                 promptText.value = nextText;
                 if (!restoringDraft.value) scheduleDraftCapture(props.tabId);
                 autoResize();
@@ -878,6 +891,7 @@ const emit = defineEmits<{
     (e: 'stop-stream'): void; // New event for stopping the stream
     (e: 'resize', payload: { height: number }): void;
     (e: 'cancel-compaction'): void;
+    (e: 'connector-read-recovered', threadId: string): void;
 }>();
 
 const {
@@ -961,6 +975,7 @@ const MAX_IMAGES = or3Config.limits.maxFilesPerMessage;
 const composerShell = ref<{ rootElement: HTMLElement | null } | null>(null);
 
 const {
+    pendingTextImports,
     attachments,
     uploadedImages,
     largeTextBlocks,
@@ -1009,9 +1024,7 @@ const imageSettings = ref<ImageSettings>({
 const previewModels = useModelStore();
 const previewModel = computed(() => appendModelVariant(stripLegacyThinkingSuffix(selectedModel.value), modelVariant.value));
 const previewReasoning = computed(() => {
-    const id = stripLegacyThinkingSuffix(selectedModel.value);
-    const metadata = previewModels.catalog.value.find((row) => row.id === id || row.canonical_slug === id)
-        ?? previewModels.favoriteModels.value.find((row) => row.id === id || row.canonical_slug === id);
+    const { model: metadata } = previewModels.resolveKnownModel(selectedModel.value);
     return thinkingEnabled.value && modelSupportsThinking.value ? resolveReasoningConfig({ model: metadata, enabled: true, effort: reasoningEffort.value }) : undefined;
 });
 const contextPreview = useContextPreview({ threadId: () => props.threadId, draftId: promptOwnerId, model: previewModel,
@@ -1035,16 +1048,22 @@ const tabContentRevisions = new Map<string, number>();
 const restoringDraft = ref(false);
 // Empty editor bookkeeping must not compete with a saved buffer being restored.
 let draftEditRevision = 0;
+let draftTextRevision = 0;
 let draftRestoreFailed = false;
-function noteDraftEdit(): void {
+let draftHydrated = false;
+let pendingStarter: string | undefined;
+function noteDraftEdit(textChanged: boolean): void {
     draftEditRevision++;
+    if (textChanged) draftTextRevision++;
+    pendingStarter = undefined;
     draftRestoreFailed = false;
 }
 watch([promptText, () => attachments.value.slice(), () => largeTextBlocks.value.slice()],
     ([text, files, blocks], [previousText, previousFiles, previousBlocks]) => {
         composerRevision++;
         if (!restoringDraft.value && props.tabId) tabContentRevisions.set(props.tabId, (tabContentRevisions.get(props.tabId) ?? 0) + 1);
-        if (text.trim() || previousText.trim() || files.length || previousFiles.length || blocks.length || previousBlocks.length) noteDraftEdit();
+        if (text !== previousText || files.length || previousFiles.length || blocks.length || previousBlocks.length)
+            noteDraftEdit(text !== previousText);
     }, { flush: 'sync' });
 const { settings: aiSettings, ensureLoaded: ensureAiSettingsLoaded } =
     useAiSettings();
@@ -1085,6 +1104,20 @@ async function compactFromSettings() {
 }
 let draftContentLoading = false;
 let draftRestoreRevision = 0;
+// The picker belongs to this composer. Its grant can settle before the editor's first draft read.
+function requestConnectorStarter(text?: string) {
+    pendingStarter = undefined;
+    if (!text || !inputActive.value) return;
+    if (!draftHydrated || !editor.value) {
+        pendingStarter = text;
+        return;
+    }
+    if (editor.value.isEmpty && !promptText.value && !attachments.value.length && !largeTextBlocks.value.length && !pendingTextImports.value)
+        setText(text);
+}
+watch([() => props.paneId, () => props.tabId, () => props.threadId, draftAccountId, inputActive],
+    () => { pendingStarter = undefined; }, { flush: 'sync' });
+
 let draftCaptureTimer: ReturnType<typeof setTimeout> | undefined;
 
 function clearDraftCaptureTimer(): void {
@@ -1099,6 +1132,17 @@ function scheduleDraftCapture(tabId = props.tabId): void {
         draftCaptureTimer = undefined;
         captureDraft(tabId);
     }, 120);
+}
+
+function draftComposerSettings(tabId: string) {
+    return {
+        pendingPromptId: getPanePendingPrompt(tabId),
+        model: selectedModel.value,
+        modelVariant: modelVariant.value,
+        thinkingEnabled: thinkingEnabled.value,
+        reasoningEffort: reasoningEffort.value,
+        imageSettings: { ...imageSettings.value },
+    };
 }
 
 function captureDraft(tabId = props.tabId): void {
@@ -1122,14 +1166,7 @@ function captureDraft(tabId = props.tabId): void {
         missingAttachments: saved?.missingAttachments,
         attachmentRefs: saved?.attachmentRefs,
         largeTextBlocks: largeTextBlocks.value,
-        composer: {
-            pendingPromptId: getPanePendingPrompt(tabId),
-            model: selectedModel.value,
-            modelVariant: modelVariant.value,
-            thinkingEnabled: thinkingEnabled.value,
-            reasoningEffort: reasoningEffort.value,
-            imageSettings: { ...imageSettings.value },
-        },
+        composer: draftComposerSettings(tabId),
         updatedAt: Date.now(),
     }, scope);
 }
@@ -1140,6 +1177,30 @@ function saveDraftNow(): void {
     captureDraft();
     void tabDrafts.flush();
 }
+
+async function flushConnectorRecoveryDraft(): Promise<() => boolean> {
+    const readyAttachments = () => pendingTextImports.value === 0 && attachments.value.every(attachment => attachment.status === 'ready' && !!attachment.hash);
+    if (!readyAttachments()) throw new Error('Wait for draft attachments to finish saving or remove files that could not be saved.');
+    const tabId = props.tabId;
+    if (!tabId || !draftScope.db || draftContentLoading || restoringDraft.value || draftRestoreFailed)
+        throw new Error('Your draft is still loading or could not be restored. Try again from this chat.');
+    const scope = draftScope;
+    const revision = composerRevision;
+    const settings = JSON.stringify(draftComposerSettings(tabId));
+    const isCurrent = () => {
+        const active = tabDrafts.scope();
+        return !componentDisposed && inputActive.value && props.tabId === tabId && composerRevision === revision &&
+            !props.loading && !props.streaming && !restoringDraft.value && active.key === scope.key && active.db === scope.db &&
+            readyAttachments() && JSON.stringify(draftComposerSettings(tabId)) === settings &&
+            !tabDrafts.hasSaveFailure(tabId, scope);
+    };
+    clearDraftCaptureTimer();
+    captureDraft();
+    await tabDrafts.flush();
+    if (!isCurrent()) throw new Error('Your draft changed or could not be saved. Try again from this chat.');
+    return isCurrent;
+}
+
 function saveDraftWhenHidden(): void {
     if (document.visibilityState === 'hidden') saveDraftNow();
 }
@@ -1168,17 +1229,30 @@ function dismissDraftRestoreNotice(): void {
     draftRestoreNoticeId = undefined;
 }
 
+function restoreDraftItems<T>(saved: T[], before: T[], current: T[]) {
+    // Carry edits across the read without importing the previous tab's visible items.
+    const kept = saved.filter(item => !before.includes(item) || current.includes(item));
+    const added = current.filter(item => !before.includes(item) && !kept.includes(item));
+    return [...kept, ...added];
+}
+
 async function restoreDraft(tabId = props.tabId, retry = false): Promise<void> {
     const revision = ++draftRestoreRevision;
+    draftHydrated = false;
     draftRestoreFailed = false;
     if (!tabId) {
         dismissDraftRestoreNotice();
         restoringDraft.value = false;
+        draftHydrated = true;
+        requestConnectorStarter(pendingStarter);
         return;
     }
     restoringDraft.value = true;
     // The editor stays editable while saved content loads; anything typed meanwhile wins.
     const revisionBeforeLoad = draftEditRevision;
+    const textBeforeLoad = draftTextRevision;
+    const filesBeforeLoad = attachments.value.slice();
+    const blocksBeforeLoad = largeTextBlocks.value.slice();
     const promptBeforeLoad = getPanePendingPrompt(tabId);
     const scope = tabDrafts.scope();
     // Keep any earlier warning until this attempt settles, and give each failure
@@ -1186,7 +1260,8 @@ async function restoreDraft(tabId = props.tabId, retry = false): Promise<void> {
     // would also drop a same-id warning re-added in that window.
     const noticePrefix = `draft-restore-failed:${encodeURIComponent(scope.key)}:${encodeURIComponent(tabId)}:`;
     const noticeId = `${noticePrefix}${revision}`;
-    let keptTypedText = false;
+    let editedDuringRestore = false;
+    let restored = false;
     try {
         let draft: WorkspaceChatTabDraft | undefined;
         if (tabDrafts.isLoaded(tabId, scope)) {
@@ -1199,22 +1274,26 @@ async function restoreDraft(tabId = props.tabId, retry = false): Promise<void> {
         draftContentLoading = false;
         dismissDraftRestoreNotice();
         draftScope = scope;
-        keptTypedText = draftEditRevision !== revisionBeforeLoad;
-        if (!keptTypedText) {
+        editedDuringRestore = draftEditRevision !== revisionBeforeLoad;
+        // Text, attachments and pasted blocks are independently editable while IndexedDB is reading.
+        if (draftTextRevision === textBeforeLoad) {
             promptText.value = draft?.text ?? '';
+            editor.value?.commands.setContent(draft?.editorJson ?? draft?.text ?? '', { emitUpdate: false });
+        }
+        if (!editedDuringRestore && !pendingTextImports.value) {
             replaceDraft(draft?.attachments ?? [], draft?.largeTextBlocks ?? []);
-            editor.value?.commands.setContent(
-                draft?.editorJson ?? draft?.text ?? '',
-                { emitUpdate: false }
-            );
-            if (draft?.missingAttachments?.length) {
-                toast.add({
-                    title: 'Attach these files again',
-                    description: `${draft.missingAttachments.map((item) => item.name).join(', ')} could not be restored after the reload.`,
-                    color: 'warning',
-                    duration: 8000,
-                });
-            }
+        } else {
+            // Keep the intake controller and pending uploads owned by this composer.
+            attachments.value = restoreDraftItems(draft?.attachments ?? [], filesBeforeLoad, attachments.value);
+            largeTextBlocks.value = restoreDraftItems(draft?.largeTextBlocks ?? [], blocksBeforeLoad, largeTextBlocks.value);
+        }
+        if (draft?.missingAttachments?.length) {
+            toast.add({
+                title: 'Attach these files again',
+                description: `${draft.missingAttachments.map((item) => item.name).join(', ')} could not be restored after the reload.`,
+                color: 'warning',
+                duration: 8000,
+            });
         }
         if (draft?.composer) {
             // An existing thread owns its own prompt. Do not replace a selection
@@ -1247,11 +1326,12 @@ async function restoreDraft(tabId = props.tabId, retry = false): Promise<void> {
                 aiSettings.value?.defaultModelVariant
             ));
         }
+        restored = true;
     } catch {
         if (componentDisposed || revision !== draftRestoreRevision || props.tabId !== tabId) return;
         draftScope = scope;
-        keptTypedText = draftEditRevision !== revisionBeforeLoad;
-        draftRestoreFailed = !keptTypedText;
+        editedDuringRestore = draftEditRevision !== revisionBeforeLoad;
+        draftRestoreFailed = !editedDuringRestore;
         // Automatic attempts keep this tab's open warning; swapping it would stack
         // two copies while the old one animates out. A Retry click closes its own
         // toast, so a failed retry shows a fresh one.
@@ -1277,9 +1357,11 @@ async function restoreDraft(tabId = props.tabId, retry = false): Promise<void> {
         await nextTick();
         if (!componentDisposed && revision === draftRestoreRevision) {
             restoringDraft.value = false;
+            draftHydrated = restored;
+            if (restored) requestConnectorStarter(draftEditRevision === revisionBeforeLoad ? pendingStarter : undefined);
             autoResize();
             // Capture was paused while loading; what the user typed must still reach the store.
-            if (keptTypedText || (!props.threadId && getPanePendingPrompt(tabId) !== promptBeforeLoad)) {
+            if (editedDuringRestore || (!props.threadId && getPanePendingPrompt(tabId) !== promptBeforeLoad)) {
                 scheduleDraftCapture(tabId);
             }
         }
@@ -1404,36 +1486,82 @@ const invalidateContextDecision = () => { sendBlock.value = undefined; lossyPrev
 const contextTools = useToolRegistry();
 const toolsAcknowledged = ref(false);
 const compatibilityTools = useChatToolPreferences({ threadId: () => props.threadId, draftId: () => promptOwnerId.value });
-const compatibilityModel = computed(() => previewModels.catalog.value.find(model => model.id === openRouterCatalogLookupId(selectedModel.value)));
-const modelCannotReadAttachments = computed(() => {
-    return !acceptsImageInput(compatibilityModel.value) && attachments.value.some(file => file.kind === 'image');
-});
+const compatibilityModel = computed(() => previewModels.resolveKnownModel(selectedModel.value).model);
+const hasImageAttachments = computed(() => attachments.value.some(file => file.kind === 'image'));
+const modelCannotReadAttachments = computed(() =>
+    hasImageAttachments.value && !acceptsImageInput(compatibilityModel.value));
 const compatibilityConnectors = useChatConnectors({ threadId: () => props.threadId, draftId: () => promptOwnerId.value });
+const projectToolSettings = useChatProjectToolSettings(() => props.threadId);
 const workspaceModelPolicy = useWorkspaceModels().policy;
-// Same per-chat selection send preparation advertises: plugins behind the master
-// switch plus connectors granted to this chat, which the master switch does not gate.
+const selectedToolDefinitions = computed(() => contextTools.getEnabledDefinitions(
+    { workspaceId: getActiveWorkspaceId(), threadId: props.threadId ?? null },
+    compatibilityTools.preferences.value,
+));
+const needsToolCompatibility = computed(() => openRouterToolCapability(compatibilityModel.value) !== 'supported');
+const needsProjectToolPolicy = computed(() => Boolean(props.threadId) && compatibilityTools.ready.value
+    && (selectedToolDefinitions.value.length > 0 || hasConnectorGrant(compatibilityTools.preferences.value)));
+const toolPolicyError = computed(() => {
+    if (!needsToolCompatibility.value) return '';
+    if (!compatibilityTools.ready.value && compatibilityTools.error.value)
+        return 'Couldn’t load this chat’s tool settings. Reload this chat to try again.';
+    if (needsProjectToolPolicy.value && projectToolSettings.value === 'unavailable')
+        return 'Couldn’t load this chat’s project tool policy. Reload this chat to try again.';
+    return '';
+});
+const toolPolicyPending = computed(() => needsToolCompatibility.value && !toolPolicyError.value
+    && (!compatibilityTools.ready.value || (needsProjectToolPolicy.value && projectToolSettings.value === undefined)));
+const toolPolicyBlocksSend = computed(() => toolPolicyPending.value || Boolean(toolPolicyError.value));
+const canRunBackgroundTools = computed(() => {
+    const config = runtimeConfig.public;
+    if (config.ssrAuthEnabled !== true || config.sync?.enabled !== true
+        || config.backgroundStreaming?.enabled !== true || !isBackgroundStreamingEnabled(true)) return false;
+    const session = getCachedSessionContext();
+    return Boolean(session?.authenticated && session.workspace?.id);
+});
+const effectiveToolsFor = (modelId: string) => {
+    const project = projectToolSettings.value;
+    if (project === 'unavailable' || (props.threadId && project === undefined)) return [];
+    return filterTurnTools(selectedToolDefinitions.value, modelId, {
+        project, foreground: Boolean(project) || !canRunBackgroundTools.value,
+    });
+};
+const blockedToolNames = computed(() => {
+    const current = compatibilityModel.value;
+    if (!current || toolsAcknowledged.value || toolPolicyBlocksSend.value
+        || openRouterToolCapability(current) !== 'unsupported') return [];
+    return effectiveToolsFor(current.id).map(tool => tool.function.name);
+});
 const blockedToolsLabel = computed(() => {
-    if (toolsAcknowledged.value || openRouterToolCapability(compatibilityModel.value) !== 'unsupported') return '';
-    const definitions = contextTools.getEnabledDefinitions({ workspaceId: getActiveWorkspaceId(), threadId: props.threadId ?? null },
-        compatibilityTools.preferences.value);
-    if (!definitions.length) return '';
-    const connectorTools = definitions.filter(definition => contextTools.getTool(definition.function.name)?.chatOptInKey).length;
-    if (!connectorTools) return 'plugins';
-    if (connectorTools < definitions.length) return 'plugins or connectors';
-    const missing = new Set(compatibilityConnectors.missingKeys.value.map(entry => entry.id));
-    const names = compatibilityConnectors.connectors.value.filter(entry => entry.selected && !missing.has(entry.id)).map(entry => entry.name);
+    const blocked = blockedToolNames.value;
+    if (!blocked.length) return '';
+    const connectors = blocked.filter(name => contextTools.getTool(name)?.chatOptInKey);
+    if (!connectors.length) return 'plugins';
+    if (connectors.length < blocked.length) return 'plugins or connectors';
+    const names = compatibilityConnectors.connectors.value
+        .filter(entry => entry.actions.some(action => connectors.includes(action.toolName)))
+        .map(entry => entry.name);
     return names.length && names.length <= 2 ? names.join(' and ') : 'connectors';
 });
-// One model this person can already use that can, preferring the same maker and price.
-const toolModelOffer = computed(() => {
+function findModelOffer(eligible: (modelId: string) => boolean) {
     const current = compatibilityModel.value;
-    if (!blockedToolsLabel.value || !current) return undefined;
-    const images = attachments.value.some(file => file.kind === 'image');
-    const openRouterReady = connected.value || Boolean(apiKey.value) || hasInstanceKey.value;
-    return findToolCapableAlternative(previewModels.catalog.value, current, model =>
-        (isOpenAiModel(model.id) || openRouterReady) && !isModelHidden(workspaceModelPolicy.value, model.id)
-        && (!images || acceptsImageInput(model)));
+    const blocked = blockedToolNames.value;
+    if (!blocked.length || !current || !inputActive.value || signInRequired.value || viewOnly.value) return;
+    return findToolCapableAlternative(previewModels.catalog.value, current, model => {
+        if (!eligible(model.id) || !canAdmitTurnModel(model) || isModelHidden(workspaceModelPolicy.value, model.id)
+            || (hasImageAttachments.value && !model.architecture?.input_modalities?.includes('image'))) return false;
+        const tools = effectiveToolsFor(model.id);
+        return blocked.every(name => tools.some(tool => tool.function.name === name));
+    });
+}
+const hasDirectOfferCandidate = computed(() =>
+    (runtimeConfig.public.ssrAuthEnabled === true || isServerRouteAvailable())
+    && Boolean(findModelOffer(isOpenAiModel)));
+const { connection: openAiConnection } = useOpenAiKey(() => hasDirectOfferCandidate.value);
+const offerCredentialFor = (modelId: string) => turnCredentialSource(modelId, {
+    openRouter: openRouterAvailability.value, connected: connected.value, apiKey: apiKey.value,
+    openAi: isOpenAiModel(modelId) && hasDirectOfferCandidate.value ? openAiConnection.value : undefined,
 });
+const toolModelOffer = computed(() => findModelOffer(modelId => Boolean(offerCredentialFor(modelId))));
 const toolModelOfferName = computed(() => toolModelOffer.value ? formatModelName(toolModelOffer.value.name) : '');
 // Prices use the catalog's unit: dollars per 1M tokens in and out.
 const toolModelPriceChange = computed(() => {
@@ -1443,18 +1571,37 @@ const toolModelPriceChange = computed(() => {
     const next = modelPrices(offer);
     const now = modelPrices(current);
     if (next.input === null || next.output === null) return 'Price unavailable.';
-    const price = `${formatPerMillion(next.input)} in and ${formatPerMillion(next.output)} out per 1M tokens`;
+    const input = formatPerMillion(next.input);
+    const output = formatPerMillion(next.output);
+    const price = `${input} in and ${output} out per 1M tokens`;
     if (now.input === null || now.output === null) return `Costs ${price}.`;
-    if (next.input === now.input && next.output === now.output) return '';
-    const direction = next.input >= now.input && next.output >= now.output ? 'Costs more'
-        : next.input <= now.input && next.output <= now.output ? 'Costs less' : 'Price changes';
-    return `${direction}: ${price}, instead of ${formatPerMillion(now.input)} and ${formatPerMillion(now.output)}.`;
+    const previousInput = formatPerMillion(now.input);
+    const previousOutput = formatPerMillion(now.output);
+    const inputChange = input === previousInput ? 0 : next.input - now.input;
+    const outputChange = output === previousOutput ? 0 : next.output - now.output;
+    if (!inputChange && !outputChange) return '';
+    const direction = inputChange >= 0 && outputChange >= 0 ? 'Costs more'
+        : inputChange <= 0 && outputChange <= 0 ? 'Costs less' : 'Price changes';
+    return `${direction}: ${price}, instead of ${previousInput} and ${previousOutput}.`;
+});
+const toolModelBillingChange = computed(() => {
+    const offer = toolModelOffer.value;
+    const current = compatibilityModel.value;
+    if (!offer || !current || isOpenAiModel(offer.id) === isOpenAiModel(current.id)) return '';
+    const provider = isOpenAiModel(offer.id) ? 'OpenAI' : 'OpenRouter';
+    return offerCredentialFor(offer.id) === 'instance'
+        ? `Uses this workspace’s ${provider} key.`
+        : `Uses your ${provider} key.`;
 });
 const compatibilityNotice = ref<HTMLElement | null>(null);
 // Either choice removes the notice, so the draft takes focus back.
 function resolveToolBlock(modelId?: string) {
-    if (modelId) chooseForThisChat(modelId);
-    else toolsAcknowledged.value = true;
+    if (modelId) {
+        if (toolModelOffer.value?.id !== modelId) return;
+        chooseForThisChat(modelId);
+    } else {
+        toolsAcknowledged.value = true;
+    }
     editor.value?.commands.focus('end');
 }
 const toolCompatibilityMessage = computed(() => {
@@ -1462,9 +1609,12 @@ const toolCompatibilityMessage = computed(() => {
     const name = compatibilityModel.value ? formatModelName(compatibilityModel.value.name) : 'This model';
     return `${name} can’t use ${blockedToolsLabel.value}.${toolModelOffer.value ? ` ${toolModelOfferName.value} can.` : ''}`;
 });
-const modelCompatibilityMessage = computed(() => modelCannotReadAttachments.value
-    ? 'This model cannot read these attachments. Choose another model or remove the attachments.'
-    : toolCompatibilityMessage.value);
+const modelCompatibilityMessage = computed(() => {
+    if (!modelCannotReadAttachments.value) return toolCompatibilityMessage.value;
+    return toolCompatibilityMessage.value
+        ? `This model can’t read these images. ${toolCompatibilityMessage.value}`
+        : 'This model can’t read these images. Choose another model or remove the images.';
+});
 watch([selectedModel, () => props.threadId], () => { toolsAcknowledged.value = false; });
 watch([() => props.threadId, () => props.contextRevision, selectedModel, modelVariant,
     thinkingEnabled, reasoningEffort, promptText, stagedPromptId, promptSelectionRevision, aiSettings,
@@ -1489,7 +1639,8 @@ async function handleSend(decision: { inspectLossyRequest?: boolean; lossyConfir
 }
 const performSend = async (decision: { inspectLossyRequest?: boolean; lossyConfirmation?: import('~/utils/chat/lossy-request').LossyRequestPreview }, explicitText?: string): Promise<SendResult> => {
     const independent = explicitText !== undefined;
-    if (props.loading) return { status: 'rejected', reason: 'busy' };
+    if (props.loading || toolPolicyPending.value) return { status: 'rejected', reason: 'busy' };
+    if (toolPolicyError.value) return { status: 'rejected', reason: 'unavailable', error: toolPolicyError.value };
     if (viewOnly.value) return { status: 'rejected', reason: 'unavailable' };
     if (!online.value) {
         return {

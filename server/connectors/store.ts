@@ -1,0 +1,94 @@
+import { randomUUID } from 'node:crypto';
+import { useRuntimeConfig } from '#imports';
+import type { H3Event } from 'h3';
+import type { CloudConnectorAction } from '~~/shared/chat/cloud-connectors';
+import { getWorkspaceSettingsStore } from '../admin/stores/registry';
+import { getActiveSecretStore, type SecretMeta } from '../secrets/registry';
+import { changed, connectorFailure, type ConnectorAccess } from './access';
+
+export type Service = {
+    id: string; revision: string; name: string; url: string; clientId?: string; issuer?: string;
+    actions: CloudConnectorAction[]; selectedActions: string[]; lastTestedAt: number | null;
+};
+export type Member = {
+    grant: string | null; status: 'connected' | 'disconnecting' | 'disconnected' | 'expired';
+    account: string | null; accountId: string | null; lastUsedAt?: number;
+    failedTest?: { status: 'temporary-failure' | 'incompatible'; credentialId: string; credentialRevision: number };
+};
+export type OAuthEndpoints = { issuer: string; token: string; revocation?: string; userinfo?: string };
+export type Credential = {
+    grant: string; accessToken: string; refreshToken?: string; expiresAt?: number; oauth?: OAuthEndpoints;
+};
+const catalogKey = 'chat.connectors.catalog';
+export const memberKey = (id: string, userId: string) => `chat.connectors.member.${id}.${userId}`;
+export const grantsKey = (threadId: string, userId: string) => `chat.connectors.grants.${userId}.${threadId}`;
+const name = 'credential';
+
+export function openSettings(event: H3Event, access: ConnectorAccess) {
+    const settings = getWorkspaceSettingsStore(event);
+    return {
+        async read<T>(key: string, fallback: T) {
+            const raw = await settings.get(access.workspaceId, key);
+            return { raw, value: raw === null ? fallback : JSON.parse(raw) as T };
+        },
+        async write<T>(key: string, previous: string | null, value: T) {
+            if (!settings.compareAndSet)
+                throw connectorFailure('temporary-failure');
+            if (!await settings.compareAndSet(access.workspaceId, key, previous, JSON.stringify(value))) throw changed();
+        },
+    };
+}
+
+export const openCatalog = (settings: ReturnType<typeof openSettings>) => settings.read<Service[]>(catalogKey, []);
+export async function updateCatalog(settings: ReturnType<typeof openSettings>, previous: Awaited<ReturnType<typeof openCatalog>>, services: Service[]) {
+    await settings.write(catalogKey, previous.raw, services);
+}
+
+export const emptyMember: Member = { grant: null, status: 'disconnected', account: null, accountId: null };
+export function connectedMember(previous: Member, account: string | null, accountId: string | null): Member {
+    return { grant: accountId && previous.accountId === accountId && previous.grant ? previous.grant : randomUUID(),
+        status: 'connected', account, accountId, lastUsedAt: previous.lastUsedAt };
+}
+
+// A missing or deleted vault entry can leave the member marked connected until the next operation.
+export function assertReconnectable(member: Member, credential: SecretMeta | null) {
+    if (member.status === 'disconnecting' || (member.status === 'connected' && credential?.state === 'available'))
+        throw changed();
+}
+
+function vaultError(error: unknown): never {
+    if ((error as { code?: string } | null)?.code === 'revision_conflict') throw changed();
+    throw connectorFailure('vault-unavailable');
+}
+export function openVault(access: ConnectorAccess, id: string) {
+    let active;
+    try { active = getActiveSecretStore(); } catch (error) { vaultError(error); }
+    const namespace = useRuntimeConfig().secrets.namespace;
+    if (!active || !namespace) throw connectorFailure('vault-unavailable');
+    const store = active;
+    const scope = { namespace, ownerUserId: access.userId, workspaceId: access.workspaceId, consumerId: '@or3.connector.' + id };
+    const context = { actorId: access.userId };
+    const inspect = () => store.inspect({ scope, name }, context).catch(vaultError);
+    return {
+        available: () => store.available(context).catch(vaultError),
+        inspect,
+        async resolve(ref: { id: string; revision: number }) {
+            try {
+                const { value, meta } = await store.resolve({ scope, selector: { ref } }, context);
+                return { credential: JSON.parse(value) as Credential, meta };
+            } catch (error) {
+                if ((error as { code?: string } | null)?.code !== 'not_found') vaultError(error);
+                const latest = await inspect();
+                if (latest?.state !== 'available') return { credential: null, meta: latest };
+                if (latest.ref.id !== ref.id || latest.ref.revision !== ref.revision) throw changed();
+                vaultError(error);
+            }
+        },
+        async put(value: Credential, expectedRevision: number) {
+            return store.put({ scope, name, value: JSON.stringify(value), expectedRevision }, context).catch(vaultError);
+        },
+        async delete(expectedRevision: number) {
+            await store.delete({ scope, name, expectedRevision }, context).catch(vaultError);
+        },
+    };
+}

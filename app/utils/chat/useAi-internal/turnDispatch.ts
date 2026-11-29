@@ -54,7 +54,7 @@ export function createTurnDispatch(ports: {
     const runPreparedNative = ports.executeNative;
     return async function dispatchTurn(requestScope: ChatRequest, preparation: PreparedTurn,
         userDbMsg: Awaited<ReturnType<typeof appendMessageToDb>>, assistantDbMsg: StoredMessage, requestThreadId: string,
-        stopAcceptanceHeartbeat: () => void): Promise<SendResult> {
+        stopAcceptanceHeartbeat: () => void, persistConnectorDraft = false): Promise<SendResult> {
         const { requestId, content, sendMessagesParams, workspaceGeneration, preparationSignal, ownsPreparation,
             outgoing, persistedUserText } = preparation.turn;
         const { preparationHookNames, ownsFilterChain, preparationErrors, recordPreparationFilter } = preparation.hookState;
@@ -74,6 +74,10 @@ export function createTurnDispatch(ports: {
         let terminalResult: SendResult | undefined;
         try {
             currentModelId = modelId;
+            if (persistConnectorDraft) {
+                const { persistCloudDraftGrants } = await import('~/utils/connectors/cloud-client');
+                await persistCloudDraftGrants(requestThreadId, preparation.model.chatToolPreferences, preparationSignal);
+            }
 
             const newStreamId = requestScope.streamId!;
             requestScope.streamId = newStreamId;

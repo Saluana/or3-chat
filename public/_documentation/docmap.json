@@ -826,7 +826,7 @@
                     "title": "Cloud credentials and secret store",
                     "category": "Providers",
                     "order": 10,
-                    "summary": "Configure credential custody, the local vault, account connections, and recovery."
+                    "summary": "Configure the local vault, account and chat connector custody, and recovery."
                 },
                 {
                     "name": "admin-customer-operations.md",
@@ -991,7 +991,7 @@
                     "category": "Reference",
                     "categoryOrder": 3,
                     "order": 4,
-                    "summary": "Connect a static OR3 Chat browser to a read-only MCP service with per-chat grants, project tool policy, bounded MCP 2025-06-18 sessions and saved sources."
+                    "summary": "Connect static or Cloud OR3 Chat to MCP services with per-member Test status and last use, the draft-aware static Microsoft Learn preset, per-chat grants, canonical Cloud chat checks, project-aware model offers, saved sources, same-account Cloud read recovery with draft and attachment preservation, and calendar invitations with synced review checks, replacement times, fresh approval for retries, selected times on unconfirmed invitations, and cross-browser receipt recovery without contacting the calendar on open."
                 },
                 {
                     "name": "runtime-and-security.md",

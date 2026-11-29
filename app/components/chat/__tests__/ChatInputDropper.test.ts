@@ -4,7 +4,7 @@ import Dexie from 'dexie';
 import { File as NativeFile } from 'node:buffer';
 import { getDb, setActiveWorkspaceDb, evictWorkspaceDb } from '~/db/client';
 import { persistAttachment } from '../file-upload-utils';
-import { mount, enableAutoUnmount, flushPromises } from '@vue/test-utils';
+import { mount, enableAutoUnmount, flushPromises, type VueWrapper } from '@vue/test-utils';
 enableAutoUnmount(afterEach);
 import ChatInputDropper from '../ChatInputDropper.vue';
 import { ref } from 'vue';
@@ -161,6 +161,13 @@ function deferred<T>() {
         reject = rejectPromise;
     });
     return { promise, resolve, reject };
+}
+
+async function waitForSendEnabled(wrapper: VueWrapper): Promise<void> {
+    // Tool preferences load from IndexedDB independently of Vue ticks and draft settings.
+    await vi.waitFor(() => {
+        expect(wrapper.get<HTMLButtonElement>('[aria-label="Send message"]').element.disabled).toBe(false);
+    });
 }
 
 async function clearDraftFixtures(): Promise<void> {
@@ -379,6 +386,7 @@ describe('ChatInputDropper', () => {
             await flushPromises();
             const vm = wrapper.vm as unknown as { setText: (text: string) => void; triggerSend: () => Promise<SendResult> };
             vm.setText('Source-only draft');
+            await waitForSendEnabled(wrapper);
             const send = vm.triggerSend(); await entered.promise;
             if (transition === 'tab') await wrapper.setProps({ tabId: 'destination-tab', threadId: 'destination' });
             else if (transition === 'workspace') setActiveWorkspaceDb(`composer-destination-${crypto.randomUUID()}`);
@@ -396,7 +404,9 @@ describe('ChatInputDropper', () => {
         try {
             await flushPromises();
             const vm = wrapper.vm as unknown as { setText: (text: string) => void; triggerSend: () => Promise<SendResult> };
-            vm.setText('Clicked draft'); const send = vm.triggerSend(); await entered.promise;
+            vm.setText('Clicked draft');
+            await waitForSendEnabled(wrapper);
+            const send = vm.triggerSend(); await entered.promise;
             vm.setText('Next unsent draft'); gate.resolve(); await send;
             expect(wrapper.emitted('send')?.[0]?.[0]).toMatchObject({ text: 'Clicked draft' });
             beforeSendAction.apply = undefined;
@@ -471,7 +481,7 @@ describe('ChatInputDropper', () => {
             expect(useWorkspaceTabDrafts().read('source-tab')?.text).toBe('Fresh source draft');
             settings.resolve();
             await wrapper.setProps({ tabId: 'source-tab', threadId: 'source' });
-            await wrapper.vm.$nextTick();
+            await waitForSendEnabled(wrapper);
             await (wrapper.vm as unknown as { triggerSend: () => Promise<SendResult> }).triggerSend();
             expect(wrapper.emitted('send')?.[0]?.[0]).toMatchObject({ text: 'Fresh source draft' });
         } finally {
@@ -509,7 +519,7 @@ describe('ChatInputDropper', () => {
             await wrapper.setProps({ tabId: 'child-tab', threadId: undefined });
             settings.resolve();
             await settings.promise;
-            await wrapper.vm.$nextTick();
+            await waitForSendEnabled(wrapper);
             await (wrapper.vm as unknown as { triggerSend: () => Promise<SendResult> }).triggerSend();
             expect(wrapper.emitted('send')?.[0]?.[0]).toMatchObject({
                 text: 'Child draft',
@@ -702,6 +712,7 @@ describe('ChatInputDropper', () => {
         try {
             await flushPromises();
             vm.setText('Same words');
+            await waitForSendEnabled(wrapper);
             const send = vm.triggerSend();
             await vi.waitFor(() => expect(wrapper.emitted('send')).toHaveLength(1));
             // The user keeps writing while the first request is still being admitted,
@@ -1109,6 +1120,7 @@ describe('ChatInputDropper', () => {
             triggerSend: () => Promise<SendResult>;
         };
         vm.setText('Bro');
+        await waitForSendEnabled(wrapper);
 
         let terminalSettled = false;
         const send = vm.triggerSend().then((result) => {
