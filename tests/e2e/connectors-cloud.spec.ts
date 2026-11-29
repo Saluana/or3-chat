@@ -171,6 +171,7 @@ test('Cloud connectors keep separate accounts and recover custody without browse
         expect(await operation('calendar-hint', { readOnly: 'true' })).toBe(true);
         await row(page).getByRole('button', { name: 'Test Team Notes' }).click();
         await expect(row(page).getByText('Not used yet', { exact: true })).toBeVisible();
+        await row(page).getByRole('button', { name: 'Configure Team Notes' }).click();
         // The first successful check turns on every read.
         await expect(row(page).getByRole('switch', { name: 'Search notes' })).toBeChecked();
         await expect(row(page).getByRole('switch', { name: 'Read private notes' })).toBeChecked();

@@ -4,6 +4,8 @@ export const microsoftLearn = {
     url: 'https://learn.microsoft.com/api/mcp',
     task: 'Find answers in Microsoft documentation',
     starter: 'Use Microsoft Learn to explain how Azure Blob Storage works.',
+    description: 'Microsoft documentation, learning paths and code examples.',
+    capabilities: ['Search', 'Code examples', 'Documentation'],
 };
 
 export function isMicrosoftLearn(connector: { cloud: boolean; url: string }) {

@@ -160,10 +160,12 @@ async function addConnector(page: Page, name: string, fixture: Fixture, sessionK
     const panel = dashboard(page);
     await connectDraft(page, name, fixtures[fixture], sessionKey);
     if (fixture === 'open' || fixture === 'keyed') {
-        // A passing connect returns to the list with every read turned on.
+        // A passing connect opens its settings with every read turned on.
         await expect(row(page, name).getByRole('status').getByText('Ready', { exact: true })).toBeVisible();
         await expect(row(page, name).getByRole('switch', { name: 'Search notes' })).toBeChecked();
         await expect(row(page, name).getByText('Not used yet', { exact: true })).toBeVisible();
+        await button(page, 'Back to Connectors').click();
+        await expect(row(page, name).getByRole('button', { name: `Configure ${name}`, exact: true })).toBeVisible();
     } else {
         await expect(panel.getByRole('alert')).toContainText(fixture === 'incompatible'
             ? 'offers nothing OR3 can use in chat' : `Couldn’t reach ${name}`);
@@ -812,6 +814,7 @@ test('Calendar · model proposal and lost reply recover without resending', asyn
     await changeCalendar(page, fixture, { wrongWriteHint: true });
     await openDashboard(page);
     await button(page, `Test ${calendarName}`).click();
+    await button(page, `Configure ${calendarName}`).click();
     await expect(row(page, calendarName).getByRole('switch', { name: 'Find times', exact: true })).toBeChecked();
     await expect(row(page, calendarName).getByRole('switch', { name: /^Send invitations/ })).toHaveCount(0);
     expect((await evidence.counts('after testing the changed calendar again', fixture)).calendar).toEqual(recovered.calendar);
@@ -946,6 +949,7 @@ test('Calendar · proposals honor read grants and private drafts require a conne
     await expect.soft(review(page)).toHaveCount(0);
 
     await openDashboard(page);
+    await button(page, `Configure ${calendarName}`).click();
     const findTimes = row(page, calendarName).getByRole('switch', { name: 'Find times', exact: true });
     await findTimes.click();
     await expect(findTimes).toBeChecked();

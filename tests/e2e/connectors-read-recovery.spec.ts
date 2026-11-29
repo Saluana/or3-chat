@@ -92,6 +92,7 @@ async function setupChat(page: Page, baseURL: string, name: string, resource: st
     await expect(input(page)).toBeVisible();
     await openConnectors(page);
     await connector(page, name).getByRole('button', { name: 'Test ' + name }).click();
+    await connector(page, name).getByRole('button', { name: 'Configure ' + name }).click();
     // The first successful check turns on every read.
     await expect(connector(page, name).getByRole('switch', { name: 'Search notes' })).toBeChecked();
     await button(page, 'Close dashboard').click();

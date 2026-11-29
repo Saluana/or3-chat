@@ -92,6 +92,7 @@ async function connectCalendar(page: Page) {
     await expect(page).toHaveURL(/connector-sign-in=connected/);
     await openConnectors();
     await row.getByRole('button', { name: `Test ${name}`, exact: true }).click();
+    await row.getByRole('button', { name: `Configure ${name}`, exact: true }).click();
     // Reads start on after the first check; sending must be chosen.
     await expect(row.getByRole('switch', { name: 'Find times', exact: true })).toBeChecked();
     const send = row.getByRole('switch', { name: /^Send invitations/ });

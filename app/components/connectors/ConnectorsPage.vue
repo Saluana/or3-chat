@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue';
+import { useElementSize } from '@vueuse/core';
 import DashboardListRow from '~/components/dashboard/DashboardListRow.vue';
 import { DASHBOARD_SUBPAGE_KEY } from '~/core/dashboard/dashboard-navigation-types';
 import { useConnectors, type ConnectorTestStatus } from '~/composables/connectors/useConnectors';
@@ -26,16 +27,41 @@ const backIcon = useIcon('ui.chevron.left');
 const formId = useId();
 const addRowId = `${formId}-add`;
 const cardId = (id: string) => `${formId}-connector-${id}`;
+const tileId = (id: string) => `${formId}-tile-${id}`;
 
-// The dashboard shell owns the title and back link while a form is open.
+// The dashboard shell owns the title and back link while a form or a connector's settings are open.
 const subpage = inject(DASHBOARD_SUBPAGE_KEY, null);
-const view = ref<'list' | 'add'>('list');
-watch(view, current => {
-    if (subpage) subpage.value = current === 'add' ? { title: 'Add a custom connector', back: () => void cancelAdd() } : null;
+const view = ref<'list' | 'add' | 'configure'>('list');
+const configuringId = ref<string | null>(null);
+const configuring = computed(() => connectors.value.find(item => item.id === configuringId.value));
+watch([view, () => configuring.value?.name], ([current, name]) => {
+    if (!subpage) return;
+    subpage.value = current === 'add' ? { title: 'Add a custom connector', back: () => void cancelAdd() }
+        : current === 'configure' && name ? { title: name, back: () => void closeConfigure() } : null;
+});
+// A removed connector has no settings page to stay on.
+watch(configuring, current => {
+    if (view.value === 'configure' && !current) view.value = 'list';
 });
 onBeforeUnmount(() => {
     if (subpage) subpage.value = null;
 });
+
+async function openConfigure(id: string) {
+    configuringId.value = id;
+    confirmingRemove.value = null;
+    view.value = 'configure';
+    await nextTick();
+    document.getElementById(cardId(id))?.focus();
+}
+
+async function closeConfigure() {
+    const id = configuringId.value;
+    confirmingRemove.value = null;
+    view.value = 'list';
+    await nextTick();
+    if (id) document.getElementById(tileId(id))?.focus();
+}
 
 const rowErrors = ref<Record<string, string>>({});
 const rowNotes = ref<Record<string, string>>({});
@@ -114,6 +140,54 @@ function showActions(connector: Connector) {
     return canManage.value && connector.compatibility === 'compatible' && connector.actions.length > 0;
 }
 
+/** Initials stand in for a logo: "Team Notes" → "TN", "Calendar" → "CA". */
+function monogram(name: string) {
+    const words = name.trim().split(/\s+/).filter(Boolean);
+    const [first = '?', second] = words;
+    const letters = second ? [Array.from(first)[0], Array.from(second)[0]] : Array.from(first).slice(0, 2);
+    return letters.join('').toLocaleUpperCase();
+}
+
+// The browser already talks to a static connector's address, so its own icon can stand in for a logo.
+// Cloud connectors run on the server; the browser never contacts them, so they keep initials.
+const failedLogos = ref(new Set<string>());
+function logoUrl(connector: Connector) {
+    if (connector.cloud || failedLogos.value.has(connector.id)) return undefined;
+    try { return new URL('/favicon.ico', connector.url).href; } catch { return undefined; }
+}
+function logoFailed(id: string) {
+    failedLogos.value = new Set(failedLogos.value).add(id);
+}
+
+// Narrow panels fold Disconnect into the menu so the card keeps one row of actions.
+const page = ref<HTMLElement | null>(null);
+const { width: pageWidth } = useElementSize(page);
+const narrow = computed(() => pageWidth.value > 0 && pageWidth.value < 560);
+
+/** Short labels for what this connector can do in chat right now. */
+function enabledActions(connector: Connector) {
+    return connector.actions.filter(action => connector.selectedActions.includes(action.name))
+        .map(action => connectorActionCopy(connector, action).label.replace(/ — asks you first$/, ''));
+}
+
+function actionIcon(label: string) {
+    const text = label.toLowerCase();
+    if (/send|invit|message|post/.test(text)) return 'i-lucide-send';
+    if (/time|calendar|schedul/.test(text)) return 'i-lucide-calendar';
+    if (/code/.test(text)) return 'i-lucide-code';
+    if (/search|find|look/.test(text)) return 'i-lucide-search';
+    if (/read|page|document|file|note/.test(text)) return 'i-lucide-file-text';
+    return 'i-lucide-sparkles';
+}
+
+function moreItems(connector: Connector) {
+    const items: { label: string; icon: string; color?: 'error'; onSelect: () => void }[] = [];
+    if (narrow.value && canDisconnect(connector)) items.push({ label: connector.disconnectPending ? 'Retry disconnecting' : 'Disconnect',
+        icon: 'i-lucide-unplug', onSelect: () => void disconnect(connector) });
+    if (!connector.cloud) items.push({ label: 'Remove', icon: 'i-lucide-trash-2', color: 'error', onSelect: () => { confirmingRemove.value = connector.id; } });
+    return items;
+}
+
 // Add a custom connector: describe it, confirm trust, then connect (save and check) in one step.
 const draft = ref({ name: '', url: '', auth: 'none' as 'none' | 'key', key: '', clientId: '', issuer: '', trusted: false });
 const authOptions = [
@@ -162,11 +236,11 @@ async function closeAdd(focusId?: string) {
 
 /** A connector that failed its check stays listed with its state, so it can be retried or removed. */
 function cancelAdd() {
-    return closeAdd(added.value ? cardId(added.value.id) : undefined);
+    return closeAdd(added.value ? tileId(added.value.id) : undefined);
 }
 
 watch(cloudMode, () => {
-    if (view.value === 'add') void closeAdd();
+    if (view.value !== 'list') void closeAdd();
 });
 
 function editDraft() {
@@ -219,8 +293,10 @@ async function submitDraft() {
         // A deliberately cleared key stays cleared until a keyed check succeeds.
         if (keyVerified) keyEdited = false;
         if (status === 'ready') {
+            // Land on its settings: reads are already on, and anything that changes data is off.
             draft.value.key = '';
-            await closeAdd(cardId(id));
+            addSession++;
+            await openConfigure(id);
             return;
         }
         if (status === 'needs-key' && draft.value.auth === 'none') draft.value.auth = 'key';
@@ -234,74 +310,71 @@ async function submitDraft() {
 </script>
 
 <template>
-    <div class="dashboard-page-frame connectors-page text-sm">
+    <div ref="page" class="dashboard-page-frame connectors-page text-sm">
         <p v-if="!ready" class="supporting-text opacity-70" role="status">Loading connectors…</p>
         <p v-else-if="!supported" class="supporting-text">Connectors aren’t available on this site yet.</p>
 
-        <template v-else-if="view === 'list'">
-            <p v-if="error || signInError" class="dashboard-list-footnote text-error" role="alert">{{ error || signInError }}</p>
-            <section v-if="connectors.length" class="dashboard-list-group connectors-cards" aria-label="Your connectors">
-                <div
-                    v-for="connector in displayConnectors"
-                    :id="cardId(connector.id)"
-                    :key="connector.id"
-                    class="dashboard-list connectors-card"
-                    role="group"
-                    :aria-label="connector.name"
-                    tabindex="-1"
-                >
-                    <DashboardListRow static icon="i-lucide-plug" :label="connector.name">
-                        <span class="connectors-meta">
-                            <span v-if="connector.account">Signed in as {{ connector.account }}</span>
-                            <time
-                                v-if="connector.lastUsedAt"
-                                :datetime="new Date(connector.lastUsedAt).toISOString()"
-                                :title="new Date(connector.lastUsedAt).toLocaleString()"
-                            >{{ connectorLastUsed(connector.lastUsedAt) }}</time>
-                            <span v-else>Not used yet</span>
+        <template v-else-if="view === 'configure' && configuring">
+            <div
+                v-for="connector in [configuring!]"
+                :id="cardId(connector.id)"
+                :key="connector.id"
+                class="connectors-detail"
+                role="group"
+                :aria-label="connector.name"
+                tabindex="-1"
+            >
+                <div class="dashboard-list">
+                    <div class="dashboard-list-row connectors-status-row">
+                        <span class="connectors-logo" aria-hidden="true">
+                            <img v-if="logoUrl(connector)" :src="logoUrl(connector)" alt="" referrerpolicy="no-referrer" @error="logoFailed(connector.id)">
+                            <template v-else>{{ monogram(connector.name) }}</template>
                         </span>
-                        <template #trailing>
-                            <span class="connectors-row-actions">
-                                <span role="status" class="connectors-state" :data-tone="connectorStatusBadge[connector.status].color">
-                                    <span class="connectors-state-dot" aria-hidden="true" />{{ connectorStatusBadge[connector.status].label }}
-                                </span>
-                                <UButton
-                                    :disabled="connector.cloud && ((!connector.grant && connector.status !== 'vault-unavailable') || connector.disconnectPending || connector.status === 'sign-in-expired')"
-                                    size="sm"
-                                    color="neutral"
-                                    variant="outline"
-                                    label="Test"
-                                    :aria-label="`Test ${connector.name}`"
-                                    :loading="connector.testing"
-                                    @click="test(connector)"
-                                />
+                        <span class="dashboard-list-text">
+                            <span role="status" class="self-start">
+                                <UBadge size="md" variant="soft" :color="connectorStatusBadge[connector.status].color">
+                                    {{ connectorStatusBadge[connector.status].label }}
+                                </UBadge>
                             </span>
-                        </template>
-                    </DashboardListRow>
-
+                            <span class="connectors-tile-meta">
+                                <span v-if="connector.account">Signed in as {{ connector.account }}</span>
+                                <time
+                                    v-if="connector.lastUsedAt"
+                                    :datetime="new Date(connector.lastUsedAt).toISOString()"
+                                    :title="new Date(connector.lastUsedAt).toLocaleString()"
+                                >{{ connectorLastUsed(connector.lastUsedAt) }}</time>
+                                <span v-else>Not used yet</span>
+                            </span>
+                        </span>
+                        <UButton
+                            :disabled="connector.cloud && ((!connector.grant && connector.status !== 'vault-unavailable') || connector.disconnectPending || connector.status === 'sign-in-expired')"
+                            size="sm"
+                            color="neutral"
+                            variant="outline"
+                            icon="i-lucide-play"
+                            label="Test"
+                            :aria-label="`Test ${connector.name}`"
+                            :loading="connector.testing"
+                            @click="test(connector)"
+                        />
+                    </div>
                     <div v-if="hint(connector) || rowNote(connector) || showKeyForm(connector)" class="connectors-card-section">
                         <p v-if="hint(connector)" class="connectors-hint">{{ hint(connector) }}</p>
+                        <p v-if="rowNote(connector)" role="status" class="connectors-hint">{{ rowNote(connector) }}</p>
                         <ConnectorKeyForm v-if="showKeyForm(connector)" :connector="connector" />
                     </div>
-                    <p role="status" class="connectors-hint connectors-note" :class="{ 'sr-only': !rowNote(connector) }">
-                        {{ rowNote(connector) }}
-                    </p>
+                </div>
 
-                    <div
-                        v-if="showActions(connector)"
-                        class="connectors-card-section connectors-actions"
-                        role="group"
-                        :aria-labelledby="`${cardId(connector.id)}-actions`"
-                    >
-                        <p :id="`${cardId(connector.id)}-actions`" class="connectors-caption">What people can use in chat</p>
-                        <label
-                            v-for="action in connector.actions"
-                            :key="action.name"
-                            class="connectors-action"
-                        >
-                            <span class="connectors-action-text">
-                                <span class="connectors-action-label">{{ connectorActionCopy(connector, action).label }}</span>
-                                <span v-if="connectorActionCopy(connector, action).description" class="connectors-action-description">
+                <section v-if="showActions(connector)" class="dashboard-list-group" :aria-labelledby="`${cardId(connector.id)}-actions`">
+                    <h3 :id="`${cardId(connector.id)}-actions`" class="dashboard-list-heading">What people can use in chat</h3>
+                    <div class="dashboard-list">
+                        <label v-for="action in connector.actions" :key="action.name" class="dashboard-list-row connectors-switch-row">
+                            <span class="dashboard-list-icon" aria-hidden="true">
+                                <UIcon :name="actionIcon(connectorActionCopy(connector, action).label)" class="size-5" />
+                            </span>
+                            <span class="dashboard-list-text">
+                                <span class="dashboard-list-label">{{ connectorActionCopy(connector, action).label }}</span>
+                                <span v-if="connectorActionCopy(connector, action).description" class="dashboard-list-description connectors-clamp">
                                     {{ connectorActionCopy(connector, action).description }}
                                 </span>
                             </span>
@@ -312,62 +385,179 @@ async function submitDraft() {
                             />
                         </label>
                     </div>
+                </section>
 
-                    <p v-if="rowErrors[connector.id]" class="connectors-card-error" role="alert">{{ rowErrors[connector.id] }}</p>
+                <p v-if="rowErrors[connector.id]" class="dashboard-list-footnote text-error" role="alert">{{ rowErrors[connector.id] }}</p>
 
-                    <div v-if="showFooter(connector)" class="connectors-card-footer">
-                        <template v-if="confirmingRemove === connector.id">
-                            <span class="connectors-hint connectors-confirm">Remove {{ connector.name }} from this device?</span>
-                            <UButton size="sm" color="neutral" variant="ghost" label="Cancel" @click="confirmingRemove = null" />
-                            <UButton size="sm" color="error" variant="soft" :label="`Remove ${connector.name}`" @click="remove(connector)" />
-                        </template>
-                        <template v-else>
+                <div v-if="canDisconnect(connector) || !connector.cloud" class="dashboard-list">
+                    <DashboardListRow
+                        v-if="canDisconnect(connector)"
+                        icon="i-lucide-unplug"
+                        :label="connector.disconnectPending ? 'Retry disconnecting' : 'Disconnect'"
+                        :description="connector.cloud ? 'Signs you out of this service' : 'Stops chats from using it until you reconnect'"
+                        :aria-label="connector.disconnectPending ? `Retry disconnecting ${connector.name}` : `Disconnect ${connector.name}`"
+                        @click="disconnect(connector)"
+                    ><template #trailing><span /></template></DashboardListRow>
+                    <div v-if="confirmingRemove === connector.id" class="dashboard-list-row connectors-confirm-row">
+                        <span class="dashboard-list-text">
+                            <span class="dashboard-list-label">Remove {{ connector.name }}?</span>
+                            <span class="dashboard-list-description">It disappears from this device and from every chat.</span>
+                        </span>
+                        <UButton size="sm" color="neutral" variant="ghost" label="Cancel" @click="confirmingRemove = null" />
+                        <UButton size="sm" color="error" variant="soft" :label="`Remove ${connector.name}`" @click="remove(connector)" />
+                    </div>
+                    <DashboardListRow
+                        v-else-if="!connector.cloud"
+                        danger
+                        icon="i-lucide-trash-2"
+                        label="Remove"
+                        :aria-label="`Remove ${connector.name}`"
+                        @click="confirmingRemove = connector.id"
+                    ><template #trailing><span /></template></DashboardListRow>
+                </div>
+            </div>
+        </template>
+
+        <template v-else-if="view !== 'add'">
+            <p v-if="error || signInError" class="dashboard-list-footnote text-error" role="alert">{{ error || signInError }}</p>
+            <section v-if="connectors.length" class="connectors-section" aria-label="Your connectors">
+                <h3 class="connectors-section-title" aria-hidden="true">
+                    Your connectors <span class="connectors-section-count">{{ connectors.length }}</span>
+                </h3>
+                <div
+                    v-for="connector in displayConnectors"
+                    :id="tileId(connector.id)"
+                    :key="connector.id"
+                    class="connectors-tile"
+                    role="group"
+                    :aria-label="connector.name"
+                    tabindex="-1"
+                >
+                    <span class="connectors-logo" aria-hidden="true">
+                        <img v-if="logoUrl(connector)" :src="logoUrl(connector)" alt="" referrerpolicy="no-referrer" @error="logoFailed(connector.id)">
+                        <template v-else>{{ monogram(connector.name) }}</template>
+                    </span>
+                    <div class="connectors-tile-body">
+                        <div class="connectors-tile-title">
+                            <span class="connectors-tile-name">{{ connector.name }}</span>
+                            <span role="status">
+                                <UBadge size="md" variant="soft" :color="connectorStatusBadge[connector.status].color">
+                                    {{ connectorStatusBadge[connector.status].label }}
+                                </UBadge>
+                            </span>
+                        </div>
+                        <span v-if="connector.account" class="connectors-tile-account">Signed in as {{ connector.account }}</span>
+                        <span class="connectors-tile-meta">
+                            <UIcon name="i-lucide-clock" class="size-3.5 shrink-0" aria-hidden="true" />
+                            <time
+                                v-if="connector.lastUsedAt"
+                                :datetime="new Date(connector.lastUsedAt).toISOString()"
+                                :title="new Date(connector.lastUsedAt).toLocaleString()"
+                            >{{ connectorLastUsed(connector.lastUsedAt) }}</time>
+                            <span v-else>Not used yet</span>
+                        </span>
+                        <ul v-if="enabledActions(connector).length" class="connectors-chips" aria-label="Can use in chat">
+                            <li v-for="label in enabledActions(connector).slice(0, 3)" :key="label">
+                                <UBadge size="md" color="neutral" variant="soft" :icon="actionIcon(label)" :label="label" class="connectors-chip" />
+                            </li>
+                            <li v-if="enabledActions(connector).length > 3">
+                                <UBadge size="md" color="neutral" variant="outline" :label="`+${enabledActions(connector).length - 3}`" />
+                            </li>
+                        </ul>
+                        <p v-if="hint(connector)" class="connectors-hint">{{ hint(connector) }}</p>
+                        <p role="status" class="connectors-hint" :class="{ 'sr-only': !rowNote(connector) }">{{ rowNote(connector) }}</p>
+                        <ConnectorKeyForm v-if="showKeyForm(connector)" :connector="connector" class="connectors-tile-form" />
+                        <p v-if="rowErrors[connector.id]" class="connectors-tile-error" role="alert">{{ rowErrors[connector.id] }}</p>
+                    </div>
+                    <div class="connectors-tile-side">
+                        <UDropdownMenu v-if="moreItems(connector).length" :items="moreItems(connector)" :content="{ align: 'end', sideOffset: 4 }">
                             <UButton
-                                v-if="canDisconnect(connector)"
                                 size="sm"
                                 color="neutral"
                                 variant="ghost"
+                                icon="i-lucide-ellipsis"
+                                class="connectors-more"
+                                :aria-label="`More for ${connector.name}`"
+                            />
+                        </UDropdownMenu>
+                        <div v-if="confirmingRemove === connector.id" class="connectors-tile-actions connectors-tile-confirm">
+                            <span class="connectors-hint">Remove from this device?</span>
+                            <UButton size="sm" color="neutral" variant="ghost" label="Cancel" @click="confirmingRemove = null" />
+                            <UButton size="sm" color="error" variant="soft" :label="`Remove ${connector.name}`" @click="remove(connector)" />
+                        </div>
+                        <div v-else class="connectors-tile-actions">
+                            <UButton
+                                :disabled="connector.cloud && ((!connector.grant && connector.status !== 'vault-unavailable') || connector.disconnectPending || connector.status === 'sign-in-expired')"
+                                size="sm"
+                                color="neutral"
+                                variant="outline"
+                                icon="i-lucide-play"
+                                label="Test"
+                                :aria-label="`Test ${connector.name}`"
+                                :loading="connector.testing"
+                                @click="test(connector)"
+                            />
+                            <UButton
+                                size="sm"
+                                color="neutral"
+                                variant="outline"
+                                icon="i-lucide-settings-2"
+                                label="Configure"
+                                :aria-label="`Configure ${connector.name}`"
+                                @click="openConfigure(connector.id)"
+                            />
+                            <UButton
+                                v-if="canDisconnect(connector) && !narrow"
+                                size="sm"
+                                color="error"
+                                variant="outline"
                                 icon="i-lucide-unplug"
                                 :label="connector.disconnectPending ? 'Retry disconnecting' : 'Disconnect'"
                                 :aria-label="connector.disconnectPending ? `Retry disconnecting ${connector.name}` : `Disconnect ${connector.name}`"
                                 @click="disconnect(connector)"
                             />
-                            <UButton
-                                v-if="!connector.cloud"
-                                size="sm"
-                                color="error"
-                                variant="ghost"
-                                icon="i-lucide-trash-2"
-                                label="Remove"
-                                :aria-label="`Remove ${connector.name}`"
-                                @click="confirmingRemove = connector.id"
-                            />
-                        </template>
+                        </div>
                     </div>
                 </div>
             </section>
 
-            <section v-if="offerPreset" class="dashboard-list-group" aria-labelledby="connectors-suggested-heading">
-                <h3 id="connectors-suggested-heading" class="dashboard-list-heading">Suggested</h3>
-                <div class="dashboard-list">
-                    <DashboardListRow
-                        :id="formId + '-preset'"
-                        icon="i-lucide-book-open"
-                        :label="microsoftLearn.task"
-                        :description="microsoftLearn.name"
-                        @click="openAdd(true)"
-                    />
+            <section v-if="offerPreset" class="connectors-section" aria-label="Available">
+                <h3 class="connectors-section-title" aria-hidden="true">
+                    Available <span class="connectors-section-count">1</span>
+                </h3>
+                <div class="connectors-offers">
+                    <div class="connectors-tile connectors-offer">
+                        <span class="connectors-logo" aria-hidden="true"><UIcon name="i-lucide-book-open" class="size-5" /></span>
+                        <div class="connectors-tile-body">
+                            <span class="connectors-tile-name">{{ microsoftLearn.name }}</span>
+                            <span class="connectors-tile-account">{{ microsoftLearn.task }}</span>
+                            <ul class="connectors-chips" aria-label="Can use in chat">
+                                <li v-for="label in microsoftLearn.capabilities" :key="label">
+                                    <UBadge size="md" color="neutral" variant="soft" :icon="actionIcon(label)" :label="label" class="connectors-chip" />
+                                </li>
+                            </ul>
+                        </div>
+                        <UButton
+                            :id="formId + '-preset'"
+                            size="sm"
+                            label="Connect"
+                            :block="narrow"
+                            class="connectors-offer-connect"
+                            :aria-label="`Connect ${microsoftLearn.name}: ${microsoftLearn.task}`"
+                            @click="openAdd(true)"
+                        />
+                    </div>
                 </div>
             </section>
 
-            <section v-if="canManage" class="dashboard-list-group" aria-labelledby="connectors-advanced-heading">
-                <h3 id="connectors-advanced-heading" class="dashboard-list-heading">Advanced</h3>
+            <section v-if="canManage" class="connectors-section" aria-labelledby="connectors-advanced-heading">
+                <h3 id="connectors-advanced-heading" class="connectors-section-title">Advanced</h3>
                 <div class="dashboard-list">
                     <DashboardListRow
                         :id="addRowId"
                         icon="i-lucide-plus"
                         label="Add a custom connector"
-                        description="Connect a service by its web address"
+                        description="Connect a service by its web address, such as a documentation site or an internal tool"
                         @click="openAdd()"
                     />
                 </div>
@@ -493,60 +683,6 @@ async function submitDraft() {
 </template>
 
 <style scoped>
-.connectors-cards {
-    gap: 14px;
-}
-
-.connectors-card:focus-visible {
-    outline: var(--app-focus-ring-width, 2px) solid var(--md-focus-ring, var(--md-primary));
-    outline-offset: 2px;
-}
-
-.connectors-meta {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0 6px;
-    color: var(--md-on-surface-variant, var(--md-on-surface));
-    font-size: 13px;
-    line-height: 19px;
-}
-
-.connectors-meta > * + *::before {
-    content: '·';
-    margin-inline-end: 6px;
-}
-
-.connectors-row-actions {
-    display: flex;
-    flex-shrink: 0;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 10px;
-    max-width: 100%;
-}
-
-.connectors-state {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    color: var(--md-on-surface-variant, var(--md-on-surface));
-    font-size: 13px;
-    line-height: 18px;
-}
-
-.connectors-state-dot {
-    flex-shrink: 0;
-    width: 8px;
-    height: 8px;
-    border-radius: 999px;
-    background: var(--connectors-tone);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--connectors-tone) 18%, transparent);
-}
-
-.connectors-state[data-tone='success'] { --connectors-tone: var(--md-success, #2f8f4e); }
-.connectors-state[data-tone='warning'] { --connectors-tone: var(--md-warning, #b7791f); }
-.connectors-state[data-tone='error'] { --connectors-tone: var(--md-error, #c0392b); }
 
 .connectors-card-section {
     display: flex;
@@ -556,74 +692,15 @@ async function submitDraft() {
     border-top: var(--md-border-width, 1px) solid var(--md-border-color);
 }
 
-.connectors-note:not(.sr-only) {
-    padding: 0 18px 12px;
-}
 
-.connectors-caption {
-    color: var(--md-on-surface-variant, var(--md-on-surface));
-    font-size: 12px;
-    font-weight: 500;
-    letter-spacing: 0.01em;
-    line-height: 18px;
-}
 
-.connectors-actions {
-    gap: 0;
-    padding-bottom: 4px;
-}
 
-.connectors-actions .connectors-caption {
-    padding-bottom: 4px;
-}
 
-.connectors-action {
-    display: flex;
-    align-items: center;
-    gap: 16px;
-    min-height: 48px;
-    padding: 8px 0;
-    cursor: pointer;
-}
 
-.connectors-action + .connectors-action {
-    border-top: var(--md-border-width, 1px) solid var(--md-border-color);
-}
 
-.connectors-action-text {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    gap: 1px;
-    min-width: 0;
-}
 
-.connectors-action-label {
-    color: var(--md-on-surface);
-    font-size: 14px;
-    line-height: 20px;
-    overflow-wrap: anywhere;
-}
 
-.connectors-action-description {
-    display: -webkit-box;
-    overflow: hidden;
-    color: var(--md-on-surface-variant, var(--md-on-surface));
-    font-size: 12px;
-    line-height: 17px;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-}
 
-.connectors-card-footer {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 4px;
-    padding: 8px 10px;
-    border-top: var(--md-border-width, 1px) solid var(--md-border-color);
-}
 
 .connectors-confirm {
     flex: 1 1 100%;
@@ -726,23 +803,265 @@ async function submitDraft() {
     gap: 8px;
 }
 
-/* At narrow widths the state and Test move under the name instead of squeezing it. */
-@media (max-width: 420px) {
-    .connectors-page :deep(.dashboard-list-row:has(.connectors-row-actions)) {
-        flex-wrap: wrap;
+/* Configure: the dashboard's own settings rows, one group per task. */
+.connectors-detail {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    min-width: 0;
+}
+
+.connectors-status-row {
+    min-height: 80px;
+}
+
+.connectors-switch-row {
+    --dashboard-row-inset: 74px;
+    cursor: pointer;
+}
+
+.connectors-confirm-row {
+    flex-wrap: wrap;
+}
+
+.connectors-clamp {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+}
+
+/* Summary tiles: a logo, what it is, what it can do, and the next action. */
+.connectors-page {
+    container-type: inline-size;
+}
+
+.connectors-section {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+}
+
+.connectors-section-title {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    padding-inline: 2px;
+    color: var(--md-on-surface);
+    font-size: 17px;
+    font-weight: 600;
+    line-height: 26px;
+}
+
+.connectors-section-count {
+    color: var(--md-on-surface-variant, var(--md-on-surface));
+    font-weight: 500;
+}
+
+.connectors-tile {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 16px;
+    align-items: start;
+}
+
+.connectors-tile {
+    padding: 18px 20px;
+    background: var(--md-surface);
+    border: var(--md-border-width) solid var(--md-border-color);
+    border-radius: var(--md-border-radius-large, var(--md-border-radius));
+}
+
+.connectors-tile:focus-visible,
+.connectors-detail:focus-visible {
+    outline: var(--app-focus-ring-width, 2px) solid var(--md-focus-ring, var(--md-primary));
+    outline-offset: 2px;
+}
+
+
+.connectors-logo {
+    display: grid;
+    width: 48px;
+    height: 48px;
+    place-items: center;
+    color: var(--md-on-surface-variant, var(--md-on-surface));
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1;
+    background: var(--md-surface);
+    border: var(--md-border-width, 1px) solid var(--md-border-color);
+    box-shadow: 0 1px 2px color-mix(in srgb, var(--md-on-surface) 8%, transparent);
+    border-radius: var(--md-border-radius, 12px);
+    flex-shrink: 0;
+    overflow: hidden;
+    letter-spacing: 0.02em;
+}
+
+.connectors-logo img {
+    width: 28px;
+    height: 28px;
+    object-fit: contain;
+}
+
+.connectors-tile-body {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+
+.connectors-tile-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 10px;
+}
+
+.connectors-tile-name {
+    color: var(--md-on-surface);
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 24px;
+    overflow-wrap: anywhere;
+}
+
+.connectors-tile-account,
+.connectors-tile-meta {
+    color: var(--md-on-surface-variant, var(--md-on-surface));
+    font-size: 13px;
+    line-height: 19px;
+    overflow-wrap: anywhere;
+}
+
+.connectors-tile-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.connectors-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 6px 0 0;
+    padding: 0;
+    list-style: none;
+}
+
+.connectors-chip {
+    max-width: 16rem;
+}
+
+.connectors-chip :deep([data-slot='label']) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.connectors-tile-form {
+    margin-top: 8px;
+}
+
+.connectors-tile-error {
+    color: var(--md-error);
+    font-size: 12px;
+    line-height: 18px;
+}
+
+.connectors-tile-side {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 12px;
+    align-self: stretch;
+}
+
+.connectors-more {
+    margin: -6px -8px 0 0;
+}
+
+.connectors-tile-side > .connectors-tile-actions:only-child {
+    margin-top: auto;
+}
+
+.connectors-tile-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+}
+
+.connectors-offers {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+    gap: 12px;
+}
+
+.connectors-offer {
+    align-items: center;
+}
+
+.connectors-offer .connectors-logo {
+    color: var(--md-primary);
+}
+
+/* Narrow panels: the actions move under the details instead of squeezing them. */
+@container (max-width: 560px) {
+    .connectors-tile {
+        grid-template-columns: auto minmax(0, 1fr);
     }
 
-    .connectors-page :deep(.dashboard-list-row:has(.connectors-row-actions) .dashboard-list-text) {
-        flex-basis: calc(100% - 56px);
+    .connectors-tile-side {
+        grid-column: 1 / -1;
+        flex-direction: row-reverse;
+        align-items: center;
+        justify-content: space-between;
     }
 
-    .connectors-row-actions {
+    .connectors-tile-actions:not(.connectors-tile-confirm) {
+        flex: 1;
+        flex-wrap: nowrap;
         justify-content: flex-start;
-        margin-inline-start: 56px;
+        min-width: 0;
+    }
+
+    /* Test and Configure share the row next to the menu instead of stacking. */
+    .connectors-tile-actions:not(.connectors-tile-confirm) > :deep(button) {
+        flex: 1 1 auto;
+        justify-content: center;
+    }
+
+    .connectors-more {
+        margin: 0;
+    }
+}
+
+@container (max-width: 360px) {
+    .connectors-tile {
+        gap: 12px 14px;
+        padding: 14px;
+    }
+
+    .connectors-logo {
+        width: 40px;
+        height: 40px;
+    }
+
+    .connectors-offer {
+        align-items: start;
+    }
+
+    .connectors-offer-connect {
+        grid-column: 1 / -1;
+        justify-self: stretch;
     }
 
     .connectors-auth :deep([data-slot='fieldset']) {
         grid-template-columns: 1fr;
     }
 }
+
 </style>
