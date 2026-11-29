@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createError, isError, type H3Event } from 'h3';
 import { classifyConnectorAction } from '~/utils/connectors/action-policy';
+import { connectorToolParameters } from '~/utils/connectors/tool-parameters';
 import { asConnectorRecord, ConnectorRequestError, withMcpSession } from '~/utils/connectors/mcp-client';
 import { containsConnectorKey } from '~/utils/connectors/credential-echo';
 import { serializeConnectorResult } from '~/utils/connectors/connector-result';
@@ -168,13 +169,15 @@ function discoverActions(service: Service, raw: unknown[], secrets: readonly str
         if (!kind || secrets.some(secret => containsConnectorKey(record, secret)) ||
             !asConnectorRecord(record.inputSchema) ||
             Buffer.byteLength(JSON.stringify(record.inputSchema)) > 8192 || actions.size >= maxActions) continue;
+        const parameters = connectorToolParameters(record.inputSchema);
+        if (!parameters) continue;
         if (kind === 'calendar-invitation' && !(['find_times', 'check_time', 'find_invitation'] as const)
             .every(name => calendarAction(raw, name, secrets))) continue;
         const label = kind === 'calendar-invitation' ? 'Send invitations' : (typeof record.title === 'string' && record.title.trim() ? record.title.trim() :
             name.replace(/[_.-]+/g, ' ')).slice(0, 120);
         const action: CloudConnectorAction = { name, label, toolName: previous.get(name)?.toolName ?? CONNECTOR_TOOL_PREFIX + randomUUID(),
             description: typeof record.description === 'string' ? record.description.slice(0, 2000) : label,
-            parameters: record.inputSchema as CloudConnectorAction['parameters'],
+            parameters,
             calendar: kind === 'read' ? undefined : kind };
         if (validateToolDefinition(cloudConnectorRemoteDefinition(action)).valid) actions.set(name, action);
     }

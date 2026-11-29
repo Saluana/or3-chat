@@ -7,6 +7,7 @@ import { useChatToolPreferences } from '~/composables/chat/useChatToolPreference
 import { readChatToolPreferences, type ChatToolPreferences } from '~/utils/chat/tool-preferences';
 import { useToolRegistry, type RegisteredTool } from '~/utils/chat/tool-registry';
 import { classifyConnectorAction } from '~/utils/connectors/action-policy';
+import { connectorToolParameters } from '~/utils/connectors/tool-parameters';
 import { asConnectorRecord, ConnectorRequestError, withMcpSession, type McpSession } from '~/utils/connectors/mcp-client';
 import { microsoftLearn } from '~/utils/connectors/preset';
 import { CONNECTOR_TOOL_PREFIX, isConnectorToolName, serializeConnectorResult } from '~/utils/connectors/connector-result';
@@ -235,7 +236,7 @@ function discoverActions(entry: SavedConnector, value: unknown[], key?: string, 
             name, label,
             toolName: previous.get(name) ?? CONNECTOR_TOOL_PREFIX + createRuntimeUuid(),
             description: typeof raw.description === 'string' ? raw.description.slice(0, 2000) : label,
-            parameters: raw.inputSchema, calendar,
+            parameters: connectorToolParameters(raw.inputSchema), calendar,
         });
         if (!parsed.success || echoesKey(parsed.data) || !validateToolDefinition(remoteDefinition(parsed.data)).valid) continue;
         actions.set(name, parsed.data);
