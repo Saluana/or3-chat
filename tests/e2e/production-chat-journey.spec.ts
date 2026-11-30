@@ -43,6 +43,40 @@ test('disconnected welcome keeps editor history and loads settings on first open
     await expect(catalog.getByRole('listitem').filter({ hasText: 'GPT-4o mini' })).toBeVisible();
 });
 
+test('tool round limit accepts only whole numbers in range or a blank default', async ({ page }, info) => {
+    await page.goto(`${chatPage}?workspace=1`);
+    const openLimit = async () => {
+        await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
+        const dashboard = page.getByRole('dialog').filter({ has: page.getByRole('button', { name: 'Close dashboard' }) });
+        await dashboard.getByRole('button', { name: 'Settings', exact: true }).click();
+        await dashboard.getByRole('button', { name: /^AI Settings/ }).click();
+        await dashboard.getByRole('button', { name: /Tool round limit/ }).click();
+    };
+    await openLimit();
+    const limit = page.getByLabel('Tool round limit per reply', { exact: true });
+    const save = page.getByRole('button', { name: 'Save limit' });
+    await limit.fill('12');
+    await limit.pressSequentially('e+-.abc');
+    await expect(limit).toHaveValue('12');
+    await limit.press('ControlOrMeta+a');
+    await page.keyboard.insertText('1.5');
+    await expect(limit).toHaveValue('12');
+    for (const value of ['0', '101']) {
+        await limit.fill(value);
+        await expect(limit).toHaveAttribute('aria-invalid', 'true');
+        await expect(save).toBeDisabled();
+    }
+    for (const value of ['1', '100', '']) {
+        await limit.fill(value);
+        await save.click();
+        await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+        await page.reload();
+        await openLimit();
+        await expect(limit).toHaveValue(value);
+    }
+    await info.attach('verified-round-limit', { body: await limit.inputValue() || 'Workspace default', contentType: 'text/plain' });
+});
+
 test('release onboarding waits for a late welcome before using the account menu', async ({ page }) => {
     await page.setContent(`<button aria-label="Account menu" onclick="this.textContent='Opened'">Account</button>`);
     await page.evaluate(() => {

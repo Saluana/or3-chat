@@ -87,8 +87,9 @@
                         @click="openView('decision')" />
                     <DashboardListRow
                         id="dashboard-ai-tool-rounds-row"
+                        icon-token="catalog.tools"
                         label="Tool round limit"
-                        description="Optional limit per reply"
+                        description="How many rounds of tool calls a reply can use"
                         :value="settings.maxToolRounds?.toString() ?? 'Unlimited'"
                         @click="openView('tool-rounds')"
                     />
@@ -275,16 +276,22 @@
         <OpenAiConnectionSetting v-else-if="view === 'openai'" />
 
         <form v-else-if="view === 'tool-rounds'" class="dashboard-list-group" @submit.prevent="saveToolRoundLimit">
-            <div class="flex flex-wrap items-center gap-3">
-                <UInput v-model="toolRoundInput" class="min-w-0 flex-1" type="text" inputmode="numeric"
-                    aria-label="Tool round limit" placeholder="Unlimited" :disabled="toolRoundStatus === 'saving'"
-                    :aria-invalid="toolRoundError ? 'true' : undefined"
-                    :aria-describedby="toolRoundError ? 'ai-tool-round-help ai-tool-round-error' : 'ai-tool-round-help'" />
-                <UButton type="submit" :loading="toolRoundStatus === 'saving'">Save limit</UButton>
+            <div class="dashboard-list p-4 sm:p-5">
+                <label for="ai-tool-round-limit" class="dashboard-list-label">Tool round limit per reply</label>
+                <p id="ai-tool-round-help" class="dashboard-list-description mt-1">
+                    A round can include several tool calls. Enter 1–{{ MAX_CONFIGURED_TOOL_ROUNDS }} or leave blank to use your workspace or instance limit.
+                </p>
+                <div class="mt-4 flex flex-wrap items-center gap-3">
+                    <UInput id="ai-tool-round-limit" v-model="toolRoundInput" class="w-32 max-w-full" type="text" inputmode="numeric"
+                        placeholder="Unlimited" :disabled="toolRoundStatus === 'saving'"
+                        @input.capture="validateToolRoundEdit"
+                        :aria-invalid="toolRoundError ? 'true' : undefined"
+                        :aria-describedby="toolRoundError ? 'ai-tool-round-help ai-tool-round-error' : 'ai-tool-round-help'" />
+                    <UButton type="submit" :disabled="!parsedToolRoundLimit.success" :loading="toolRoundStatus === 'saving'">Save limit</UButton>
+                </div>
+                <p v-if="toolRoundError" id="ai-tool-round-error" class="dashboard-list-description mt-2 text-error" role="alert">{{ toolRoundError }}</p>
+                <AiSaveStatus v-else id="ai-tool-round-status" :status="toolRoundStatus" />
             </div>
-            <p id="ai-tool-round-help" class="dashboard-list-footnote">Leave blank for unlimited. Workspace and instance limits still apply.</p>
-            <p v-if="toolRoundError" id="ai-tool-round-error" class="dashboard-list-footnote text-error" role="alert">{{ toolRoundError }}</p>
-            <AiSaveStatus v-else id="ai-tool-round-status" class="dashboard-list-footnote" :status="toolRoundStatus" />
         </form>
 
         <!-- Native generations capture this workspace preference at admission. -->
@@ -381,24 +388,32 @@ watch(view, (current) => {
 
 type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
 const toolRoundInput = ref('');
-const toolRoundError = ref('');
+const parsedToolRoundLimit = computed(() =>
+    ToolRoundLimitSchema.safeParse(toolRoundInput.value === '' ? null : Number(toolRoundInput.value))
+);
 const toolRoundStatus = ref<SaveStatus>('idle');
+const toolRoundError = computed(() => {
+    if (!parsedToolRoundLimit.value.success) return `Enter a whole number from 1 to ${MAX_CONFIGURED_TOOL_ROUNDS}, or leave blank.`;
+    return toolRoundStatus.value === 'error' ? 'Could not save the tool round limit. Try again.' : '';
+});
+
+function validateToolRoundEdit(event: Event) {
+    const input = event.target as HTMLInputElement;
+    // Reject the entire edit so pasting “1.5” cannot silently turn it into 15.
+    if (/\D/.test(input.value)) input.value = toolRoundInput.value;
+    else toolRoundStatus.value = 'idle';
+}
+
 function resetToolRoundForm() {
     toolRoundInput.value = settings.value.maxToolRounds?.toString() ?? '';
-    toolRoundError.value = '';
     toolRoundStatus.value = 'idle';
 }
 
 async function saveToolRoundLimit() {
     if (toolRoundStatus.value === 'saving') return;
-    const text = toolRoundInput.value.trim();
-    const limit = ToolRoundLimitSchema.safeParse(text ? Number(text) : null);
-    if (!limit.success || (text && !/^\d+$/.test(text))) {
-        toolRoundError.value = `Enter a whole number from 1 to ${MAX_CONFIGURED_TOOL_ROUNDS}, or leave blank.`;
-        return;
-    }
+    const limit = parsedToolRoundLimit.value;
+    if (!limit.success) return;
     const generation = getWorkspaceGeneration();
-    toolRoundError.value = '';
     toolRoundStatus.value = 'saving';
     try {
         await set({ maxToolRounds: limit.data });
@@ -407,7 +422,6 @@ async function saveToolRoundLimit() {
         toolRoundStatus.value = 'saved';
     } catch {
         if (generation !== getWorkspaceGeneration()) return;
-        toolRoundError.value = 'Could not save the tool round limit. Try again.';
         toolRoundStatus.value = 'error';
     }
 }
