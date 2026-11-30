@@ -4,6 +4,7 @@ import { UAlert, UButton, UFormField, UInput } from '#components';
 import type { BillingSettings } from '../types';
 import { $fetch } from 'ofetch';
 import AdminOffers from './AdminOffers.vue';
+import AdminFreeConnectors from './AdminFreeConnectors.vue';
 import BillingHealth from './BillingHealth.vue';
 type Tab = 'overview' | 'reviews' | 'processing' | 'offers';
 const tabs: Array<{ id: Tab; label: string }> = [{ id: 'overview', label: 'Overview & allowances' }, { id: 'reviews', label: 'Review queue' }, { id: 'processing', label: 'Processing' }, { id: 'offers', label: 'Accepted offers' }];
@@ -67,6 +68,7 @@ onMounted(load);
         <AdminOffers v-if="tab === 'offers'" @changed="load" />
         <BillingHealth v-else :key="tab" :view="tab" />
     </div>
+    <AdminFreeConnectors v-if="tab === 'overview'" />
     <form v-show="tab === 'overview'" class="billing-settings space-y-5" @submit.prevent="save">
         <h2 class="text-lg font-semibold">Storage allowances</h2>
         <p class="text-muted">These allowances apply to the current offer cohort across all workspaces owned by each account. Historical cohorts retain their accepted allowances.</p>

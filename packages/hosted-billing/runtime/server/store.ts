@@ -524,6 +524,29 @@ export class BillingStore {
         }).immediate();
     }
 
+    freeConnectorsOverride(): boolean | null {
+        const row = this.db.prepare("SELECT value FROM billing_private_settings WHERE name = 'free_connectors_override'")
+            .get() as { value: string } | undefined;
+        return row?.value === 'true' ? true : row?.value === 'false' ? false : null;
+    }
+
+    setFreeConnectorsOverride(override: boolean | null, previousOverride: boolean | null, actor: string): void {
+        this.db.transaction(() => {
+            const before = this.freeConnectorsOverride();
+            if (before === override) return;
+            if (before !== previousOverride) {
+                throw new BillingCommandError(409, 'stale_revision', 'Connectors policy changed. Reload before saving.');
+            }
+            if (override === null) {
+                this.db.prepare("DELETE FROM billing_private_settings WHERE name = 'free_connectors_override'").run();
+            } else {
+                this.db.prepare("INSERT OR REPLACE INTO billing_private_settings VALUES ('free_connectors_override', ?)").run(String(override));
+            }
+            this.recordAction({ operationId: randomUUID(), userId: '__deployment__', actor, kind: 'free_connectors_policy',
+                reason: null, outcome: 'applied', code: null, before: { override: before }, after: { override } });
+        }).immediate();
+    }
+
     settings(): BillingSettings {
         return this.db.prepare('SELECT trial_storage_gb AS trialStorageGb, paid_storage_gb AS paidStorageGb, revision FROM billing_settings WHERE id = 1').get() as BillingSettings;
     }

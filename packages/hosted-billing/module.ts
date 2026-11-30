@@ -27,6 +27,7 @@ export default defineNuxtModule({
         }
         addServerHandler({ middleware: true, handler: resolver.resolve('runtime/server/middleware') });
         addServerHandler({ route: '/api/admin/hosted-billing', handler: resolver.resolve('runtime/server/routes/admin') });
+        addServerHandler({ route: '/api/admin/hosted-billing/free-connectors', handler: resolver.resolve('runtime/server/routes/admin-free-connectors') });
         addServerHandler({ route: '/api/admin/hosted-billing/offers', handler: resolver.resolve('runtime/server/routes/admin-offers') });
         addServerHandler({ route: '/api/admin/hosted-billing/health', handler: resolver.resolve('runtime/server/routes/admin-health') });
         addServerHandler({ route: '/api/admin/hosted-billing/activity', method: 'get', handler: resolver.resolve('runtime/server/routes/admin-activity') });
