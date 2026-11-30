@@ -817,7 +817,7 @@ test('Cloud connectors keep separate accounts and recover custody without browse
         expect((await connector(alice.context(), currentRequest)).status()).toBe(403);
         expect((await alice.request.post('/api/openrouter/stream', { headers: mutation, data: {
             model: '~openai/gpt-luna-latest', _threadId: aliceThread, messages: [{ role: 'user', content: 'Search the notes' }],
-            tools: [cloudConnectorDefinition(search)],
+            tools: [cloudConnectorDefinition(search, name)],
         } })).status()).toBe(403);
         expect((await connector(alice.context(), { operation: 'grant', threadId: aliceThread,
             entries: [{ id: aliceRow.id, grant: aliceRow.grant, enabled: false }] })).status()).toBe(403);

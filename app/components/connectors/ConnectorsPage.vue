@@ -283,6 +283,10 @@ function moreItems(connector: Connector) {
         icon: icons.play, disabled: connector.testing, onSelect: () => void test(connector) });
     if (canDisconnect(connector)) everyday.push({ label: connector.disconnectPending ? 'Retry disconnecting' : 'Disconnect',
         icon: icons.unplug, onSelect: () => void disconnect(connector) });
+    // A Cloud connector nobody has signed in to yet still gets a menu, so every card looks and works the same.
+    else if (connector.cloud && !connector.retired && !connector.grant)
+        everyday.push({ label: connector.anonymous ? 'Connect' : 'Sign in', icon: icons.keyRound,
+            onSelect: () => void openConfigure(connector.id, true) });
     const removal: MenuItem[] = canRemove(connector)
         ? [{ label: 'Remove', icon: icons.trash2, color: 'error', onSelect: () => { confirmingRemove.value = connector.id; } }]
         : [];

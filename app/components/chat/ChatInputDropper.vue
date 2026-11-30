@@ -43,13 +43,19 @@
                     </div>
                 </details>
             </div>
-            <div v-if="modelCompatibilityMessage" ref="compatibilityNotice" role="status" aria-live="polite" class="space-y-2 text-xs">
-                <p>{{ modelCompatibilityMessage }}</p>
-                <p v-if="toolModelPriceChange">{{ toolModelPriceChange }}</p>
-                <p v-if="toolModelBillingChange">{{ toolModelBillingChange }}</p>
-                <div class="flex flex-wrap gap-2">
-                    <UButton v-if="toolModelOffer" size="xs" variant="soft" color="primary" @click.stop="resolveToolBlock(toolModelOffer.id)">Use {{ toolModelOfferName }} in this chat</UButton>
-                    <UButton v-if="!modelCannotReadAttachments" size="xs" variant="soft" color="neutral" @click.stop="resolveToolBlock()">Continue without {{ blockedToolsLabel }}</UButton>
+            <!-- A notice sits in its own panel above the draft, so it never reads as part of the message. -->
+            <div v-if="modelCompatibilityMessage" ref="compatibilityNotice" role="status" aria-live="polite" class="chat-composer-notice">
+                <div class="flex items-start gap-2.5">
+                    <UIcon :name="iconNotice" class="mt-px size-4 shrink-0 text-(--md-on-surface-variant)" aria-hidden="true" />
+                    <div class="min-w-0 flex-1 space-y-0.5">
+                        <p class="text-(--md-on-surface)">{{ modelCompatibilityMessage }}</p>
+                        <p v-if="toolModelPriceChange" class="text-(--md-on-surface-variant)">{{ toolModelPriceChange }}</p>
+                        <p v-if="toolModelBillingChange" class="text-(--md-on-surface-variant)">{{ toolModelBillingChange }}</p>
+                    </div>
+                </div>
+                <div class="flex flex-wrap gap-2 ps-6.5">
+                    <UButton v-if="toolModelOffer" size="xs" color="primary" @click.stop="resolveToolBlock(toolModelOffer.id)">Use {{ toolModelOfferName }} in this chat</UButton>
+                    <UButton v-if="!modelCannotReadAttachments" size="xs" variant="outline" color="neutral" @click.stop="resolveToolBlock()">Continue without {{ blockedToolsLabel }}</UButton>
                     <UButton v-if="modelCannotReadAttachments || toolModelOffer" size="xs" variant="ghost" color="neutral" @click.stop="showModelCatalog = true">Choose model</UButton>
                 </div>
             </div>
@@ -247,16 +253,18 @@
                         v-bind="sendButtonProps"
                         @click="handleSendClick"
                         :disabled="
-                            loading ||
-                            toolPolicyBlocksSend ||                            viewOnly ||
+                            sendBusy ||
+                            !!toolPolicyError ||
+                            viewOnly ||
                             (!promptText.trim() &&
                                 uploadedImages.length === 0 &&
                                 largeTextBlocks.length === 0)
                         "
                         type="button"
                         aria-label="Send message"
-                        :aria-busy="loading || toolPolicyPending"                    >
-                        <UIcon :name="loading || toolPolicyPending ? iconLoading : iconSend" class="w-4 h-4" :class="{ 'animate-spin': loading || toolPolicyPending }" aria-hidden="true" />
+                        :aria-busy="sendBusy"
+                    >
+                        <UIcon :name="sendBusy ? iconLoading : iconSend" class="w-4 h-4" :class="{ 'animate-spin': sendBusy }" aria-hidden="true" />
                     </UButton>
                     <UButton
                         class="chat-input-stop-btn"
@@ -454,7 +462,7 @@ import { isMentionSourceEnabled, useOr3Config } from '~/composables/useOr3Config
 import { useSystemPromptsModal } from '~/composables/chat/useSystemPromptsModal';
 import { clearPanePendingPrompt, getPanePendingPrompt, setPanePendingPrompt, usePanePendingPrompt } from '~/composables/core/usePanePrompt';
 import { resolveOpenRouterKeyAvailability } from '~/core/auth/openRouterKeyAvailability';
-import { guardPendingAttachmentSend } from '~/composables/chat/pendingAttachmentGuard';
+import { getPendingAttachmentCount, guardPendingAttachmentSend } from '~/composables/chat/pendingAttachmentGuard';
 import { Editor, EditorContent } from '@tiptap/vue-3';
 import { Extension, Node, type JSONContent } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
@@ -585,6 +593,7 @@ const streaming = computed(() => composerMounted.value && props.streaming);
 onMounted(() => { composerMounted.value = true; });
 
 const iconLoading = useIcon('ui.loading');
+const iconNotice = useIcon('ui.info');
 const iconAttach = useIcon('chat.attach');
 const iconModelSettings = useIcon('chat.model.settings');
 const iconSend = useIcon('chat.send');
@@ -1511,6 +1520,7 @@ const toolPolicyError = computed(() => {
 const toolPolicyPending = computed(() => needsToolCompatibility.value && !toolPolicyError.value
     && (!compatibilityTools.ready.value || (needsProjectToolPolicy.value && projectToolSettings.value === undefined)));
 const toolPolicyBlocksSend = computed(() => toolPolicyPending.value || Boolean(toolPolicyError.value));
+const sendBusy = computed(() => loading.value || toolPolicyPending.value || getPendingAttachmentCount(attachments.value) > 0);
 const canRunBackgroundTools = computed(() => {
     const config = runtimeConfig.public;
     if (config.ssrAuthEnabled !== true || config.sync?.enabled !== true

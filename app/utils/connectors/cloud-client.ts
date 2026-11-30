@@ -107,7 +107,7 @@ function synchronizeTools() {
         if (!row.grant) continue;
         const binding = { grant: row.grant, revision: row.revision };
         const current = owner;
-        const definition = cloudConnectorDefinition(action);
+        const definition = cloudConnectorDefinition(action, row.name);
         const tool = useToolRegistry().registerTool({ ...definition, ui: { ...definition.ui, category: row.name, cloudConnector: binding } }, async (args, context) => {
             const { threadId } = context;
             if (!threadId || !current || owner !== current || context.workspaceId !== current.workspaceId)

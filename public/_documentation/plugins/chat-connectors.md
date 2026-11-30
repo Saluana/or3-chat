@@ -105,6 +105,15 @@ reply, call, connection, action and arguments. It claims the approval once
 before dispatch and cancels pending approvals when you stop, decline or the
 review times out.
 
+### Model descriptions
+
+Each action's model description starts with the connector's name, for example
+`Team Notes connector: Search notes…`, so a request such as "search Team Notes"
+reaches the right action. On Cloud, the server checks each connector action's
+name and parameters, then sends only its own current definition. A stale
+description in a tab that has not seen a rename no longer blocks sending; using
+the renamed connector from that tab still needs a reload.
+
 ### Service guidance
 
 A service can include instructions when the connection starts. OR3 keeps up
@@ -496,13 +505,12 @@ exposed through `aria-pressed`. The review uses **Edit invitation**,
   and connection, so it survives reload. Cloud services that require sign-in
   use each member's saved account or personal key.
 - **Chat settings → Plugins & Connectors** lists each usable connector once with
-  **Use <name> in this chat** and the signed-in account when known. Connection fixes (key entry, reconnect, try again)
-  appear under the row. **Use plugins in this chat** sits in the Plugins section
-  and does not affect connectors.
+  **Use <name> in this chat** and the signed-in account when known. A connector that needs attention (a key,
+  a reconnect, or another try) opens its own page instead, with its switch and the fix. **Use plugins in this chat**
+  sits in the Plugins section and does not affect connectors.
 - Beside the composer, **<name> needs your key again.** has one **Enter key**
-  button (accessible name **Enter key for <name>**). It opens Plugins & Connectors
-  and focuses that connector's key field, where the key can be entered or the
-  connector turned off for this chat.
+  button (accessible name **Enter key for <name>**). It opens that connector's page in Plugins & Connectors
+  and focuses its key field, where the key can be entered or the connector turned off for this chat.
 - If the model can’t use the selected tools available to this chat, OR3 warns
   before sending. The warning and offer account for project policy and exclude
   server-only tools in project chats, which run in the foreground. If the model’s

@@ -80,6 +80,7 @@ try {
         keyed: startConnectorFixture({ origin, key: fixtureKey }),
         incompatible: startConnectorFixture({ origin, mode: 'incompatible' }),
         outage: startConnectorFixture({ origin, mode: 'outage' }),
+        instructions: startConnectorFixture({ origin, mode: 'instructions' }),
     };
     try {
         const urls = Object.fromEntries(Object.entries(fixtures).map(([name, fixture]) => [name, new URL('/mcp', fixture.url).href]));

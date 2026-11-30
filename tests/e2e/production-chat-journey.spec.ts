@@ -878,17 +878,32 @@ for (const mode of ['native', 'reader-fails', 'both-reads-fail'] as const) {
         await page.context().route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1'
             ? route.continue() : route.abort('blockedbyclient'));
         const dbModule = page.waitForRequest(request => /\/db\/client\.ts(?:\?|$)/.test(request.url()));
+        const hookModule = mode === 'native'
+            ? page.waitForRequest(request => /\/core\/hooks\/useHooks\.ts(?:\?|$)/.test(request.url()))
+            : undefined;
         await page.goto(`${chatPage}?attachment=1&workspace=1`);
         const pane = page.locator('.chat-container-root:visible').first();
         const input = pane.getByRole('textbox', { name: 'Message input' });
         const prompt = 'Describe this synthetic PNG.';
         await expect(input).toBeVisible({ timeout: 45_000 });
-        if (mode === 'native') {
+        const send = pane.getByRole('button', { name: 'Send message', exact: true });
+        let releaseCatalog: (() => void) | undefined;
+        if (hookModule) {
             await input.fill('Start the conversation.');
             await input.press('Enter');
             await expect(page.getByText('Hello from deterministic stream.', { exact: true })).toBeVisible();
             await page.getByRole('button', { name: 'New split', exact: true }).click();
             await expect(page.locator('.chat-container-root:visible')).toHaveCount(2);
+            // Keep cataloging pending after the PNG bytes have been saved.
+            const catalogGate = new Promise<void>(resolve => { releaseCatalog = resolve; });
+            await page.exposeFunction('holdPngCatalog', () => catalogGate);
+            await page.evaluate(async ({ url, name }) => {
+                const { useHooks } = await import(url) as typeof import('~/core/hooks/useHooks');
+                useHooks().addAction('workspace.files:action:before', event => {
+                    if (event.after?.file?.name === name)
+                        return (window as unknown as { holdPngCatalog: () => Promise<void> }).holdPngCatalog();
+                });
+            }, { url: (await hookModule).url(), name: fixturePng.name });
             await input.focus();
             await input.evaluate((element, bytes) => {
                 const clipboardData = new DataTransfer();
@@ -901,7 +916,7 @@ for (const mode of ['native', 'reader-fails', 'both-reads-fail'] as const) {
             await (await chooser).setFiles(fixturePng);
         }
         await input.fill(prompt);
-        const attachment = page.getByRole('button', { name: 'Remove image', exact: true });
+        const attachment = pane.getByRole('button', { name: 'Remove image', exact: true });
         await expect(attachment).toBeVisible();
         const dbUrl = (await dbModule).url();
         await expect.poll(() => page.evaluate(async ({ url, name }) => {
@@ -910,6 +925,14 @@ for (const mode of ['native', 'reader-fails', 'both-reads-fail'] as const) {
             const meta = await db.file_meta.filter(row => row.name === name && !row.deleted).first();
             return meta ? Boolean(await db.file_blobs.get(meta.hash)) : false;
         }, { url: dbUrl, name: fixturePng.name })).toBe(true);
+        if (releaseCatalog) {
+            try {
+                await expect(send).toBeDisabled();
+                await expect(send).toHaveAttribute('aria-busy', 'true');
+            } finally {
+                releaseCatalog();
+            }
+        }
 
         // Fault only the send-time read of the selected PNG. Intake, the blob
         // store, and the deterministic provider still run their usual paths.
@@ -949,7 +972,6 @@ for (const mode of ['native', 'reader-fails', 'both-reads-fail'] as const) {
             }
         }, { mode, size: fixturePng.buffer.length });
 
-        const send = pane.getByRole('button', { name: 'Send message', exact: true });
         await expect(send).toBeEnabled();
         if (mode === 'native') await input.press('Enter');
         else await send.click();

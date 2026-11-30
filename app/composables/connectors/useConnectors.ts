@@ -211,7 +211,7 @@ const remoteDefinition = (action: SavedAction) => ({
     ui: { label: action.label },
 });
 
-const toolDefinition = (action: SavedAction) => {
+const toolDefinition = (action: SavedAction, connectorName: string) => {
     const definition = remoteDefinition(action);
     if (action.calendar === 'calendar-times') definition.function.description =
         'Find times for an organizer and guest. Available times appear in an interactive card.';
@@ -219,7 +219,7 @@ const toolDefinition = (action: SavedAction) => {
         definition.function.description = 'Propose an invitation for review using a slot ID returned by Find times. This does not send the invitation.';
         definition.function.parameters = calendarProposalParameters;
     }
-    definition.function.description = connectorModelDescription(definition.function.description, action.instructions);
+    definition.function.description = connectorModelDescription(definition.function.description, action.instructions, connectorName);
     return definition;
 };
 
@@ -271,12 +271,12 @@ function syncRegistrations(id: string, entry?: SavedConnector) {
         }
     }
     if (entry) for (const action of actions) {
-        if (existing.has(action.toolName) || !validateToolDefinition(toolDefinition(action)).valid) continue;
+        if (existing.has(action.toolName) || !validateToolDefinition(toolDefinition(action, entry.name)).valid) continue;
         const signature = JSON.stringify(action);
         const approved = (candidate?: SavedConnector) => candidate?.grant === entry.grant &&
             candidate.url === entry.url && eligible(candidate) && candidate.selectedActions.includes(action.name) &&
             candidate.actions.some(item => item.toolName === action.toolName && JSON.stringify(item) === signature);
-        const definition = toolDefinition(action);
+        const definition = toolDefinition(action, entry.name);
         const tool = useToolRegistry().registerTool({ ...definition, ui: { ...definition.ui, category: entry.name } }, async (args, context) => {
             const { threadId, workspaceId } = context;
             const unavailable = () => new Error('This connector is unavailable for this chat.');
@@ -669,7 +669,8 @@ async function check(id: string, input: { key?: string; revision?: string } = {}
                 return { raw, instructions: session.instructions(retainedKey && retainedKey !== key ? [retainedKey] : []) };
             }, controller.signal);
             actions = discoverActions(entry, raw, key, retainedKey);
-            if (instructions) actions = actions.map(action => ({ ...action, instructions }));
+            // Re-parse so field order matches a stored copy: approval compares the two as JSON.
+            if (instructions) actions = actions.map(action => actionSchema.parse({ ...action, instructions }));
             if (actions.some(action => action.calendar === 'calendar-invitation')) {
                 try {
                     for (const name of ['find_times', 'check_time', 'find_invitation'] as const) {

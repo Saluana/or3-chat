@@ -1,7 +1,8 @@
 import type { H3Event } from 'h3';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { ConnectorAccess } from '../access';
-import { approveActions, createService, listConnectors, savePastedKey, setChatGrants, useService } from '../service';
+import { approveActions, createService, listConnectors, readCloudConnectorOffers, renameService, savePastedKey, setChatGrants, useService, verifyCloudConnectorTools } from '../service';
+import { cloudConnectorDefinition } from '~~/shared/chat/cloud-connectors';
 import { connectorFetch } from '../destination';
 import type { SecretMeta } from '../../secrets/registry';
 
@@ -14,7 +15,12 @@ vi.mock('../../secrets/registry', () => ({ getActiveSecretStore: () => vault }))
 vi.mock('#imports', () => ({ useRuntimeConfig: () => ({ secrets: { namespace: 'connector-test' }, sync: { provider: 'basic-auth' } }) }));
 vi.mock('../../utils/chat/canonical-history-context', () => ({
     canonicalHistoryContext: () => ({ read: async ({ thread_id }: { thread_id: string }) =>
-        ({ status: 'ok', thread: { id: thread_id, deleted: false } }) }),
+        ({ status: 'ok', project_ownership: 'resolved', thread: { id: thread_id, deleted: false } }) }),
+}));
+// Stream verification resolves access from the session; tests act as the owner.
+vi.mock('../access', async importOriginal => ({
+    ...await importOriginal<typeof import('../access')>(),
+    connectorAccess: () => owner,
 }));
 vi.mock('../destination', async importOriginal => ({
     ...await importOriginal<typeof import('../destination')>(),
@@ -164,4 +170,23 @@ it('keeps the original catalog and credential until correction commits, then cle
     await expect(createService(event, owner, replacement)).resolves.toMatchObject({ id: committed?.id });
     expect((await list()).filter(row => row.name === original.name).map(row => row.id)).toEqual([committed?.id]);
     expect(entries.get('@or3.connector.' + id)?.meta.state).toBe('deleted');
+});
+
+// Failure inventory: a tab that has not seen a rename sends the old description and the
+// stream is refused for every message; a changed schema must still be refused.
+it('accepts a connector tool described with an old name and sends the current description', async () => {
+    const { id } = await createService(event, owner, { ...original, signIn: 'none' });
+    await useService(event, owner, id, signal);
+    const [row] = await list();
+    await approveActions(event, owner, id, row!.revision, ['search_notes']);
+    await setChatGrants(event, owner, 'thread', [{ id, grant: row!.grant!, enabled: true }], signal);
+    const [offer] = (await readCloudConnectorOffers(event, owner, 'thread', signal)).values();
+    const stale = cloudConnectorDefinition(offer!.action, 'Notes');
+    const [approved] = await list();
+    await renameService(event, owner, id, approved!.revision, 'Team Notes');
+
+    const [sent] = await verifyCloudConnectorTools(event, null, 'thread', [stale]) as typeof stale[];
+    expect(sent!.function.description).toMatch(/^Team Notes connector: /);
+    const altered = { ...stale, function: { ...stale.function, parameters: { type: 'object', properties: { extra: { type: 'string' } } } } };
+    await expect(verifyCloudConnectorTools(event, null, 'thread', [altered])).rejects.toMatchObject({ statusCode: 403 });
 });

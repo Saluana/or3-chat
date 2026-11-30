@@ -473,7 +473,7 @@ describe('native context admission at the actual durable boundary', () => {
             expect(result).not.toContain('Search internal notes.');
             revoked = false;
             expect(await owner.sendMessage('Search current notes.', { model: 'fixture/model' })).toMatchObject({ status: 'complete' });
-            expect(offeredDescriptions.at(-1)).toEqual(['Notes — Search Notes: Search internal notes.']);
+            expect(offeredDescriptions.at(-1)).toEqual(['Notes — Search Notes: Notes connector: Search internal notes.']);
         } finally { stop(); }
     });
 

@@ -288,9 +288,9 @@ export function startCloudConnectorFixture(control: string, vault: (action: stri
             const result = messages.at(-1)?.role === 'tool';
             const found = tools?.filter((tool: { function: { name: string } }) => tool.function.name.startsWith('or3_connector_'));
             const wantsCalendar = JSON.stringify(user).includes('calendar invitation');
-            const proposal = found?.find((tool: { function: { description: string } }) => tool.function.description.startsWith('Propose an invitation'));
+            const proposal = found?.find((tool: { function: { description: string } }) => tool.function.description.includes('Propose an invitation'));
             const wantsTimes = JSON.stringify(user).includes('find calendar times');
-            const times = found?.find((tool: { function: { description: string } }) => tool.function.description.startsWith('Find times'));
+            const times = found?.find((tool: { function: { description: string } }) => tool.function.description.includes('Find times'));
             const prompt = JSON.stringify(user);
             if (prompt.includes('sequential Cloud round fixture')) {
                 const lastPrompt = messages.lastIndexOf(user);
@@ -344,7 +344,7 @@ export function startCloudConnectorFixture(control: string, vault: (action: stri
             const requestedAction = prompt.includes('private draft') ? saveDraft.description
                 : prompt.includes('public post') ? createPost.description : undefined;
             const target = wantsCalendar ? proposal : wantsTimes ? times : requestedAction
-                ? found?.find((tool: { function: { description: string } }) => tool.function.description === requestedAction)
+                ? found?.find((tool: { function: { description: string } }) => tool.function.description.endsWith(requestedAction))
                 : found?.[wantsPrivate ? 1 : 0];
             const people = { organizer: 'Mira Chen', guest: 'Jordan Lee' };
             const data = !result && target ? toolResponse([{ id: 'fixture-' + crypto.randomUUID(), name: target.function.name,

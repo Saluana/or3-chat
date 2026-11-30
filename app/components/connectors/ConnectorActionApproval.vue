@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import { useIcon } from '~/composables/useIcon';
 import type { ToolCardContext } from '@or3/plugin-sdk/cards';
 import { useConnectors } from '~/composables/connectors/useConnectors';
 import { activeConnectorReview } from '~/utils/connectors/action-review';
@@ -26,20 +27,27 @@ function readable(value: unknown): string {
 const fields = computed(() => Object.entries(asConnectorRecord(props.card.args) ?? {})
     .map(([key, value]) => ({ key, label: label(key), value: readable(value) })));
 
+const shieldIcon = useIcon('ui.shield');
 </script>
 
 <template>
-    <details open class="my-3 rounded-lg border border-default bg-default px-3 py-2 text-sm">
-        <summary class="cursor-pointer break-words font-medium">{{ target.service }} · {{ target.action }}</summary>
-        <p v-if="!review" class="mt-2 text-muted" role="status">{{ target.approved ? connectorUncertainText : connectorExpiredText }}</p>
-        <p v-else-if="review.decision" class="mt-2 text-muted" role="status">
+    <section class="connector-approval" :aria-label="`${target.service} · ${target.action}`">
+        <header class="flex items-start gap-2.5">
+            <UIcon :name="shieldIcon" class="mt-0.5 size-4 shrink-0 text-(--md-on-surface-variant)" aria-hidden="true" />
+            <div class="min-w-0 flex-1">
+                <p class="break-words font-medium text-(--md-on-surface)">{{ target.action }}</p>
+                <p class="break-words text-xs text-(--md-on-surface-variant)">{{ target.service }}</p>
+            </div>
+        </header>
+        <p v-if="!review" class="connector-approval-note" role="status">{{ target.approved ? connectorUncertainText : connectorExpiredText }}</p>
+        <p v-else-if="review.decision" class="connector-approval-note" role="status">
             {{ review.decision === 'decline' ? 'Declining…' : 'Running…' }}
         </p>
-        <p v-else class="mt-2 text-muted">Review this action before it runs.</p>
-        <dl v-if="review && fields.length" class="mt-2 grid gap-2">
+        <p v-else class="connector-approval-note">Review this action before it runs.</p>
+        <dl v-if="review && fields.length" class="connector-approval-fields">
             <div v-for="field in fields" :key="field.key" class="min-w-0">
-                <dt class="break-words font-medium">{{ field.label }}</dt>
-                <dd class="whitespace-pre-wrap break-words text-muted">
+                <dt class="break-words text-xs text-(--md-on-surface-variant)">{{ field.label }}</dt>
+                <dd class="whitespace-pre-wrap break-words text-(--md-on-surface)">
                     <details v-if="field.value.length > 180">
                         <summary class="cursor-pointer">{{ field.value.slice(0, 180) }}…</summary>
                         <p>{{ field.value }}</p>
@@ -48,11 +56,40 @@ const fields = computed(() => Object.entries(asConnectorRecord(props.card.args) 
                 </dd>
             </div>
         </dl>
-        <div v-if="review && !review.decision" class="mt-3 flex flex-wrap gap-2">
+        <div v-if="review && !review.decision" class="flex flex-wrap gap-2">
             <UButton size="xs" label="Allow once" :disabled="!available" @click="review.choose('once')" />
-            <UButton v-if="!target.alwaysAsk && action && !action.alwaysAsk" size="xs" variant="outline"
+            <UButton v-if="!target.alwaysAsk && action && !action.alwaysAsk" size="xs" variant="outline" color="neutral"
                 label="Always allow" :disabled="!available" @click="review.choose('always')" />
             <UButton size="xs" color="neutral" variant="ghost" label="Don’t allow" @click="review.choose('decline')" />
         </div>
-    </details>
+    </section>
 </template>
+
+<style scoped>
+.connector-approval {
+    display: grid;
+    gap: 0.75rem;
+    margin: 0.75rem 0;
+    padding: 0.875rem;
+    font-size: 0.875rem;
+    background: var(--md-surface);
+    border: var(--md-border-width) solid var(--md-border-color);
+    border-radius: var(--md-border-radius);
+}
+.connector-approval :where(p, dl, dd) {
+    margin: 0;
+}
+.connector-approval-note {
+    margin: 0;
+    color: var(--md-on-surface-variant);
+    font-size: 0.8125rem;
+}
+.connector-approval-fields {
+    display: grid;
+    gap: 0.5rem;
+    margin: 0;
+    padding: 0.625rem 0.75rem;
+    background: var(--md-surface-container);
+    border-radius: var(--md-border-radius);
+}
+</style>

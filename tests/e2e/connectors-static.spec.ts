@@ -4,7 +4,7 @@ import { connectorScreenshots } from './fixtures/connector-status-screenshots';
 import { sseFrame, toolHistoryError, toolResponse } from './fixtures/chat-tool-script';
 
 type CalendarFixture = 'calendar' | 'calendar-recovery' | 'calendar-privacy' | 'calendar-race';
-type Fixture = 'unlabelled' | 'open' | 'keyed' | 'incompatible' | 'outage' | 'routing-notes' | 'routing-other' | CalendarFixture;
+type Fixture = 'unlabelled' | 'open' | 'keyed' | 'incompatible' | 'outage' | 'instructions' | 'routing-notes' | 'routing-other' | CalendarFixture;
 type Counts = {
     initialize: number; list: number; call: number;
     calendar?: Record<'find_times' | 'check_time' | 'send_invitation' | 'find_invitation', number>;
@@ -176,7 +176,7 @@ async function connectDraft(page: Page, name: string, url: string, sessionKey?: 
 async function addConnector(page: Page, name: string, fixture: Fixture, sessionKey?: string) {
     const panel = dashboard(page);
     await connectDraft(page, name, fixtures[fixture], sessionKey);
-    if (fixture === 'open' || fixture === 'keyed' || fixture === 'unlabelled' || fixture.startsWith('routing-')) {
+    if (fixture === 'open' || fixture === 'keyed' || fixture === 'unlabelled' || fixture === 'instructions' || fixture.startsWith('routing-')) {
         // A passing connect opens its settings with every read turned on.
         await expect(row(page, name).getByRole('status').getByText('Ready', { exact: true })).toBeVisible();
         await expect(row(page, name).getByRole('combobox', { name: 'Search notes' })).toHaveValue('auto');
@@ -439,7 +439,7 @@ test('Permissions · unlabelled actions run by default and approval resumes the 
     await closeDashboard(page);
     await enable(page, service);
     const request = (id: string): Reply => (route, body) => {
-        const search = body.tools?.find(tool => tool.function?.description?.startsWith('Search Team Notes'));
+        const search = body.tools?.find(tool => tool.function?.description?.includes('Search Team Notes'));
         expect(search?.function?.name).toBeTruthy();
         return call(search!.function!.name, id)(route, body);
     };
@@ -566,6 +566,28 @@ test('Permissions · unlabelled actions run by default and approval resumes the 
     await page.reload();
     await expect(unknown).toHaveCount(3);
     expect((await evidence.counts('after an unconfirmed action and reload', 'unlabelled')).call).toBe(before + 6);
+    evidence.verify();
+});
+
+// A service's own usage guidance must not stop its actions from being offered right after connecting.
+test('A · a connector with server guidance is offered under its own name without a reload', async ({ page, evidence }) => {
+    const guided = 'Guided Notes';
+    await evidence.launch();
+    await openDashboard(page);
+    await addConnector(page, guided, 'instructions');
+    await closeDashboard(page);
+    await enable(page, guided);
+    evidence.replies.push(async (route, body) => {
+        const offered = body.tools?.filter(tool => tool.function?.name.startsWith('or3_connector_')) ?? [];
+        expect(offered.length).toBeGreaterThan(0);
+        for (const tool of offered) {
+            expect(tool.function?.description).toMatch(/^Guided Notes connector: /);
+            expect(tool.function?.description).toContain('Use project names when looking up decisions.');
+        }
+        await completion('Guided Notes was offered.')(route, body);
+    });
+    await send(page, 'Look up the launch decision in Guided Notes.');
+    await finished(page, 'Guided Notes was offered.');
     evidence.verify();
 });
 
@@ -725,6 +747,10 @@ test('B · setup, last used, reconnect, incompatible and temporary states', asyn
     await picker(page);
     await expect(grant(page, team)).toBeEnabled();
     await expect(grant(page, 'Incompatible Notes')).toHaveCount(0);
+    // A connector that needs attention opens its own page with the fix and its switch.
+    await expect(grant(page, 'Outage Notes')).toHaveCount(0);
+    await page.getByRole('button', { name: /^Outage Notes/ }).click();
+    await expect(page.getByRole('heading', { name: 'Outage Notes', exact: true })).toBeVisible();
     await expect(grant(page, 'Outage Notes')).toBeVisible();
     await expect(button(page, 'Try Outage Notes again')).toBeVisible();
     evidence.receipt.notes = { testLastUse: 'Not used yet', reconnect: 'Disconnected → Ready',
@@ -1767,12 +1793,12 @@ if (process.env.OR3_CONNECTORS_LIVE_PRESET === 'true') test('Preset · search Mi
     // The preset opens the same form; the person still confirms trust and connects.
     await dashboard(page).getByLabel('I trust this service', { exact: true }).check();
     await button(page, 'Connect Microsoft Learn').click();
-    await expect(row(page, service).getByRole('switch', { name: 'Search Microsoft documentation', exact: true })).toBeChecked();
+    await expect(row(page, service).getByRole('combobox', { name: 'Search Microsoft documentation', exact: true })).toHaveValue('auto');
     for (const label of ['Find code examples', 'Read a documentation page']) {
-        const action = row(page, service).getByRole('switch', { name: label, exact: true });
-        if (await action.count() && await action.isChecked()) {
-            await action.click();
-            await expect(action).not.toBeChecked();
+        const action = row(page, service).getByRole('combobox', { name: label, exact: true });
+        if (await action.count()) {
+            await action.selectOption('off');
+            await expect(action).toHaveValue('off');
         }
     }
     await expect(row(page, service).getByText('Not used yet')).toBeVisible();

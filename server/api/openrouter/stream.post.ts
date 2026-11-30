@@ -161,7 +161,7 @@ export default defineEventHandler(async (event) => {
     if (isSsrAuthEnabled(event)) requireCloudMutation(event);
     const modelSession = await getSession();
     if (isSsrAuthEnabled(event) && Array.isArray(body.tools) && hasReservedConnectorTools(body.tools))
-        await verifyCloudConnectorTools(event, modelSession, body._threadId, body.tools);
+        body.tools = await verifyCloudConnectorTools(event, modelSession, body._threadId, body.tools);
     if (backgroundRequested) await requireNotPaused(event, 'jobs');
     if (backgroundRequested && modelSession) await requireCloudAccess(event, modelSession, 'background');
     if (backgroundRequested && modelSession) await requireBackgroundAdmission(event, modelSession);

@@ -326,7 +326,7 @@ export async function readCloudConnectorOffers(event: H3Event, access: Connector
     const settings = openSettings(event, access);
     const { value: grants } = await settings.read<Record<string, string>>(grantsKey(thread.id, access.userId), {});
     const catalog = await openCatalog(settings);
-    const allowed = new Map<string, { action: CloudConnectorAction; grant: string; revision: string }>();
+    const allowed = new Map<string, { action: CloudConnectorAction; grant: string; revision: string; name: string }>();
     for (const service of catalog.value) {
         const grant = grants[service.id];
         if (service.retired || !grant) continue;
@@ -334,22 +334,29 @@ export async function readCloudConnectorOffers(event: H3Event, access: Connector
         if (member.grant !== grant || (member.status !== 'connected' && member.status !== 'expired')) continue;
         for (const action of service.actions) {
             if (connectorPermission(service, action) !== 'off')
-                allowed.set(action.toolName, { action, grant, revision: service.revision });
+                allowed.set(action.toolName, { action, grant, revision: service.revision, name: service.name });
         }
     }
     signal.throwIfAborted();
     return allowed;
 }
 
+/** Checks each connector tool's name and parameters, then sends the server's own description.
+ * A tab that has not seen a rename yet still matches, and the model never sees client-written text. */
 export async function verifyCloudConnectorTools(event: H3Event, session: Parameters<typeof connectorAccess>[0],
     threadId: unknown, definitions: unknown[]) {
     const allowed = await readCloudConnectorOffers(event, connectorAccess(session), threadId, AbortSignal.timeout(8_000));
-    for (const definition of definitions) {
-        const name = asConnectorRecord(asConnectorRecord(definition)?.function)?.name;
-        if (typeof name !== 'string' || !name.startsWith(CONNECTOR_TOOL_PREFIX)) continue;
+    return definitions.map(definition => {
+        const fn = asConnectorRecord(asConnectorRecord(definition)?.function);
+        const name = fn?.name;
+        if (typeof name !== 'string' || !name.startsWith(CONNECTOR_TOOL_PREFIX)) return definition;
         const offer = allowed.get(name);
-        if (!offer || !toolDefinitionEquals(cloudConnectorDefinition(offer.action), definition)) throw denied();
-    }
+        if (!offer) throw denied();
+        const canonical = cloudConnectorDefinition(offer.action, offer.name);
+        const sameShape = { ...canonical, function: { ...canonical.function, description: fn?.description } };
+        if (!toolDefinitionEquals(sameShape, definition)) throw denied();
+        return { type: canonical.type, function: canonical.function };
+    });
 }
 
 class UpstreamSignInRequired extends Error {}
@@ -570,7 +577,7 @@ export async function useService(event: H3Event, access: ConnectorAccess, id: st
         }
         const suppliedArgs = review?.args ?? invocation?.args;
         const parsedArgs = action && suppliedArgs
-            ? validateToolArguments(JSON.stringify(suppliedArgs), cloudConnectorDefinition(action).function.parameters)
+            ? validateToolArguments(JSON.stringify(suppliedArgs), cloudConnectorDefinition(action, '').function.parameters)
             : undefined;
         if (parsedArgs && !parsedArgs.valid)
             throw createError({ statusCode: 400, statusMessage: 'This connector could not use those details.' });
