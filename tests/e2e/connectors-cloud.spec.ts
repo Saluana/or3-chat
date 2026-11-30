@@ -42,7 +42,7 @@ async function signInConnector(page: Page, account: string, label = name) {
     await openSettings(page, label);
     await connection.getByRole('button', { name: 'Sign in to ' + label }).click();
     await page.getByRole('link', { name: 'Continue as ' + account }).click();
-    await expect(page).toHaveURL(/connector-sign-in=connected/);
+    await expect(page.getByText(label + ' connected', { exact: true })).toBeVisible();
     await openConnectors(page);
     await expect(connection.getByRole('status').getByText('Ready', { exact: true })).toBeVisible();
     await expect(connection.getByText('Signed in as ' + account + ' at Team Notes', { exact: true })).toBeVisible();
@@ -695,7 +695,7 @@ test('Cloud connectors keep separate accounts and recover custody without browse
         expect((await connector(page.context(), { operation: 'test', id: (await status(page)).id })).ok()).toBe(true);
         expect((await status(page)).revision).toBe(initialRevision);
         await alice.getByRole('link', { name: 'Continue as alice' }).click();
-        await expect(alice).toHaveURL(/connector-sign-in=connected/);
+        await expect(alice.getByText(name + ' connected', { exact: true })).toBeVisible();
         await openConnectors(alice);
         await signInConnector(bob, 'bob');
         await connectorScreenshots(alice, 'cloud-dashboard', row(alice).getByText('Signed in as alice at Team Notes', { exact: true }));
@@ -1042,6 +1042,61 @@ test('Cloud members sign in without a client ID and reuse the workspace registra
         }) });
     } finally {
         await member.context().close();
+    }
+});
+
+test('OAuth return confirms the saved connection in chat even when the redirect lacks an app session', async ({ page, playwright, baseURL }) => {
+    test.skip(!fixture || !control, 'Requires the disposable Cloud connector harness.');
+    const origin = new URL(baseURL!).origin;
+    const login = await page.request.post('/api/basic-auth/sign-in', {
+        headers: { origin, 'x-or3-cloud-intent': 'mutation' }, data: { email: ownerEmail, password },
+    });
+    expect(login.ok()).toBe(true);
+    await page.goto('/chat');
+    await openConnectors(page);
+    const label = 'OAuth Return Notes';
+    const details = panel(page);
+    await details.getByRole('button', { name: /Add a custom connector/ }).click();
+    await details.getByLabel('Name', { exact: true }).fill(label);
+    await details.getByLabel('Web address', { exact: true }).fill(fixture + '/mcp');
+    await details.getByRole('button', { name: /sign-in settings/i }).click();
+    await details.getByLabel('Sign-in client ID').fill('fixture-client');
+    await details.getByLabel('I trust this service', { exact: true }).check();
+    await button(page, 'Add ' + label).click();
+    await expect(button(page, 'Sign in to ' + label)).toBeFocused();
+
+    const returnWithoutAppSession = await playwright.request.newContext();
+    try {
+        const callback = origin + '/api/connectors/oauth?';
+        const isCallback = (url: URL) => url.href.startsWith(callback);
+        await page.route(isCallback, async route => {
+            const cookies = await page.context().cookies(origin);
+            const cookie = cookies.filter(({ name }) => name.startsWith('or3-connector-local-'))
+                .map(({ name, value }) => name + '=' + value).join('; ');
+            expect(cookie).not.toBe('');
+            const response = await returnWithoutAppSession.get(route.request().url(), { headers: { cookie }, maxRedirects: 0 });
+            expect(response.status()).toBe(303);
+            expect(response.headers().location).toMatch(/^\/chat\?connector-sign-in=pending&/);
+            expect(response.headers().location).not.toContain('code=');
+            expect(response.headers()['set-cookie']).toMatch(/HttpOnly/i);
+            await route.fulfill({ response });
+        });
+        await button(page, 'Sign in to ' + label).click();
+        await page.getByRole('link', { name: 'Continue as owner' }).click();
+        await expect(page.getByText(label + ' connected', { exact: true })).toBeVisible();
+        await expect(page).toHaveURL(origin + '/chat');
+        await page.unroute(isCallback);
+        await openConnectors(page);
+        const connection = details.getByRole('group', { name: label, exact: true });
+        await expect(connection.getByRole('status').getByText('Ready', { exact: true })).toBeVisible();
+        await expect(connection.getByText('Signed in as owner at Team Notes', { exact: true })).toBeVisible();
+
+        // Failed return notices belong to chat too, even when the dashboard is closed.
+        await page.goto('/chat?connector-sign-in=vault-unavailable');
+        await expect(page.getByText('Couldn’t save the connector sign-in', { exact: true })).toBeVisible();
+        await expect(page).toHaveURL(origin + '/chat');
+    } finally {
+        await returnWithoutAppSession.dispose();
     }
 });
 

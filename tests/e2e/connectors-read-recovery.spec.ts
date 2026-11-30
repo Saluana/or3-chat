@@ -321,7 +321,7 @@ for (const order of ['oldest', 'newest'] as const) {
             outcomes.push(new URL((await response).headers().location!, baseURL).searchParams.get('connector-sign-in')!);
         }
         expect(outcomes).toEqual(['connected', 'connected']);
-        await expect(page).toHaveURL(/connector-sign-in=connected/);
+        await expect(page.getByText(first + ' connected', { exact: true })).toBeVisible();
         await expect(input(page)).toBeVisible();
         await openConnectors(page);
         await expect(connector(page, first).getByText('Signed in as alice at Team Notes', { exact: true })).toBeVisible();

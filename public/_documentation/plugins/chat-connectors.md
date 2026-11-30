@@ -176,6 +176,10 @@ Members keep their saved sign-ins and chat access after a rename. To change
 the address, remove the connector and add it again. Members sign in and enable
 the new connector in their chats.
 
+OR3 returns to chat and confirms the connection once the saved sign-in is
+ready. If sign-in is cancelled or cannot finish, chat shows a notice instead.
+Open **Connectors** to check the connection before trying again.
+
 After signing in to an account, the owner selects **Test** to discover actions.
 In **Configure**, the owner chooses how members may use the discovered actions.
 Each member with workspace write access uses **Sign in to <name>** or pastes

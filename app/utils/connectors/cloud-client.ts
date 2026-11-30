@@ -413,6 +413,19 @@ export function addCloudConnectorRegistration(input: CloudConnectorAdd) {
     return mutation<CloudConnectorRegistration>({ operation: 'add', ...input });
 }
 
+export async function confirmConnectorSignIn(id: string, signal: AbortSignal) {
+    const current = owner;
+    if (!current) return undefined;
+    await reload();
+    if (signal.aborted || owner !== current || error.value) return undefined;
+    const row = rows.get(id);
+    return row?.signIn && row.status === 'ready' ? row.name : undefined;
+}
+
+export function finishPendingConnectorSignIn(complete: string, signal: AbortSignal) {
+    return request<{ outcome: string; id?: string }>({ complete }, { oauth: true, signal });
+}
+
 export const cloudConnectors = {
     ready, supported, error, cloudPlanRequired, canManage, list, reload, test,
     selected(id: string, preferences: ChatToolPreferences) {

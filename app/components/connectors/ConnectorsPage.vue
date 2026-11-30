@@ -39,13 +39,8 @@ const { supported, ready, error, connectors, cloudMode, cloudPlanRequired, canMa
 const connectorIcon = useIcon('connectors.connector');
 const displayConnectors = computed(() => savedSignInsFirst<Connector>(connectors.value));
 const offerPreset = computed(() => canManage.value && !cloudMode.value && !connectors.value.some(isMicrosoftLearn));
-const signInError = ref('');
 onMounted(() => {
-    if (!cloudMode.value) return;
-    void connectorsApi.reloadCloudConnectors();
-    const outcome = new URLSearchParams(location.search).get('connector-sign-in');
-    if (outcome === 'incomplete') signInError.value = 'Sign-in didn’t finish. Try again.';
-    if (outcome === 'vault-unavailable') signInError.value = 'Saved sign-ins are temporarily unavailable. Try again.';
+    if (cloudMode.value) void connectorsApi.reloadCloudConnectors();
 });
 const backIcon = useIcon('ui.chevron.left');
 const chevronUpIcon = useIcon('ui.chevron.up');
@@ -686,7 +681,7 @@ async function submitDraft() {
         </template>
 
         <template v-else-if="view !== 'add'">
-            <p v-if="error || signInError" class="dashboard-list-footnote text-error" role="alert">{{ error || signInError }}</p>
+            <p v-if="error" class="dashboard-list-footnote text-error" role="alert">{{ error }}</p>
             <section v-if="connectors.length" class="connectors-section" aria-label="Your connectors">
                 <h3 class="connectors-section-title" aria-hidden="true">
                     Your connectors <span class="connectors-section-count">{{ connectors.length }}</span>
