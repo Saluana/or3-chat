@@ -105,8 +105,14 @@ export function signInUrl(authorization: Awaited<ReturnType<typeof discoverSignI
 }
 
 export const bearer = /^[A-Za-z0-9._~+/-]+=*$/;
-function bearerValue(value: unknown) {
-    return typeof value === 'string' && value.length <= 8192 && bearer.test(value) ? value : undefined;
+// Some Notion MCP opaque credentials use a colon separator. Keep the
+// compatibility rule on the official resource and issuer, never on pasted keys.
+const notionIssuer = 'https://mcp.notion.com';
+const notionToken = /^[A-Za-z0-9._~+/-]+(?::[A-Za-z0-9._~+/-]+)+=*(?![\s\S])/;
+export function isConnectorAccessToken(value: unknown, service: Pick<Service, 'url'>, oauth?: OAuthEndpoints): value is string {
+    if (typeof value !== 'string' || !value || value.length > 8192 || /[^\x21-\x7e]/.test(value)) return false;
+    return bearer.test(value) || (oauth?.issuer === notionIssuer && oauth.token === notionIssuer + '/token' &&
+        [notionIssuer + '/mcp', notionIssuer + '/sse', notionIssuer + '/'].includes(service.url) && notionToken.test(value));
 }
 
 const oauthErrorCodes = new Set([
@@ -135,14 +141,20 @@ async function exchange(service: Service, oauth: OAuthEndpoints, parameters: Rec
         if (code === 'invalid_grant' || code === 'invalid_token') return null;
         throw connectorFailure('temporary-failure');
     }
-    const accessToken = bearerValue(result.access_token);
+    const accessToken = result.access_token;
     const refreshToken = typeof result.refresh_token === 'string' && result.refresh_token.length > 0
         && result.refresh_token.length <= 8192 ? result.refresh_token : undefined;
-    const invalid = !accessToken ? 'token-invalid-access-token'
-        : typeof result.token_type !== 'string' || result.token_type.toLowerCase() !== 'bearer' ? 'token-invalid-type'
+    if (!isConnectorAccessToken(accessToken, service, oauth)) {
+        const reason = typeof accessToken !== 'string' || !accessToken ? 'missing'
+            : accessToken.length > 8192 ? 'too-large'
+            : /[^\x21-\x7e]/.test(accessToken) ? 'unsafe-characters' : 'unsupported-format';
+        diagnostic?.('token-invalid-access-token-' + reason, reply.status);
+        throw connectorFailure('temporary-failure');
+    }
+    const invalid = typeof result.token_type !== 'string' || result.token_type.toLowerCase() !== 'bearer' ? 'token-invalid-type'
         : result.refresh_token !== undefined && !refreshToken ? 'token-invalid-refresh-token' : undefined;
-    if (!accessToken || invalid) {
-        diagnostic?.(invalid ?? 'token-invalid-access-token', reply.status);
+    if (invalid) {
+        diagnostic?.(invalid, reply.status);
         throw connectorFailure('temporary-failure');
     }
     const expiresAt = typeof result.expires_in === 'number' && Number.isFinite(result.expires_in)

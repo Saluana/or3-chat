@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { connectorFetch } from '../destination';
-import { exchangeCode, refreshCredential } from '../oauth';
+import { exchangeCode, isConnectorAccessToken, refreshCredential } from '../oauth';
 import type { OAuthEndpoints, Service } from '../store';
 
 vi.mock('../access', () => ({ connectorFailure: () => Object.assign(new Error('Connector sign-in unavailable'), { statusCode: 503 }) }));
@@ -30,7 +30,7 @@ it.each([
     [() => new Response('private HTML', { status: 503 }), 'token-response-invalid-json', 503],
     [() => new Response('x'.repeat(33_000)), 'token-response-too-large', 200],
     [() => new Response(new ReadableStream({ start(controller) { controller.error(new Error('private body error')); } })), 'token-response-unreadable', 200],
-    [() => Response.json({ access_token: 'no newline\n', token_type: 'Bearer' }), 'token-invalid-access-token', 200],
+    [() => Response.json({ access_token: 'no newline\n', token_type: 'Bearer' }), 'token-invalid-access-token-unsafe-characters', 200],
     [() => Response.json({ access_token: 'disposable-token', token_type: 'unknown' }), 'token-invalid-type', 200],
     [() => Response.json({ access_token: 'disposable-token', token_type: 'Bearer', refresh_token: null }), 'token-invalid-refresh-token', 200],
 ] as const)('distinguishes a response failure without recording the response', async (response, stage, status) => {
@@ -59,4 +59,23 @@ it('keeps invalid refresh grants on the old expired-sign-in path', async () => {
     fetchToken.mockResolvedValue(Response.json({ error: 'invalid_grant' }, { status: 400 }));
     await expect(refreshCredential(service, { accessToken: 'disposable-token', refreshToken: 'disposable-refresh', grant: 'grant', oauth },
         async () => {})).resolves.toBeNull();
+});
+
+it('accepts colon-delimited opaque OAuth tokens only for the official Notion MCP endpoint', async () => {
+    const notion = { url: 'https://mcp.notion.com/mcp' } as Service;
+    const endpoints = { issuer: 'https://mcp.notion.com', token: 'https://mcp.notion.com/token', clientId: 'fixture' };
+    const token = 'fixture-id:opaque-token';
+    fetchToken.mockResolvedValue(Response.json({ access_token: token, token_type: 'Bearer' }));
+    const diagnostic = vi.fn();
+    const { credential } = await exchangeCode(notion, endpoints, 'fixture-code', 'fixture-verifier',
+        'http://localhost:3000/api/connectors/oauth', async () => {}, diagnostic);
+    expect(isConnectorAccessToken(credential.accessToken, notion, credential.oauth)).toBe(true);
+    expect(isConnectorAccessToken(token, service, endpoints)).toBe(false);
+    expect(isConnectorAccessToken(token, notion)).toBe(false);
+    expect(isConnectorAccessToken(token, notion, oauth)).toBe(false);
+    for (const suffix of ['\n', '\r\n', ' ', ',second', ':']) {
+        expect(isConnectorAccessToken(token + suffix, notion, endpoints)).toBe(false);
+    }
+    expect(isConnectorAccessToken(token + 'x'.repeat(8192), notion, endpoints)).toBe(false);
+    expect(diagnostic).not.toHaveBeenCalled();
 });

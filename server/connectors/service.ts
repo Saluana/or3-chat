@@ -19,7 +19,7 @@ import { assertCalendarReview, authorizeCalendarCard, bookCloudInvitation, calen
     findCloudInvitation, saveCalendarReplacementChoices, type CalendarApproval } from './calendar';
 import { actionApprovalReceipt, prepareConnectorApproval, type ActionReview } from './action-approval';
 import { calendarReceipt, claimCalendarAttempt } from './calendar-receipt';
-import { bearer, refreshCredential, revokeCredential } from './oauth';
+import { bearer, isConnectorAccessToken, refreshCredential, revokeCredential } from './oauth';
 import { assertReconnectable, emptyMember, grantsKey, memberKey, openCatalog, openSettings, openVault, pastedKeyMember, readMember, saveMemberCredential, updateCatalog,
     type Credential, type Member, type Service } from './store';
 
@@ -610,7 +610,7 @@ export async function useService(event: H3Event, access: ConnectorAccess, id: st
             }
             credential = resolved.credential;
             if (credential.grant !== grant) throw denied();
-            if (typeof credential.accessToken !== 'string' || !bearer.test(credential.accessToken)) return expire();
+            if (!isConnectorAccessToken(credential.accessToken, service, credential.oauth)) return expire();
         }
         const secrets = credential ? [credential.accessToken, ...(credential.refreshToken ? [credential.refreshToken] : [])] : [];
         if (approval?.operation === 'validate') {
