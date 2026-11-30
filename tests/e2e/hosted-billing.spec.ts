@@ -5,6 +5,7 @@ import { text } from 'node:stream/consumers';
 import { execFileSync } from 'node:child_process';
 import { basename, dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
+import { sseFrame, toolResponse } from './fixtures/chat-tool-script';
 
 // Keep the fixture writer open while this file's dev-server scenarios share its WAL.
 let inspectorBilling: Database.Database | undefined;
@@ -830,4 +831,124 @@ test('owner-paid sharing is scoped to the active workspace and stops at expiry',
         db.close();
         await Promise.all(contexts.map(context => context.close()));
     }
+});
+
+test('Free Local Connectors · desktop uses a read in a new unsynced chat', async ({ page, browser, baseURL }) => {
+    test.setTimeout(90_000);
+    const root = process.env.OR3_WORKSPACE_CLOUD_E2E_DIR;
+    if (!root || dirname(resolve(root)) !== resolve(tmpdir()) ||
+        !/^or3-workspace-cloud-e2e-[a-zA-Z0-9]+$/.test(basename(root)) ||
+        process.env.OR3_BILLING_SQLITE_PATH !== join(root, 'billing.sqlite')) {
+        throw new Error('Use the hosted-billing harness with disposable databases.');
+    }
+    const origin = new URL(baseURL!).origin;
+    const headers = { origin, 'x-or3-cloud-intent': 'mutation' };
+    const adminHeaders = { origin, 'x-or3-admin-intent': 'admin' };
+    const email = `free-connectors-${Date.now()}@example.test`;
+    const password = 'DisposableFreeConnectors!123';
+    const registration = await page.request.post('/api/basic-auth/register', { headers, data: { email, password, confirmPassword: password } });
+    expect(registration.ok(), await registration.text()).toBe(true);
+    const login = await page.request.post('/api/basic-auth/sign-in', { headers, data: { email, password } });
+    expect(login.ok(), await login.text()).toBe(true);
+    const before = await (await page.request.get('/api/auth/session')).json();
+    const userId = before.session.user.id as string;
+    const billing = new Database(join(root, 'billing.sqlite'));
+    try {
+        // Isolate this account from the harness's ordinary automatic trial.
+        billing.prepare('INSERT OR REPLACE INTO billing_trial_decisions(user_id, granted) VALUES (?, 0)').run(userId);
+        billing.prepare('UPDATE billing_accounts SET trial_ends_at = 0 WHERE user_id = ?').run(userId);
+    } finally { billing.close(); }
+    expect(await (await page.request.get('/api/auth/session')).json()).toMatchObject({ cloudAccess: { enabled: false } });
+    const endpoint = '/api/admin/hosted-billing/free-connectors';
+    expect((await page.request.get(endpoint)).ok()).toBe(false);
+    const admin = await browser.newContext({ baseURL });
+    try {
+        const adminLogin = await admin.request.post('/api/admin/auth/login', {
+            headers: adminHeaders, data: { username: 'workspace-e2e-admin', password: 'DisposableAdminE2e!123' },
+        });
+        expect(adminLogin.ok(), await adminLogin.text()).toBe(true);
+        const original = (await (await admin.request.get(endpoint)).json()).override as boolean | null;
+        const setPolicy = async (override: boolean | null, previousOverride: boolean | null) => {
+            const result = await admin.request.post(endpoint, { headers: adminHeaders, data: { override, previousOverride } });
+            expect(result.ok(), await result.text()).toBe(true);
+        };
+        await setPolicy(true, original);
+        try {
+            const enabled = await (await page.request.get('/api/auth/session')).json();
+            expect(enabled).toMatchObject({ deviceConnectorsAllowed: true, cloudAccess: { enabled: false } });
+            for (const path of ['/api/sync/push', '/api/storage/presign-upload', '/api/connectors']) {
+                expect((await page.request.post(path, { headers, data: {} })).status()).toBe(402);
+            }
+            let connectorCalls = 0;
+            await page.route('https://learn.microsoft.com/api/mcp', async route => {
+                const cors = { 'access-control-allow-origin': origin,
+                    'access-control-allow-methods': 'POST, OPTIONS', 'access-control-allow-headers': '*' };
+                if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+                const request = route.request().postDataJSON();
+                if (request.method === 'notifications/initialized') return route.fulfill({ status: 202, headers: cors });
+                const result = request.method === 'initialize'
+                    ? { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'Fixture', version: '1.0' } }
+                    : request.method === 'tools/list' ? { tools: [{ name: 'search_notes', description: 'Search public documentation.',
+                        annotations: { readOnlyHint: true }, inputSchema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] } }] }
+                    : { content: [{ type: 'text', text: 'Device-only result from MCP.' }] };
+                if (request.method === 'tools/call') {
+                    connectorCalls++;
+                    expect(request.params).toMatchObject({ name: 'search_notes', arguments: { query: 'test' } });
+                }
+                await route.fulfill({ headers: cors, json: { jsonrpc: '2.0', id: request.id, result } });
+            });
+            const model = '~openai/gpt-luna-latest';
+            const catalog = { id: model, canonical_slug: model, name: 'Disposable connector model', context_length: 100_000,
+                top_provider: { context_length: 100_000, max_completion_tokens: 4096 },
+                architecture: { input_modalities: ['text'], output_modalities: ['text'] },
+                supported_parameters: ['tools'], pricing: { prompt: '0', completion: '0' } };
+            await page.route('**/api/openrouter/models', route => route.fulfill({ json: [catalog] }));
+            await page.route('https://openrouter.ai/api/v1/models**', route => route.fulfill({ json: { data: [catalog] } }));
+            await page.route('**/api/openrouter/credentials', route => route.fulfill({ json: { connected: true, persisted: true } }));
+            let rounds = 0;
+            await page.route('**/api/openrouter/stream', async route => {
+                const body = route.request().postDataJSON() as { tools: Array<{ function: { name: string } }>; messages: Array<{ role: string; content?: Array<{ type: string; text?: string }> }> };
+                const name = body.tools.find(tool => tool.function.name.startsWith('or3_device_mcp_'))?.function.name;
+                expect(name).toBeDefined();
+                const stream = rounds++ === 0
+                    ? toolResponse([{ name: name!, id: 'device-read-1', args: '{"query":"test"}' }])
+                    : sseFrame({ content: 'Device connector completed.' }, 'stop') + 'data: [DONE]\n\n';
+                if (rounds === 2) expect(body.messages.at(-1)).toMatchObject({ role: 'tool', content: [expect.objectContaining({ type: 'text', text: expect.stringContaining('Device-only result from MCP.') })] });
+                await route.fulfill({ headers: { 'content-type': 'text/event-stream', 'x-or3-stream-route': '1' }, body: stream });
+            });
+            const newSyncWrites: string[] = [];
+            page.on('request', request => { if (new URL(request.url()).pathname === '/api/sync/push') newSyncWrites.push(request.url()); });
+            await page.goto('/chat');
+            const dashboardButton = page.getByRole('button', { name: 'Dashboard', exact: true });
+            await expect(dashboardButton).toBeVisible();
+            const welcome = page.getByRole('button', { name: 'Dismiss welcome', exact: true });
+            await page.addLocatorHandler(welcome, () => welcome.click(), { times: 1 });
+            await dashboardButton.click();
+            await page.locator('#dashboard-sidebar').getByRole('button', { name: 'Connectors', exact: true }).click();
+            await page.getByRole('button', { name: /Find answers in Microsoft documentation/ }).click();
+            await page.getByLabel('I trust this service', { exact: true }).check();
+            await page.getByRole('button', { name: 'Connect Microsoft Learn', exact: true }).click();
+            await expect(page.getByRole('group', { name: 'Microsoft Learn', exact: true }).getByText('Ready', { exact: true })).toBeVisible();
+            await page.getByRole('button', { name: 'Close dashboard', exact: true }).click();
+            await page.getByRole('tabpanel').getByRole('button', { name: 'Settings', exact: true }).click();
+            await page.getByRole('button', { name: /^Plugins & Connectors/ }).click();
+            const optIn = page.getByRole('switch', { name: 'Use Microsoft Learn in this chat', exact: true });
+            await expect(optIn).not.toBeChecked();
+            await optIn.click();
+            await expect(optIn).toBeChecked();
+            await page.getByRole('button', { name: 'Close chat settings', exact: true }).click();
+            const input = page.getByRole('textbox', { name: 'Message input' });
+            await input.fill('Search Microsoft Learn for test.');
+            await page.getByRole('button', { name: 'Send message', exact: true }).click();
+            await expect(page.locator('[data-msg-id]').getByText('Device connector completed.', { exact: true })).toBeVisible();
+            expect(connectorCalls).toBe(1);
+            expect(rounds).toBe(2);
+            expect(newSyncWrites).toEqual([]);
+            await setPolicy(false, true);
+            expect((await (await page.request.get('/api/auth/session')).json()).deviceConnectorsAllowed).toBeUndefined();
+        } finally {
+            const current = (await (await admin.request.get(endpoint)).json()).override as boolean | null;
+            await setPolicy(original, current);
+        }
+    } finally { await admin.close(); }
 });

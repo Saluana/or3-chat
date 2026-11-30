@@ -24,6 +24,7 @@ export type SessionPayload = {
     explorerCapability?: 'v1';
     secretStoreEnabled?: boolean;
     cloudAccess?: CloudAccess;
+    deviceConnectorsAllowed?: true;
 };
 type SessionRefreshOptions = {
     dedupe?: 'defer';

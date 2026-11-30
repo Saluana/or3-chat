@@ -2,6 +2,7 @@ import type { OpenRouterKeyAvailability } from '~/core/auth/openRouterKeyAvailab
 import type { ToolDefinition } from './types';
 import { withoutOpenRouterOnlyTools } from './useAi-internal/delegationPolicy';
 import { admitChatContext, type ContextModelMetadata } from '~~/shared/chat/context-budget';
+import { isDeviceConnectorToolName } from '~~/shared/chat/connector-tool-names';
 import { isConnectorToolName } from '~/utils/connectors/connector-result';
 import { isOpenAiModel } from '~~/shared/openai/models';
 import { projectToolEnabled, type ProjectSettings } from '~~/shared/projects/workspace';
@@ -30,7 +31,7 @@ export function filterTurnTools(tools: ToolDefinition[], modelId: string, {
 }: { project?: ProjectSettings | null; foreground?: boolean; cloud?: boolean }): ToolDefinition[] {
     return withoutOpenRouterOnlyTools(project || foreground
         ? tools.filter(tool => (!project || (projectToolEnabled(project, tool.function.name)
-            && !(cloud && isConnectorToolName(tool.function.name))))
+            && !((cloud && isConnectorToolName(tool.function.name)) || isDeviceConnectorToolName(tool.function.name))))
             && (!foreground || tool.runtime !== 'server'))
         : tools, modelId);
 }

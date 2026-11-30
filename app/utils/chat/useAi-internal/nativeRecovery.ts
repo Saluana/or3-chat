@@ -12,6 +12,7 @@ import { useModelStore } from '~/composables/chat/useModelStore';
 import { filterTurnTools } from '~/utils/chat/turn-model';
 import { useToolRegistry } from '~/utils/chat/tool-registry';
 import { cloudMode } from '~/utils/connectors/cloud-client';
+import { isDeviceConnectorToolName } from '~~/shared/chat/connector-tool-names';
 import { isConnectorToolName } from '~/utils/connectors/connector-result';
 import { removeSavedRoutingHint } from '~/utils/chat/tool-routing';
 import { readToolRouting, toolsWithToolRouting } from '~~/shared/chat/tool-routing';
@@ -134,8 +135,8 @@ export function createNativeRecovery(ports: {
             return !toolDefinitionEquals(tool, saved) || !cloudConnectorBindingEquals(tool.ui?.cloudConnector, saved.ui?.cloudConnector);
         }))
             return unavailable('The saved attempt’s tools changed or this model cannot use them. Restore its tools or edit the draft for a new request.');
-        const connectorForeground = (cloudMode.value || preference.experimentalToolRouting) &&
-            advertisedToolDefs.some(tool => isConnectorToolName(tool.function.name));
+        const connectorForeground = advertisedToolDefs.some(tool => isDeviceConnectorToolName(tool.function.name) ||
+            ((cloudMode.value || preference.experimentalToolRouting) && isConnectorToolName(tool.function.name)));
         const forceForeground = readOnlyRetry || connectorForeground || ports.forceForeground;
         let enabledToolDefs = await placeHistoryTools(structuredClone(advertisedToolDefs), { background: !forceForeground && !projectId && ports.backgroundAllowed(), threadId: checkpoint.thread_id, signal });
         const hasBrowserTools = enabledToolDefs.some((tool) => tool.runtime === 'client');

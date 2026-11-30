@@ -44,7 +44,7 @@ onMounted(() => load());
 <template>
     <form class="max-w-xl space-y-3" @submit.prevent="load(true)">
         <h2 class="text-lg font-semibold">Connectors on Free Local</h2>
-        <p class="text-sm text-muted">Control whether signed-in Free Local users can access MCP connectors. This does not grant sync, file storage or background jobs.</p>
+        <p class="text-sm text-muted">Allow signed-in Free Local users to use read-only MCP actions from their browser. Cloud OAuth, sync, file storage, and background jobs stay off.</p>
         <UAlert v-if="error" color="error" :title="error" />
         <template v-if="policy">
             <UFormField label="Free Local Connectors">

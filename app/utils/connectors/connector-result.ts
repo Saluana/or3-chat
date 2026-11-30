@@ -1,12 +1,13 @@
 import { stripMarkdown } from '../../core/search/command-palette/snippets';
 import { asConnectorRecord } from './mcp-client';
 
+import { isDeviceConnectorToolName } from '~~/shared/chat/connector-tool-names';
 import { containsConnectorKey } from './credential-echo';
 
 export { CONNECTOR_TOOL_PREFIX } from '../../../shared/chat/connector-tool-names';
 
 export function isConnectorToolName(name: string): boolean {
-    return /^or3_connector_[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(name);
+    return isDeviceConnectorToolName(name) || /^or3_connector_[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(name);
 }
 
 /** Connector cards use the underlying action. The provider transcript keeps the original call. */

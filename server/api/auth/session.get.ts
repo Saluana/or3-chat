@@ -22,7 +22,7 @@ import {
 import { getClientIp, normalizeProxyTrustConfig } from '../../utils/net/request-identity';
 import { enforceRateLimit } from '../../utils/rate-limit/enforce';
 import { getActiveSyncGatewayAdapter } from '../../sync/gateway/registry';
-import { resolveCloudAccess } from '../../cloud/access';
+import { canUseDeviceConnectors, resolveCloudAccess } from '../../cloud/access';
 
 /**
  * GET /api/auth/session
@@ -112,6 +112,7 @@ export default defineEventHandler(async (event) => {
         appAccessAllowed,
         ...(appAccessAllowed && config.auth.offlineWorkspaceAccess === true ? { offlineWorkspaceAccess: true } : {}),
         ...(cloudAccess ? { cloudAccess } : {}),
+        ...(appAccessAllowed && await canUseDeviceConnectors(event, session) ? { deviceConnectorsAllowed: true } : {}),
         ...(secrets?.provider ? { secretStoreEnabled: true } : {}),
         ...(workspaceItemCapability ? { workspaceItemCapability } : {}),
         ...(explorerCapability ? { explorerCapability } : {}),

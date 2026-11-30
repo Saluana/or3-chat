@@ -22,7 +22,7 @@ import { sensitiveValueMetadata } from '~~/shared/logging/sensitive-metadata';
 import { abortableDelay, fetchWithResponseDeadline, OpenRouterTimeoutError,
     readResponseTextWithIdleDeadline } from '~~/shared/openrouter/deadlines';
 import { sendWithAffordableReply } from '~~/shared/openrouter/credit-retry';
-import { CONNECTOR_TOOL_PREFIX } from '~~/shared/chat/connector-tool-names';
+import { isConnectorToolName } from '~/utils/connectors/connector-result';
 import { isServerRouteAvailable, isMissingServerRoute, setServerRouteAvailable, assertDispatchOwner } from './server-route';
 import { prepareOpenRouterDispatch, type OpenRouterStreamParams, type OpenRouterRequestBody } from './openrouter-request';
 
@@ -235,7 +235,7 @@ export async function* openRouterStream(params: OpenRouterStreamParams): AsyncGe
             try {
                 // Connector grants must be checked immediately before sending.
                 // Streaming gzip would yield after that check.
-                const connectorRequest = serverBody.tools?.some(tool => tool.function.name.startsWith(CONNECTOR_TOOL_PREFIX));
+                const connectorRequest = serverBody.tools?.some(tool => isConnectorToolName(tool.function.name));
                 const payload = connectorRequest
                     ? { body: JSON.stringify(await currentProviderBody(serverBody)), compressed: false }
                     : await prepareJsonBody(await currentProviderBody(serverBody), runtimeConfig.public.gzipRequests === true, signal);

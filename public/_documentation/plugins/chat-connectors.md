@@ -1,7 +1,8 @@
 # Chat connectors
 
 Chat connectors let OR3 Chat use an MCP service over Streamable HTTP or legacy HTTP+SSE. The static
-build connects from the browser. Authenticated Cloud connects through OR3. They are an OR3 Chat feature. The declaration and
+build connects from the browser. Cloud plans normally connect through OR3; a
+deployment can also opt in to device-only Free Local connectors. The declaration and
 dispatch contracts for portable plugins live in the
 [Connections reference](/documentation/plugins/connections).
 
@@ -10,6 +11,18 @@ dispatch contracts for portable plugins live in the
 Turn on **Smart tool selection** in **Dashboard → Settings → Experimental**. It is off by default. A chat starts without selected actions. OR3 selects from the built-in tools, plugin tools, and connectors available to that chat, and remembers actions it finds for follow-ups. It can search by category, such as **Appearance**, a plugin name, or a connector name. Your existing per-chat access and approval settings still apply.
 
 **AI Settings → Decision model** is shared with Projects. For initial selection, the decision model receives a short excerpt of the current composer text after outgoing message filters run, plus descriptions of eligible actions. Paste-only messages and retries without a saved routing decision use the finder directly. Project context, pasted blocks, attachments, and previous messages stay out of the decision request. The chat model can search for actions by keyword, with an optional category. It can still use the finder when the decision model is unavailable, when selected action details exceed the available context, or when you confirm history omissions. The finder reports when action details exceed the context available for the next reply. Cloud checks current connector action permissions and chat grants before offering actions, including when the model repeats a discovery call. Cloud resolves the provider credentials on the server and supports smart selection in background chats for actions that already support background execution. Browser-only builds send OpenRouter requests directly. Local OpenAI decisions use the OR3 server's configured OpenAI endpoint and the device's key.
+
+## Device-only connectors on Free Local
+
+If your deployment enables them, you can add a connector under **Dashboard →
+Connectors** and turn it on from an individual non-project chat. The browser
+connects directly by HTTPS and requires endpoint CORS and an allowed CSP origin.
+Only actions the service marks read-only are offered. Run tools with an open
+chat tab; you cannot use Cloud OAuth, share the connector catalog, or pick up the
+same configuration on another device. An optional bearer key lives in the tab;
+OR3 does not store it on the server. The selected model still receives the data
+your foreground chat sends. Choose services you trust and restrict their keys
+to read access where possible.
 
 ## Static transport and custody
 

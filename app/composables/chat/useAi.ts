@@ -10,6 +10,7 @@ import { deriveMessageContent } from '~/utils/chat/messages';
 import { associateUiToolResultMessages } from '~/utils/chat/transcript';
 import { latestRetryUser } from '~/db/messages';
 import { discardStaleRecovery } from '~/utils/chat/native-recovery';
+import { cloudMode } from '~/utils/connectors/cloud-client';
 import { isConnectorToolName } from '~/utils/connectors/connector-result';
 import { reportError, err } from '~/utils/errors';
 import { errorDiagnostics } from '~~/shared/errors';
@@ -864,7 +865,7 @@ export function useChat(
             persistedUserText, contextOmission } = preparation.turn;
         const { resolveChatProject, initialProjectId, projectAttachmentScope, projectExtractionScope } = preparation.project;
         const { chatToolPreferences } = preparation.model;
-        const cloud = runtimeConfig.public.ssrAuthEnabled === true;
+        const cloud = cloudMode.value;
         requestScope.diagnosticCheckpoint = 'save_message';
         const accepted = await acceptUserTurn({ requestScope, content, outgoing, sendMessagesParams,
             admissionThreadId, newPromptSelection, toolDraftId, reviewedToolRevision, chatToolPreferences, workspaceGeneration, preparationSignal,

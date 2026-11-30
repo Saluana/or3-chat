@@ -14,6 +14,7 @@ import type { ToolDefinition, ToolExecutionContext } from '~/utils/chat/types';
 import type { useToolRegistry } from '~/utils/chat/tool-registry';
 import { isReadOnlyTool, toolDefinitionEquals } from '~~/shared/chat/tool-policy';
 import { isOpenAiModel } from '~~/shared/openai/models';
+import { isConnectorToolName } from '~/utils/connectors/connector-result';
 import { CONNECTOR_TOOL_PREFIX } from '~~/shared/chat/connector-tool-names';
 import { cloudConnectorBindingEquals } from '~~/shared/chat/cloud-connectors';
 import { contextAdmissionFailureReason } from '~~/shared/chat/context-budget';
@@ -190,7 +191,7 @@ export async function prepareToolRouting(options: {
     async function replayDiscovery(result: string) {
         if (config.ssrAuthEnabled !== true) return result;
         const names = readDiscoveredToolNames(result);
-        if (!names.some(name => name.startsWith(CONNECTOR_TOOL_PREFIX))) return result;
+        if (!names.some(isConnectorToolName)) return result;
         const live = new Map((await available(candidates.filter(tool => names.includes(tool.function.name))))
             .map(tool => [tool.function.name, tool]));
         const actions = names.flatMap(name => {

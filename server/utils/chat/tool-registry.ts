@@ -10,7 +10,7 @@
 
 import type { ToolDefinition, ToolExecutionAdmission, ToolExecutionContext, ToolRuntime } from '~/utils/chat/types';
 import { getShutdownRuntime } from '../shutdown/runtime';
-import { CONNECTOR_TOOL_PREFIX } from '~~/shared/chat/connector-tool-names';
+import { CONNECTOR_TOOL_PREFIX, DEVICE_CONNECTOR_TOOL_PREFIX } from '~~/shared/chat/connector-tool-names';
 import { toolDefinitionEquals } from '~~/shared/chat/tool-policy';
 import { searchDelegationModels, type DelegationCatalogModel } from '~~/shared/openrouter/delegation-model-catalog';
 import { validateToolArguments, validateToolDefinition, validateToolDefinitions } from '~~/shared/chat/tool-schema';
@@ -155,6 +155,12 @@ export function hasReservedConnectorTools(tools: unknown): boolean {
     });
 }
 
+/** Device connectors are client tool descriptions; never a server runtime binding. */
+export function hasDeviceConnectorTools(tools: unknown): boolean {
+    return Array.isArray(tools) && tools.some((tool: ToolDefinition | null) =>
+        typeof tool?.function?.name === 'string' && tool.function.name.startsWith(DEVICE_CONNECTOR_TOOL_PREFIX));
+}
+
 /** Validate provider-visible definitions and bind server/hybrid tools to handlers. */
 export function validateServerToolRequest(
     tools: unknown,
@@ -164,7 +170,7 @@ export function validateServerToolRequest(
 ): { valid: true } | { valid: false; error: string } {
     const definitions = validateToolDefinitions(tools);
     if (!definitions.valid) return definitions;
-    if (rejectBrowserConnectors && hasReservedConnectorTools(definitions.value))
+    if (rejectBrowserConnectors && (hasReservedConnectorTools(definitions.value) || hasDeviceConnectorTools(definitions.value)))
         return { valid: false, error: CONNECTOR_TOOLS_UNAVAILABLE };
     if (!requireServerMatches) return { valid: true };
 
