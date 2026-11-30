@@ -1,6 +1,6 @@
 import { TOOL_ROUTING_TOOL, toolsWithToolRouting, isRoutableTool, parseToolRoutingCall, describeRoutingAction,
     findRoutingActions, toolRoutingAdmission, invalidRoutingCall, unknownRoutedAction, emptyRoutingSearch,
-    type ToolRoutingAdmission } from '~~/shared/chat/tool-routing';
+    isRoutingDiscovery, routingDiscoveriesLast, fitRoutingDiscoveries, readDiscoveredToolNames, type ToolRoutingAdmission } from '~~/shared/chat/tool-routing';
 import { retainBackgroundToolResult } from './history';
 import { parseToolResultArtifact } from '~~/shared/chat/tool-result-artifact';
 import { getChatJobExecution } from './types';
@@ -1102,7 +1102,7 @@ export async function consumeBackgroundStreamWithTools(params: {
 
     initJobLiveState(params.jobId, { contentBase, reasoningBase, attempt, usage: requestUsage });
 
-    const orMessages = Array.isArray(params.body.messages)
+    const orMessages: unknown[] = Array.isArray(params.body.messages)
         ? params.body.messages.slice()
         : [];
 
@@ -1160,7 +1160,35 @@ export async function consumeBackgroundStreamWithTools(params: {
         activeToolChoice = nextToolChoice;
     };
 
+    const prepareIteration = (messages = orMessages, choice = activeToolChoice) => {
+        const requestBody = JSON.parse(JSON.stringify({
+            ...params.body, messages, tools: providerTools,
+            tool_choice: providerTools ? (choice === undefined ? 'auto' : choice) : undefined, stream: true,
+        })) as Record<string, unknown>;
+        return admitServerProviderBody(requestBody, params.contextPolicy ? {
+            ...params.contextPolicy, measuredUsage: normalizedState.requestUsage,
+        } : undefined, params.abortSignal);
+    };
+    const toolMessage = (call: ToolCall, result: string) => ({
+        role: 'tool', tool_call_id: call.id, name: call.function.name,
+        content: [{ type: 'text', text: result }],
+    });
+
+    const decide = (call: ToolCall) => decideToolCall(toolLedger.get(call.id), { id: call.id, ...call.function });
+    const replayError = (call: ToolCall, decision: Exclude<ReturnType<typeof decide>, { action: 'execute' | 'replay' }>) =>
+        decision.action === 'conflict' ? `Tool call ID "${call.id}" was reused with different arguments.`
+            : decision.action === 'running' ? `Tool call "${call.id}" may already have executed; refusing replay.` : decision.error;
+    const readReplay = async (callId: string, result: string) => {
+        if (!parseToolResultArtifact(result)) return result;
+        const admission = historyJob && getChatJobExecution(historyJob)?.history;
+        const adapter = historyJob?.syncProviderId ? getSyncGatewayAdapter(historyJob.syncProviderId) : undefined;
+        if (!admission || !adapter?.readChatToolResult) throw new Error('Retained tool result reader is unavailable');
+        return adapter.readChatToolResult({ userId: params.context.userId, workspaceId: admission.workspaceId },
+            { admission, callId, reference: result });
+    };
+
     const processToolQueue = async (calls: ToolCall[]): Promise<boolean> => {
+        let discoveries: Map<string, string> | undefined;
         for (let index = 0; index < calls.length; index += 1) {
             const toolCall = calls[index]!;
             await assertJobNotAborted({
@@ -1177,11 +1205,7 @@ export async function consumeBackgroundStreamWithTools(params: {
             // executor must not make them callable as standalone functions.
             const admittedDefinition = (!routing || !isRoutableTool(name) &&
                 (!routed || route?.action === 'call' && known.has(target))) ? admittedByName.get(target) : undefined;
-            const decision = decideToolCall(toolLedger.get(toolCall.id), {
-                id: toolCall.id,
-                name: toolCall.function.name,
-                arguments: toolCall.function.arguments,
-            });
+            const decision = decide(toolCall);
             const blockedDelegation = params.context.execution?.delegationBlocked === true &&
                 toolCall.function.name === DELEGATE_CHAT_TOOL && decision.action === 'execute';
 
@@ -1268,7 +1292,28 @@ export async function consumeBackgroundStreamWithTools(params: {
                 return true;
             }
 
-            const replayReference = decision.action === 'replay' && parseToolResultArtifact(decision.result)
+            const isDiscovery = routed && route?.action === 'find';
+            if (isDiscovery && !discoveries) {
+                const searches = calls.slice(index).filter(isRoutingDiscovery);
+                const results = new Map<string, string>();
+                for (const call of searches) {
+                    const candidate = call === toolCall ? decision : decide(call);
+                    if (candidate.action === 'replay') {
+                        results.set(call.id, await readReplay(call.id, candidate.result));
+                    } else if (candidate.action === 'execute') {
+                        const query = parseToolRoutingCall(call.function.arguments);
+                        const actions = query?.action === 'find' ? findRoutingActions(routedActions, query.category, query.query) : [];
+                        results.set(call.id, actions.length ? JSON.stringify({ actions }) : emptyRoutingSearch);
+                    } else {
+                        results.set(call.id, replayError(call, candidate));
+                    }
+                }
+                const choice = isForcedFunctionToolChoice(activeToolChoice) ? 'auto' : activeToolChoice;
+                discoveries = await fitRoutingDiscoveries(results, candidate =>
+                    prepareIteration([...orMessages, ...searches.map(call =>
+                        toolMessage(call, projectToolResult(candidate.get(call.id)!).model))], choice));
+            }
+            const replayReference = decision.action === 'replay' && (isDiscovery || parseToolResultArtifact(decision.result))
                 ? decision.result : undefined;
             let toolResultText = '';
             let status: 'complete' | 'error' | 'skipped' = 'complete';
@@ -1282,32 +1327,14 @@ export async function consumeBackgroundStreamWithTools(params: {
                 errorMessage = 'A previous delegated chat has an unknown outcome. Start a new user turn to retry.';
                 toolResultText = errorMessage;
             } else if (decision.action === 'replay') {
-                toolResultText = decision.result;
-                if (replayReference) {
-                    const admission = historyJob && getChatJobExecution(historyJob)?.history;
-                    const adapter = historyJob?.syncProviderId ? getSyncGatewayAdapter(historyJob.syncProviderId) : undefined;
-                    if (!admission || !adapter?.readChatToolResult) throw new Error('Retained tool result reader is unavailable');
-                    toolResultText = await adapter.readChatToolResult(
-                        { userId: params.context.userId, workspaceId: admission.workspaceId },
-                        { admission, callId: toolCall.id, reference: replayReference },
-                    );
-                }
-            } else if (decision.action === 'conflict') {
+                toolResultText = discoveries?.get(toolCall.id) ?? await readReplay(toolCall.id, decision.result);
+            } else if (decision.action !== 'execute') {
                 status = 'error';
-                errorMessage = `Tool call ID "${toolCall.id}" was reused with different arguments.`;
+                errorMessage = replayError(toolCall, decision);
                 toolResultText = errorMessage;
-            } else if (decision.action === 'running') {
-                status = 'error';
-                errorMessage = `Tool call "${toolCall.id}" may already have executed; refusing replay.`;
-                toolResultText = errorMessage;
-            } else if (decision.action === 'failed') {
-                status = 'error';
-                errorMessage = decision.error;
-                toolResultText = errorMessage;
-            } else if (routed && route?.action === 'find') {
-                const actions = findRoutingActions(routedActions, route.category, route.query);
-                for (const action of actions) known.add(action.name);
-                toolResultText = actions.length ? JSON.stringify({ actions }) : emptyRoutingSearch;
+            } else if (isDiscovery) {
+                toolResultText = discoveries!.get(toolCall.id)!;
+                for (const name of readDiscoveredToolNames(toolResultText)) known.add(name);
             } else if (routed && !admittedDefinition) {
                 toolResultText = route ? unknownRoutedAction : invalidRoutingCall;
             } else if (!admittedDefinition) {
@@ -1432,12 +1459,7 @@ export async function consumeBackgroundStreamWithTools(params: {
                       }
             );
             await emitToolState();
-            orMessages.push({
-                role: 'tool',
-                tool_call_id: toolCall.id,
-                name: toolCall.function.name,
-                content: [{ type: 'text', text: projectedResult.model }],
-            });
+            orMessages.push(toolMessage(toolCall, projectedResult.model));
         }
         normalizedState = finishNormalizedIteration(
             normalizedState,
@@ -1457,9 +1479,9 @@ export async function consumeBackgroundStreamWithTools(params: {
     });
 
     try {
-        const resumedQueue = params.context.execution?.pendingToolCalls;
+        const resumedQueue = params.context.execution?.pendingToolCalls as ToolCall[] | undefined;
         if (resumedQueue?.length) {
-            const parked = await processToolQueue(resumedQueue as ToolCall[]);
+            const parked = await processToolQueue(routing ? routingDiscoveriesLast(resumedQueue) : resumedQueue);
             if (parked) return;
             normalizedState = finishNormalizedIteration(
                 normalizedState,
@@ -1485,21 +1507,7 @@ export async function consumeBackgroundStreamWithTools(params: {
                 abortSignal: params.abortSignal,
             });
 
-            const requestBody = JSON.parse(JSON.stringify({
-                ...params.body,
-                messages: orMessages,
-                tools: providerTools,
-                tool_choice:
-                    providerTools &&
-                    activeToolChoice !== undefined
-                        ? activeToolChoice
-                        : providerTools
-                        ? 'auto'
-                        : undefined,
-                stream: true,
-            })) as Record<string, unknown>;
-            const { providerBody } = await admitServerProviderBody(requestBody, params.contextPolicy ? { ...params.contextPolicy,
-                measuredUsage: normalizedState.requestUsage } : undefined, params.abortSignal);
+            const { providerBody } = await prepareIteration();
             const usagePrefix = await captureBackgroundUsagePrefix(providerBody);
             const usageRequestId = crypto.randomUUID();
             const { assertServerProjectExecutionSupported } = await import('../chat/project-policy');
@@ -1632,11 +1640,12 @@ export async function consumeBackgroundStreamWithTools(params: {
                 break;
             }
 
+            const iterationCalls = routing ? routingDiscoveriesLast(pendingToolCalls) : pendingToolCalls;
             orMessages.push({
                 role: 'assistant',
                 content: [{ type: 'text', text: loopContent || '' }],
                 ...(providerState.length ? { _openai_reasoning: providerState } : {}),
-                tool_calls: pendingToolCalls.map((toolCall) => ({
+                tool_calls: iterationCalls.map((toolCall) => ({
                     id: toolCall.id,
                     type: 'function' as const,
                     function: {
@@ -1651,8 +1660,8 @@ export async function consumeBackgroundStreamWithTools(params: {
                 if (state) setToolState(toolCall.id, state);
             }
             if (params.context.execution?.delegationRecoveryPolicy === 'v1')
-                await persistToolCheckpoint(pendingToolCalls, undefined, true);
-            const parked = await processToolQueue(pendingToolCalls);
+                await persistToolCheckpoint(iterationCalls, undefined, true);
+            const parked = await processToolQueue(iterationCalls);
             if (parked) return;
             await flushProviderProgress(true);
 

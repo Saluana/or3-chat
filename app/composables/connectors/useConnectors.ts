@@ -1,6 +1,6 @@
 import { computed, ref, shallowReactive } from 'vue';
 import { z } from 'zod';
-import { cloudConnectors, cloudMode } from '~/utils/connectors/cloud-client';
+import { cloudConnectors, cloudGrantUnconfirmed, cloudMode } from '~/utils/connectors/cloud-client';
 import { CONNECTOR_APPROVAL_WAIT_MS, connectorApproval, connectorModelDescription, connectorPermission, connectorPermissionSchema,
     connectorPermissionUpdate, connectorUncertainResult, discoveredConnectorPermissions, isConnectorRead, mustAskConnectorAction,
     type CloudConnectorBinding, type CloudConnectorFailure, type ConnectorPermission } from '~~/shared/chat/cloud-connectors';
@@ -782,13 +782,18 @@ export function useChatConnectors(options: Parameters<typeof useChatToolPreferen
             const db = getDb();
             const generation = getWorkspaceGeneration();
             const current = () => getDb() === db && getWorkspaceGeneration() === generation && options.threadId() === threadId;
+            const previous = chat.preferences.value.tools[key];
             cloudSaving.value = true;
             cloudError.value = '';
             try {
-                await cloudConnectors.toggle(id, threadId, enabled);
-                if (current()) await chat.setTools({ [key]: enabled });
+                const result = await cloudConnectors.toggle(id, threadId, enabled);
+                if (!current()) return;
+                await chat.setTools({ [key]: result.enabled },
+                    result.recovered ? latest => latest.tools[key] === previous : undefined);
+                if (current() && result.enabled !== enabled && !chat.error.value)
+                    cloudError.value = cloudGrantUnconfirmed;
             } catch {
-                if (current()) cloudError.value = 'Couldn’t save this choice. Try again.';
+                if (current()) cloudError.value = cloudGrantUnconfirmed;
             } finally {
                 cloudSaving.value = false;
             }

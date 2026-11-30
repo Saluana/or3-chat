@@ -1850,6 +1850,13 @@ test('Preset · split panes wait for restored drafts and preserve edits', async 
     const panes = page.locator('.chat-container-root:visible');
     const pane = (index: number) => panes.nth(index);
     const editor = (index: number) => pane(index).getByRole('textbox', { name: 'Message input' });
+    // Clear with keys, as a person does; fill('') can empty the DOM without the editor seeing it.
+    const clear = async (index: number) => {
+        await editor(index).click();
+        await page.keyboard.press('ControlOrMeta+A');
+        await page.keyboard.press('Backspace');
+        await expect(editor(index)).toHaveText('');
+    };
     const toggle = async (index: number, on: boolean) => {
         await pane(index).getByRole('button', { name: 'Settings', exact: true }).click();
         await button(page, /^Plugins & Connectors/).click();
@@ -1911,13 +1918,13 @@ test('Preset · split panes wait for restored drafts and preserve edits', async 
     await expect(pane(0).getByRole('button', { name: 'Remove text block' })).toHaveCount(2);
     await expect(editor(0)).toHaveText('Edited while my saved files were loading');
     expect(await leadingSpaces()).toBe('   ');
-    await editor(0).fill('');
+    await clear(0);
     await toggle(0, false);
     await toggle(0, true);
     await expect(editor(0)).toHaveText('');
     // Repeat with an empty destination and check that the other pane stays untouched.
     await toggle(1, false);
-    await editor(1).fill('');
+    await clear(1);
     await page.reload();
     await expect(page.locator('html')).toHaveAttribute('data-draft-read', 'held');
     await toggle(1, true);

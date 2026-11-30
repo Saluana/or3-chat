@@ -296,10 +296,12 @@ export async function setActionPermission(event: H3Event, access: ConnectorAcces
 }
 
 export async function setChatGrants(event: H3Event, access: ConnectorAccess, threadId: string,
-    entries: { id: string; grant: string; enabled: boolean }[], signal: AbortSignal) {
+    entries: { id: string; grant: string; enabled: boolean }[], signal: AbortSignal, initial?: true) {
     const settings = openSettings(event, access);
     const key = grantsKey(threadId, access.userId);
     const current = await settings.read<Record<string, string>>(key, {});
+    // An explicit picker choice, including an empty grant set, takes precedence over a draft handoff.
+    if (initial && current.raw !== null) throw changed();
     for (const entry of entries) {
         const { service, member } = await getConnector(event, access, entry.id);
         const { value } = await member();
@@ -312,25 +314,41 @@ export async function setChatGrants(event: H3Event, access: ConnectorAccess, thr
     await settings.write(key, current.raw, current.value);
 }
 
-export async function verifyCloudConnectorTools(event: H3Event, session: Parameters<typeof connectorAccess>[0],
-    threadId: unknown, definitions: unknown[]) {
-    const access = connectorAccess(session);
-    const { thread } = await requireConnectorThread(access, threadId, AbortSignal.timeout(8_000));
+export async function readCloudChatGrants(event: H3Event, access: ConnectorAccess, threadId: string, signal: AbortSignal) {
+    const { thread } = await requireConnectorThread(access, threadId, signal, { allowProject: true });
+    const { value } = await openSettings(event, access).read<Record<string, string>>(grantsKey(thread.id, access.userId), {});
+    signal.throwIfAborted();
+    return value;
+}
+
+export async function readCloudConnectorOffers(event: H3Event, access: ConnectorAccess, threadId: unknown, signal: AbortSignal) {
+    const { thread } = await requireConnectorThread(access, threadId, signal);
     const settings = openSettings(event, access);
     const { value: grants } = await settings.read<Record<string, string>>(grantsKey(thread.id, access.userId), {});
     const catalog = await openCatalog(settings);
-    const allowed = new Map<string, CloudConnectorAction>();
+    const allowed = new Map<string, { action: CloudConnectorAction; grant: string; revision: string }>();
     for (const service of catalog.value) {
-        if (service.retired || !grants[service.id]) continue;
+        const grant = grants[service.id];
+        if (service.retired || !grant) continue;
         const { value: member } = await readMember(settings, access, service);
-        if (member.grant !== grants[service.id] || (member.status !== 'connected' && member.status !== 'expired')) continue;
-        for (const action of service.actions) if (service.selectedActions.includes(action.name)) allowed.set(action.toolName, action);
+        if (member.grant !== grant || (member.status !== 'connected' && member.status !== 'expired')) continue;
+        for (const action of service.actions) {
+            if (connectorPermission(service, action) !== 'off')
+                allowed.set(action.toolName, { action, grant, revision: service.revision });
+        }
     }
+    signal.throwIfAborted();
+    return allowed;
+}
+
+export async function verifyCloudConnectorTools(event: H3Event, session: Parameters<typeof connectorAccess>[0],
+    threadId: unknown, definitions: unknown[]) {
+    const allowed = await readCloudConnectorOffers(event, connectorAccess(session), threadId, AbortSignal.timeout(8_000));
     for (const definition of definitions) {
         const name = asConnectorRecord(asConnectorRecord(definition)?.function)?.name;
         if (typeof name !== 'string' || !name.startsWith(CONNECTOR_TOOL_PREFIX)) continue;
-        const action = allowed.get(name);
-        if (!action || !toolDefinitionEquals(cloudConnectorDefinition(action), definition)) throw denied();
+        const offer = allowed.get(name);
+        if (!offer || !toolDefinitionEquals(cloudConnectorDefinition(offer.action), definition)) throw denied();
     }
 }
 

@@ -13,7 +13,8 @@ import { filterTurnTools } from '~/utils/chat/turn-model';
 import { useToolRegistry } from '~/utils/chat/tool-registry';
 import { cloudMode } from '~/utils/connectors/cloud-client';
 import { isConnectorToolName } from '~/utils/connectors/connector-result';
-import { toolsWithToolRouting } from '~~/shared/chat/tool-routing';
+import { removeSavedRoutingHint } from '~/utils/chat/tool-routing';
+import { readToolRouting, toolsWithToolRouting } from '~~/shared/chat/tool-routing';
 import { readChatToolPreferences } from '~/utils/chat/tool-preferences';
 import { placeHistoryTools } from '~/utils/chat/history-placement';
 import { getBackgroundClientToolCapability, prepareOpenRouterRequest } from '~/utils/chat/openrouterStream';
@@ -146,7 +147,7 @@ export function createNativeRecovery(ports: {
         const foregroundToolDefs = enabledToolDefs.filter((tool) => tool.runtime !== 'server');
         const contextPolicy: ContextRequestPolicy = { model: readiness.metadata, source: readiness.source,
             userMaxContextTokens: preference.maxContextTokens, requestedCompletionTokens: params.maxCompletionTokens };
-        const orMessages = structuredClone(checkpoint.messages);
+        const orMessages = removeSavedRoutingHint(structuredClone(checkpoint.messages), readToolRouting(userDbMsg.data)?.hint);
         const executionTools = allowBackgroundStreaming ? enabledToolDefs : foregroundToolDefs;
         const providerTools = preference.experimentalToolRouting ? toolsWithToolRouting(executionTools) : executionTools;
         const savedDelegationDefaults = DelegationDefaultsSchema.safeParse(checkpoint.delegation_defaults);

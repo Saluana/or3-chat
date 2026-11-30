@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { ToolDefinitionShape } from './tool-schema';
+import { contextAdmissionFailureReason } from './context-budget';
 import { CONNECTOR_TOOL_PREFIX } from './connector-tool-names';
 import { DELEGATE_CHAT_TOOL } from './delegation';
 import { createOpenRouterDecisions } from '../openrouter/decisions';
@@ -17,7 +18,7 @@ export type ToolRoutingRecord = { known: string[]; hint: string; noTool: boolean
 
 export function readToolRouting(data: unknown): ToolRoutingRecord | undefined {
     const record = (data as Record<string, unknown> | undefined)?.tool_routing as Partial<ToolRoutingRecord> | undefined;
-    if (!record || typeof record.hint !== 'string' || !record.hint.startsWith(TOOL_ROUTING_PREFIX) ||
+    if (!record || typeof record.hint !== 'string' || (record.hint !== '' && !record.hint.startsWith(TOOL_ROUTING_PREFIX)) ||
         record.hint.length > maxHintLength || typeof record.noTool !== 'boolean' || !Array.isArray(record.known) ||
         record.known.length > 384 || !record.known.every(isRoutableTool)) return;
     return { known: record.known, hint: record.hint, noTool: record.noTool };
@@ -28,12 +29,12 @@ export const toolRoutingDefinition = {
     function: {
         name: TOOL_ROUTING_TOOL,
         description: 'Find or call an action from an OR3 tool, plugin, or connector. Reuse action definitions already in the conversation. '
-            + 'When you need another action, search one category using a short description of the operation.',
+            + 'When you need another action, search using a short description of the operation and include a category if known.',
         parameters: {
             type: 'object',
             properties: {
                 action: { type: 'string', enum: ['find', 'call'] },
-                category: { type: 'string', maxLength: 120, description: 'For find, a category listed in the current tool context.' },
+                category: { type: 'string', maxLength: 120, description: 'Optional for find. Search only within this category when supplied.' },
                 query: { type: 'string', maxLength: 200, description: 'For find, short keywords for the operation and data.' },
                 name: { type: 'string', maxLength: 128, description: 'For call, the exact name of a known action.' },
                 arguments: { type: 'object', description: 'For call, arguments matching the known action’s schema.' },
@@ -45,7 +46,7 @@ export const toolRoutingDefinition = {
 } satisfies ToolDefinitionShape;
 
 const input = z.discriminatedUnion('action', [
-    z.object({ action: z.literal('find'), category: z.string().trim().min(1).max(120), query: z.string().trim().min(1).max(200) }).strict(),
+    z.object({ action: z.literal('find'), category: z.string().trim().min(1).max(120).optional(), query: z.string().trim().min(1).max(200) }).strict(),
     z.object({ action: z.literal('call'), name: z.string().refine(isRoutableTool),
         arguments: z.record(z.string(), z.unknown()) }).strict(),
 ]);
@@ -91,14 +92,15 @@ export function boundRoutingActions(actions: RoutingAction[]): RoutingAction[] {
     return bounded;
 }
 
-export function findRoutingActions(actions: RoutingAction[], category: string, query: string): RoutingAction[] {
+export function findRoutingActions(actions: RoutingAction[], category: string | undefined, query: string): RoutingAction[] {
     const words = (value: string) => value.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? [];
     const terms = words(query);
-    return boundRoutingActions(actions.filter(action => action.category.toLowerCase() === category.toLowerCase())
+    return boundRoutingActions(actions.filter(action => category === undefined || action.category.toLowerCase() === category.toLowerCase())
         .map(action => {
             const candidates = words(`${action.label} ${action.name.replaceAll('_', ' ')} ${action.description}`);
             return { action, score: terms.filter(term => candidates.some(word => word.startsWith(term))).length };
-        }).sort((a, b) => b.score - a.score).slice(0, 3).map(match => match.action));
+        }).filter(match => category !== undefined || match.score > 0)
+        .sort((a, b) => b.score - a.score).slice(0, 3).map(match => match.action));
 }
 
 export const toolRoutingAdmission = z.object({
@@ -118,9 +120,33 @@ export function readDiscoveredToolNames(content: unknown): string[] {
     } catch { return []; }
 }
 
-export const unknownRoutedAction = 'That action is unavailable. Find an available action by category.';
-export const invalidRoutingCall = 'Use action=find with a category and query, or action=call with an action name and its arguments.';
-export const emptyRoutingSearch = 'No matching action was available in this category.';
+const discoveryContextFull = 'Action details exceed the remaining context. Continue without this action.';
+
+export function isRoutingDiscovery(call: { function: { name: string; arguments?: string } }) {
+    return call.function.name === TOOL_ROUTING_TOOL && parseToolRoutingCall(call.function.arguments)?.action === 'find';
+}
+
+/** Discovery is read-only, so settle it after the other results in this batch are known. */
+export function routingDiscoveriesLast<T extends Parameters<typeof isRoutingDiscovery>[0]>(calls: T[]) {
+    return [...calls.filter(call => !isRoutingDiscovery(call)), ...calls.filter(isRoutingDiscovery)];
+}
+
+export async function fitRoutingDiscoveries(results: Map<string, string>,
+    admit: (results: ReadonlyMap<string, string>) => Promise<unknown>) {
+    const discoveries = [...results].filter(([, result]) => readDiscoveredToolNames(result).length);
+    if (!discoveries.length) return results;
+    try {
+        await admit(results);
+    } catch (error) {
+        if (contextAdmissionFailureReason(error) !== 'context_full') throw error;
+        for (const [id] of discoveries) results.set(id, discoveryContextFull);
+    }
+    return results;
+}
+
+export const unknownRoutedAction = 'That action is unavailable. Search for an available action.';
+export const invalidRoutingCall = 'Use action=find with a query and optional category, or action=call with an action name and its arguments.';
+export const emptyRoutingSearch = 'No matching action was available.';
 
 export const toolDecisionInput = z.object({
     request: z.string().min(1).max(1600),

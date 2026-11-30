@@ -3,7 +3,7 @@ import { createHookEngine } from '~/core/hooks/hooks';
 import { createTypedHookEngine } from '~/core/hooks/typed-hooks';
 import { setHookEngine } from '~/core/hooks/useHooks';
 import { useToolRegistry } from '~/utils/chat/tool-registry';
-import { TOOL_ROUTING_PREFIX, TOOL_ROUTING_TOOL, toolRoutingDefinition } from '~~/shared/chat/tool-routing';
+import { TOOL_ROUTING_TOOL, toolRoutingDefinition } from '~~/shared/chat/tool-routing';
 import type { AssistantPersister } from '../types';
 
 type ForegroundRun = ReturnType<typeof import('../foregroundStream').runForegroundStreamLoop>;
@@ -201,9 +201,9 @@ describe('runForegroundStreamLoop', () => {
         const registry = { ...useToolRegistry(), executeTool, getEnabledDefinitions: () => [definition] };
         const toolRouting = routed ? await prepareToolRouting({
             db, threadId: 'thread-1', user: { id: 'u1', index: 1, data: {
-                tool_routing: { hint: TOOL_ROUTING_PREFIX, known: ['echo'], noTool: false },
+                tool_routing: { hint: '', known: ['echo'], noTool: false },
             } } as Parameters<typeof prepareToolRouting>[0]['user'],
-            request: 'go', messages, tools: [definition], apiKey: null, signal: abortSignal, background: false,
+            admit: async () => undefined, messages, tools: [definition], apiKey: null, signal: abortSignal, background: false,
             preference: { db, workspaceGeneration: getWorkspaceGeneration(), maxContextTokens: null, maxToolRounds: null,
                 experimentalToolRouting: true, decisionModel: 'model', fastModel: 'model' },
             registry,

@@ -1025,6 +1025,8 @@ describe('background usage through terminal history', () => {
                 admitChatGeneration: async () => ({ status: 'admitted', replayed: false, serverVersion: 1 }),
                 finalizeChatGeneration: finalize,
                 retainChatToolResult: async (_actor: CanonicalHistoryActor, { rows }: Parameters<NonNullable<SyncGatewayAdapter['retainChatToolResult']>>[1]) => { for (const row of rows) artifacts.set(row.id, { value: row.value }); },
+                readChatToolResult: (_actor: CanonicalHistoryActor, { reference }: Parameters<NonNullable<SyncGatewayAdapter['readChatToolResult']>>[1]) =>
+                    readToolResultStorage(reference, async id => artifacts.get(id)),
             }) as unknown as SyncGatewayAdapter,
         });
         registerServerTool(toolDef, ({ value }: { value: string }) => value, { override: true });
@@ -1037,7 +1039,7 @@ describe('background usage through terminal history', () => {
         vi.unstubAllGlobals();
     });
 
-    async function admitted(withTools = true, contextEnvelope?: ContextRequestEnvelope) {
+    async function admitted(withTools = true, contextEnvelope?: ContextRequestEnvelope, routedSchema?: typeof toolDef) {
         const history: ChatGenerationAdmissionEnvelope = {
             version: 1, kind: 'new-turn', admissionId: 'admission', generationId: 'generation',
             workspaceId: 'workspace', threadId: 'thread', messageId: 'assistant',
@@ -1047,7 +1049,8 @@ describe('background usage through terminal history', () => {
         };
         const body = {
             model: 'test-model', messages: [{ role: 'user', content: 'immutable original' }],
-            ...(withTools ? { tools: [toolDef] } : {}),
+            ...(withTools ? { tools: [routedSchema ?? toolDef] } : {}),
+            ...(routedSchema ? { _toolRouting: { known: [], categories: { server_echo: 'Tools' } } } : {}),
             _background: true, _threadId: 'thread', _messageId: 'assistant', _history: history,
             ...(contextEnvelope ? { _context: structuredClone(contextEnvelope) } : {}),
         };
@@ -1475,6 +1478,32 @@ describe('background usage through terminal history', () => {
         vi.stubGlobal('fetch', vi.fn(async () => response(100)));
         await expect(executeBackgroundJob(jobId, context, memoryJobProvider)).rejects.toMatchObject({ code: 'context_full' });
         expect(fetch).not.toHaveBeenCalled(); expect(contextCatalog.calls).toBe(1);
+    });
+
+    // Failure inventory: a fresh finder can exceed the next request's budget.
+    // A replay can exceed it by appending a second copy of a previously admitted schema.
+    it.each([false, true])('budgets background discoveries before continuing (replayed: %s)', async replay => {
+        const largeTool = { ...toolDef, function: { ...toolDef.function,
+            description: 'Echo a value. Detailed schema instructions. '.repeat(replay ? 65 : 450) } };
+        const { jobId, context } = await admitted(true, { version: 1, user_max_context_tokens: replay ? 1400 : 700,
+            requested_completion_tokens: 100 }, largeTool);
+        const find = () => makeToolCallResponse('or3_find_or_use', '{"action":"find","query":"echo"}');
+        const upstream = vi.fn().mockResolvedValueOnce(find());
+        if (replay) upstream.mockResolvedValueOnce(find());
+        upstream.mockResolvedValueOnce(makeTextResponse('Done'));
+        vi.stubGlobal('fetch', upstream);
+        await expect(executeBackgroundJob(jobId, context, memoryJobProvider)).resolves.toBeUndefined();
+        expect(upstream).toHaveBeenCalledTimes(replay ? 3 : 2);
+        const notice = 'Action details exceed the remaining context';
+        const body = JSON.parse(upstream.mock.calls.at(-1)?.[1]?.body as string) as { messages: { role: string; content: unknown }[] };
+        const lastResult = JSON.stringify(body.messages.findLast(message => message.role === 'tool')?.content);
+        expect(lastResult).toContain(notice);
+        expect(lastResult).not.toContain('Detailed schema instructions');
+        const job = await memoryJobProvider.getJob(jobId, 'owner');
+        const result = job?.tool_calls?.[0]?.result as string;
+        const durableResult = await readToolResultStorage(result, async id => artifacts.get(id));
+        expect(durableResult).toContain(replay ? 'Detailed schema instructions' : notice);
+        if (replay) expect(upstream.mock.calls[1]?.[1]?.body).toContain('Detailed schema instructions');
     });
 
     it('retains one accepted oversized tool result and stops before the next request or replay', async () => {

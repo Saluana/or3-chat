@@ -7,7 +7,7 @@ import { actionApprovalReceipt } from '../../connectors/action-approval';
 import { openSettings } from '../../connectors/store';
 import { authorizeCalendarCard } from '../../connectors/calendar';
 import { readCalendarReceipt } from '../../connectors/calendar-receipt';
-import { approveActions, createService, disconnectMember, getConnector, listConnectors, removeService, renameService, savePastedKey, setActionPermission, setChatGrants, undoAutomaticApproval, useService } from '../../connectors/service';
+import { approveActions, createService, disconnectMember, getConnector, listConnectors, readCloudChatGrants, readCloudConnectorOffers, removeService, renameService, savePastedKey, setActionPermission, setChatGrants, undoAutomaticApproval, useService } from '../../connectors/service';
 import { requireCloudMutation } from '../../utils/security/cloud-mutation';
 import { readLimitedJsonBody } from '../../utils/security/limited-json-body';
 
@@ -16,6 +16,8 @@ const threadId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 const cardId = z.object({ messageId: z.string().min(1).max(128), callId: z.string().min(1).max(128) });
 const body = z.discriminatedUnion('operation', [
     z.object({ operation: z.literal('list') }),
+    z.object({ operation: z.literal('verify-offers'), threadId }),
+    z.object({ operation: z.literal('read-grants'), threadId }),
     z.object({ operation: z.literal('add'), name: z.string().trim().min(1).max(120), url: z.string().max(2048),
         clientId: z.string().trim().min(1).max(512).optional(), issuer: z.string().trim().min(1).max(2048).optional(),
         signIn: z.enum(['none', 'members']).optional(),
@@ -29,7 +31,7 @@ const body = z.discriminatedUnion('operation', [
     z.object({ operation: z.literal('disconnect'), id }),
     z.object({ operation: z.literal('remove'), id, revision: id }),
     z.object({ operation: z.literal('rename'), id, revision: id, name: z.string().trim().min(1).max(120) }),
-    z.object({ operation: z.literal('grant'), threadId, entries: z.array(z.object({ id, grant: id, enabled: z.boolean() })).min(1).max(24) }),
+    z.object({ operation: z.literal('grant'), threadId, initial: z.literal(true).optional(), entries: z.array(z.object({ id, grant: id, enabled: z.boolean() })).min(1).max(24) }),
     z.object({ operation: z.literal('call'), id, ...cloudConnectorBindingSchema.shape, threadId, toolName: z.string().max(64), args: z.record(z.string(), z.unknown()),
         resumeRead: cloudReadBindingSchema.optional() }),
     z.object({ operation: z.literal('prepare-action'), id, ...cloudConnectorBindingSchema.shape, threadId, toolName: z.string().max(64),
@@ -55,6 +57,12 @@ export default defineEventHandler(async event => {
     try {
         switch (input.operation) {
             case 'list': return await listConnectors(event, access);
+            case 'read-grants': return { grants: await readCloudChatGrants(event, access, input.threadId, controller.signal) };
+            case 'verify-offers': {
+                const offers = await readCloudConnectorOffers(event, access, input.threadId,
+                    AbortSignal.any([controller.signal, AbortSignal.timeout(8_000)]));
+                return { offers: Object.fromEntries([...offers].map(([name, { grant, revision }]) => [name, { grant, revision }])) };
+            }
             case 'add': return await createService(event, access, input);
             case 'test': await useService(event, access, input.id, controller.signal); break;
             case 'key': await savePastedKey(event, access, input.id, input.key, controller.signal, input.replacement); break;
@@ -64,7 +72,7 @@ export default defineEventHandler(async event => {
             case 'rename': await renameService(event, access, input.id, input.revision, input.name); break;
             case 'undo-automatic-approval': await undoAutomaticApproval(event, access, input.id, input.revision, input.name); break;
             case 'disconnect': await disconnectMember(event, access, input.id); break;
-            case 'grant': await setChatGrants(event, access, input.threadId, input.entries, controller.signal); break;
+            case 'grant': await setChatGrants(event, access, input.threadId, input.entries, controller.signal, input.initial); break;
             case 'call': return await useService(event, access, input.id, controller.signal, input);
             case 'prepare-action': return await useService(event, access, input.id, controller.signal, { ...input, prepare: input.card });
             case 'review-action': {

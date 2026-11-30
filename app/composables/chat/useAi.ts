@@ -864,9 +864,11 @@ export function useChat(
             persistedUserText, contextOmission } = preparation.turn;
         const { resolveChatProject, initialProjectId, projectAttachmentScope, projectExtractionScope } = preparation.project;
         const { chatToolPreferences } = preparation.model;
+        const cloud = runtimeConfig.public.ssrAuthEnabled === true;
         requestScope.diagnosticCheckpoint = 'save_message';
         const accepted = await acceptUserTurn({ requestScope, content, outgoing, sendMessagesParams,
             admissionThreadId, newPromptSelection, toolDraftId, reviewedToolRevision, chatToolPreferences, workspaceGeneration, preparationSignal,
+            cloud,
             persistedUserText, parts, files, file_hashes, contextOmission, initialProjectId,
             projectAttachmentScope, projectExtractionScope, resolveChatProject }, {
             view: { messages, rawMessages }, threadIdRef, hooks, limits: runtimeConfig.public.limits,
@@ -882,7 +884,7 @@ export function useChat(
         requestScope.diagnosticCheckpoint = 'start_reply';
         try {
             return await dispatchTurn(requestScope, preparation, userDbMsg, assistantDbMsg, requestThreadId,
-                stopAcceptanceHeartbeat, accepted.connectorDraftTransferred === true && runtimeConfig.public.ssrAuthEnabled === true);
+                stopAcceptanceHeartbeat, cloud && accepted.connectorDraftTransferred === true);
         } finally { stopAcceptanceHeartbeat(); }
     }
 

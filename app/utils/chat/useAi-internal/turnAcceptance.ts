@@ -37,6 +37,7 @@ export async function acceptUserTurn(input: {
     toolDraftId: string | undefined;
     reviewedToolRevision: number;
     chatToolPreferences: ChatToolPreferences;
+    cloud: boolean;
     workspaceGeneration: number;
     preparationSignal: AbortSignal;
     persistedUserText: string;
@@ -149,6 +150,7 @@ export async function acceptUserTurn(input: {
     const requestThreadId = threadToSave;
     const handoff = connectorDraft ? await prepareDraftConnectorHandoff(db, {
         threadId: requestThreadId, draftId: toolDraftId, preferences: chatToolPreferences, revision: reviewedToolRevision, isValid,
+        cloud: input.cloud,
     }) : undefined;
     const nextUserMessageId = newId();
     const nextAssistantId = newId();

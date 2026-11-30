@@ -38,8 +38,9 @@ import { showConnectorApproval, type ConnectorReviewContext } from '~/utils/conn
 import { onConnectorReadInterrupted, offerInterruptedConnectorRead, type ConnectorReadContext } from '~/utils/connectors/read-recovery';
 import { connectorUncertainResult } from '~~/shared/chat/cloud-connectors';
 import { isConnectorToolName } from '~/utils/connectors/connector-result';
-import { TOOL_ROUTING_TOOL, parseToolRoutingCall } from '~~/shared/chat/tool-routing';
+import { TOOL_ROUTING_TOOL, parseToolRoutingCall, isRoutingDiscovery, routingDiscoveriesLast, fitRoutingDiscoveries } from '~~/shared/chat/tool-routing';
 import type { prepareToolRouting } from '~/utils/chat/tool-routing';
+import { prepareOpenRouterRequest } from '~/utils/chat/openrouter-request';
 import { readChatToolPreferences } from '~/utils/chat/tool-preferences';
 import type { useToolRegistry } from '~/utils/chat/tool-registry';
 import { captureChatMediaScope } from '~/utils/chat/media-scope';
@@ -567,12 +568,39 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
 
             if (pendingToolCalls.length > 0) {
                 const admittedByName = new Map(admittedTools?.map(tool => [tool.function.name, tool]));
+                const routing = admittedByName.has(TOOL_ROUTING_TOOL) ? ctx.toolRouting : undefined;
+                const iterationCalls = routing ? routingDiscoveriesLast(pendingToolCalls) : pendingToolCalls;
                 const toolResultsForNextLoop: ToolResultPayload[] = [];
+                const assistantMessage: OpenRouterMessage = {
+                    role: 'assistant',
+                    content: [{ type: 'text', text: normalizedState.iterationText }],
+                    ...(providerState.length ? { _openai_reasoning: providerState } : {}),
+                    tool_calls: iterationCalls.map((toolCall) => ({
+                        id: toolCall.id,
+                        type: 'function' as const,
+                        function: {
+                            name: toolCall.function.name,
+                            arguments: toolCall.function.arguments,
+                        },
+                    })),
+                };
+                const toolMessage = ({ call, result }: ToolResultPayload): OpenRouterMessage => ({
+                    role: 'tool', tool_call_id: call.id, name: call.function.name,
+                    content: [{ type: 'text', text: result }],
+                });
+                const continuationPolicy = ctx.contextPolicy && { ...ctx.contextPolicy,
+                    measuredUsage: normalizedState.requestUsage ?? ctx.contextPolicy.measuredUsage };
+                const decide = (call: ToolCall) => decideToolCall(toolLedger.get(call.id), { id: call.id, ...call.function });
+                const replayError = (call: ToolCall, decision: Exclude<ReturnType<typeof decide>, { action: 'execute' | 'replay' }>) =>
+                    decision.action === 'conflict' ? `Tool call ID "${call.id}" was reused with different arguments.`
+                        : decision.action === 'running' ? `Tool call "${call.id}" may already have executed; refusing replay.` : decision.error;
+                const toolErrorResult = (call: ToolCall, error: string) => `Error executing tool "${call.function.name}": ${error}`;
+                let discoveries: Map<string, string> | undefined;
                 // How much of the row's text existed before these results; a
                 // replay sends later text after them (see messageBuild).
                 const textOffset = current.text.length;
 
-                for (const toolCall of pendingToolCalls) {
+                for (const [index, toolCall] of iterationCalls.entries()) {
                     ctx.abortSignal.throwIfAborted();
                     const admittedDefinition = admittedByName.get(toolCall.function.name);
                     if (!admittedDefinition) {
@@ -619,25 +647,36 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
                         );
                         continue;
                     }
-                    const decision = decideToolCall(toolLedger.get(toolCall.id), {
-                        id: toolCall.id,
-                        name: toolCall.function.name,
-                        arguments: toolCall.function.arguments,
-                    });
-                    const routing = toolCall.function.name === TOOL_ROUTING_TOOL ? ctx.toolRouting : undefined;
+                    const decision = decide(toolCall);
+                    const toolRouting = toolCall.function.name === TOOL_ROUTING_TOOL ? routing : undefined;
                     const routed = toolCall.function.name === TOOL_ROUTING_TOOL ? parseToolRoutingCall(toolCall.function.arguments) : undefined;
+                    if (toolRouting && routed?.action === 'find' && !discoveries) {
+                        const calls = iterationCalls.slice(index).filter(isRoutingDiscovery);
+                        const results = new Map<string, string>();
+                        for (const call of calls) {
+                            const candidate = call === toolCall ? decision : decide(call);
+                            const result = candidate.action === 'execute' ? await toolRouting.discover(call.function.arguments)
+                                : candidate.action === 'replay' ? await toolRouting.replayDiscovery(candidate.result)
+                                    : toolErrorResult(call, replayError(call, candidate));
+                            results.set(call.id, result);
+                        }
+                        discoveries = continuationPolicy ? await fitRoutingDiscoveries(results, candidate =>
+                            prepareOpenRouterRequest({ model: ctx.modelId, modalities: ctx.modalities, reasoning: ctx.reasoning,
+                                projectContext: ctx.projectContext, tools: admittedTools, contextPolicy: continuationPolicy,
+                                signal: ctx.abortSignal, orMessages: [...ctx.orMessages, assistantMessage,
+                                    ...toolResultsForNextLoop.map(toolMessage), ...calls.map(call =>
+                                        toolMessage({ call, result: projectToolResult(candidate.get(call.id)!).model }))],
+                            })) : results;
+                    }
                     let interruptedRead: Parameters<typeof offerInterruptedConnectorRead>[0] | undefined;
                     let execution: Awaited<ReturnType<ToolRegistryLike['executeTool']>>;
                     if (decision.action === 'replay') {
-                        execution = { result: decision.result, toolName: toolCall.function.name, timedOut: false };
+                        execution = { result: discoveries?.get(toolCall.id) ?? decision.result,
+                            toolName: toolCall.function.name, timedOut: false };
                     } else if (decision.action !== 'execute') {
                         execution = {
                             result: null, toolName: toolCall.function.name, timedOut: false,
-                            error: decision.action === 'conflict'
-                                ? `Tool call ID "${toolCall.id}" was reused with different arguments.`
-                                : decision.action === 'running'
-                                ? `Tool call "${toolCall.id}" may already have executed; refusing replay.`
-                                : decision.error,
+                            error: replayError(toolCall, decision),
                         };
                     } else {
                         // The assistant row is the durable execution journal.
@@ -647,7 +686,7 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
                             ...ctx.activeToolCalls.get(toolCall.id)!,
                             executionReceipt: {
                                 state: 'running', argumentFingerprint: decision.fingerprint, startedAt: Date.now(),
-                                readOnly: routing ? routing.isReadOnly(routed) : isReadOnlyTool(admittedDefinition),
+                                readOnly: toolRouting ? toolRouting.isReadOnly(routed) : isReadOnlyTool(admittedDefinition),
                             },
                         });
                         current.toolCalls = Array.from(ctx.activeToolCalls.values());
@@ -686,8 +725,8 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
                                 reasoningEffort: ctx.reasoning?.effort ?? null,
                             },
                         };
-                        execution = routing
-                            ? await routing.execute(toolCall.function.arguments, context)
+                        execution = toolRouting
+                            ? await toolRouting.execute(toolCall.function.arguments, context, discoveries?.get(toolCall.id))
                             : await ctx.toolRegistry.executeTool(
                             toolCall.function.name,
                             toolCall.function.arguments,
@@ -702,7 +741,7 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
                     let toolStatus: 'complete' | 'error' = 'complete';
                     if (execution.error) {
                         toolStatus = 'error';
-                        toolResultText = `Error executing tool "${toolCall.function.name}": ${execution.error}`;
+                        toolResultText = toolErrorResult(toolCall, execution.error);
                         console.warn('[useChat] tool execution error', {
                             tool: toolCall.function.name,
                             error: execution.error,
@@ -812,28 +851,7 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
                     }
                 }
 
-                ctx.orMessages.push({
-                    role: 'assistant',
-                    content: [{ type: 'text', text: normalizedState.iterationText }],
-                    ...(providerState.length ? { _openai_reasoning: providerState } : {}),
-                    tool_calls: pendingToolCalls.map((toolCall) => ({
-                        id: toolCall.id,
-                        type: 'function' as const,
-                        function: {
-                            name: toolCall.function.name,
-                            arguments: toolCall.function.arguments,
-                        },
-                    })),
-                });
-
-                for (const payload of toolResultsForNextLoop) {
-                    ctx.orMessages.push({
-                        role: 'tool',
-                        tool_call_id: payload.call.id,
-                        name: payload.call.function.name,
-                        content: [{ type: 'text', text: payload.result }],
-                    });
-                }
+                ctx.orMessages.push(assistantMessage, ...toolResultsForNextLoop.map(toolMessage));
 
                 pendingToolCalls.length = 0;
                 const iterationResult = finishNormalizedIteration(

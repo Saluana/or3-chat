@@ -1,4 +1,4 @@
-import { getKvRecordByName, prepareKvByName, readKvRevisionState } from '~/db/kv';
+import { getKvRecordByName, prepareKvByName, readKvRevisionState, setKvByName } from '~/db/kv';
 import { CONNECTOR_GRANT_PREFIX } from '~~/shared/chat/connector-tool-names';
 import type { Or3DB } from '~/db/client';
 
@@ -46,12 +46,33 @@ export async function readChatToolPreferenceSnapshot(db: Or3DB, threadId?: strin
     } catch { return snapshot({ enabled: false, tools: {} }); }
 }
 
+export async function updateChatToolPreferences(db: Or3DB, input: {
+    threadId?: string; draftId?: string; isValid: () => boolean;
+}, merge: (preferences: ChatToolPreferences) => ChatToolPreferences | undefined) {
+    const { threadId, draftId, isValid } = input;
+    const key = chatToolPreferenceKey(threadId, draftId);
+    for (let attempt = 1; attempt <= 3 && isValid(); attempt++) {
+        const { preferences, revision } = await readChatToolPreferenceSnapshot(db, threadId, draftId);
+        if (!isValid()) break;
+        const next = merge(preferences);
+        if (!next) return preferences;
+        try {
+            await setKvByName(key, JSON.stringify(next), db, { isValid, ifClock: revision });
+            return next;
+        } catch (error) {
+            if (attempt === 3 || !(error instanceof Error && 'rpcCode' in error && error.rpcCode === 'conflict')) throw error;
+        }
+    }
+    throw new DOMException('Tool preferences update cancelled.', 'AbortError');
+}
+
 /** Prepare the KV writes before the first turn opens its message transaction. */
 export async function prepareDraftConnectorHandoff(db: Or3DB, input: {
     threadId: string;
     draftId?: string;
     preferences: ChatToolPreferences;
     revision: number;
+    cloud: boolean;
     isValid: () => boolean;
 }) {
     const threadKey = chatToolPreferenceKey(input.threadId);
@@ -62,9 +83,11 @@ export async function prepareDraftConnectorHandoff(db: Or3DB, input: {
     const clearDraft = await prepareKvByName(draftKey, null, db, { isValid });
     // Prepare both inputs before the write lock so extension filters can await
     // freely. Only the transaction-selected variant is written and notified.
-    const withGrant = await prepareKvByName(threadKey, JSON.stringify(preferences), db, { isValid, ifClock: null });
+    const withGrant = input.cloud ? undefined
+        : await prepareKvByName(threadKey, JSON.stringify(preferences), db, { isValid, ifClock: null });
     const withoutGrant = await prepareKvByName(threadKey, JSON.stringify({ ...preferences, tools: ordinaryTools }), db, { isValid, ifClock: null });
     let transferred = false;
+    const selectedWrite = () => (transferred ? withGrant : undefined) ?? withoutGrant;
     return {
         async commit() {
             const state = await readKvRevisionState(db, draftKey);
@@ -73,12 +96,13 @@ export async function prepareDraftConnectorHandoff(db: Or3DB, input: {
             if (!transferred && !(draft?.value === null && draft.deleted !== true && clock === input.revision + 1))
                 throw new DraftToolPreferencesChanged();
             if (transferred) await clearDraft.commit(state);
-            await (transferred ? withGrant : withoutGrant).commit();
+            // Cloud selections become visible only after the server confirms the grant.
+            await selectedWrite().commit();
             return transferred;
         },
         async afterCommit() {
             if (transferred) await clearDraft.afterCommit();
-            await (transferred ? withGrant : withoutGrant).afterCommit();
+            await selectedWrite().afterCommit();
         },
     };
 }

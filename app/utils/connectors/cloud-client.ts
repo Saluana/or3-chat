@@ -3,7 +3,7 @@ import { computed, ref, shallowReactive, shallowRef, watch, type Ref } from 'vue
 import { getActiveWorkspaceId, getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
 import { useToolRegistry, type RegisteredTool } from '~/utils/chat/tool-registry';
 import type { SessionContext } from '~/core/hooks/hook-types';
-import { readChatToolPreferences, type ChatToolPreferences } from '~/utils/chat/tool-preferences';
+import { readChatToolPreferences, updateChatToolPreferences, type ChatToolPreferences } from '~/utils/chat/tool-preferences';
 import type { CalendarTarget, Invitation } from './calendar-actions';
 import type { CalendarWriteConnection, WriteRecord } from './write-actions';
 import type { CalendarBooking } from './calendar-protocol';
@@ -49,14 +49,16 @@ export const lastCloudConnectorFailure = shallowRef<{
 class UnconfirmedCloudWrite extends Error {}
 
 async function request<T>(body: object, options: { oauth?: boolean; signal?: AbortSignal;
-    approval?: 'calendar' | 'action'; write?: boolean; onDispatch?: () => void } = {}): Promise<T> {
+    approval?: 'calendar' | 'action'; write?: boolean; confirm?: (value: unknown) => boolean;
+    onDispatch?: () => void } = {}): Promise<T> {
     const current = owner;
     if (!current) throw new CloudConnectorError('Sign in to use connectors.');
     const signal = options.signal ? AbortSignal.any([current.signal, options.signal]) : current.signal;
     const json = JSON.stringify(body);
+    const confirm = options.confirm ?? (options.write ? (value: unknown) => typeof asConnectorRecord(value)?.result === 'string' : undefined);
     signal.throwIfAborted();
     const unconfirmed = (error: unknown): never => {
-        if (options.write && owner === current) throw new UnconfirmedCloudWrite();
+        if (confirm && owner === current) throw new UnconfirmedCloudWrite();
         throw error;
     };
     options.onDispatch?.();
@@ -71,7 +73,7 @@ async function request<T>(body: object, options: { oauth?: boolean; signal?: Abo
     if (response.ok) {
         const value = await response.json().catch(unconfirmed) as T;
         if (owner !== current) throw new CloudConnectorError('The signed-in account changed. Open the connector again.');
-        if (options.write && typeof asConnectorRecord(value)?.result !== 'string') throw new UnconfirmedCloudWrite();
+        if (confirm && !confirm(value)) throw new UnconfirmedCloudWrite();
         return value;
     }
     const payload = await response.json().catch(() => ({})) as {
@@ -80,7 +82,7 @@ async function request<T>(body: object, options: { oauth?: boolean; signal?: Abo
     const status = payload.data?.status;
     if (status && Object.hasOwn(cloudConnectorMessages, status))
         throw new CloudConnectorError(cloudConnectorMessages[status], status, payload.data?.account, payload.data?.accountId);
-    if (options.write && (response.status === 408 || response.status >= 500)) throw new UnconfirmedCloudWrite();
+    if (confirm && (response.status === 408 || response.status >= 500)) throw new UnconfirmedCloudWrite();
     throw new CloudConnectorError(response.status === 403 ? 'This connector is unavailable here.'
         : payload.statusMessage || 'Couldn’t complete the request. Try again.');
 }
@@ -285,7 +287,7 @@ async function test(id: string) {
 }
 
 async function withSyncedConnectorRow<T>(table: 'threads' | 'messages', id: string, signal: AbortSignal | undefined,
-    saved: (db: ReturnType<typeof getDb>) => Promise<boolean>, run: () => Promise<T>) {
+    saved: (db: ReturnType<typeof getDb>) => Promise<boolean>, run: (db: ReturnType<typeof getDb>, assertCurrent: () => void) => Promise<T>) {
     const current = owner;
     if (!current) throw new CloudConnectorError('Sign in to use connectors.');
     const db = getDb();
@@ -310,24 +312,87 @@ async function withSyncedConnectorRow<T>(table: 'threads' | 'messages', id: stri
         waitSignal.addEventListener('abort', abort, { once: true });
         if (waitSignal.aborted) abort();
     });
-    if (owner !== current || getDb() !== db || getWorkspaceGeneration() !== generation)
-        throw new CloudConnectorError('The signed-in account changed. Open the connector again.');
-    return run();
+    const assertCurrent = () => {
+        signal?.throwIfAborted();
+        if (owner !== current || getDb() !== db || getWorkspaceGeneration() !== generation)
+            throw new CloudConnectorError('The signed-in account changed. Open the connector again.');
+    };
+    assertCurrent();
+    return run(db, assertCurrent);
 }
 
-async function persistGrants(threadId: string, entries: { id: string; grant: string; enabled: boolean }[], signal?: AbortSignal) {
-    await withSyncedConnectorRow('threads', threadId, signal, async db => {
-        const thread = await db.threads.get(threadId);
-        if (!thread || thread.deleted) throw new CloudConnectorError('This connector is unavailable for this chat.');
-        return true;
-    }, () => request({ operation: 'grant', threadId, entries }, { signal }));
+export async function readCloudConnectorOffers(threadId: string, signal: AbortSignal) {
+    const { offers } = await request<{ offers: Partial<Record<string, CloudConnectorBinding>> }>({
+        operation: 'verify-offers', threadId,
+    }, { signal });
+    return offers;
 }
 
-export async function persistCloudDraftGrants(threadId: string, preferences: ChatToolPreferences, signal: AbortSignal) {
-    if (!cloudMode.value) return;
-    const entries = [...rows.values()].flatMap(row => !row.retired && !row.disconnectPending && row.grant && preferences.tools[CONNECTOR_GRANT_PREFIX + row.grant] === true
-        ? [{ id: row.id, grant: row.grant, enabled: true }] : []);
-    if (entries.length) await persistGrants(threadId, entries, signal);
+export const cloudGrantUnconfirmed = 'Couldn’t confirm the connector change. Check the picker before retrying.';
+
+async function persistGrants(threadId: string, entries: { id: string; grant: string; enabled: boolean }[],
+    signal?: AbortSignal, initial?: true) {
+    const current = owner;
+    const db = getDb();
+    const generation = getWorkspaceGeneration();
+    try {
+        await withSyncedConnectorRow('threads', threadId, signal, async db => {
+            const thread = await db.threads.get(threadId);
+            if (!thread || thread.deleted) throw new CloudConnectorError('This connector is unavailable for this chat.');
+            return true;
+        }, () => request({ operation: 'grant', threadId, entries, initial }, {
+            signal, confirm: value => asConnectorRecord(value)?.ok === true,
+        }));
+    } catch (cause) {
+        signal?.throwIfAborted();
+        if (!(cause instanceof UnconfirmedCloudWrite) || owner !== current || db !== getDb()
+            || generation !== getWorkspaceGeneration()) throw cause;
+        const deadline = AbortSignal.timeout(8_000);
+        const { grants } = await request<{ grants: Record<string, string> }>({ operation: 'read-grants', threadId },
+            { signal: signal ? AbortSignal.any([signal, deadline]) : deadline });
+        if (!asConnectorRecord(grants)) throw cause;
+        return grants;
+    }
+}
+
+export async function grantCloudDraftConnectors(input: {
+    threadId: string; userId?: string; db: ReturnType<typeof getDb>; preferences: ChatToolPreferences;
+    signal: AbortSignal; ownsTurn: () => boolean;
+}) {
+    const { threadId, userId, db, preferences, signal, ownsTurn } = input;
+    const current = owner;
+    const generation = getWorkspaceGeneration();
+    const isValid = () => !signal.aborted && ownsTurn() && owner === current && current?.userId === userId
+        && getDb() === db && getWorkspaceGeneration() === generation;
+    const selected = [...rows.values()].filter(row => row.grant && !row.retired && !row.disconnectPending
+        && preferences.tools[CONNECTOR_GRANT_PREFIX + row.grant] === true);
+    const requested = Object.keys(preferences.tools).filter(key => key.startsWith(CONNECTOR_GRANT_PREFIX) && preferences.tools[key]);
+    let notice = cloudGrantUnconfirmed;
+    try {
+        if (!current || !isValid() || selected.length !== requested.length)
+            throw new CloudConnectorError(cloudGrantUnconfirmed);
+        const entries = selected.map(row => ({ id: row.id, grant: row.grant!, enabled: true }));
+        const grants = await persistGrants(threadId, entries, signal, true);
+        notice = `Couldn’t update the picker for ${selected.map(row => row.name).join(', ')}. Check the picker before retrying.`;
+        const saved = await updateChatToolPreferences(db, { threadId, isValid }, latest => {
+            const confirmed = entries.filter(({ id, grant }) => (grants === undefined || grants[id] === grant)
+                && !Object.hasOwn(latest.tools, CONNECTOR_GRANT_PREFIX + grant));
+            // The handoff left these keys absent. A boolean is a newer explicit picker choice.
+            if (!confirmed.length) return;
+            return { ...latest, tools: { ...latest.tools, ...Object.fromEntries(
+                confirmed.map(({ grant }) => [CONNECTOR_GRANT_PREFIX + grant, true])) } };
+        });
+        if (requested.some(key => !Object.hasOwn(saved.tools, key))) {
+            // An empty read may have raced the write. It cannot confirm an opt-in.
+            notice = cloudGrantUnconfirmed;
+            throw new CloudConnectorError(cloudGrantUnconfirmed);
+        }
+    } catch (cause) {
+        signal.throwIfAborted();
+        if (!ownsTurn()) throw new DOMException('Connector handoff cancelled.', 'AbortError');
+        throw new Error(notice, { cause });
+    }
+    signal.throwIfAborted();
 }
 
 /** @internal Registration details used by the dashboard Add form. */
@@ -348,7 +413,8 @@ export const cloudConnectors = {
     async toggle(id: string, threadId: string, enabled: boolean) {
         const grant = rows.get(id)?.grant;
         if (!grant) throw new CloudConnectorError('This connector is unavailable for this chat.');
-        await persistGrants(threadId, [{ id, grant, enabled }]);
+        const grants = await persistGrants(threadId, [{ id, grant, enabled }]);
+        return { enabled: grants === undefined ? enabled : grants[id] === grant, recovered: grants !== undefined };
     },
     async add(input: CloudConnectorInput) {
         return (await addCloudConnectorRegistration(input)).id;

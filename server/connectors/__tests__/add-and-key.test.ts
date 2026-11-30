@@ -1,7 +1,7 @@
 import type { H3Event } from 'h3';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { ConnectorAccess } from '../access';
-import { createService, listConnectors, savePastedKey, useService } from '../service';
+import { approveActions, createService, listConnectors, savePastedKey, setChatGrants, useService } from '../service';
 import { connectorFetch } from '../destination';
 import type { SecretMeta } from '../../secrets/registry';
 
@@ -11,7 +11,11 @@ const { settings, vault } = vi.hoisted(() => ({
 }));
 vi.mock('../../admin/stores/registry', () => ({ getWorkspaceSettingsStore: () => settings }));
 vi.mock('../../secrets/registry', () => ({ getActiveSecretStore: () => vault }));
-vi.mock('#imports', () => ({ useRuntimeConfig: () => ({ secrets: { namespace: 'connector-test' } }) }));
+vi.mock('#imports', () => ({ useRuntimeConfig: () => ({ secrets: { namespace: 'connector-test' }, sync: { provider: 'basic-auth' } }) }));
+vi.mock('../../utils/chat/canonical-history-context', () => ({
+    canonicalHistoryContext: () => ({ read: async ({ thread_id }: { thread_id: string }) =>
+        ({ status: 'ok', thread: { id: thread_id, deleted: false } }) }),
+}));
 vi.mock('../destination', async importOriginal => ({
     ...await importOriginal<typeof import('../destination')>(),
     connectorFetch: vi.fn(),
@@ -113,6 +117,20 @@ it.each([
     await expect(useService(event, { ...owner, canManage: false }, id, signal)).resolves.toBeDefined();
     expect(vi.mocked(connectorFetch).mock.calls.some(([, init]) =>
         new Headers(init?.headers).get('authorization') === 'Bearer ' + activeKey)).toBe(true);
+});
+
+// Failure inventory: a first-send enable arriving after an explicit opt-out
+// can restore access if the grant endpoint treats it as a fresh picker choice.
+it('preserves an explicit Cloud thread opt-out against a late first-turn handoff', async () => {
+    const { id } = await createService(event, owner, { ...original, signIn: 'none' });
+    await useService(event, owner, id, signal);
+    const [row] = await list();
+    await approveActions(event, owner, id, row!.revision, ['search_notes']);
+    const entries = [{ id, grant: row!.grant!, enabled: true }];
+    await setChatGrants(event, owner, 'thread', [{ ...entries[0]!, enabled: false }], signal);
+    await expect(setChatGrants(event, owner, 'thread', entries, signal, true)).rejects.toMatchObject({ statusCode: 409 });
+    expect(rows.get('chat.connectors.grants.owner.thread')).toBe('{}');
+    await expect(setChatGrants(event, owner, 'thread', entries, signal)).resolves.toBeUndefined();
 });
 
 it('replays a lost Add response only for the originating request and member', async () => {

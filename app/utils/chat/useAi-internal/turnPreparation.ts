@@ -482,6 +482,15 @@ export function createTurnPreparation(ports: {
             fileHashes: Array.isArray(file_hashes) ? file_hashes : [], maxImageInputs: 5, imageInclusionPolicy: 'all',
             acceptsImageInput: imageInput, signal: preparationSignal,
             toolRouting: capturedPreference.experimentalToolRouting });
+        // Only the composer text passed through the outgoing filter. Model
+        // messages may also contain merged project context and pasted blocks.
+        const composerPart = Array.isArray(candidateUser.content) ? candidateUser.content[0] : undefined;
+        const routingSource = capturedPreference.experimentalToolRouting && !sendMessagesParams.retryReplacement
+            && typeof outgoing === 'string' && outgoing.trim()
+            && sanitizedEffectiveMessages.findLast(message => message.role === 'user') === candidateUser
+            && composerPart?.type === 'text' && composerPart.text === outgoing
+            ? { excerpt: outgoing.trim().slice(0, 1600), message: orMessages.findLast(message => message.role === 'user') }
+            : undefined;
         const preparation: ChatSendPreparation = { requestId, workspaceId: requestScope.workspaceId,
             workspaceGeneration, model: modelId, messages: JSON.parse(JSON.stringify(orMessages)) as ChatSendPreparation['messages'],
             editorDoc: sendMessagesParams.editorDoc, signal: preparationSignal };
@@ -596,7 +605,7 @@ export function createTurnPreparation(ports: {
             model: { startedAt, modelId, reasoning, contextPolicy, systemMessage, effectiveMessages, orMessages, capturedPreference,
                 prepared, modalities, chatToolPreferences, advertisedToolDefs: advertisedToolDefs.filter(keepTool),
                 enabledToolDefs: enabledToolDefs.filter(keepTool), browserToolCapability, allowBackgroundStreaming,
-                foregroundToolDefs: foregroundToolDefs.filter(keepTool), reviewedLossyMessages },
+                foregroundToolDefs: foregroundToolDefs.filter(keepTool), reviewedLossyMessages, routingSource },
         };
     };
 }

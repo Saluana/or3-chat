@@ -93,25 +93,27 @@ export function createNativeExecution(ports: {
             const executionTools = allowBackgroundStreaming ? enabledToolDefs : foregroundToolDefs;
             const providerTools = preference?.experimentalToolRouting
                 ? toolsWithToolRouting(executionTools) : executionTools;
+            const prepareRequest = (messages: typeof orMessages) => prepareOpenRouterRequest({
+                projectContext: requestScope.projectContext, model: modelId, orMessages: messages, modalities, reasoning,
+                tools: providerTools.length ? providerTools : undefined, contextPolicy, signal: preparationSignal,
+            });
             const toolRouting = preference && providerTools !== executionTools
                 ? await prepareToolRouting({
                     db: requestScope.originDb, threadId: requestThreadId, user: userDbMsg,
-                    workspaceId: requestScope.workspaceId, request: savedInput.content, messages: orMessages,
+                    workspaceId: requestScope.workspaceId, messages: orMessages, decisionRequest: input.decisionRequest,
                     tools: executionTools, apiKey: effectiveApiKey.value, signal: preparationSignal, background: allowBackgroundStreaming,
-                    preference, registry: toolRegistry,
+                    preference, registry: toolRegistry, admit: prepareRequest, discoveryOnly: reviewedLossyMessages !== undefined,
                 }) : undefined;
             const providerMessages = toolRouting?.messages ?? orMessages;
             // Durable before inference: rejection or crash cannot append another user turn.
             const checkpoint = await saveNativeRecoveryCheckpoint({ db: requestScope.originDb,
                 requestId, threadId: requestThreadId, user: userDbMsg, assistantMessageId: assistantDbMsg.id,
-                savedInput, messages: providerMessages, tools: advertisedToolDefs, delegationDefaults,
+                savedInput, messages: orMessages, tools: advertisedToolDefs, delegationDefaults,
                 projectContext: () => requestScope.projectContext, projectQuery,
                 masterPrompt: () => useAiSettings().settings.value.masterSystemPrompt, taskPrompt: ports.taskPrompt,
                 cancelled: () => isRequestCancelled(requestScope) });
             nativeRecoveryCandidates.prepared(requestScope, checkpoint);
-            await prepareOpenRouterRequest({ projectContext: requestScope.projectContext, model: modelId, orMessages: providerMessages, modalities, reasoning,
-                tools: providerTools.length ? providerTools : undefined,
-                contextPolicy, signal: preparationSignal });
+            if (providerMessages === orMessages) await prepareRequest(providerMessages);
             if (isRequestCancelled(requestScope)) {
                 reportFinalization(await finalizeRequest(requestScope, {
                     outcome: 'aborted', messageError: 'stopped', deleteEmpty: true,

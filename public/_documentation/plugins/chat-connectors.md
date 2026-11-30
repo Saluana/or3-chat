@@ -9,7 +9,7 @@ dispatch contracts for portable plugins live in the
 
 Turn on **Smart tool selection** in **Dashboard → Settings → Experimental**. It is off by default. A chat starts without selected actions. OR3 selects from the built-in tools, plugin tools, and connectors available to that chat, and remembers actions it finds for follow-ups. It can search by category, such as **Appearance**, a plugin name, or a connector name. Your existing per-chat access and approval settings still apply.
 
-**AI Settings → Decision model** is shared with Projects. For initial selection, the decision model receives a short excerpt of the latest message, up to three recent user messages, and descriptions of eligible actions. The chat model sees a stable finder and receives action details as needed. Category lookup still works if the decision model is unavailable. Static connects to the provider from the browser. Cloud resolves the provider credentials on the server and supports smart selection in background chats for actions that already support background execution.
+**AI Settings → Decision model** is shared with Projects. For initial selection, the decision model receives a short excerpt of the current composer text after outgoing message filters run, plus descriptions of eligible actions. Paste-only messages and retries without a saved routing decision use the finder directly. Project context, pasted blocks, attachments, and previous messages stay out of the decision request. The chat model can search for actions by keyword, with an optional category. It can still use the finder when the decision model is unavailable, when selected action details exceed the available context, or when you confirm history omissions. The finder reports when action details exceed the context available for the next reply. Cloud checks current connector action permissions and chat grants before offering actions, including when the model repeats a discovery call. Cloud resolves the provider credentials on the server and supports smart selection in background chats for actions that already support background execution. Browser-only builds send OpenRouter requests directly. Local OpenAI decisions use the OR3 server's configured OpenAI endpoint and the device's key.
 
 ## Static transport and custody
 
@@ -159,7 +159,13 @@ first passing check. Members can run **Test** themselves or
 reconnect a public service directly in **Configure**.
 OR3 sends public connector requests without an Authorization header or a vault
 lookup. Each chat needs its own opt-in and must
-have synced before Cloud connector tools can run. The server checks the
+have synced before Cloud connector tools can run. For the first message, OR3 turns the connector on in the picker after the server
+confirms the chat grant. Other changes to the chat’s tool settings are kept.
+If OR3 loses the response to a first-message grant or a picker change, it
+checks the server once. It preserves newer picker choices and applies the
+observed grant for an existing chat. An empty status check cannot confirm a
+first-message grant because the write may still be in progress. If OR3 cannot
+confirm your choice, it asks you to check the picker before retrying. The server checks the
 active workspace and canonical chat when saving an opt-in, admitting tool
 definitions and dispatching a tool. Deleting a chat makes its grants unusable.
 The live action definition must match the workspace approval. Turning every
