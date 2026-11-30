@@ -32,4 +32,5 @@ export async function registerConnectorOwner(page: Page, baseURL: string) {
         });
         expect(registration.ok(), await registration.text()).toBe(true);
     } finally { await bootstrap.dispose(); }
+    return { email, password };
 }

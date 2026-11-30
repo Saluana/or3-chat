@@ -447,6 +447,85 @@ test.describe('Cloud Add', () => {
     });
 });
 
+// Failure inventory: a fresh device could miss the member's connection (vault custody), the chat's
+// connector choice (synced preferences and server grant), or reuse device-local state that it lacks.
+test('a Cloud connector set up in one browser works after signing in on a fresh device', async ({ page, browser, baseURL }) => {
+    test.skip(!fixture || !control, 'Requires the disposable Cloud connector harness.');
+    const origin = new URL(baseURL!).origin;
+    const calls = async () => (await (await fetch(new URL('/control', fixture), { headers: { 'x-fixture-control': control } })).json()).calls as string[];
+    const owner = await registerConnectorOwner(page, origin);
+    await page.goto('/');
+    await openConnectors(page);
+    await panel(page).getByRole('button', { name: /Add a custom connector/ }).click();
+    await panel(page).getByLabel('Name', { exact: true }).fill(name);
+    await panel(page).getByLabel('Web address', { exact: true }).fill(fixture + '/mcp');
+    await panel(page).getByRole('button', { name: /sign-in settings/i }).click();
+    await panel(page).getByLabel('Sign-in client ID').fill('fixture-client');
+    await panel(page).getByLabel('I trust this service', { exact: true }).check();
+    await panel(page).getByRole('button', { name: 'Add Team Notes', exact: true }).click();
+    await signInConnector(page, 'owner');
+    // The first successful check turns on every read.
+    await fromMenu(page, name, 'Test');
+    await expect(row(page).getByText('Not used yet', { exact: true })).toBeVisible();
+    await closeDashboard(page);
+    await enable(page, 'owner');
+    await send(page, 'Search the notes from the first browser');
+    await done(page);
+    await expect(page).toHaveURL(/\/chat\/[^/?#]+/);
+    const chatUrl = page.url();
+    const before = (await calls()).length;
+
+    // A second device with no shared storage signs in as the same person.
+    const device = await browser.newContext({ baseURL: origin });
+    try {
+        const second = await device.newPage();
+        const login = await device.request.post('/api/basic-auth/sign-in', {
+            headers: { origin, 'x-or3-cloud-intent': 'mutation' }, data: owner });
+        expect(login.ok(), await login.text()).toBe(true);
+        await second.goto(chatUrl, { waitUntil: 'domcontentloaded' });
+        await expect(finished(second)).toHaveCount(1, { timeout: 60_000 });
+
+        await openConnectors(second);
+        const connection = panel(second).getByRole('group', { name, exact: true });
+        await expect(connection.getByRole('status').getByText('Ready', { exact: true })).toBeVisible();
+        await expect(connection.getByText('Signed in as owner at Team Notes', { exact: true })).toBeVisible();
+        await closeDashboard(second);
+
+        // The chat's choice came along; the connector is used without signing in again.
+        await second.getByRole('tabpanel').getByRole('button', { name: 'Settings', exact: true }).click();
+        await button(second, /^Plugins & Connectors/).click();
+        await expect(second.getByRole('switch', { name: 'Use Team Notes in this chat' })).toBeChecked();
+        await button(second, 'Close chat settings').click();
+        await send(second, 'Search the notes from the second device');
+        await done(second);
+        expect((await calls()).length).toBe(before + 1);
+
+        // A new chat on the second device starts with the connector off.
+        await button(second, 'New chat').first().click();
+        await second.getByRole('tabpanel').getByRole('button', { name: 'Settings', exact: true }).click();
+        await button(second, /^Plugins & Connectors/).click();
+        await expect(second.getByRole('switch', { name: 'Use Team Notes in this chat' })).not.toBeChecked();
+        await button(second, 'Close chat settings').click();
+
+        // Disconnecting on the second device reaches the first one.
+        await openConnectors(second);
+        await fromMenu(second, name, 'Disconnect');
+        await expect(panel(second).getByRole('group', { name, exact: true }).getByText('Disconnected', { exact: true })).toBeVisible();
+        await page.reload();
+        await openConnectors(page);
+        await expect(row(page).getByText('Disconnected', { exact: true })).toBeVisible();
+    } finally {
+        await device.close();
+        // Later journeys share this workspace's catalog.
+        const { session } = await (await page.request.get('/api/auth/session')).json();
+        const headers = { origin, 'x-or3-cloud-intent': 'mutation',
+            'x-or3-account': JSON.stringify([session.provider, session.user.id, session.workspace.id]) };
+        const listed = await (await page.request.post('/api/connectors', { headers, data: { operation: 'list' } })).json();
+        for (const entry of listed.connectors.filter((item: { name: string }) => item.name === name))
+            await page.request.post('/api/connectors', { headers, data: { operation: 'remove', id: entry.id, revision: entry.revision } });
+    }
+});
+
 test('Cloud connectors keep separate accounts and recover custody without browser credentials', async ({ page, browser, baseURL }, info) => {
     test.skip(!fixture || !control, 'Requires the disposable Cloud connector harness.');
     const origin = new URL(baseURL!).origin;
