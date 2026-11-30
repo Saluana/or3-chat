@@ -17,7 +17,7 @@ import { createThreadInDb } from '~/db/threads';
 import { forkThread } from '~/db/branching';
 import { captureCompaction, validateCompactionSummary, createCompactedFork } from '~/db/compaction';
 import { userTranscriptData } from '~/utils/chat/transcript';
-import { consumeChatSendHandled } from '~/utils/chat/send-interception';
+import { consumeChatSendHandled, markChatSendHandled } from '~/utils/chat/send-interception';
 import { useToolRegistry } from '~/utils/chat/tool-registry';
 import { registerHistoryTools } from '~/utils/chat/history-tools';
 import { createOrRefFile } from '~/db/files';
@@ -45,7 +45,7 @@ vi.mock('#imports', async (original) => ({
 }));
 vi.mock('~/core/auth/useOpenrouter', () => ({ useOpenRouterAuth: () => ({ startLogin() {} }) }));
 vi.mock('~/composables/auth/useSessionContext', () => ({ getCachedSessionContext: () => external.background ? { authenticated: true, user: { id: 'fixture-user' }, workspace: { id: external.workspace }, role: external.role } : null, getCachedSessionPayload: () => null, useSessionContext: () => ({ data: ref(external.background
-    ? { session: { authenticated: true, workspace: { id: 'scripted-workspace' } } } : null) }) }));
+    ? { session: { authenticated: true, user: { id: 'fixture-user' }, workspace: { id: 'scripted-workspace' } } } : null) }) }));
 vi.mock('@openrouter/sdk/sdk/models.js', () => ({
     Models: class { list = async () => ({
         async *[Symbol.asyncIterator]() { external.catalogEntered?.(); await external.catalogGate; yield { result: { data: [{
@@ -99,6 +99,7 @@ afterEach(async () => {
     setHookEngine(null);
     consumeChatSendHandled();
     useToolRegistry().unregisterTool('fixture_context_output');
+    useToolRegistry().unregisterTool('fixture_sibling');
 });
 function chat(threadId?: string) { scope = effectScope(); return scope.run(() => useChat([], threadId))!; }
 
@@ -171,6 +172,342 @@ describe('canonical history presentation at the controller boundary', () => {
 // hooks and actual foreground transport remain production code; external
 // catalog/network inference and credential UI alone are scripted.
 describe('native context admission at the actual durable boundary', () => {
+    // Failure inventory: pasted text and project briefs can enter the decision request
+    // alongside filtered composer text, and a find call can undo initial budget trimming.
+    // A later sibling result can consume space the finder assumed was free. A repeated
+    // call ID can put the same schema in the continuation twice, and an unmatched
+    // category-free search can send unrelated action schemas to the provider.
+    // Capture both transports and finish the tool iteration to check disclosure and admission.
+    it.each(['redacted draft', 'paste only', 'project brief', 'tight context', 'multi-call context', 'replayed discovery', 'unmatched keywords'] as const)(
+        'safely selects tools for %s through the local server', async scenario => {
+            const { setKvByName } = await import('~/db/kv');
+            await setKvByName('openai_api_key', 'fixture-device-key');
+            const multiCall = scenario === 'multi-call context';
+            const replay = scenario === 'replayed discovery';
+            const noMatch = scenario === 'unmatched keywords';
+            const tight = scenario === 'tight context' || multiCall || replay;
+            const siblingResult = 'Other tool output. '.repeat(145);
+            if (multiCall) useToolRegistry().registerTool({ type: 'function', function: { name: 'fixture_sibling',
+                description: 'Fetch a second result.', parameters: { type: 'object' } } },
+                () => siblingResult, { enabled: true });
+            await useAiSettings().set({ experimentalToolRouting: true, titleGenerationModel: '@openai/gpt-4o-mini',
+                maxContextTokens: multiCall || replay ? 1400 : tight ? 700 : null });
+            useHooks().addFilter('ui.chat.message:filter:outgoing', text => text.replace('private-customer-id', '[redacted]'));
+            const name = 'fixture_context_output';
+            useToolRegistry().registerTool({ type: 'function', function: { name, description: 'Read a record.',
+                parameters: { type: 'object', properties: { query: { type: 'string',
+                    description: 'Detailed schema instructions. '.repeat(multiCall || replay || noMatch ? 95 : 700) } } } } }, () => 'unused', { enabled: true });
+            const fallback = vi.mocked(fetch).getMockImplementation()!;
+            const decisions: unknown[] = [];
+            const publicDecisions: unknown[] = [];
+            vi.mocked(fetch).mockImplementation(async (url, init) => {
+                if (url === '/api/openrouter/route-tools') {
+                    const body = JSON.parse(init?.body as string);
+                    decisions.push({ body, key: new Headers(init?.headers).get('x-or3-openai-key') });
+                    const selected = multiCall ? body.state.actions.findIndex((action: string) => action.includes('Fetch a second result.')) : 0;
+                    return Response.json({ decision: { selected: replay || noMatch ? [] : [selected], noTool: false } });
+                }
+                if (String(url).endsWith('/decisions')) {
+                    const body = JSON.parse(init?.body as string);
+                    publicDecisions.push(body);
+                    return Response.json({ model: body.model, answers: [{ name: 'connector', type: 'choice',
+                        probabilities: [{ value: 'action_0', probability: 1 }] }] });
+                }
+                if ((tight || noMatch) && url === '/api/openrouter/stream' && external.bodies.length < (replay ? 2 : 1)) {
+                    external.bodies.push(JSON.parse(init?.body as string));
+                    const toolCall = { index: 0, id: 'find-schema', type: 'function', function: {
+                        name: 'or3_find_or_use', arguments: JSON.stringify({ action: 'find', query: noMatch ? 'weather' : 'record' }),
+                    } };
+                    const calls = [toolCall];
+                    if (multiCall) calls.push({ index: 1, id: 'sibling', type: 'function', function: {
+                        name: 'or3_find_or_use', arguments: JSON.stringify({ action: 'call', name: 'fixture_sibling', arguments: {} }),
+                    } });
+                    return new Response(
+                        'data: ' + JSON.stringify({ choices: [{ delta: { tool_calls: calls } }] }) + '\n\n'
+                        + 'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n\ndata: [DONE]\n\n',
+                        { headers: { 'Content-Type': 'text/event-stream' } });
+                }
+                return fallback(url, init);
+            });
+            const paste = scenario === 'paste only';
+            const project = scenario === 'project brief';
+            let threadId: string | undefined;
+            if (project) {
+                const db = getDb();
+                await db.projects.put({ id: 'decision-project', name: 'Project', data: [], clock: 0,
+                    created_at: 1, updated_at: 1, deleted: false });
+                threadId = (await createThreadInDb(db, { title: 'Project chat', project_id: 'decision-project' })).id;
+                const { defaultProjectSettings } = await import('~~/shared/projects/workspace');
+                await saveProjectSettings(captureProjectOperation(undefined, threadId), 'decision-project',
+                    { ...defaultProjectSettings(), brief: 'Confidential brief material. '.repeat(100) }, null);
+            }
+            expect(await chat(threadId).sendMessage(paste ? '' : project ? 'What time is it?' : 'Read the record for private-customer-id.', {
+                model: 'fixture/model', maxCompletionTokens: 100,
+                ...(paste ? { extraTextParts: ['private-customer-id ' + 'pasted data '.repeat(700)] } : {}),
+            })).toMatchObject({ status: 'complete' });
+            expect(publicDecisions).toEqual([]);
+            expect(decisions).toEqual(paste ? [] : [expect.objectContaining({ key: 'fixture-device-key', body: expect.objectContaining({
+                state: expect.objectContaining({ request: project ? 'What time is it?' : 'Read the record for [redacted].' }),
+            }) })]);
+            expect(JSON.stringify(decisions)).not.toMatch(/private-customer-id|Confidential brief/);
+            expect(external.bodies).toHaveLength(replay ? 3 : tight || noMatch ? 2 : 1);
+            const messages = JSON.stringify(external.bodies[0]?.messages);
+            expect(messages.includes('private-customer-id')).toBe(paste);
+            expect(messages.includes('Confidential brief')).toBe(project);
+            if (tight || noMatch) {
+                const continuation = external.bodies.at(-1)?.messages as { role: string; content: unknown }[];
+                const lastResult = JSON.stringify(continuation.findLast(message => message.role === 'tool')?.content);
+                expect(lastResult).toContain(noMatch ? 'No matching action was available' : 'Action details exceed the remaining context');
+                expect(lastResult).not.toContain('Detailed schema instructions');
+                if (multiCall) expect(JSON.stringify(continuation)).toContain(siblingResult.trim());
+                if (replay) expect(JSON.stringify(external.bodies[1]?.messages)).toContain('Detailed schema instructions');
+            }
+        },
+    );
+
+    // Failure inventory: an unconfirmed grant looks enabled, or Retry replays the
+    // stale enable. A fresh picker choice must use the normal explicit grant path.
+    // An unrelated settings edit or a lost acknowledgement can leave an active
+    // server grant looking off. A stale status reply can also undo a newer opt-out.
+    // A recovery read can race an in-flight grant, and an opt-out can commit before
+    // its response is lost. Repeated KV conflicts can retry forever or keep
+    // writing after Stop or navigation. A repeated finder result can expose an action revoked since
+    // the first search, even when another browser's opt-out leaves local state on.
+    it.each(['denied', 'confirmed', 'other pane', 'lost response', 'newer opt-out', 'empty recovery read',
+        'lost explicit opt-out', 'repeated conflicts', 'stop during merge', 'switch during merge', 'revoked replay'] as const)(
+        'reflects the first-turn Cloud grant outcome (%s) in the picker', async scenario => {
+        const { setKvByName } = await import('~/db/kv');
+        const { chatToolPreferenceKey, readChatToolPreferences } = await import('~/utils/chat/tool-preferences');
+        const { cloudConnectors, startCloudConnectors } = await import('~/utils/connectors/cloud-client');
+        const { useChatConnectors } = await import('~/composables/connectors/useConnectors');
+        external.background = true;
+        vi.stubGlobal('$fetch', async () => ({ toolIterations: 10, generatedImages: 6 }));
+        await useAiSettings().set({ experimentalToolRouting: true });
+        const [id, grant, revision] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+        const toolName = 'or3_connector_' + crypto.randomUUID();
+        const row = { id, grant, revision, status: 'ready', name: 'Notes', anonymous: true, selectedActions: ['search', 'list'],
+            actions: [{ name: 'search', toolName, label: 'Search Notes', description: 'Search internal notes.',
+                parameters: { type: 'object' }, readOnly: true },
+            { name: 'list', toolName: 'or3_connector_' + crypto.randomUUID(), label: 'List Notes',
+                description: 'List confidential notes.', parameters: { type: 'object' }, readOnly: true }] };
+        const preferences = { enabled: true, tools: { ['or3_connector_grant_' + grant]: true } };
+        await setKvByName(chatToolPreferenceKey(), JSON.stringify(preferences));
+        const fallback = vi.mocked(fetch).getMockImplementation()!;
+        const grants: unknown[] = [];
+        const statusChecks: string[] = [];
+        const key = 'or3_connector_grant_' + grant;
+        let grantActive = false;
+        let mergeAttempts = 0;
+        let providerFinds = 0;
+        let stopSend: () => void;
+        let switching: Promise<void> | undefined;
+        let admittedThreadId: string | undefined;
+        const offeredDescriptions: string[][] = [];
+        let revoked = false;
+        const stream = (delta: object, finish: string) => new Response(
+            'data: ' + JSON.stringify({ choices: [{ delta }] }) + '\n\n'
+            + 'data: ' + JSON.stringify({ choices: [{ delta: {}, finish_reason: finish }] }) + '\n\n'
+            + 'data: [DONE]\n\n', { headers: { 'Content-Type': 'text/event-stream' } });
+        vi.mocked(fetch).mockImplementation(async (url, init) => {
+            if (url === '/api/connectors') {
+                const request = JSON.parse(init?.body as string);
+                if (request.operation === 'list') return Response.json({ connectors: [row], canManage: true });
+                if (request.operation === 'grant') {
+                    grants.push(request);
+                    if (request.initial && scenario === 'denied') return new Response(null, { status: 403 });
+                    if (request.initial && scenario === 'empty recovery read')
+                        throw new TypeError('Connection lost while the server is still handling the grant');
+                    grantActive = request.entries[0].enabled;
+                    if (request.initial) admittedThreadId = request.threadId;
+                    if (request.initial && (scenario === 'repeated conflicts' || scenario === 'stop during merge' || scenario === 'switch during merge')) {
+                        useHooks().addFilter('db.kv.upsertByName:filter:input', async record => {
+                            if (record.name !== chatToolPreferenceKey(request.threadId)) return record;
+                            const count = ++mergeAttempts;
+                            if (count <= 4) {
+                                const db = getDb();
+                                const stored = await db.kv.get('kv:' + record.name);
+                                if (!stored) throw new Error('Missing thread tool preferences');
+                                await db.kv.put({ ...stored, clock: stored.clock + 1 });
+                                if (scenario !== 'repeated conflicts' && count === 1) stopSend();
+                            }
+                            return record;
+                        });
+                    }
+                    if (request.initial && scenario === 'other pane') {
+                        await setKvByName(chatToolPreferenceKey(request.threadId), JSON.stringify({
+                            enabled: true, tools: { fixture_ordinary_tool: true },
+                        }));
+                    }
+                    if (request.initial && (scenario === 'lost response' || scenario === 'newer opt-out') ||
+                        !request.initial && !grantActive && scenario === 'lost explicit opt-out')
+                        throw new TypeError('Connection lost after the server committed');
+                    return Response.json({ ok: true });
+                }
+                if (request.operation === 'read-grants') {
+                    statusChecks.push(request.threadId);
+                    const saved = grantActive ? { [id]: grant } : {};
+                    if (scenario === 'newer opt-out') {
+                        const picker = scope?.run(() => useChatConnectors({ threadId: () => request.threadId }))!;
+                        await vi.waitFor(() => expect(picker.ready.value).toBe(true));
+                        await picker.setEnabled(id, false);
+                    }
+                    if (scenario === 'empty recovery read') grantActive = true;
+                    return Response.json({ grants: saved });
+                }
+                if (request.operation === 'verify-offers')
+                    return Response.json({ offers: revoked || !grantActive ? {} : { [toolName]: { grant, revision } } });
+            }
+            if (url === '/api/openrouter/route-tools') {
+                offeredDescriptions.push(JSON.parse(init?.body as string).state.actions);
+                return Response.json({ decision: { selected: [], noTool: false } });
+            }
+            if (url === '/api/openrouter/stream' && scenario === 'revoked replay' && providerFinds < 2) {
+                external.bodies.push(JSON.parse(init?.body as string));
+                if (++providerFinds === 2) grantActive = false;
+                return stream({ tool_calls: [{ index: 0, id: 'repeat-find', type: 'function',
+                    function: { name: 'or3_find_or_use', arguments: JSON.stringify({ action: 'find', query: 'search' }) } }] }, 'tool_calls');
+            }
+            if (url === '/api/openrouter/stream' && scenario === 'denied' && grants.length === 2) {
+                const body = JSON.parse(init?.body as string);
+                external.bodies.push(body);
+                if (external.bodies.length === 2) {
+                    revoked = true;
+                    return stream({ tool_calls: [{ index: 0, id: 'find-notes', type: 'function',
+                        function: { name: 'or3_find_or_use', arguments: JSON.stringify({ action: 'find', query: 'search' }) } }] }, 'tool_calls');
+                }
+                return stream({ content: 'Done' }, 'stop');
+            }
+            return fallback(url, init);
+        });
+        const stop = startCloudConnectors(ref({ authenticated: true, user: { id: 'fixture-user' }, workspace: { id: workspace, name: 'Fixture workspace' } }));
+        try {
+            await vi.waitFor(() => expect(cloudConnectors.ready.value).toBe(true));
+            scope = effectScope();
+            const owner = scope.run(() => useChat([], undefined, undefined, { forceForeground: true }))!;
+            const destination = scenario === 'switch during merge' ? await createThreadInDb(getDb(), { title: 'Another chat' }) : undefined;
+            stopSend = destination ? () => { switching = owner.switchThread(destination.id); } : owner.abort;
+            const first = await owner.sendMessage('Search notes.', { model: 'fixture/model' });
+            await switching;
+            const threadId = admittedThreadId ?? owner.threadId.value!;
+            const unconfirmedNotice = 'Couldn’t confirm the connector change. Check the picker before retrying.';
+            if (scenario === 'empty recovery read' || scenario === 'repeated conflicts' || scenario === 'stop during merge' || scenario === 'switch during merge') {
+                expect(grantActive).toBe(true);
+                expect(external.bodies).toEqual([]);
+                expect((await readChatToolPreferences(getDb(), threadId)).tools[key]).toBeFalsy();
+                if (scenario === 'stop during merge' || scenario === 'switch during merge') {
+                    if (destination) expect(owner.threadId.value).toBe(destination.id);
+                    expect(first).toMatchObject({ status: 'aborted' });
+                    expect(mergeAttempts).toBe(1);
+                    expect(external.notices).toEqual([]);
+                } else {
+                    expect(first).toMatchObject({ status: 'failed' });
+                    expect(external.notices).toEqual([expect.objectContaining({ title: scenario === 'empty recovery read'
+                        ? unconfirmedNotice : 'Couldn’t update the picker for Notes. Check the picker before retrying.' })]);
+                    if (scenario === 'empty recovery read') expect(statusChecks).toEqual([threadId]);
+                    else expect(mergeAttempts).toBe(3);
+                }
+                return;
+            }
+            if (scenario === 'revoked replay') {
+                expect(first).toMatchObject({ status: 'complete' });
+                expect(external.bodies).toHaveLength(3);
+                const results = (index: number) => (external.bodies[index]?.messages as { role: string; content: unknown }[])
+                    .filter(message => message.role === 'tool');
+                expect(JSON.stringify(results(1).at(-1)?.content)).toContain('Search internal notes.');
+                const replay = JSON.stringify(results(2).at(-1)?.content);
+                expect(replay).toContain('No matching action was available');
+                expect(replay).not.toContain('Search internal notes.');
+                return;
+            }
+            if (scenario === 'lost explicit opt-out') {
+                expect(first).toMatchObject({ status: 'complete' });
+                const picker = scope.run(() => useChatConnectors({ threadId: () => threadId }))!;
+                await vi.waitFor(() => {
+                    expect(picker.ready.value).toBe(true);
+                    expect(picker.connectors.value).toContainEqual(expect.objectContaining({ id, selected: true }));
+                });
+                await picker.setEnabled(id, false);
+                expect(grantActive).toBe(false);
+                expect((await readChatToolPreferences(getDb(), threadId)).tools[key]).toBe(false);
+                expect(statusChecks).toEqual([threadId]);
+                expect(picker.error.value).toBe('');
+                return;
+            }
+            if (scenario !== 'denied') {
+                expect(first).toMatchObject({ status: 'complete' });
+                const saved = await readChatToolPreferences(getDb(), threadId);
+                expect(saved.tools[key]).toBe(scenario !== 'newer opt-out');
+                if (scenario === 'other pane') expect(saved.tools.fixture_ordinary_tool).toBe(true);
+                expect(grants[0]).toEqual({ operation: 'grant', threadId, initial: true, entries: [{ id, grant, enabled: true }] });
+                expect(grants).toHaveLength(scenario === 'newer opt-out' ? 2 : 1);
+                expect(statusChecks).toEqual(scenario === 'lost response' || scenario === 'newer opt-out' ? [threadId] : []);
+                expect(grantActive).toBe(scenario !== 'newer opt-out');
+                if (scenario === 'newer opt-out') expect(offeredDescriptions).toEqual([]);
+                else expect(JSON.stringify(external.bodies[0]?.tools)).toContain('or3_find_or_use');
+                return;
+            }
+            expect(first).toMatchObject({ status: 'failed' });
+            expect(external.bodies).toEqual([]);
+            expect((await readChatToolPreferences(getDb(), threadId)).tools[key]).toBeFalsy();
+            expect(external.notices).toEqual([expect.objectContaining({
+                title: unconfirmedNotice,
+            })]);
+            if (!('userMessageId' in first) || !first.userMessageId) throw new Error('The first turn was not saved.');
+            const retry = await owner.retryMessage(first.userMessageId, 'fixture/model');
+            expect(retry).toMatchObject({ status: 'complete' });
+            expect(grants).toEqual([expect.objectContaining({ initial: true })]);
+            expect(JSON.stringify(external.bodies.at(-1)?.tools ?? [])).not.toContain('or3_find_or_use');
+            const picker = scope.run(() => useChatConnectors({ threadId: () => threadId }))!;
+            await vi.waitFor(() => {
+                expect(picker.ready.value).toBe(true);
+                expect(picker.connectors.value).toContainEqual(expect.objectContaining({ id, selected: false }));
+            });
+            await picker.setEnabled(id, true);
+            await vi.waitFor(() => expect(picker.connectors.value).toContainEqual(expect.objectContaining({ id, selected: true })));
+            expect(grants[1]).toEqual({ operation: 'grant', threadId, entries: [{ id, grant, enabled: true }] });
+            if (!retry || !('userMessageId' in retry) || !retry.userMessageId) throw new Error('The retry was not saved.');
+            expect(await owner.retryMessage(retry.userMessageId, 'fixture/model')).toMatchObject({ status: 'complete' });
+            expect(grants).toHaveLength(2);
+            const result = JSON.stringify(external.bodies.at(-1)?.messages);
+            expect(result).toContain('No matching action was available');
+            expect(result).not.toContain('Search internal notes.');
+            revoked = false;
+            expect(await owner.sendMessage('Search current notes.', { model: 'fixture/model' })).toMatchObject({ status: 'complete' });
+            expect(offeredDescriptions.at(-1)).toEqual(['Notes — Search Notes: Notes connector: Search internal notes.']);
+        } finally { stop(); }
+    });
+
+    it('sends a direct OpenAI reply without consulting the rate-limited credential status route', async () => {
+        external.background = true;
+        await useAiSettings().set({ defaultToolsEnabled: false });
+        const model = '@openai/gpt-4o-mini';
+        const originalFetch = vi.mocked(fetch).getMockImplementation()!;
+        vi.stubGlobal('$fetch', async () => ({ toolIterations: 10, generatedImages: 6 }));
+        const transport = vi.mocked(fetch).mockImplementation(async (url, init) => {
+            if (url === '/api/openai/credentials') return new Response(null, { status: 429 });
+            if (url === '/api/openai/models') return Response.json([{
+                id: model, name: 'Direct OpenAI fixture', context_length: 128_000,
+                top_provider: { context_length: 128_000, max_completion_tokens: 4096 },
+                architecture: { input_modalities: ['text'], output_modalities: ['text'] },
+                supported_parameters: ['tools'],
+            }]);
+            if (url === '/api/openrouter/stream') {
+                external.bodies.push(JSON.parse(init?.body as string));
+                return new Response('data: {"type":"response.output_text.delta","delta":"Reply"}\n\n'
+                    + 'data: {"type":"response.completed","response":{"output":[]}}\n\n',
+                    { headers: { 'Content-Type': 'text/event-stream' } });
+            }
+            return originalFetch(url, init);
+        });
+        scope = effectScope();
+        const owner = scope.run(() => useChat([], undefined, undefined, { forceForeground: true }))!;
+
+        await expect(owner.sendMessage('Hello', { model })).resolves.toMatchObject({ status: 'complete' });
+        expect(transport).not.toHaveBeenCalledWith('/api/openai/credentials', expect.anything());
+        expect(external.bodies).toEqual([expect.objectContaining({ model })]);
+        expect(external.bodies[0]?.tools).toBeUndefined();
+    });
+
     // Failure inventory: background reconciliation changes sync bookkeeping
     // while preparation is in flight; a real transcript edit must still stop
     // the stale request before the provider is contacted.
@@ -1503,6 +1840,84 @@ describe('native context admission at the actual durable boundary', () => {
         expect(await sending).toMatchObject({ status: 'aborted' });
         expect(external.bodies).toEqual([]);
     });
+    it('keeps a retry of an interrupted read in native chat despite a legacy workflow hook', async () => {
+        const owner = chat();
+        const first = await owner.sendMessage('/Flow lookup', { model: 'fixture/model' });
+        if (first.status !== 'complete') throw new Error('Fixture send failed');
+        await getDb().messages.update(first.assistantMessageId, { data: {
+            generation_state: 'error',
+            tool_calls: [{ id: 'interrupted-read', name: 'fixture_lookup', args: '{}', status: 'loading',
+                executionReceipt: { state: 'running', argumentFingerprint: 'lookup', startedAt: 1, readOnly: true } }],
+        } });
+        const claim = vi.fn(() => { markChatSendHandled(); });
+        useHooks().addFilter('ai.chat.messages:filter:before_send', payload => {
+            claim();
+            return payload;
+        });
+
+        expect(await owner.retryMessage(first.assistantMessageId, 'fixture/model')).toMatchObject({ status: 'complete' });
+        expect(external.bodies).toHaveLength(2);
+        expect(claim).not.toHaveBeenCalled();
+    });
+    it('leaves another pane’s workflow claim in place during a read-only retry', async () => {
+        const owner = chat();
+        const first = await owner.sendMessage('/Flow lookup', { model: 'fixture/model' });
+        if (first.status !== 'complete') throw new Error('Fixture send failed');
+        await getDb().messages.update(first.assistantMessageId, { data: {
+            generation_state: 'error',
+            tool_calls: [{ id: 'interrupted-read', name: 'fixture_lookup', args: '{}', status: 'loading',
+                executionReceipt: { state: 'running', argumentFingerprint: 'lookup', startedAt: 1, readOnly: true } }],
+        } });
+        // Another pane's ordinary send has claimed itself for a workflow and is paused before checking.
+        markChatSendHandled();
+        try {
+            expect(await owner.retryMessage(first.assistantMessageId, 'fixture/model')).toMatchObject({ status: 'complete' });
+            expect(consumeChatSendHandled()).toBe(true);
+        } finally { consumeChatSendHandled(); }
+    });
+    it('lets the next send complete after a read-only retry is refused for a claiming workflow', async () => {
+        const owner = chat();
+        const first = await owner.sendMessage('/Flow lookup', { model: 'fixture/model' });
+        if (first.status !== 'complete') throw new Error('Fixture send failed');
+        await getDb().messages.update(first.assistantMessageId, { data: {
+            generation_state: 'error',
+            tool_calls: [{ id: 'interrupted-read', name: 'fixture_lookup', args: '{}', status: 'loading',
+                executionReceipt: { state: 'running', argumentFingerprint: 'lookup', startedAt: 1, readOnly: true } }],
+        } });
+        let retrying = true;
+        useHooks().addFilter('ai.chat.send:filter:prepare', preparation => {
+            if (!retrying) return preparation;
+            markChatSendHandled();
+            return { ...preparation, delegation: { pluginId: 'fixture.workflow', generation: 1, intent: 'workflow' } };
+        });
+        try {
+            expect(await owner.retryMessage(first.assistantMessageId, 'fixture/model')).toMatchObject({ status: 'rejected' });
+            retrying = false;
+            expect(await owner.sendMessage('Plain follow-up', { model: 'fixture/model' })).toMatchObject({ status: 'complete' });
+        } finally { consumeChatSendHandled(); }
+    });
+    it.each(['ai.chat.send:filter:prepare', 'ai.chat.send:action:before'] as const)(
+        'does not leave a claim made by %s during a read-only retry for the next send', async (hook) => {
+            const owner = chat();
+            const first = await owner.sendMessage('/Flow lookup', { model: 'fixture/model' });
+            if (first.status !== 'complete') throw new Error('Fixture send failed');
+            await getDb().messages.update(first.assistantMessageId, { data: {
+                generation_state: 'error',
+                tool_calls: [{ id: 'interrupted-read', name: 'fixture_lookup', args: '{}', status: 'loading',
+                    executionReceipt: { state: 'running', argumentFingerprint: 'lookup', startedAt: 1, readOnly: true } }],
+            } });
+            let retrying = true;
+            let claims = 0;
+            const claim = <T,>(payload: T) => { if (retrying) { claims += 1; markChatSendHandled(); } return payload; };
+            if (hook === 'ai.chat.send:filter:prepare') useHooks().addFilter(hook, claim);
+            else useHooks().addAction(hook, () => { claim(undefined); });
+            try {
+                expect(await owner.retryMessage(first.assistantMessageId, 'fixture/model')).toMatchObject({ status: 'complete' });
+                retrying = false;
+                expect(claims).toBeGreaterThan(0);
+                expect(consumeChatSendHandled()).toBe(false);
+            } finally { consumeChatSendHandled(); }
+        });
     it('rolls back the replacement and the entire old turn when a retry supersession write fails', async () => {
         const owner = chat();
         const first = await owner.sendMessage('Retry must replace one coherent turn', { model: 'fixture/model' });

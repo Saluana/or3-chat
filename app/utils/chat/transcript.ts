@@ -4,6 +4,7 @@ import { readCardOrigin,
     type ToolCardStateMap,
 } from '~~/shared/chat/tool-card-data';
 import { readCompactionData, readRequestUsage, type CompactionData, type RequestUsage } from '~~/shared/chat/compaction';
+import { readToolRouting, type ToolRoutingRecord } from '~~/shared/chat/tool-routing';
 import type { Message } from '~/db/schema';
 import { parseFileHashes } from '~/db/files-util';
 import { normalizeStreamingMessage } from './messages';
@@ -110,6 +111,7 @@ export interface CanonicalTranscriptRecord {
     errorEnvelope?: string;
 cardOrigin?: CardOrigin;
     toolCards?: ToolCardStateMap;
+    toolRouting?: ToolRoutingRecord;
 }
 
 type StoredTranscriptMessage = Message & {
@@ -215,6 +217,7 @@ export function messageToCanonicalTranscript(
         role: message.role as ChatMessage['role'],
         kind,
         content: normalized.text,
+        toolRouting: kind === 'user' ? readToolRouting(data) : undefined,
         reasoning: normalized.reasoningText,
         fileHashes: safeFileHashes(message.file_hashes),
         index: message.index,
@@ -368,6 +371,7 @@ export function projectTranscriptForOpenRouter(
                     ? { card_origin: record.cardOrigin }
                     : {}),
                 ...(record.toolCards ? { tool_cards: record.toolCards } : {}),
+                ...(record.toolRouting ? { tool_routing: record.toolRouting } : {}),
                 ...(record.errorEnvelope ? { error_envelope: record.errorEnvelope } : {}),
                 transcript_version: TRANSCRIPT_VERSION,
                 transcript_kind: record.kind,

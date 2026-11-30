@@ -47,13 +47,7 @@
             >
                 <UIcon :name="iconClose" class="size-4" />
             </UButton>
-            <p v-if="toolsView" class="chat-settings-subtitle">
-                {{
-                    !toolPreferences.preferences.value.enabled
-                        ? 'Tools are off. Your selection is remembered.'
-                        : activeGroup ? `${activeGroup.tools.length} tools` : 'Choose a tool category.'
-                }}
-            </p>
+            <p v-if="toolsView && toolsSubtitle" class="chat-settings-subtitle">{{ toolsSubtitle }}</p>
         </header>
 
         <p v-if="toolPreferences.error.value" role="alert" class="px-4 py-2 text-sm text-error">{{ toolPreferences.error.value }}</p>
@@ -202,22 +196,12 @@
                             </template>
                         </USelectMenu>
                     </div>
-                    <div v-if="registeredTools.length" class="chat-settings-row-item chat-settings-tools-row">
+                    <div v-if="registeredTools.length || chatConnectors.connectors.value.length" class="chat-settings-row-item">
                         <button ref="toolsButton" type="button" class="chat-settings-row-trigger" @click="openTools">
                             <span class="chat-settings-icon" aria-hidden="true"><UIcon :name="iconToolWrench" class="size-4" /></span>
-                            <span class="chat-settings-row-title">Tools</span>
-                            <span class="chat-settings-tool-value" aria-hidden="true" />
+                            <span class="chat-settings-row-title">Plugins &amp; Connectors</span>
                             <UIcon :name="iconChevronRight" class="chat-settings-option-chevron size-4 shrink-0" aria-hidden="true" />
                         </button>
-                        <USwitch
-                            class="chat-settings-control chat-settings-tools-toggle"
-                            color="primary"
-                            size="sm"
-                            aria-label="Enable tools for this chat"
-                            :model-value="toolPreferences.preferences.value.enabled"
-                            :disabled="toolControlsDisabled"
-                            @update:model-value="toolPreferences.setEnabled"
-                        />
                     </div>
                 </div>
             </section>
@@ -228,7 +212,7 @@
                     <UButton
                         v-bind="systemPromptsButtonProps"
                         class="chat-settings-popover-button chat-settings-nav-button px-3.5!"
-                        @click="openLibraryPage('prompts')"
+                        @click="emit('open-system-prompts', 'home')"
                     >
                         <span class="chat-settings-icon" aria-hidden="true">
                             <UIcon :name="iconSystemPrompt" class="size-4" />
@@ -242,7 +226,7 @@
                             </span>
                         </span>
                         <UIcon
-                            :name="iconChevronRight"
+                            :name="iconOpenExternal"
                             class="chat-settings-option-chevron size-4 shrink-0"
                             aria-hidden="true"
                         />
@@ -250,7 +234,7 @@
                     <UButton
                         v-bind="modelCatalogButtonProps"
                         class="chat-settings-popover-button chat-settings-nav-button px-3.5!"
-                        @click="openLibraryPage('models')"
+                        @click="emit('open-model-catalog')"
                     >
                         <span class="chat-settings-icon" aria-hidden="true">
                             <UIcon :name="iconModelCatalog" class="size-4" />
@@ -264,7 +248,7 @@
                             </span>
                         </span>
                         <UIcon
-                            :name="iconChevronRight"
+                            :name="iconOpenExternal"
                             class="chat-settings-option-chevron size-4 shrink-0"
                             aria-hidden="true"
                         />
@@ -296,7 +280,7 @@
         <p v-if="libraryPage === 'prompts' && promptError" class="m-0 px-4 pb-2 text-xs text-error" role="alert">
             {{ promptError }}
         </p>
-        <div v-if="toolsView && !activeGroup" class="chat-settings-body chat-settings-view-enter" :class="{ 'is-back': hasNavigated }">
+        <div v-if="toolsView && !activeGroup && !activeConnector" class="chat-settings-body chat-settings-view-enter" :class="{ 'is-back': hasNavigated }">
             <!-- Tool categories open a dedicated view with one scroll area. -->
             <section
                 v-if="registeredTools.length > 0"
@@ -304,16 +288,32 @@
                 aria-labelledby="chat-settings-tools-label"
             >
                 <div class="chat-settings-section-heading">
-                    <span id="chat-settings-tools-label" class="chat-settings-heading">Tools</span>
+                    <span id="chat-settings-tools-label" class="chat-settings-heading">Plugins</span>
                     <span class="chat-settings-section-count">{{ registeredTools.length }}</span>
                 </div>
                 <div class="chat-settings-group">
+                    <!-- The plugin switch sits with the plugins it controls; connectors have their own switches. -->
+                    <div class="chat-settings-switch-row">
+                        <div class="chat-settings-row-copy">
+                            <label for="chat-plugins-enabled" class="chat-settings-row-title">Use plugins in this chat</label>
+                        </div>
+                        <USwitch
+                            id="chat-plugins-enabled"
+                            class="chat-settings-control"
+                            color="primary"
+                            size="sm"
+                            :model-value="toolPreferences.preferences.value.enabled"
+                            :disabled="toolControlsDisabled"
+                            @update:model-value="toolPreferences.setEnabled"
+                        />
+                    </div>
                     <button
                         v-for="group in groupedToolCategories"
                         :key="group.category"
+                        :id="categoryButtonId(group.category)"
                         type="button"
                         class="chat-settings-tool-category"
-                        @click="openToolCategory(group.category, $event)"
+                        @click="openToolCategory(group.category)"
                     >
                         <span class="min-w-0">
                             <span class="chat-settings-row-title truncate">
@@ -333,13 +333,95 @@
                     </button>
                 </div>
             </section>
-
+            <!-- Each connector appears once, with its connection settings, and stays off until chosen here. -->
+            <section
+                v-if="chatConnectors.connectors.value.length"
+                class="chat-settings-section"
+                :aria-labelledby="`${categoryIdPrefix}-connectors-label`"
+            >
+                <div class="chat-settings-section-heading">
+                    <span :id="`${categoryIdPrefix}-connectors-label`" class="chat-settings-heading">Connectors</span>
+                </div>
+                <p v-if="chatConnectors.error.value" role="alert" class="m-0 text-xs text-error">{{ chatConnectors.error.value }}</p>
+                <div class="chat-settings-group">
+                    <div v-for="connector in pickerRows" :id="`${categoryIdPrefix}-chat-connector-row-${connector.id}`" :key="connector.id">
+                        <!-- A connector that needs attention opens its own page; the list stays name, status and switch. -->
+                        <button v-if="needsAttention(connector)" :id="connectorButtonId(connector.id)" type="button"
+                            class="chat-settings-tool-category chat-settings-connector-link" @click="openConnector(connector.id)">
+                            <span class="chat-settings-icon" aria-hidden="true"><UIcon :name="iconConnector" class="size-4" /></span>
+                            <span class="min-w-0 flex-1">
+                                <span class="chat-settings-row-title block truncate">{{ connector.name }}</span>
+                                <span class="chat-settings-row-description block truncate">{{ connectorStatusLine(connector) }}</span>
+                            </span>
+                            <UIcon :name="iconChevronRight" class="chat-settings-option-chevron size-4 shrink-0" aria-hidden="true" />
+                        </button>
+                        <div v-else class="chat-settings-tool-row">
+                            <span class="chat-settings-icon" aria-hidden="true"><UIcon :name="iconConnector" class="size-4" /></span>
+                            <label :for="`${categoryIdPrefix}-chat-connector-${connector.id}`" class="chat-settings-row-copy">
+                                <span class="chat-settings-row-title">{{ connector.name }}</span>
+                                <span :id="`${categoryIdPrefix}-chat-connector-desc-${connector.id}`" class="chat-settings-row-description">
+                                    {{ connectorStatusLine(connector) }}
+                                    <span v-if="connector.account" class="block wrap-anywhere">Signed in as {{ connector.account }}</span>
+                                </span>
+                            </label>
+                            <USwitch
+                                :id="`${categoryIdPrefix}-chat-connector-${connector.id}`"
+                                class="chat-settings-control"
+                                color="primary"
+                                size="sm"
+                                :model-value="connector.selected"
+                                :aria-label="`Use ${connector.name} in this chat`"
+                                :aria-describedby="`${categoryIdPrefix}-chat-connector-desc-${connector.id}`"
+                                :disabled="connectorSwitchDisabled(connector)"
+                                @update:model-value="(on: boolean) => toggleConnector(connector, on)"
+                            />
+                        </div>
+                    </div>
+                </div>
+            </section>
+        </div>
+        <div v-if="activeConnector" class="chat-settings-body chat-settings-view-enter">
+            <p v-if="chatConnectors.error.value" role="alert" class="m-0 text-xs text-error">{{ chatConnectors.error.value }}</p>
+            <div class="chat-settings-group">
+                <div class="chat-settings-tool-row">
+                    <span class="chat-settings-icon" aria-hidden="true"><UIcon :name="iconConnector" class="size-4" /></span>
+                    <label :for="`${categoryIdPrefix}-chat-connector-${activeConnector.id}`" class="chat-settings-row-copy">
+                        <span class="chat-settings-row-title">Use in this chat</span>
+                        <span :id="`${categoryIdPrefix}-chat-connector-desc-${activeConnector.id}`" class="chat-settings-row-description">
+                            {{ connectorStatusLine(activeConnector) }}
+                        </span>
+                    </label>
+                    <USwitch
+                        :id="`${categoryIdPrefix}-chat-connector-${activeConnector.id}`"
+                        class="chat-settings-control"
+                        color="primary"
+                        size="sm"
+                        :model-value="activeConnector.selected"
+                        :aria-label="`Use ${activeConnector.name} in this chat`"
+                        :aria-describedby="`${categoryIdPrefix}-chat-connector-desc-${activeConnector.id}`"
+                        :disabled="connectorSwitchDisabled(activeConnector)"
+                        @update:model-value="(on: boolean) => toggleConnector(activeConnector!, on)"
+                    />
+                </div>
+            </div>
+            <section v-if="needsAttention(activeConnector)" class="chat-settings-section"
+                :aria-labelledby="`${categoryIdPrefix}-connector-fix-label`">
+                <div class="chat-settings-section-heading">
+                    <span :id="`${categoryIdPrefix}-connector-fix-label`" class="chat-settings-heading">
+                        {{ activeConnector.status === 'needs-key' ? 'Key' : 'Connection' }}
+                    </span>
+                </div>
+                <div class="chat-settings-connector-panel">
+                    <p class="chat-settings-connector-note">{{ connectorHelp(activeConnector) }}</p>
+                    <ConnectorKeyForm :connector="activeConnector" @leave="focusConnectorSwitch(activeConnectorId)" />
+                </div>
+            </section>
         </div>
         <div v-if="activeGroup" class="chat-settings-body chat-settings-view-enter">
             <div class="chat-settings-bulk-row">
                 <div class="chat-settings-row-copy">
                     <label for="chat-tools-all" class="chat-settings-row-title">
-                        All tools
+                        Select all
                     </label>
                     <span
                         id="chat-tools-enabled-count"
@@ -388,23 +470,11 @@
                             }}
                         </span>
                         <span
-                            v-if="
-                                tool.openRouterOnly ||
-                                tool.definition.ui
-                                    ?.descriptionHint ||
-                                tool.definition.function
-                                    .description
-                            "
+                            v-if="tool.openRouterOnly || tool.definition.ui?.descriptionHint"
                             :id="`tool-desc-${tool.name}`"
                             class="chat-settings-popover-tool-description chat-settings-row-description"
                         >
-                            {{
-                                tool.openRouterOnly
-                                    ? 'Available with OpenRouter models'
-                                    : tool.definition.ui
-                                          ?.descriptionHint ||
-                                      'Use this tool in the conversation.'
-                            }}
+                            {{ tool.openRouterOnly ? 'Available with OpenRouter models' : tool.definition.ui?.descriptionHint }}
                         </span>
                     </label>
                     <USwitch
@@ -418,14 +488,7 @@
                             tool.definition.ui?.label ||
                             tool.definition.function.name.replace(/[_-]+/g, ' ')
                         }`"
-                        :aria-describedby="
-                            tool.openRouterOnly ||
-                            tool.definition.ui
-                                ?.descriptionHint ||
-                            tool.definition.function.description
-                                ? `tool-desc-${tool.name}`
-                                : undefined
-                        "
+                        :aria-describedby="tool.openRouterOnly || tool.definition.ui?.descriptionHint ? `tool-desc-${tool.name}` : undefined"
                         :disabled="toolControlsDisabled || tool.openRouterOnly"
                         @update:model-value="(val: boolean) => toolPreferences.setTools({ [tool.name]: val })"
                     />
@@ -437,7 +500,11 @@
 
 <script setup lang="ts">
 import ChatMemorySettings from './ChatMemorySettings.vue';
-import { computed, nextTick, ref, useId, watch } from 'vue';
+import { isMicrosoftLearn, microsoftLearn } from '~/utils/connectors/preset';
+import { connectorStatusBadge, savedSignInsFirst } from '~/components/connectors/connector-status';
+import ConnectorKeyForm from '~/components/connectors/ConnectorKeyForm.vue';
+import { useChatConnectors } from '~/composables/connectors/useConnectors';
+import { computed, nextTick, onScopeDispose, ref, useId, watch } from 'vue';
 import { useIcon } from '~/composables/useIcon';
 import { useToolRegistry } from '~/utils/chat/tools-public';
 import { useChatToolPreferences } from '~/composables/chat/useChatToolPreferences';
@@ -495,10 +562,13 @@ const props = defineProps<{
     compactionState?: import('~/composables/chat/useThreadCompaction').ThreadCompactionState;
     compactionBlockedReason?: string;
     variantOptions?: readonly ModelOptionDescriptor[];
+    /** Connector whose row should open and take focus. */
+    focusConnector?: string | null;
 }>();
 
 const emit = defineEmits<{
     (e: 'close'): void;
+    (e: 'connector-starter', text?: string): void;
     (e: 'use-default-model'): void;
     (e: 'compact' | 'cancel-compaction'): void;
     (e: 'open-system-prompts', mode: 'home' | 'new' | 'edit', promptId?: string): void;
@@ -511,12 +581,62 @@ const emit = defineEmits<{
 const toolRegistry = useToolRegistry();
 const toolPreferences = useChatToolPreferences({ threadId: () => props.threadId, draftId: () => props.paneId });
 const toolControlsDisabled = computed(() => props.loading || props.streaming || !toolPreferences.ready.value || toolPreferences.saving.value);
+const chatConnectors = useChatConnectors({ threadId: () => props.threadId, draftId: () => props.paneId });
+type PickerConnector = (typeof chatConnectors.connectors.value)[number];
+const pickerRows = computed(() => savedSignInsFirst(chatConnectors.connectors.value));
+let disposed = false;
+onScopeDispose(() => { disposed = true; });
+
+async function toggleConnector(connector: PickerConnector, on: boolean) {
+    const { threadId, paneId } = props;
+    await chatConnectors.setEnabled(connector.id, on);
+    if (disposed || props.threadId !== threadId || props.paneId !== paneId || !isMicrosoftLearn(connector)) return;
+    const current = pickerRows.value.find(item => item.id === connector.id);
+    if (current?.selected === on && current.revision === connector.revision && isMicrosoftLearn(current))
+        emit('connector-starter', on ? microsoftLearn.starter : undefined);
+}
+
+const activeConnectorId = ref<string | null>(null);
+const activeConnector = computed(() => toolsView.value && activeConnectorId.value
+    ? pickerRows.value.find(item => item.id === activeConnectorId.value) ?? null : null);
+const iconConnector = useIcon('connectors.connector');
+const attentionStatuses = new Set(['needs-key', 'disconnected', 'temporary-failure', 'sign-in-expired', 'vault-unavailable']);
+const needsAttention = (connector: PickerConnector) => !connector.disconnectPending && attentionStatuses.has(connector.status);
+const connectorButtonId = (id: string) => `${categoryIdPrefix}-chat-connector-open-${id}`;
+const connectorSwitchDisabled = (connector: PickerConnector) => props.loading || props.streaming || !chatConnectors.ready.value
+    || chatConnectors.saving.value || (!connector.selected && !connector.canEnable);
+
+async function openConnector(id: string) {
+    activeConnectorId.value = id;
+    hasNavigated.value = true;
+    if (!lockedHeight.value) lockedHeight.value = root.value?.offsetHeight;
+    await nextTick();
+    backButton.value?.focus();
+}
+
+function connectorHelp(connector: PickerConnector) {
+    if (connector.status === 'needs-key') return connector.cloud
+        ? `${connector.name} needs your key. It’s saved securely for your account.`
+        : `${connector.name} needs your key. It’s kept only while this tab is open.`;
+    if (connector.status === 'sign-in-expired') return `Your sign-in to ${connector.name} expired. Sign in again to keep using it.`;
+    if (connector.status === 'vault-unavailable') return 'Saved sign-ins are unavailable right now. Try again in a moment.';
+    if (connector.status === 'temporary-failure') return `${connector.name} didn’t respond. Try again, or check it in Dashboard → Connectors.`;
+    return `${connector.name} is disconnected. Reconnect to use it in chats.`;
+}
+
+function connectorStatusLine(connector: PickerConnector) {
+    if (connector.status === 'needs-key') return 'Needs your key';
+    if (connector.status === 'untested') return 'Test it in Dashboard → Connectors';
+    if (connector.status !== 'ready') return connectorStatusBadge[connector.status].label;
+    if (!connector.canEnable) return 'Choose what it can do in Dashboard → Connectors';
+    return 'Ready';
+}
 const selectedModel = defineModel<string>('model');
 // OpenAI requests drop OpenRouter's variants and its delegation tools, so those
 // controls stay visible but disabled, keeping their saved choice for OpenRouter models.
 const openAiSelected = computed(() => isOpenAiModel(selectedModel.value));
 const registeredTools = computed(() =>
-    toolRegistry.listTools.value.map((tool) => ({
+    toolRegistry.listTools.value.filter(tool => !tool.chatOptInKey).map((tool) => ({
         definition: tool.definition,
         enabledValue: toolPreferences.preferences.value.tools[tool.definition.function.name] !== false,
         name: tool.definition.function.name,
@@ -571,7 +691,10 @@ function setGroupToolsEnabled(enabled: boolean) {
 }
 
 const backButton = ref<HTMLButtonElement | null>(null);
-let categoryTrigger: HTMLButtonElement | null = null;
+// The category list is re-created on return, so focus finds its button by id.
+let returnCategory: string | null = null;
+const categoryIdPrefix = useId();
+const categoryButtonId = (category: string) => `${categoryIdPrefix}-${encodeURIComponent(category).replace(/%/g, '_')}`;
 
 watch(groupedToolCategories, (groups) => {
     if (
@@ -587,12 +710,13 @@ async function navigateToCategory(category: string | null, showTools = true) {
     else if (!toolsView.value) lockedHeight.value = root.value?.offsetHeight;
     toolsView.value = showTools;
     activeCategory.value = category;
+    activeConnectorId.value = null;
     hasNavigated.value = true;
     await nextTick();
 }
 
-async function openToolCategory(category: string, event: MouseEvent) {
-    categoryTrigger = event.currentTarget as HTMLButtonElement;
+async function openToolCategory(category: string) {
+    returnCategory = category;
     await navigateToCategory(category);
     backButton.value?.focus();
 }
@@ -612,9 +736,14 @@ const modelDetailClosed = ref(false);
 let libraryTrigger: HTMLElement | null = null;
 const subView = computed(() => toolsView.value || libraryPage.value !== null);
 
+// The plugin switch explains itself on the list; a category page only notes that plugins are off.
+const toolsSubtitle = computed(() => activeGroup.value && !toolPreferences.preferences.value.enabled
+    ? 'Plugins are off. Your choices are kept.' : '');
+
 const viewTitle = computed(() => {
+    if (activeConnector.value) return activeConnector.value.name;
     if (activeGroup.value) return getCategoryLabel(activeGroup.value.category);
-    if (toolsView.value) return 'Tools';
+    if (toolsView.value) return 'Plugins & Connectors';
     if (libraryPage.value === 'models') return detailModelId.value ? 'Model details' : 'Models';
     if (libraryPage.value === 'prompts') return 'System prompts';
     return 'Chat settings';
@@ -634,7 +763,7 @@ const headerActions = computed(() => {
 });
 
 const backLabel = computed(() => {
-    if (activeGroup.value) return 'Back to tools';
+    if (activeGroup.value || activeConnector.value) return 'Back to Plugins & Connectors';
     if (detailModelId.value) return 'Back to models';
     return 'Back to chat settings';
 });
@@ -703,15 +832,59 @@ async function backToSettings() {
         await closeLibraryPage();
         return;
     }
+    if (activeConnector.value) {
+        const id = activeConnector.value.id;
+        activeConnectorId.value = null;
+        hasNavigated.value = true;
+        await nextTick();
+        (document.getElementById(connectorButtonId(id)) ?? document.getElementById(`${categoryIdPrefix}-chat-connector-${id}`))?.focus();
+        return;
+    }
     const fromCategory = !!activeGroup.value;
     await navigateToCategory(null, fromCategory);
-    if (fromCategory) categoryTrigger?.focus();
+    if (fromCategory && returnCategory) document.getElementById(categoryButtonId(returnCategory))?.focus();
     else toolsButton.value?.focus();
 }
 
+/** Opens a connector's row (e.g. from the composer's key notice), focusing its key field or switch. */
+async function showConnector(id: string) {
+    await nextTick();
+    libraryPage.value = null;
+    detailModelId.value = null;
+    await navigateToCategory(null);
+    const connector = pickerRows.value.find(item => item.id === id);
+    if (connector && needsAttention(connector)) {
+        activeConnectorId.value = id;
+        await nextTick();
+        const panel = root.value?.querySelector<HTMLElement>('.chat-settings-connector-panel');
+        (panel?.querySelector<HTMLElement>('input') ?? panel?.querySelector<HTMLElement>('button'))?.focus();
+        return;
+    }
+    activeConnectorId.value = null;
+    await nextTick();
+    document.getElementById(`${categoryIdPrefix}-chat-connector-${id}`)?.focus();
+}
+
+watch(() => props.focusConnector, id => { if (id) void showConnector(id); }, { immediate: true });
+
+// A passing reconnect removes the key form, so focus moves to the connector's switch;
+// if the connector itself is gone, focus returns to the panel's back button.
+async function focusConnectorSwitch(id: string | null) {
+    await nextTick();
+    const target = id ? document.getElementById(`${categoryIdPrefix}-chat-connector-${id}`) : null;
+    (target ?? backButton.value)?.focus();
+}
+
+// A connector removed elsewhere (or no longer usable) closes its page instead of leaving a blank view.
+watch(activeConnector, (now, before) => {
+    if (now || !before || activeConnectorId.value !== before.id) return;
+    activeConnectorId.value = null;
+    void nextTick(() => backButton.value?.focus());
+});
+
 function getCategoryLabel(category: string) {
-    if (category === 'Tasks' || category === 'OR3 Tasks') return 'Task list tools';
-    return `${category} tools`;
+    if (category === 'Tasks' || category === 'OR3 Tasks') return 'Task lists';
+    return category;
 }
 
 function getCategorySubtitle(category: string) {
@@ -746,6 +919,7 @@ const iconChevronDown = useIcon('ui.chevron.down');
 const iconSystemPrompt = useIcon('chat.system_prompt');
 const iconModelCatalog = useIcon('chat.model.catalog');
 const iconOpenFull = useIcon('ui.fullscreen');
+const iconOpenExternal = useIcon('ui.open-external');
 const iconNewPrompt = useIcon('ui.plus');
 
 // Theme overrides - Container
@@ -1328,34 +1502,13 @@ const modelCatalogButtonProps = computed(() => {
     flex: none;
 }
 
-.chat-settings-tools-row {
-    position: relative;
-}
-
-/* Reserve the value column while keeping the switch beside the row button. */
-.chat-settings-tool-value {
-    width: 2rem;
-}
-
-:deep(.chat-settings-tools-toggle) {
-    position: absolute;
-    inset-inline-end: 2.5rem; /* 14px padding + 16px chevron + 10px gap. */
-    top: 50%;
-    transform: translateY(-50%);
-}
-
-:deep(.chat-settings-tools-toggle [data-slot='base']) {
-    position: relative;
-}
-
-/* Extend the hit area to at least 44px without enlarging the visible track. */
-:deep(.chat-settings-tools-toggle [data-slot='base'])::after {
-    content: '';
-    position: absolute;
-    inset: 50% auto auto 50%;
-    width: 44px;
-    height: 44px;
-    transform: translate(-50%, -50%);
+.chat-settings-switch-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.875rem;
+    min-height: 2.75rem;
+    padding: var(--chat-settings-row-padding);
 }
 
 /*
@@ -1413,6 +1566,22 @@ const modelCatalogButtonProps = computed(() => {
     background: var(--md-surface);
     border: var(--md-border-width) solid var(--md-border-color);
     border-radius: var(--md-border-radius);
+}
+
+.chat-settings-connector-panel {
+    display: grid;
+    gap: 0.75rem;
+    padding: 0.875rem;
+    background: var(--md-surface);
+    border: var(--md-border-width) solid var(--md-border-color);
+    border-radius: var(--md-border-radius);
+}
+
+.chat-settings-connector-note {
+    margin: 0;
+    color: var(--md-on-surface-variant);
+    font-size: 0.8125rem;
+    line-height: 1.4;
 }
 
 .chat-settings-tool-row {

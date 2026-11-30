@@ -18,7 +18,7 @@ import { finalizeRequest, publishRequest, type ChatRequest, type RequestFinaliza
 import type { createChatViewProjection } from './viewProjection';
 import type { createNativeExecution } from './nativeExecution';
 import type { createTurnPreparation } from './turnPreparation';
-import type { OpenRouterMessage, StoredMessage } from './nativeExecutionTypes';
+import type { StoredMessage } from './nativeExecutionTypes';
 
 type PreparedTurn = Extract<Awaited<ReturnType<ReturnType<typeof createTurnPreparation>>>, { done: false }>;
 type WorkflowMessageScope = Pick<ChatRequest, 'originDb' | 'workspaceId' | 'threadId'>;
@@ -54,15 +54,16 @@ export function createTurnDispatch(ports: {
     const runPreparedNative = ports.executeNative;
     return async function dispatchTurn(requestScope: ChatRequest, preparation: PreparedTurn,
         userDbMsg: Awaited<ReturnType<typeof appendMessageToDb>>, assistantDbMsg: StoredMessage, requestThreadId: string,
-        stopAcceptanceHeartbeat: () => void): Promise<SendResult> {
+        stopAcceptanceHeartbeat: () => void, grantCloudDraft = false): Promise<SendResult> {
         const { requestId, content, sendMessagesParams, workspaceGeneration, preparationSignal, ownsPreparation,
             outgoing, persistedUserText } = preparation.turn;
         const { preparationHookNames, ownsFilterChain, preparationErrors, recordPreparationFilter } = preparation.hookState;
         const { startedAt, modelId, reasoning, contextPolicy, systemMessage, effectiveMessages, prepared, modalities,
             advertisedToolDefs, enabledToolDefs, browserToolCapability, allowBackgroundStreaming,
-            foregroundToolDefs, reviewedLossyMessages } = preparation.model;
+            foregroundToolDefs, reviewedLossyMessages, routingSource } = preparation.model;
         const ownsAdmission = () => ownsPreparation() || (requestScope.detachAdmissionOnNavigation === true
             && requestScope.ownsDetachedAdmission?.() === true);
+        const readOnlyRetry = sendMessagesParams.retryReadOnly === true;
         let { orMessages } = preparation.model;
         if (requestScope.ownsView()) {
             streamId.value = undefined;
@@ -72,8 +73,21 @@ export function createTurnDispatch(ports: {
 
         let currentModelId: string | undefined;
         let terminalResult: SendResult | undefined;
+        let cloudGrantNotice: string | undefined;
         try {
             currentModelId = modelId;
+            if (grantCloudDraft) {
+                const { grantCloudDraftConnectors } = await import('~/utils/connectors/cloud-client');
+                try {
+                    await grantCloudDraftConnectors({ threadId: requestThreadId, userId: requestScope.originUserId,
+                        db: requestScope.originDb, preferences: preparation.model.chatToolPreferences,
+                        signal: preparationSignal, ownsTurn: ownsPreparation });
+                } catch (error) {
+                    if (!preparationSignal.aborted && error instanceof Error && error.name !== 'AbortError')
+                        cloudGrantNotice = error.message;
+                    throw error;
+                }
+            }
 
             const newStreamId = requestScope.streamId!;
             requestScope.streamId = newStreamId;
@@ -117,7 +131,7 @@ export function createTurnDispatch(ports: {
                 messagesCount: Array.isArray(effectiveMessages)
                     ? effectiveMessages.length
                     : undefined,
-            });
+            }).finally(preparation.hookState.clearRetryClaim);
 
 
             if (requestScope.ownsView()) {
@@ -127,32 +141,26 @@ export function createTurnDispatch(ports: {
                 backgroundJobInfo.value = null;
             }
 
-            recordPreparationFilter('ai.chat.messages:filter:before_send');
-            const mentionFilter = getBuiltinMentionFilter();
-            const unchangedMentionInput = mentionFilter && typeof hooks.hasOnlyFilter === 'function' &&
-                hooks.hasOnlyFilter('ai.chat.messages:filter:before_send', mentionFilter) ? JSON.stringify(orMessages) : undefined;
-            const filteredMessages = await hooks.applyFilters(
-                'ai.chat.messages:filter:before_send',
-                { messages: orMessages, editorDoc: sendMessagesParams.editorDoc ?? null }
-            );
+            // Legacy filters can start a workflow outside the admitted tool catalog.
+            if (!readOnlyRetry) {
+                recordPreparationFilter('ai.chat.messages:filter:before_send');
+                const mentionFilter = getBuiltinMentionFilter();
+                const unchangedMentionInput = mentionFilter && typeof hooks.hasOnlyFilter === 'function' &&
+                    hooks.hasOnlyFilter('ai.chat.messages:filter:before_send', mentionFilter) ? JSON.stringify(orMessages) : undefined;
+                const filteredMessages = await hooks.applyFilters(
+                    'ai.chat.messages:filter:before_send',
+                    { messages: orMessages, editorDoc: sendMessagesParams.editorDoc ?? null }
+                );
+                if (typeof filteredMessages === 'object' && 'messages' in filteredMessages &&
+                    Array.isArray(filteredMessages.messages)) {
+                    orMessages = filteredMessages.messages;
+                }
+                if (unchangedMentionInput !== undefined && unchangedMentionInput !== JSON.stringify(orMessages)) preparation.hookState.markFilter();
+            }
             if (isRequestCancelled(requestScope) || !ownsAdmission())
                 throw new DOMException('Chat request cancelled', 'AbortError');
 
-            if (
-                typeof filteredMessages === 'object' &&
-                'messages' in filteredMessages
-            ) {
-                const candidate = (
-                    filteredMessages as {
-                        messages?: OpenRouterMessage[];
-                    }
-                ).messages;
-                if (Array.isArray(candidate)) {
-                    orMessages = candidate;
-                }
-            }
-            if (unchangedMentionInput !== undefined && unchangedMentionInput !== JSON.stringify(orMessages)) preparation.hookState.markFilter();
-            if (prepared.delegation) {
+            if (!readOnlyRetry && prepared.delegation) {
                 const expectedDelegation = { ...prepared.delegation };
                 const commit: ChatSendCommit = { requestId, workspaceId: requestScope.workspaceId,
                     workspaceGeneration, signal: preparationSignal, delegation: { ...expectedDelegation },
@@ -178,8 +186,10 @@ export function createTurnDispatch(ports: {
                 }
             }
 
-            // Check if a workflow is handling this request - skip AI call
-            if (consumeChatSendHandled() || prepared.delegation) {
+            // Check if a workflow is handling this request - skip AI call. A read-only retry never hands off
+            // and has already cleared claims its own callbacks made.
+            const handledByExtension = !readOnlyRetry && consumeChatSendHandled();
+            if (!readOnlyRetry && (handledByExtension || prepared.delegation)) {
                 if (!requestScope.ownsView()) throw new Error('The request was interrupted while changing chats. Retry it.');
                 // Seed UI with assistant placeholder so workflow state can render immediately
                 const workflowAssistant: ChatMessage = {
@@ -270,7 +280,11 @@ export function createTurnDispatch(ports: {
             }
             const durableDelegation = canUseDurableDelegation(enabledToolDefs, delegationDefaults,
                 allowBackgroundStreaming && browserToolCapability?.durableDelegation === true);
-            return await runPreparedNative({ requestScope, userDbMsg, assistantDbMsg, newStreamId, modelId, orMessages, modalities, reasoning, contextPolicy, enabledToolDefs, foregroundToolDefs, allowBackgroundStreaming, startedAt, reviewedLossyMessages, delegationDefaults, durableDelegation, recoveryInput: { ...sendMessagesParams, content }, projectQuery: persistedUserText, advertisedToolDefs, stopAcceptanceHeartbeat });
+            // Later request filters can remove or rewrite the composer part.
+            // Only use the excerpt if the captured user message survived intact.
+            const decisionRequest = routingSource?.message && JSON.stringify(routingSource.message) ===
+                JSON.stringify(orMessages.findLast(message => message.role === 'user')) ? routingSource.excerpt : undefined;
+            return await runPreparedNative({ decisionRequest, requestScope, userDbMsg, assistantDbMsg, newStreamId, modelId, orMessages, modalities, reasoning, contextPolicy, enabledToolDefs, foregroundToolDefs, allowBackgroundStreaming, startedAt, reviewedLossyMessages, delegationDefaults, durableDelegation, recoveryInput: { ...sendMessagesParams, content }, projectQuery: persistedUserText, advertisedToolDefs, stopAcceptanceHeartbeat, capturedPreference: preparation.model.capturedPreference });
         } catch (err) {
             if (err instanceof Error && err.name === 'AbortError') {
                 if (isDetached()) {
@@ -308,7 +322,7 @@ export function createTurnDispatch(ports: {
             const visibleError = asAppError(rawError, {
                 code: 'ERR_STREAM_FAILURE',
                 operation: 'chat_reply',
-                ...(isStaleDevModuleError(err) ? {
+                ...(cloudGrantNotice ? { fallbackMessage: cloudGrantNotice } : isStaleDevModuleError(err) ? {
                     fallbackMessage: 'The development server reloaded. Reload OR3, then retry the saved message from the conversation.',
                 } : {}),
             });
@@ -346,6 +360,7 @@ export function createTurnDispatch(ports: {
                     userMessageId: userDbMsg.id,
                     assistantMessageId: requestScope.assistantMessageId,
                 };
+                if (cloudGrantNotice && requestScope.ownsView()) toast.add({ title: cloudGrantNotice, color: 'warning' });
                 reportError(visibleError, {
                     code: 'ERR_STREAM_FAILURE',
                     diagnostic: { checkpoint: requestScope.diagnosticCheckpoint, localRequestId: requestId },
@@ -356,7 +371,7 @@ export function createTurnDispatch(ports: {
                         modelId: currentModelId || '',
                         stage: 'stream',
                     },
-                    toast: true,
+                    toast: !cloudGrantNotice,
                 });
                 reportFinalization(
                     await finalizeRequest(requestScope, {

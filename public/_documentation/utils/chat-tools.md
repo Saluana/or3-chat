@@ -13,8 +13,10 @@ the newly focused database.
 ## Enable tools for a chat
 
 Tools start **off**. Open the chat input's **Settings** and turn on the switch
-beside **Tools** to enable all available tools. Select the **Tools** row to choose
-categories and individual tools. Turning the main switch off suspends tools
+beside **Plugins & Connectors** to enable all available tools. Select the
+**Plugins & Connectors** row to choose categories and individual tools. Connectors
+listed there have their own per-chat switch; see
+[Chat connectors](/documentation/plugins/chat-connectors). Turning the main switch off suspends tools
 without changing that selection; turning it back on restores the same setup.
 Each chat remembers its switch and selection after reopening or reloading.
 
@@ -28,7 +30,7 @@ Document AI has its own tool settings.
 
 ## Appearance tools
 
-Use the **Appearance** category in the chat's **Tools** settings to let a
+Use the **Appearance** category in the chat's **Plugins & Connectors** settings to let a
 compatible model inspect and change your browser's appearance. For example,
 ask “Make my dark-mode accent teal and increase the text size to 18px” or
 “Use the photo I just sent as my background, but keep it subtle.”

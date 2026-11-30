@@ -3,7 +3,6 @@ import { ref, shallowRef, shallowReactive, computed, watch, onScopeDispose, getC
 import { useToast, useAppConfig, useRuntimeConfig, useUserApiKey, useActivePrompt, useHooks } from '#imports';
 import { newId } from '~/db/util';
 import { getDb, getActiveWorkspaceId, getWorkspaceGeneration } from '~/db/client';
-import { getKvRecordByName, setKvByName } from '~/db/kv';
 import { parseHashes } from '~/utils/files/attachments';
 import type { ContentPart, ChatMessage, SendMessageParams, SendResult, ChatRequestState } from '~/utils/chat/types';
 import { ensureUiMessage, type UiChatMessage } from '~/utils/chat/uiMessages';
@@ -11,11 +10,11 @@ import { deriveMessageContent } from '~/utils/chat/messages';
 import { associateUiToolResultMessages } from '~/utils/chat/transcript';
 import { latestRetryUser } from '~/db/messages';
 import { discardStaleRecovery } from '~/utils/chat/native-recovery';
-import { chatToolPreferenceKey } from '~/utils/chat/tool-preferences';
+import { isConnectorToolName } from '~/utils/connectors/connector-result';
 import { reportError, err } from '~/utils/errors';
 import { errorDiagnostics } from '~~/shared/errors';
 import { ToolIterationLimitError } from '~~/shared/chat/stream-errors';
-import { DEFAULT_CHAT_LIMITS } from '~~/shared/chat/chat-limits';
+import { DEFAULT_CHAT_LIMITS, configuredToolRoundLimit } from '~~/shared/chat/chat-limits';
 import { resolveWorkspaceChatLimits } from '~/utils/chat/workspace-chat-limits';
 import { MAX_CANONICAL_MESSAGE_OUTPUT_BYTES } from '~~/shared/chat/tool-limits';
 import { ChatContextAdmissionError, contextAdmissionFailureReason } from '~~/shared/chat/context-budget';
@@ -25,6 +24,7 @@ import { CONVEX_PROVIDER_ID } from '~~/shared/cloud/provider-ids';
 import { abortBackgroundJob, abortBackgroundAdmission, pollJobStatus, isBackgroundStreamingEnabled } from '../../utils/chat/openrouterStream';
 import { createStreamAccumulator } from '~/composables/chat/useStreamAccumulator';
 import { useOpenRouterAuth } from '~/core/auth/useOpenrouter';
+import { resolveOpenRouterKeyAvailability } from '~/core/auth/openRouterKeyAvailability';
 import { useAiSettings } from '~/composables/chat/useAiSettings';
 import { useModelStore } from '~/composables/chat/useModelStore';
 import { resolveNotificationUserId } from '~/core/notifications/notification-user';
@@ -116,7 +116,7 @@ export function useChat(
         ? await resolveWorkspaceChatLimits(workspaceId,
             // An explicit result type keeps Nitro's typed-route inference shallow.
             loadSignal => $fetch<unknown>('/api/chat/limits', { query: { workspaceId }, signal: loadSignal }), signal)
-        : { toolIterations: publicChatConfig.chatToolIterations ?? DEFAULT_CHAT_LIMITS.toolIterations,
+        : { toolIterations: configuredToolRoundLimit(publicChatConfig.chatToolIterations),
             generatedImages: publicChatConfig.chatGeneratedImages ?? DEFAULT_CHAT_LIMITS.generatedImages };
     // Nuxt UI resolves its toast service through Vue injection. Capture it
     // while useChat is still running inside setup; calling useToast() later
@@ -154,20 +154,9 @@ export function useChat(
     const notificationUserId = computed(() =>
         offlineWorkspace.value?.userId ?? resolveNotificationUserId(sessionContext?.data.value?.session)
     );
-    const openRouterConfig = computed(() => runtimeConfig.public.openRouter);
-    const requireUserKey = computed(
-        () => openRouterConfig.value.requireUserKey === true
-    );
-    const allowUserOverride = computed(
-        () =>
-            openRouterConfig.value.allowUserOverride !== false ||
-            requireUserKey.value
-    );
-    const hasInstanceKey = computed(
-        () =>
-            openRouterConfig.value.hasInstanceKey === true &&
-            !requireUserKey.value
-    );
+    const openRouterAvailability = computed(() => resolveOpenRouterKeyAvailability(runtimeConfig.public.openRouter));
+    const allowUserOverride = computed(() => openRouterAvailability.value.allowUserOverride);
+    const hasInstanceKey = computed(() => openRouterAvailability.value.hasInstanceKey);
     const effectiveApiKey = computed(() =>
         allowUserOverride.value ? apiKey.value : null
     );
@@ -870,30 +859,33 @@ export function useChat(
                 && getDb() === requestScope.originDb
                 && getWorkspaceGeneration() === admittedWorkspaceGeneration;
         }
-        const { content, sendMessagesParams, workspaceGeneration, toolDraftId, preparationSignal,
+        const { content, sendMessagesParams, workspaceGeneration, toolDraftId, reviewedToolRevision, preparationSignal,
             newPromptSelection, outgoing, admissionThreadId, files, file_hashes, parts,
             persistedUserText, contextOmission } = preparation.turn;
         const { resolveChatProject, initialProjectId, projectAttachmentScope, projectExtractionScope } = preparation.project;
         const { chatToolPreferences } = preparation.model;
+        const cloud = runtimeConfig.public.ssrAuthEnabled === true;
         requestScope.diagnosticCheckpoint = 'save_message';
-        const toolPreferenceKey = chatToolPreferenceKey(admissionThreadId);
-        const { row: savedTools } = await getKvRecordByName(toolPreferenceKey, requestScope.originDb);
-        if (!savedTools?.value) await setKvByName(toolPreferenceKey, JSON.stringify(chatToolPreferences), requestScope.originDb, {
-            isValid: () => getDb() === requestScope.originDb && getWorkspaceGeneration() === workspaceGeneration && !isRequestCancelled(requestScope),
-            ifClock: savedTools?.clock ?? null,
-        });
         const accepted = await acceptUserTurn({ requestScope, content, outgoing, sendMessagesParams,
-            admissionThreadId, newPromptSelection, toolDraftId, workspaceGeneration, preparationSignal,
+            admissionThreadId, newPromptSelection, toolDraftId, reviewedToolRevision, chatToolPreferences, workspaceGeneration, preparationSignal,
+            cloud,
             persistedUserText, parts, files, file_hashes, contextOmission, initialProjectId,
             projectAttachmentScope, projectExtractionScope, resolveChatProject }, {
             view: { messages, rawMessages }, threadIdRef, hooks, limits: runtimeConfig.public.limits,
             getActivePaneContext, paneBindingOwnedByView: options.paneBindingOwnedByView,
         });
         if ('result' in accepted) return accepted.result;
+        if (accepted.connectorDraftTransferred === false) {
+            for (const key of ['advertisedToolDefs', 'enabledToolDefs', 'foregroundToolDefs'] as const) {
+                preparation.model[key] = preparation.model[key].filter(tool => !isConnectorToolName(tool.function.name));
+            }
+        }
         const { userDbMsg, assistantDbMsg, requestThreadId, stopAcceptanceHeartbeat } = accepted;
         requestScope.diagnosticCheckpoint = 'start_reply';
-        try { return await dispatchTurn(requestScope, preparation, userDbMsg, assistantDbMsg, requestThreadId, stopAcceptanceHeartbeat); }
-        finally { stopAcceptanceHeartbeat(); }
+        try {
+            return await dispatchTurn(requestScope, preparation, userDbMsg, assistantDbMsg, requestThreadId,
+                stopAcceptanceHeartbeat, cloud && accepted.connectorDraftTransferred === true);
+        } finally { stopAcceptanceHeartbeat(); }
     }
 
     const prepareTurn = createTurnPreparation({

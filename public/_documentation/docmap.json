@@ -50,7 +50,7 @@
                     "category": "Development",
                     "categoryOrder": 1,
                     "order": 0,
-                    "summary": "Install dependencies, run OR3 from source, select affected release checks, and troubleshoot development."
+                    "summary": "Install dependencies, run OR3 from source, qualify static chat connectors, select affected release checks, and troubleshoot development."
                 },
                 {
                     "name": "plugin-quickstart.md",
@@ -119,7 +119,7 @@
                     "category": "Reference",
                     "categoryOrder": 2,
                     "order": 3,
-                    "summary": "Host hook types, bounded sync observation ordering and coalescing, filter ownership, pure native preparation and acknowledged delegated commit; SDK permissions and runtime limits remain separate."
+                    "summary": "Host hook types, bounded sync observation delivery, filter ownership, native preparation, delegated commit, and how read-only retries bypass the legacy before-send filter."
                 },
                 {
                     "name": "hook-catalog.md",
@@ -629,7 +629,7 @@
                     "category": "Using Cloud",
                     "categoryOrder": 1,
                     "order": 4,
-                    "summary": "Understand server-side jobs, browser and server requirements for delegated chats, retained tool results, incremental text and reasoning polling, output-limit continuation, and recovery after detachment."
+                    "summary": "Understand server-side jobs, optional tool round limits, browser and server requirements for delegated chats, retained tool results, incremental text and reasoning polling, output-limit continuation, and recovery after detachment."
                 },
                 {
                     "name": "notifications.md",
@@ -826,7 +826,7 @@
                     "title": "Cloud credentials and secret store",
                     "category": "Providers",
                     "order": 10,
-                    "summary": "Configure credential custody, the local vault, account connections, and recovery."
+                    "summary": "Configure the local vault, account and chat connector custody, and recovery."
                 },
                 {
                     "name": "admin-customer-operations.md",
@@ -877,16 +877,16 @@
                     "category": "Architecture",
                     "categoryOrder": 0,
                     "order": 1,
-                    "summary": "Understand chat admission, persistence, direct OpenAI cache boundaries and live qualification, in-place Edit and Save with reload protection, latest-turn Retry, output-limit continuation, synced answer selections and saved request recovery, draft-safe pane plugin sends, streaming checkpoint failures and recovery, tab and pane navigation ownership, dashboard subpages preserved across unrelated URL updates, retired command handles, durable layouts, attachment resource cleanup, and local token estimates, streaming Markdown prefix reuse with custom images and tail-only repair, cached Mermaid remounts, worker highlighting, pre-paint scroll anchoring and collapse refill, and restoring a loading tab on refresh."
+                    "summary": "Understand chat admission, persistence, direct OpenAI cache boundaries and live qualification, in-place Edit and Save with reload protection, latest-turn Retry using saved tool execution policy, output-limit continuation, synced answer selections and saved request recovery, draft-safe pane plugin sends, streaming checkpoint failures and recovery, tab and pane navigation ownership, dashboard subpages preserved across unrelated URL updates, retired command handles, durable layouts, attachment resource cleanup, and local token estimates, streaming Markdown prefix reuse with custom images and tail-only repair, cached Mermaid remounts, worker highlighting, pre-paint scroll anchoring and collapse refill, and restoring a loading tab on refresh."
                 },
                 {
                     "name": "ai-preferences.md",
                     "path": "/architecture/ai-preferences",
-                    "title": "AI preferences and context maximum",
+                    "title": "AI preferences and chat limits",
                     "category": "Architecture",
                     "categoryOrder": 0,
                     "order": 2,
-                    "summary": "Use model limit, custom context maximum, validation, workspace persistence, and recoverable settings migration; current admission boundaries."
+                    "summary": "Document custom context and tool round limits, workspace persistence, settings migration, and admission behavior."
                 }
             ]
         },
@@ -983,6 +983,15 @@
                     "categoryOrder": 3,
                     "order": 3,
                     "summary": "Declare supported connection slots, configure and test credentials, and understand ownership, custody, dispatch policy, and refusals."
+                },
+                {
+                    "name": "chat-connectors.md",
+                    "path": "/plugins/chat-connectors",
+                    "title": "Chat connectors",
+                    "category": "Reference",
+                    "categoryOrder": 3,
+                    "order": 4,
+                    "summary": "Connect static or Cloud OR3 Chat to public or credentialed MCP services with retryable Cloud setup with rename recovery, origin-scoped key entry, recoverable personal key replacement, automatic account sign-in setup, editable connector details, workspace removal, per-member Test status and last use, the draft-aware static Microsoft Learn preset, per-chat grants, per-action permissions, inline approvals that resume the same reply, interrupted write outcomes, personal approvals and undo, Cloud connector revision checks including service guidance changes, canonical Cloud chat checks, project-aware model offers, legacy HTTP+SSE, bounded service guidance and saved sources, same-account Cloud read recovery with draft and attachment preservation, and calendar invitations with synced review checks, replacement times, fresh approval for retries, selected times on unconfirmed invitations, and cross-browser receipt recovery after guidance changes, with no calendar contact on open. Smart tool selection uses the filtered composer text and current Cloud permissions. Tool discovery respects the available context in foreground and background chats. Cloud rechecks connector permissions on discovery replay. It checks the chat grant after a lost first-turn or picker response, preserves newer picker choices, and reports unconfirmed changes."
                 },
                 {
                     "name": "runtime-and-security.md",

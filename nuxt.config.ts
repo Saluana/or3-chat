@@ -218,6 +218,9 @@ export default defineNuxtConfig({
         : {}),
     // No first-run consent prompt; OR3 does not send usage data.
     telemetry: false,
+    ...(process.env.NODE_ENV !== 'production' && process.env.OR3_CONNECTORS_BACKGROUND_ROUTING === 'true'
+        ? { plugins: [resolve(__dirname, 'tests/e2e/fixtures/connector-routing-plugin.client.ts')] }
+        : {}),
     ...(process.env.OR3_PLUGIN_WATCH_ROOT && process.env.OR3_PLUGIN_DEV_PROFILE
         ? { buildDir: resolve(__dirname, '.nuxt-plugin-dev', basename(process.env.OR3_PLUGIN_DEV_PROFILE)) }
         : process.env.OR3_PRODUCTION_JOURNEY_TEST_HARNESS === 'true'
@@ -291,7 +294,7 @@ export default defineNuxtConfig({
             gzipRequests: true,
             errorDiagnosticsEnabled: process.env.NUXT_PUBLIC_ERROR_DIAGNOSTICS_ENABLED === 'true',
             errorReportingEnabled: process.env.NUXT_PUBLIC_ERROR_REPORTING_ENABLED === 'true',
-            chatToolIterations: 10,
+            chatToolIterations: 0,
             chatGeneratedImages: 6,
             devTools:
                 process.env.NODE_ENV !== 'production' &&

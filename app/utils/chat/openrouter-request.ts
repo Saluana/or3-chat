@@ -79,6 +79,8 @@ export type OpenRouterStreamParams = {
     contextPolicy?: ContextRequestPolicy;
     /** First valid provider event, after initial admission/error handling. */
     onProviderAccepted?: () => void;
+    /** Recheck mutable connector grants before a foreground transport attempt. */
+    filterProviderTools?: (tools: ToolDefinition[]) => Promise<ToolDefinition[]>;
 };
 
 /** Single provider-body constructor used by admission and dispatch. */

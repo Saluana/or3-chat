@@ -68,6 +68,7 @@ export interface ToolCallInfo {
         state: 'running' | 'settled' | 'unresolved';
         argumentFingerprint: string;
         startedAt: number;
+        readOnly?: boolean;
     };
     args?: string;
     result?: string;

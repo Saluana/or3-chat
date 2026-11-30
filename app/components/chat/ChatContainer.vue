@@ -163,6 +163,7 @@
                     :compaction-blocked-reason="threadCompactionBlockedReason"
                     :compaction-state="compaction.state.value"
                     @cancel-compaction="compaction.cancel()"
+                    @connector-read-recovered="onConnectorReadRecovered"
                     @send="onSend"
                     @model-change="onModelChange"
                     @stop-stream="onStopStream"
@@ -1465,6 +1466,13 @@ async function refreshAnswerHistory(activeChat: ChatInstance, threadId: string, 
         activeChat.flushTailAssistant?.();
         activeChat.replaceCanonicalHistory?.(history.value);
     }
+}
+
+function onConnectorReadRecovered(threadId: string) {
+    const activeChat = chat.value;
+    const rebind = paneRebindRevision;
+    return refreshAnswerHistory(activeChat, threadId, () =>
+        paneRebindRevision === rebind && activeChat.threadId.value === threadId);
 }
 
 async function onSelectAnswerVersion(currentId: string, targetId: string) {

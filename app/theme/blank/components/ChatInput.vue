@@ -146,8 +146,9 @@ function forwardResize(payload: ResizePayload) {
     gap: 0 !important;
 }
 
-/* Notices above the editor keep clear of the pill's rounded edge. */
-:deep(.blank2-chat-dropper .chat-input-inner-container > :is([role='status'], [role='alert'])) {
+/* Notices above the editor keep clear of the pill's rounded edge.
+   `section` is the interrupted connector read, whose status lives inside it. */
+:deep(.blank2-chat-dropper .chat-input-inner-container > :is([role='status'], [role='alert'], section)) {
     padding: 0.25rem 1.25rem 0.5rem;
 }
 

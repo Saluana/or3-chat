@@ -43,6 +43,40 @@ test('disconnected welcome keeps editor history and loads settings on first open
     await expect(catalog.getByRole('listitem').filter({ hasText: 'GPT-4o mini' })).toBeVisible();
 });
 
+test('tool round limit accepts only whole numbers in range or a blank default', async ({ page }, info) => {
+    await page.goto(`${chatPage}?workspace=1`);
+    const openLimit = async () => {
+        await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
+        const dashboard = page.getByRole('dialog').filter({ has: page.getByRole('button', { name: 'Close dashboard' }) });
+        await dashboard.getByRole('button', { name: 'Settings', exact: true }).click();
+        await dashboard.getByRole('button', { name: /^AI Settings/ }).click();
+        await dashboard.getByRole('button', { name: /Tool round limit/ }).click();
+    };
+    await openLimit();
+    const limit = page.getByLabel('Tool round limit per reply', { exact: true });
+    const save = page.getByRole('button', { name: 'Save limit' });
+    await limit.fill('12');
+    await limit.pressSequentially('e+-.abc');
+    await expect(limit).toHaveValue('12');
+    await limit.press('ControlOrMeta+a');
+    await page.keyboard.insertText('1.5');
+    await expect(limit).toHaveValue('12');
+    for (const value of ['0', '101']) {
+        await limit.fill(value);
+        await expect(limit).toHaveAttribute('aria-invalid', 'true');
+        await expect(save).toBeDisabled();
+    }
+    for (const value of ['1', '100', '']) {
+        await limit.fill(value);
+        await save.click();
+        await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+        await page.reload();
+        await openLimit();
+        await expect(limit).toHaveValue(value);
+    }
+    await info.attach('verified-round-limit', { body: await limit.inputValue() || 'Workspace default', contentType: 'text/plain' });
+});
+
 test('release onboarding waits for a late welcome before using the account menu', async ({ page }) => {
     await page.setContent(`<button aria-label="Account menu" onclick="this.textContent='Opened'">Account</button>`);
     await page.evaluate(() => {
@@ -878,15 +912,45 @@ for (const mode of ['native', 'reader-fails', 'both-reads-fail'] as const) {
         await page.context().route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1'
             ? route.continue() : route.abort('blockedbyclient'));
         const dbModule = page.waitForRequest(request => /\/db\/client\.ts(?:\?|$)/.test(request.url()));
-        await page.goto(`${chatPage}?attachment=1`);
-        const input = page.getByRole('textbox', { name: 'Message input' });
+        const hookModule = mode === 'native'
+            ? page.waitForRequest(request => /\/core\/hooks\/useHooks\.ts(?:\?|$)/.test(request.url()))
+            : undefined;
+        await page.goto(`${chatPage}?attachment=1&workspace=1`);
+        const pane = page.locator('.chat-container-root:visible').first();
+        const input = pane.getByRole('textbox', { name: 'Message input' });
         const prompt = 'Describe this synthetic PNG.';
         await expect(input).toBeVisible({ timeout: 45_000 });
+        const send = pane.getByRole('button', { name: 'Send message', exact: true });
+        let releaseCatalog: (() => void) | undefined;
+        if (hookModule) {
+            await input.fill('Start the conversation.');
+            await input.press('Enter');
+            await expect(page.getByText('Hello from deterministic stream.', { exact: true })).toBeVisible();
+            await page.getByRole('button', { name: 'New split', exact: true }).click();
+            await expect(page.locator('.chat-container-root:visible')).toHaveCount(2);
+            // Keep cataloging pending after the PNG bytes have been saved.
+            const catalogGate = new Promise<void>(resolve => { releaseCatalog = resolve; });
+            await page.exposeFunction('holdPngCatalog', () => catalogGate);
+            await page.evaluate(async ({ url, name }) => {
+                const { useHooks } = await import(url) as typeof import('~/core/hooks/useHooks');
+                useHooks().addAction('workspace.files:action:before', event => {
+                    if (event.after?.file?.name === name)
+                        return (window as unknown as { holdPngCatalog: () => Promise<void> }).holdPngCatalog();
+                });
+            }, { url: (await hookModule).url(), name: fixturePng.name });
+            await input.focus();
+            await input.evaluate((element, bytes) => {
+                const clipboardData = new DataTransfer();
+                clipboardData.items.add(new File([Uint8Array.from(bytes)], 'composer.png', { type: 'image/png' }));
+                element.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+            }, [...fixturePng.buffer]);
+        } else {
+            const chooser = page.waitForEvent('filechooser');
+            await page.getByRole('button', { name: 'Add attachments', exact: true }).click();
+            await (await chooser).setFiles(fixturePng);
+        }
         await input.fill(prompt);
-        const chooser = page.waitForEvent('filechooser');
-        await page.getByRole('button', { name: 'Add attachments', exact: true }).click();
-        await (await chooser).setFiles(fixturePng);
-        const attachment = page.getByRole('button', { name: 'Remove image', exact: true });
+        const attachment = pane.getByRole('button', { name: 'Remove image', exact: true });
         await expect(attachment).toBeVisible();
         const dbUrl = (await dbModule).url();
         await expect.poll(() => page.evaluate(async ({ url, name }) => {
@@ -895,11 +959,24 @@ for (const mode of ['native', 'reader-fails', 'both-reads-fail'] as const) {
             const meta = await db.file_meta.filter(row => row.name === name && !row.deleted).first();
             return meta ? Boolean(await db.file_blobs.get(meta.hash)) : false;
         }, { url: dbUrl, name: fixturePng.name })).toBe(true);
+        if (releaseCatalog) {
+            try {
+                await expect(send).toBeDisabled();
+                await expect(send).toHaveAttribute('aria-busy', 'true');
+            } finally {
+                releaseCatalog();
+            }
+        }
 
         // Fault only the send-time read of the selected PNG. Intake, the blob
         // store, and the deterministic provider still run their usual paths.
         const requests: unknown[] = [];
-        await page.exposeFunction('recordPngSend', (body: unknown) => { requests.push(body); });
+        let releaseReply!: () => void;
+        const replyGate = new Promise<void>(resolve => { releaseReply = resolve; });
+        await page.exposeFunction('recordPngSend', async (body: unknown) => {
+            requests.push(body);
+            await replyGate;
+        });
         await page.evaluate(({ mode, size }) => {
             const isFixture = (blob: Blob) => blob.type === 'image/png' && blob.size === size;
             const fetch = window.fetch.bind(window);
@@ -929,7 +1006,9 @@ for (const mode of ['native', 'reader-fails', 'both-reads-fail'] as const) {
             }
         }, { mode, size: fixturePng.buffer.length });
 
-        await page.getByRole('button', { name: 'Send message', exact: true }).click();
+        await expect(send).toBeEnabled();
+        if (mode === 'native') await input.press('Enter');
+        else await send.click();
         if (mode === 'both-reads-fail') {
             await expect(page.getByText('Attachment could not be read', { exact: true }).first()).toBeVisible();
             await expect(input).toHaveText(prompt);
@@ -937,7 +1016,14 @@ for (const mode of ['native', 'reader-fails', 'both-reads-fail'] as const) {
             await expect(page.locator('.cm-text-user').getByText(prompt, { exact: true })).toHaveCount(0);
             expect(requests).toHaveLength(0);
         } else {
-            await expect(page.getByText('Hello from deterministic stream.', { exact: true })).toBeVisible();
+            try {
+                await expect.poll(() => requests.length).toBe(1);
+                await expect(input).toHaveText('');
+                await expect(attachment).toHaveCount(0);
+            } finally {
+                releaseReply();
+            }
+            await expect(page.getByText('Hello from deterministic stream.', { exact: true })).toHaveCount(mode === 'native' ? 2 : 1);
             expect(requests).toHaveLength(1);
             expect(requests[0]).toMatchObject({
                 messages: expect.arrayContaining([{
@@ -948,6 +1034,13 @@ for (const mode of ['native', 'reader-fails', 'both-reads-fail'] as const) {
                     ]),
                 }]),
             });
+        }
+        if (mode === 'native') {
+            const card = pane.getByRole('button', { name: 'View attachment 1' });
+            await card.hover();
+            await page.screenshot({ path: info.outputPath('split-pane-thumbnail-hover.png') });
+            await card.click();
+            await expect(card).toHaveCount(0);
         }
         await info.attach('png-send', { contentType: 'application/json', body: JSON.stringify({ mode, requests }) });
     });
@@ -1981,9 +2074,9 @@ for (const prompt of ['journey:workspace-find', 'journey:workspace-create', 'jou
         await expect(page.getByRole('textbox', { name: 'Message input' })).toBeVisible({ timeout: 45_000 });
         await page.getByRole('button', { name: 'Settings', exact: true }).click();
         const settings = page.locator('.chat-settings-popover');
-        await settings.getByRole('button', { name: 'Tools', exact: true }).click();
-        await settings.getByRole('button', { name: /^Workspace tools/ }).click();
-        const workspaceTools = settings.getByRole('switch', { name: 'All tools', exact: true });
+        await settings.getByRole('button', { name: 'Plugins & Connectors', exact: true }).click();
+        await settings.getByRole('button', { name: /^Workspace/ }).click();
+        const workspaceTools = settings.getByRole('switch', { name: 'Select all', exact: true });
         await expect(workspaceTools).toBeChecked();
         await workspaceTools.click();
         await expect(workspaceTools).not.toBeChecked();
@@ -3780,14 +3873,16 @@ test('catalog keeps platform identity, honest prices, recent choices and mobile 
     await expect(input).toHaveText('Keep my draft');
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
-    const tools = page.getByRole('switch', { name: 'Enable tools for this chat' });
+    await page.getByRole('button', { name: 'Plugins & Connectors', exact: true }).click();
+    const tools = page.getByRole('switch', { name: 'Use plugins in this chat' });
     if (await tools.getAttribute('aria-checked') !== 'true') await tools.click();
+    await page.getByRole('button', { name: 'Back to chat settings' }).click();
     await page.getByRole('button', { name: /^Model catalog/ }).click();
     await catalog.getByRole('button', { name: /^All models/ }).click();
     await catalog.locator('[data-model-id="openai/catalog-old"]').getByRole('button', { name: 'Use model', exact: true }).click();
-    await expect(page.getByText('This model cannot use tools. Choose another model or continue without tools.')).toBeVisible();
-    await page.getByRole('button', { name: 'Continue without tools' }).click();
-    await expect(page.getByText('This model cannot use tools. Choose another model or continue without tools.')).toHaveCount(0);
+    await expect(page.getByText(/^Catalog old can’t use plugins\./)).toBeVisible();
+    await page.getByRole('button', { name: 'Continue without plugins', exact: true }).click();
+    await expect(page.getByText(/^Catalog old can’t use plugins\./)).toHaveCount(0);
     const chooser = page.waitForEvent('filechooser');
     await page.getByRole('button', { name: 'Add attachments' }).click();
     await (await chooser).setFiles(fixturePng);

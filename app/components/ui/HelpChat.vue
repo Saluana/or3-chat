@@ -191,7 +191,7 @@ import { documentationMarkdownPrefixes, StreamMarkdown, streamMarkdownComponents
 import { openRouterStream } from '~/utils/chat/openrouterStream';
 import type { ToolDefinition } from '~/utils/chat/types';
 import { getActiveWorkspaceId } from '~/db/client';
-import type { ChatLimits } from '~~/shared/chat/chat-limits';
+import { configuredToolRoundLimit, type ChatLimits } from '~~/shared/chat/chat-limits';
 import { ToolIterationLimitError } from '~~/shared/chat/stream-errors';
 import { useThrottleFn } from '@vueuse/core';
 import { useResponsiveState } from '~/composables/core/useResponsiveState';
@@ -511,7 +511,7 @@ async function sendMessage() {
         const workspaceId = getActiveWorkspaceId();
         const toolIterationLimit = runtimeConfig.public.ssrAuthEnabled && runtimeConfig.public.sync.enabled && workspaceId && workspaceId !== 'local'
             ? (await $fetch<ChatLimits>('/api/chat/limits', { query: { workspaceId } })).toolIterations
-            : runtimeConfig.public.chatToolIterations;
+            : configuredToolRoundLimit(runtimeConfig.public.chatToolIterations);
         // Fetch docmap for tool context
         let docmapJson = '';
         if (props.documentationMap) {
@@ -589,7 +589,7 @@ Remember: ALWAYS call search_docs before answering. Never say you don't know wit
         let currentAssistantMessage: HelpChatMessage | null =
             reactiveAssistantMessage ?? null;
 
-        while (continueLoop && loopIteration < toolIterationLimit) {
+        while (continueLoop) {
             continueLoop = false;
             loopIteration += 1;
 
@@ -799,7 +799,7 @@ Remember: ALWAYS call search_docs before answering. Never say you don't know wit
                 }
             }
 
-            if (continueLoop && loopIteration >= toolIterationLimit) {
+            if (continueLoop && toolIterationLimit !== null && loopIteration >= toolIterationLimit) {
                 throw new ToolIterationLimitError(toolIterationLimit);
             }
         }

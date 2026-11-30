@@ -1,5 +1,6 @@
 import type { Ref } from 'vue';
-import type { ChatMessage, ContentPart, SendMessageParams, SendResult } from '~/utils/chat/types';
+import type { ChatMessage, ContentPart, SendResult } from '~/utils/chat/types';
+import type { NativeSendMessageParams } from '~/utils/chat/native-recovery';
 import { hasDurableSendAcceptance } from '~/utils/chat/types';
 import { storedMessagesToCanonicalTranscript, projectTranscriptForOpenRouter } from '~/utils/chat/transcript';
 import { resolveThreadProjection } from '~/utils/chat/compaction/history';
@@ -15,7 +16,7 @@ export type RetryMessageContext = {
     loading: Ref<boolean>;
     threadIdRef: Ref<string | undefined>;
     hooks: { doAction: (name: string, payload?: unknown) => Promise<unknown> };
-    sendMessage: (text: string, params: SendMessageParams) => Promise<SendResult>;
+    sendMessage: (text: string, params: NativeSendMessageParams) => Promise<SendResult>;
     replaceCanonicalHistory: (history: ChatMessage[]) => void;
     defaultModelId: string;
     ownsView?: () => boolean;
@@ -77,11 +78,11 @@ export async function retryMessageImpl(
         const evidence = group
             ? [...selectedTurn, ...dbMessages.filter(row => !row.deleted && answerRevisionOf(row)?.groupId === group)]
             : selectedTurn;
-        const uncertain = evidence.some(message => message.role === 'assistant'
-            && normalizeStreamingMessage({ data: message.data }).toolCalls.some(call =>
+        const uncertain = evidence.flatMap(message => message.role === 'assistant'
+            ? normalizeStreamingMessage({ data: message.data }).toolCalls.filter(call =>
                 call.outcome === 'unresolved' || call.executionReceipt?.state === 'running'
-                || call.executionReceipt?.state === 'unresolved'));
-        if (uncertain) return { status: 'rejected', reason: 'unavailable',
+                || call.executionReceipt?.state === 'unresolved') : []);
+        if (uncertain.some(call => call.executionReceipt?.readOnly !== true)) return { status: 'rejected', reason: 'unavailable',
             error: 'This turn includes a tool whose outcome is uncertain. Retry is blocked to avoid repeating an operation. Continue chatting or verify the operation’s outcome first.' };
 
         await ctx.hooks.doAction('ai.chat.retry:action:before', {
@@ -128,6 +129,7 @@ export async function retryMessageImpl(
             historyOverride: retryHistory,
             retryExcludedMessageIds: [...selectedIds],
             retryReplacement: selectedTurn.map(row => ({ id: row.id, clock: row.clock, hlc: row.hlc })),
+            ...(uncertain.length ? { retryReadOnly: true } : {}),
         });
         const supersededIds = hasDurableSendAcceptance(result) ? [...selectedIds] : [];
 

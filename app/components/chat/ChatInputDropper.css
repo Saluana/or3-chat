@@ -257,3 +257,15 @@ textarea::-webkit-scrollbar-thumb:hover {
         content: none;
     }
 }
+
+/* Pre-send notices (model offer, missing key) sit in their own panel above the draft. */
+:global(.chat-composer-notice) {
+    display: grid;
+    gap: 0.625rem;
+    padding: 0.625rem 0.75rem;
+    font-size: 0.75rem;
+    line-height: 1.45;
+    background: var(--md-surface-container);
+    border: var(--md-border-width) solid var(--md-border-color);
+    border-radius: var(--md-border-radius);
+}

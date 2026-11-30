@@ -166,22 +166,22 @@ describe('ChatSettingsPopover options layout', () => {
 
         const wrapper = mountPopover();
         expect(wrapper.find('.chat-settings-tool-category').exists()).toBe(false);
-        await wrapper.findAll('button').find(button => button.text().startsWith('Tools'))!.trigger('click');
-        expect(wrapper.find('.chat-settings-title').text()).toBe('Tools');
+        await wrapper.findAll('button').find(button => button.text().startsWith('Plugins & Connectors'))!.trigger('click');
+        expect(wrapper.find('.chat-settings-title').text()).toBe('Plugins & Connectors');
         const category = wrapper.find('.chat-settings-tool-category');
-        expect(category.text()).toContain('Task list tools');
+        expect(category.text()).toContain('Task lists');
         expect(category.text()).toContain('11');
-        expect(wrapper.text()).not.toContain('Other tools');
+        expect(wrapper.findAll('.chat-settings-tool-category')).toHaveLength(1);
         expect(wrapper.findAll('.chat-settings-tool-row')).toHaveLength(0);
 
         await category.trigger('click');
-        expect(wrapper.find('.chat-settings-title').text()).toBe('Task list tools');
+        expect(wrapper.find('.chat-settings-title').text()).toBe('Task lists');
         expect(wrapper.findAll('.chat-settings-tool-row')).toHaveLength(11);
         expect(wrapper.text()).toContain('search lists');
         expect(wrapper.find('.chat-settings-body').attributes('style')).toContain('display: none');
 
-        await wrapper.find('[aria-label="Back to tools"]').trigger('click');
-        expect(wrapper.find('.chat-settings-title').text()).toBe('Tools');
+        await wrapper.find('[aria-label="Back to Plugins & Connectors"]').trigger('click');
+        expect(wrapper.find('.chat-settings-title').text()).toBe('Plugins & Connectors');
         expect(wrapper.findAll('.chat-settings-tool-row')).toHaveLength(0);
         await wrapper.find('[aria-label="Back to chat settings"]').trigger('click');
         expect(wrapper.find('.chat-settings-title').text()).toBe('Chat settings');
@@ -269,9 +269,16 @@ describe('ChatSettingsPopover options layout', () => {
         expect(wrapper.findComponent(modelsPageStub).exists()).toBe(false);
     });
 
-    it('opens the Models page from the library and hands off to the full catalog', async () => {
+    it('opens the full catalog from the library row', async () => {
         const wrapper = mountPopover({ containerWidth: 600 });
         await wrapper.findAll('button').find(button => button.text().includes('Model catalog'))!.trigger('click');
+        expect(wrapper.emitted('open-model-catalog')).toHaveLength(1);
+        expect(wrapper.find('.chat-settings-title').text()).toBe('Chat settings');
+    });
+
+    it('hands off from the in-panel Models page to the full catalog', async () => {
+        const wrapper = mountPopover({ containerWidth: 360 });
+        await wrapper.find('[aria-label="Current model"]').trigger('click');
         expect(wrapper.find('.chat-settings-title').text()).toBe('Models');
         await wrapper.find('[aria-label="Open full catalog"]').trigger('click');
         expect(wrapper.emitted('open-model-catalog')).toHaveLength(1);
@@ -347,7 +354,9 @@ describe('ChatSettingsPopover options layout', () => {
         ];
         const wrapper = mountPopover({ threadId: 'chat-1' });
         await flushPromises();
+        // The library row opens the full library; the chat's prompt row opens the in-panel page.
         await wrapper.findAll('button').find(button => button.text().includes('System prompts'))!.trigger('click');
+        await wrapper.find('[aria-label="System prompt for this chat"]').trigger('click');
         await wrapper.find('[aria-label="Search system prompts"]').setValue('review');
         expect(wrapper.findAll('.settings-page-row-title').map(title => title.text())).toEqual(['Code reviewer']);
         // Default (still highlighted) is filtered out, so the bar steps aside.
@@ -360,6 +369,6 @@ describe('ChatSettingsPopover options layout', () => {
 
         await wrapper.find('[aria-label="New prompt"]').trigger('click');
         await wrapper.find('[aria-label="Open full library"]').trigger('click');
-        expect(wrapper.emitted('open-system-prompts')).toEqual([['edit', 'prompt-b'], ['new'], ['home']]);
+        expect(wrapper.emitted('open-system-prompts')).toEqual([['home'], ['edit', 'prompt-b'], ['new'], ['home']]);
     });
 });

@@ -17,7 +17,8 @@ OR3 marketplace do not receive it. There is no central credential proxy.
 Browser-held connection credentials, OAuth callbacks, webhooks, and streaming
 connection responses are currently unsupported. OpenRouter model usage is billed
 to the configured account; OR3 adds no connection fee. The ordinary Chat key
-flow is separate from this plugin connection contract.
+flow and [Chat connectors](/documentation/plugins/chat-connectors) use separate
+contracts.
 
 A package can describe another provider, but the operator must implement and
 register a corresponding connection provider first. A fictional provider name

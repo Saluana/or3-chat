@@ -22,13 +22,13 @@ import {
     MemoryClassificationResultSchema,
     MEMORY_CLASSIFIER_TIMEOUT_MS,
     MEMORY_DECISION_THRESHOLD,
-    isMemoryClassifierModel,
     inferenceHttpError,
     type MemoryClassificationState,
     type MemoryClassificationResult,
 } from '~~/shared/projects/memory-classification';
 import type { Message, Thread } from '~/db/schema';
-import { resolveLocalInference } from '~/utils/fast-model';
+import { readDecisionModel, resolveFastModel, resolveLocalInference } from '~/utils/fast-model';
+import { decisionModelFor, matchesDecisionModel } from '~~/shared/ai/decision-model';
 import { isOpenAiModel } from '~~/shared/openai/models';
 import { reportError } from '~/utils/errors';
 
@@ -246,6 +246,8 @@ async function classifySavedMemory(
     };
     await validate();
     let result: MemoryClassificationResult;
+    const decisionModel = local?.decisionModel ?? await readDecisionModel(scope.db);
+    const fastModel = local?.fastModel ?? await resolveFastModel(scope.db);
     if (server || isOpenAiModel(local!.fastModel)) {
         // Managed credentials only go through the authenticated host. No direct fallback on auth errors.
         const response = await fetch('/api/openrouter/classify-memory', {
@@ -256,7 +258,7 @@ async function classifySavedMemory(
                 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT,
                 ...(local ? { 'x-or3-openai-key': local.apiKey } : key ? { 'x-or3-openrouter-key': key } : {}),
             },
-            body: JSON.stringify({ workspaceId: scope.workspaceId, state, ...(local ? { model: local.fastModel } : {}) }),
+            body: JSON.stringify({ workspaceId: scope.workspaceId, state, decisionModel, ...(local ? { model: local.fastModel } : {}) }),
             signal: scope.signal,
         });
         if (!response.ok)
@@ -281,7 +283,7 @@ async function classifySavedMemory(
         result.kind !== 'decision' ||
         !result.probabilities ||
         result.probabilities.decision < MEMORY_DECISION_THRESHOLD ||
-        !isMemoryClassifierModel(result.model)
+        !matchesDecisionModel(result.model, decisionModelFor(fastModel, decisionModel))
     )
         return;
     await validate();

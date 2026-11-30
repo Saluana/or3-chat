@@ -399,7 +399,7 @@ test('administrators can bound chat limits for the instance and workspace', asyn
     await page.goto('/admin/workspace');
     const workspaceId = await page.evaluate(async () => (await (await fetch('/api/auth/session')).json()).session.workspace.id as string);
     await expect(page.getByRole('heading', { name: 'Chat limits' })).toBeVisible();
-    await expect(page.getByLabel('Instance tool iterations')).toHaveValue('10');
+    await expect(page.getByLabel('Instance tool iterations')).toHaveValue('');
     await expect(page.getByLabel('Instance generated images')).toHaveValue('6');
     await page.getByLabel('Instance tool iterations').fill('4');
     await page.getByLabel('Instance generated images').fill('3');
@@ -547,7 +547,6 @@ test('SQLite admin grants apply and revoke to cached workspace sessions', async 
         await settingsPage.getByRole('button', { name: 'Settings', exact: true }).last().click();
         await expect(settingsPage.getByRole('button', { name: 'Current model', exact: true })).toContainText('Fixture Router');
         await settingsPage.getByRole('button', { name: /^Model catalog/ }).click();
-        await settingsPage.getByRole('button', { name: 'Open full catalog', exact: true }).click();
         const workspaceCatalog = settingsPage.getByRole('dialog', { name: 'Model catalog', exact: true });
         await expect(workspaceCatalog.locator('[data-model-id="fixture/image"]')).toHaveCount(0);
         await workspaceCatalog.getByRole('button', { name: /^Workspace picks/ }).click();
@@ -870,7 +869,6 @@ test('catalog publishes platforms independently and keeps saved models during an
     await expect(page.getByRole('textbox', { name: 'Message input' })).toBeVisible({ timeout: 45_000 });
     await page.getByRole('button', { name: 'Settings', exact: true }).last().click();
     await page.getByRole('button', { name: /^Model catalog/ }).click();
-    await page.getByRole('button', { name: 'Open full catalog', exact: true }).click();
     const catalog = page.getByRole('dialog', { name: 'Model catalog', exact: true });
     await expect(catalog.locator('[data-model-id="@openai/gpt-6-luna"]')).toBeVisible();
     await expect(catalog.getByText(/loading models/i)).toBeHidden();

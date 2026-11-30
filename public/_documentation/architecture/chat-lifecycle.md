@@ -116,9 +116,15 @@ Retry rechecks the latest durable prompt and captures the selected turn's row
 revisions. The same Dexie/outbox transaction saves the new answer attempt and
 archives the previous one with its tool results. A newer turn, changed revision,
 or failed write blocks Retry before generation starts. Retry keeps the prompt's
-attachments and refuses to repeat a tool operation with an uncertain outcome
-across the saved versions. Plugin preparation and completion actions run outside
-the transaction.
+attachments and checks uncertain tool outcomes across the saved versions. When
+the execution receipt records a read-only action, Retry can start a new response
+in native chat with only read-only tools available. The registry captures
+read-only status from the tool's explicit side-effect policy at registration.
+An uncertain write or missing receipt classification blocks Retry, even if the
+tool is currently registered as read-only.
+Plugin preparation and completion actions run outside the transaction.
+When a response ends with an error, its tool indicators stop spinning while the
+saved execution evidence remains available to Retry.
 
 Use the previous and next answer arrows to select a saved version. Switching
 saves the selection without generating a response. The chat restores the selected

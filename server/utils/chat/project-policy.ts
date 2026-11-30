@@ -1,6 +1,12 @@
 import { useRuntimeConfig } from '#imports';
+import type { CanonicalChatReadResult } from '~~/shared/chat/history-reader';
 import { canonicalHistoryContext } from './canonical-history-context';
 import type { ToolExecutionContext } from '~/utils/chat/types';
+
+/** Project settings are only available at the browser execution boundary. */
+export function isServerProjectExecutionSupported(result: Pick<CanonicalChatReadResult, 'thread' | 'project_ownership'>) {
+    return !!result.thread && !result.thread.project_id && result.project_ownership === 'resolved';
+}
 
 /** Server-owned tools/jobs cannot substitute a caller-supplied project policy for canonical ownership. */
 export async function assertServerProjectExecutionSupported(
@@ -40,7 +46,7 @@ export async function assertServerProjectExecutionSupported(
         throw new Error(
             'Project tools and workflows require the browser project execution boundary. Server-owned execution is unavailable.',
         );
-    if (result.project_ownership === 'resolved') return;
+    if (isServerProjectExecutionSupported(result)) return;
     // Missing proof cannot distinguish an ordinary chat from a legacy folder
     // member. Both older and current providers must resolve canonical ownership.
     throw new Error(

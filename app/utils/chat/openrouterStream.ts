@@ -22,6 +22,7 @@ import { sensitiveValueMetadata } from '~~/shared/logging/sensitive-metadata';
 import { abortableDelay, fetchWithResponseDeadline, OpenRouterTimeoutError,
     readResponseTextWithIdleDeadline } from '~~/shared/openrouter/deadlines';
 import { sendWithAffordableReply } from '~~/shared/openrouter/credit-retry';
+import { CONNECTOR_TOOL_PREFIX } from '~~/shared/chat/connector-tool-names';
 import { isServerRouteAvailable, isMissingServerRoute, setServerRouteAvailable, assertDispatchOwner } from './server-route';
 import { prepareOpenRouterDispatch, type OpenRouterStreamParams, type OpenRouterRequestBody } from './openrouter-request';
 
@@ -145,9 +146,11 @@ export async function* openRouterStream(params: OpenRouterStreamParams): AsyncGe
     });
     const runtime = createAiRuntime(streamAdapter, openPreparedProvider);
     const { messages: _messages, ...providerConfiguration } = providerSnapshot;
-    const usagePrefix = await captureUsagePrefix({ model: providerSnapshot.model, messages: providerSnapshot.messages,
-        tools: providerSnapshot.tools, modalities: providerSnapshot.modalities, configuration: providerConfiguration,
-        countText: countTokensApprox }).catch(() => undefined);
+    const measurePrefix = (configuration: Omit<typeof providerSnapshot, 'messages'>) => captureUsagePrefix({
+        model: providerSnapshot.model, messages: providerSnapshot.messages, tools: configuration.tools,
+        modalities: providerSnapshot.modalities, configuration, countText: countTokensApprox }).catch(() => undefined);
+    // Usage arrives at the end of the stream; the prefix must describe the transmitted tools.
+    let usagePrefix = measurePrefix(providerConfiguration);
     const recordFailure = async () => {
         try { await recordRequestState?.('failed'); }
         catch (error) { console.warn('[projects] Could not record failed dispatch', error); }
@@ -180,27 +183,35 @@ export async function* openRouterStream(params: OpenRouterStreamParams): AsyncGe
             return response;
         } catch (error) { await recordFailure(); throw error; }
     };
-    const dispatchRequest = async (url: string, init: RequestInit) => {
-        await admitDispatch();
-        return await transportRequest(url, init);
-    };
     let providerAccepted = false;
     // A successful upstream response is the provider's receipt; reasoning
     // models may send no event until their answer starts.
     const acceptProvider = () => {
         if (!providerAccepted && !signal?.aborted) { providerAccepted = true; params.onProviderAccepted?.(); }
     };
-    const measuredEvent = (event: ORStreamEvent): ORStreamEvent => {
+    const measuredEvent = async (event: ORStreamEvent): Promise<ORStreamEvent> => {
         acceptProvider();
         if (event.type !== 'usage') return event;
         const usage = normalizeOpenAiUsage(event.usage, providerSnapshot.model);
-        return { ...event, usage, requestUsage: attachRequestUsage(usagePrefix, usage,
+        return { ...event, usage, requestUsage: attachRequestUsage(await usagePrefix, usage,
             { requestId: usageRequestId, iteration: 1, measuredAt: Date.now() }) };
     };
 
     let streamCredentialSource: 'server' | 'personal' | undefined;
     // Set by the openers below; widened so narrowing cannot treat the catch block's check as always false.
     let streamOpened = false as boolean;
+
+    async function currentProviderBody(body: OpenRouterRequestBody): Promise<OpenRouterRequestBody> {
+        if (!params.filterProviderTools || !body.tools?.length) return body;
+        const tools = await params.filterProviderTools(body.tools);
+        if (tools.length === body.tools.length) return body;
+        const sent = new Set(tools.map(tool => tool.function.name));
+        const sentTools = providerConfiguration.tools?.filter(tool => sent.has(tool.function.name));
+        // Not awaited: nothing may yield between the grant filter and dispatch.
+        usagePrefix = measurePrefix({ ...providerConfiguration, tools: sentTools?.length ? sentTools : undefined,
+            tool_choice: sentTools?.length ? providerConfiguration.tool_choice : undefined });
+        return { ...body, tools: tools.length ? tools : undefined, tool_choice: tools.length ? body.tool_choice : undefined };
+    }
 
     async function openPreparedProvider(preparedBody: typeof providerSnapshot): Promise<Response> {
         // Req 3, 5, 6: Try server route first (/api/openrouter/stream) if available.
@@ -212,17 +223,22 @@ export async function* openRouterStream(params: OpenRouterStreamParams): AsyncGe
 
             const serverBody = isSsrAuthEnabled
                 ? await prepareCloudAttachmentReferences(requestSnapshot, signal, runtimeConfig.public.storage) : requestSnapshot;
+            const headers: Record<string, string> = {
+                'Content-Type': 'application/json',
+                'x-or3-cloud-intent': CLOUD_MUTATION_INTENT,
+            };
+            if (hasApiKey && !isSsrAuthEnabled) {
+                headers['x-or3-openrouter-key'] = apiKey as string;
+            }
+            Object.assign(headers, await openAiKeyHeaders(preparedBody.model));
             await admitDispatch(true);
             try {
-                const headers: Record<string, string> = {
-                    'Content-Type': 'application/json',
-                    'x-or3-cloud-intent': CLOUD_MUTATION_INTENT,
-                };
-                if (hasApiKey && !isSsrAuthEnabled) {
-                    headers['x-or3-openrouter-key'] = apiKey as string;
-                }
-                Object.assign(headers, await openAiKeyHeaders(preparedBody.model));
-                const payload = await prepareJsonBody(serverBody, runtimeConfig.public.gzipRequests === true, signal);
+                // Connector grants must be checked immediately before sending.
+                // Streaming gzip would yield after that check.
+                const connectorRequest = serverBody.tools?.some(tool => tool.function.name.startsWith(CONNECTOR_TOOL_PREFIX));
+                const payload = connectorRequest
+                    ? { body: JSON.stringify(await currentProviderBody(serverBody)), compressed: false }
+                    : await prepareJsonBody(await currentProviderBody(serverBody), runtimeConfig.public.gzipRequests === true, signal);
                 if (payload.compressed) headers['Content-Encoding'] = 'gzip';
                 serverResp = await transportRequest('/api/openrouter/stream', {
                     method: 'POST',
@@ -299,19 +315,23 @@ export async function* openRouterStream(params: OpenRouterStreamParams): AsyncGe
         let resp: Response;
         let refusedText: string | undefined;
         try {
-            ({ response: resp, errorText: refusedText } = await sendWithAffordableReply((requestBody) => dispatchRequest(openRouterChatUrl, {
-                method: 'POST',
-                headers: {
-                    Authorization: `Bearer ${apiKey}`,
-                    'Content-Type': 'application/json',
-                    'HTTP-Referer':
-                        (typeof location !== 'undefined' && location.origin) ||
-                        'https://or3.chat',
-                    'X-Title': 'or3.chat',
-                    Accept: 'text/event-stream',
-                },
-                body: JSON.stringify(requestBody),
-            }), fallbackBody, {
+            ({ response: resp, errorText: refusedText } = await sendWithAffordableReply(async requestBody => {
+                await admitDispatch();
+                const currentBody = await currentProviderBody(requestBody);
+                return transportRequest(openRouterChatUrl, {
+                    method: 'POST',
+                    headers: {
+                        Authorization: `Bearer ${apiKey}`,
+                        'Content-Type': 'application/json',
+                        'HTTP-Referer':
+                            (typeof location !== 'undefined' && location.origin) ||
+                            'https://or3.chat',
+                        'X-Title': 'or3.chat',
+                        Accept: 'text/event-stream',
+                    },
+                    body: JSON.stringify(currentBody),
+                });
+            }, fallbackBody, {
                 defaultAllowance: !!params.contextPolicy
                     && (params.contextPolicy.requestedCompletionTokens ?? params.maxCompletionTokens) == null,
                 signal,
@@ -360,7 +380,7 @@ export async function* openRouterStream(params: OpenRouterStreamParams): AsyncGe
     }
 
     try {
-        for await (const event of runtime.streamPrepared(providerSnapshot)) yield measuredEvent(event);
+        for await (const event of runtime.streamPrepared(providerSnapshot)) yield await measuredEvent(event);
     } catch (error) {
         if (streamOpened) {
             await recordFailure();

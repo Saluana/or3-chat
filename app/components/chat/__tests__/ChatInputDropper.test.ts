@@ -4,7 +4,7 @@ import Dexie from 'dexie';
 import { File as NativeFile } from 'node:buffer';
 import { getDb, setActiveWorkspaceDb, evictWorkspaceDb } from '~/db/client';
 import { persistAttachment } from '../file-upload-utils';
-import { mount, enableAutoUnmount, flushPromises } from '@vue/test-utils';
+import { mount, enableAutoUnmount, flushPromises, type VueWrapper } from '@vue/test-utils';
 enableAutoUnmount(afterEach);
 import ChatInputDropper from '../ChatInputDropper.vue';
 import { ref } from 'vue';
@@ -163,6 +163,13 @@ function deferred<T>() {
     return { promise, resolve, reject };
 }
 
+async function waitForSendEnabled(wrapper: VueWrapper): Promise<void> {
+    // Tool preferences load from IndexedDB independently of Vue ticks and draft settings.
+    await vi.waitFor(() => {
+        expect(wrapper.get<HTMLButtonElement>('[aria-label="Send message"]').element.disabled).toBe(false);
+    });
+}
+
 async function clearDraftFixtures(): Promise<void> {
     // These fixtures delete their entire workspace DB. Settle local draft
     // discards first, so cleanup cannot strand writes against a closed handle.
@@ -314,9 +321,12 @@ describe('ChatInputDropper', () => {
             const draft = useWorkspaceTabDrafts().read('plugin-draft-tab');
             expect(draft?.attachments).toHaveLength(1);
             expect(draft?.largeTextBlocks).toHaveLength(1);
+            await waitForSendEnabled(wrapper);
             if (outcome === 'busy') await wrapper.setProps({ loading: true });
             const result = await programmaticSend('plugin-draft-pane', '<b>Plugin request</b>');
-            expect(result.status).toBe(outcome === 'accepted' ? 'complete' : 'rejected');
+            expect(result).toMatchObject(outcome === 'accepted'
+                ? { status: 'complete' }
+                : { status: 'rejected', reason: outcome === 'busy' ? 'busy' : 'filtered' });
             if (outcome !== 'busy') expect(wrapper.emitted('send')?.at(-1)?.[0]).toMatchObject({
                 text: '<b>Plugin request</b>', attachments: [], images: [], largeTexts: [],
                 editorDoc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: '<b>Plugin request</b>' }] }] },
@@ -379,6 +389,7 @@ describe('ChatInputDropper', () => {
             await flushPromises();
             const vm = wrapper.vm as unknown as { setText: (text: string) => void; triggerSend: () => Promise<SendResult> };
             vm.setText('Source-only draft');
+            await waitForSendEnabled(wrapper);
             const send = vm.triggerSend(); await entered.promise;
             if (transition === 'tab') await wrapper.setProps({ tabId: 'destination-tab', threadId: 'destination' });
             else if (transition === 'workspace') setActiveWorkspaceDb(`composer-destination-${crypto.randomUUID()}`);
@@ -396,7 +407,9 @@ describe('ChatInputDropper', () => {
         try {
             await flushPromises();
             const vm = wrapper.vm as unknown as { setText: (text: string) => void; triggerSend: () => Promise<SendResult> };
-            vm.setText('Clicked draft'); const send = vm.triggerSend(); await entered.promise;
+            vm.setText('Clicked draft');
+            await waitForSendEnabled(wrapper);
+            const send = vm.triggerSend(); await entered.promise;
             vm.setText('Next unsent draft'); gate.resolve(); await send;
             expect(wrapper.emitted('send')?.[0]?.[0]).toMatchObject({ text: 'Clicked draft' });
             beforeSendAction.apply = undefined;
@@ -471,7 +484,7 @@ describe('ChatInputDropper', () => {
             expect(useWorkspaceTabDrafts().read('source-tab')?.text).toBe('Fresh source draft');
             settings.resolve();
             await wrapper.setProps({ tabId: 'source-tab', threadId: 'source' });
-            await wrapper.vm.$nextTick();
+            await waitForSendEnabled(wrapper);
             await (wrapper.vm as unknown as { triggerSend: () => Promise<SendResult> }).triggerSend();
             expect(wrapper.emitted('send')?.[0]?.[0]).toMatchObject({ text: 'Fresh source draft' });
         } finally {
@@ -509,7 +522,7 @@ describe('ChatInputDropper', () => {
             await wrapper.setProps({ tabId: 'child-tab', threadId: undefined });
             settings.resolve();
             await settings.promise;
-            await wrapper.vm.$nextTick();
+            await waitForSendEnabled(wrapper);
             await (wrapper.vm as unknown as { triggerSend: () => Promise<SendResult> }).triggerSend();
             expect(wrapper.emitted('send')?.[0]?.[0]).toMatchObject({
                 text: 'Child draft',
@@ -702,6 +715,7 @@ describe('ChatInputDropper', () => {
         try {
             await flushPromises();
             vm.setText('Same words');
+            await waitForSendEnabled(wrapper);
             const send = vm.triggerSend();
             await vi.waitFor(() => expect(wrapper.emitted('send')).toHaveLength(1));
             // The user keeps writing while the first request is still being admitted,
@@ -1109,6 +1123,7 @@ describe('ChatInputDropper', () => {
             triggerSend: () => Promise<SendResult>;
         };
         vm.setText('Bro');
+        await waitForSendEnabled(wrapper);
 
         let terminalSettled = false;
         const send = vm.triggerSend().then((result) => {

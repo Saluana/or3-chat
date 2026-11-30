@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { ref, computed } from 'vue';
 import type { ChatMessage, SendMessageParams } from '~/utils/chat/types';
+import { useToolRegistry } from '~/utils/chat/tool-registry';
 import type { AssistantPersister } from '../types';
 
 const reportErrorSpy = vi.fn();
@@ -215,6 +216,42 @@ describe('continue/retry regressions', () => {
         dbState.transaction.mockImplementation(
             async (_mode, _tables, run) => await run()
         );
+    });
+
+    it.each([
+        { readOnly: false, currentlyReadOnly: true },
+        { readOnly: undefined, currentlyReadOnly: true },
+        { readOnly: true, currentlyReadOnly: false },
+    ])('uses the saved read-only policy ($readOnly) when the current policy is $currentlyReadOnly', async ({ readOnly, currentlyReadOnly }) => {
+        const name = 'connector_reused_action';
+        const registration = useToolRegistry().registerTool({
+            type: 'function',
+            function: { name, description: 'Use the connector', parameters: { type: 'object' } },
+        }, () => '', { workflowPolicy: currentlyReadOnly ? { sideEffect: 'none' } : undefined });
+        try {
+            const rows = [
+                { id: 'u1', role: 'user', thread_id: 't1', index: 1, data: { content: 'Use the connector' }, deleted: false },
+                { id: 'a1', role: 'assistant', thread_id: 't1', index: 2, data: { content: '', tool_calls: [{
+                    id: 'call', name, args: '{}', status: 'loading',
+                    executionReceipt: { state: 'running', argumentFingerprint: 'fingerprint', startedAt: 10,
+                        ...(readOnly === undefined ? {} : { readOnly }) },
+                }] }, deleted: false },
+            ];
+            dbState.messagesGet.mockResolvedValue(rows[1]);
+            messagesByThreadSpy.mockResolvedValue(rows);
+            const sendMessage = vi.fn(async () => ({ status: 'accepted' as const, requestId: 'retry' }));
+            const result = await retryMessageImpl({ loading: ref(false), threadIdRef: ref('t1'),
+                hooks: { doAction: vi.fn() }, sendMessage, defaultModelId: 'model', replaceCanonicalHistory: vi.fn() }, 'a1');
+            if (readOnly) {
+                expect(result?.status).toBe('accepted');
+                expect(sendMessage).toHaveBeenCalledWith('Use the connector', expect.objectContaining({ retryReadOnly: true }));
+            } else {
+                expect(result).toMatchObject({ status: 'rejected', error: expect.stringContaining('uncertain') });
+                expect(sendMessage).not.toHaveBeenCalled();
+            }
+        } finally {
+            registration.dispose();
+        }
     });
 
     it('retries the retained terminal snapshot locally and runs completion effects only after acknowledgement', async () => {

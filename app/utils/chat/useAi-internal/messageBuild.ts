@@ -36,6 +36,7 @@ import type { ModelInputMessage } from '../../../../types/chat-internal';
 import type { OpenRouterMessage } from './types';
 import { hashToContentPart } from './files';
 import { parseHashes } from '~/utils/files/attachments';
+import { readToolRouting } from '~~/shared/chat/tool-routing';
 type OpenRouterBuildModule = typeof import('~/core/auth/openrouter-build');
 
 let openRouterBuildModulePromise: Promise<OpenRouterBuildModule> | null = null;
@@ -162,6 +163,7 @@ export type BuildOpenRouterMessagesParams = {
      * metadata keeps images (the provider decides).
      */
     acceptsImageInput?: boolean;
+    toolRouting?: boolean;
 };
 
 /**
@@ -232,8 +234,8 @@ export async function buildOpenRouterMessagesForSend(
     // User rows already send their own images; a carried copy would send the
     // same image twice per turn. Assistant-row images still need carrying.
     const historyHashes = new Set(params.effectiveMessages.flatMap((m) => m.role === 'user' ? parseHashes(m.file_hashes) : []));
-    const modelInputMessages: ModelInputMessage[] = params.effectiveMessages.map(
-        (m): ModelInputMessage => {
+    const modelInputMessages: (ModelInputMessage & { toolRoutingHint?: string })[] = params.effectiveMessages.map(
+        (m) => {
             const calls = m.tool_calls ??
                 (Array.isArray(m.data?.tool_calls)
                     ? (m.data.tool_calls as ModelInputMessage['tool_calls'])
@@ -256,6 +258,7 @@ export async function buildOpenRouterMessagesForSend(
                     })
                     : m.content,
                 id: m.id,
+                toolRoutingHint: params.toolRouting && m.role === 'user' ? readToolRouting(m.data)?.hint : undefined,
                 file_hashes: m.file_hashes,
                 name:
                     m.name ??

@@ -32,6 +32,22 @@ One server policy selects credentials for chat, background chat, memory classifi
 
 A selected vault outage fails closed whenever selection needs a personal key. Cloud ignores browser credential headers and has no direct-browser inference fallback. Instance calls retain existing rate, concurrency and usage limits; governed plugin calls retain their existing budgets. Background jobs retain their existing encrypted execution custody and authorization; the vault is not a new job scheduler.
 
+## Chat connectors
+
+Workspace-approved chat connectors use the selected `ServerSecretStore`.
+Each credential uses the deployment namespace, authenticated internal user
+ID, workspace ID, and consumer `@or3.connector.<connection-id>`. The
+`credential` value holds the member's bearer or OAuth credentials and the
+current connection binding. OR3 keeps grants and action approvals in private
+workspace settings. Credential values stay outside chat, sync and workspace
+exports. A vault outage pauses authenticated operations and offers a retry
+(`vault-unavailable`). A connection requiring renewed sign-in reports
+`sign-in-expired` and includes the known external account label and opaque
+identity. Connector lists read vault metadata to distinguish a usable credential
+from a missing or deleted one. A service discovery failure stays with the member
+and credential that encountered it. Disconnect invalidates the member's grants before upstream
+revocation and vault deletion. See [Cloud connector setup and status contracts](/documentation/plugins/chat-connectors#cloud-setup-and-account-custody).
+
 ## Existing browser keys
 
 Cloud never hydrates a legacy browser key into usable application state. On sign-in/reconnect, it offers a one-time import only for a legacy key tagged with the **same provider and internal account ID**. Unowned older values cannot prove ownership and require explicit re-entry. Declining or failing import preserves the source; it cannot be used directly by new Cloud code.

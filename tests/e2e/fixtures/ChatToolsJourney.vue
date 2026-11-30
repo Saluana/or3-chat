@@ -142,7 +142,8 @@ onMounted(async () => {
                 await originDb.kv.put({ id: ledgerKey, value: stored.map(entry =>
                     entry.callId === context.callId && entry.startedAt === startedAt ? { ...entry, endedAt } : entry) });
             }
-        }, { runtime: 'client', enabled: scenario !== 'disabled' || name !== 'test_echo' }));
+        }, { runtime: 'client', enabled: scenario !== 'disabled' || name !== 'test_echo',
+            ...(name === 'test_echo' ? { workflowPolicy: { sideEffect: 'none' } } : {}) }));
     }
     localStorage.setItem('or3:server-route-available', JSON.stringify({ available: false, timestamp: Date.now() }));
     await persistUserApiKey('sk-or-v1-chat-tools-disposable-fixture');
@@ -182,6 +183,13 @@ onMounted(async () => {
     }
     otherThread = (await createThread({ title: 'Other conversation' })).id;
     threadId.value = originThread;
+    if (scenario === 'lookup-persistence-failure') {
+        // Model a saved failed reply whose tool still has the older loading presentation.
+        await originDb.messages.where('thread_id').equals(originThread).filter(row => row.role === 'assistant').modify(row => {
+            const call = (row.data?.tool_calls as ToolCallInfo[] | undefined)?.find(item => item.id === 'unsaved-read');
+            if (call?.outcome === 'unresolved') call.status = 'loading';
+        });
+    }
     await ensureThreadHistoryLoaded(threadId, ref(null), history);
     if (scenario === 'hook-order') {
         const hooks = useHooks();
@@ -201,9 +209,10 @@ onMounted(async () => {
             { dispose: () => hooks.removeAction('ai.chat.stream:action:complete', complete) },
             { dispose: () => hooks.removeAction('ai.chat.send:action:after', after) });
     }
-    if (scenario === 'persistence-failure') {
-        const failWrite = (_key: unknown, row: { role: string }) => {
-            if (row.role === 'tool') throw new Error('Fixture tool-result database write failed');
+    if (scenario === 'persistence-failure' || scenario === 'lookup-persistence-failure') {
+        const failWrite = (_key: unknown, row: { role: string; data?: { tool_call_id?: string } }) => {
+            if (row.role === 'tool' && (scenario === 'persistence-failure' || row.data?.tool_call_id === 'unsaved-read'))
+                throw new Error('Fixture tool-result database write failed');
         };
         originDb.messages.hook('creating', failWrite);
         handles.push({ dispose: () => originDb.messages.hook('creating').unsubscribe(failWrite) });

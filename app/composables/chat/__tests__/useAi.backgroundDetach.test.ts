@@ -340,6 +340,7 @@ vi.mock('~/state/global', () => ({
 
 vi.mock('~/utils/chat/send-interception', () => ({
     consumeChatSendHandled: () => consumeWorkflowSend,
+    isChatSendHandled: () => false,
 }));
 
 vi.mock('~/core/notifications/notification-user', () => ({

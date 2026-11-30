@@ -16,6 +16,7 @@ import { resolveChatCredential } from '../../utils/ai/chat-router';
 import { readFastModel } from '../../utils/ai/fast-model';
 import { isOpenAiModel } from '~~/shared/openai/models';
 import { FastModelSchema } from '~~/shared/ai/fast-model';
+import { OpenRouterDecisionModelSchema } from '~~/shared/ai/decision-model';
 import {
     MemoryBatchCooldownError,
     MEMORY_BATCH_COOLDOWN_MS,
@@ -41,11 +42,13 @@ const BodySchema = z.union([
         workspaceId: z.string().min(1).max(200),
         state: MemoryClassificationStateSchema,
         model: FastModelSchema.optional(),
+        decisionModel: OpenRouterDecisionModelSchema.optional(),
     }).strict(),
     z.object({
         workspaceId: z.string().min(1).max(200),
         capture: AutomaticMemoryStateSchema,
         model: FastModelSchema.optional(),
+        decisionModel: OpenRouterDecisionModelSchema.optional(),
     }).strict(),
 ]);
 
@@ -93,14 +96,14 @@ export default defineEventHandler(async (event) => {
             statusCode: 400,
             statusMessage: `${openAi ? 'OpenAI' : 'OpenRouter'} credentials unavailable.`,
         });
-    const inference = { fastModel, apiKey: key, baseUrl: openAi ? config.openaiBaseUrl : config.openrouterBaseUrl };
+    const inference = { fastModel, decisionModel: body.data.decisionModel, apiKey: key, baseUrl: openAi ? config.openaiBaseUrl : config.openrouterBaseUrl };
     // The batch identity is derived here, never trusted from the client. A
     // replay passes the same auth, key and workspace checks as a new request but
     // spends neither the model nor the rate budget.
     const input = body.data;
     const batchKey =
         'capture' in input
-            ? caller + ':' + (await automaticMemoryBatchId(input.workspaceId, input.capture, fastModel))
+            ? caller + ':' + (await automaticMemoryBatchId(input.workspaceId, input.capture, fastModel, input.decisionModel))
             : undefined;
     const unavailable = (error: unknown): never => {
         const retryAfterMs =

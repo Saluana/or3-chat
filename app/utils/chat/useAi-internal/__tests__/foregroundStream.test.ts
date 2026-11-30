@@ -1,4 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
+import { createHookEngine } from '~/core/hooks/hooks';
+import { createTypedHookEngine } from '~/core/hooks/typed-hooks';
+import { setHookEngine } from '~/core/hooks/useHooks';
+import { useToolRegistry } from '~/utils/chat/tool-registry';
+import { TOOL_ROUTING_TOOL, toolRoutingDefinition } from '~~/shared/chat/tool-routing';
 import type { AssistantPersister } from '../types';
 
 type ForegroundRun = ReturnType<typeof import('../foregroundStream').runForegroundStreamLoop>;
@@ -157,10 +162,20 @@ describe('runForegroundStreamLoop', () => {
         }
     });
 
-    it.each([true, false])('requires a durable execution receipt before invoking a handler (acknowledged=%s)', async acknowledged => {
+    it.each([
+        { acknowledged: false, routed: false, readOnly: false },
+        { acknowledged: true, routed: false, readOnly: true },
+        { acknowledged: true, routed: true, readOnly: true },
+        { acknowledged: true, routed: true, readOnly: false },
+    ])('journals policy before dispatch (acknowledged=$acknowledged, routed=$routed, read-only=$readOnly)', async ({ acknowledged, routed, readOnly }) => {
+        const messages = [{ role: 'user' as const, content: [{ type: 'text' as const, text: 'go' }] }];
+        const definition = { type: 'function' as const, function: { name: 'echo', description: 'echo', parameters: { type: 'object' as const } },
+            ui: { label: 'Echo', readOnly } };
+        const args = routed ? JSON.stringify({ action: 'call', name: 'echo', arguments: {} }) : '{}';
         let iteration = 0;
         openRouterStreamMock.mockImplementation(async function* () {
-            if (++iteration === 1) yield { type: 'tool_call', tool_call: { id: 'receipt-call', type: 'function', function: { name: 'echo', arguments: '{}' } } };
+            if (++iteration === 1) yield { type: 'tool_call', tool_call: { id: 'receipt-call', type: 'function',
+                function: { name: routed ? TOOL_ROUTING_TOOL : 'echo', arguments: args } } };
             else yield { type: 'text', text: 'Finished' };
             yield { type: 'done' };
         });
@@ -175,19 +190,38 @@ describe('runForegroundStreamLoop', () => {
             return null;
         });
         const executeTool = vi.fn(async () => {
-            expect(durableReceipt).toEqual([expect.objectContaining({ executionReceipt: expect.objectContaining({ state: 'running' }) })]);
+            expect(durableReceipt).toEqual([expect.objectContaining({ executionReceipt: expect.objectContaining({ state: 'running', readOnly }) })]);
             return { result: 'saved', toolName: 'echo', timedOut: false };
         });
         const { runForegroundStreamLoop } = await import('~/utils/chat/useAi-internal/foregroundStream');
-        const ctx = { apiKey: 'key', modelId: 'model', orMessages: [{ role: 'user' as const, content: [{ type: 'text' as const, text: 'go' }] }],
-            tools: [{ type: 'function' as const, function: { name: 'echo', description: 'echo', parameters: { type: 'object' as const } } }],
-            modalities: ['text'], abortSignal: new AbortController().signal,
+        const { prepareToolRouting } = await import('~/utils/chat/tool-routing');
+        const { getDb, getWorkspaceGeneration } = await import('~/db/client');
+        const db = getDb();
+        const abortSignal = new AbortController().signal;
+        const registry = { ...useToolRegistry(), executeTool, getEnabledDefinitions: () => [definition] };
+        const toolRouting = routed ? await prepareToolRouting({
+            db, threadId: 'thread-1', user: { id: 'u1', index: 1, data: {
+                tool_routing: { hint: '', known: ['echo'], noTool: false },
+            } } as Parameters<typeof prepareToolRouting>[0]['user'],
+            admit: async () => undefined, messages, tools: [definition], apiKey: null, signal: abortSignal, background: false,
+            preference: { db, workspaceGeneration: getWorkspaceGeneration(), maxContextTokens: null, maxToolRounds: null,
+                experimentalToolRouting: true, decisionModel: 'model', fastModel: 'model' },
+            registry,
+        }) : undefined;
+        const ctx = { apiKey: 'key', modelId: 'model', orMessages: messages,
+            tools: [routed ? toolRoutingDefinition : definition], toolRouting,
+            modalities: ['text'], abortSignal,
             assistantId: 'assistant-receipt', streamId: 'stream-receipt', threadId: 'thread-1',
             streamAcc: { append: vi.fn() }, hooks: { doAction: vi.fn(async () => {}) },
-            toolRegistry: { executeTool }, persistAssistant, assistantFileHashes: [], activeToolCalls: new Map(),
+            toolRegistry: registry, persistAssistant, assistantFileHashes: [], activeToolCalls: new Map(),
             tailAssistant: { value: null as any }, rawMessages: { value: [] as any[] } };
-        if (acknowledged) await runForegroundStreamLoop(ctx);
-        else await expect(runForegroundStreamLoop(ctx)).rejects.toThrow('not acknowledged');
+        if (routed) setHookEngine(createTypedHookEngine(createHookEngine()));
+        try {
+            if (acknowledged) await runForegroundStreamLoop(ctx);
+            else await expect(runForegroundStreamLoop(ctx)).rejects.toThrow('not acknowledged');
+        } finally {
+            if (routed) setHookEngine(null);
+        }
         expect(executeTool).toHaveBeenCalledTimes(acknowledged ? 1 : 0);
     });
     it('rejects buffered late text when Stop occurs during progress persistence', async () => {
@@ -767,9 +801,14 @@ describe('runForegroundStreamLoop', () => {
     });
 
     it('fails with a typed terminal error when the final iteration requests another tool', async () => {
+        const toolIterations = 2;
         let iteration = 0;
         openRouterStreamMock.mockImplementation(async function* () {
             iteration += 1;
+            if (iteration > toolIterations) {
+                yield { type: 'text', text: 'Unexpected extra model round' };
+                return;
+            }
             yield {
                 type: 'tool_call',
                 tool_call: {
@@ -787,6 +826,7 @@ describe('runForegroundStreamLoop', () => {
         );
         const ctx = {
             apiKey: 'key', modelId: 'model',
+            chatLimits: { toolIterations, generatedImages: 6 },
             orMessages: [{ role: 'user' as const, content: [{ type: 'text' as const, text: 'go' }] }],
             modalities: ['text'],
             tools: [{ type: 'function' as const, function: {
@@ -807,7 +847,7 @@ describe('runForegroundStreamLoop', () => {
         await expect(runForegroundStreamLoop(ctx)).rejects.toBeInstanceOf(
             ToolIterationLimitError
         );
-        expect(iteration).toBe(10);
+        expect(iteration).toBe(toolIterations);
     });
 
     it.each(['result', 'assistant'])('does not continue after a failed %s tool persistence write', async failedWrite => {

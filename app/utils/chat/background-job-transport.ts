@@ -17,7 +17,8 @@ import { abortableDelay, DEFAULT_BACKGROUND_START_TIMEOUT_MS, fetchWithResponseD
     OpenRouterTimeoutError, readResponseJsonWithIdleDeadline } from '~~/shared/openrouter/deadlines';
 import { getDeviceId } from '~/core/sync/hlc';
 import { isServerRouteAvailable, isMissingServerRoute, setServerRouteAvailable, assertDispatchOwner } from './server-route';
-import { prepareOpenRouterRequest, type ORMessage, type OpenRouterRequestBody } from './openrouter-request';
+import { buildOpenRouterRequestBody, prepareOpenRouterRequest, type ORMessage, type OpenRouterRequestBody } from './openrouter-request';
+import { toolsWithToolRouting, type ToolRoutingAdmission } from '~~/shared/chat/tool-routing';
 import { openAiKeyHeaders } from '~/core/auth/useOpenAiKey';
 import { getOfflineWorkspace, useOfflineWorkspace, type OfflineWorkspace } from '~/composables/auth/offline-workspace';
 import { getCachedSessionPayload } from '~/composables/auth/useSessionContext';
@@ -321,6 +322,8 @@ export async function startBackgroundStream(params: {
     tools?: ToolDefinition[];
     toolChoice?: ToolChoice;
     toolRuntime?: Record<string, string>;
+    toolRouting?: ToolRoutingAdmission;
+    maxToolRounds?: number | null;
     contextPolicy?: ContextRequestPolicy;
     delegationDefaults?: import('~~/shared/chat/delegation-checkpoint').DelegationDefaults;
     durableDelegation?: boolean;
@@ -329,14 +332,20 @@ export async function startBackgroundStream(params: {
     responseTimeoutMs?: number;
     idleTimeoutMs?: number;
 }): Promise<BackgroundStreamResult> {
+    const routed = params.toolRouting && params.tools
+        ? await prepareOpenRouterRequest({ ...params, tools: toolsWithToolRouting(params.tools) }) : undefined;
+    const admission = routed ? { ...routed, tools: buildOpenRouterRequestBody(params).tools } : await prepareOpenRouterRequest(params);
     const body: OpenRouterRequestBody & {
+        _toolRouting?: ToolRoutingAdmission;
+        _maxToolRounds?: number;
         _background: true;
         _threadId: string;
         _messageId: string;
         _backgroundAdmissionId: string;
         _history: import('~~/shared/chat/background-history').ChatGenerationAdmissionEnvelope;
     } = {
-        ...await prepareOpenRouterRequest(params),
+        ...admission,
+        ...(routed ? { _toolRouting: params.toolRouting } : {}),
         _background: true,
         _threadId: params.threadId,
         _messageId: params.messageId,
@@ -350,6 +359,7 @@ export async function startBackgroundStream(params: {
         _clientDeviceId: getDeviceId(),
     };
 
+    if (params.maxToolRounds != null) body._maxToolRounds = params.maxToolRounds;
     if (params.contextPolicy) body._context = captureContextEnvelope({ ...params.contextPolicy,
         requestedCompletionTokens: params.contextPolicy.requestedCompletionTokens });
     if (params.toolRuntime) {
