@@ -6,6 +6,8 @@ import type { ORMessage } from '~/core/auth/openrouter-build';
 import { resolveThreadProjection } from './compaction/history';
 import type { DelegationDefaults } from '~~/shared/chat/delegation-checkpoint';
 
+export type NativeSendMessageParams = SendMessageParams & { retryReadOnly?: true };
+
 /** Local-only final native payload. Never synchronized or a delegated intent. */
 export interface NativeRecoveryCheckpoint {
     thread_id: string;
@@ -15,7 +17,7 @@ export interface NativeRecoveryCheckpoint {
     /** Edit identity of the prompt this payload was built from. */
     user_edit_id?: string;
     assistant_message_id: string;
-    input: SendMessageParams & { content: string };
+    input: NativeSendMessageParams & { content: string };
     input_fingerprint: string;
     source_fingerprint: string;
     messages: Array<ORMessage | { role: 'tool'; [key: string]: unknown }>;
@@ -79,7 +81,7 @@ export async function saveNativeRecoveryCheckpoint(input: {
     threadId: string;
     user: { id: string; data?: unknown };
     assistantMessageId: string;
-    savedInput: SendMessageParams & { content: string };
+    savedInput: NativeSendMessageParams & { content: string };
     messages: NativeRecoveryCheckpoint['messages'];
     tools: ToolDefinition[];
     delegationDefaults?: DelegationDefaults;

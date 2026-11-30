@@ -18,9 +18,11 @@ const body = z.discriminatedUnion('operation', [
     z.object({ operation: z.literal('list') }),
     z.object({ operation: z.literal('add'), name: z.string().trim().min(1).max(120), url: z.string().max(2048),
         clientId: z.string().trim().min(1).max(512).optional(), issuer: z.string().trim().min(1).max(2048).optional(),
-        signIn: z.enum(['none', 'members']).optional() }),
+        signIn: z.enum(['none', 'members']).optional(),
+        requestId: id.optional(), replaces: z.object({ id, revision: id }).optional() }),
     z.object({ operation: z.literal('test'), id }),
-    z.object({ operation: z.literal('key'), id, key: z.string().trim().min(1).max(4096) }),
+    z.object({ operation: z.literal('key'), id, key: z.string().trim().min(1).max(4096),
+        replacement: cloudConnectorBindingSchema.optional() }),
     z.object({ operation: z.literal('approve'), id, revision: id, names: z.array(z.string().max(128)).max(24) }),
     z.object({ operation: z.literal('permission'), id, revision: id, name: z.string().max(128), mode: connectorPermissionSchema }),
     z.object({ operation: z.literal('undo-automatic-approval'), id, revision: id, name: z.string().max(128) }),
@@ -55,7 +57,7 @@ export default defineEventHandler(async event => {
             case 'list': return await listConnectors(event, access);
             case 'add': return await createService(event, access, input);
             case 'test': await useService(event, access, input.id, controller.signal); break;
-            case 'key': await savePastedKey(event, access, input.id, input.key, controller.signal); break;
+            case 'key': await savePastedKey(event, access, input.id, input.key, controller.signal, input.replacement); break;
             case 'approve': await approveActions(event, access, input.id, input.revision, input.names); break;
             case 'permission': await setActionPermission(event, access, input.id, input.revision, input.name, input.mode); break;
             case 'remove': await removeService(event, access, input.id, input.revision); break;

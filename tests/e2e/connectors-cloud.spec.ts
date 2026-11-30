@@ -1,9 +1,11 @@
 import { connectorScreenshots } from './fixtures/connector-status-screenshots';
+import { registerConnectorOwner } from './fixtures/connectors-cloud-owner';
 import { once } from 'node:events';
 import { request as httpRequest } from 'node:http';
 import { resolve } from 'node:path';
 import { Worker } from 'node:worker_threads';
-import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { expect, test, type Browser, type BrowserContext, type Locator, type Page, type Route } from '@playwright/test';
+import type { SessionContext } from '../../app/core/hooks/hook-types';
 import { cloudConnectorDefinition } from '../../shared/chat/cloud-connectors';
 import { readCloudBackupRows, scanCloudBackup } from '../../shared/storage/workspace-archive';
 
@@ -271,6 +273,180 @@ async function inviteMember(page: Page, browser: Browser, origin: string, worksp
 
 test.setTimeout(180_000);
 test.use({ actionTimeout: 15_000, navigationTimeout: 20_000 });
+async function captureCloudAdd(page: Page, state: string, target: Locator) {
+    const viewport = page.viewportSize()!;
+    for (const [device, width, height] of [['desktop', 1440, 1056], ['mobile', 390, 844]] as const) {
+        await page.setViewportSize({ width, height });
+        await target.scrollIntoViewIfNeeded();
+        await expect(target).toBeInViewport();
+        await page.screenshot({ path: resolve('test-results/cloud-add', state + '-' + device + '.png'), animations: 'disabled' });
+    }
+    await page.setViewportSize(viewport);
+}
+
+test.describe('Cloud Add', () => {
+    test.beforeEach(async ({ page, baseURL }) => {
+        test.skip(!fixture || !control, 'Requires the disposable Cloud connector harness.');
+        await registerConnectorOwner(page, new URL(baseURL!).origin);
+        await page.goto('/');
+        await openConnectors(page);
+        await panel(page).getByRole('button', { name: /Add a custom connector/ }).click();
+    });
+
+    test('validates a personal key, retries the same connector and discovers actions', async ({ page, baseURL }) => {
+        const label = 'Personal Notes';
+        const key = 'fixture-pasted-key-cloud-2026';
+        const form = panel(page).getByRole('form', { name: 'Add a custom connector' });
+        const address = form.getByLabel('Web address', { exact: true });
+        const keyField = form.locator('input[id$="-key"]');
+        const submit = button(page, 'Add ' + label);
+        const alert = form.getByRole('alert');
+        const { session } = await (await page.request.get('/api/auth/session')).json() as {
+            session: SessionContext & { user: { id: string }; workspace: { id: string } };
+        };
+        const connector = (data: Record<string, unknown>) => page.request.post('/api/connectors', { headers: {
+            origin: new URL(baseURL!).origin, 'x-or3-cloud-intent': 'mutation',
+            'x-or3-account': JSON.stringify([session.provider, session.user.id, session.workspace.id]),
+        }, data });
+        const entries = async () => {
+            const response = await connector({ operation: 'list' });
+            expect(response.ok()).toBe(true);
+            const { connectors } = await response.json() as {
+                connectors: { id: string; name: string; grant: string | null; revision: string }[];
+            };
+            return connectors.filter(entry => entry.name === label);
+        };
+        const custody = async (id: string) => {
+            const url = new URL('/control', fixture);
+            url.search = new URLSearchParams({ action: 'inspect', user: session.user.id, workspace: session.workspace.id, id }).toString();
+            const response = await fetch(url, { headers: { 'x-fixture-control': control } });
+            expect(response.ok).toBe(true);
+            return response.json();
+        };
+
+        await form.getByLabel('Name', { exact: true }).fill(label);
+        await address.fill(fixture + '/mcp-setup');
+        await form.getByLabel('I trust this service', { exact: true }).check();
+        await captureCloudAdd(page, 'key-field', keyField);
+        await expect.soft(keyField).toHaveAccessibleName('Your key (optional)');
+        await keyField.fill(key);
+        await address.fill(fixture + '/mcp-setup/' + key);
+        await submit.click();
+        await expect(alert).toHaveText('Enter the key separately.');
+        expect(await entries()).toHaveLength(0);
+
+        await address.fill(fixture + '/mcp-setup');
+        await keyField.fill('incorrect-disposable-key');
+        let lostId: string | undefined;
+        const loseCreateResponse = async (route: Route) => {
+            const input = route.request().postDataJSON() as { operation: string };
+            if (input.operation !== 'add' || lostId) return route.fallback();
+            const response = await route.fetch();
+            expect(response.ok(), await response.text()).toBe(true);
+            lostId = (await response.json() as { id: string }).id;
+            await route.abort();
+        };
+        await page.route('**/api/connectors', loseCreateResponse);
+        await submit.click();
+        await expect(alert).toBeVisible();
+        await expect(submit).toBeEnabled();
+        await page.unroute('**/api/connectors', loseCreateResponse);
+        await submit.click();
+        await expect(alert).toHaveText('That key didn’t work. Check it and try again.');
+        const failed = await entries();
+        expect(failed).toHaveLength(1);
+        const { id } = failed[0]!;
+        expect(id).toBe(lostId);
+        expect(failed[0]!.grant).toBeNull();
+        expect(await custody(id)).toBeNull();
+
+        await keyField.fill(key);
+        await submit.click();
+        const settings = panel(page).getByRole('group', { name: label, exact: true });
+        const action = settings.getByRole('combobox', { name: 'Search notes' });
+        await expect(settings.getByRole('status').getByText('Ready', { exact: true })).toBeVisible();
+        await expect(action).toHaveValue('auto');
+        const connected = await entries();
+        expect(connected).toHaveLength(1);
+        expect(connected[0]?.id).toBe(id);
+        expect(connected[0]?.grant).toBeTruthy();
+        expect(await custody(id)).toBe('available');
+
+        await button(page, 'Replace key').click();
+        const replacement = settings.getByLabel('Key for ' + label, { exact: true });
+        await replacement.fill('incorrect-disposable-key');
+        await button(page, 'Save new key').click();
+        await expect(settings.getByRole('alert')).toHaveText('That key didn’t work. Check it and try again.');
+        expect((await entries())[0]?.grant).toBe(connected[0]?.grant);
+        await replacement.fill('fixture-rotated-key-cloud-2026');
+        await button(page, 'Save new key').click();
+        await expect(replacement).toHaveCount(0);
+        expect((await entries())[0]?.grant).not.toBe(connected[0]?.grant);
+        expect(await custody(id)).toBe('available');
+        const { revision, grant } = connected[0]!;
+        const stale = await connector({ operation: 'key', id, key, replacement: { revision, grant } });
+        expect(stale.status()).toBe(409);
+    });
+
+    test('clears the previous origin’s key and trust before submitting a corrected address', async ({ page }) => {
+        const label = 'Moved Notes';
+        const form = panel(page).getByRole('form', { name: 'Add a custom connector' });
+        const address = form.getByLabel('Web address', { exact: true });
+        const trust = form.getByLabel('I trust this service', { exact: true });
+        const keyField = form.locator('input[id$="-key"]');
+        const submit = button(page, 'Add ' + label);
+        await form.getByLabel('Name', { exact: true }).fill(label);
+        await address.fill(fixture + '/mcp-moved');
+        await keyField.fill('incorrect-disposable-key');
+        await trust.check();
+        await submit.click();
+        await expect(form.getByRole('alert')).toHaveText('That key didn’t work. Check it and try again.');
+
+        await address.fill('https://moved-notes.example.test/mcp');
+        await expect(keyField).toHaveValue('');
+        await expect(trust).not.toBeChecked();
+        await expect(submit).toBeDisabled();
+        await trust.check();
+        const operations: string[] = [];
+        await page.route('**/api/connectors', async route => {
+            const { operation } = route.request().postDataJSON() as { operation: string };
+            operations.push(operation);
+            // Fail the browser journey if it tries to send a key to the corrected connector.
+            if (operation === 'key') return route.abort();
+            await route.continue();
+        });
+        await submit.click();
+        await expect(panel(page).getByRole('group', { name: label, exact: true })).toBeVisible();
+        expect(operations).not.toContain('key');
+        await button(page, 'Back to Connectors').click();
+        await expect(panel(page).getByRole('group', { name: label, exact: true })).toHaveCount(1);
+    });
+
+    test('reports a bad public address inline and checks the corrected address', async ({ page }) => {
+        const label = 'Public Setup Notes';
+        const form = panel(page).getByRole('form', { name: 'Add a custom connector' });
+        const address = form.getByLabel('Web address', { exact: true });
+        const alert = form.getByRole('alert');
+        await form.getByLabel('Name', { exact: true }).fill(label);
+        await address.fill(fixture + '/notes-not-found');
+        await form.getByRole('radio', { name: /No sign-in needed/ }).check();
+        await form.getByLabel('I trust this service', { exact: true }).check();
+        await button(page, 'Add ' + label).click();
+        await expect(alert).toContainText(label + ' answered, but offers nothing OR3 can use in chat.');
+        await captureCloudAdd(page, 'inline-error', alert);
+
+        await address.fill(fixture + '/mcp-addpublic');
+        await button(page, 'Add ' + label).click();
+        const settings = panel(page).getByRole('group', { name: label, exact: true });
+        const ready = settings.getByRole('status').getByText('Ready', { exact: true });
+        await expect(ready).toBeVisible();
+        await expect(settings.getByRole('combobox', { name: 'Read public notes' })).toHaveValue('auto');
+        await captureCloudAdd(page, 'success', ready);
+        await button(page, 'Back to Connectors').click();
+        await expect(panel(page).getByRole('group', { name: label, exact: true })).toHaveCount(1);
+    });
+});
+
 test('Cloud connectors keep separate accounts and recover custody without browser credentials', async ({ page, browser, baseURL }, info) => {
     test.skip(!fixture || !control, 'Requires the disposable Cloud connector harness.');
     const origin = new URL(baseURL!).origin;
@@ -690,7 +866,7 @@ test('Cloud members sign in without a client ID and reuse the workspace registra
     await details.getByLabel('Web address', { exact: true }).fill(fixture + '/mcp-registration');
     await details.getByLabel('I trust this service', { exact: true }).check();
     await button(page, 'Add ' + label).click();
-    await expect(details.getByRole('group', { name: label, exact: true })).toBeVisible();
+    await expect(button(page, 'Sign in to ' + label)).toBeFocused();
 
     const observe = async (query: Record<string, string> = {}) => {
         const url = new URL('/control', fixture);

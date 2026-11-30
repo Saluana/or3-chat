@@ -17,7 +17,7 @@
 
 import { markRaw, shallowReactive, ref, watch, computed, type Ref } from 'vue';
 import type { ToolDefinition, ToolExecutionAdmission, ToolExecutionContext, ToolRuntime } from './types';
-import { toolDefinitionEquals } from '~~/shared/chat/tool-policy';
+import { isReadOnlyTool, toolDefinitionEquals } from '~~/shared/chat/tool-policy';
 import { validateToolArguments, validateToolDefinition } from '~~/shared/chat/tool-schema';
 import {
     executeWithAbortTimeout,
@@ -140,7 +140,7 @@ if (!g.__or3ToolRegistry) {
 
 const registryState = g.__or3ToolRegistry;
 const connectorHandlers = new WeakMap<RegisteredTool, ContextualToolHandler>();
-
+const readOnlyRegistrations = new WeakSet<RegisteredTool>();
 const toolV2Kernel = getContributionSurfaceKernel<RegisteredTool>(
     'client-tools',
     {
@@ -324,10 +324,13 @@ export function useToolRegistry() {
         const previous = registryState.tools.get(name);
         previous?._stopWatcher();
         const owner = Symbol(name);
+        const readOnly = opts.workflowPolicy?.sideEffect === 'none' ? true : undefined;
+        const ui = definition.ui || readOnly ? { ...definition.ui, readOnly } : undefined;
         const tool: RegisteredTool = {
             definition: {
                 ...definition,
                 runtime,
+                ui,
             },
             handler: markRaw<ContextualToolHandler>(isConnector ? async (args, context) => {
                 if (getTool(name) !== tool) throw new Error('This connector is unavailable for this chat.');
@@ -357,6 +360,7 @@ export function useToolRegistry() {
                 return true;
             },
         };
+        if (readOnly) readOnlyRegistrations.add(tool);
         // Only registry execution can reach a connector's underlying handler.
         if (isConnector) connectorHandlers.set(tool, normalizedHandler);
         if (!tool.chatOptInKey) {
@@ -428,7 +432,11 @@ export function useToolRegistry() {
                     : preferences ? preferences.enabled && preferences.tools[tool.definition.function.name] !== false : tool.enabled.value;
                 return selected && isToolAvailable(tool, context);
             })
-            .map((tool) => tool.definition);
+            .map((tool) => {
+                const readOnly = readOnlyRegistrations.has(tool) ? true : undefined;
+                const { ui } = tool.definition;
+                return { ...tool.definition, ui: ui || readOnly ? { ...ui, readOnly } : undefined };
+            });
     }
 
     /**
@@ -496,7 +504,8 @@ export function useToolRegistry() {
             if (!cloudConnectorBindingEquals(tool.definition.ui?.cloudConnector, admission.definition.ui?.cloudConnector)) {
                 return { result: null, toolName, error: cloudConnectorChangedText, timedOut: false };
             }
-            if (!toolDefinitionEquals(tool.definition, admission.definition)) {
+            if (!toolDefinitionEquals(tool.definition, admission.definition) ||
+                (isReadOnlyTool(admission.definition) && !readOnlyRegistrations.has(tool))) {
                 return { result: null, toolName, error: `Tool "${toolName}" no longer matches its admitted definition.`, timedOut: false };
             }
         }
@@ -561,6 +570,7 @@ export function useToolRegistry() {
                 throw new Error(cloudConnectorChangedText);
             if (liveTool !== tool
                 || !toolDefinitionEquals(tool.definition, capturedDefinition)
+                || (admission && isReadOnlyTool(capturedDefinition) && !readOnlyRegistrations.has(tool))
                 || !isToolAvailable(tool, context ?? { workspaceId: null, threadId: null })
                 || !await isEnabled()
                 || (admission && tool.runtime === 'server')) {

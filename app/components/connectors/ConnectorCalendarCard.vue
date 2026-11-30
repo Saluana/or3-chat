@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
+import { useIcon } from '~/composables/useIcon';
+import { computed, onMounted, onUnmounted, ref, shallowRef, watch, reactive } from 'vue';
 import type { ToolCardContext } from '@or3/plugin-sdk/cards';
 import { useToolCardChatBridge } from '~/composables/chat/tool-card-chat-bridge';
 import { requirePrivateCalendarDraft, staticCalendarConnection } from '~/composables/connectors/useConnectors';
@@ -9,6 +10,11 @@ import { calendarSelectionSchema, invitationForSlot, reviewCalendarSelection, sa
 import { approveCalendarWrite, calendarWriteChanged, calendarWriteKey, checkInvitationStatus, mayHaveSent, readCalendarWrite,
     restoreCalendarWrite, type WriteRecord } from '~/utils/connectors/write-actions';
 import CalendarInvitationReview, { describeSlot } from './CalendarInvitationReview.vue';
+const icons = reactive({
+    calendarX: useIcon('connectors.calendar.unavailable'),
+    check: useIcon('ui.check'),
+    circleAlert: useIcon('connectors.alert'),
+});
 
 const props = defineProps<{ card: ToolCardContext; result: CalendarResult; savedPreview?: string }>();
 const pendingSelection = shallowRef<{ previous?: CalendarSelection }>();
@@ -216,11 +222,11 @@ async function act(check: boolean) {
         </p>
         <section v-if="times && (!cloudMode || (receiptReady && !recorded))" role="group" aria-label="Available times" class="calendar-times">
             <p v-if="record?.phase === 'taken' && !original" role="status" class="calendar-note">
-                <UIcon name="i-lucide-calendar-x" class="calendar-note-icon text-warning" aria-hidden="true" />
+                <UIcon :name="icons.calendarX" class="calendar-note-icon text-warning" aria-hidden="true" />
                 <span>{{ times.slots.length ? 'That time was taken. Choose another time.' : 'That time was taken. No other times are available.' }}</span>
             </p>
             <p v-else-if="!times.slots.length" class="calendar-note">
-                <UIcon name="i-lucide-calendar-x" class="calendar-note-icon" aria-hidden="true" />
+                <UIcon :name="icons.calendarX" class="calendar-note-icon" aria-hidden="true" />
                 <span>No times are available.</span>
             </p>
             <p v-if="sharedZone" class="calendar-day">{{ sharedZone }}</p>
@@ -229,7 +235,7 @@ async function act(check: boolean) {
                 <ul class="calendar-options">
                     <li v-for="{ slot, time } in group.slots" :key="slot.id">
                         <UButton v-if="times.target" color="neutral" variant="outline"
-                            :leading-icon="picked === slot.id ? 'i-lucide-check' : undefined"
+                            :leading-icon="picked === slot.id ? icons.check : undefined"
                             class="calendar-slot max-w-full whitespace-normal text-start tabular-nums"
                             :aria-label="'Pick ' + group.day + ', ' + time + ' · ' + group.zone"
                             :aria-pressed="picked === slot.id"
@@ -245,7 +251,7 @@ async function act(check: boolean) {
             :editable="editable" :busy="busy" :can-check="writable && mayHaveSent(record)"
             @edit="edit" @cancel="cancel" @approve="act(false)" @check="act(true)" />
         <p v-if="error || receiptError || (receiptReady && !storageAvailable)" role="alert" class="calendar-note calendar-alert">
-            <UIcon name="i-lucide-circle-alert" class="calendar-note-icon" aria-hidden="true" />
+            <UIcon :name="icons.circleAlert" class="calendar-note-icon" aria-hidden="true" />
             <span>{{ error || receiptError || 'Saved invitation details are unavailable.' }}</span>
         </p>
     </div>

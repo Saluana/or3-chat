@@ -9,6 +9,7 @@ import { getWriteTxTableNames } from '~/db/util';
 import { createHookEngine } from '~/core/hooks/hooks';
 import { createTypedHookEngine } from '~/core/hooks/typed-hooks';
 import { setHookEngine } from '~/core/hooks/useHooks';
+import { isReadOnlyTool } from '~~/shared/chat/tool-policy';
 
 const names: string[] = [];
 let workspace: string;
@@ -32,6 +33,24 @@ afterEach(async () => {
 });
 
 describe('client tool execution context', () => {
+    it('keeps catalog edits from admitting a write as read-only', async () => {
+        const registry = useToolRegistry();
+        const name = 'write_with_editable_catalog_metadata';
+        names.push(name);
+        const handler = vi.fn(() => 'saved');
+        registry.registerTool({ type: 'function', ui: { label: 'Write' },
+            function: { name, description: 'Write', parameters: { type: 'object' } } }, handler);
+        const catalogEntry = registry.getEnabledDefinitions().find(tool => tool.function.name === name)!;
+        Reflect.set(catalogEntry.ui!, 'readOnly', true);
+
+        const nextEntry = registry.getEnabledDefinitions().find(tool => tool.function.name === name);
+        const admission = { definition: { ...catalogEntry, ui: { ...catalogEntry.ui, readOnly: true } } };
+        const execution = await registry.executeTool(name, '{}', undefined, admission);
+        expect.soft(isReadOnlyTool(nextEntry)).toBe(false);
+        expect(execution).toMatchObject({ result: null, error: expect.stringContaining('admitted definition') });
+        expect(handler).not.toHaveBeenCalled();
+    });
+
     it('isolates a failing availability callback from the catalog and execution', async () => {
         const registry = useToolRegistry();
         const definition: ToolDefinition = {

@@ -118,9 +118,23 @@ updated connector.
 ## Cloud setup and account custody
 
 A workspace owner adds a service under **Dashboard → Connectors**. Enter its
-HTTPS address. Choose **No sign-in needed** for a public MCP service or require
-members to connect their own accounts. Member sign-in is the default. When
-someone first signs in, OR3 can register a public OAuth client automatically
+HTTPS address. Choose **No sign-in needed** for a public service. **Add** tests
+the address and opens **Configure** when the check passes. **Each person signs
+in** is the default. If you have a personal key, paste it into **Your key**.
+**Add** checks the key, saves it to your own connection, and discovers the
+available actions. If you leave the key blank, **Add** opens **Configure** with
+**Sign in** focused.
+
+When a check fails, the add form stays open with the error. Correct the key
+and retry to keep the same connector. Retrying after a lost Add response also
+reuses the connector. If a rename response was lost, Add can continue once it
+confirms the saved name. Changing the web origin clears the key field and requires
+a fresh trust confirmation. Changing the address or sign-in settings during a
+retry replaces the unfinished connector only if the new registration succeeds.
+OR3 clears your saved credential for the retired registration. Cancel returns
+to the list where you can configure or remove an unfinished connector.
+
+When someone first signs in, OR3 can register a public OAuth client automatically
 if the service supports Dynamic Client Registration. OR3 stores the registration
 on the server and reuses it for the connector in that workspace. If the service
 requires a pre-registered client, enter its client ID in **Sign-in settings**.
@@ -137,12 +151,11 @@ Members keep their saved sign-ins and chat access after a rename. To change
 the address, remove the connector and add it again. Members sign in and enable
 the new connector in their chats.
 
-The owner selects **Test** to discover actions, then chooses how members may
-use them.
-When the service requires member sign-in, the owner connects their own account
-before testing. Each member with workspace write access then uses **Sign in to
-<name>** or pastes their own key. A public connector is ready for those members
-after the owner's first passing check. Members can run **Test** themselves or
+After signing in to an account, the owner selects **Test** to discover actions.
+In **Configure**, the owner chooses how members may use the discovered actions.
+Each member with workspace write access uses **Sign in to <name>** or pastes
+their own key. A public connector is ready for those members after the owner's
+first passing check. Members can run **Test** themselves or
 reconnect a public service directly in **Configure**.
 OR3 sends public connector requests without an Authorization header or a vault
 lookup. Each chat needs its own opt-in and must
@@ -163,6 +176,12 @@ A durable receipt scoped to the member and card fences duplicate submissions.
 An uncertain send checks the receipt’s original request ID before allowing
 another attempt. The same member can check the matching invitation from
 another browser.
+
+Members can select **Replace key** in **Configure** to check and save a new
+personal key. A rejected key leaves the existing connection usable. A passing
+check applies a fresh connection grant when the vault saves the key. If the
+vault cannot save the key, the previous key and grant remain usable. After the grant changes, turn
+the connector on again in each chat that needs it.
 
 The configured secret store holds bearer and refresh credentials under
 the internal user ID, workspace ID and connection ID. OAuth state and
@@ -189,7 +208,8 @@ opt-in and, when required, a new sign-in.
 See [Cloud credential custody](/documentation/cloud/secret-store).
 
 Host UI integrations add a Cloud connector with
-`addCloudConnector({ name, url, clientId?, issuer?, signIn? })`. Use
+`addCloudConnector({ name, url, clientId?, issuer?, signIn? })`, which resolves
+to the connector ID string. Pass that ID to `testConnector(id)`. Use
 `signIn: 'none'` for a public service. Omit it or pass `'members'` to
 require member credentials. Cloud rows expose `anonymous: boolean`,
 `account` (the service's account label, or `null`) and `accountId` (an
@@ -276,7 +296,9 @@ Import `useConnectors()` and `useChatConnectors(options)` from
   the legacy enabled-list API. Newly selected actions take their default mode.
   Each chat still needs its own grant.
 - `reconnect(id, { key?, revision? }?)` runs the same check and restores access on
-  success. `await disconnect(id, revision?)` clears this tab's key, aborts
+  success. In Cloud, pass `replacement: { revision, grant }` with the new key
+  to replace a personal key for that member connection.
+  `await disconnect(id, revision?)` clears this tab's key, aborts
   ongoing work and revokes chat grants while retaining dashboard settings.
   `await removeConnector(id, revision?)` also removes the definition.
   An edit based on stale settings rejects with a displayable error.
@@ -458,14 +480,15 @@ exposed through `aria-pressed`. The review uses **Edit invitation**,
   amber attention, red unavailable), the signed-in account when known, last use
   and a **Test** button. Testing leaves last use unchanged. The row also has key
   entry, **Reconnect**, **Disconnect** and **Remove**. **Advanced → Add a custom
-  connector** takes a name, web address and optional session key, tests it, then
-  asks what people can use in chat. On static sites, **Find answers in Microsoft
+  connector** takes a name, web address and optional key. A passing setup
+  check opens **Configure** to choose what people can use in chat. On static sites, **Find answers in Microsoft
   documentation** prefills the same form for Microsoft Learn. Test it and
   choose what to use. Turning it on in a chat waits for that pane’s draft to
   restore. An empty composer receives an editable starter question. Saved text,
   attachments, pasted text blocks, and edits made during restoration take priority.
   On Cloud, the list puts connected workspace apps first. Cloud stores last use separately for each workspace member
-  and connection, so it survives reload. Cloud currently requires a saved sign-in or key.
+  and connection, so it survives reload. Cloud services that require sign-in
+  use each member's saved account or personal key.
 - **Chat settings → Plugins & Connectors** lists each usable connector once with
   **Use <name> in this chat** and the signed-in account when known. Connection fixes (key entry, reconnect, try again)
   appear under the row. **Use plugins in this chat** sits in the Plugins section

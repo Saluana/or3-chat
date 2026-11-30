@@ -257,10 +257,9 @@
                     v-if="
                         props.message.role === 'assistant' &&
                         !hasOrderedAssistantParts &&
-                        Array.isArray(props.message.toolCalls) &&
-                        props.message.toolCalls.length > 0
+                        messageToolCalls?.length
                     "
-                    :tool-calls="props.message.toolCalls"
+                    :tool-calls="messageToolCalls"
                     :message="toolCardMessage"
                     @resize="emit('content-resize')"
                 />
@@ -349,9 +348,9 @@
                     <!-- legacy rendered html path removed -->
                 </div>
                 <ChatToolCardsEnd
-                    v-if="props.message.role === 'assistant' && props.message.toolCalls?.length"
+                    v-if="props.message.role === 'assistant' && messageToolCalls?.length"
                     :message="toolCardMessage"
-                    :tool-calls="props.message.toolCalls"
+                    :tool-calls="messageToolCalls"
                     @resize="emit('content-resize')"
                 />
                 <p
@@ -931,6 +930,15 @@ const innerClass = computed(() => ({
 
 // Detect if assistant message currently has any textual content yet
 const hasContent = computed(() => (props.message.text || '').trim().length > 0);
+const terminalToolIndicators = computed(() => props.message.role === 'assistant' &&
+    !props.message.pending && !!props.message.error);
+function presentToolCall(call: ToolCallInfo): ToolCallInfo {
+    if (!terminalToolIndicators.value || (call.status !== 'loading' && call.status !== 'pending')) return call;
+    return { ...call, status: 'error', error: call.error ?? 'The response ended before this tool finished.' };
+}
+const messageToolCalls = computed(() => terminalToolIndicators.value
+    ? props.message.toolCalls?.map(presentToolCall)
+    : props.message.toolCalls);
 const toolCardMessage = computed<ToolCardMessage>((previous) => {
     const { id, sourceThreadId, toolCards } = props.message;
     if (
@@ -962,13 +970,13 @@ const orderedAssistantBlocks = computed<OrderedAssistantBlock[]>(() => {
         }
         const previous = blocks.at(-1);
         if (previous?.type === 'tools') {
-            previous.toolCalls.push(part.toolCall);
+            previous.toolCalls.push(presentToolCall(part.toolCall));
             continue;
         }
         blocks.push({
             id: `${part.id}:group`,
             type: 'tools',
-            toolCalls: [part.toolCall],
+            toolCalls: [presentToolCall(part.toolCall)],
         });
     }
     return blocks;

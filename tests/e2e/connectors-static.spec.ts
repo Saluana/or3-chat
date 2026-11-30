@@ -248,9 +248,10 @@ test('Experimental routing keeps a stable interface, reuses selections after rel
     await dashboard(page).getByRole('button', { name: 'Settings', exact: true }).click();
     await dashboard(page).getByRole('button', { name: /^AI Settings/ }).click();
     await dashboard(page).getByRole('button', { name: /Decision model/ }).click();
-    await dashboard(page).getByRole('button', { name: 'Decision model', exact: true }).click();
+    const modelSelector = dashboard(page).getByRole('button', { name: 'Model', exact: true });
+    await modelSelector.click();
     await page.getByRole('option', { name: 'Perplexity Decider V1.3 Free' }).click();
-    await expect(dashboard(page).getByRole('button', { name: 'Decision model', exact: true })).toContainText('Perplexity Decider V1.3 Free');
+    await expect(modelSelector).toContainText('Perplexity Decider V1.3 Free');
     await dashboard(page).getByRole('button', { name: 'Settings', exact: true }).click();
     await dashboard(page).getByRole('button', { name: 'Experimental', exact: true }).click();
     const toggle = dashboard(page).getByRole('switch', { name: 'Smart tool selection' });

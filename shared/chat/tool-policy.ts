@@ -21,3 +21,9 @@ export function snapshotToolDefinitions<T>(definitions: T[] | undefined): T[] | 
     if (!definitions?.length) return undefined;
     return structuredClone(definitions);
 }
+
+/** Read the host-only flag captured from the registration's explicit side-effect policy. */
+export function isReadOnlyTool(definition: { ui?: object } | undefined): boolean {
+    const ui = definition?.ui;
+    return !!ui && 'readOnly' in ui && ui.readOnly === true;
+}

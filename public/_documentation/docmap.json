@@ -119,7 +119,7 @@
                     "category": "Reference",
                     "categoryOrder": 2,
                     "order": 3,
-                    "summary": "Host hook types, bounded sync observation ordering and coalescing, filter ownership, pure native preparation and acknowledged delegated commit; SDK permissions and runtime limits remain separate."
+                    "summary": "Host hook types, bounded sync observation delivery, filter ownership, native preparation, delegated commit, and how read-only retries bypass the legacy before-send filter."
                 },
                 {
                     "name": "hook-catalog.md",
@@ -877,7 +877,7 @@
                     "category": "Architecture",
                     "categoryOrder": 0,
                     "order": 1,
-                    "summary": "Understand chat admission, persistence, direct OpenAI cache boundaries and live qualification, in-place Edit and Save with reload protection, latest-turn Retry, output-limit continuation, synced answer selections and saved request recovery, draft-safe pane plugin sends, streaming checkpoint failures and recovery, tab and pane navigation ownership, dashboard subpages preserved across unrelated URL updates, retired command handles, durable layouts, attachment resource cleanup, and local token estimates, streaming Markdown prefix reuse with custom images and tail-only repair, cached Mermaid remounts, worker highlighting, pre-paint scroll anchoring and collapse refill, and restoring a loading tab on refresh."
+                    "summary": "Understand chat admission, persistence, direct OpenAI cache boundaries and live qualification, in-place Edit and Save with reload protection, latest-turn Retry using saved tool execution policy, output-limit continuation, synced answer selections and saved request recovery, draft-safe pane plugin sends, streaming checkpoint failures and recovery, tab and pane navigation ownership, dashboard subpages preserved across unrelated URL updates, retired command handles, durable layouts, attachment resource cleanup, and local token estimates, streaming Markdown prefix reuse with custom images and tail-only repair, cached Mermaid remounts, worker highlighting, pre-paint scroll anchoring and collapse refill, and restoring a loading tab on refresh."
                 },
                 {
                     "name": "ai-preferences.md",
@@ -991,7 +991,7 @@
                     "category": "Reference",
                     "categoryOrder": 3,
                     "order": 4,
-                    "summary": "Connect static or Cloud OR3 Chat to public or credentialed MCP services with automatic Cloud sign-in setup, editable connector details, workspace removal, per-member Test status and last use, the draft-aware static Microsoft Learn preset, per-chat grants, per-action permissions, inline approvals that resume the same reply, interrupted write outcomes, personal approvals and undo, Cloud connector revision checks including service guidance changes, canonical Cloud chat checks, project-aware model offers, legacy HTTP+SSE, bounded service guidance and saved sources, same-account Cloud read recovery with draft and attachment preservation, and calendar invitations with synced review checks, replacement times, fresh approval for retries, selected times on unconfirmed invitations, and cross-browser receipt recovery after guidance changes, with no calendar contact on open. Smart tool selection remembers tool, plugin, and connector actions across a chat and shares the decision model setting with Projects."
+                    "summary": "Connect static or Cloud OR3 Chat to public or credentialed MCP services with retryable Cloud setup with rename recovery, origin-scoped key entry, recoverable personal key replacement, automatic account sign-in setup, editable connector details, workspace removal, per-member Test status and last use, the draft-aware static Microsoft Learn preset, per-chat grants, per-action permissions, inline approvals that resume the same reply, interrupted write outcomes, personal approvals and undo, Cloud connector revision checks including service guidance changes, canonical Cloud chat checks, project-aware model offers, legacy HTTP+SSE, bounded service guidance and saved sources, same-account Cloud read recovery with draft and attachment preservation, and calendar invitations with synced review checks, replacement times, fresh approval for retries, selected times on unconfirmed invitations, and cross-browser receipt recovery after guidance changes, with no calendar contact on open. Smart tool selection remembers tool, plugin, and connector actions across a chat and shares the decision model setting with Projects."
                 },
                 {
                     "name": "runtime-and-security.md",

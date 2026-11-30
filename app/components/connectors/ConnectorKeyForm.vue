@@ -5,7 +5,7 @@ import { connectorCheckMessage, connectorErrorMessage } from './connector-status
 
 /** Reconnects one connector, asking for its key when it needs one. */
 const props = defineProps<{
-    connector: { id: string; name: string; revision: string; status: ConnectorStatus; requiresKey: boolean; missingKey: boolean; cloud?: boolean; anonymous?: boolean; signIn?: boolean; disconnectPending?: boolean };
+    connector: { id: string; name: string; revision: string; status: ConnectorStatus; requiresKey: boolean; missingKey: boolean; cloud?: boolean; anonymous?: boolean; signIn?: boolean; grant?: string | null; disconnectPending?: boolean };
     size?: 'xs' | 'sm';
     replace?: boolean;
 }>();
@@ -21,6 +21,9 @@ const key = ref('');
 const busy = ref(false);
 const message = ref('');
 const errorId = useId();
+const replacement = props.replace && props.connector.cloud && props.connector.grant
+    ? { revision: props.connector.revision, grant: props.connector.grant }
+    : undefined;
 // A disconnect clears this tab's key; a passing check keeps it for the session.
 const cloudRetry = computed(() => props.connector.cloud &&
     (props.connector.status === 'vault-unavailable' || props.connector.status === 'temporary-failure'));
@@ -44,7 +47,11 @@ async function submit() {
             await signInConnector(props.connector.id);
             return;
         }
-        const status = await reconnect(props.connector.id, { revision: props.connector.revision, ...(askForKey.value ? { key: key.value } : {}) });
+        const status = await reconnect(props.connector.id, {
+            revision: props.connector.revision,
+            ...(askForKey.value ? { key: key.value } : {}),
+            replacement,
+        });
         if (status === 'ready') {
             key.value = '';
             if (props.replace) emit('closeReplace');
@@ -93,7 +100,7 @@ onBeforeUnmount(() => {
             <UButton v-if="replace" type="button" :size="size ?? 'sm'" variant="ghost"
                 color="neutral" label="Cancel" :disabled="busy" @click="emit('closeReplace')" />
             <UButton
-                v-if="connector.cloud && connector.signIn && !cloudRetry && !usingKey"
+                v-if="!replace && connector.cloud && connector.signIn && !cloudRetry && !usingKey"
                 type="button"
                 :size="size ?? 'sm'"
                 variant="ghost"

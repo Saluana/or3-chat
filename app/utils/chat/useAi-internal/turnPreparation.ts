@@ -1,6 +1,7 @@
 import type { Ref } from 'vue';
 import type { useToast } from '#imports';
 import type { TypedHookEngine } from '~/core/hooks/typed-hooks';
+import { consumeChatSendHandled, isChatSendHandled } from '~/utils/chat/send-interception';
 import type { ChatSettings, ModelInfo, ExtendedSendMessageParams } from '~~/types/chat-internal';
 import type { ChatMessage, ContentPart, SendMessageParams, SendResult, ToolDefinition } from '~/utils/chat/types';
 import type { WorkspaceOperationScope } from '~/utils/chat/workspace-access';
@@ -11,7 +12,8 @@ import { serializeFileHashes } from '~/db/files-util';
 import { normalizeFileUrl } from './files';
 import { parseHashes, mergeAssistantFileHashes } from '~/utils/files/attachments';
 import { resolveThreadProjection, requestHistoryFingerprint } from '~/utils/chat/compaction/history';
-import { recoveryInputFingerprint, discardStaleRecovery } from '~/utils/chat/native-recovery';
+import { recoveryInputFingerprint, discardStaleRecovery, type NativeSendMessageParams } from '~/utils/chat/native-recovery';
+import { isReadOnlyTool } from '~~/shared/chat/tool-policy';
 import { projectTranscriptForOpenRouter, storedMessagesToCanonicalTranscript } from '~/utils/chat/transcript';
 import { waitForTranscriptToolResultSync } from '~/utils/chat/tool-result-sync';
 import { buildParts, shouldKeepAssistantMessage, getChatModalities } from '~/utils/chat/messages';
@@ -76,7 +78,7 @@ export function createTurnPreparation(ports: {
         const requestId = requestScope.requestId;
         requestScope.diagnosticCheckpoint = 'prepare_conversation';
         let content: string;
-        let sendMessagesParams: SendMessageParams;
+        let sendMessagesParams: NativeSendMessageParams;
 
         if (typeof contentOrParams === 'string') {
             content = contentOrParams;
@@ -454,7 +456,7 @@ export function createTurnPreparation(ports: {
         // attached would answer a question about content the model never saw.
         if (!imageInput && parts.some((part) => part.type === 'image'))
             return early({ status: 'rejected', requestId, reason: 'unsupported_input',
-                error: unsupportedImageInputMessage(budgetModelMeta?.name ?? readiness.modelId) });
+                error: unsupportedImageInputMessage(budgetModelMeta.name) });
         if (requestScope.threadId && initialProjectId) {
             const { buildProjectContext, captureProjectOperation } = await import('~/utils/projects/context');
             requestScope.projectContext = await buildProjectContext(
@@ -483,11 +485,18 @@ export function createTurnPreparation(ports: {
         const preparation: ChatSendPreparation = { requestId, workspaceId: requestScope.workspaceId,
             workspaceGeneration, model: modelId, messages: JSON.parse(JSON.stringify(orMessages)) as ChatSendPreparation['messages'],
             editorDoc: sendMessagesParams.editorDoc, signal: preparationSignal };
+        // A read-only retry never hands off. It clears claims its own callbacks make, before any early
+        // return, but leaves one that was already waiting for another send.
+        const claimedBefore = isChatSendHandled();
+        const clearRetryClaim = () => { if (sendMessagesParams.retryReadOnly === true && !claimedBefore) consumeChatSendHandled(); };
         recordPreparationFilter('ai.chat.send:filter:prepare');
-        const prepared = await hooks.applyFilters('ai.chat.send:filter:prepare', preparation);
+        const prepared = await hooks.applyFilters('ai.chat.send:filter:prepare', preparation).finally(clearRetryClaim);
         if (!ownsPreparation()) return early({ status: 'aborted', requestId, reason: 'aborted' });
         if (!ownsFilterChain() || preparationHookNames.some((name, index) => (hooks._diagnostics.errors[name] ?? 0) > preparationErrors[index]!))
             return early({ status: 'rejected', requestId, reason: 'unavailable', error: 'Request filters changed or failed during preparation. Retry the request.' });
+        const readOnlyRetry = sendMessagesParams.retryReadOnly === true;
+        if (prepared.delegation && readOnlyRetry) return early({ status: 'rejected', requestId, reason: 'unavailable',
+            error: 'A retry of an interrupted lookup can only use read-only tools.' });
         if (prepared.delegation && requestScope.projectContext) return early({ status: 'rejected', requestId, reason: 'unavailable', error: 'This workflow has not declared a project context boundary. Use a normal project chat.' });
         if (prepared.error) return early({ status: 'rejected', requestId, reason: 'unavailable', error: prepared.error.message });
         if (prepared.requestId !== requestId || prepared.workspaceId !== requestScope.workspaceId
@@ -504,7 +513,8 @@ export function createTurnPreparation(ports: {
         const getTurnTools = (preferences: Awaited<ReturnType<typeof readChatToolPreferences>>, keepTool = (_tool: ToolDefinition) => true) =>
             modelSupportsTools ? filterTurnTools(toolRegistry.getEnabledDefinitions({
                 workspaceId: requestScope.workspaceId, threadId: admissionThreadId,
-            }, preferences).filter(tool => keepTool(tool) && !options.excludedTools?.includes(tool.function.name)),
+            }, preferences).filter(tool => keepTool(tool) && (!readOnlyRetry || isReadOnlyTool(tool)) &&
+                !options.excludedTools?.includes(tool.function.name)),
             readiness.modelId, { project: projectSettings, cloud: ports.ssrAuthEnabled() }) : [];
         const { preferences: chatToolPreferences, revision: reviewedToolRevision } = await readChatToolPreferenceSnapshot(
             requestScope.originDb, preparationThreadId, toolDraftId);
@@ -514,13 +524,14 @@ export function createTurnPreparation(ports: {
         const advertisedToolDefs = JSON.parse(JSON.stringify(getTurnTools(chatToolPreferences))) as ToolDefinition[];
         const connectorForeground = (ports.ssrAuthEnabled() || capturedPreference.experimentalToolRouting) &&
             advertisedToolDefs.some(tool => isConnectorToolName(tool.function.name));
-        let enabledToolDefs = await placeHistoryTools(advertisedToolDefs, { background: !connectorForeground && !options.forceForeground && backgroundStreamingAllowed.value,
+        const forceForeground = readOnlyRetry || connectorForeground || options.forceForeground;
+        let enabledToolDefs = await placeHistoryTools(advertisedToolDefs, { background: !forceForeground && backgroundStreamingAllowed.value,
             threadId: preparationThreadId, signal: preparationSignal });
         const hasBrowserTools = enabledToolDefs.some((tool) => tool.runtime === 'client');
-        const browserToolCapability = connectorForeground || options.forceForeground || !hasBrowserTools || !backgroundStreamingAllowed.value
+        const browserToolCapability = forceForeground || !hasBrowserTools || !backgroundStreamingAllowed.value
             ? undefined : await getBackgroundClientToolCapability(preparationSignal);
         const browserToolBridgeAvailable = !browserToolCapability || browserToolCapability.available;
-        const allowBackgroundStreaming = !connectorForeground && !options.forceForeground && !requestScope.projectContext && backgroundStreamingAllowed.value && browserToolBridgeAvailable
+        const allowBackgroundStreaming = !forceForeground && !requestScope.projectContext && backgroundStreamingAllowed.value && browserToolBridgeAvailable
             && modalities.length === 1 && modalities[0] === 'text';
         enabledToolDefs = placeServerModelSearch(enabledToolDefs, allowBackgroundStreaming && browserToolCapability?.serverModelSearch === true);
         const foregroundToolDefs = filterTurnTools(enabledToolDefs, readiness.modelId, { foreground: true });
@@ -581,7 +592,7 @@ export function createTurnPreparation(ports: {
             hookState: { preparationHookNames, ownsFilterChain, preparationErrors, recordPreparationFilter,
                 captureAction: () => { hadPreparationAction ||= typeof hooks.hasAction === 'function' && Boolean(hooks.hasAction('ai.chat.send:action:before')); },
                 hadAction: () => hadPreparationAction, hadFilter: () => hadPreparationFilter,
-                markFilter: () => { hadPreparationFilter = true; } },
+                markFilter: () => { hadPreparationFilter = true; }, clearRetryClaim },
             model: { startedAt, modelId, reasoning, contextPolicy, systemMessage, effectiveMessages, orMessages, capturedPreference,
                 prepared, modalities, chatToolPreferences, advertisedToolDefs: advertisedToolDefs.filter(keepTool),
                 enabledToolDefs: enabledToolDefs.filter(keepTool), browserToolCapability, allowBackgroundStreaming,

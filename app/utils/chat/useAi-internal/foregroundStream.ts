@@ -66,7 +66,7 @@ import type {
     ToolResultPayload,
 } from './types';
 import type { ToolExecutionContext } from '~/utils/chat/types';
-import { snapshotToolDefinitions, toolDefinitionEquals } from '~~/shared/chat/tool-policy';
+import { isReadOnlyTool, snapshotToolDefinitions, toolDefinitionEquals } from '~~/shared/chat/tool-policy';
 import {
     projectToolResult,
     utf8Bytes,
@@ -457,7 +457,6 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
             for await (const ev of stream) {
                 ctx.abortSignal.throwIfAborted();
                 normalizedState = reduceNormalizedStreamEvent(normalizedState, ev);
-                if (ev.type === 'done') continue;
                 if (ev.type === 'provider_state') {
                     providerState = ev.items;
                 } else if (ev.type === 'usage') {
@@ -547,6 +546,8 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
                         current.file_hashes = ctx.assistantFileHashes;
                         writeCoalescer.markDirty(placeholder.length);
                     }
+                } else {
+                    continue;
                 }
 
                 ctx.abortSignal.throwIfAborted();
@@ -623,6 +624,8 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
                         name: toolCall.function.name,
                         arguments: toolCall.function.arguments,
                     });
+                    const routing = toolCall.function.name === TOOL_ROUTING_TOOL ? ctx.toolRouting : undefined;
+                    const routed = toolCall.function.name === TOOL_ROUTING_TOOL ? parseToolRoutingCall(toolCall.function.arguments) : undefined;
                     let interruptedRead: Parameters<typeof offerInterruptedConnectorRead>[0] | undefined;
                     let execution: Awaited<ReturnType<ToolRegistryLike['executeTool']>>;
                     if (decision.action === 'replay') {
@@ -642,7 +645,10 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
                         // must still see that this call may have executed.
                         ctx.activeToolCalls.set(toolCall.id, {
                             ...ctx.activeToolCalls.get(toolCall.id)!,
-                            executionReceipt: { state: 'running', argumentFingerprint: decision.fingerprint, startedAt: Date.now() },
+                            executionReceipt: {
+                                state: 'running', argumentFingerprint: decision.fingerprint, startedAt: Date.now(),
+                                readOnly: routing ? routing.isReadOnly(routed) : isReadOnlyTool(admittedDefinition),
+                            },
                         });
                         current.toolCalls = Array.from(ctx.activeToolCalls.values());
                         await ctx.persistAssistant({ content: current.text,
@@ -680,8 +686,8 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
                                 reasoningEffort: ctx.reasoning?.effort ?? null,
                             },
                         };
-                        execution = toolCall.function.name === TOOL_ROUTING_TOOL && ctx.toolRouting
-                            ? await ctx.toolRouting.execute(toolCall.function.arguments, context)
+                        execution = routing
+                            ? await routing.execute(toolCall.function.arguments, context)
                             : await ctx.toolRegistry.executeTool(
                             toolCall.function.name,
                             toolCall.function.arguments,
@@ -706,7 +712,6 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
                         toolResultText = execution.result || '';
                     }
                     const projectedResult = projectToolResult(toolResultText);
-                    const routed = toolCall.function.name === TOOL_ROUTING_TOOL ? parseToolRoutingCall(toolCall.function.arguments) : undefined;
                     const uncertainConnectorWrite = isConnectorToolName(routed?.action === 'call' ? routed.name : toolCall.function.name) &&
                         execution.result === connectorUncertainResult();
 

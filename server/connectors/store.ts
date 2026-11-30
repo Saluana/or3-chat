@@ -10,6 +10,7 @@ export type Service = {
     id: string; revision: string; name: string; url: string; clientId?: string; issuer?: string;
     anonymous?: true;
     autoRegister?: true;
+    addRequest?: { id: string; userId: string; replaces?: string };
     actions: CloudConnectorAction[]; selectedActions: string[]; actionModes?: Record<string, ConnectorPermission>; lastTestedAt: number | null; retired?: true;
 };
 export type Member = {
@@ -17,6 +18,7 @@ export type Member = {
     account: string | null; accountId: string | null; lastUsedAt?: number;
     lastTestedAt?: number;
     autoActions?: Record<string, string>;
+    replacementGrant?: string;
     failedTest?: { status: 'temporary-failure' | 'incompatible'; credentialId?: string; credentialRevision?: number };
 };
 export type OAuthEndpoints = { issuer: string; token: string; revocation?: string; userinfo?: string; clientId?: string };
@@ -51,6 +53,19 @@ export async function updateCatalog(settings: ReturnType<typeof openSettings>, p
 export const emptyMember: Member = { grant: null, status: 'disconnected', account: null, accountId: null };
 export async function readMember(settings: ReturnType<typeof openSettings>, access: ConnectorAccess, service: Service) {
     const stored = await settings.read(memberKey(service.id, access.userId), emptyMember);
+    if (stored.value.replacementGrant) {
+        // The vault write decides which grant is active. Both grants survive in
+        // settings until the write's outcome can be recorded there.
+        const { replacementGrant, ...previous } = stored.value;
+        const vault = openVault(access, service.id);
+        const meta = await vault.inspect();
+        const credential = meta?.state === 'available' ? (await vault.resolve(meta.ref)).credential : null;
+        if (!credential) return { raw: stored.raw, value: { ...emptyMember, status: 'expired' as const, lastUsedAt: previous.lastUsedAt } };
+        if (credential.grant === replacementGrant)
+            return { raw: stored.raw, value: pastedKeyMember(previous, replacementGrant) };
+        if (credential.grant === previous.grant) return { raw: stored.raw, value: previous };
+        throw changed();
+    }
     if (!service.anonymous || stored.raw !== null) return stored;
 
     // A public service starts with a stable member identity. Any stored record
@@ -69,6 +84,10 @@ export function connectedMember(previous: Member, account: string | null, accoun
     return { grant: accountId && previous.accountId === accountId && previous.grant ? previous.grant : randomUUID(),
         status: 'connected', account, accountId, lastUsedAt: previous.lastUsedAt,
         autoActions: accountId && previous.accountId === accountId ? previous.autoActions : undefined };
+}
+
+export function pastedKeyMember(previous: Member, grant: string): Member {
+    return { ...emptyMember, grant, status: 'connected', lastUsedAt: previous.lastUsedAt };
 }
 
 // A missing or deleted vault entry can leave the member marked connected until the next operation.

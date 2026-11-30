@@ -173,7 +173,8 @@ export function normalizeStreamingMessage(input: {
             executionReceipt: receipt && (receipt.state === 'running' || receipt.state === 'settled' || receipt.state === 'unresolved')
                 && typeof receipt.argumentFingerprint === 'string' && typeof receipt.startedAt === 'number'
                 && Number.isFinite(receipt.startedAt) && receipt.startedAt >= 0
-                ? { state: receipt.state, argumentFingerprint: receipt.argumentFingerprint, startedAt: receipt.startedAt }
+                ? { state: receipt.state, argumentFingerprint: receipt.argumentFingerprint, startedAt: receipt.startedAt,
+                    ...(typeof receipt.readOnly === 'boolean' ? { readOnly: receipt.readOnly } : {}) }
                 : undefined,
             args:
                 typeof call.args === 'string'

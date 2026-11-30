@@ -9,7 +9,7 @@ import type { CalendarWriteConnection, WriteRecord } from './write-actions';
 import type { CalendarBooking } from './calendar-protocol';
 import { asConnectorRecord, CONNECTOR_ACTION_TIMEOUT_MS } from './mcp-client';
 import { CONNECTOR_APPROVAL_WAIT_MS, connectorApprovalSchema, cloudConnectorDefinition, cloudConnectorMessages, connectorPermission, connectorUncertainResult, isConnectorRead, mustAskConnectorAction,
-    type CloudConnectorFailure, type CloudConnectorInput, type CloudConnectorRow,
+    type CloudConnectorAdd, type CloudConnectorBinding, type CloudConnectorFailure, type CloudConnectorInput, type CloudConnectorRegistration, type CloudConnectorRow,
     type ConnectorPermission } from '~~/shared/chat/cloud-connectors';
 import { CONNECTOR_GRANT_PREFIX } from '~~/shared/chat/connector-tool-names';
 import { claimInterruptedConnectorRead, interruptedConnectorReads, interruptedReadKey, onConnectorReadInterrupted,
@@ -172,6 +172,7 @@ function synchronizeTools() {
                 throw failure;
             }
         }, { runtime: 'client', timeoutMs: CONNECTOR_ACTION_TIMEOUT_MS + CONNECTOR_APPROVAL_WAIT_MS + 35_000, enabled: false, chatOptInKey: CONNECTOR_GRANT_PREFIX + row.grant,
+            workflowPolicy: isConnectorRead(action) ? { sideEffect: 'none' } : undefined,
             available: context => owner === current && context.workspaceId === current?.workspaceId });
         registrations.set(name, { tool, signature: signature(selected) });
     }
@@ -329,6 +330,11 @@ export async function persistCloudDraftGrants(threadId: string, preferences: Cha
     if (entries.length) await persistGrants(threadId, entries, signal);
 }
 
+/** @internal Registration details used by the dashboard Add form. */
+export function addCloudConnectorRegistration(input: CloudConnectorAdd) {
+    return mutation<CloudConnectorRegistration>({ operation: 'add', ...input });
+}
+
 export const cloudConnectors = {
     ready, supported, error, canManage, list, reload, test,
     selected(id: string, preferences: ChatToolPreferences) {
@@ -345,7 +351,7 @@ export const cloudConnectors = {
         await persistGrants(threadId, [{ id, grant, enabled }]);
     },
     async add(input: CloudConnectorInput) {
-        return (await mutation<{ id: string }>({ operation: 'add', ...input })).id;
+        return (await addCloudConnectorRegistration(input)).id;
     },
     rename: (id: string, name: string, revision: string) => mutation({ operation: 'rename', id, name, revision }),
     setActionPermission: (id: string, name: string, mode: ConnectorPermission, revision?: string) =>
@@ -355,8 +361,8 @@ export const cloudConnectors = {
     approve: (id: string, names: readonly string[], revision?: string) => mutation({ operation: 'approve', id, names, revision }),
     remove: (id: string, revision?: string) => mutation({ operation: 'remove', id, revision }),
     disconnect: (id: string) => mutation({ operation: 'disconnect', id }),
-    async connect(id: string, key: string) {
-        await mutation({ operation: 'key', id, key });
+    async connect(id: string, key: string, replacement?: CloudConnectorBinding) {
+        await mutation({ operation: 'key', id, key, replacement });
         return 'ready' as const;
     },
     async signIn(id: string) {

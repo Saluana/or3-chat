@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { cloudConnectors, cloudMode } from '~/utils/connectors/cloud-client';
 import { CONNECTOR_APPROVAL_WAIT_MS, connectorApproval, connectorModelDescription, connectorPermission, connectorPermissionSchema,
     connectorPermissionUpdate, connectorUncertainResult, discoveredConnectorPermissions, isConnectorRead, mustAskConnectorAction,
-    type CloudConnectorFailure, type ConnectorPermission } from '~~/shared/chat/cloud-connectors';
+    type CloudConnectorBinding, type CloudConnectorFailure, type ConnectorPermission } from '~~/shared/chat/cloud-connectors';
 import { getActiveWorkspaceId, getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
 import { useChatToolPreferences } from '~/composables/chat/useChatToolPreferences';
 import { readChatToolPreferences, type ChatToolPreferences } from '~/utils/chat/tool-preferences';
@@ -430,6 +430,7 @@ function syncRegistrations(id: string, entry?: SavedConnector) {
             timeoutMs: CONNECTOR_ACTION_TIMEOUT_MS + CONNECTOR_APPROVAL_WAIT_MS + 10_000,
             enabled: false,
             chatOptInKey: optInKey,
+            workflowPolicy: isConnectorRead(action) ? { sideEffect: 'none' } : undefined,
             available: context => {
                 const current = saved.get(id);
                 if (!supported.value || (context.workspaceId !== null && context.workspaceId !== 'local') ||
@@ -747,8 +748,8 @@ export function useConnectors() {
             cloudMode.value ? cloud.disconnect(id) : disconnect(id, revision),
         testConnector: (id: string, input?: { key?: string; revision?: string }) =>
             cloudMode.value ? cloud.test(id) : check(id, input),
-        reconnect: (id: string, input?: { key?: string; revision?: string }) =>
-            cloudMode.value ? (input?.key ? cloud.connect(id, input.key) : cloud.test(id)) : check(id, input, true),
+        reconnect: (id: string, input?: { key?: string; revision?: string; replacement?: CloudConnectorBinding }) =>
+            cloudMode.value ? (input?.key ? cloud.connect(id, input.key, input.replacement) : cloud.test(id)) : check(id, input, true),
     };
 }
 

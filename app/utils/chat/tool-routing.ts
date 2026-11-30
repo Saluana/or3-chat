@@ -1,18 +1,18 @@
 import { useRuntimeConfig } from '#imports';
+import type { ORContentPart } from '~/core/auth/openrouter-build';
 import type { Message } from '~/db';
 import { getDb, getWorkspaceGeneration, type Or3DB } from '~/db/client';
 import { readChatToolPreferences } from '~/utils/chat/tool-preferences';
 import { getCachedSessionContext } from '~/composables/auth/useSessionContext';
 import { CLOUD_MUTATION_INTENT } from '~~/shared/sync/types';
 import { readLocalOpenAiKey } from '~/core/auth/useOpenAiKey';
-import type { ORContentPart } from '~/core/auth/openrouter-build';
 import type { CapturedContextPreference } from '~/composables/chat/useAiSettings';
 import { updateMessageRecord } from '~/utils/chat/useAi-internal/persistence';
 import type { OpenRouterMessage, StoredMessage } from '~/utils/chat/useAi-internal/types';
 import type { ToolCallInfo } from './uiMessages';
 import type { ToolDefinition, ToolExecutionContext } from '~/utils/chat/types';
 import type { useToolRegistry } from '~/utils/chat/tool-registry';
-import { toolDefinitionEquals } from '~~/shared/chat/tool-policy';
+import { isReadOnlyTool, toolDefinitionEquals } from '~~/shared/chat/tool-policy';
 import { isOpenAiModel } from '~~/shared/openai/models';
 import { TOOL_ROUTING_TOOL, TOOL_ROUTING_PREFIX, TOOL_DECIDER_TIMEOUT_MS, toolDecisionInput,
     toolDecisionResult, decideToolActions, parseToolRoutingCall, readToolRouting, isRoutableTool, routingCategory,
@@ -52,7 +52,7 @@ export async function prepareToolRouting(options: {
     // Background discovery is saved in the canonical tool transcript and can
     // be reused by a foreground or background follow-up.
     const searches = new Set(messages.flatMap(message => message.role === 'assistant' && Array.isArray(message.tool_calls)
-        ? (message.tool_calls as { id: string; function?: { name: string; arguments?: string } }[]).flatMap(call =>
+        ? (message.tool_calls as ({ id: string; function?: { name: string; arguments?: string } } | null)[]).flatMap(call =>
             call?.function?.name === TOOL_ROUTING_TOOL &&
             parseToolRoutingCall(call.function.arguments)?.action === 'find' ? [call.id] : []) : []));
     for (const message of messages) {
@@ -135,6 +135,11 @@ export async function prepareToolRouting(options: {
         return { ...message, content: [...parts, { type: 'text' as const, text: record.hint }] };
     });
 
+    function isReadOnly(call: ReturnType<typeof parseToolRoutingCall>) {
+        return call?.action === 'find' || (call?.action === 'call' &&
+            isReadOnlyTool(candidates.find(tool => tool.function.name === call.name)));
+    }
+
     async function execute(json: string, context: ToolExecutionContext) {
         const result = (text: string) => ({ result: text, toolName: TOOL_ROUTING_TOOL, timedOut: false });
         const call = parseToolRoutingCall(json);
@@ -161,7 +166,7 @@ export async function prepareToolRouting(options: {
         known: ready.filter(tool => known.has(tool.function.name)).slice(0, 384).map(tool => tool.function.name),
         categories: Object.fromEntries(ready.map(tool => [tool.function.name, category(tool)])),
     } : undefined;
-    return { messages: providerMessages, admission, execute };
+    return { messages: providerMessages, admission, execute, isReadOnly };
 }
 
 export function toolCallForDisplay(call: ToolCallInfo): ToolCallInfo | undefined {

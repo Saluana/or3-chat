@@ -1,9 +1,18 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { useIcon } from '~/composables/useIcon';
+import { computed, ref, reactive } from 'vue';
 import type { ToolCardContext } from '@or3/plugin-sdk/cards';
 import { isStructuredConnectorText, readConnectorResult } from '~/utils/connectors/connector-result';
 import { useToolRegistry } from '~/utils/chat/tool-registry';
 import { useConnectors } from '~/composables/connectors/useConnectors';
+const icons = reactive({
+    chevronDown: useIcon('ui.chevron.down'),
+    externalLink: useIcon('ui.open-external'),
+    fileText: useIcon('connectors.file'),
+    fileX: useIcon('connectors.file.missing'),
+    plug: useIcon('connectors.connector'),
+    search: useIcon('ui.search'),
+});
 
 /** Shows a connector reply's saved source. Reading and expanding use only this device's saved data. */
 const props = defineProps<{ card: ToolCardContext; saved: unknown; unavailable: boolean }>();
@@ -62,13 +71,13 @@ async function openSource() {
     </p>
     <details v-else-if="source || excerpt" class="connector-source text-sm text-[var(--md-on-surface-variant)]">
         <summary class="connector-source-summary">
-            <UIcon :name="searched ? 'i-lucide-search' : 'i-lucide-plug'" class="size-4 shrink-0" aria-hidden="true" />
+            <UIcon :name="searched ? icons.search : icons.plug" class="size-4 shrink-0" aria-hidden="true" />
             <span class="min-w-0 truncate leading-5" :title="summary">{{ summary }}</span>
-            <UIcon name="i-lucide-chevron-down" class="connector-source-chevron size-4 shrink-0" aria-hidden="true" />
+            <UIcon :name="icons.chevronDown" class="connector-source-chevron size-4 shrink-0" aria-hidden="true" />
         </summary>
         <div class="connector-source-body">
             <div v-if="source" class="connector-source-heading">
-                <UIcon name="i-lucide-file-text" class="size-3.5 shrink-0" aria-hidden="true" />
+                <UIcon :name="icons.fileText" class="size-3.5 shrink-0" aria-hidden="true" />
                 <span class="sr-only">Source: </span>
                 <span class="connector-source-title" :title="source.title">{{ source.title }}</span>
                 <span v-if="site" class="connector-source-site">{{ site }}</span>
@@ -82,12 +91,12 @@ async function openSource() {
                 class="connector-source-link"
                 :aria-label="`Open ${source.title} in a new tab`"
                 @click.prevent="openSource"
-            >Open in a new tab<UIcon name="i-lucide-external-link" class="size-3.5 shrink-0" aria-hidden="true" /></a>
+            >Open in a new tab<UIcon :name="icons.externalLink" class="size-3.5 shrink-0" aria-hidden="true" /></a>
             <p v-if="linkError" role="alert" class="text-xs text-[var(--md-error)]">{{ linkError }}</p>
         </div>
     </details>
     <p v-else-if="unavailable" class="connector-source connector-source-unavailable text-sm text-[var(--md-on-surface-variant)]">
-        <UIcon name="i-lucide-file-x" class="size-4 shrink-0" aria-hidden="true" />
+        <UIcon :name="icons.fileX" class="size-4 shrink-0" aria-hidden="true" />
         <span class="min-w-0 leading-5">This source isn’t available on this device</span>
     </p>
 </template>

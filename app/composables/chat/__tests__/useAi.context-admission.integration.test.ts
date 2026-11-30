@@ -17,7 +17,7 @@ import { createThreadInDb } from '~/db/threads';
 import { forkThread } from '~/db/branching';
 import { captureCompaction, validateCompactionSummary, createCompactedFork } from '~/db/compaction';
 import { userTranscriptData } from '~/utils/chat/transcript';
-import { consumeChatSendHandled } from '~/utils/chat/send-interception';
+import { consumeChatSendHandled, markChatSendHandled } from '~/utils/chat/send-interception';
 import { useToolRegistry } from '~/utils/chat/tool-registry';
 import { registerHistoryTools } from '~/utils/chat/history-tools';
 import { createOrRefFile } from '~/db/files';
@@ -1534,6 +1534,84 @@ describe('native context admission at the actual durable boundary', () => {
         expect(await sending).toMatchObject({ status: 'aborted' });
         expect(external.bodies).toEqual([]);
     });
+    it('keeps a retry of an interrupted read in native chat despite a legacy workflow hook', async () => {
+        const owner = chat();
+        const first = await owner.sendMessage('/Flow lookup', { model: 'fixture/model' });
+        if (first.status !== 'complete') throw new Error('Fixture send failed');
+        await getDb().messages.update(first.assistantMessageId, { data: {
+            generation_state: 'error',
+            tool_calls: [{ id: 'interrupted-read', name: 'fixture_lookup', args: '{}', status: 'loading',
+                executionReceipt: { state: 'running', argumentFingerprint: 'lookup', startedAt: 1, readOnly: true } }],
+        } });
+        const claim = vi.fn(() => { markChatSendHandled(); });
+        useHooks().addFilter('ai.chat.messages:filter:before_send', payload => {
+            claim();
+            return payload;
+        });
+
+        expect(await owner.retryMessage(first.assistantMessageId, 'fixture/model')).toMatchObject({ status: 'complete' });
+        expect(external.bodies).toHaveLength(2);
+        expect(claim).not.toHaveBeenCalled();
+    });
+    it('leaves another pane’s workflow claim in place during a read-only retry', async () => {
+        const owner = chat();
+        const first = await owner.sendMessage('/Flow lookup', { model: 'fixture/model' });
+        if (first.status !== 'complete') throw new Error('Fixture send failed');
+        await getDb().messages.update(first.assistantMessageId, { data: {
+            generation_state: 'error',
+            tool_calls: [{ id: 'interrupted-read', name: 'fixture_lookup', args: '{}', status: 'loading',
+                executionReceipt: { state: 'running', argumentFingerprint: 'lookup', startedAt: 1, readOnly: true } }],
+        } });
+        // Another pane's ordinary send has claimed itself for a workflow and is paused before checking.
+        markChatSendHandled();
+        try {
+            expect(await owner.retryMessage(first.assistantMessageId, 'fixture/model')).toMatchObject({ status: 'complete' });
+            expect(consumeChatSendHandled()).toBe(true);
+        } finally { consumeChatSendHandled(); }
+    });
+    it('lets the next send complete after a read-only retry is refused for a claiming workflow', async () => {
+        const owner = chat();
+        const first = await owner.sendMessage('/Flow lookup', { model: 'fixture/model' });
+        if (first.status !== 'complete') throw new Error('Fixture send failed');
+        await getDb().messages.update(first.assistantMessageId, { data: {
+            generation_state: 'error',
+            tool_calls: [{ id: 'interrupted-read', name: 'fixture_lookup', args: '{}', status: 'loading',
+                executionReceipt: { state: 'running', argumentFingerprint: 'lookup', startedAt: 1, readOnly: true } }],
+        } });
+        let retrying = true;
+        useHooks().addFilter('ai.chat.send:filter:prepare', preparation => {
+            if (!retrying) return preparation;
+            markChatSendHandled();
+            return { ...preparation, delegation: { pluginId: 'fixture.workflow', generation: 1, intent: 'workflow' } };
+        });
+        try {
+            expect(await owner.retryMessage(first.assistantMessageId, 'fixture/model')).toMatchObject({ status: 'rejected' });
+            retrying = false;
+            expect(await owner.sendMessage('Plain follow-up', { model: 'fixture/model' })).toMatchObject({ status: 'complete' });
+        } finally { consumeChatSendHandled(); }
+    });
+    it.each(['ai.chat.send:filter:prepare', 'ai.chat.send:action:before'] as const)(
+        'does not leave a claim made by %s during a read-only retry for the next send', async (hook) => {
+            const owner = chat();
+            const first = await owner.sendMessage('/Flow lookup', { model: 'fixture/model' });
+            if (first.status !== 'complete') throw new Error('Fixture send failed');
+            await getDb().messages.update(first.assistantMessageId, { data: {
+                generation_state: 'error',
+                tool_calls: [{ id: 'interrupted-read', name: 'fixture_lookup', args: '{}', status: 'loading',
+                    executionReceipt: { state: 'running', argumentFingerprint: 'lookup', startedAt: 1, readOnly: true } }],
+            } });
+            let retrying = true;
+            let claims = 0;
+            const claim = <T,>(payload: T) => { if (retrying) { claims += 1; markChatSendHandled(); } return payload; };
+            if (hook === 'ai.chat.send:filter:prepare') useHooks().addFilter(hook, claim);
+            else useHooks().addAction(hook, () => { claim(undefined); });
+            try {
+                expect(await owner.retryMessage(first.assistantMessageId, 'fixture/model')).toMatchObject({ status: 'complete' });
+                retrying = false;
+                expect(claims).toBeGreaterThan(0);
+                expect(consumeChatSendHandled()).toBe(false);
+            } finally { consumeChatSendHandled(); }
+        });
     it('rolls back the replacement and the entire old turn when a retry supersession write fails', async () => {
         const owner = chat();
         const first = await owner.sendMessage('Retry must replace one coherent turn', { model: 'fixture/model' });

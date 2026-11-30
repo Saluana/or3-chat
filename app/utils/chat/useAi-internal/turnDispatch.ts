@@ -18,7 +18,7 @@ import { finalizeRequest, publishRequest, type ChatRequest, type RequestFinaliza
 import type { createChatViewProjection } from './viewProjection';
 import type { createNativeExecution } from './nativeExecution';
 import type { createTurnPreparation } from './turnPreparation';
-import type { OpenRouterMessage, StoredMessage } from './nativeExecutionTypes';
+import type { StoredMessage } from './nativeExecutionTypes';
 
 type PreparedTurn = Extract<Awaited<ReturnType<ReturnType<typeof createTurnPreparation>>>, { done: false }>;
 type WorkflowMessageScope = Pick<ChatRequest, 'originDb' | 'workspaceId' | 'threadId'>;
@@ -63,6 +63,7 @@ export function createTurnDispatch(ports: {
             foregroundToolDefs, reviewedLossyMessages } = preparation.model;
         const ownsAdmission = () => ownsPreparation() || (requestScope.detachAdmissionOnNavigation === true
             && requestScope.ownsDetachedAdmission?.() === true);
+        const readOnlyRetry = sendMessagesParams.retryReadOnly === true;
         let { orMessages } = preparation.model;
         if (requestScope.ownsView()) {
             streamId.value = undefined;
@@ -121,7 +122,7 @@ export function createTurnDispatch(ports: {
                 messagesCount: Array.isArray(effectiveMessages)
                     ? effectiveMessages.length
                     : undefined,
-            });
+            }).finally(preparation.hookState.clearRetryClaim);
 
 
             if (requestScope.ownsView()) {
@@ -131,32 +132,26 @@ export function createTurnDispatch(ports: {
                 backgroundJobInfo.value = null;
             }
 
-            recordPreparationFilter('ai.chat.messages:filter:before_send');
-            const mentionFilter = getBuiltinMentionFilter();
-            const unchangedMentionInput = mentionFilter && typeof hooks.hasOnlyFilter === 'function' &&
-                hooks.hasOnlyFilter('ai.chat.messages:filter:before_send', mentionFilter) ? JSON.stringify(orMessages) : undefined;
-            const filteredMessages = await hooks.applyFilters(
-                'ai.chat.messages:filter:before_send',
-                { messages: orMessages, editorDoc: sendMessagesParams.editorDoc ?? null }
-            );
+            // Legacy filters can start a workflow outside the admitted tool catalog.
+            if (!readOnlyRetry) {
+                recordPreparationFilter('ai.chat.messages:filter:before_send');
+                const mentionFilter = getBuiltinMentionFilter();
+                const unchangedMentionInput = mentionFilter && typeof hooks.hasOnlyFilter === 'function' &&
+                    hooks.hasOnlyFilter('ai.chat.messages:filter:before_send', mentionFilter) ? JSON.stringify(orMessages) : undefined;
+                const filteredMessages = await hooks.applyFilters(
+                    'ai.chat.messages:filter:before_send',
+                    { messages: orMessages, editorDoc: sendMessagesParams.editorDoc ?? null }
+                );
+                if (typeof filteredMessages === 'object' && 'messages' in filteredMessages &&
+                    Array.isArray(filteredMessages.messages)) {
+                    orMessages = filteredMessages.messages;
+                }
+                if (unchangedMentionInput !== undefined && unchangedMentionInput !== JSON.stringify(orMessages)) preparation.hookState.markFilter();
+            }
             if (isRequestCancelled(requestScope) || !ownsAdmission())
                 throw new DOMException('Chat request cancelled', 'AbortError');
 
-            if (
-                typeof filteredMessages === 'object' &&
-                'messages' in filteredMessages
-            ) {
-                const candidate = (
-                    filteredMessages as {
-                        messages?: OpenRouterMessage[];
-                    }
-                ).messages;
-                if (Array.isArray(candidate)) {
-                    orMessages = candidate;
-                }
-            }
-            if (unchangedMentionInput !== undefined && unchangedMentionInput !== JSON.stringify(orMessages)) preparation.hookState.markFilter();
-            if (prepared.delegation) {
+            if (!readOnlyRetry && prepared.delegation) {
                 const expectedDelegation = { ...prepared.delegation };
                 const commit: ChatSendCommit = { requestId, workspaceId: requestScope.workspaceId,
                     workspaceGeneration, signal: preparationSignal, delegation: { ...expectedDelegation },
@@ -182,8 +177,10 @@ export function createTurnDispatch(ports: {
                 }
             }
 
-            // Check if a workflow is handling this request - skip AI call
-            if (consumeChatSendHandled() || prepared.delegation) {
+            // Check if a workflow is handling this request - skip AI call. A read-only retry never hands off
+            // and has already cleared claims its own callbacks made.
+            const handledByExtension = !readOnlyRetry && consumeChatSendHandled();
+            if (!readOnlyRetry && (handledByExtension || prepared.delegation)) {
                 if (!requestScope.ownsView()) throw new Error('The request was interrupted while changing chats. Retry it.');
                 // Seed UI with assistant placeholder so workflow state can render immediately
                 const workflowAssistant: ChatMessage = {

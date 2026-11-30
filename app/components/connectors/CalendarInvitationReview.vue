@@ -27,8 +27,19 @@ export function describeSlot(slot: CalendarSlot) {
 </script>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, useId, watch } from 'vue';
+import { useIcon } from '~/composables/useIcon';
+import { computed, nextTick, ref, useId, watch, reactive } from 'vue';
 import { readInvitationText, type Invitation } from '~/utils/connectors/calendar-actions';
+const icons = reactive({
+    calendarPlus: useIcon('connectors.calendar.add'),
+    circleAlert: useIcon('connectors.alert'),
+    circleCheck: useIcon('connectors.success'),
+    circleMinus: useIcon('connectors.skipped'),
+    circleX: useIcon('connectors.failed'),
+    loaderCircle: useIcon('ui.loading'),
+    refreshCw: useIcon('ui.refresh'),
+    send: useIcon('connectors.send'),
+});
 
 const props = defineProps<{
     invitation: Invitation; status: string; editable: boolean; canCheck: boolean; busy: boolean;
@@ -55,12 +66,12 @@ watch(() => props.invitation, () => { editing.value = false; });
 watch(() => props.busy, busy => { if (!busy) pending.value = undefined; });
 
 const statusTones: Record<string, [icon: string, tone: string]> = {
-    'Invitation sent.': ['i-lucide-circle-check', 'text-success'],
-    'Checking the invitation…': ['i-lucide-loader-circle', 'motion-safe:animate-spin'],
-    'We couldn’t confirm whether the invitation was sent.': ['i-lucide-circle-alert', 'text-warning'],
-    'Invitation wasn’t sent.': ['i-lucide-circle-x', 'text-error'],
+    'Invitation sent.': [icons.circleCheck, 'text-success'],
+    'Checking the invitation…': [icons.loaderCircle, 'motion-safe:animate-spin'],
+    'We couldn’t confirm whether the invitation was sent.': [icons.circleAlert, 'text-warning'],
+    'Invitation wasn’t sent.': [icons.circleX, 'text-error'],
 };
-const statusTone = computed(() => statusTones[props.status] ?? ['i-lucide-circle-minus', '']);
+const statusTone = computed(() => statusTones[props.status] ?? [icons.circleMinus, '']);
 
 async function track(action: NonNullable<typeof pending.value>) {
     pending.value = action;
@@ -102,7 +113,7 @@ function reviewChanges() {
 <template>
     <section v-theme="{ identifier: 'message.calendar-review', context: 'message' }" role="group" :aria-labelledby="titleId" class="calendar-review">
         <p :id="titleId" class="calendar-review-title">
-            <UIcon name="i-lucide-calendar-plus" class="size-4 shrink-0 text-[var(--md-on-surface-variant)]" aria-hidden="true" />
+            <UIcon :name="icons.calendarPlus" class="size-4 shrink-0 text-[var(--md-on-surface-variant)]" aria-hidden="true" />
             <span>{{ status === 'Invitation sent.' ? 'Invitation details' : 'Review invitation' }}</span>
         </p>
         <div class="calendar-review-body">
@@ -133,7 +144,7 @@ function reviewChanges() {
             <template v-else>
                 <p class="calendar-message">{{ invitation.text }}</p>
                 <div v-if="editable" class="calendar-controls calendar-approval">
-                    <UButton :disabled="busy" :loading="busy && pending === 'approve'" icon="i-lucide-send"
+                    <UButton :disabled="busy" :loading="busy && pending === 'approve'" :icon="icons.send"
                         @click="approve">Send invitation</UButton>
                     <UButton :disabled="busy" :loading="busy && pending === 'edit'" color="neutral" variant="outline"
                         :id="editId" aria-label="Edit invitation" @click="startEdit">Edit</UButton>
@@ -148,7 +159,7 @@ function reviewChanges() {
             </p>
             <div v-if="canCheck" class="calendar-controls">
                 <UButton :disabled="busy" :loading="busy && pending === 'check'" color="neutral" variant="outline"
-                    icon="i-lucide-refresh-cw" @click="check">
+                    :icon="icons.refreshCw" @click="check">
                     Check invitation status
                 </UButton>
             </div>

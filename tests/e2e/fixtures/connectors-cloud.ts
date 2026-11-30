@@ -57,7 +57,9 @@ export function startCloudConnectorFixture(control: string, vault: (action: stri
         const validResource = (value: string | null): value is string =>
             value !== null && value.startsWith(origin + '/') && /^\/mcp(?:-[a-z]+)?$/.test(value.slice(origin.length));
         const authorization = request.headers.get('authorization')?.slice(7) ?? '';
-        const account = access.get(authorization) ?? (authorization === 'fixture-pasted-key-cloud-2026' ? 'key-member' : undefined);
+        const pastedKey = authorization === 'fixture-pasted-key-cloud-2026' ||
+            (url.pathname === '/mcp-setup' && authorization === 'fixture-rotated-key-cloud-2026');
+        const account = access.get(authorization) ?? (pastedKey ? 'key-member' : undefined);
         if (url.pathname === '/control' && request.headers.get('x-fixture-control') === control) {
             const action = url.searchParams.get('action');
             if (action === 'redirect-registration') {
@@ -203,7 +205,7 @@ export function startCloudConnectorFixture(control: string, vault: (action: stri
         }
         if (validResource(url.href) && request.method === 'POST') {
             mcpRequests++;
-            if (url.pathname === '/mcp-public' || url.pathname === '/mcp-routing') {
+            if (url.pathname === '/mcp-public' || url.pathname === '/mcp-routing' || url.pathname === '/mcp-addpublic') {
                 const { id, method, params } = await request.json();
                 const hasAuthorization = request.headers.has('authorization');
                 if (url.pathname === '/mcp-public') publicRequests.push({ method, hasAuthorization });

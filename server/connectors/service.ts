@@ -8,7 +8,7 @@ import { containsConnectorKey } from '~/utils/connectors/credential-echo';
 import { serializeConnectorResult } from '~/utils/connectors/connector-result';
 import { CONNECTOR_TOOL_PREFIX } from '~~/shared/chat/connector-tool-names';
 import { cloudConnectorChangedText, cloudConnectorDefinition, cloudConnectorRemoteDefinition, connectorPermission, connectorPermissionUpdate,
-    connectorUncertainResult, discoveredConnectorPermissions, isConnectorRead, mustAskConnectorAction, type CloudConnectorAction, type CloudConnectorInput,
+    connectorUncertainResult, discoveredConnectorPermissions, isConnectorRead, mustAskConnectorAction, type CloudConnectorAction, type CloudConnectorAdd, type CloudConnectorRegistration,
     type CloudConnectorBinding, type CloudConnectorRow, type CloudReadBinding, type ConnectorPermission, type ConnectorRequestCard } from '~~/shared/chat/cloud-connectors';
 import { toolCallFingerprint } from '~~/shared/chat/tool-ledger';
 import { toolDefinitionEquals } from '~~/shared/chat/tool-policy';
@@ -20,7 +20,7 @@ import { assertCalendarReview, authorizeCalendarCard, bookCloudInvitation, calen
 import { actionApprovalReceipt, prepareConnectorApproval, type ActionReview } from './action-approval';
 import { calendarReceipt, claimCalendarAttempt } from './calendar-receipt';
 import { bearer, refreshCredential, revokeCredential } from './oauth';
-import { assertReconnectable, connectedMember, emptyMember, grantsKey, memberKey, openCatalog, openSettings, openVault, readMember, saveMemberCredential, updateCatalog,
+import { assertReconnectable, emptyMember, grantsKey, memberKey, openCatalog, openSettings, openVault, pastedKeyMember, readMember, saveMemberCredential, updateCatalog,
     type Credential, type Member, type Service } from './store';
 
 const maxServices = 24;
@@ -95,8 +95,12 @@ export async function listConnectors(event: H3Event, access: ConnectorAccess) {
     const connectors = await Promise.all(catalog.value.map(async (service): Promise<CloudConnectorRow | null> => {
         if (service.anonymous && service.retired) return null;
         const signIn = !service.anonymous && Boolean(service.clientId || service.autoRegister);
-        const { value: member } = await readMember(settings, access, service);
-        let status: CloudConnectorRow['status'] | undefined;
+        const state = await readMember(settings, access, service).catch((error: unknown) => {
+            if (isError<{ status?: string }>(error) && error.data?.status === 'vault-unavailable') return null;
+            throw error;
+        });
+        const member = state?.value ?? emptyMember;
+        let status: CloudConnectorRow['status'] | undefined = state ? undefined : 'vault-unavailable';
         let disconnectPending = false;
         const lastTestedAt = service.anonymous ? member.lastTestedAt ?? service.lastTestedAt : service.lastTestedAt;
         if (service.anonymous) {
@@ -135,28 +139,58 @@ export async function listConnectors(event: H3Event, access: ConnectorAccess) {
 }
 
 export async function createService(event: H3Event, access: ConnectorAccess,
-    input: CloudConnectorInput) {
+    input: CloudConnectorAdd): Promise<CloudConnectorRegistration> {
     await access.authorize(true);
-    const anonymous = input.signIn === 'none';
-    let url: string;
-    let issuer: string | undefined;
-    try {
-        url = connectorUrl(input.url).href;
-        issuer = anonymous ? undefined : input.issuer?.trim();
-        if (issuer) connectorUrl(issuer);
-    } catch { throw createError({ statusCode: 400, statusMessage: 'Enter a secure web address.' }); }
+    const { requestId, replaces } = input;
+    if (replaces && !requestId) throw changed();
     const settings = openSettings(event, access);
     const catalog = await openCatalog(settings);
-    const registered = catalog.value.filter(service => !service.retired);
-    if (registered.length >= maxServices || registered.some(service => service.url === url))
-        throw createError({ statusCode: 409, statusMessage: 'This workspace already has this connector or has reached its limit.' });
-    const service: Service = { id: randomUUID(), revision: randomUUID(), name: input.name, url,
-        ...(anonymous ? { anonymous: true } : {
-            issuer, clientId: input.clientId, autoRegister: input.signIn === 'members' && !input.clientId ? true : undefined,
-        }),
-        actions: [], selectedActions: [], lastTestedAt: null };
-    await updateCatalog(settings, catalog, [...catalog.value, service]);
-    return { id: service.id };
+    const replay = requestId ? catalog.value.find(item => item.addRequest?.id === requestId &&
+        item.addRequest.userId === access.userId && item.addRequest.replaces === replaces?.id) : undefined;
+    const service = replay ?? await commitNewService();
+    if (service.retired) throw changed();
+    // A failed cleanup can be retried with the same Add request after the catalog commits.
+    if (replaces) await disconnectMember(event, access, replaces.id);
+    const { id, revision, name, url, clientId, issuer } = service;
+    return { id, revision, name, url, clientId, issuer,
+        signIn: service.anonymous ? 'none' : service.autoRegister || clientId ? 'members' : undefined };
+
+    async function commitNewService() {
+        const anonymous = input.signIn === 'none';
+        let url: string;
+        let issuer: string | undefined;
+        try {
+            url = connectorUrl(input.url).href;
+            issuer = anonymous ? undefined : input.issuer?.trim();
+            if (issuer) connectorUrl(issuer);
+        } catch { throw createError({ statusCode: 400, statusMessage: 'Enter a secure web address.' }); }
+        const service: Service = { id: randomUUID(), revision: randomUUID(), name: input.name, url,
+            ...(anonymous ? { anonymous: true } : {
+                issuer, clientId: input.clientId, autoRegister: input.signIn === 'members' && !input.clientId ? true : undefined,
+            }),
+            addRequest: requestId ? { id: requestId, userId: access.userId, replaces: replaces?.id } : undefined,
+            actions: [], selectedActions: [], lastTestedAt: null };
+        const assertRoom = (services: Service[]) => {
+            const registered = services.filter(item => !item.retired && item.id !== replaces?.id);
+            if (registered.length >= maxServices || registered.some(item => item.url === url))
+                throw createError({ statusCode: 409, statusMessage: 'This workspace already has this connector or has reached its limit.' });
+        };
+        if (replaces) {
+            await withMemberOperation(event, access, replaces.id, async ({ service: previous, catalog, settings }, assertLease) => {
+                if (previous.revision !== replaces.revision || previous.actions.length ||
+                    previous.addRequest?.id !== requestId || previous.addRequest?.userId !== access.userId) throw changed();
+                assertRoom(catalog.value);
+                const retired = { ...previous, retired: true as const, revision: randomUUID() };
+                await access.authorize(true);
+                await assertLease();
+                await updateCatalog(settings, catalog, [...catalog.value.map(item => item.id === previous.id ? retired : item), service]);
+            });
+        } else {
+            assertRoom(catalog.value);
+            await updateCatalog(settings, catalog, [...catalog.value, service]);
+        }
+        return service;
+    }
 }
 
 export async function renameService(event: H3Event, access: ConnectorAccess, id: string, revision: string, name: string) {
@@ -340,7 +374,7 @@ async function runMcp<T>(service: Service, accessToken: string | undefined, auth
     }
 }
 
-export async function savePastedKey(event: H3Event, access: ConnectorAccess, id: string, key: string, signal: AbortSignal) {
+export async function savePastedKey(event: H3Event, access: ConnectorAccess, id: string, key: string, signal: AbortSignal, replacement?: CloudConnectorBinding) {
     return withMemberOperation(event, access, id, async ({ service, member, setMember }, assertLease) => {
         if (service.anonymous) throw denied();
         const current = await member();
@@ -348,8 +382,16 @@ export async function savePastedKey(event: H3Event, access: ConnectorAccess, id:
             throw createError({ statusCode: 400, statusMessage: 'Enter a valid key separately from the web address.' });
         const vault = openVault(access, id);
         const meta = await vault.inspect();
-        assertReconnectable(current.value, meta);
+        if (replacement) {
+            if (current.value.status !== 'connected' || replacement.grant !== current.value.grant ||
+                replacement.revision !== service.revision || meta?.state !== 'available') throw changed();
+            const { credential } = await vault.resolve(meta.ref);
+            if (credential?.grant !== replacement.grant) throw changed();
+            if (credential.oauth) throw createError({ statusCode: 400,
+                statusMessage: 'Disconnect your signed-in account before using a key.' });
+        } else assertReconnectable(current.value, meta);
         const authorize = async () => {
+            signal.throwIfAborted();
             await access.authorize();
             if ((await member()).raw !== current.raw ||
                 (await getConnector(event, access, id)).service.revision !== service.revision) throw changed();
@@ -366,9 +408,29 @@ export async function savePastedKey(event: H3Event, access: ConnectorAccess, id:
                 throw createError({ statusCode: 400, statusMessage: 'That key didn’t work. Check it and try again.' });
             throw error;
         }
-        const next = connectedMember(current.value, null, null);
-        await saveMemberCredential(vault, { accessToken: key, grant: next.grant! },
-            meta?.ref.revision ?? 0, current, next, setMember, authorize);
+        const grant = randomUUID();
+        const next = pastedKeyMember(current.value, grant);
+        const credential = { accessToken: key, grant };
+        const revision = meta?.ref.revision ?? 0;
+        if (!replacement) {
+            await saveMemberCredential(vault, credential, revision, current, next, setMember, authorize);
+            return;
+        }
+        const pending = { ...current.value, replacementGrant: grant };
+        await authorize();
+        await setMember(current.raw, pending);
+        try {
+            await vault.put(credential, revision);
+        } finally {
+            // The credential and matching grant remain usable even if we can't
+            // compact the transition now, or the vault's response was lost.
+            await (async () => {
+                const settled = await member();
+                if (settled.raw !== JSON.stringify(pending)) return;
+                await assertLease();
+                await setMember(settled.raw, settled.value);
+            })().catch(() => undefined);
+        }
     });
 }
 

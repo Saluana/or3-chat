@@ -23,7 +23,7 @@ import { assistantTranscriptData } from '~/utils/chat/transcript';
 import { createForegroundGenerationLease } from '~/utils/chat/generation-lease';
 import { resolveOpenRouterLegacySelection, openRouterToolCapability } from '~~/shared/openrouter/selection';
 import { resolveReasoningConfig } from '~~/shared/openrouter/reasoning';
-import { toolDefinitionEquals } from '~~/shared/chat/tool-policy';
+import { isReadOnlyTool, toolDefinitionEquals } from '~~/shared/chat/tool-policy';
 import { cloudConnectorBindingEquals } from '~~/shared/chat/cloud-connectors';
 import { ChatContextAdmissionError, contextAdmissionFailureReason, type ContextRequestPolicy } from '~~/shared/chat/context-budget';
 import { DELEGATE_CHAT_TOOL } from '~~/shared/chat/delegation';
@@ -123,9 +123,11 @@ export function createNativeRecovery(ports: {
         } else if (checkpoint.project_fingerprint) return unavailable('The saved chat changed projects. Prepare a fresh request.');
         const filterProjectTools = (tools: import('~/utils/chat/types').ToolDefinition[]) =>
             filterTurnTools(tools, modelId, { project: requestScope.projectContext?.settings, cloud: cloudMode.value });
-        const advertisedToolDefs = openRouterToolCapability(metadata) === 'unsupported' ? []
+        const readOnlyRetry = checkpoint.input.retryReadOnly === true;
+        const getAdvertisedTools = async () => openRouterToolCapability(metadata) === 'unsupported' ? []
             : filterProjectTools(useToolRegistry().getEnabledDefinitions({ workspaceId: requestScope.workspaceId, threadId: checkpoint.thread_id }, await readChatToolPreferences(db, checkpoint.thread_id))
-                .filter(tool => !ports.excludedTools?.includes(tool.function.name)));
+                .filter(tool => (!readOnlyRetry || isReadOnlyTool(tool)) && !ports.excludedTools?.includes(tool.function.name)));
+        const advertisedToolDefs = await getAdvertisedTools();
         if (advertisedToolDefs.length !== checkpoint.tools.length || advertisedToolDefs.some((tool, index) => {
             const saved = checkpoint.tools[index]!;
             return !toolDefinitionEquals(tool, saved) || !cloudConnectorBindingEquals(tool.ui?.cloudConnector, saved.ui?.cloudConnector);
@@ -133,12 +135,13 @@ export function createNativeRecovery(ports: {
             return unavailable('The saved attempt’s tools changed or this model cannot use them. Restore its tools or edit the draft for a new request.');
         const connectorForeground = (cloudMode.value || preference.experimentalToolRouting) &&
             advertisedToolDefs.some(tool => isConnectorToolName(tool.function.name));
-        let enabledToolDefs = await placeHistoryTools(structuredClone(advertisedToolDefs), { background: !connectorForeground && !ports.forceForeground && !projectId && ports.backgroundAllowed(), threadId: checkpoint.thread_id, signal });
+        const forceForeground = readOnlyRetry || connectorForeground || ports.forceForeground;
+        let enabledToolDefs = await placeHistoryTools(structuredClone(advertisedToolDefs), { background: !forceForeground && !projectId && ports.backgroundAllowed(), threadId: checkpoint.thread_id, signal });
         const hasBrowserTools = enabledToolDefs.some((tool) => tool.runtime === 'client');
-        const browserToolCapability = connectorForeground || ports.forceForeground || !hasBrowserTools || !ports.backgroundAllowed()
+        const browserToolCapability = forceForeground || !hasBrowserTools || !ports.backgroundAllowed()
             ? undefined : await getBackgroundClientToolCapability(signal);
         const bridgeReady = !browserToolCapability || browserToolCapability.available;
-        const modalities = getChatModalities(readiness.metadata); const allowBackgroundStreaming = !connectorForeground && !ports.forceForeground && !projectId && ports.backgroundAllowed() && bridgeReady && modalities.length === 1 && modalities[0] === 'text';
+        const modalities = getChatModalities(readiness.metadata); const allowBackgroundStreaming = !forceForeground && !projectId && ports.backgroundAllowed() && bridgeReady && modalities.length === 1 && modalities[0] === 'text';
         enabledToolDefs = placeServerModelSearch(enabledToolDefs, allowBackgroundStreaming && browserToolCapability?.serverModelSearch === true);
         const foregroundToolDefs = enabledToolDefs.filter((tool) => tool.runtime !== 'server');
         const contextPolicy: ContextRequestPolicy = { model: readiness.metadata, source: readiness.source,
@@ -162,9 +165,7 @@ export function createNativeRecovery(ports: {
                 error: error.message, userMessageId: userDbMsg.id, assistantMessageId: savedAssistant.id };
         }
         if (!owns()) return { status: 'aborted', requestId, reason: 'aborted' };
-        if (JSON.stringify(advertisedToolDefs) !== JSON.stringify(openRouterToolCapability(metadata) === 'unsupported' ? []
-            : filterProjectTools(useToolRegistry().getEnabledDefinitions({ workspaceId: requestScope.workspaceId, threadId: checkpoint.thread_id }, await readChatToolPreferences(db, checkpoint.thread_id))
-                .filter(tool => !ports.excludedTools?.includes(tool.function.name)))))
+        if (JSON.stringify(advertisedToolDefs) !== JSON.stringify(await getAdvertisedTools()))
             return unavailable('Tool selection changed during recovery. Retry the saved attempt again.');
         const newStreamId = newId();
         const reset = await db.transaction('rw', [...new Set([...getWriteTxTableNames(db, 'messages', { includeTombstones: true }), 'threads', 'projects', 'posts', 'chat_request_recoveries'])], async () => {
@@ -191,7 +192,8 @@ export function createNativeRecovery(ports: {
         ports.onAdmitted(requestScope, userDbMsg.id, assistantDbMsg.id, newStreamId);
         return await ports.execute({ requestScope, userDbMsg, assistantDbMsg, newStreamId, modelId, orMessages, modalities, reasoning, contextPolicy,
             enabledToolDefs, foregroundToolDefs, allowBackgroundStreaming, delegationDefaults, durableDelegation, startedAt: Date.now(),
-            recoveryInput: { ...checkpoint.input, ...params, content: checkpoint.input.content }, projectQuery: checkpoint.project_query, advertisedToolDefs,
+            recoveryInput: { ...checkpoint.input, ...params, content: checkpoint.input.content, retryReadOnly: checkpoint.input.retryReadOnly },
+            projectQuery: checkpoint.project_query, advertisedToolDefs,
             capturedPreference: preference });
     }
 

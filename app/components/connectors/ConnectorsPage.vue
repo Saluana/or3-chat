@@ -1,14 +1,35 @@
 <script setup lang="ts">
-import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue';
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, useId, watch, reactive } from 'vue';
 import { useElementSize } from '@vueuse/core';
 import DashboardListRow from '~/components/dashboard/DashboardListRow.vue';
 import { DASHBOARD_SUBPAGE_KEY } from '~/core/dashboard/dashboard-navigation-types';
 import { useConnectors, type ConnectorTestStatus } from '~/composables/connectors/useConnectors';
-import { connectorPermissionSchema } from '~~/shared/chat/cloud-connectors';
+import { connectorPermissionSchema, type CloudConnectorInput, type CloudConnectorRegistration } from '~~/shared/chat/cloud-connectors';
+import { addCloudConnectorRegistration, cloudCalendarOwner } from '~/utils/connectors/cloud-client';
+import { containsConnectorKey } from '~/utils/connectors/credential-echo';
 import { useIcon } from '~/composables/useIcon';
 import ConnectorKeyForm from './ConnectorKeyForm.vue';
 import { connectorCheckMessage, connectorErrorMessage, connectorLastUsed, connectorStatusBadge, savedSignInsFirst } from './connector-status';
 import { connectorActionChip, connectorActionCopy, isMicrosoftLearn, microsoftLearn } from '~/utils/connectors/preset';
+const icons = reactive({
+    bookOpen: useIcon('ui.book'),
+    calendar: useIcon('ui.calendar'),
+    clock: useIcon('ui.clock'),
+    code: useIcon('connectors.code'),
+    ellipsis: useIcon('ui.more'),
+    fileText: useIcon('connectors.file'),
+    keyRound: useIcon('connectors.key'),
+    loaderCircle: useIcon('ui.loading'),
+    pencil: useIcon('ui.edit'),
+    play: useIcon('connectors.test'),
+    plus: useIcon('ui.plus'),
+    search: useIcon('ui.search'),
+    send: useIcon('connectors.send'),
+    settings2: useIcon('ui.settings'),
+    sparkles: useIcon('ui.sparkles'),
+    trash2: useIcon('ui.trash'),
+    unplug: useIcon('connectors.disconnect'),
+});
 
 type Connector = ReturnType<typeof useConnectors>['connectors']['value'][number];
 
@@ -25,6 +46,9 @@ onMounted(() => {
     if (outcome === 'vault-unavailable') signInError.value = 'Saved sign-ins are temporarily unavailable. Try again.';
 });
 const backIcon = useIcon('ui.chevron.left');
+const chevronUpIcon = useIcon('ui.chevron.up');
+const chevronDownIcon = useIcon('ui.chevron.down');
+const shieldIcon = useIcon('ui.shield');
 const formId = useId();
 const addRowId = `${formId}-add`;
 const cardId = (id: string) => `${formId}-connector-${id}`;
@@ -45,17 +69,20 @@ watch(configuring, current => {
     if (view.value === 'configure' && !current) view.value = 'list';
 });
 onBeforeUnmount(() => {
+    addSession++;
     if (subpage) subpage.value = null;
 });
 
-async function openConfigure(id: string) {
+async function openConfigure(id: string, focusSignIn = false) {
     configuringId.value = id;
     confirmingRemove.value = null;
     editDetails.value = null;
     replacingKey.value = false;
     view.value = 'configure';
     await nextTick();
-    document.getElementById(cardId(id))?.focus();
+    const card = document.getElementById(cardId(id));
+    const signIn = focusSignIn ? card?.querySelector<HTMLButtonElement>('form button[type="submit"]') : null;
+    (signIn ?? card)?.focus();
 }
 
 async function closeConfigure() {
@@ -179,6 +206,12 @@ function showKeyForm(connector: Connector) {
         || connector.status === 'sign-in-expired');
 }
 
+function canReplaceKey(connector: Connector) {
+    if (connector.cloud) return !connector.anonymous && !!connector.grant && !connector.accountId
+        && !connector.disconnectPending && connector.status !== 'sign-in-expired' && connector.status !== 'vault-unavailable';
+    return connector.requiresKey && !connector.missingKey;
+}
+
 function canDisconnect(connector: Connector) {
     return connector.disconnectPending || (connector.cloud ? !!connector.grant : connector.status !== 'disconnected');
 }
@@ -228,12 +261,12 @@ function enabledActions(connector: Connector) {
 
 function actionIcon(label: string) {
     const text = label.toLowerCase();
-    if (/send|invit|message|post/.test(text)) return 'i-lucide-send';
-    if (/time|calendar|schedul/.test(text)) return 'i-lucide-calendar';
-    if (/code/.test(text)) return 'i-lucide-code';
-    if (/search|find|look/.test(text)) return 'i-lucide-search';
-    if (/read|page|document|file|note/.test(text)) return 'i-lucide-file-text';
-    return 'i-lucide-sparkles';
+    if (/send|invit|message|post/.test(text)) return icons.send;
+    if (/time|calendar|schedul/.test(text)) return icons.calendar;
+    if (/code/.test(text)) return icons.code;
+    if (/search|find|look/.test(text)) return icons.search;
+    if (/read|page|document|file|note/.test(text)) return icons.fileText;
+    return icons.sparkles;
 }
 
 function canTest(connector: Connector) {
@@ -247,11 +280,11 @@ type MenuItem = { label: string; icon: string; color?: 'error'; disabled?: boole
 function moreItems(connector: Connector) {
     const everyday: MenuItem[] = [];
     if (!connector.retired && (canTest(connector) || connector.testing)) everyday.push({ label: connector.testing ? 'Checking…' : 'Test',
-        icon: 'i-lucide-play', disabled: connector.testing, onSelect: () => void test(connector) });
+        icon: icons.play, disabled: connector.testing, onSelect: () => void test(connector) });
     if (canDisconnect(connector)) everyday.push({ label: connector.disconnectPending ? 'Retry disconnecting' : 'Disconnect',
-        icon: 'i-lucide-unplug', onSelect: () => void disconnect(connector) });
+        icon: icons.unplug, onSelect: () => void disconnect(connector) });
     const removal: MenuItem[] = canRemove(connector)
-        ? [{ label: 'Remove', icon: 'i-lucide-trash-2', color: 'error', onSelect: () => { confirmingRemove.value = connector.id; } }]
+        ? [{ label: 'Remove', icon: icons.trash2, color: 'error', onSelect: () => { confirmingRemove.value = connector.id; } }]
         : [];
     return [everyday, removal].filter(group => group.length);
 }
@@ -263,7 +296,7 @@ const draft = ref({ name: '', url: '', auth: 'none' as SignIn, key: '', clientId
 const signInOptions = computed(() => cloudMode.value
     ? [
         { value: 'members' as const, label: 'Each person signs in', description: 'People connect their own account before using it.' },
-        { value: 'none' as const, label: 'No sign-in needed', description: 'Everyone in this workspace can use it right away.' },
+        { value: 'none' as const, label: 'No sign-in needed', description: 'People can use it after the connection is checked.' },
     ]
     : [
         { value: 'none' as const, label: 'No key needed', description: 'The service is open to anyone with its address.' },
@@ -271,6 +304,8 @@ const signInOptions = computed(() => cloudMode.value
     ]);
 const showSignInSettings = ref(false);
 const addedId = ref<string | null>(null);
+let addedCloudSettings: CloudConnectorRegistration | undefined;
+let cloudAddRequestId: string | undefined;
 const addMessage = ref('');
 const addBusy = ref(false);
 const added = computed(() => connectors.value.find(item => item.id === addedId.value));
@@ -294,6 +329,8 @@ async function openAdd(preset = false) {
         clientId: '', issuer: '', trusted: false };
     showSignInSettings.value = false;
     addedId.value = null;
+    addedCloudSettings = undefined;
+    cloudAddRequestId = cloudMode.value ? crypto.randomUUID() : undefined;
     addMessage.value = '';
     addBusy.value = false;
     keyEdited = false;
@@ -305,6 +342,7 @@ async function openAdd(preset = false) {
 
 async function closeAdd(focusId?: string) {
     addSession++;
+    draft.value.key = '';
     view.value = 'list';
     await nextTick();
     document.getElementById(focusId ?? (returnToPreset && offerPreset.value ? formId + '-preset' : addRowId))?.focus();
@@ -315,9 +353,9 @@ function cancelAdd() {
     return closeAdd(added.value ? tileId(added.value.id) : undefined);
 }
 
-watch(cloudMode, () => {
+watch([cloudMode, cloudCalendarOwner], () => {
     if (view.value !== 'list') void closeAdd();
-});
+}, { flush: 'sync' });
 
 function editDraft() {
     draftEdits++;
@@ -329,26 +367,82 @@ function editKey() {
     editDraft();
 }
 
+const parseDraftUrl = (url: string) => URL.canParse(url) ? new URL(url) : null;
+watch(() => draft.value.url, (url, previous) => {
+    if (!cloudMode.value || parseDraftUrl(url)?.origin === parseDraftUrl(previous)?.origin) return;
+    draft.value.key = '';
+    draft.value.trusted = false;
+}, { flush: 'sync' });
+
+function sameCloudDestination(registered: CloudConnectorRegistration, input: CloudConnectorInput) {
+    return registered.url === parseDraftUrl(input.url)?.href && registered.signIn === input.signIn &&
+        registered.clientId === input.clientId && registered.issuer === input.issuer;
+}
+
+async function submitCloudDraft(current: () => boolean) {
+    const memberSignIn = draft.value.auth === 'members';
+    const key = memberSignIn ? draft.value.key.trim() : '';
+    const settings: CloudConnectorInput = {
+        name: draft.value.name.trim(),
+        url: draft.value.url.trim(),
+        signIn: memberSignIn ? 'members' : 'none',
+        clientId: memberSignIn ? draft.value.clientId.trim() || undefined : undefined,
+        issuer: memberSignIn && draft.value.clientId.trim() ? draft.value.issuer.trim() || undefined : undefined,
+    };
+    // Check form details before they enter the workspace catalog.
+    if (containsConnectorKey(Object.values(settings), key)) throw new Error('Enter the key separately.');
+
+    let registration = addedCloudSettings;
+    if (!registration || !sameCloudDestination(registration, settings)) {
+        const replaces = registration && { id: registration.id, revision: registration.revision };
+        registration = await addCloudConnectorRegistration({ ...settings, requestId: cloudAddRequestId, replaces });
+        if (!current()) return;
+        addedId.value = registration.id;
+        addedCloudSettings = registration;
+        // An earlier submission may have committed before its response was lost.
+        if (!sameCloudDestination(registration, settings) || registration.name !== settings.name)
+            throw new Error('The previous Add finished. Select Add again to apply your changes.');
+    } else if (registration.name !== settings.name) {
+        try {
+            await connectorsApi.renameCloudConnector(registration.id, settings.name, registration.revision);
+        } catch (failure) {
+            if (!current()) return;
+            // The mutation reloads the catalog even when the rename response is lost.
+            const refreshed = added.value;
+            if (error.value || !refreshed?.cloud || refreshed.retired) throw failure;
+            addedCloudSettings = { ...registration, name: refreshed.name, revision: refreshed.revision };
+            if (refreshed.name !== settings.name) throw failure;
+        }
+        if (!current()) return;
+        addedCloudSettings = { ...registration, name: settings.name, revision: added.value?.revision ?? registration.revision };
+    }
+    const { id } = registration;
+
+    // An empty key hands off to account sign-in, or retries discovery if the key was already saved.
+    const connector = added.value;
+    const needsSignIn = memberSignIn && !key && !(connector?.cloud && connector.grant);
+    if (!needsSignIn) {
+        if (key) {
+            const replacement = connector?.cloud && connector.grant && canReplaceKey(connector)
+                ? { revision: connector.revision, grant: connector.grant } : undefined;
+            await connectorsApi.reconnect(id, { key, replacement });
+            if (!current()) return;
+            draft.value.key = '';
+        }
+        const status = await connectorsApi.testConnector(id);
+        if (!current()) return;
+        if (status !== 'ready') {
+            addMessage.value = connectorCheckMessage(status, settings.name, Boolean(key)) ||
+                `Couldn’t test ${settings.name}. Try again.`;
+            return;
+        }
+    }
+    if (!added.value) throw new Error(`Couldn’t load ${settings.name}. Try again.`);
+    await openConfigure(id, needsSignIn && added.value.signIn);
+}
+
 async function submitDraft() {
     if (!canSubmit.value) return;
-    if (cloudMode.value) {
-        const session = addSession;
-        addBusy.value = true;
-        addMessage.value = '';
-        try {
-            const anonymous = draft.value.auth === 'none';
-            await connectorsApi.addCloudConnector({ name: draft.value.name, url: draft.value.url,
-                signIn: anonymous ? 'none' : 'members',
-                clientId: anonymous ? undefined : draft.value.clientId.trim() || undefined,
-                issuer: anonymous ? undefined : draft.value.issuer.trim() || undefined });
-            if (session === addSession) await closeAdd();
-        } catch (caught) {
-            if (session === addSession) addMessage.value = connectorErrorMessage(caught, 'Couldn’t add this connector. Try again.');
-        } finally {
-            if (session === addSession) addBusy.value = false;
-        }
-        return;
-    }
     const session = addSession;
     const edits = draftEdits;
     const current = () => session === addSession && edits === draftEdits;
@@ -358,6 +452,10 @@ async function submitDraft() {
     // "No key needed" checks anonymously; an untouched empty key field reuses the verified key.
     const key = draft.value.auth === 'none' ? '' : draft.value.key.trim() || keyEdited ? draft.value.key : undefined;
     try {
+        if (cloudMode.value) {
+            await submitCloudDraft(current);
+            return;
+        }
         // Retrying after an edit updates the connector this form already created.
         const settings = { name: draft.value.name, url: draft.value.url, key };
         const id = added.value
@@ -430,7 +528,7 @@ async function submitDraft() {
                             size="sm"
                             color="neutral"
                             variant="outline"
-                            icon="i-lucide-play"
+                            :icon="icons.play"
                             label="Test"
                             :aria-label="`Test ${connector.name}`"
                             :loading="connector.testing"
@@ -444,11 +542,11 @@ async function submitDraft() {
                     </div>
                 </div>
 
-                <div v-if="canManage && !connector.retired" class="dashboard-list">
+                <div v-if="!connector.retired && (canManage || canReplaceKey(connector))" class="dashboard-list">
                     <DashboardListRow
-                        v-if="!editDetails && !replacingKey"
+                        v-if="canManage && !editDetails && !replacingKey"
                         :id="`${formId}-edit-details`"
-                        icon="i-lucide-pencil"
+                        :icon="icons.pencil"
                         label="Edit details"
                         aria-label="Edit details"
                         :description="connector.cloud ? 'Change the name' : 'Change the name or web address'"
@@ -467,7 +565,8 @@ async function submitDraft() {
                                 :disabled="editDetails.busy" :aria-describedby="`${formId}-edit-url-note`" />
                             <p :id="`${formId}-edit-url-note`" class="connectors-hint">
                                 {{ connector.cloud ? 'To change the address, remove this connector and add it again.'
-                                    : 'Changing the address clears the saved key and turns this connector off in every chat.' }}
+                                    : connector.requiresKey ? 'Changing the address clears the saved key and turns this connector off in every chat.'
+                                    : 'Changing the address turns this connector off in every chat.' }}
                             </p>
                         </div>
                         <p v-if="editDetails.error" class="connectors-hint text-error" role="alert">{{ editDetails.error }}</p>
@@ -478,9 +577,9 @@ async function submitDraft() {
                         </div>
                     </form>
                     <DashboardListRow
-                        v-if="!editDetails && !replacingKey && !connector.cloud && connector.requiresKey && !connector.missingKey"
+                        v-if="!editDetails && !replacingKey && canReplaceKey(connector)"
                         :id="`${formId}-replace-key`"
-                        icon="i-lucide-key-round"
+                        :icon="icons.keyRound"
                         label="Replace key"
                         @click="setReplacingKey(true)"
                     />
@@ -503,16 +602,18 @@ async function submitDraft() {
                                     {{ connectorActionCopy(connector, action).description }}
                                 </span>
                             </span>
-                            <select
-                                class="rounded-md border border-default bg-default px-2 py-1 text-sm"
-                                :value="action.workspaceMode"
-                                :aria-label="connectorActionCopy(connector, action).label"
-                                @change="changePermission(connector, action.name, $event)"
-                            >
-                                <option value="auto" :disabled="action.alwaysAsk">Runs automatically</option>
-                                <option value="ask">{{ action.alwaysAsk ? 'Asks every time' : 'Asks first' }}</option>
-                                <option value="off">Off</option>
-                            </select>
+                            <span class="connectors-select">
+                                <select
+                                    :value="action.workspaceMode"
+                                    :aria-label="connectorActionCopy(connector, action).label"
+                                    @change="changePermission(connector, action.name, $event)"
+                                >
+                                    <option value="auto" :disabled="action.alwaysAsk">Runs automatically</option>
+                                    <option value="ask">{{ action.alwaysAsk ? 'Asks every time' : 'Asks first' }}</option>
+                                    <option value="off">Off</option>
+                                </select>
+                                <UIcon :name="chevronDownIcon" class="connectors-select-icon" aria-hidden="true" />
+                            </span>
                         </label>
                     </div>
                 </section>
@@ -539,7 +640,7 @@ async function submitDraft() {
                 <div v-if="showFooter(connector)" class="dashboard-list">
                     <DashboardListRow
                         v-if="canDisconnect(connector)"
-                        icon="i-lucide-unplug"
+                        :icon="icons.unplug"
                         :label="connector.disconnectPending ? 'Retry disconnecting' : 'Disconnect'"
                         :description="connector.cloud ? 'Signs you out of this service' : 'Stops chats from using it until you reconnect'"
                         :aria-label="connector.disconnectPending ? `Retry disconnecting ${connector.name}` : `Disconnect ${connector.name}`"
@@ -556,7 +657,7 @@ async function submitDraft() {
                     <DashboardListRow
                         v-else-if="canRemove(connector)"
                         danger
-                        icon="i-lucide-trash-2"
+                        :icon="icons.trash2"
                         label="Remove"
                         :aria-label="`Remove ${connector.name}`"
                         @click="confirmingRemove = connector.id"
@@ -591,13 +692,13 @@ async function submitDraft() {
                                 <UBadge size="md" variant="soft" :color="connectorStatusBadge[connector.status].color">
                                     {{ connectorStatusBadge[connector.status].label }}
                                 </UBadge>
-                                <UIcon v-if="connector.testing" name="i-lucide-loader-circle" class="size-4 animate-spin" aria-hidden="true" />
+                                <UIcon v-if="connector.testing" :name="icons.loaderCircle" class="size-4 animate-spin" aria-hidden="true" />
                                 <span v-if="connector.testing" class="sr-only">Checking {{ connector.name }}</span>
                             </span>
                         </div>
                         <span v-if="connector.account" class="connectors-tile-account">Signed in as {{ connector.account }}</span>
                         <span class="connectors-tile-meta">
-                            <UIcon name="i-lucide-clock" class="size-3.5 shrink-0" aria-hidden="true" />
+                            <UIcon :name="icons.clock" class="size-3.5 shrink-0" aria-hidden="true" />
                             <time
                                 v-if="connector.lastUsedAt"
                                 :datetime="new Date(connector.lastUsedAt).toISOString()"
@@ -614,7 +715,7 @@ async function submitDraft() {
                             size="sm"
                             color="neutral"
                             :variant="narrow ? 'ghost' : 'outline'"
-                            icon="i-lucide-settings-2"
+                            :icon="icons.settings2"
                             :label="narrow ? undefined : 'Configure'"
                             :square="narrow"
                             :aria-label="`Configure ${connector.name}`"
@@ -625,7 +726,7 @@ async function submitDraft() {
                                 size="sm"
                                 color="neutral"
                                 variant="ghost"
-                                icon="i-lucide-ellipsis"
+                                :icon="icons.ellipsis"
                                 class="connectors-more"
                                 :aria-label="`More for ${connector.name}`"
                             />
@@ -655,7 +756,7 @@ async function submitDraft() {
                 </h3>
                 <div class="connectors-offers">
                     <div class="connectors-tile connectors-offer">
-                        <span class="connectors-logo" aria-hidden="true"><UIcon name="i-lucide-book-open" class="size-5" /></span>
+                        <span class="connectors-logo" aria-hidden="true"><UIcon :name="icons.bookOpen" class="size-5" /></span>
                         <div class="connectors-tile-body">
                             <span class="connectors-tile-name">{{ microsoftLearn.name }}</span>
                             <span class="connectors-tile-account">{{ microsoftLearn.task }}</span>
@@ -683,7 +784,7 @@ async function submitDraft() {
                 <div class="dashboard-list">
                     <DashboardListRow
                         :id="addRowId"
-                        icon="i-lucide-plus"
+                        :icon="icons.plus"
                         label="Add a custom connector"
                         description="Connect a service by its web address"
                         @click="openAdd()"
@@ -704,6 +805,7 @@ async function submitDraft() {
                         placeholder="Team Notes"
                         :maxlength="120"
                         autocomplete="off"
+                        :disabled="cloudMode && addBusy"
                         @update:model-value="editDraft"
                     />
                 </div>
@@ -718,70 +820,82 @@ async function submitDraft() {
                         autocomplete="off"
                         spellcheck="false"
                         :aria-describedby="`${formId}-url-note`"
+                        :disabled="cloudMode && addBusy"
                         @update:model-value="editDraft"
                     />
-                    <p :id="`${formId}-url-note`" class="connectors-hint">The address the service gives you for connecting apps.</p>
+                    <p :id="`${formId}-url-note`" class="connectors-hint">
+                        {{ cloudMode && addedId ? 'Changing the web address or sign-in settings replaces this connector.'
+                            : 'The address the service gives you for connecting apps.' }}
+                    </p>
                 </div>
 
-                <fieldset class="connectors-field">
+                <fieldset class="connectors-field" :disabled="cloudMode && addBusy">
                     <legend class="connectors-label connectors-legend">Sign-in</legend>
                     <div class="connectors-choice-list">
-                        <label v-for="option in signInOptions" :key="option.value" class="connectors-choice">
-                            <input
-                                v-model="draft.auth"
-                                type="radio"
-                                :name="`${formId}-auth`"
-                                :value="option.value"
-                                class="connectors-choice-radio"
-                                @change="editDraft"
-                            >
-                            <span class="connectors-choice-text">
-                                <span class="connectors-choice-title">{{ option.label }}</span>
-                                <span class="connectors-choice-description">{{ option.description }}</span>
-                            </span>
-                        </label>
-                    </div>
-                    <template v-if="!cloudMode && draft.auth === 'key'">
-                        <label :for="`${formId}-key`" class="sr-only">Key</label>
-                        <UInput
-                            :id="`${formId}-key`"
-                            v-model="draft.key"
-                            type="password"
-                            autocomplete="off"
-                            spellcheck="false"
-                            placeholder="Paste the key"
-                            :aria-describedby="`${formId}-key-note`"
-                            @update:model-value="editKey"
-                        />
-                        <p :id="`${formId}-key-note`" class="connectors-hint">
-                            Kept only while this tab is open. After a reload, you’ll enter it again.
-                        </p>
-                    </template>
-                    <template v-if="cloudMode && draft.auth === 'members'">
-                        <button
-                            type="button"
-                            class="connectors-disclosure"
-                            :aria-expanded="showSignInSettings"
-                            :aria-controls="`${formId}-sign-in`"
-                            @click="showSignInSettings = !showSignInSettings"
-                        >
-                            Advanced sign-in settings
-                            <UIcon :name="showSignInSettings ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'" class="size-3.5" aria-hidden="true" />
-                        </button>
-                        <div v-show="showSignInSettings" :id="`${formId}-sign-in`" class="connectors-field">
-                            <label :for="`${formId}-client`" class="connectors-label">Sign-in client ID <span class="font-normal opacity-70">(optional)</span></label>
-                            <UInput :id="`${formId}-client`" v-model="draft.clientId" autocomplete="off" spellcheck="false" />
-                            <template v-if="draft.clientId.trim()">
-                                <label :for="`${formId}-issuer`" class="connectors-label">Sign-in web address <span class="font-normal opacity-70">(if different)</span></label>
-                                <UInput :id="`${formId}-issuer`" v-model="draft.issuer" type="url" autocomplete="off" spellcheck="false" />
-                            </template>
+                        <div v-for="option in signInOptions" :key="option.value" class="connectors-choice-item">
+                            <label class="connectors-choice">
+                                <input
+                                    v-model="draft.auth"
+                                    type="radio"
+                                    :name="`${formId}-auth`"
+                                    :value="option.value"
+                                    class="connectors-choice-radio"
+                                    @change="editDraft"
+                                >
+                                <span class="connectors-choice-text">
+                                    <span class="connectors-choice-title">{{ option.label }}</span>
+                                    <span class="connectors-choice-description">{{ option.description }}</span>
+                                </span>
+                            </label>
+                            <!-- What the chosen option needs sits inside it, aligned with its text. -->
+                            <div v-if="option.value !== 'none' && draft.auth === option.value" class="connectors-choice-detail">
+                                <div class="connectors-field">
+                                    <label :for="`${formId}-key`" class="connectors-label">
+                                        <template v-if="cloudMode">Your key <span class="connectors-label-note">(optional)</span></template>
+                                        <template v-else>Key</template>
+                                    </label>
+                                    <UInput
+                                        :id="`${formId}-key`"
+                                        v-model="draft.key"
+                                        type="password"
+                                        autocomplete="off"
+                                        spellcheck="false"
+                                        :aria-describedby="`${formId}-key-note`"
+                                        @update:model-value="editKey"
+                                    />
+                                    <p :id="`${formId}-key-note`" class="connectors-hint">
+                                        {{ cloudMode ? 'If you have one. Otherwise, sign in after adding.'
+                                            : 'Kept only while this tab is open. After a reload, you’ll enter it again.' }}
+                                    </p>
+                                </div>
+                                <template v-if="cloudMode">
+                                    <button
+                                        type="button"
+                                        class="connectors-disclosure"
+                                        :aria-expanded="showSignInSettings"
+                                        :aria-controls="`${formId}-sign-in`"
+                                        @click="showSignInSettings = !showSignInSettings"
+                                    >
+                                        Advanced sign-in settings
+                                        <UIcon :name="showSignInSettings ? chevronUpIcon : chevronDownIcon" class="size-3.5" aria-hidden="true" />
+                                    </button>
+                                    <div v-show="showSignInSettings" :id="`${formId}-sign-in`" class="connectors-field">
+                                        <label :for="`${formId}-client`" class="connectors-label">Sign-in client ID <span class="connectors-label-note">(optional)</span></label>
+                                        <UInput :id="`${formId}-client`" v-model="draft.clientId" autocomplete="off" spellcheck="false" />
+                                        <template v-if="draft.clientId.trim()">
+                                            <label :for="`${formId}-issuer`" class="connectors-label">Sign-in web address <span class="connectors-label-note">(if different)</span></label>
+                                            <UInput :id="`${formId}-issuer`" v-model="draft.issuer" type="url" autocomplete="off" spellcheck="false" />
+                                        </template>
+                                    </div>
+                                </template>
+                            </div>
                         </div>
-                    </template>
+                    </div>
                 </fieldset>
             </div>
 
             <div class="connectors-trust">
-                <UIcon name="i-lucide-shield-alert" class="connectors-trust-icon" aria-hidden="true" />
+                <UIcon :name="shieldIcon" class="connectors-trust-icon" aria-hidden="true" />
                 <div class="connectors-trust-body">
                     <p class="connectors-trust-title">Only connect services you trust</p>
                     <p class="connectors-hint">
@@ -792,6 +906,7 @@ async function submitDraft() {
                         :id="`${formId}-trust`"
                         v-model="draft.trusted"
                         label="I trust this service"
+                        :disabled="cloudMode && addBusy"
                         class="connectors-trust-check"
                         :ui="{ base: 'app-modal-row-target' }"
                     />
@@ -822,6 +937,11 @@ async function submitDraft() {
     gap: 8px;
     padding: 12px 18px 14px;
     border-top: var(--md-border-width, 1px) solid var(--md-border-color);
+}
+
+/* The surrounding list already draws its edge; a leading section would double it. */
+.connectors-card-section:first-child {
+    border-top: 0;
 }
 
 
@@ -910,17 +1030,78 @@ async function submitDraft() {
     transition: background-color var(--app-motion-duration-fast, 100ms) var(--app-motion-easing-standard, ease);
 }
 
-.connectors-choice + .connectors-choice {
+.connectors-choice-item + .connectors-choice-item {
     border-top: var(--md-border-width, 1px) solid var(--md-border-color);
 }
 
-.connectors-choice:hover {
+.connectors-choice-item:has(.connectors-choice-radio:checked) {
+    background: var(--md-surface-container-low, color-mix(in srgb, var(--md-on-surface) 4%, var(--md-surface)));
+}
+
+/* Indented to the option's text: 14px padding + 16px radio + 12px gap. */
+.connectors-choice-detail {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 0 14px 14px 42px;
+}
+
+/* A native picker (keeps the platform menu on phones) dressed in the theme's field style. */
+.connectors-select {
+    position: relative;
+    display: inline-flex;
+    flex-shrink: 0;
+}
+
+.connectors-select select {
+    appearance: none;
+    min-height: 32px;
+    padding: 0 30px 0 10px;
+    border: var(--md-border-width, 1px) solid var(--md-border-color);
+    border-radius: var(--md-border-radius-small, var(--md-border-radius, 8px));
+    background: var(--md-surface);
+    color: var(--md-on-surface);
+    font: inherit;
+    font-size: 13px;
+    line-height: 18px;
+    cursor: pointer;
+    transition: border-color var(--app-motion-duration-fast, 100ms) var(--app-motion-easing-standard, ease);
+}
+
+.connectors-select select:hover {
+    border-color: var(--md-outline, var(--md-border-color));
+}
+
+.connectors-select select:focus-visible {
+    outline: var(--app-focus-ring-width, 2px) solid var(--md-focus-ring, var(--md-primary));
+    outline-offset: 2px;
+}
+
+.connectors-select-icon {
+    position: absolute;
+    top: 50%;
+    right: 9px;
+    width: 14px;
+    height: 14px;
+    transform: translateY(-50%);
+    color: var(--md-on-surface-variant, var(--md-on-surface));
+    pointer-events: none;
+}
+
+.connectors-label-note {
+    color: var(--md-on-surface-variant, var(--md-on-surface));
+    font-weight: 400;
+}
+
+/* The chosen option is already open, so only the others react to hover. */
+.connectors-choice:not(:has(.connectors-choice-radio:checked)):hover {
     background: var(--md-surface-hover);
 }
 
-.connectors-choice:has(input:checked) {
-    background: var(--md-surface-container-low, color-mix(in srgb, var(--md-on-surface) 4%, var(--md-surface)));
+.connectors-choice:has(.connectors-choice-radio:checked) {
+    cursor: default;
 }
+
 
 .connectors-choice-radio {
     flex-shrink: 0;

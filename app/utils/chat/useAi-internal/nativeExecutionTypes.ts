@@ -1,5 +1,5 @@
 import type { Message } from '~/db';
-import type { SendMessageParams } from '~/utils/chat/types';
+import type { NativeSendMessageParams } from '~/utils/chat/native-recovery';
 import type { ChatRequest as ChatRequestScope } from './requestController';
 import type { OpenRouterMessage, StoredMessage } from './types';
 import type { ContextRequestPolicy } from '~~/shared/chat/context-budget';
@@ -19,5 +19,5 @@ export type NativeExecutionInput = {
     durableDelegation: boolean;
     stopAcceptanceHeartbeat?: () => void;
     capturedPreference?: import('~/composables/chat/useAiSettings').CapturedContextPreference;
-    recoveryInput: SendMessageParams & { content: string }; projectQuery?: string; advertisedToolDefs: import('~/utils/chat/types').ToolDefinition[];
+    recoveryInput: NativeSendMessageParams & { content: string }; projectQuery?: string; advertisedToolDefs: import('~/utils/chat/types').ToolDefinition[];
 };

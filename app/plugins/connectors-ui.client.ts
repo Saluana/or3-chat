@@ -17,7 +17,8 @@ export default defineNuxtPlugin((nuxtApp) => {
     });
     const dashboard = registerDashboardPlugin({
         id: 'core:connectors',
-        icon: 'i-lucide-plug',
+        icon: 'pixelarticons:plug',
+        iconToken: 'connectors.connector',
         label: 'Connectors',
         description: 'Services chats can use',
         order: 45,
@@ -25,7 +26,8 @@ export default defineNuxtPlugin((nuxtApp) => {
             {
                 id: 'connectors',
                 title: 'Connectors',
-                icon: 'i-lucide-plug',
+                icon: 'pixelarticons:plug',
+                iconToken: 'connectors.connector',
                 description: 'Add services and choose what chats can use',
                 component: () => import('~/components/connectors/ConnectorsPage.vue'),
             },

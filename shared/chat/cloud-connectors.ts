@@ -143,6 +143,16 @@ export interface CloudConnectorInput {
     signIn?: 'none' | 'members';
 }
 
+export interface CloudConnectorAdd extends CloudConnectorInput {
+    requestId?: string;
+    replaces?: { id: string; revision: string };
+}
+
+export interface CloudConnectorRegistration extends CloudConnectorInput {
+    id: string;
+    revision: string;
+}
+
 export interface CloudConnectorRow {
     id: string;
     revision: string;

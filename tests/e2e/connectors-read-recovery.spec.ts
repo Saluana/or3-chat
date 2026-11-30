@@ -1,5 +1,5 @@
-import { randomUUID } from 'node:crypto';
-import { expect, request, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import { registerConnectorOwner } from './fixtures/connectors-cloud-owner';
 
 const fixture = process.env.OR3_CONNECTORS_E2E_ORIGIN;
 const control = process.env.OR3_CONNECTORS_E2E_CONTROL;
@@ -37,35 +37,7 @@ async function upstream(action?: string): Promise<string[]> {
 }
 
 async function signIntoOr3(page: Page, baseURL: string) {
-    // The app keeps its real per-account request limits. Give each journey its
-    // own owner so successive reloads and callbacks do not share that allowance.
-    const bootstrap = await request.newContext({ baseURL });
-    const email = `recovery-${randomUUID()}@example.test`;
-    const password = 'DisposableConnectors!123';
-    const mutation = { origin: baseURL, 'x-or3-cloud-intent': 'mutation' };
-    const admin = { origin: baseURL, 'x-or3-admin-intent': 'admin' };
-    try {
-        const login = await bootstrap.post('/api/basic-auth/sign-in', {
-            headers: mutation, data: { email: 'connectors-owner@example.test', password },
-        });
-        expect(login.ok(), await login.text()).toBe(true);
-        const session = await bootstrap.get('/api/auth/session');
-        expect(session.ok()).toBe(true);
-        const workspaceId = (await session.json()).session.workspace.id;
-        const adminLogin = await bootstrap.post('/api/admin/auth/login', {
-            headers: admin, data: { username: 'connector-admin', password: 'DisposableConnectorsAdmin!123' },
-        });
-        expect(adminLogin.ok()).toBe(true);
-        const invite = await bootstrap.post('/api/admin/workspace/invites/create', {
-            headers: admin, data: { email, workspaceId, role: 'owner' },
-        });
-        expect(invite.ok(), await invite.text()).toBe(true);
-        const inviteToken = new URL((await invite.json()).invite.inviteUrl, baseURL).searchParams.get('invite');
-        const registration = await page.request.post('/api/basic-auth/register', {
-            headers: mutation, data: { email, password, confirmPassword: password, inviteToken },
-        });
-        expect(registration.ok(), await registration.text()).toBe(true);
-    } finally { await bootstrap.dispose(); }
+    await registerConnectorOwner(page, baseURL);
     await page.goto('/', { waitUntil: 'domcontentloaded' });
     await expect(input(page)).toBeVisible({ timeout: 30_000 });
 }
@@ -75,11 +47,11 @@ async function addConnector(page: Page, name: string, resource: string) {
     await dialog.getByRole('button', { name: /Add a custom connector/ }).click();
     await dialog.getByLabel('Name', { exact: true }).fill(name);
     await dialog.getByLabel('Web address', { exact: true }).fill(fixture + resource);
-    await dialog.getByRole('button', { name: 'Sign-in settings' }).click();
+    await dialog.getByRole('button', { name: /sign-in settings/i }).click();
     await dialog.getByLabel('Sign-in client ID').fill('fixture-client');
     await dialog.getByLabel('I trust this service', { exact: true }).check();
     await dialog.getByRole('button', { name: 'Add ' + name, exact: true }).click();
-    await expect(connector(page, name)).toBeVisible();
+    await expect(connector(page, name).getByRole('button', { name: 'Sign in to ' + name })).toBeFocused();
 }
 
 async function enable(page: Page, name: string) {
@@ -93,8 +65,6 @@ async function setupChat(page: Page, baseURL: string, name: string, resource: st
     await signIntoOr3(page, baseURL);
     await openConnectors(page);
     await addConnector(page, name, resource);
-    // Sign-in happens on the connector's Configure page.
-    await connector(page, name).getByRole('button', { name: 'Configure ' + name }).click();
     await connector(page, name).getByRole('button', { name: 'Sign in to ' + name }).click();
     await finishSignIn(page);
     await expect(input(page)).toBeVisible();
@@ -114,7 +84,7 @@ async function send(page: Page, text: string) {
 }
 
 async function interruptedMessage(page: Page) {
-    const row = messages(page).filter({ has: page.locator('.tool-call-indicator') }).last();
+    const row = messages(page).filter({ has: page.getByRole('group', { name: 'Source', exact: true }) }).last();
     await expect(row).toBeVisible();
     const id = await row.getAttribute('data-msg-id');
     expect(id).toBeTruthy();
@@ -330,7 +300,9 @@ for (const order of ['oldest', 'newest'] as const) {
         const second = 'Second ' + order + ' Notes';
         await openConnectors(page);
         await addConnector(page, first, '/mcp-first' + order);
+        await button(page, 'Back to Connectors').click();
         await addConnector(page, second, '/mcp-second' + order);
+        await button(page, 'Back to Connectors').click();
         const other = await context.newPage();
         await other.goto('/', { waitUntil: 'domcontentloaded' });
         await expect(input(other)).toBeVisible();
