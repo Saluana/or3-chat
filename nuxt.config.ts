@@ -307,12 +307,7 @@ export default defineNuxtConfig({
     experimental: {
         defaults: {
             nuxtLink: {
-                // Nuxt type defs currently expect booleans, but runtime accepts the string literal
-                // to force interaction-only prefetching.
-                prefetchOn: 'interaction' as unknown as {
-                    visibility?: boolean;
-                    interaction?: boolean;
-                },
+                prefetchOn: { interaction: true, visibility: false },
             },
         },
     },
@@ -723,6 +718,7 @@ export default defineNuxtConfig({
         ],
     },
     vite: {
+        define: { 'import.meta.env.OR3_STATIC_BUILD': isStaticGenerateBuild },
         // Browser harnesses can run beside a source dev server. Their different
         // config must not invalidate dependencies already loaded by its tabs.
         ...(isProductionJourneyTestHarnessEnabled

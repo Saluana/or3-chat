@@ -17,6 +17,8 @@ type TitleTarget = { type: TitleRequest['type']; id: string; content: string; so
 /** Called only by explicit creation/send actions. Never mounted/watched/replayed on load. */
 export async function generateAutomaticTitle(db: Or3DB, target: TitleTarget): Promise<void> {
     try {
+        // Static hosts have no title endpoint. Keep the locally assigned title.
+        if (import.meta.env.OR3_STATIC_BUILD) return;
         if (target.type === 'chat' && !isMeaningfulTitleInput(target.content)) return;
         if (db !== getDb()) return;
         const scope = captureWorkspaceOperation({ subject: null, workspaceId: getActiveWorkspaceId() ?? 'local',

@@ -24,7 +24,10 @@ test('Cyberpunk theme images remain available offline', async ({ page, context }
     return requests.map(request => request.url);
   });
   const assets = ['cyberpunk.', 'cybersb2.', 'lightmode-cyberpunk-bg.'].map(name => {
-    const url = urls.find(candidate => new URL(candidate).pathname.includes(`/${name}`));
+    const url = urls.find(candidate => {
+      const path = new URL(candidate).pathname;
+      return path.includes(`/${name}`) && path.endsWith('.webp');
+    });
     expect(url, `${name} must be precached`).toBeTruthy();
     return url!;
   });

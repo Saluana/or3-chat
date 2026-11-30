@@ -1,6 +1,6 @@
 # Back up and restore a workspace
 
-Open **Workspace Backup** from the dashboard. Cloud exports include canonical workspace records and original files from server storage, including files absent from this browser. Local-only builds export their on-device database. Neither format is an operator deployment backup.
+Open **Dashboard → Workspaces → Backup & Restore**. On a browser-only site, this page is available without signing in when the backup feature is enabled. Cloud exports include canonical workspace records and original files from server storage, including files absent from this browser. Local-only builds export their on-device database. Neither format is an operator deployment backup.
 
 ## Cloud backup and restore
 

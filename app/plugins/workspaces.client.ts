@@ -2,15 +2,14 @@ import { isFeatureEnabled } from '~/composables/useOr3Config';
 
 export default defineNuxtPlugin(() => {
     const runtimeConfig = useRuntimeConfig();
-    if (!runtimeConfig.public.ssrAuthEnabled) {
-        return;
-    }
+    const cloud = runtimeConfig.public.ssrAuthEnabled;
 
     const backupEnabled = isFeatureEnabled('backup');
 
-    // Build pages array, conditionally including backup
+    if (!cloud && !backupEnabled) return;
+
     const pages = [
-        {
+        ...(cloud ? [{
             id: 'manage',
             title: 'Manage Workspaces',
             icon: 'pixelarticons:edit',
@@ -18,7 +17,7 @@ export default defineNuxtPlugin(() => {
             description: 'Create, switch, and configure workspace settings.',
             component: async () =>
                 await import('./workspaces/WorkspaceManager.vue'),
-        },
+        }] : []),
         // Only include backup page if backup feature is enabled
         ...(backupEnabled
             ? [
@@ -34,7 +33,7 @@ export default defineNuxtPlugin(() => {
               ]
             : []),
         // Recovery for changes that could not sync; only meaningful with Cloud sync.
-        ...((runtimeConfig.public.sync as { enabled?: boolean } | undefined)?.enabled
+        ...(cloud && (runtimeConfig.public.sync as { enabled?: boolean } | undefined)?.enabled
             ? [
                   {
                       id: 'sync',
@@ -55,7 +54,7 @@ export default defineNuxtPlugin(() => {
         label: 'Workspaces',
         description: 'Manage and back up',
         order: 140,
-        access: { authRequired: true },
+        access: { authRequired: cloud },
         pages,
     });
 });

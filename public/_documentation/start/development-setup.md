@@ -151,7 +151,7 @@ unprotected server that accepts forwarding headers directly from clients.
 | `bun run dev:offline` | Local-first development with Cloud features disabled. |
 | `bun run dev:ssr` | Force SSR auth on for one run, whatever `.env` says; requires a working provider configuration. |
 | `bun run build` | Build application output. |
-| `bun run generate:static` | Build the explicitly static, Cloud-disabled output. |
+| `bun run generate:static` | Build the browser-only site. Chat sends requests directly to OpenRouter with the user’s key. |
 | `bun run preview` | Preview built application output. |
 
 For provider configuration, use the [source setup wizard](/documentation/cloud/or3-cloud-wizard). Restart after configuration changes. An environment file is an advanced integration tool, not a prerequisite for the ordinary local-first app.
