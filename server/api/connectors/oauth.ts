@@ -53,7 +53,7 @@ async function signInClient({ service, settings }: Awaited<ReturnType<typeof get
 }
 
 async function finishSignIn(event: Parameters<typeof connectorRequestAccess>[0], access: Awaited<ReturnType<typeof connectorRequestAccess>>,
-    transaction: z.infer<typeof transactionSchema>, code: string, iss: string | undefined, stage: (value: string) => void) {
+    transaction: z.infer<typeof transactionSchema>, code: string, iss: string | undefined, stage: (value: string, upstreamStatus?: number) => void) {
     if (transaction.userId !== access.userId || transaction.workspaceId !== access.workspaceId || transaction.expires <= Date.now()) throw denied();
     stage('connector');
     await withMemberOperation(event, access, transaction.id, async (connection, assertLease) => {
@@ -78,7 +78,7 @@ async function finishSignIn(event: Parameters<typeof connectorRequestAccess>[0],
         const clientId = await signInClient(connection, authorization, transaction.redirect);
         stage('exchange');
         const { credential, account, accountId } = await exchangeCode(service, { ...authorization.oauth, clientId }, code,
-            transaction.verifier, transaction.redirect, authorize);
+            transaction.verifier, transaction.redirect, authorize, stage);
         const next = connectedMember(current.value, account, accountId);
         if (!next.grant) throw connectorFailure('temporary-failure');
         stage('save');
@@ -88,10 +88,10 @@ async function finishSignIn(event: Parameters<typeof connectorRequestAccess>[0],
 }
 const failureOutcome = (error: unknown) =>
     (error as { data?: { status?: string } } | null)?.data?.status === 'vault-unavailable' ? 'vault-unavailable' : 'incomplete';
-function safeDiagnostic(stage: string, error: unknown) {
+function safeDiagnostic(stage: string, error: unknown, upstreamStatus?: number) {
     // Do not log the URL, query, provider error message, or identifiers.
     const statusCode = (error as { statusCode?: unknown } | null)?.statusCode;
-    console.warn('[connector-oauth] Return did not complete', { stage, status: typeof statusCode === 'number' ? statusCode : undefined });
+    console.warn('[connector-oauth] Return did not complete', { stage, status: typeof statusCode === 'number' ? statusCode : undefined, upstreamStatus });
 }
 
 export default defineEventHandler(async event => {
@@ -110,6 +110,7 @@ export default defineEventHandler(async event => {
             const name = cookiePrefix + state;
             const pending = name + '-return';
             let stage = 'deferred-transaction';
+            let upstreamStatus: number | undefined;
             try {
                 const transaction = transactionSchema.parse(JSON.parse(getCookie(event, name) ?? 'null'));
                 const { code, iss } = completion.parse(JSON.parse(getCookie(event, pending) ?? 'null'));
@@ -117,10 +118,10 @@ export default defineEventHandler(async event => {
                     transaction.workspaceId !== access.workspaceId || transaction.expires <= Date.now()) throw denied();
                 deleteCookie(event, name, options);
                 deleteCookie(event, pending, options);
-                await finishSignIn(event, access, transaction, code, iss, value => { stage = value; });
+                await finishSignIn(event, access, transaction, code, iss, (value, status) => { stage = value; upstreamStatus = status; });
                 return { outcome: 'connected', id: transaction.id };
             } catch (error) {
-                safeDiagnostic(stage, error);
+                safeDiagnostic(stage, error, upstreamStatus);
                 return { outcome: failureOutcome(error) };
             }
         }
@@ -157,6 +158,7 @@ export default defineEventHandler(async event => {
     let serviceId: string | undefined;
     let deferred: string | undefined;
     let stage = 'transaction';
+    let upstreamStatus: number | undefined;
     try {
         const query = getQuery(event);
         const state = opaque.parse(query.state);
@@ -189,14 +191,14 @@ export default defineEventHandler(async event => {
             if (access) {
                 if (transaction.userId !== access.userId || transaction.workspaceId !== access.workspaceId) throw denied();
                 deleteCookie(event, name, options);
-                await finishSignIn(event, access, transaction, code, iss, value => { stage = value; });
+                await finishSignIn(event, access, transaction, code, iss, (value, status) => { stage = value; upstreamStatus = status; });
                 outcome = 'connected';
                 serviceId = transaction.id;
             } else outcome = 'pending';
         }
     } catch (error) {
         outcome = failureOutcome(error);
-        safeDiagnostic(stage, error);
+        safeDiagnostic(stage, error, upstreamStatus);
     }
     const params = new URLSearchParams({ 'connector-sign-in': outcome,
         ...(serviceId ? { 'connector-id': serviceId } : {}),
