@@ -29,6 +29,7 @@ let loadSequence = 0;
 const ready = ref(false);
 const supported = ref(false);
 const error = ref('');
+const cloudPlanRequired = ref(false);
 const canManage = ref(false);
 export const cloudMode = ref(false);
 export const cloudCalendarOwner = shallowRef<string>();
@@ -38,6 +39,8 @@ export class CloudConnectorError extends Error {
         super(message);
     }
 }
+class CloudConnectorPlanRequired extends CloudConnectorError {}
+
 export const lastCloudConnectorFailure = shallowRef<{
     connectorId: string;
     threadId: string;
@@ -77,8 +80,10 @@ async function request<T>(body: object, options: { oauth?: boolean; signal?: Abo
         return value;
     }
     const payload = await response.json().catch(() => ({})) as {
-        data?: { status?: CloudConnectorFailure; account?: string | null; accountId?: string | null }; statusMessage?: string;
+        data?: { code?: string; status?: CloudConnectorFailure; account?: string | null; accountId?: string | null }; statusMessage?: string;
     };
+    if (response.status === 402 && payload.data?.code === 'cloud_plan_required')
+        throw new CloudConnectorPlanRequired('Cloud plan required');
     const status = payload.data?.status;
     if (status && Object.hasOwn(cloudConnectorMessages, status))
         throw new CloudConnectorError(cloudConnectorMessages[status], status, payload.data?.account, payload.data?.accountId);
@@ -206,10 +211,17 @@ async function reload() {
         for (const row of result.connectors) rows.set(row.id, row);
         canManage.value = result.canManage;
         error.value = '';
+        cloudPlanRequired.value = false;
         synchronizeTools();
     } catch (failure) {
-        if (sequence === loadSequence && owner === current)
-            error.value = failure instanceof CloudConnectorError ? failure.message : 'Couldn’t load connectors. Try again.';
+        if (sequence !== loadSequence || owner !== current) return;
+        cloudPlanRequired.value = failure instanceof CloudConnectorPlanRequired;
+        error.value = failure instanceof CloudConnectorError ? failure.message : 'Couldn’t load connectors. Try again.';
+        if (cloudPlanRequired.value) {
+            rows.clear();
+            canManage.value = false;
+            synchronizeTools();
+        }
     } finally {
         if (sequence === loadSequence && owner === current) ready.value = true;
     }
@@ -229,6 +241,7 @@ export function startCloudConnectors(session: Readonly<Ref<SessionContext | null
         checking.clear();
         ready.value = false;
         error.value = '';
+        cloudPlanRequired.value = false;
         canManage.value = false;
     };
     const stop = watch([
@@ -401,7 +414,7 @@ export function addCloudConnectorRegistration(input: CloudConnectorAdd) {
 }
 
 export const cloudConnectors = {
-    ready, supported, error, canManage, list, reload, test,
+    ready, supported, error, cloudPlanRequired, canManage, list, reload, test,
     selected(id: string, preferences: ChatToolPreferences) {
         const grant = rows.get(id)?.grant;
         return !!grant && preferences.tools[CONNECTOR_GRANT_PREFIX + grant] === true;

@@ -771,6 +771,7 @@ export function useConnectors() {
         supported: computed(() => cloudMode.value ? cloud.supported.value : supported.value),
         ready: computed(() => cloudMode.value ? cloud.ready.value : ready.value),
         error: computed(() => cloudMode.value ? cloud.error.value : storageError.value),
+        cloudPlanRequired: computed(() => cloudMode.value && cloud.cloudPlanRequired.value),
         connectors: computed(() => cloudMode.value ? cloud.list.value : connectors.value),
         pickerConnectors: computed(() => cloudMode.value ? cloud.list.value.filter(row => !row.retired) : pickerConnectors.value),
         addCloudConnector: cloud.add, renameCloudConnector: cloud.rename, undoAutomaticApproval: cloud.undoAutomaticApproval,

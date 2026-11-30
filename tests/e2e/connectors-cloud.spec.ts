@@ -72,6 +72,53 @@ async function done(page: Page) {
     await expect(button(page, 'Stop generation')).toHaveCount(0);
 }
 
+test('plan-gated Connectors shows a themed empty state and links to billing', async ({ page, baseURL }, testInfo) => {
+    const origin = new URL(baseURL!).origin;
+    const login = await page.request.post('/api/basic-auth/sign-in', {
+        headers: { origin, 'x-or3-cloud-intent': 'mutation' }, data: { email: ownerEmail, password },
+    });
+    expect(login.ok(), await login.text()).toBe(true);
+
+    let responseCode = 'cloud_plan_required';
+    await page.route('**/api/connectors', async route => {
+        if (route.request().method() !== 'POST' || route.request().postDataJSON().operation !== 'list')
+            return route.continue();
+        await route.fulfill({ status: 402, json: {
+            statusMessage: 'Cloud plan required', data: { code: responseCode },
+        } });
+    });
+    const locked = panel(page).getByRole('heading', { name: 'Cloud access required' });
+    const plan = panel(page).getByRole('link', { name: 'View Cloud plan' });
+    for (const { theme, width, height } of [
+        { theme: 'blank', width: 390, height: 844 },
+        { theme: 'retro', width: 1280, height: 900 },
+    ]) {
+        await page.setViewportSize({ width: 1280, height: 900 });
+        await page.goto('/chat');
+        await openConnectors(page);
+        if (theme === 'retro') {
+            await panel(page).getByRole('button', { name: 'Settings', exact: true }).click();
+            await panel(page).getByRole('button', { name: /^Appearance/ }).click();
+            await panel(page).getByRole('tab', { name: 'Theme', exact: true }).click();
+            await panel(page).locator('#dashboard-theme-btn-retro').click();
+            await panel(page).getByRole('button', { name: 'Connectors', exact: true }).click();
+        }
+        await page.setViewportSize({ width, height });
+        await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+        await expect(locked).toBeVisible();
+        await expect(plan).toHaveAttribute('href', '/billing');
+        await expect(panel(page).getByRole('button', { name: 'Add a custom connector' })).toHaveCount(0);
+        await panel(page).screenshot({ path: testInfo.outputPath('connectors-locked-' + theme + '.png') });
+    }
+
+    // An identical message with a different code must stay an ordinary error.
+    responseCode = 'other_policy';
+    await page.goto('/chat');
+    await openConnectors(page);
+    await expect(panel(page).getByRole('alert')).toHaveText('Cloud plan required');
+    await expect(plan).toHaveCount(0);
+});
+
 test('Smart tool routing executes built-in and plugin tools in real Cloud background jobs', async ({ page, baseURL }) => {
     test.setTimeout(60_000);
     test.skip(process.env.OR3_CONNECTORS_BACKGROUND_ROUTING !== 'true', 'Requires the background-enabled Cloud harness.');

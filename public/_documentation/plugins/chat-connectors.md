@@ -139,6 +139,9 @@ updated connector.
 
 ## Cloud setup and account custody
 
+When hosted billing requires Cloud access, **Dashboard → Connectors** shows an
+access notice. **View Cloud plan** opens the billing page.
+
 A workspace owner adds a service under **Dashboard → Connectors**. Enter its
 HTTPS address. Choose **No sign-in needed** for a public service. **Add** tests
 the address and opens **Configure** when the check passes. **Each person signs

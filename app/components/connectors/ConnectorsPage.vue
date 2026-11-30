@@ -2,6 +2,7 @@
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, useId, watch, reactive } from 'vue';
 import { useElementSize } from '@vueuse/core';
 import DashboardListRow from '~/components/dashboard/DashboardListRow.vue';
+import SidebarEmptyState from '~/components/sidebar/SidebarEmptyState.vue';
 import { DASHBOARD_SUBPAGE_KEY } from '~/core/dashboard/dashboard-navigation-types';
 import { useConnectors, type ConnectorTestStatus } from '~/composables/connectors/useConnectors';
 import { connectorPermissionSchema, type CloudConnectorInput, type CloudConnectorRegistration } from '~~/shared/chat/cloud-connectors';
@@ -34,7 +35,8 @@ const icons = reactive({
 type Connector = ReturnType<typeof useConnectors>['connectors']['value'][number];
 
 const connectorsApi = useConnectors();
-const { supported, ready, error, connectors, cloudMode, canManage } = connectorsApi;
+const { supported, ready, error, connectors, cloudMode, cloudPlanRequired, canManage } = connectorsApi;
+const connectorIcon = useIcon('connectors.connector');
 const displayConnectors = computed(() => savedSignInsFirst<Connector>(connectors.value));
 const offerPreset = computed(() => canManage.value && !cloudMode.value && !connectors.value.some(isMicrosoftLearn));
 const signInError = ref('');
@@ -56,6 +58,7 @@ const tileId = (id: string) => `${formId}-tile-${id}`;
 
 // The dashboard shell owns the title and back link while a form or a connector's settings are open.
 const subpage = inject(DASHBOARD_SUBPAGE_KEY, null);
+const closeDashboard = inject<() => void>('or3:dashboard:close', () => {});
 const view = ref<'list' | 'add' | 'configure'>('list');
 const configuringId = ref<string | null>(null);
 const configuring = computed(() => connectors.value.find(item => item.id === configuringId.value));
@@ -491,9 +494,21 @@ async function submitDraft() {
 </script>
 
 <template>
-    <div ref="page" class="dashboard-page-frame connectors-page text-sm">
+    <div ref="page" class="dashboard-page-frame connectors-page text-sm" :class="{ 'min-h-full': cloudPlanRequired }">
         <p v-if="!ready" class="supporting-text opacity-70" role="status">Loading connectors…</p>
         <p v-else-if="!supported" class="supporting-text">Connectors aren’t available on this site yet.</p>
+
+        <SidebarEmptyState
+            v-else-if="cloudPlanRequired"
+            class="flex-1 !h-auto"
+            :icon="connectorIcon"
+            title="Cloud access required"
+            description="Use MCP tools in your chats with OR3 Cloud."
+        >
+            <template #actions>
+                <UButton color="neutral" variant="solid" to="/billing" label="View Cloud plan" @click="closeDashboard" />
+            </template>
+        </SidebarEmptyState>
 
         <template v-else-if="view === 'configure' && configuring">
             <div
