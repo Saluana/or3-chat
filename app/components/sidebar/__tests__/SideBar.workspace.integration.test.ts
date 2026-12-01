@@ -33,7 +33,7 @@ import SideBar from '../SideBar.vue';
 import SidebarFamilyItem from '../SidebarFamilyItem.vue';
 import SidebarTimeGroupedList from '../SidebarTimeGroupedList.vue';
 import SidebarProjectsSection from '../SidebarProjectsSection.vue';
-import { readFamilyPage } from '~/utils/sidebar/thread-families';
+import { createFamilyFallback, latestFamilyCompaction, readFamilyMembers, readFamilyPage } from '~/utils/sidebar/thread-families';
 
 const Content = defineComponent({
     name: 'SidebarContentFixture',
@@ -227,6 +227,49 @@ describe('mounted sidebar workspace isolation', () => {
             expect(page.items.map(row => row.id).sort()).toEqual(['selected-chat', 'selected-doc']);
             expect(reads.filter(id => id.startsWith('noise-'))).toEqual([]);
         } finally { db.threads.hook('reading').unsubscribe(reading); db.posts.hook('reading').unsubscribe(reading); }
+    });
+
+    it('expands damaged lineage without reading unrelated conversations', async () => {
+        const id = `sidebar-damaged-family-${crypto.randomUUID()}`;
+        const db = setActiveWorkspaceDb(id);
+        workspaces.push({ id, name: db.name });
+        const base = { title: 'Match', status: 'ready', created_at: 1, updated_at: 1, clock: 1, forked: false, pinned: true, deleted: false };
+        await db.threads.bulkPut([
+            { ...base, id: 'bridge', parent_thread_id: 'missing-root', deleted: true },
+            { ...base, id: 'legacy', parent_thread_id: 'bridge', root_thread_id: 'incorrect', updated_at: 3 },
+            { ...base, id: 'indexed', parent_thread_id: 'bridge', root_thread_id: 'missing-root', updated_at: 2 },
+            { ...base, id: 'compaction', title: 'No query hit', branch_mode: 'compacted', parent_thread_id: 'legacy' },
+            { ...base, id: 'cycle-a', parent_thread_id: 'cycle-b' },
+            { ...base, id: 'cycle-b', parent_thread_id: 'cycle-a' },
+            { ...base, id: 'cycle-child', parent_thread_id: 'cycle-a', root_thread_id: 'missing-root' },
+            ...Array.from({ length: 120 }, (_, index) => ({ ...base, id: `unrelated-${index}` })),
+        ]);
+        const unrelated: string[] = [];
+        const track = (row: { id: string } | undefined) => {
+            if (row?.id.startsWith('unrelated-')) unrelated.push(row.id);
+            return row;
+        };
+        db.threads.hook('reading', track);
+        try {
+            const filter = { pinned: true, query: 'match' };
+            const lookup = createFamilyFallback(db, filter);
+            const first = await readFamilyMembers(db, 'missing-root', 1, filter, lookup);
+            expect(first.members.map(row => row.id)).toEqual(['legacy']);
+            expect(first.hasMore).toBe(true);
+            const expanded = await readFamilyMembers(db, 'missing-root', 2, filter, lookup);
+            expect(expanded.members.map(row => row.id)).toEqual(['legacy', 'indexed']);
+            expect(expanded.hasMore).toBe(false);
+            expect(await latestFamilyCompaction(db, 'missing-root', filter, lookup)).toBe('compaction');
+            for (const rootId of ['cycle-a', 'cycle-child']) {
+                const cycle = await readFamilyMembers(db, rootId, 5, {}, lookup);
+                expect(cycle.members.map(row => row.id)).toEqual([rootId]);
+            }
+            expect(unrelated).toEqual([]);
+            await db.threads.update('legacy', { created_at: undefined });
+            const older = await readFamilyMembers(db, 'missing-root', 5, filter);
+            expect(older.members.map(row => row.id)).toEqual(['indexed']);
+            expect(await latestFamilyCompaction(db, 'missing-root', filter)).toBe('compaction');
+        } finally { db.threads.hook('reading').unsubscribe(track); }
     });
 
     it('names the family after its original even when a compaction has newer activity', async () => {

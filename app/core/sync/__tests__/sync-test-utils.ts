@@ -14,6 +14,8 @@ export type MemoryTable<T extends Record<string, unknown>> = {
     get: (id: string) => Promise<T | undefined>;
     bulkGet: (ids: string[]) => Promise<(T | undefined)[]>;
     put: (row: T) => Promise<void>;
+    bulkPut: (values: T[]) => Promise<void>;
+    bulkDelete: (keys: string[]) => Promise<void>;
     add: (row: T) => Promise<string>;
     update: (id: string, patch: Partial<T>) => Promise<number>;
     delete: (id: string) => Promise<void>;
@@ -63,6 +65,12 @@ export function createMemoryTable<T extends Record<string, unknown>>(
         async put(row: T) {
             const key = String(row[pkField]);
             rows.set(key, { ...row });
+        },
+        async bulkPut(values: T[]) {
+            for (const row of values) await this.put(row);
+        },
+        async bulkDelete(keys: string[]) {
+            for (const key of keys) await this.delete(key);
         },
         async add(row: T) {
             const key = String(row[pkField] ?? crypto.randomUUID());

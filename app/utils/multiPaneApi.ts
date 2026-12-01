@@ -5,10 +5,11 @@
  * Stores and retrieves the global multi-pane API instance.
  *
  * Constraints:
- * - This is a global singleton stored on `globalThis`.
+ * - The browser shares the mounted workspace's controller with plugins.
  */
 
 import type { UseMultiPaneApi } from '~/composables/core/useMultiPane';
+import { isBrowser } from './env';
 
 type GlobalMultiPane = typeof globalThis & {
     __or3MultiPaneApi?: UseMultiPaneApi;
@@ -31,5 +32,6 @@ export function getGlobalMultiPaneApi(): UseMultiPaneApi | undefined {
  * Sets the global multi-pane API instance.
  */
 export function setGlobalMultiPaneApi(api: UseMultiPaneApi | undefined): void {
+    if (!isBrowser()) return;
     (globalThis as GlobalMultiPane).__or3MultiPaneApi = api;
 }

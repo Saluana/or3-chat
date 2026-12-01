@@ -161,6 +161,7 @@
 <script setup lang="ts">
 import { useDialogFocus } from '~/composables/ui/useDialogFocus';
 import { computed, ref, watch } from 'vue';
+import type { ButtonProps } from '@nuxt/ui';
 import type { WorkspaceTab, WorkspaceTabStatus } from '~/core/workspace-tabs/types';
 import {
     WORKSPACE_TAB_SORT_OPTIONS,
@@ -211,12 +212,11 @@ const newTabIcon = useIcon('shell.tab.new');
 const searchIcon = useIcon('shell.tabs.search');
 const sortIcon = useIcon('ui.sort');
 
-const modalProps = useThemeOverrides({
-    component: 'modal',
-    context: 'shell',
-    identifier: 'shell.tab-switcher',
-    isNuxtUI: true,
-});
+function shellOverrides(component: string, identifier: string) {
+    return useThemeOverrides({ component, context: 'shell', identifier, isNuxtUI: true });
+}
+
+const modalProps = shellOverrides('modal', 'shell.tab-switcher');
 const dialogContent = useDialogFocus(undefined, () => 'fullscreen');
 
 /** Keep surface chrome even when a theme paints default modal headers primary. */
@@ -245,12 +245,7 @@ const modalBind = computed(() => {
     };
 });
 
-const closeHeaderOverrides = useThemeOverrides({
-    component: 'button',
-    context: 'shell',
-    identifier: 'shell.tab-close',
-    isNuxtUI: true,
-});
+const closeOverrides = shellOverrides('button', 'shell.tab-close');
 function mergeThemeButton(
     base: Record<string, unknown>,
     overrides: Record<string, unknown> | null | undefined
@@ -273,25 +268,14 @@ function mergeThemeButton(
     };
 }
 
-const closeHeaderButtonProps = computed(() =>
-    mergeThemeButton(
-        {
-            color: 'neutral' as const,
-            variant: 'ghost' as const,
-            size: 'sm' as const,
-            class: 'theme-btn',
-            ui: { base: 'theme-btn' },
-        },
-        closeHeaderOverrides.value as Record<string, unknown>
-    )
-);
+function chromeButton(overrides: ReturnType<typeof shellOverrides>, defaults: Pick<ButtonProps, 'color' | 'variant' | 'size'>) {
+    return computed(() => mergeThemeButton(
+        { ...defaults, class: 'theme-btn', ui: { base: 'theme-btn' } },
+        overrides.value
+    ));
+}
 
-const closeRowOverrides = useThemeOverrides({
-    component: 'button',
-    context: 'shell',
-    identifier: 'shell.tab-close',
-    isNuxtUI: true,
-});
+const closeHeaderButtonProps = chromeButton(closeOverrides, { color: 'neutral', variant: 'ghost', size: 'sm' });
 /**
  * Row close stays a quiet secondary action — no theme-btn chrome (border/shadow),
  * and size forced past shell.tab-close defaults.
@@ -308,7 +292,7 @@ const closeRowButtonProps = computed(() => {
                 leadingIcon: 'h-3! w-3!',
             },
         },
-        closeRowOverrides.value as Record<string, unknown>
+        closeOverrides.value
     );
     const mergedUi = (merged.ui || {}) as Record<string, unknown>;
     return {
@@ -339,12 +323,7 @@ const closeRowButtonProps = computed(() => {
     };
 });
 
-const searchInputOverrides = useThemeOverrides({
-    component: 'input',
-    context: 'shell',
-    identifier: 'shell.tab-switcher-search',
-    isNuxtUI: true,
-});
+const searchInputOverrides = shellOverrides('input', 'shell.tab-switcher-search');
 const searchInputProps = computed(() => {
     const overrides = (searchInputOverrides.value || {}) as Record<
         string,
@@ -371,12 +350,7 @@ const searchInputProps = computed(() => {
     };
 });
 
-const sortSelectOverrides = useThemeOverrides({
-    component: 'selectmenu',
-    context: 'shell',
-    identifier: 'shell.tab-switcher-sort',
-    isNuxtUI: true,
-});
+const sortSelectOverrides = shellOverrides('selectmenu', 'shell.tab-switcher-sort');
 const sortSelectProps = computed(() => ({
     ...sortSelectOverrides.value,
     color: 'neutral' as const,
@@ -384,42 +358,13 @@ const sortSelectProps = computed(() => ({
     size: 'md' as const,
 }));
 
-const newTabButtonOverrides = useThemeOverrides({
-    component: 'button',
-    context: 'shell',
-    identifier: 'shell.tab-switcher-new',
-    isNuxtUI: true,
-});
-const newTabButtonProps = computed(() =>
-    mergeThemeButton(
-        {
-            color: 'neutral' as const,
-            variant: 'outline' as const,
-            size: 'lg' as const,
-            class: 'theme-btn',
-            ui: { base: 'theme-btn' },
-        },
-        newTabButtonOverrides.value as Record<string, unknown>
-    )
+const newTabButtonProps = chromeButton(
+    shellOverrides('button', 'shell.tab-switcher-new'),
+    { color: 'neutral', variant: 'outline', size: 'lg' }
 );
-
-const doneButtonOverrides = useThemeOverrides({
-    component: 'button',
-    context: 'shell',
-    identifier: 'shell.tab-switcher-done',
-    isNuxtUI: true,
-});
-const doneButtonProps = computed(() =>
-    mergeThemeButton(
-        {
-            color: 'primary' as const,
-            variant: 'solid' as const,
-            size: 'lg' as const,
-            class: 'theme-btn',
-            ui: { base: 'theme-btn' },
-        },
-        doneButtonOverrides.value as Record<string, unknown>
-    )
+const doneButtonProps = chromeButton(
+    shellOverrides('button', 'shell.tab-switcher-done'),
+    { color: 'primary', variant: 'solid', size: 'lg' }
 );
 
 const sortedTabs = computed(() =>

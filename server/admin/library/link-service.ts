@@ -216,16 +216,7 @@ export class LibraryLinkService {
             }
             const result = await this.#transport.entitlements(token, options);
             if (!result.ok) {
-                if (revocationSettled(result.failure)) {
-                    const state = result.failure.code === 'link-expired' ? 'expired' : 'revoked';
-                    await this.#store.write(
-                        dropCredentials(
-                            { ...record, state, updatedAt: new Date(this.#now()).toISOString() },
-                            { retain: false }
-                        ),
-                        { expectRevision: record.revision }
-                    );
-                }
+                await this.#settleRejectedCredential(record, result.failure);
                 return { configured: true, linked: false, notice: result.failure };
             }
             return {
@@ -289,20 +280,7 @@ export class LibraryLinkService {
             }
             const acquisition = await this.#transport.acquire(token, releaseId);
             if (!acquisition.ok) {
-                if (revocationSettled(acquisition.failure)) {
-                    const state = acquisition.failure.code === 'link-expired' ? 'expired' : 'revoked';
-                    await this.#store.write(
-                        dropCredentials(
-                            {
-                                ...record,
-                                state,
-                                updatedAt: new Date(this.#now()).toISOString(),
-                            },
-                            { retain: false }
-                        ),
-                        { expectRevision: record.revision }
-                    );
-                }
+                await this.#settleRejectedCredential(record, acquisition.failure);
                 return {
                     ok: false,
                     code:
@@ -357,30 +335,28 @@ export class LibraryLinkService {
         if (!this.configured) return { ok: false, failure: unconfiguredFailure() };
         return await withUserLock(userId, async () => {
             try {
-                return { ok: true, value: await this.#start(userId, input) };
+                return { ok: true, value: await this.#guardStale(userId, () => this.#start(userId, input)) };
             } catch (error) {
-                if (error instanceof LibraryLinkStoreConflictError) {
-                    return { ok: true, value: await this.#freshView(userId) };
-                }
-                if (error instanceof LibraryLinkUnavailableError) {
-                    return { ok: false, failure: unconfiguredFailure() };
-                }
+                if (error instanceof LibraryLinkUnavailableError) return { ok: false, failure: unconfiguredFailure() };
                 throw error;
             }
         });
     }
 
     async disconnect(userId: string): Promise<LibraryLinkResult> {
-        return await withUserLock(userId, async () => {
-            try {
-                return { ok: true, value: await this.#disconnect(userId) };
-            } catch (error) {
-                if (error instanceof LibraryLinkStoreConflictError) {
-                    return { ok: true, value: await this.#freshView(userId) };
-                }
-                throw error;
-            }
-        });
+        return await withUserLock(userId, async () => ({
+            ok: true, value: await this.#guardStale(userId, () => this.#disconnect(userId)),
+        }));
+    }
+
+    /** Only a definitive remote rejection retires a purchase credential. */
+    async #settleRejectedCredential(record: LibraryLinkRecord, failure: LibraryTransportFailure) {
+        if (!revocationSettled(failure)) return;
+        const state = failure.code === 'link-expired' ? 'expired' : 'revoked';
+        await this.#store.write(
+            dropCredentials({ ...record, state, updatedAt: new Date(this.#now()).toISOString() }, { retain: false }),
+            { expectRevision: record.revision }
+        );
     }
 
     /** A conflict means another writer advanced the binding; report its state. */

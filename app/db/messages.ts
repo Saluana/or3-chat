@@ -516,58 +516,37 @@ export function messageByStream(streamId: string) {
     );
 }
 
-/**
- * Purpose:
- * Soft delete a message row.
- *
- * Behavior:
- * Marks the message as deleted and updates timestamps and clocks.
- *
- * Constraints:
- * - No-op if the message does not exist.
- *
- * Non-Goals:
- * - Does not remove attachments or files.
- */
-export async function softDeleteMessage(id: string): Promise<void> {
-    const hooks = useHooks(); const db = getDb();
-    const source = await db.messages.get(id);
-    if (!source || source.deleted) return;
-    await hooks.doAction('db.messages.delete:action:soft:before', { entity: toMessageEntity(source), id, tableName: 'messages' });
-    const deleted = await db.transaction('rw', getWriteTxTableNames(db, 'messages', { includeTombstones: true }), async () => {
-        const current = await db.messages.get(id);
-        if (!current || current.deleted) return;
-        await db.messages.put({ ...current, deleted: true, updated_at: nowSec(), clock: nextClock(current.clock), hlc: generateHLC() });
-        return current;
-    });
-    if (deleted) await hooks.doAction('db.messages.delete:action:soft:after', { entity: toMessageEntity(deleted), id, tableName: 'messages' });
+export function softDeleteMessage(id: string): Promise<void> {
+    return deleteMessage(id, 'soft');
 }
 
-/**
- * Purpose:
- * Hard delete a message row by id.
- *
- * Behavior:
- * Deletes the row and emits delete hooks.
- *
- * Constraints:
- * - No-op if the message does not exist.
- *
- * Non-Goals:
- * - Does not update thread metadata.
- */
-export async function hardDeleteMessage(id: string): Promise<void> {
-    const hooks = useHooks(); const db = getDb();
+export function hardDeleteMessage(id: string): Promise<void> {
+    return deleteMessage(id, 'hard');
+}
+
+async function deleteMessage(id: string, kind: 'soft' | 'hard'): Promise<void> {
+    const hooks = useHooks();
+    const db = getDb();
     const source = await db.messages.get(id);
-    if (!source) return;
-    await hooks.doAction('db.messages.delete:action:hard:before', { entity: toMessageEntity(source), id, tableName: 'messages' });
+    if (!source || (kind === 'soft' && source.deleted)) return;
+    await hooks.doAction(`db.messages.delete:action:${kind}:before`, {
+        entity: toMessageEntity(source), id, tableName: 'messages',
+    });
     const deleted = await db.transaction('rw', getWriteTxTableNames(db, 'messages', { includeTombstones: true }), async () => {
         const current = await db.messages.get(id);
-        if (!current) return;
-        await db.messages.delete(id);
+        if (!current || (kind === 'soft' && current.deleted)) return;
+        if (kind === 'soft') {
+            await db.messages.put({
+                ...current, deleted: true, updated_at: nowSec(), clock: nextClock(current.clock), hlc: generateHLC(),
+            });
+        } else {
+            await db.messages.delete(id);
+        }
         return current;
     });
-    if (deleted) await hooks.doAction('db.messages.delete:action:hard:after', { entity: toMessageEntity(deleted), id, tableName: 'messages' });
+    if (deleted) await hooks.doAction(`db.messages.delete:action:${kind}:after`, {
+        entity: toMessageEntity(deleted), id, tableName: 'messages',
+    });
 }
 
 /**
@@ -732,14 +711,7 @@ export async function appendMessageRows(db: Or3DB, input: MessageCreate): Promis
     if (!t || t.deleted) throw new Error('Cannot append to a missing or deleted thread.');
     // If index not set, compute next sparse index in thread
     if (value.index === undefined) {
-        const last = await db.messages
-            .where('[thread_id+index]')
-            .between(
-                [value.thread_id, Dexie.minKey],
-                [value.thread_id, Dexie.maxKey]
-            )
-            .last();
-        value.index = last ? last.index + 1000 : 1000;
+        value.index = await nextThreadMessageIndex(db, value.thread_id);
     }
     const finalized = parseOrThrow(MessageSchema, {
         ...value,
@@ -791,6 +763,14 @@ async function prepareTransferredToolResults(db: Or3DB, source: Message, threadI
     return { data: changed ? data : source.data, rows, changed };
 }
 
+async function nextThreadMessageIndex(db: Or3DB, threadId: string): Promise<number> {
+    const last = await db.messages
+        .where('[thread_id+index]')
+        .between([threadId, Dexie.minKey], [threadId, Dexie.maxKey])
+        .last();
+    return last ? last.index + 1000 : 1000;
+}
+
 function assertTransferSource(current: Message, source: Message): void {
     // Even an initially inline result may become an artifact during preparation.
     // Never commit fresh data with dependencies from an older source snapshot.
@@ -799,92 +779,22 @@ function assertTransferSource(current: Message, source: Message): void {
         throw new Error('Message changed while preparing transfer; retry.');
 }
 
-/**
- * Purpose:
- * Move a message to another thread.
- *
- * Behavior:
- * Updates thread id and index, then updates destination thread timestamps.
- *
- * Constraints:
- * - No-op if the message does not exist.
- *
- * Non-Goals:
- * - Does not update source thread metadata.
- */
-export async function moveMessage(
-    messageId: string,
-    toThreadId: string
-): Promise<void> {
-    const hooks = useHooks();
-    const db = getDb();
-    const source = await db.messages.get(messageId);
-    if (!source || source.deleted) return;
-    await hooks.doAction('db.messages.move:action:before', { message: source, toThreadId });
-    const preparedSource = await db.messages.get(messageId);
-    if (!preparedSource || preparedSource.deleted) return;
-    const transfer = await prepareTransferredToolResults(db, preparedSource, toThreadId);
-    const changed = await db.transaction(
-        'rw',
-        getWriteTxTableNames(db, 'messages', { include: ['threads', 'kv'] }),
-        async () => {
-        const m = await db.messages.get(messageId);
-        if (!m || m.deleted) return;
-        assertTransferSource(m, preparedSource);
-        const parent = await db.threads.get(toThreadId);
-        if (!parent || parent.deleted) throw new Error('Destination thread unavailable.');
-        const last = await db.messages
-            .where('[thread_id+index]')
-            .between([toThreadId, Dexie.minKey], [toThreadId, Dexie.maxKey])
-            .last();
-        const nextIdx = last ? last.index + 1000 : 1000;
-        if (transfer.rows.length) await db.kv.bulkPut(transfer.rows);
-        await db.messages.put({
-            ...m,
-            ...(transfer.changed ? { data: transfer.data } : {}),
-            thread_id: toThreadId,
-            index: nextIdx,
-            updated_at: nowSec(),
-            clock: nextClock(m.clock),
-        });
-
-        const now = nowSec();
-        const t = await db.threads.get(toThreadId);
-        if (t)
-            await db.threads.put({
-                ...t,
-                last_message_at: now,
-                updated_at: now,
-                clock: nextClock(t.clock),
-            });
-        return true;
-    });
-    if (changed) await hooks.doAction('db.messages.move:action:after', { messageId, toThreadId });
+/** Move the existing message and bump its clock. Only the destination thread is touched. */
+export function moveMessage(messageId: string, toThreadId: string): Promise<void> {
+    return transferMessage('move', messageId, toThreadId);
 }
 
-/**
- * Purpose:
- * Copy a message into another thread with a new id.
- *
- * Behavior:
- * Clones the message, assigns a new index, and updates destination thread
- * metadata inside a transaction.
- *
- * Constraints:
- * - No-op if the source message does not exist.
- *
- * Non-Goals:
- * - Does not copy other transcript rows. Referenced tool-result bytes are retained.
- */
-export async function copyMessage(
-    messageId: string,
-    toThreadId: string
-): Promise<void> {
+/** Copy one message and its referenced tool-result bytes to a new message ID. */
+export function copyMessage(messageId: string, toThreadId: string): Promise<void> {
+    return transferMessage('copy', messageId, toThreadId);
+}
+
+async function transferMessage(kind: 'move' | 'copy', messageId: string, toThreadId: string): Promise<void> {
     const hooks = useHooks();
     const db = getDb();
     const source = await db.messages.get(messageId);
     if (!source || source.deleted) return;
-    await hooks.doAction('db.messages.copy:action:before', { message: source, toThreadId });
+    await hooks.doAction(`db.messages.${kind}:action:before`, { message: source, toThreadId });
     const preparedSource = await db.messages.get(messageId);
     if (!preparedSource || preparedSource.deleted) return;
     const transfer = await prepareTransferredToolResults(db, preparedSource, toThreadId);
@@ -892,40 +802,37 @@ export async function copyMessage(
         'rw',
         getWriteTxTableNames(db, 'messages', { include: ['threads', 'kv'] }),
         async () => {
-        const m = await db.messages.get(messageId);
-        if (!m || m.deleted) return;
-        assertTransferSource(m, preparedSource);
-        const parent = await db.threads.get(toThreadId);
-        if (!parent || parent.deleted) throw new Error('Destination thread unavailable.');
-        const last = await db.messages
-            .where('[thread_id+index]')
-            .between([toThreadId, Dexie.minKey], [toThreadId, Dexie.maxKey])
-            .last();
-        const nextIdx = last ? last.index + 1000 : 1000;
-        if (transfer.rows.length) await db.kv.bulkPut(transfer.rows);
-        await db.messages.put({
-            ...m,
-            ...(transfer.changed ? { data: transfer.data } : {}),
-            id: newId(),
-            thread_id: toThreadId,
-            index: nextIdx,
-            created_at: nowSec(),
-            updated_at: nowSec(),
-            clock: nextClock(),
-        });
-
-        const now = nowSec();
-        const t = await db.threads.get(toThreadId);
-        if (t)
-            await db.threads.put({
-                ...t,
-                last_message_at: now,
-                updated_at: now,
-                clock: nextClock(t.clock),
+            const current = await db.messages.get(messageId);
+            if (!current || current.deleted) return;
+            assertTransferSource(current, preparedSource);
+            const parent = await db.threads.get(toThreadId);
+            if (!parent || parent.deleted) throw new Error('Destination thread unavailable.');
+            const index = await nextThreadMessageIndex(db, toThreadId);
+            if (transfer.rows.length) await db.kv.bulkPut(transfer.rows);
+            await db.messages.put({
+                ...current,
+                ...(transfer.changed ? { data: transfer.data } : {}),
+                ...(kind === 'copy' ? { id: newId() } : {}),
+                thread_id: toThreadId,
+                index,
+                ...(kind === 'copy' ? { created_at: nowSec() } : {}),
+                updated_at: nowSec(),
+                clock: kind === 'copy' ? nextClock() : nextClock(current.clock),
             });
-        return true;
-    });
-    if (changed) await hooks.doAction('db.messages.copy:action:after', { from: messageId, toThreadId });
+
+            const now = nowSec();
+            const thread = await db.threads.get(toThreadId);
+            if (thread) {
+                await db.threads.put({
+                    ...thread, last_message_at: now, updated_at: now, clock: nextClock(thread.clock),
+                });
+            }
+            return true;
+        }
+    );
+    if (!changed) return;
+    if (kind === 'copy') await hooks.doAction('db.messages.copy:action:after', { from: messageId, toThreadId });
+    else await hooks.doAction('db.messages.move:action:after', { messageId, toThreadId });
 }
 
 /**

@@ -28,11 +28,9 @@
  * @see planning/or3-cloud-launch-wizard/design.md for catalog design rationale
  */
 import { resolve as resolvePath } from 'pathe';
-import {
-    ENV_ALIASES,
-    parseEnvBoolean,
-    WIZARD_OWNED_ENV_KEYS,
-} from '../env-contract';
+import { WIZARD_OWNED_ENV_KEYS } from '../env-contract';
+import { mapEnvToWizardAnswers } from './env-fields';
+
 import { LOCAL_PROVIDER_IDS } from '../provider-compatibility';
 import type {
     WizardAnswers,
@@ -42,6 +40,9 @@ import type {
 } from './types';
 import { detectPackageManager } from './detect-package-manager';
 import { resolveEffectiveConnectProvider } from './connect-provider';
+import { field } from './fields';
+
+export { mapEnvToWizardAnswers };
 
 /** Recommended self-hosted modes. The legacy fast mode stays readable. */
 export function isRecommendedSelfHostMode(mode: WizardMode): boolean {
@@ -133,30 +134,21 @@ export const providerCatalog: WizardProviderDescriptor[] = [
             },
         ],
         fields: [
-            {
-                key: 'basicAuthJwtSecret',
-                type: 'password',
-                label: 'Security key for login sessions',
+            field.password('basicAuthJwtSecret', 'Security key for login sessions', {
                 help: 'Leave blank to auto-generate. A long random string (32+ characters) used to sign login tokens.',
                 required: true,
                 secret: true,
                 autoGenerate: true,
                 tier: 'advanced',
-            },
-            {
-                key: 'basicAuthBootstrapEmail',
-                type: 'text',
-                label: 'Your admin email',
+            }),
+            field.text('basicAuthBootstrapEmail', 'Your admin email', {
                 help: 'This will be the first admin account. You\'ll use it to log in after setup.',
                 validate: (value) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(value ?? '').trim())
                     ? null : 'Enter a valid admin email (for example, you@example.com).',
                 required: true,
                 tier: 'core',
-            },
-            {
-                key: 'basicAuthBootstrapPassword',
-                type: 'password',
-                label: 'Your admin password (leave blank to auto-generate)',
+            }),
+            field.password('basicAuthBootstrapPassword', 'Your admin password (leave blank to auto-generate)', {
                 help: 'Leave blank and OR3 generates a strong password. After setup, save it from the browser review screen or the private .or3-initial-credentials file.',
                 required: true,
                 secret: true,
@@ -179,39 +171,27 @@ export const providerCatalog: WizardProviderDescriptor[] = [
                     }
                     return null;
                 },
-            },
-            {
-                key: 'basicAuthRefreshSecret',
-                type: 'password',
-                label: 'Refresh key (optional, press Enter to auto-generate)',
+            }),
+            field.password('basicAuthRefreshSecret', 'Refresh key (optional, press Enter to auto-generate)', {
                 help: 'Used for long-lived sessions. If left blank, one will be derived from the main key.',
                 secret: true,
                 tier: 'advanced',
-            },
-            {
-                key: 'basicAuthAccessTtlSeconds',
-                type: 'number',
-                label: 'Session length in seconds (default: 900 = 15 minutes)',
+            }),
+            field.number('basicAuthAccessTtlSeconds', 'Session length in seconds (default: 900 = 15 minutes)', {
                 help: 'How long before a user\'s session expires and they need to re-authenticate.',
                 defaultValue: 900,
                 tier: 'advanced',
-            },
-            {
-                key: 'basicAuthRefreshTtlSeconds',
-                type: 'number',
-                label: 'Remember-me length in seconds (default: 2592000 = 30 days)',
+            }),
+            field.number('basicAuthRefreshTtlSeconds', 'Remember-me length in seconds (default: 2592000 = 30 days)', {
                 help: 'How long a user stays logged in if they have a "remember me" token.',
                 defaultValue: 2592000,
                 tier: 'advanced',
-            },
-            {
-                key: 'basicAuthDbPath',
-                type: 'text',
-                label: 'Where to store user accounts',
+            }),
+            field.text('basicAuthDbPath', 'Where to store user accounts', {
                 help: 'File path for the login database. The default location is fine for most setups.',
                 defaultValue: './.data/or3-basic-auth.sqlite',
                 tier: 'advanced',
-            },
+            }),
         ],
     },
     {
@@ -236,23 +216,17 @@ export const providerCatalog: WizardProviderDescriptor[] = [
             },
         ],
         fields: [
-            {
-                key: 'clerkPublishableKey',
-                type: 'text',
-                label: 'Clerk Publishable Key',
+            field.text('clerkPublishableKey', 'Clerk Publishable Key', {
                 help: 'Find this in your Clerk dashboard at clerk.com → API Keys.',
                 required: true,
                 tier: 'core',
-            },
-            {
-                key: 'clerkSecretKey',
-                type: 'password',
-                label: 'Clerk Secret Key',
+            }),
+            field.password('clerkSecretKey', 'Clerk Secret Key', {
                 help: 'The secret key from your Clerk dashboard. Never share this publicly.',
                 required: true,
                 secret: true,
                 tier: 'core',
-            },
+            }),
         ],
     },
     {
@@ -277,10 +251,7 @@ export const providerCatalog: WizardProviderDescriptor[] = [
             },
         ],
         fields: [
-            {
-                key: 'sqliteDriver',
-                type: 'select',
-                label: 'SQLite runtime',
+            field.select('sqliteDriver', 'SQLite runtime', {
                 help: 'Keep the default for a local Node database, or select Bun, Turso, or Cloudflare D1.',
                 defaultValue: 'better-sqlite3',
                 options: [
@@ -306,11 +277,8 @@ export const providerCatalog: WizardProviderDescriptor[] = [
                     },
                 ],
                 tier: 'core',
-            },
-            {
-                key: 'sqliteDbPath',
-                type: 'text',
-                label: 'Where to store synced data',
+            }),
+            field.text('sqliteDbPath', 'Where to store synced data', {
                 help: 'File path for the sync database. Default: ./.data/or3-sync.sqlite',
                 required: true,
                 defaultValue: './.data/or3-sync.sqlite',
@@ -318,80 +286,59 @@ export const providerCatalog: WizardProviderDescriptor[] = [
                 visibleWhen: (answers) =>
                     (answers.sqliteDriver) === 'better-sqlite3' ||
                     answers.sqliteDriver === 'bun',
-            },
-            {
-                key: 'sqliteTursoUrl',
-                type: 'text',
-                label: 'Turso database URL',
+            }),
+            field.text('sqliteTursoUrl', 'Turso database URL', {
                 help: 'Paste the libsql:// or https:// database URL from Turso.',
                 required: true,
                 tier: 'core',
                 visibleWhen: (answers) => answers.sqliteDriver === 'turso',
-            },
-            {
-                key: 'sqliteTursoAuthToken',
-                type: 'password',
-                label: 'Turso auth token',
+            }),
+            field.password('sqliteTursoAuthToken', 'Turso auth token', {
                 help: 'Create a database auth token in Turso and keep it server-side.',
                 required: true,
                 secret: true,
                 tier: 'core',
                 visibleWhen: (answers) => answers.sqliteDriver === 'turso',
-            },
-            {
-                key: 'sqliteD1Binding',
-                type: 'text',
-                label: 'D1 binding name',
+            }),
+            field.text('sqliteD1Binding', 'D1 binding name', {
                 help: 'The D1 binding from your Wrangler configuration. DB is the usual name. OR3 Connect is not available with D1.',
                 required: true,
                 defaultValue: 'DB',
                 tier: 'core',
                 visibleWhen: (answers) => answers.sqliteDriver === 'd1',
-            },
-            {
-                key: 'sqlitePragmaJournalMode',
-                type: 'text',
-                label: 'Journal mode (default: WAL)',
+            }),
+            field.text('sqlitePragmaJournalMode', 'Journal mode (default: WAL)', {
                 help: 'WAL is the recommended setting for best performance. Leave as-is unless you know what this does.',
                 defaultValue: 'WAL',
                 tier: 'advanced',
                 visibleWhen: (answers) =>
                     (answers.sqliteDriver) === 'better-sqlite3' ||
                     answers.sqliteDriver === 'bun',
-            },
-            {
-                key: 'sqlitePragmaSynchronous',
-                type: 'text',
-                label: 'Sync mode (default: NORMAL)',
+            }),
+            field.text('sqlitePragmaSynchronous', 'Sync mode (default: NORMAL)', {
                 help: 'NORMAL is a good balance of speed and safety. Leave as-is unless you know what this does.',
                 defaultValue: 'NORMAL',
                 tier: 'advanced',
                 visibleWhen: (answers) =>
                     (answers.sqliteDriver) === 'better-sqlite3' ||
                     answers.sqliteDriver === 'bun',
-            },
-            {
-                key: 'sqliteAllowInMemory',
-                type: 'boolean',
-                label: 'Allow in-memory database (testing only)',
+            }),
+            field.boolean('sqliteAllowInMemory', 'Allow in-memory database (testing only)', {
                 help: 'Only enable this for automated tests. Data is lost when the server restarts.',
                 defaultValue: false,
                 tier: 'advanced',
                 visibleWhen: (answers) =>
                     (answers.sqliteDriver) === 'better-sqlite3' ||
                     answers.sqliteDriver === 'bun',
-            },
-            {
-                key: 'sqliteStrict',
-                type: 'boolean',
-                label: 'Strict mode',
+            }),
+            field.boolean('sqliteStrict', 'Strict mode', {
                 help: 'Enforces stricter type checking in the database. Off by default.',
                 defaultValue: false,
                 tier: 'advanced',
                 visibleWhen: (answers) =>
                     (answers.sqliteDriver) === 'better-sqlite3' ||
                     answers.sqliteDriver === 'bun',
-            },
+            }),
         ],
     },
     {
@@ -420,30 +367,21 @@ export const providerCatalog: WizardProviderDescriptor[] = [
             },
         ],
         fields: [
-            {
-                key: 'convexUrl',
-                type: 'text',
-                label: 'Convex URL',
+            field.text('convexUrl', 'Convex URL', {
                 help: 'Your Convex deployment URL. Find it in your Convex dashboard.',
                 required: true,
                 tier: 'core',
-            },
-            {
-                key: 'convexSelfHostedAdminKey',
-                type: 'password',
-                label: 'Server deployment key',
+            }),
+            field.password('convexSelfHostedAdminKey', 'Server deployment key', {
                 help: 'Required for OR3 server operations. For Convex Cloud, create a deployment-scoped key with `npx convex deployment token create or3-server`; for self-hosted Convex, use the deployment admin key.',
                 required: true,
                 secret: true,
                 tier: 'core',
-            },
-            {
-                key: 'convexSelfHostedSiteUrl',
-                type: 'text',
-                label: 'Site URL (optional, self-hosted Convex only)',
+            }),
+            field.text('convexSelfHostedSiteUrl', 'Site URL (optional, self-hosted Convex only)', {
                 help: 'Optional HTTP actions URL (example: http://provider.example.com:3211). Leave blank for Convex Cloud.',
                 tier: 'advanced',
-            },
+            }),
         ],
     },
     {
@@ -468,32 +406,23 @@ export const providerCatalog: WizardProviderDescriptor[] = [
             },
         ],
         fields: [
-            {
-                key: 'fsRoot',
-                type: 'text',
-                label: 'Upload folder (absolute path)',
+            field.text('fsRoot', 'Upload folder (absolute path)', {
                 help: 'Where uploaded files are saved on disk. Defaults to <project>/.data/or3-storage.',
                 required: true,
                 tier: 'advanced',
-            },
-            {
-                key: 'fsTokenSecret',
-                type: 'password',
-                label: 'File access key (leave blank to auto-generate)',
+            }),
+            field.password('fsTokenSecret', 'File access key (leave blank to auto-generate)', {
                 help: 'A random string used to generate secure download links. Leave blank to auto-generate.',
                 required: true,
                 secret: true,
                 autoGenerate: true,
                 tier: 'advanced',
-            },
-            {
-                key: 'fsUrlTtlSeconds',
-                type: 'number',
-                label: 'Download link expiry (default: 900 = 15 minutes)',
+            }),
+            field.number('fsUrlTtlSeconds', 'Download link expiry (default: 900 = 15 minutes)', {
                 help: 'How long a download link stays valid before it expires.',
                 defaultValue: 900,
                 tier: 'advanced',
-            },
+            }),
         ],
     },
     {
@@ -518,87 +447,57 @@ export const providerCatalog: WizardProviderDescriptor[] = [
             },
         ],
         fields: [
-            {
-                key: 's3Endpoint',
-                type: 'text',
-                label: 'S3 endpoint URL (optional for AWS)',
+            field.text('s3Endpoint', 'S3 endpoint URL (optional for AWS)', {
                 help: 'Required for most S3-compatible hosts (MinIO, R2, B2). Example: https://<account>.r2.cloudflarestorage.com',
                 tier: 'advanced',
-            },
-            {
-                key: 's3Region',
-                type: 'text',
-                label: 'Region (default: us-east-1)',
+            }),
+            field.text('s3Region', 'Region (default: us-east-1)', {
                 help: 'AWS region, or a dummy region required by your S3 host. Most compat hosts accept "us-east-1".',
                 defaultValue: 'us-east-1',
                 required: true,
                 tier: 'core',
-            },
-            {
-                key: 's3Bucket',
-                type: 'text',
-                label: 'Bucket name',
+            }),
+            field.text('s3Bucket', 'Bucket name', {
                 help: 'Bucket where OR3 stores blob objects. Must allow PUT/GET/HEAD with CORS from your OR3 origin.',
                 required: true,
                 tier: 'core',
-            },
-            {
-                key: 's3AccessKeyId',
-                type: 'password',
-                label: 'Access key ID',
+            }),
+            field.password('s3AccessKeyId', 'Access key ID', {
                 help: 'Server-only credential used to sign presigned URLs. Never exposed to the browser.',
                 required: true,
                 secret: true,
                 tier: 'core',
-            },
-            {
-                key: 's3SecretAccessKey',
-                type: 'password',
-                label: 'Secret access key',
+            }),
+            field.password('s3SecretAccessKey', 'Secret access key', {
                 help: 'Server-only credential used to sign presigned URLs. Never exposed to the browser.',
                 required: true,
                 secret: true,
                 tier: 'core',
-            },
-            {
-                key: 's3SessionToken',
-                type: 'password',
-                label: 'Session token (optional)',
+            }),
+            field.password('s3SessionToken', 'Session token (optional)', {
                 help: 'Only needed for temporary credentials (STS). Leave blank for long-lived access keys.',
                 secret: true,
                 tier: 'advanced',
-            },
-            {
-                key: 's3ForcePathStyle',
-                type: 'boolean',
-                label: 'Force path-style URLs (MinIO/legacy)',
+            }),
+            field.boolean('s3ForcePathStyle', 'Force path-style URLs (MinIO/legacy)', {
                 help: 'Enable this for MinIO or hosts that do not support virtual-hosted-style buckets.',
                 defaultValue: false,
                 tier: 'advanced',
-            },
-            {
-                key: 's3KeyPrefix',
-                type: 'text',
-                label: 'Key prefix (optional)',
+            }),
+            field.text('s3KeyPrefix', 'Key prefix (optional)', {
                 help: 'Optional prefix within the bucket. Example: or3-storage',
                 tier: 'advanced',
-            },
-            {
-                key: 's3UrlTtlSeconds',
-                type: 'number',
-                label: 'Presigned URL TTL seconds (default: 900 = 15 minutes)',
+            }),
+            field.number('s3UrlTtlSeconds', 'Presigned URL TTL seconds (default: 900 = 15 minutes)', {
                 help: 'How long presigned URLs stay valid. Keep this short.',
                 defaultValue: 900,
                 tier: 'advanced',
-            },
-            {
-                key: 's3RequireChecksum',
-                type: 'boolean',
-                label: 'Require checksum on upload',
+            }),
+            field.boolean('s3RequireChecksum', 'Require checksum on upload', {
                 help: 'S3 uploads require x-amz-checksum-sha256 and a signed Content-Length. The provider rejects disabling this.',
                 defaultValue: true,
                 tier: 'advanced',
-            },
+            }),
         ],
     },
     {
@@ -748,28 +647,6 @@ export function applyWizardModeDefaults(
     }
 }
 
-export function normalizeAdvancedToggles(
-    answers: WizardAnswers
-): WizardAnswers {
-    const allAdvancedEnabled = Boolean(answers.allAdvancedEnabled);
-    return {
-        ...answers,
-        allAdvancedEnabled,
-        baseAdvancedEnabled:
-            allAdvancedEnabled || Boolean(answers.baseAdvancedEnabled),
-        authAdvancedEnabled:
-            allAdvancedEnabled || Boolean(answers.authAdvancedEnabled),
-        syncAdvancedEnabled:
-            allAdvancedEnabled || Boolean(answers.syncAdvancedEnabled),
-        storageAdvancedEnabled:
-            allAdvancedEnabled || Boolean(answers.storageAdvancedEnabled),
-        cloudAdvancedEnabled:
-            allAdvancedEnabled || Boolean(answers.cloudAdvancedEnabled),
-        connectAdvancedEnabled:
-            allAdvancedEnabled || Boolean(answers.connectAdvancedEnabled),
-    };
-}
-
 const ADVANCED_SECTION_KEYS = {
     base: [
         'or3LogoUrl',
@@ -824,14 +701,23 @@ const ADVANCED_SECTION_KEYS = {
     ReadonlyArray<keyof WizardAnswers>
 >;
 
-function resetAdvancedSectionToDefaults(
-    answers: WizardAnswers,
-    defaults: WizardAnswers,
-    section: keyof typeof ADVANCED_SECTION_KEYS
-): WizardAnswers {
-    const next = { ...answers };
-    for (const key of ADVANCED_SECTION_KEYS[section]) {
-        (next as Record<keyof WizardAnswers, unknown>)[key] = defaults[key];
+const advancedDefaults = {
+    allAdvancedEnabled: false,
+    baseAdvancedEnabled: false,
+    authAdvancedEnabled: false,
+    syncAdvancedEnabled: false,
+    storageAdvancedEnabled: false,
+    cloudAdvancedEnabled: false,
+    connectAdvancedEnabled: false,
+};
+
+const advancedSections = Object.keys(ADVANCED_SECTION_KEYS) as Array<keyof typeof ADVANCED_SECTION_KEYS>;
+
+export function normalizeAdvancedToggles(answers: WizardAnswers): WizardAnswers {
+    const next = { ...answers, allAdvancedEnabled: Boolean(answers.allAdvancedEnabled) };
+    for (const section of advancedSections) {
+        const toggle = `${section}AdvancedEnabled` as const;
+        next[toggle] = next.allAdvancedEnabled || Boolean(answers[toggle]);
     }
     return next;
 }
@@ -849,83 +735,15 @@ export function applySkippedAdvancedDefaults(
         presetName: answers.presetName,
     });
 
-    let next = { ...answers };
-    if (!next.baseAdvancedEnabled) {
-        next = resetAdvancedSectionToDefaults(next, defaults, 'base');
-    }
-    if (!next.authAdvancedEnabled) {
-        next = resetAdvancedSectionToDefaults(next, defaults, 'auth');
-    }
-    if (!next.syncAdvancedEnabled) {
-        next = resetAdvancedSectionToDefaults(next, defaults, 'sync');
-    }
-    if (!next.storageAdvancedEnabled) {
-        next = resetAdvancedSectionToDefaults(next, defaults, 'storage');
-    }
-    if (!next.cloudAdvancedEnabled) {
-        next = resetAdvancedSectionToDefaults(next, defaults, 'cloud');
-    }
-    if (!next.connectAdvancedEnabled) {
-        next = resetAdvancedSectionToDefaults(next, defaults, 'connect');
-        next.connectProvider = resolveEffectiveConnectProvider(next);
-    }
-
-    return next;
-}
-
-function normalizeEnvValue(value: string | undefined): string | undefined {
-    if (value === undefined) return undefined;
-    const trimmed = value.trim();
-    if (!trimmed) return '';
-
-    if (
-        (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
-        (trimmed.startsWith("'") && trimmed.endsWith("'"))
-    ) {
-        return trimmed
-            .slice(1, -1)
-            .replace(/\\"/g, '"')
-            .replace(/\\'/g, "'")
-            .replace(/\\n/g, '\n');
-    }
-
-    return trimmed;
-}
-
-function readEnvString(
-    envMap: Record<string, string>,
-    ...keys: string[]
-): string | undefined {
-    for (const key of keys) {
-        const normalized = normalizeEnvValue(envMap[key]);
-        if (normalized !== undefined) {
-            return normalized;
+    const next = { ...answers };
+    for (const section of advancedSections) {
+        if (answers[`${section}AdvancedEnabled`]) continue;
+        for (const key of ADVANCED_SECTION_KEYS[section]) {
+            (next as Record<keyof WizardAnswers, unknown>)[key] = defaults[key];
         }
     }
-    return undefined;
-}
-
-function readEnvBoolean(
-    envMap: Record<string, string>,
-    ...keys: string[]
-): boolean | undefined {
-    const value = readEnvString(envMap, ...keys);
-    if (value === undefined) return undefined;
-    if (value === '') return undefined;
-
-    return parseEnvBoolean(value);
-}
-
-function readEnvNumber(
-    envMap: Record<string, string>,
-    ...keys: string[]
-): number | undefined {
-    const value = readEnvString(envMap, ...keys);
-    if (value === undefined || value === '') return undefined;
-
-    const parsed = Number(value);
-    if (!Number.isFinite(parsed)) return undefined;
-    return parsed;
+    if (!next.connectAdvancedEnabled) next.connectProvider = resolveEffectiveConnectProvider(next);
+    return next;
 }
 
 function inferWizardModeFromProviderSelection(
@@ -964,166 +782,6 @@ function presetNameFromWizardMode(wizardMode: WizardMode): string | undefined {
     if (isRecommendedSelfHostMode(wizardMode)) return 'recommended';
     if (wizardMode === 'preset-clerk-convex') return 'legacy-clerk-convex';
     return undefined;
-}
-
-/**
- * Maps existing `.env` values to wizard answer keys for pre-fill behavior.
- */
-export function mapEnvToWizardAnswers(
-    envMap: Record<string, string>
-): Partial<WizardAnswers> {
-    const mapped: Partial<WizardAnswers> = {};
-
-    const assignString = (key: keyof WizardAnswers, ...envKeys: string[]) => {
-        const value = readEnvString(envMap, ...envKeys);
-        if (value !== undefined) {
-            (mapped as Record<keyof WizardAnswers, unknown>)[key] = value;
-        }
-    };
-
-    const assignBoolean = (key: keyof WizardAnswers, ...envKeys: string[]) => {
-        const value = readEnvBoolean(envMap, ...envKeys);
-        if (value !== undefined) {
-            (mapped as Record<keyof WizardAnswers, unknown>)[key] = value;
-        }
-    };
-
-    const assignNumber = (key: keyof WizardAnswers, ...envKeys: string[]) => {
-        const value = readEnvNumber(envMap, ...envKeys);
-        if (value !== undefined) {
-            (mapped as Record<keyof WizardAnswers, unknown>)[key] = value;
-        }
-    };
-
-    assignBoolean('ssrAuthEnabled', 'SSR_AUTH_ENABLED');
-    assignString('authProvider', ...ENV_ALIASES.authProvider);
-    assignBoolean('guestAccessEnabled', 'OR3_GUEST_ACCESS_ENABLED');
-
-    assignBoolean('syncEnabled', ...ENV_ALIASES.syncEnabled);
-    assignString('syncProvider', 'OR3_SYNC_PROVIDER');
-    assignBoolean(
-        'storageEnabled',
-        ...ENV_ALIASES.storageEnabled
-    );
-    assignString('storageProvider', 'NUXT_PUBLIC_STORAGE_PROVIDER');
-
-    assignString('or3SiteName', 'OR3_SITE_NAME');
-    assignString('or3DefaultTheme', 'OR3_DEFAULT_THEME');
-    assignString('or3LogoUrl', 'OR3_LOGO_URL');
-    assignString('or3FaviconUrl', 'OR3_FAVICON_URL');
-
-    assignBoolean('workflowsEnabled', 'OR3_WORKFLOWS_ENABLED');
-    assignBoolean('documentsEnabled', 'OR3_DOCUMENTS_ENABLED');
-    assignBoolean('backupEnabled', 'OR3_BACKUP_ENABLED');
-    assignBoolean('mentionsEnabled', 'OR3_MENTIONS_ENABLED');
-    assignBoolean('dashboardEnabled', 'OR3_DASHBOARD_ENABLED');
-
-    assignString('basicAuthJwtSecret', 'OR3_BASIC_AUTH_JWT_SECRET');
-    assignString('basicAuthRefreshSecret', 'OR3_BASIC_AUTH_REFRESH_SECRET');
-    assignNumber('basicAuthAccessTtlSeconds', 'OR3_BASIC_AUTH_ACCESS_TTL_SECONDS');
-    assignNumber('basicAuthRefreshTtlSeconds', 'OR3_BASIC_AUTH_REFRESH_TTL_SECONDS');
-    assignString('basicAuthDbPath', 'OR3_BASIC_AUTH_DB_PATH');
-    assignString('basicAuthBootstrapEmail', 'OR3_BASIC_AUTH_BOOTSTRAP_EMAIL');
-    assignString(
-        'basicAuthBootstrapPassword',
-        'OR3_BASIC_AUTH_BOOTSTRAP_PASSWORD'
-    );
-
-    assignString('clerkPublishableKey', 'NUXT_PUBLIC_CLERK_PUBLISHABLE_KEY');
-    assignString('clerkSecretKey', 'NUXT_CLERK_SECRET_KEY');
-
-    assignString('sqliteDriver', 'OR3_SQLITE_DRIVER');
-    assignString('sqliteDbPath', 'OR3_SQLITE_DB_PATH');
-    assignString('sqlitePragmaJournalMode', 'OR3_SQLITE_PRAGMA_JOURNAL_MODE');
-    assignString('sqlitePragmaSynchronous', 'OR3_SQLITE_PRAGMA_SYNCHRONOUS');
-    assignBoolean('sqliteAllowInMemory', 'OR3_SQLITE_ALLOW_IN_MEMORY');
-    assignBoolean('sqliteStrict', 'OR3_SQLITE_STRICT');
-    assignString('sqliteTursoUrl', 'OR3_SQLITE_TURSO_URL');
-    assignString('sqliteTursoAuthToken', 'OR3_SQLITE_TURSO_AUTH_TOKEN');
-    assignString('sqliteD1Binding', 'OR3_SQLITE_D1_BINDING');
-
-    assignBoolean('connectEnabled', 'OR3_CONNECT_ENABLED');
-    assignString('connectProvider', 'OR3_CONNECT_PROVIDER');
-    assignString('connectRelayProvider', 'OR3_CONNECT_RELAY_PROVIDER');
-    assignString('connectPublicUrl', 'OR3_CONNECT_PUBLIC_URL');
-    assignString('connectEncryptionKey', 'OR3_CONNECT_ENCRYPTION_KEY');
-    assignNumber('connectMaxComputers', 'OR3_CONNECT_MAX_COMPUTERS');
-    assignString(
-        'connectCloudflareAccountId',
-        'OR3_CONNECT_CLOUDFLARE_ACCOUNT_ID'
-    );
-    assignString(
-        'connectCloudflareZoneId',
-        'OR3_CONNECT_CLOUDFLARE_ZONE_ID'
-    );
-    assignString(
-        'connectCloudflareApiToken',
-        'OR3_CONNECT_CLOUDFLARE_API_TOKEN'
-    );
-    assignString(
-        'connectCloudflareValidationAttestation',
-        'OR3_CONNECT_CLOUDFLARE_VALIDATION_ATTESTATION'
-    );
-    assignString('connectHostnameSuffix', 'OR3_CONNECT_HOSTNAME_SUFFIX');
-
-    assignString('convexUrl', 'VITE_CONVEX_URL');
-    assignString('convexSelfHostedAdminKey', 'CONVEX_SELF_HOSTED_ADMIN_KEY');
-    assignString('convexSelfHostedSiteUrl', 'VITE_CONVEX_SITE_URL');
-    assignString('convexClerkIssuerUrl', 'CLERK_ISSUER_URL');
-    assignString('convexAdminJwtSecret', 'OR3_ADMIN_JWT_SECRET');
-
-    assignString('fsRoot', 'OR3_STORAGE_FS_ROOT');
-    assignString('fsTokenSecret', 'OR3_STORAGE_FS_TOKEN_SECRET');
-    assignNumber('fsUrlTtlSeconds', 'OR3_STORAGE_FS_URL_TTL_SECONDS');
-
-    assignString('s3Endpoint', 'OR3_STORAGE_S3_ENDPOINT');
-    assignString('s3Region', 'OR3_STORAGE_S3_REGION');
-    assignString('s3Bucket', 'OR3_STORAGE_S3_BUCKET');
-    assignString('s3AccessKeyId', 'OR3_STORAGE_S3_ACCESS_KEY_ID');
-    assignString('s3SecretAccessKey', 'OR3_STORAGE_S3_SECRET_ACCESS_KEY');
-    assignString('s3SessionToken', 'OR3_STORAGE_S3_SESSION_TOKEN');
-    assignBoolean('s3ForcePathStyle', 'OR3_STORAGE_S3_FORCE_PATH_STYLE');
-    assignString('s3KeyPrefix', 'OR3_STORAGE_S3_KEY_PREFIX');
-    assignNumber('s3UrlTtlSeconds', 'OR3_STORAGE_S3_URL_TTL_SECONDS');
-    assignBoolean('s3RequireChecksum', 'OR3_STORAGE_S3_REQUIRE_CHECKSUM');
-
-    assignString('openrouterInstanceApiKey', 'OPENROUTER_API_KEY');
-    assignBoolean(
-        'openrouterAllowUserOverride',
-        'OR3_OPENROUTER_ALLOW_USER_OVERRIDE'
-    );
-    assignBoolean('openrouterRequireUserKey', 'OR3_OPENROUTER_REQUIRE_USER_KEY');
-
-    assignBoolean('limitsEnabled', 'OR3_LIMITS_ENABLED');
-    assignNumber('requestsPerMinute', 'OR3_REQUESTS_PER_MINUTE');
-    assignNumber('maxConversations', 'OR3_MAX_CONVERSATIONS');
-    assignNumber('maxMessagesPerDay', 'OR3_MAX_MESSAGES_PER_DAY');
-    assignString('limitsStorageProvider', 'OR3_LIMITS_STORAGE_PROVIDER');
-
-    const allowedOrigins = readEnvString(envMap, 'OR3_ALLOWED_ORIGINS');
-    if (allowedOrigins !== undefined) {
-        mapped.allowedOrigins = allowedOrigins
-            .split(',')
-            .map((value) => value.trim())
-            .filter(Boolean);
-    }
-
-    assignBoolean('forceHttps', 'OR3_FORCE_HTTPS');
-    assignBoolean('strictConfig', 'OR3_STRICT_CONFIG');
-    assignBoolean('trustProxy', 'OR3_TRUST_PROXY');
-
-    const forwardedHeader = readEnvString(envMap, 'OR3_FORWARDED_FOR_HEADER');
-    if (
-        forwardedHeader === 'x-forwarded-for' ||
-        forwardedHeader === 'x-real-ip'
-    ) {
-        mapped.forwardedForHeader = forwardedHeader;
-    }
-
-    assignString('adminUsername', 'OR3_ADMIN_USERNAME');
-    assignString('adminPassword', 'OR3_ADMIN_PASSWORD');
-
-    return mapped;
 }
 
 /**
@@ -1168,13 +826,7 @@ export function createDefaultAnswers(
         skipWriteBackup: false,
         presetName,
         wizardMode,
-        allAdvancedEnabled: false,
-        baseAdvancedEnabled: false,
-        authAdvancedEnabled: false,
-        syncAdvancedEnabled: false,
-        storageAdvancedEnabled: false,
-        cloudAdvancedEnabled: false,
-        connectAdvancedEnabled: false,
+        ...advancedDefaults,
         featuresAdvancedEnabled: false,
         or3SiteName: 'OR3',
         or3DefaultTheme: 'retro',
@@ -1269,13 +921,7 @@ export const recommendedPreset: WizardPreset = {
     answers: {
         presetName: 'recommended',
         wizardMode: 'preset-local',
-        allAdvancedEnabled: false,
-        baseAdvancedEnabled: false,
-        authAdvancedEnabled: false,
-        syncAdvancedEnabled: false,
-        storageAdvancedEnabled: false,
-        cloudAdvancedEnabled: false,
-        connectAdvancedEnabled: false,
+        ...advancedDefaults,
         authProvider: 'basic-auth',
         syncProvider: 'sqlite',
         storageProvider: 'fs',
@@ -1298,13 +944,7 @@ export const personalLocalPreset: WizardPreset = {
     answers: {
         presetName: 'personal-local',
         wizardMode: 'personal-local',
-        allAdvancedEnabled: false,
-        baseAdvancedEnabled: false,
-        authAdvancedEnabled: false,
-        syncAdvancedEnabled: false,
-        storageAdvancedEnabled: false,
-        cloudAdvancedEnabled: false,
-        connectAdvancedEnabled: false,
+        ...advancedDefaults,
         ssrAuthEnabled: false,
         syncEnabled: false,
         storageEnabled: false,
@@ -1323,13 +963,7 @@ export const legacyPreset: WizardPreset = {
     answers: {
         presetName: 'legacy-clerk-convex',
         wizardMode: 'preset-clerk-convex',
-        allAdvancedEnabled: false,
-        baseAdvancedEnabled: false,
-        authAdvancedEnabled: false,
-        syncAdvancedEnabled: false,
-        storageAdvancedEnabled: false,
-        cloudAdvancedEnabled: false,
-        connectAdvancedEnabled: false,
+        ...advancedDefaults,
         authProvider: 'clerk',
         syncProvider: 'convex',
         storageProvider: 'convex',

@@ -226,6 +226,96 @@ export async function inspectExtensionArchive(buffer: Buffer): Promise<Or3Extens
     return (await extractManifestFromZip(buffer)).manifest;
 }
 
+/** Unpack into a fresh staging directory and return its validated file inventory. */
+async function extractArchiveToStaging(
+    buffer: Buffer,
+    stagingRoot: string,
+    prefix: string,
+    limits: ExtensionInstallLimits,
+    directoryMode?: number
+) {
+    let fileCount = 0;
+    let totalBytes = 0;
+    const seenPaths = new Set<string>();
+    let extractionError: Error | null = null;
+    const shouldWrite = (entryKey: string): string | null => {
+        if (entryKey.endsWith('/')) return null;
+        if (prefix && !entryKey.startsWith(prefix)) {
+            throw new Error('Archive contains files outside the package root');
+        }
+        const relative = prefix ? entryKey.slice(prefix.length) : entryKey;
+        ensureSafePath(relative);
+        const normalizedRel = normalize(relative);
+        ensureSafePath(normalizedRel);
+        if (seenPaths.has(normalizedRel)) throw new Error('Duplicate archive entry');
+        const extension = extname(normalizedRel).toLowerCase();
+        if (extension) {
+            if (!limits.allowedExtensions.includes(extension)) {
+                throw new Error(`Extension type not allowed: ${extension}`);
+            }
+        } else {
+            const base = normalizedRel.split('/').pop()?.toLowerCase() ?? '';
+            if (!['readme', 'license', 'notice', 'changelog', 'third_party_notices'].includes(base)) {
+                throw new Error('Extension type not allowed');
+            }
+        }
+        seenPaths.add(normalizedRel);
+        return normalizedRel;
+    };
+
+    const unzipper = new Unzip((file) => {
+        if (typeof file.name !== 'string') return;
+        const writeRel = extractionError === null
+            ? shouldWrite(normalizeEntryKey(file.name))
+            : null;
+        // Drain skipped entries so the unzipper does not accumulate their data.
+        if (!writeRel) {
+            file.ondata = (error) => {
+                if (!extractionError && error) {
+                    extractionError = error instanceof Error ? error : new Error(String(error));
+                }
+            };
+            file.start();
+            return;
+        }
+        fileCount += 1;
+        if (fileCount > limits.maxFiles) {
+            extractionError = new Error('Too many files in extension');
+        }
+        const filePath = join(stagingRoot, writeRel);
+        const resolvedPath = resolve(stagingRoot, writeRel);
+        if (!resolvedPath.startsWith(`${stagingRoot}${sep}`)) {
+            extractionError = new Error('Invalid archive path');
+        }
+        mkdirSync(dirname(filePath), { recursive: true, mode: directoryMode });
+        file.ondata = (error, data) => {
+            if (extractionError) return;
+            if (error) {
+                extractionError = error instanceof Error ? error : new Error(String(error));
+                return;
+            }
+            if (data.length) {
+                if (totalBytes + data.length > limits.maxTotalBytes) {
+                    extractionError = new Error('Extension exceeds unpacked size limit');
+                    return;
+                }
+                totalBytes += data.length;
+                appendFileSync(filePath, Buffer.from(data));
+            }
+        };
+        file.start();
+    });
+    unzipper.register(UnzipInflate);
+    try {
+        unzipper.push(new Uint8Array(buffer), true);
+    } catch (error) {
+        extractionError = error instanceof Error ? error : new Error(String(error));
+    }
+    if (extractionError) throw extractionError;
+    await fs.access(join(stagingRoot, 'or3.manifest.json'));
+    return seenPaths;
+}
+
 export interface StagedV2PluginPackage {
     readonly manifest: Extract<Or3ExtensionManifest, { manifestVersion: 2 }>;
     readonly sourceRoot: string;
@@ -258,84 +348,7 @@ export async function stageV2PluginPackageFromZip(
     await fs.mkdir(sourceRoot, { recursive: true, mode: 0o700 });
 
     try {
-        let fileCount = 0;
-        let totalBytes = 0;
-        const seenPaths = new Set<string>();
-        let extractionError: Error | null = null;
-        const shouldWrite = (entryKey: string): string | null => {
-            if (entryKey.endsWith('/')) return null;
-            if (prefix && !entryKey.startsWith(prefix)) {
-                throw new Error('Archive contains files outside the package root');
-            }
-            const relative = prefix ? entryKey.slice(prefix.length) : entryKey;
-            ensureSafePath(relative);
-            const normalizedRel = normalize(relative);
-            ensureSafePath(normalizedRel);
-            if (seenPaths.has(normalizedRel)) throw new Error('Duplicate archive entry');
-            const extension = extname(normalizedRel).toLowerCase();
-            if (extension) {
-                if (!limits.allowedExtensions.includes(extension)) {
-                    throw new Error(`Extension type not allowed: ${extension}`);
-                }
-            } else {
-                const base = normalizedRel.split('/').pop()?.toLowerCase() ?? '';
-                if (!['readme', 'license', 'notice', 'changelog', 'third_party_notices'].includes(base)) {
-                    throw new Error('Extension type not allowed');
-                }
-            }
-            seenPaths.add(normalizedRel);
-            return normalizedRel;
-        };
-
-        const unzipper = new Unzip((file) => {
-            if (typeof file.name !== 'string') return;
-            const writeRel = extractionError === null
-                ? shouldWrite(normalizeEntryKey(file.name))
-                : null;
-            if (!writeRel) {
-                file.ondata = (error) => {
-                    if (!extractionError && error) {
-                        extractionError = error instanceof Error ? error : new Error(String(error));
-                    }
-                };
-                file.start();
-                return;
-            }
-            fileCount += 1;
-            if (fileCount > limits.maxFiles) {
-                extractionError = new Error('Too many files in extension');
-            }
-            const filePath = join(sourceRoot, writeRel);
-            const resolvedPath = resolve(sourceRoot, writeRel);
-            if (!resolvedPath.startsWith(`${sourceRoot}${sep}`)) {
-                extractionError = new Error('Invalid archive path');
-            }
-            mkdirSync(dirname(filePath), { recursive: true, mode: 0o700 });
-            file.ondata = (error, data) => {
-                if (extractionError) return;
-                if (error) {
-                    extractionError = error instanceof Error ? error : new Error(String(error));
-                    return;
-                }
-                if (data.length) {
-                    if (totalBytes + data.length > limits.maxTotalBytes) {
-                        extractionError = new Error('Extension exceeds unpacked size limit');
-                        return;
-                    }
-                    totalBytes += data.length;
-                    appendFileSync(filePath, Buffer.from(data));
-                }
-            };
-            file.start();
-        });
-        unzipper.register(UnzipInflate);
-        try {
-            unzipper.push(new Uint8Array(buffer), true);
-        } catch (error) {
-            extractionError = error instanceof Error ? error : new Error(String(error));
-        }
-        if (extractionError) throw extractionError;
-        await fs.access(join(sourceRoot, 'or3.manifest.json'));
+        await extractArchiveToStaging(buffer, sourceRoot, prefix, limits, 0o700);
         return Object.freeze({
             manifest,
             sourceRoot,
@@ -406,113 +419,7 @@ export async function installExtensionFromZip(
     let backedUp = false;
 
     try {
-        let fileCount = 0;
-        let totalBytes = 0;
-        const seenPaths = new Set<string>();
-        let extractionError: Error | null = null;
-
-        const shouldWrite = (entryKey: string): string | null => {
-            if (entryKey.endsWith('/')) return null;
-            if (prefix && !entryKey.startsWith(prefix)) {
-                throw new Error('Archive contains files outside the package root');
-            }
-            const relative = prefix ? entryKey.slice(prefix.length) : entryKey;
-            ensureSafePath(relative);
-            const normalizedRel = normalize(relative);
-            ensureSafePath(normalizedRel);
-            if (seenPaths.has(normalizedRel)) {
-                throw new Error('Duplicate archive entry');
-            }
-            const extension = extname(normalizedRel).toLowerCase();
-            if (extension) {
-                if (!limits.allowedExtensions.includes(extension)) {
-                    throw new Error(`Extension type not allowed: ${extension}`);
-                }
-            } else {
-                const base = normalizedRel.split('/').pop()?.toLowerCase() ?? '';
-                const allowedNames = ['readme', 'license', 'notice', 'changelog', 'third_party_notices'];
-                if (!allowedNames.includes(base)) {
-                    throw new Error('Extension type not allowed');
-                }
-            }
-            seenPaths.add(normalizedRel);
-            return normalizedRel;
-        };
-
-        const unzipper = new Unzip((file) => {
-            if (typeof file.name !== 'string') return;
-
-            const normalizedKey = normalizeEntryKey(file.name);
-
-            const writeRel =
-                extractionError === null ? shouldWrite(normalizedKey) : null;
-
-            // Always start files with data to avoid buffering in memory.
-            // For files outside the install prefix (or after an error), discard output.
-            if (!writeRel) {
-                file.ondata = (err) => {
-                    if (extractionError) return;
-                    if (err) {
-                        extractionError =
-                            err instanceof Error
-                                ? err
-                                : new Error(String(err));
-                    }
-                };
-                file.start();
-                return;
-            }
-
-            fileCount += 1;
-            if (fileCount > limits.maxFiles) {
-                extractionError = new Error('Too many files in extension');
-            }
-
-            const filePath = join(tmpDir, writeRel);
-            const resolvedPath = resolve(tmpDir, writeRel);
-            if (!resolvedPath.startsWith(tmpDir + sep)) {
-                extractionError = new Error('Invalid archive path');
-            }
-
-            mkdirSync(dirname(filePath), { recursive: true });
-
-            file.ondata = (err, data, final) => {
-                if (extractionError) return;
-                if (err) {
-                    extractionError =
-                        err instanceof Error ? err : new Error(String(err));
-                    return;
-                }
-                if (data.length) {
-                    if (totalBytes + data.length > limits.maxTotalBytes) {
-                        extractionError = new Error(
-                            'Extension exceeds unpacked size limit'
-                        );
-                        return;
-                    }
-                    totalBytes += data.length;
-                    appendFileSync(filePath, Buffer.from(data));
-                }
-                if (final) return;
-            };
-
-            file.start();
-        });
-        unzipper.register(UnzipInflate);
-
-        try {
-            unzipper.push(new Uint8Array(buffer), true);
-        } catch (error) {
-            extractionError =
-                error instanceof Error ? error : new Error(String(error));
-        }
-
-        if (extractionError) {
-            throw extractionError;
-        }
-
-        const finalManifestPath = join(tmpDir, 'or3.manifest.json');
-        await fs.access(finalManifestPath);
+        const seenPaths = await extractArchiveToStaging(buffer, tmpDir, prefix, limits);
 
         if (manifest.kind === 'theme') {
             const declarativePath = join(tmpDir, 'or3.theme.json');

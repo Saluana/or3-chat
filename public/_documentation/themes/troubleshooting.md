@@ -15,8 +15,8 @@ bun run theme:build-css
 ```
 
 Validation regenerates metadata/types and checks configuration; it does not
-prove TypeScript correctness, caller conformance, or browser appearance. CSS
-building is needed for `cssSelectors.style`. Check the browser's actual
+prove TypeScript correctness, caller conformance, or browser appearance. The CSS
+command exports the same selector files the host generates during builds. Check the browser's actual
 `document.documentElement.dataset.theme` and its light/dark classes. A cached
 `localStorage.activeTheme` value alone does not prove the theme applied.
 

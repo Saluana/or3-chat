@@ -1,3 +1,5 @@
+import { selectorStyles } from '../../_shared/selector-styles';
+
 // Shared config for chat input action buttons
 const chatInputButtonConfig = {
     variant: 'soft' as const,
@@ -88,106 +90,82 @@ export const chatOverrides = {
     },
 };
 
-export const chatCssSelectors = {
+export const chatCssSelectors = selectorStyles({
     '#btn-reasoning-toggle': {
-        style: {
-            backgroundColor: 'var(--md-surface) !important',
-            border: 'var(--md-border-width) solid var(--md-border-color)',
-            borderRadius: 'var(--md-border-radius)',
-        },
+        backgroundColor: 'var(--md-surface) !important',
+        border: 'var(--md-border-width) solid var(--md-border-color)',
+        borderRadius: 'var(--md-border-radius)',
     },
     '#btn-reasoning-toggle:hover': {
-        style: {
-            backgroundColor: 'var(--md-surface-hover) !important',
-        },
+        backgroundColor: 'var(--md-surface-hover) !important',
     },
 
     /* --- Tool Call Indicators --- */
     '.tool-call-indicator': {
-        style: {
-            backgroundColor: 'transparent',
-            border: 'none',
-            boxShadow: 'none',
-            overflow: 'visible',
-            marginTop: '8px',
-            marginBottom: '8px',
-        },
+        backgroundColor: 'transparent',
+        border: 'none',
+        boxShadow: 'none',
+        overflow: 'visible',
+        marginTop: '8px',
+        marginBottom: '8px',
     },
     '.tool-call-indicator-details': {
-        style: {
-            background: 'transparent !important',
-            border: 'none !important',
-        },
+        background: 'transparent !important',
+        border: 'none !important',
     },
     '.tool-call-indicator-summary': {
-        style: {
-            background: 'transparent !important',
-            padding: '6px 10px',
-            cursor: 'pointer',
-            display: 'inline-flex',
-            width: 'fit-content',
-            borderRadius: 'var(--md-border-radius-small, var(--md-border-radius))',
-            alignItems: 'center',
-            gap: '10px',
-        },
+        background: 'transparent !important',
+        padding: '6px 10px',
+        cursor: 'pointer',
+        display: 'inline-flex',
+        width: 'fit-content',
+        borderRadius: 'var(--md-border-radius-small, var(--md-border-radius))',
+        alignItems: 'center',
+        gap: '10px',
     },
     '.tool-call-indicator-summary:hover': {
-        style: {
-            backgroundColor: 'var(--md-surface-hover) !important',
-        },
+        backgroundColor: 'var(--md-surface-hover) !important',
     },
     '.tool-call-expanded-content': {
-        style: {
-            border: 'var(--md-border-width) solid var(--md-border-color) !important',
-            borderRadius: 'var(--md-border-radius-small, var(--md-border-radius))',
-            marginLeft: '0',
-            padding: '12px',
-            backgroundColor: 'var(--md-surface-container-lowest)',
-        },
+        border: 'var(--md-border-width) solid var(--md-border-color) !important',
+        borderRadius: 'var(--md-border-radius-small, var(--md-border-radius))',
+        marginLeft: '0',
+        padding: '12px',
+        backgroundColor: 'var(--md-surface-container-lowest)',
     },
     '.retro-tool-call-content': {
-        style: {
-            backgroundColor: 'var(--md-surface) !important',
-            border: 'none !important',
-            borderRadius: 'var(--md-border-radius) !important',
-            fontFamily: '"IBM Plex Mono", monospace !important',
-            fontSize: '12px !important',
-            padding: '12px !important',
-            margin: '8px 0 !important',
-            overflowX: 'auto',
-            color: 'var(--md-on-surface)',
-        },
+        backgroundColor: 'var(--md-surface) !important',
+        border: 'none !important',
+        borderRadius: 'var(--md-border-radius) !important',
+        fontFamily: '"IBM Plex Mono", monospace !important',
+        fontSize: '12px !important',
+        padding: '12px !important',
+        margin: '8px 0 !important',
+        overflowX: 'auto',
+        color: 'var(--md-on-surface)',
     },
     '.tool-call-header-text': {
-        style: {
-            color: 'var(--md-on-surface)',
-            fontSize: '13px',
-            fontWeight: '500',
-            fontFamily: '"IBM Plex Mono", monospace',
-        },
+        color: 'var(--md-on-surface)',
+        fontSize: '13px',
+        fontWeight: '500',
+        fontFamily: '"IBM Plex Mono", monospace',
     },
     '.tool-call-header-text:nth-of-type(2)': {
-        style: {
-            fontSize: '10px !important',
-            fontWeight: '600',
-            textTransform: 'uppercase',
-            letterSpacing: '0.05em',
-            fontFamily: '"IBM Plex Mono", monospace !important',
-            padding: '2px 8px',
-            borderRadius: 'var(--md-border-radius)',
-            border: 'var(--md-border-width) solid var(--md-border-color)',
-        },
+        fontSize: '10px !important',
+        fontWeight: '600',
+        textTransform: 'uppercase',
+        letterSpacing: '0.05em',
+        fontFamily: '"IBM Plex Mono", monospace !important',
+        padding: '2px 8px',
+        borderRadius: 'var(--md-border-radius)',
+        border: 'var(--md-border-width) solid var(--md-border-color)',
     },
     '.tool-call-indicator-summary-icon': {
-        style: {
-            color: 'var(--md-primary) !important',
-            display: 'flex',
-            alignItems: 'center',
-        },
+        color: 'var(--md-primary) !important',
+        display: 'flex',
+        alignItems: 'center',
     },
     '.tool-call-indicator-summary-icon .iconify': {
-        style: {
-            color: 'var(--md-primary) !important',
-        },
+        color: 'var(--md-primary) !important',
     },
-};
+});

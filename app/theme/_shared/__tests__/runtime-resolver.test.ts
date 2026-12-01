@@ -391,196 +391,59 @@ describe('RuntimeResolver', () => {
     });
 
     describe('attribute matching', () => {
-        it('should match exact attribute value', () => {
-            const overrides: CompiledOverride[] = [
-                {
+        it.each([
+            {
+                selector: 'button[type="submit"]',
+                matcher: { attribute: 'type', operator: '=', value: 'submit' },
+                actual: 'submit',
+                matches: true,
+            },
+            {
+                selector: 'button[disabled]',
+                matcher: { attribute: 'disabled', operator: 'exists' },
+                actual: '',
+                matches: true,
+            },
+            {
+                selector: 'button[class*="primary"]',
+                matcher: { attribute: 'class', operator: '*=', value: 'primary' },
+                actual: 'btn btn-primary large',
+                matches: true,
+            },
+            {
+                selector: 'button[id^="action-"]',
+                matcher: { attribute: 'id', operator: '^=', value: 'action-' },
+                actual: 'action-submit',
+                matches: true,
+            },
+            {
+                selector: 'button[data-action$="-confirm"]',
+                matcher: { attribute: 'data-action', operator: '$=', value: '-confirm' },
+                actual: 'delete-confirm',
+                matches: true,
+            },
+            {
+                selector: 'button[type="submit"]',
+                matcher: { attribute: 'type', operator: '=', value: 'submit' },
+                actual: 'button',
+                matches: false,
+            },
+        ] as const)('resolves $selector against "$actual"', ({ selector, matcher, actual, matches }) => {
+            const theme = createCompiledTheme({
+                overrides: [{
                     component: 'button',
                     props: { variant: 'solid' },
-                    selector: 'button[type="submit"]',
+                    selector,
                     specificity: 11,
-                    attributes: [
-                        {
-                            attribute: 'type',
-                            operator: '=',
-                            value: 'submit',
-                        },
-                    ],
-                },
-            ];
-
-            const theme = createCompiledTheme({ overrides });
-            const resolver = new RuntimeResolver(theme);
-
-            // Create mock element with type="submit"
-            const element = document.createElement('button');
-            element.setAttribute('type', 'submit');
-
-            const result = resolver.resolve({
-                component: 'button',
-                element,
-                isNuxtUI: true,
+                    attributes: [matcher],
+                }],
             });
-
-            expect(result.props.variant).toBe('solid');
-        });
-
-        it('should match attribute exists', () => {
-            const overrides: CompiledOverride[] = [
-                {
-                    component: 'button',
-                    props: { variant: 'solid' },
-                    selector: 'button[disabled]',
-                    specificity: 11,
-                    attributes: [
-                        {
-                            attribute: 'disabled',
-                            operator: 'exists',
-                        },
-                    ],
-                },
-            ];
-
-            const theme = createCompiledTheme({ overrides });
             const resolver = new RuntimeResolver(theme);
-
             const element = document.createElement('button');
-            element.setAttribute('disabled', '');
+            element.setAttribute(matcher.attribute, actual);
 
-            const result = resolver.resolve({
-                component: 'button',
-                element,
-                isNuxtUI: true,
-            });
-
-            expect(result.props.variant).toBe('solid');
-        });
-
-        it('should match attribute contains substring', () => {
-            const overrides: CompiledOverride[] = [
-                {
-                    component: 'button',
-                    props: { variant: 'solid' },
-                    selector: 'button[class*="primary"]',
-                    specificity: 11,
-                    attributes: [
-                        {
-                            attribute: 'class',
-                            operator: '*=',
-                            value: 'primary',
-                        },
-                    ],
-                },
-            ];
-
-            const theme = createCompiledTheme({ overrides });
-            const resolver = new RuntimeResolver(theme);
-
-            const element = document.createElement('button');
-            element.setAttribute('class', 'btn btn-primary large');
-
-            const result = resolver.resolve({
-                component: 'button',
-                element,
-                isNuxtUI: true,
-            });
-
-            expect(result.props.variant).toBe('solid');
-        });
-
-        it('should match attribute starts with', () => {
-            const overrides: CompiledOverride[] = [
-                {
-                    component: 'button',
-                    props: { variant: 'solid' },
-                    selector: 'button[id^="action-"]',
-                    specificity: 11,
-                    attributes: [
-                        {
-                            attribute: 'id',
-                            operator: '^=',
-                            value: 'action-',
-                        },
-                    ],
-                },
-            ];
-
-            const theme = createCompiledTheme({ overrides });
-            const resolver = new RuntimeResolver(theme);
-
-            const element = document.createElement('button');
-            element.setAttribute('id', 'action-submit');
-
-            const result = resolver.resolve({
-                component: 'button',
-                element,
-                isNuxtUI: true,
-            });
-
-            expect(result.props.variant).toBe('solid');
-        });
-
-        it('should match attribute ends with', () => {
-            const overrides: CompiledOverride[] = [
-                {
-                    component: 'button',
-                    props: { variant: 'solid' },
-                    selector: 'button[data-action$="-confirm"]',
-                    specificity: 11,
-                    attributes: [
-                        {
-                            attribute: 'data-action',
-                            operator: '$=',
-                            value: '-confirm',
-                        },
-                    ],
-                },
-            ];
-
-            const theme = createCompiledTheme({ overrides });
-            const resolver = new RuntimeResolver(theme);
-
-            const element = document.createElement('button');
-            element.setAttribute('data-action', 'delete-confirm');
-
-            const result = resolver.resolve({
-                component: 'button',
-                element,
-                isNuxtUI: true,
-            });
-
-            expect(result.props.variant).toBe('solid');
-        });
-
-        it('should not match when attribute value is wrong', () => {
-            const overrides: CompiledOverride[] = [
-                {
-                    component: 'button',
-                    props: { variant: 'solid' },
-                    selector: 'button[type="submit"]',
-                    specificity: 11,
-                    attributes: [
-                        {
-                            attribute: 'type',
-                            operator: '=',
-                            value: 'submit',
-                        },
-                    ],
-                },
-            ];
-
-            const theme = createCompiledTheme({ overrides });
-            const resolver = new RuntimeResolver(theme);
-
-            const element = document.createElement('button');
-            element.setAttribute('type', 'button');
-
-            const result = resolver.resolve({
-                component: 'button',
-                element,
-                isNuxtUI: true,
-            });
-
-            expect(result.props).toEqual({});
+            const result = resolver.resolve({ component: 'button', element, isNuxtUI: true });
+            expect(result.props).toEqual(matches ? { variant: 'solid' } : {});
         });
     });
 

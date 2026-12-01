@@ -1,8 +1,10 @@
 import { vueCard } from '@or3/plugin-sdk/cards/vue';
+import { defineAsyncComponent } from 'vue';
 import { registerDashboardPlugin } from '~/composables/dashboard/useDashboardPlugins';
 import { registerToolCard } from '~/utils/chat/tool-cards-public';
 import { CONNECTOR_TOOL_PREFIX } from '~/utils/connectors/connector-result';
-import ConnectorReplyCard from '~/components/connectors/ConnectorReplyCard.vue';
+
+const ConnectorReplyCard = defineAsyncComponent(() => import('~/components/connectors/ConnectorReplyCard.vue'));
 
 export default defineNuxtPlugin((nuxtApp) => {
     // One OR3-owned binding handles saved sources, calendar times and invitations.

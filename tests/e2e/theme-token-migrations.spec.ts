@@ -35,6 +35,7 @@ for (const theme of themes) test(`UI audit: ${theme} phone model selection works
     const settings = page.getByRole('button', { name: 'Settings', exact: true });
     await settings.click();
     await page.getByRole('button', { name: 'Current model', exact: true }).click();
+    await page.getByRole('button', { name: 'Open full catalog', exact: true }).click();
     const catalog = page.getByRole('dialog', { name: 'Model catalog' });
     await expect(catalog).toBeVisible();
     await expect(catalog.getByRole('textbox', { name: 'Search models' })).toBeVisible();
@@ -145,7 +146,7 @@ test('UI audit: prompt title and instructions are named and remain saved after r
     await openResponsiveChat(page, 'blank', 'light');
     const openPrompts = async () => {
         await page.getByRole('button', { name: 'Settings', exact: true }).click();
-        await page.getByRole('button', { name: /^System prompts/ }).click();
+        await page.getByRole('button', { name: 'System prompt for this chat', exact: true }).click();
         await page.getByRole('button', { name: 'Open full library', exact: true }).click();
     };
     await openPrompts();

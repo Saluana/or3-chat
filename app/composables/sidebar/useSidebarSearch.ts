@@ -1,4 +1,4 @@
-import { computed, onScopeDispose, ref, watch, type Ref } from 'vue';
+import { computed, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue';
 import type { Thread, Project, Post } from '~/db';
 import { subscribeActiveWorkspaceDb } from '~/db/client';
 import { isVisibleWorkspaceItem } from '~~/shared/posts/workspace-item';
@@ -14,6 +14,24 @@ interface IndexDoc {
 
 const isDocPost = (post: Post) => post.postType === 'doc' && isVisibleWorkspaceItem(post);
 
+/** Restore input order from the bounded hit list without scanning every row per query. */
+function orderedMatches<T extends { id: string }>(rows: Ref<T[]>, kind: IndexDoc['kind']) {
+    const positions = computed(() => {
+        const byId = new Map<string, number>();
+        rows.value.forEach((row, position) => byId.set(`${kind}:${row.id}`, position));
+        return byId;
+    });
+    return (hits: ReadonlySet<string>) => {
+        const matched: number[] = [];
+        const byId = positions.value;
+        for (const hit of hits) {
+            const position = byId.get(hit);
+            if (position !== undefined) matched.push(position);
+        }
+        return matched.sort((a, b) => a - b).map(position => rows.value[position]!);
+    };
+}
+
 /** Title search with an instance-owned index and immediate stale-result retirement. */
 export function useSidebarSearch(
     threads: Ref<Thread[]>,
@@ -27,7 +45,7 @@ export function useSidebarSearch(
     const ready = ref(false);
     const busy = ref(false);
     let dbInstance: unknown = null;
-    let indexedSignature = '';
+    let indexedDocs: IndexDoc[] | null = null;
     let revision = 0;
     let queryToken = 0;
     let disposed = false;
@@ -39,7 +57,7 @@ export function useSidebarSearch(
     let queryTimer: ReturnType<typeof setTimeout> | undefined;
     // Owners replace these arrays when the new workspace loads. Until then,
     // neither a pending timer nor a manual search may expose their previous rows.
-    const retiredInputs = ref<[Thread[] | null, Project[] | null, Post[] | null]>([null, null, null]);
+    const retiredInputs = shallowRef<[Thread[] | null, Project[] | null, Post[] | null]>([null, null, null]);
     watch([threads, projects, documents], ([nextThreads, nextProjects, nextDocuments]) => {
         const retired = retiredInputs.value;
         if (retired[0] && retired[0] !== nextThreads) retired[0] = null;
@@ -49,6 +67,9 @@ export function useSidebarSearch(
     const visibleThreads = computed(() => threads.value === retiredInputs.value[0] ? [] : threads.value.filter(t => !t.deleted));
     const visibleProjects = computed(() => projects.value === retiredInputs.value[1] ? [] : projects.value.filter(p => !p.deleted));
     const visibleDocuments = computed(() => documents.value === retiredInputs.value[2] ? [] : documents.value.filter(isDocPost));
+    const matchingThreads = orderedMatches(visibleThreads, 'thread');
+    const matchingProjects = orderedMatches(visibleProjects, 'project');
+    const matchingDocuments = orderedMatches(visibleDocuments, 'doc');
     const docs = computed<IndexDoc[]>(() => [
         ...visibleThreads.value.map(t => ({ id: `thread:${t.id}`, recordId: t.id, kind: 'thread' as const,
             title: t.title?.trim() || 'Untitled Thread', updated_at: t.updated_at })),
@@ -72,13 +93,24 @@ export function useSidebarSearch(
     async function ensureIndex(): Promise<void> {
         if (import.meta.server || disposed) return;
         if (pendingBuild) return pendingBuild;
+        if (dbInstance && indexedDocs === docs.value) return;
         const build = (async () => {
             busy.value = true;
             try {
                 while (!isDisposed()) {
                     const snapshot = docs.value;
-                    const signature = JSON.stringify(snapshot);
-                    if (signature === indexedSignature && dbInstance) { ready.value = true; return; }
+                    // Dexie can publish new objects with identical indexed fields.
+                    // IDs include the kind, so this also checks membership and order.
+                    const previousDocs = indexedDocs;
+                    if (dbInstance && previousDocs?.length === snapshot.length && snapshot.every((doc, i) => {
+                        const previous = previousDocs[i]!;
+                        return doc.id === previous.id && doc.title === previous.title
+                            && doc.updated_at === previous.updated_at;
+                    })) {
+                        indexedDocs = snapshot;
+                        ready.value = true;
+                        return;
+                    }
                     const version = revision;
                     let next: unknown = null;
                     try {
@@ -91,7 +123,7 @@ export function useSidebarSearch(
                     if (isDisposed()) return;
                     if (version !== revision) continue;
                     dbInstance = next;
-                    indexedSignature = next ? signature : '';
+                    indexedDocs = next ? snapshot : null;
                     ready.value = Boolean(next);
                     return;
                 }
@@ -115,14 +147,16 @@ export function useSidebarSearch(
         try {
             const response = await searchWithIndex(dbInstance, raw, 500, { properties: ['title'] });
             if (!isCurrent()) return;
-            const hits = new Set(response.hits.map(hit => {
+            const hits = new Set<string>();
+            for (const hit of response.hits) {
                 const row = hit as { document?: IndexDoc; id?: string };
-                return row.document?.id ?? row.id;
-            }));
+                const id = row.document?.id ?? row.id;
+                if (id !== undefined) hits.add(id);
+            }
             if (!hits.size) { fallback(raw); return; }
-            threadResults.value = visibleThreads.value.filter(t => hits.has(`thread:${t.id}`));
-            projectResults.value = visibleProjects.value.filter(p => hits.has(`project:${p.id}`));
-            documentResults.value = visibleDocuments.value.filter(d => hits.has(`doc:${d.id}`));
+            threadResults.value = matchingThreads(hits);
+            projectResults.value = matchingProjects(hits);
+            documentResults.value = matchingDocuments(hits);
         } catch { if (isCurrent()) fallback(raw, true); }
     }
 
@@ -148,7 +182,7 @@ export function useSidebarSearch(
         revision += 1;
         queryToken += 1;
         dbInstance = null;
-        indexedSignature = '';
+        indexedDocs = null;
         ready.value = false;
         retiredInputs.value = [threads.value, projects.value, documents.value];
         fallback(query.value.trim());

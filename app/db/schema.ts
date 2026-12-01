@@ -48,6 +48,25 @@ function isJsonSerializable(
     );
 }
 
+function createTimestamps() {
+    return {
+        created_at: z.number().int().default(() => nowSec()),
+        updated_at: z.number().int().default(() => nowSec()),
+    };
+}
+
+function generatedId() {
+    return z.string().optional().transform((value) => value ?? newId());
+}
+
+function createSyncedRowDefaults() {
+    return {
+        id: generatedId(),
+        clock: z.number().int().optional().transform((value) => value ?? 0),
+        ...createTimestamps(),
+    };
+}
+
 /**
  * `ProjectSchema`
  *
@@ -182,20 +201,7 @@ export const ThreadCreateSchema = ThreadSchema.partial({
 })
     // We'll re-add with defaults/derived values
     .omit({ created_at: true, updated_at: true, id: true, clock: true })
-    .extend({
-        // Dynamic defaults while keeping inputs optional
-        id: z
-            .string()
-            .optional()
-            .transform((v) => v ?? newId()),
-        clock: z
-            .number()
-            .int()
-            .optional()
-            .transform((v) => v ?? 0),
-        created_at: z.number().int().default(() => nowSec()),
-        updated_at: z.number().int().default(() => nowSec()),
-    });
+    .extend(createSyncedRowDefaults());
 // Use z.input so defaulted fields are optional for callers
 /**
  * Purpose:
@@ -362,12 +368,8 @@ export const PostCreateSchema = PostSchema.partial({
     created_at: true,
     updated_at: true,
 }).extend({
-    id: z
-        .string()
-        .optional()
-        .transform((v) => v ?? newId()),
-    created_at: z.number().int().default(() => nowSec()),
-    updated_at: z.number().int().default(() => nowSec()),
+    id: generatedId(),
+    ...createTimestamps(),
 });
 /**
  * Purpose:
@@ -401,20 +403,7 @@ export type PostCreate = z.input<typeof PostCreateSchema>;
  */
 export const MessageCreateSchema = MessageSchema.partial({ index: true })
     .omit({ created_at: true, updated_at: true, id: true, clock: true })
-    .extend({
-        // Keep inputs minimal; generate missing id/clock
-        id: z
-            .string()
-            .optional()
-            .transform((v) => v ?? newId()),
-        clock: z
-            .number()
-            .int()
-            .optional()
-            .transform((v) => v ?? 0),
-        created_at: z.number().int().default(() => nowSec()),
-        updated_at: z.number().int().default(() => nowSec()),
-    });
+    .extend(createSyncedRowDefaults());
 // Use input type so callers can omit defaulted fields
 /**
  * Purpose:
@@ -491,10 +480,7 @@ export type Kv = z.infer<typeof KvSchema>;
 export const KvCreateSchema = KvSchema.omit({
     created_at: true,
     updated_at: true,
-}).extend({
-    created_at: z.number().int().default(() => nowSec()),
-    updated_at: z.number().int().default(() => nowSec()),
-});
+}).extend(createTimestamps());
 /**
  * Purpose:
  * Type alias for `KvCreateSchema`.
@@ -569,10 +555,7 @@ export type Attachment = z.infer<typeof AttachmentSchema>;
 export const AttachmentCreateSchema = AttachmentSchema.omit({
     created_at: true,
     updated_at: true,
-}).extend({
-    created_at: z.number().int().default(() => nowSec()),
-    updated_at: z.number().int().default(() => nowSec()),
-});
+}).extend(createTimestamps());
 /**
  * Purpose:
  * Type alias for `AttachmentCreateSchema`.
@@ -663,8 +646,7 @@ export const FileMetaCreateSchema = FileMetaSchema.omit({
     updated_at: true,
     ref_count: true,
 }).extend({
-    created_at: z.number().int().default(() => nowSec()),
-    updated_at: z.number().int().default(() => nowSec()),
+    ...createTimestamps(),
     ref_count: z.number().int().default(1),
     clock: z.number().int().default(0),
 });
@@ -800,19 +782,7 @@ export const NotificationCreateSchema = NotificationSchema.partial({
     deleted_at: true,
 })
     .omit({ created_at: true, updated_at: true, clock: true })
-    .extend({
-        id: z
-            .string()
-            .optional()
-            .transform((v) => v ?? newId()),
-        clock: z
-            .number()
-            .int()
-            .optional()
-            .transform((v) => v ?? 0),
-        created_at: z.number().int().default(() => nowSec()),
-        updated_at: z.number().int().default(() => nowSec()),
-    });
+    .extend(createSyncedRowDefaults());
 /**
  * Purpose:
  * Type alias for `NotificationCreateSchema` inputs.

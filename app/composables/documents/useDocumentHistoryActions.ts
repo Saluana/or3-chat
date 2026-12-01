@@ -53,34 +53,17 @@
 
 import type { Post } from '~/db';
 import { computed } from 'vue';
-import {
-    createHistoryActionRegistry,
-    type HistoryActionRegistryItem,
-} from '../history/createHistoryActionRegistry';
-import { getContributionSurfaceSelection } from '~/composables/plugins/contribution-surface-selection';
-import { getContributionSurfaceKernel } from '~/composables/plugins/contribution-surface-kernel';
+import { type HistoryActionRegistryItem } from '../history/createHistoryActionRegistry';
+import { createSelectedRegistry } from '~/utils/plugins/selected-registry';
 import { getPluginGateDecision } from '~/utils/plugins/access-gate';
 
 /** Definition for an extendable document history action. */
 export interface DocumentHistoryAction
     extends HistoryActionRegistryItem<Post> {}
 
-const registry = createHistoryActionRegistry<Post, DocumentHistoryAction>(
-    '__or3DocumentHistoryActionsRegistry'
+const registry = createSelectedRegistry<DocumentHistoryAction>(
+    'document-history-actions', '__or3DocumentHistoryActionsRegistry',
 );
-const v2Kernel = getContributionSurfaceKernel<DocumentHistoryAction>(
-    'document-history-actions',
-    {
-        getId: (action) => action.id,
-        normalize: (action) => Object.freeze({ ...action }),
-        compare: (left, right) =>
-            (left.order ?? 200) - (right.order ?? 200) || left.id.localeCompare(right.id),
-    }
-);
-
-function useV2Surface(): boolean {
-    return getContributionSurfaceSelection().isSelected('document-history-actions');
-}
 
 /**
  * Purpose:
@@ -110,9 +93,7 @@ function useV2Surface(): boolean {
  * ```
  */
 export function registerDocumentHistoryAction(action: DocumentHistoryAction) {
-    return useV2Surface()
-        ? v2Kernel.registry.registerLegacy({ value: action })
-        : registry.register(action);
+    return registry.register(action);
 }
 
 /**
@@ -134,8 +115,7 @@ export function registerDocumentHistoryAction(action: DocumentHistoryAction) {
  * ```
  */
 export function unregisterDocumentHistoryAction(id: string) {
-    if (useV2Surface()) v2Kernel.registry.unregisterLegacy(id);
-    else registry.unregister(id);
+    registry.unregister(id);
 }
 
 /**
@@ -157,7 +137,7 @@ export function unregisterDocumentHistoryAction(id: string) {
  * ```
  */
 export function useDocumentHistoryActions() {
-    const items = useV2Surface() ? v2Kernel.items : registry.useItems();
+    const items = registry.useItems();
     return computed(() =>
         items.value.filter(
             (action) => getPluginGateDecision(action.pluginId, action.access).allowed
@@ -184,7 +164,7 @@ export function useDocumentHistoryActions() {
  * ```
  */
 export function listRegisteredDocumentHistoryActionIds(): string[] {
-    return useV2Surface() ? [...v2Kernel.registry.listLegacyIds()] : registry.listIds();
+    return registry.listIds();
 }
 
 // Note: Core (built-in) actions remain hard-coded in ChatDocumentHistory.vue so they always appear;

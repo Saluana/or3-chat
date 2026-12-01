@@ -1094,7 +1094,7 @@ test('persistent projects retain settings, extract files, preserve failed replac
         mimeType: 'text/plain',
         buffer: Buffer.alloc(20 * 1024 * 1024 + 1, 'a'),
     });
-    await expect(page.getByRole('alert')).toContainText('exceeds the upload size limit');
+    await expect(page.getByRole('alert')).toContainText('Choose a smaller file and try again.');
     await expect(
         page.locator('article').filter({ hasText: 'oversized.txt' }),
     ).toHaveCount(0);

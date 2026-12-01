@@ -224,3 +224,9 @@ export function requireWebhookId(event: H3Event): string {
 
     return webhookId;
 }
+
+export const userWebhookScope = {
+    resolveContext: requireWebhookApiContext,
+    resolveWebhook: (context: WebhookApiContext, id: string) =>
+        requireOwnedWebhook(context.store, id, context.userId, context.workspaceId),
+};

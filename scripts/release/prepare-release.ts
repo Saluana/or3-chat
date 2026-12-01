@@ -2,6 +2,7 @@
 
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { readDockerLock } from '../docker/profile-lock.mjs';
 import {
     assertCleanStatus,
     assertReleaseVersionContract,
@@ -64,7 +65,7 @@ const lock = JSON.parse(await readFile(resolve(root, 'package-lock.json'), 'utf8
     version?: string;
     packages?: Record<string, { version?: string }>;
 };
-const launchLock = JSON.parse(await readFile(resolve(root, 'package-lock.clerk-sqlite-s3.json'), 'utf8')) as {
+const launchLock = await readDockerLock(root, 'clerk-sqlite-s3') as {
     version?: string;
     packages?: Record<string, { version?: string }>;
 };
@@ -173,41 +174,35 @@ async function inspectRepositoryReadiness(): Promise<RepositoryReadiness> {
         findings: [],
         unknown: [],
     };
+    function blocker(code: string, message: string, remedy: string) {
+        readiness.findings.push({ code, severity: 'blocker', message, remedy });
+    }
     const remote = await command('git', ['remote', 'get-url', 'origin'], { quiet: true });
     const slug = remote.exitCode === 0
         ? remote.stdout.trim().match(/github\.com[:/](.+?)(?:\.git)?$/)?.[1] ?? null
         : null;
     readiness.repository = slug;
     if (!slug) {
-        readiness.findings.push({
-            code: 'repository-remote-unknown',
-            severity: 'blocker',
-            message: 'Could not resolve a GitHub repository from the origin remote.',
-            remedy: 'Set the origin remote to the intended GitHub repository, then re-run with --repository.',
-        });
+        blocker('repository-remote-unknown',
+            'Could not resolve a GitHub repository from the origin remote.',
+            'Set the origin remote to the intended GitHub repository, then re-run with --repository.');
         return readiness;
     }
 
     const auth = await command('gh', ['auth', 'status'], { quiet: true });
     if (auth.exitCode !== 0) {
-        readiness.findings.push({
-            code: 'repository-auth-missing',
-            severity: 'blocker',
-            message: 'The GitHub CLI is not authenticated, so workflow registration and permissions cannot be verified.',
-            remedy: 'Run `gh auth login` with a token that can read repository actions and then re-check. Do not tag or publish until readiness is verified.',
-        });
+        blocker('repository-auth-missing',
+            'The GitHub CLI is not authenticated, so workflow registration and permissions cannot be verified.',
+            'Run `gh auth login` with a token that can read repository actions and then re-check. Do not tag or publish until readiness is verified.');
         readiness.unknown.push('workflow registration, required permissions, and CI capacity');
         return readiness;
     }
 
     const repo = await ghApi([`repos/${slug}`]);
     if (!repo.ok) {
-        readiness.findings.push({
-            code: 'repository-unreadable',
-            severity: 'blocker',
-            message: `Could not read repository ${slug}: ${repo.detail}`,
-            remedy: 'Confirm the repository exists and the authenticated account can read it.',
-        });
+        blocker('repository-unreadable',
+            `Could not read repository ${slug}: ${repo.detail}`,
+            'Confirm the repository exists and the authenticated account can read it.');
         return readiness;
     }
     const repoData = repo.data as {
@@ -220,112 +215,78 @@ async function inspectRepositoryReadiness(): Promise<RepositoryReadiness> {
     readiness.pushPermission = repoData.permissions?.push ?? null;
     readiness.adminPermission = repoData.permissions?.admin ?? null;
     if (repoData.archived || repoData.disabled) {
-        readiness.findings.push({
-            code: 'repository-inactive',
-            severity: 'blocker',
-            message: `Repository ${slug} is archived or disabled; release workflows cannot run.`,
-            remedy: 'Use the active release repository or restore it before qualifying this version.',
-        });
+        blocker('repository-inactive',
+            `Repository ${slug} is archived or disabled; release workflows cannot run.`,
+            'Use the active release repository or restore it before qualifying this version.');
     }
     if (readiness.pushPermission === false) {
-        readiness.findings.push({
-            code: 'repository-push-permission-missing',
-            severity: 'blocker',
-            message: 'The authenticated account cannot push to this repository, so the release tag cannot be published.',
-            remedy: 'Authenticate a token with write access to the release repository.',
-        });
+        blocker('repository-push-permission-missing',
+            'The authenticated account cannot push to this repository, so the release tag cannot be published.',
+            'Authenticate a token with write access to the release repository.');
     }
 
     const permissions = await ghApi([`repos/${slug}/actions/permissions`]);
     if (permissions.ok) {
         readiness.actionsEnabled = (permissions.data as { enabled?: boolean }).enabled ?? null;
         if (readiness.actionsEnabled === false) {
-            readiness.findings.push({
-                code: 'repository-actions-disabled',
-                severity: 'blocker',
-                message: 'GitHub Actions is disabled for this repository, so candidate and tag workflows cannot run.',
-                remedy: 'Enable Actions in repository settings, then re-run readiness. Do not publish manually.',
-            });
+            blocker('repository-actions-disabled',
+                'GitHub Actions is disabled for this repository, so candidate and tag workflows cannot run.',
+                'Enable Actions in repository settings, then re-run readiness. Do not publish manually.');
         }
     } else {
         readiness.unknown.push('repository Actions enablement');
     }
 
+    const workflowPolicies = [
+        {
+            role: 'required', path: '.github/workflows/release-cloud.yml', label: 'tag release workflow',
+            registrationRemedy: 'Merge the release workflow to the default branch before tagging.',
+            inactiveLabel: 'tag release workflow', inactiveRemedy: 'Re-enable the workflow in repository Actions settings.',
+            trigger: /tags:/, triggerCode: 'trigger-missing',
+            triggerMessage: 'The tag release workflow on the default branch does not declare a tag push trigger.',
+            triggerRemedy: 'Restore the tag trigger in .github/workflows/release-cloud.yml before tagging.',
+            when: 'before tagging',
+        },
+        {
+            role: 'candidate', path: '.github/workflows/release-cloud-candidate.yml', label: 'qualification workflow',
+            registrationRemedy: 'Merge the candidate workflow to the default branch before qualifying a version.',
+            inactiveLabel: 'candidate workflow', inactiveRemedy: 'Re-enable the candidate workflow before qualifying a version.',
+            trigger: /workflow_dispatch:/, triggerCode: 'dispatch-missing',
+            triggerMessage: 'The qualification workflow on the default branch is not dispatchable (no workflow_dispatch trigger).',
+            triggerRemedy: 'Restore the workflow_dispatch trigger in .github/workflows/release-cloud-candidate.yml before qualifying a version.',
+            when: 'before qualifying a version',
+        },
+    ] as const;
     const workflows = await ghApi([`repos/${slug}/actions/workflows?per_page=100`]);
     if (workflows.ok) {
-        const list = (workflows.data as { workflows?: Array<{ name?: string; path?: string; state?: string }> }).workflows ?? [];
-        readiness.requiredWorkflowState = list.find((workflow) => workflow.path === '.github/workflows/release-cloud.yml')?.state ?? null;
-        readiness.candidateWorkflowState = list.find((workflow) => workflow.path === '.github/workflows/release-cloud-candidate.yml')?.state ?? null;
-        if (readiness.requiredWorkflowState === null) {
-            readiness.findings.push({
-                code: 'repository-required-workflow-missing',
-                severity: 'blocker',
-                message: 'The tag release workflow (.github/workflows/release-cloud.yml) is not registered on the default branch.',
-                remedy: 'Merge the release workflow to the default branch before tagging.',
-            });
-        } else if (readiness.requiredWorkflowState !== 'active') {
-            readiness.findings.push({
-                code: 'repository-required-workflow-inactive',
-                severity: 'blocker',
-                message: `The tag release workflow is registered but not active (state: ${readiness.requiredWorkflowState}).`,
-                remedy: 'Re-enable the workflow in repository Actions settings.',
-            });
-        }
-        if (readiness.candidateWorkflowState === null) {
-            readiness.findings.push({
-                code: 'repository-candidate-workflow-missing',
-                severity: 'blocker',
-                message: 'The qualification workflow (.github/workflows/release-cloud-candidate.yml) is not registered on the default branch.',
-                remedy: 'Merge the candidate workflow to the default branch before qualifying a version.',
-            });
-        } else if (readiness.candidateWorkflowState !== 'active') {
-            readiness.findings.push({
-                code: 'repository-candidate-workflow-inactive',
-                severity: 'blocker',
-                message: `The candidate workflow is registered but not active (state: ${readiness.candidateWorkflowState}).`,
-                remedy: 'Re-enable the candidate workflow before qualifying a version.',
-            });
+        const list = (workflows.data as { workflows?: Array<{ path?: string; state?: string }> }).workflows ?? [];
+        for (const policy of workflowPolicies) {
+            const state = list.find(workflow => workflow.path === policy.path)?.state ?? null;
+            readiness[`${policy.role}WorkflowState`] = state;
+            if (state === null) {
+                blocker(`repository-${policy.role}-workflow-missing`,
+                    `The ${policy.label} (${policy.path}) is not registered on the default branch.`, policy.registrationRemedy);
+            } else if (state !== 'active') {
+                blocker(`repository-${policy.role}-workflow-inactive`,
+                    `The ${policy.inactiveLabel} is registered but not active (state: ${state}).`, policy.inactiveRemedy);
+            }
         }
     } else {
         readiness.unknown.push('default-branch workflow registration');
     }
 
-    // Registration alone is not enough: the required workflows must exist on the
-    // default branch with their expected triggers, or a tag/dispatch will not run.
+    // Verify the default branch contains the expected trigger as well as a registration.
     if (readiness.defaultBranch) {
-        const requiredFile = await defaultBranchWorkflowText(slug, readiness.defaultBranch, '.github/workflows/release-cloud.yml');
-        const candidateFile = await defaultBranchWorkflowText(slug, readiness.defaultBranch, '.github/workflows/release-cloud-candidate.yml');
-        readiness.requiredWorkflowOnDefault = requiredFile !== null;
-        readiness.candidateWorkflowOnDefault = candidateFile !== null;
-        if (requiredFile === null) {
-            readiness.findings.push({
-                code: 'repository-required-workflow-content-missing',
-                severity: 'blocker',
-                message: `The tag release workflow is not present on the default branch (${readiness.defaultBranch}) or could not be read.`,
-                remedy: 'Merge .github/workflows/release-cloud.yml to the default branch before tagging.',
-            });
-        } else if (!/tags:/.test(requiredFile)) {
-            readiness.findings.push({
-                code: 'repository-required-workflow-trigger-missing',
-                severity: 'blocker',
-                message: 'The tag release workflow on the default branch does not declare a tag push trigger.',
-                remedy: 'Restore the tag trigger in .github/workflows/release-cloud.yml before tagging.',
-            });
-        }
-        if (candidateFile === null) {
-            readiness.findings.push({
-                code: 'repository-candidate-workflow-content-missing',
-                severity: 'blocker',
-                message: `The qualification workflow is not present on the default branch (${readiness.defaultBranch}) or could not be read.`,
-                remedy: 'Merge .github/workflows/release-cloud-candidate.yml to the default branch before qualifying a version.',
-            });
-        } else if (!/workflow_dispatch:/.test(candidateFile)) {
-            readiness.findings.push({
-                code: 'repository-candidate-workflow-dispatch-missing',
-                severity: 'blocker',
-                message: 'The qualification workflow on the default branch is not dispatchable (no workflow_dispatch trigger).',
-                remedy: 'Restore the workflow_dispatch trigger in .github/workflows/release-cloud-candidate.yml before qualifying a version.',
-            });
+        for (const policy of workflowPolicies) {
+            const file = await defaultBranchWorkflowText(slug, readiness.defaultBranch, policy.path);
+            readiness[`${policy.role}WorkflowOnDefault`] = file !== null;
+            if (file === null) {
+                blocker(`repository-${policy.role}-workflow-content-missing`,
+                    `The ${policy.label} is not present on the default branch (${readiness.defaultBranch}) or could not be read.`,
+                    `Merge ${policy.path} to the default branch ${policy.when}.`);
+            } else if (!policy.trigger.test(file)) {
+                blocker(`repository-${policy.role}-workflow-${policy.triggerCode}`, policy.triggerMessage, policy.triggerRemedy);
+            }
         }
     } else {
         readiness.unknown.push('default-branch workflow contents');

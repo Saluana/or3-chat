@@ -7,6 +7,7 @@ import { catalogWorkspaceFile } from '../workspace-files';
 import { addProjectUpload, processProjectSource } from '~/utils/projects/source-intake';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getDb } from '../client';
+import type { Thread } from '../schema';
 import {
     readProjectWorkspace,
     saveProjectSettings,
@@ -79,6 +80,15 @@ const scope = (): WorkspaceOperationScope => ({
         if (revoked) throw new Error('revoked');
     },
 });
+function threadRow(input: Pick<Thread, 'id'> & Partial<Thread>): Thread {
+    return {
+        clock: 0, created_at: 1, updated_at: 1, status: 'ready',
+        deleted: false, pinned: false, forked: false,
+        ...input,
+    };
+}
+
+
 const project = (id: string, data: unknown[] = []) => ({
     id,
     name: id,
@@ -127,8 +137,7 @@ describe('persistent project workspace', () => {
             const source = await addProjectUpload(scope(), 'a', file as unknown as File);
             expect(source.value.revisions[0]).toMatchObject({ status: 'ready', coverage: 'full', text_hash: expect.any(String) });
             await saveProjectSource(scope(), 'a', { ...source.value, mode: 'always' }, source.row.id, source.row);
-            await db.threads.put({ id: 'text-image', project_id: 'a', status: 'ready', deleted: false,
-                pinned: false, forked: false, clock: 1, created_at: 1, updated_at: 1 });
+            await db.threads.put(threadRow({ id: 'text-image', project_id: 'a', clock: 1 }));
             const context = await buildProjectContext(scope(), 'text-image', 'SQLite', false);
             expect(context?.receipt.sources[0]).toMatchObject({ state: 'retrieved', excerpt: 'SQLite project evidence.' });
         } finally { vi.unstubAllGlobals(); }
@@ -136,8 +145,7 @@ describe('persistent project workspace', () => {
 
     async function extractedSource(mode: 'relevant' | 'always') {
         vi.stubGlobal('Blob', NodeBlob);
-        await db.threads.put({ id: 'source-chat', project_id: 'a', status: 'ready', deleted: false,
-            pinned: false, forked: false, clock: 1, created_at: 1, updated_at: 1 });
+        await db.threads.put(threadRow({ id: 'source-chat', project_id: 'a', clock: 1 }));
         const original = await createOrRefFile(new NodeBlob(['Original nebula source'], { type: 'text/plain' }) as Blob, 'nebula.txt');
         const extracted = await createOrRefFile(new NodeBlob(['Nebula calibration is in August 2042.'], { type: 'text/plain' }) as Blob, 'extraction.txt');
         const catalog = await catalogWorkspaceFile(scope(), original.hash, { text: { text: 'Nebula catalog preview', coverage: 'prefix', indexed_bytes: 22 } });
@@ -186,8 +194,7 @@ describe('persistent project workspace', () => {
     // Many extraction blobs must not all decode on every send. Facts beyond
     // catalog previews still need to be discoverable within the retrieval budget.
     it('bounds extraction decoding per turn while retaining late-file passages', async () => {
-        await db.threads.put({ id: 'bounded-files', project_id: 'a', status: 'ready', deleted: false, pinned: false, forked: false,
-            clock: 1, created_at: 1, updated_at: 1 });
+        await db.threads.put(threadRow({ id: 'bounded-files', project_id: 'a', clock: 1 }));
         for (let i = 0; i < 12; i++) {
             const text = 'Unrelated filler. '.repeat(62000) + '\nNebula calibration is in August 2042. File ' + i;
             const file = await createOrRefFile(new NodeBlob([text], { type: 'text/plain' }) as Blob, 'reference-' + i + '.txt');
@@ -213,8 +220,7 @@ describe('persistent project workspace', () => {
     // memories or sources. Null legacy owners and ambiguous associations remain supported.
     it('resolves ordinary and legacy owners without a full project scan', async () => {
         await db.projects.bulkPut(Array.from({ length: 100 }, (_, i) => project('noise-' + i)));
-        await db.threads.put({ id: 'ordinary', project_id: null, status: 'ready', deleted: false, pinned: false, forked: false,
-            clock: 1, created_at: 1, updated_at: 1 });
+        await db.threads.put(threadRow({ id: 'ordinary', project_id: null, clock: 1 }));
         const reads: string[] = [];
         const reading = (row: { id: string }) => { reads.push(row.id); return row; };
         db.projects.hook('reading', reading);
@@ -232,8 +238,7 @@ describe('persistent project workspace', () => {
     });
 
     it('authorizes a targetless tool using only the project and settings row', async () => {
-        await db.threads.put({ id: 'origin-policy', project_id: 'a', status: 'ready', deleted: false, pinned: false, forked: false,
-            clock: 1, created_at: 1, updated_at: 1 });
+        await db.threads.put(threadRow({ id: 'origin-policy', project_id: 'a', clock: 1 }));
         const state = await readProjectWorkspace(db, 'a');
         const settings = await saveProjectSettings(scope(), 'a', { ...state.settings, tools: { workspace_search: { mode: 'enabled', resources: [] } } }, null);
         await db.posts.bulkPut(Array.from({ length: 100 }, (_, i) => ({ id: 'irrelevant-memory-' + i,
@@ -292,8 +297,7 @@ describe('persistent project workspace', () => {
     // failed after-hooks misreport durable forks; preparation can move the
     // source and must not admit a branch with stale ownership.
     it.each(['branch', 'stored'] as const)('fences %s forks around asynchronous lifecycle hooks', async writer => {
-        await db.threads.put({ id: 'fork-source', title: 'Source', project_id: 'a', status: 'ready',
-            pinned: false, forked: false, deleted: false, clock: 1, created_at: 1, updated_at: 1 });
+        await db.threads.put(threadRow({ id: 'fork-source', title: 'Source', project_id: 'a', clock: 1 }));
         await db.messages.put({ id: 'fork-anchor', thread_id: 'fork-source', role: 'user', index: 1000,
             clock: 1, created_at: 1, updated_at: 1, deleted: false });
         const prefix = writer === 'branch' ? 'branch.fork' : 'db.threads.fork';
@@ -374,8 +378,12 @@ describe('persistent project workspace', () => {
     // Project family headers must not use a foreign root as their title or
     // mutation/navigation target. Existing family tests share one owner.
     it.each(['explicit', 'legacy'] as const)('keeps a project family header on its permitted member with %s root ownership', async ownership => {
-        const row = (id: string, projectId?: string) => ({ id, title: id === 'root' ? 'Private foreign root' : 'Permitted project branch',
-            project_id: projectId, status: 'ready' as const, pinned: false, forked: false, deleted: false, clock: 1, created_at: 1, updated_at: 1 });
+        const row = (id: string, projectId?: string) => threadRow({
+            id,
+            title: id === 'root' ? 'Private foreign root' : 'Permitted project branch',
+            project_id: projectId,
+            clock: 1,
+        });
         await db.threads.bulkPut([row('root', ownership === 'explicit' ? 'b' : undefined),
             { ...row('child', 'a'), parent_thread_id: 'root', branch_mode: 'reference' as const, updated_at: 2 }]);
         if (ownership === 'legacy') await db.projects.put(project('b', [{ kind: 'chat', id: 'root' }]));
@@ -392,17 +400,7 @@ describe('persistent project workspace', () => {
     // writers. Membership edits must tolerate unchanged deleted references and
     // roll back earlier moves when a newly requested target is unavailable.
     it('shows unambiguous legacy activity and preserves ownership in ordinary forks', async () => {
-        await db.threads.put({
-            id: 'legacy',
-            title: 'Legacy chat',
-            clock: 0,
-            created_at: 1,
-            updated_at: 1,
-            deleted: false,
-            status: 'ready',
-            forked: false,
-            pinned: false,
-        });
+        await db.threads.put(threadRow({ id: 'legacy', title: 'Legacy chat' }));
         await db.projects.put(project('a', [{ id: 'legacy', kind: 'chat' }]));
         await db.messages.put({
             id: 'anchor',
@@ -523,17 +521,7 @@ describe('persistent project workspace', () => {
     // Destructive failure inventory: stale/revoked deletion must roll back;
     // deleting a project must retain chats/catalog originals and release internal owners.
     it('deletes project policy atomically while retaining underlying work', async () => {
-        await db.threads.put({
-            id: 'retained-chat',
-            project_id: 'a',
-            clock: 0,
-            created_at: 1,
-            updated_at: 1,
-            deleted: false,
-            status: 'ready',
-            forked: false,
-            pinned: false,
-        });
+        await db.threads.put(threadRow({ id: 'retained-chat', project_id: 'a' }));
         await saveProjectMemory(scope(), 'a', { text: 'Old fact' });
         await expect(deleteProjectWorkspace(scope(), 'a', 100)).rejects.toThrow(
             'changed',
@@ -556,8 +544,7 @@ describe('persistent project workspace', () => {
     // Notification failures happen after commit and must neither report a failed
     // deletion nor prevent notification of the other affected entities.
     it.each(['soft', 'hard'] as const)('retains a successful %s deletion when after-hooks fail', async mode => {
-        await db.threads.put({ id: 'delete-hook-chat', project_id: 'a', status: 'ready',
-            pinned: false, forked: false, deleted: false, clock: 0, created_at: 1, updated_at: 1 });
+        await db.threads.put(threadRow({ id: 'delete-hook-chat', project_id: 'a' }));
         hookActions.mockImplementation(async name => {
             if (name === 'db.threads.upsert:action:after' || name === `db.projects.delete:action:${mode}:after`)
                 throw new Error('Notification failed');
@@ -570,17 +557,7 @@ describe('persistent project workspace', () => {
 
     it('captures only the owning project context and enforces disabled and out-of-project tool reads', async () => {
         await db.threads.bulkPut(
-            ['a', 'b'].map((project_id) => ({
-                id: 'chat-' + project_id,
-                project_id,
-                clock: 0,
-                created_at: 1,
-                updated_at: 1,
-                deleted: false,
-                status: 'ready',
-                forked: false,
-                pinned: false,
-            })),
+            ['a', 'b'].map((project_id) => threadRow({ id: 'chat-' + project_id, project_id })),
         );
         for (const id of ['a', 'b']) {
             const state = await readProjectWorkspace(db, id);
@@ -650,17 +627,7 @@ describe('persistent project workspace', () => {
         await expect(
             saveProjectSettings(scope(), 'a', original.settings, null),
         ).rejects.toThrow(/changed/i);
-        await db.threads.put({
-            id: 'source',
-            project_id: 'a',
-            clock: 0,
-            created_at: 1,
-            updated_at: 1,
-            deleted: false,
-            status: 'ready',
-            forked: false,
-            pinned: false,
-        });
+        await db.threads.put(threadRow({ id: 'source', project_id: 'a' }));
         await db.messages.put({
             id: 'm',
             thread_id: 'source',
@@ -717,16 +684,7 @@ describe('persistent project workspace', () => {
     // reviewing must refuse execution, rather than discover the move after a write.
     it('reauthorizes originating and target ownership after approval', async () => {
         await db.threads.bulkPut(
-            ['origin', 'target'].map((id) => ({
-                id,
-                clock: 0,
-                created_at: 1,
-                updated_at: 1,
-                deleted: false,
-                status: 'ready',
-                forked: false,
-                pinned: false,
-            })),
+            ['origin', 'target'].map((id) => threadRow({ id })),
         );
         await moveChatToProject(scope(), 'origin', 'a');
         await moveChatToProject(scope(), 'target', 'a');
@@ -764,17 +722,7 @@ describe('persistent project workspace', () => {
     // lineage traversal. Existing project tests did not enter the history reader.
     it('permits current-chat history when excluded while refusing other excluded chats', async () => {
         await db.threads.bulkPut(
-            ['origin', 'excluded'].map((id) => ({
-                id,
-                project_id: 'a',
-                clock: 0,
-                created_at: 1,
-                updated_at: 1,
-                deleted: false,
-                status: 'ready',
-                forked: false,
-                pinned: false,
-            })),
+            ['origin', 'excluded'].map((id) => threadRow({ id, project_id: 'a' })),
         );
         const state = await readProjectWorkspace(db, 'a');
         await saveProjectSettings(
@@ -806,17 +754,7 @@ describe('persistent project workspace', () => {
     });
 
     it('refuses ambiguous legacy ownership and atomically moves a chat preserving extension entries', async () => {
-        const thread = {
-            id: 'chat',
-            title: 'Chat',
-            clock: 0,
-            created_at: 1,
-            updated_at: 1,
-            deleted: false,
-            status: 'ready',
-            forked: false,
-            pinned: false,
-        };
+        const thread = threadRow({ id: 'chat', title: 'Chat' });
         await db.threads.put(thread);
         await db.projects.bulkPut([
             project('a', [
@@ -845,8 +783,7 @@ describe('persistent project workspace', () => {
     // Indexed legacy membership already trims IDs and normalizes kind spelling.
     // Resolution and movement must use that same identity to avoid ghosts.
     it.each([' chat ', { id: ' chat ', kind: ' CHAT ', color: 'blue' }])('resolves and removes normalized legacy membership %j', async entry => {
-        await db.threads.put({ id: 'chat', title: 'Chat', status: 'ready', pinned: false,
-            forked: false, deleted: false, clock: 0, created_at: 1, updated_at: 1 });
+        await db.threads.put(threadRow({ id: 'chat', title: 'Chat' }));
         await db.projects.put(project('a', [entry]));
         expect(await resolveChatProject(db, 'chat')).toBe('a');
         await moveChatToProject(scope(), 'chat', 'b');
@@ -857,7 +794,7 @@ describe('persistent project workspace', () => {
 
     // The composer's banner lists every legacy folder until the user keeps the chat in one.
     it('lists each legacy project of an ambiguous chat until the user keeps it in one', async () => {
-        await db.threads.put({ id: 'listed', title: 'Listed', clock: 0, created_at: 1, updated_at: 1, deleted: false, status: 'ready', forked: false, pinned: false });
+        await db.threads.put(threadRow({ id: 'listed', title: 'Listed' }));
         await db.projects.bulkPut([project('a', [{ id: 'listed', kind: 'chat' }]), project('b', [{ id: 'listed', kind: 'chat' }])]);
         expect((await ambiguousChatProjects(db, 'listed')).map((row) => row.id).sort()).toEqual(['a', 'b']);
         await moveChatToProject(scope(), 'listed', 'a');
@@ -869,9 +806,13 @@ describe('persistent project workspace', () => {
     // Branches share provenance: joining moves the family, and leaving releases only the
     // branches that project owned, so a chat owned elsewhere keeps its membership.
     it('moves a branch family together and, when leaving, releases only its own project branches', async () => {
-        const branch = (id: string, parent: string | null, owner: string | null) => ({
-            id, title: id, parent_thread_id: parent, root_thread_id: 'family', project_id: owner,
-            clock: 0, created_at: 1, updated_at: 1, deleted: false, status: 'ready', forked: parent !== null, pinned: false,
+        const branch = (id: string, parent: string | null, owner: string | null) => threadRow({
+            id,
+            title: id,
+            parent_thread_id: parent,
+            root_thread_id: 'family',
+            project_id: owner,
+            forked: parent !== null,
         });
         await db.threads.bulkPut([branch('family', null, 'b'), branch('branch', 'family', 'b'), branch('elsewhere', 'family', 'a')]);
         expect(await moveChatToProject(scope(), 'family', null)).toBe(1);
@@ -1188,17 +1129,7 @@ describe('persistent project workspace', () => {
 
     it('allows correcting historical memory but refuses rebinding it to foreign evidence', async () => {
         await db.threads.bulkPut(
-            ['a', 'b'].map((owner) => ({
-                id: 'evidence-' + owner,
-                project_id: owner,
-                clock: 0,
-                created_at: 1,
-                updated_at: 1,
-                deleted: false,
-                status: 'ready',
-                forked: false,
-                pinned: false,
-            })),
+            ['a', 'b'].map((owner) => threadRow({ id: 'evidence-' + owner, project_id: owner })),
         );
         const memory = await saveProjectMemory(scope(), 'a', {
             text: 'Old fact',
@@ -1343,8 +1274,7 @@ describe('nonblocking project memory classification', () => {
     async function start(sourceText = 'We chose SQLite.') {
         vi.spyOn(projectContext, 'captureProjectOperation').mockImplementation(() => scope());
         useUserApiKey().setKey('sk-or-classification-fixture');
-        await db.threads.put({ id: 'memory-chat', project_id: 'a', status: 'ready', deleted: false,
-            pinned: false, forked: false, clock: 1, created_at: 1, updated_at: 1 });
+        await db.threads.put(threadRow({ id: 'memory-chat', project_id: 'a', clock: 1 }));
         await db.messages.put({ id: 'memory-source', thread_id: 'memory-chat', index: 0, role: 'user',
             data: { content: [{ type: 'text', text: sourceText },
                 { type: 'image_url', image_url: { url: 'data:image/png;base64,image-fixture' } }] },
@@ -1472,8 +1402,7 @@ describe('nonblocking project memory classification', () => {
     it('keeps an explicit save and skips inference when source text exceeds the bound', async () => {
         vi.spyOn(projectContext, 'captureProjectOperation').mockImplementation(() => scope());
         useUserApiKey().setKey('sk-or-classification-fixture');
-        await db.threads.put({ id: 'oversized-chat', project_id: 'a', status: 'ready', deleted: false,
-            pinned: false, forked: false, clock: 1, created_at: 1, updated_at: 1 });
+        await db.threads.put(threadRow({ id: 'oversized-chat', project_id: 'a', clock: 1 }));
         await db.messages.put({ id: 'oversized-source', thread_id: 'oversized-chat', index: 0, role: 'user',
             data: { content: 'x'.repeat(240 * 1024) }, deleted: false, clock: 1, created_at: 1, updated_at: 1 });
         const fetcher = vi.fn(); vi.stubGlobal('fetch', fetcher);
@@ -1499,8 +1428,7 @@ describe('nonblocking project memory classification', () => {
 describe('automatic project memory capture', () => {
     const seed = async () => {
         await db.kv.clear();
-        await db.threads.put({ id: 'auto-chat', project_id: 'a', status: 'ready',
-            clock: 1, created_at: 1, updated_at: 1, deleted: false, pinned: false, forked: false });
+        await db.threads.put(threadRow({ id: 'auto-chat', project_id: 'a', clock: 1 }));
         await db.messages.bulkPut([
             { id: 'auto-user', thread_id: 'auto-chat', index: 0, role: 'user',
                 data: { content: 'We have chosen SQLite for this project.' }, clock: 1,
@@ -1811,14 +1739,18 @@ describe('automatic project memory capture', () => {
 // Auto memories must not become an unbounded required prompt prefix.
 describe('automatic memory retrieval budget', () => {
     it('includes at most four matching automatic memories and preserves explicit memory', async () => {
-        await db.threads.put({ id: 'recall', project_id: 'a', status: 'ready',
-            clock: 1, created_at: 1, updated_at: 1, deleted: false, pinned: false, forked: false });
+        await db.threads.bulkPut(['recall', 'stale-source'].map(id =>
+            threadRow({ id, project_id: 'a', clock: 1 })));
         for (let i = 0; i < 10; i++) await saveProjectMemory(scope(), 'a', {
             text: 'Database constraint ' + i, origin: 'automatic', source_thread_id: 'recall' }, 'auto-recall-' + i);
+        await saveProjectMemory(scope(), 'a', { text: 'Database constraints', origin: 'automatic',
+            source_thread_id: 'stale-source' }, 'stale-best-match');
+        await db.threads.update('stale-source', { deleted: true });
         await saveProjectMemory(scope(), 'a', { text: 'Explicit project reference.' }, 'manual-recall');
         const matching = await buildProjectContext(scope(), 'recall', 'database constraints', false);
         expect(matching!.receipt.memories).toHaveLength(5);
         expect(matching!.receipt.memories.some(m => m.id === 'manual-recall')).toBe(true);
+        expect(matching!.receipt.memories.some(m => m.id === 'stale-best-match')).toBe(false);
         const unrelated = await buildProjectContext(scope(), 'recall', 'apples and nutrition', false);
         expect(unrelated!.receipt.memories.map(m => m.id)).toEqual(['manual-recall']);
     });
@@ -1831,8 +1763,7 @@ describe('project review regressions', () => {
     it('reads all pages of a member document without Knowledge and revokes access if removed or turned off', async () => {
         const threadId = 'reader';
         const item = { kind: 'document' as const, id: 'legacy-chapter' };
-        await db.threads.put({ id: threadId, project_id: 'a', status: 'ready', deleted: false,
-            pinned: false, forked: false, clock: 1, created_at: 1, updated_at: 1 });
+        await db.threads.put(threadRow({ id: threadId, project_id: 'a', clock: 1 }));
         await db.posts.put({ id: item.id, title: 'Chapter Four', postType: 'doc', deleted: false,
             content: JSON.stringify({ type: 'doc', content: [{ type: 'paragraph', content: [
                 { type: 'text', text: 'The chapter text. '.repeat(1200) + 'The final sentence.' },
@@ -1869,8 +1800,7 @@ describe('project review regressions', () => {
 
     it.each(['excluded', 'moved', 'deleted', 'message-deleted'] as const)(
         'stops recalling automatic evidence after it is %s while retaining manual memory', async change => {
-            await db.threads.bulkPut(['evidence', 'consumer'].map(id => ({ id, project_id: 'a', status: 'ready' as const,
-                deleted: false, pinned: false, forked: false, clock: 1, created_at: 1, updated_at: 1 })));
+            await db.threads.bulkPut(['evidence', 'consumer'].map(id => threadRow({ id, project_id: 'a', clock: 1 })));
             await db.messages.put({ id: 'evidence-message', thread_id: 'evidence', role: 'user', index: 1,
                 data: { content: 'Saffron launches Friday.' }, deleted: false, clock: 1, created_at: 1, updated_at: 1 });
             for (const automatic of [true, false]) await saveProjectMemory(scope(), 'a', {
@@ -1889,8 +1819,7 @@ describe('project review regressions', () => {
         },
     );
     it.each(['sidebar', 'tool'] as const)('makes %s-created project documents readable and rolls back a refused binding', async entry => {
-        await db.threads.put({ id: 'doc-chat', project_id: 'a', status: 'ready', deleted: false,
-            pinned: false, forked: false, clock: 1, created_at: 1, updated_at: 1 });
+        await db.threads.put(threadRow({ id: 'doc-chat', project_id: 'a', clock: 1 }));
         const create = async (requestId: string) => {
             if (entry === 'sidebar') return (await useProjectsCrud().createDocumentEntry('a'))!.id;
             const { createWorkspaceDocument } = await import('~/utils/chat/workspace-document-create');
@@ -1924,8 +1853,7 @@ describe('project review regressions', () => {
     });
     it('keeps creation, request context, edits and clearing on the same brief', async () => {
         const id = await useProjectsCrud().createProject({ name: 'Brief project', description: 'Initial brief' });
-        await db.threads.put({ id: 'brief-chat', project_id: id, status: 'ready', deleted: false,
-            pinned: false, forked: false, clock: 1, created_at: 1, updated_at: 1 });
+        await db.threads.put(threadRow({ id: 'brief-chat', project_id: id, clock: 1 }));
         expect((await buildProjectContext(scope(), 'brief-chat', 'brief', false))!.receipt.brief).toBe('Initial brief');
         for (const brief of ['Revised brief', '']) {
             const state = await readProjectWorkspace(db, id);

@@ -1,3 +1,5 @@
+import { notifyPluginListener } from './context-utils';
+import { getStoreMethodGrant } from './portable-store-grants';
 import type {
     PluginJsonValue,
     PluginSettingsClient,
@@ -100,12 +102,10 @@ export type PluginTestActivationResult = PluginResult<{
     readonly generation: number;
 }>;
 
-function asFailure<T>(result: PluginResult<never>): PluginResult<T> {
-    return result;
-}
-
-function errorResult(code: PluginErrorCode, message: string): PluginResult<never> {
-    return pluginError(code, message);
+function invalidStoreKey(key: string, kind: 'Storage' | 'Setting'): PluginResult<never> | null {
+    return !key || key.length > 200 || key.includes('\u0000')
+        ? pluginError('invalid-input', `${kind} keys must be 1–200 characters without NUL`)
+        : null;
 }
 
 /**
@@ -146,33 +146,38 @@ const logger: PluginLogger = {
     error: () => undefined,
 };
 
-function notifyPluginListener<T>(
-    listener: (payload: T) => void | Promise<void>,
-    payload: T
-): void {
-    try {
-        const result = listener(payload);
-        if (result && typeof (result as Promise<void>).then === 'function') {
-            void (result as Promise<void>).catch(() => undefined);
-        }
-    } catch {
-        // A subscriber cannot abort a host lifecycle transition or another
-        // subscriber's delivery. Recovery is a fresh snapshot, not a replay.
+type WorkspaceFixture = Pick<PluginTestHostOptions,
+    'initialSettings' | 'settingsDefaults' | 'initialStorage' | 'initialSecrets' | 'initialFiles'>;
+type TestSecret = { value: string; revision: number; persistence: 'memory' | 'session' | 'persistent' };
+
+function cloneEntries(entries: Readonly<Record<string, PluginJsonValue>> = {}) {
+    return new Map(Object.entries(entries).map(([key, value]) => [key, cloneTestValue(value)]));
+}
+
+function createWorkspaceState(fixture: WorkspaceFixture) {
+    const secrets = new Map<string, TestSecret>();
+    for (const [key, value] of Object.entries(fixture.initialSecrets ?? {})) {
+        secrets.set(key, { value, revision: 1, persistence: 'session' });
     }
+    const files = new Map<string, PluginTestFile>();
+    for (const file of fixture.initialFiles ?? []) {
+        files.set(file.id, Object.freeze({ ...file, data: new Uint8Array(file.data) }));
+    }
+    const settings = cloneEntries(fixture.initialSettings);
+    return {
+        secrets, files, settings,
+        defaults: cloneEntries(fixture.settingsDefaults),
+        revisions: new Map([...settings.keys()].map((key) => [key, 1])),
+        storage: {
+            values: new Map<string, PluginJsonValue>(),
+            revisions: new Map<string, number>(),
+            updatedAt: new Map<string, number>(),
+        },
+    };
 }
 
 export class PluginTestHost {
-    readonly #settingsByWorkspace = new Map<string, Map<string, PluginJsonValue>>();
-    readonly #settingsDefaultsByWorkspace = new Map<string, Map<string, PluginJsonValue>>();
-    readonly #settingsRevisionsByWorkspace = new Map<string, Map<string, number>>();
-    readonly #storageByWorkspace = new Map<string, Map<string, PluginJsonValue>>();
-    readonly #storageRevisionsByWorkspace = new Map<string, Map<string, number>>();
-    readonly #storageUpdatedAtByWorkspace = new Map<string, Map<string, number>>();
-    readonly #secretsByWorkspace = new Map<
-        string,
-        Map<string, { value: string; revision: number; persistence: 'memory' | 'session' | 'persistent' }>
-    >();
-    readonly #filesByWorkspace = new Map<string, Map<string, PluginTestFile>>();
+    readonly #workspaces = new Map<string, ReturnType<typeof createWorkspaceState>>();
     readonly #panes = new Map<string, PluginPaneRef & {
         data: PluginJsonValue;
         focused: boolean;
@@ -206,11 +211,7 @@ export class PluginTestHost {
     readonly #supportedFeatures: Set<string>;
     readonly #failures = new Map<PluginTestCapability, PluginError>();
     readonly #initialWorkspaceId: string;
-    readonly #initialSettings: Readonly<Record<string, PluginJsonValue>>;
-    readonly #initialSettingsDefaults: Readonly<Record<string, PluginJsonValue>>;
-    readonly #initialStorage: Readonly<Record<string, PluginJsonValue>>;
-    readonly #initialSecrets: Readonly<Record<string, string>>;
-    readonly #initialFiles: readonly PluginTestFile[];
+    readonly #fixture: WorkspaceFixture;
     #initialStateOwner?: string;
     #approvedGrants: Set<PluginGrant>;
     #workspaceId: string;
@@ -265,11 +266,8 @@ export class PluginTestHost {
         this.#workspaceId = options.workspaceId ?? 'local';
         this.#initialWorkspaceId = this.#workspaceId;
         this.#initialStateOwner = options.pluginId;
-        this.#initialSettings = options.initialSettings ?? {};
-        this.#initialSettingsDefaults = options.settingsDefaults ?? {};
-        this.#initialStorage = options.initialStorage ?? {};
-        this.#initialSecrets = options.initialSecrets ?? {};
-        this.#initialFiles = options.initialFiles ?? [];
+        const { initialSettings, settingsDefaults, initialStorage, initialSecrets, initialFiles } = options;
+        this.#fixture = { initialSettings, settingsDefaults, initialStorage, initialSecrets, initialFiles };
         this.#confirmResult = options.confirmResult ?? true;
     }
 
@@ -296,11 +294,9 @@ export class PluginTestHost {
             cleanupCount: this.#cleanups.length,
             palettePostSources: Object.freeze([...this.#palettePostSources]),
             paletteCommands: Object.freeze([...this.#paletteCommands]),
-            panes: Object.freeze([...this.#panes.values()].map(({ id, app, instanceKey }) => ({ id, app, instanceKey }))),
+            panes: this.ui.panes(),
             commands: Object.freeze([...this.#commands.keys()]),
-            uiRegistrations: Object.freeze(
-                [...this.#uiDefinitions.values()].map(({ surface, id }) => ({ surface, id }))
-            ),
+            uiRegistrations: this.ui.registrations(),
             activitySources: this.activity.sources(),
         });
     }
@@ -731,24 +727,23 @@ export class PluginTestHost {
 
     #resultGuard<T>(scope: HostPluginScope, grant: PluginGrant): PluginResult<T> | null {
         const denied = this.#guard(scope, grant);
-        return denied ? asFailure<T>(denied) : null;
+        return denied ? denied : null;
     }
 
     #scopeFailure(scope: HostPluginScope, grant: PluginGrant): PluginResult<never> | null {
         if (scope.generation !== this.#activeGeneration) {
-            return errorResult('conflict', 'Plugin generation is stale');
+            return pluginError('conflict', 'Plugin generation is stale');
         }
-        if (isScopeAborted(scope)) return errorResult('aborted', 'Plugin generation is stopped');
+        if (isScopeAborted(scope)) return pluginError('aborted', 'Plugin generation is stopped');
         if (!scope.grants.has(grant)) {
-            return errorResult('permission-denied', `Grant ${grant} was not approved`);
+            return pluginError('permission-denied', `Grant ${grant} was not approved`);
         }
         return null;
     }
 
     #createClients(scope: HostPluginScope): PluginHostClients {
         const base = createUnsupportedPluginClients({ workspaceId: scope.workspaceId });
-        const secretsStore = this.#secretsFor(scope.workspaceId, scope.pluginId);
-        const filesStore = this.#filesFor(scope.workspaceId, scope.pluginId);
+        const { secrets: secretsStore, files: filesStore } = this.#stateFor(scope);
         const guard = (grant: PluginGrant): void => {
             if (scope.generation !== this.#activeGeneration) {
                 throw new Error('Plugin generation is stale');
@@ -1141,7 +1136,7 @@ export class PluginTestHost {
                         for (let offset = 0; offset < file.data.byteLength; offset += 64 * 1024) {
                             const stale = scopeFailure();
                             if (stale) {
-                                settle(asFailure<void>(stale));
+                                settle(stale);
                                 return;
                             }
                             if (controller.signal.aborted) {
@@ -1234,7 +1229,7 @@ export class PluginTestHost {
                     return pluginError('aborted', 'File write was cancelled');
                 }
                 const stale = this.#scopeFailure(scope, 'files.write');
-                if (stale) return asFailure<PluginFileRef>(stale);
+                if (stale) return stale;
                 if (input.replace) {
                     const current = filesStore.get(input.replace.id);
                     if (!current || (current.revision ?? 0) !== input.replace.ifRevision) {
@@ -1298,217 +1293,88 @@ export class PluginTestHost {
     }
 
     #createSettingsClient(scope: HostPluginScope): PluginSettingsClient {
-        const settings = this.#settingsFor(scope.workspaceId, scope.pluginId);
-        const defaults = this.#settingsDefaultsFor(scope.workspaceId, scope.pluginId);
-        const revisions = this.#settingsRevisionsFor(scope.workspaceId, scope.pluginId);
-        const validateKey = (key: string): PluginResult<never> | null => {
-            if (!key || key.length > 200 || key.includes('\u0000')) {
-                return pluginError('invalid-input', 'Setting keys must be 1–200 characters without NUL');
+        const { settings, defaults, revisions } = this.#stateFor(scope);
+        const write = async (key: string, mutation: { value: PluginJsonValue } | null) => {
+            const denied = this.#guard(scope, 'settings.write', 'settings') ?? invalidStoreKey(key, 'Setting');
+            if (denied) return denied;
+            if (mutation) {
+                settings.set(key, cloneTestValue(mutation.value));
+            } else {
+                const fallback = defaults.get(key);
+                if (fallback === undefined) settings.delete(key);
+                else settings.set(key, cloneTestValue(fallback));
             }
-            return null;
+            const revision = (revisions.get(key) ?? 0) + 1;
+            revisions.set(key, revision);
+            for (const listener of this.#eventListeners.get('settings.changed') ?? []) {
+                notifyPluginListener(
+                    listener as (value: PluginEventMap['settings.changed']) => void | Promise<void>,
+                    { key, revision, deleted: mutation === null }
+                );
+            }
+            return pluginOk(undefined);
         };
         return Object.freeze({
             get: async <T extends PluginJsonValue>(key: string) => {
-                const denied = this.#guard(scope, 'settings.read', 'settings');
-                if (denied) return asFailure<T | null>(denied);
-                const invalid = validateKey(key);
-                if (invalid) return asFailure<T | null>(invalid);
+                const denied = this.#guard(scope, 'settings.read', 'settings') ?? invalidStoreKey(key, 'Setting');
+                if (denied) return denied;
                 const stored = settings.get(key) ?? null;
                 return pluginOk((stored === null ? null : cloneTestValue(stored)) as T | null);
             },
             list: async () => {
                 const denied = this.#guard(scope, 'settings.read', 'settings');
-                if (denied) return asFailure<Readonly<Record<string, PluginJsonValue>>>(denied);
+                if (denied) return denied;
                 const snapshot: Record<string, PluginJsonValue> = {};
                 for (const [key, value] of settings) snapshot[key] = cloneTestValue(value);
                 return pluginOk(Object.freeze(snapshot));
             },
-            set: async (key: string, value: PluginJsonValue) => {
-                const denied = this.#guard(scope, 'settings.write', 'settings');
-                if (denied) return asFailure<void>(denied);
-                const invalid = validateKey(key);
-                if (invalid) return asFailure<void>(invalid);
-                settings.set(key, cloneTestValue(value));
-                const revision = (revisions.get(key) ?? 0) + 1;
-                revisions.set(key, revision);
-                for (const listener of this.#eventListeners.get('settings.changed') ?? []) {
-                    notifyPluginListener(
-                        listener as (value: PluginEventMap['settings.changed']) => void | Promise<void>,
-                        { key, revision, deleted: false }
-                    );
-                }
-                return pluginOk(undefined);
-            },
-            delete: async (key: string) => {
-                const denied = this.#guard(scope, 'settings.write', 'settings');
-                if (denied) return asFailure<void>(denied);
-                const invalid = validateKey(key);
-                if (invalid) return asFailure<void>(invalid);
-                const defaultValue = defaults.get(key);
-                if (defaultValue === undefined) settings.delete(key);
-                else settings.set(key, cloneTestValue(defaultValue));
-                const revision = (revisions.get(key) ?? 0) + 1;
-                revisions.set(key, revision);
-                for (const listener of this.#eventListeners.get('settings.changed') ?? []) {
-                    notifyPluginListener(
-                        listener as (value: PluginEventMap['settings.changed']) => void | Promise<void>,
-                        { key, revision, deleted: true }
-                    );
-                }
-                return pluginOk(undefined);
-            },
+            set: (key: string, value: PluginJsonValue) => write(key, { value }),
+            delete: (key: string) => write(key, null),
         });
     }
 
-    #claimInitialState(pluginId: string): boolean {
-        this.#initialStateOwner ??= pluginId;
-        return this.#initialStateOwner === pluginId;
-    }
-
-    #settingsFor(workspaceId: string, pluginId: string): Map<string, PluginJsonValue> {
-        const scopeKey = this.#pluginWorkspaceKey(workspaceId, pluginId);
-        let settings = this.#settingsByWorkspace.get(scopeKey);
-        if (!settings) {
-            settings = new Map();
-            this.#settingsByWorkspace.set(scopeKey, settings);
-            if (this.#claimInitialState(pluginId) && workspaceId === this.#initialWorkspaceId) {
-                for (const [key, value] of Object.entries(this.#initialSettings)) {
-                    settings.set(key, cloneTestValue(value));
-                }
-            }
+    #stateFor(scope: HostPluginScope) {
+        const key = `${scope.workspaceId}\u0000${scope.pluginId}`;
+        let state = this.#workspaces.get(key);
+        if (!state) {
+            this.#initialStateOwner ??= scope.pluginId;
+            const owned = this.#initialStateOwner === scope.pluginId && this.#initialWorkspaceId === scope.workspaceId;
+            state = createWorkspaceState(owned ? this.#fixture : {});
+            this.#workspaces.set(key, state);
         }
-        return settings;
-    }
-
-    #settingsDefaultsFor(workspaceId: string, pluginId: string): Map<string, PluginJsonValue> {
-        const scopeKey = this.#pluginWorkspaceKey(workspaceId, pluginId);
-        let defaults = this.#settingsDefaultsByWorkspace.get(scopeKey);
-        if (!defaults) {
-            defaults = new Map();
-            this.#settingsDefaultsByWorkspace.set(scopeKey, defaults);
-            if (this.#claimInitialState(pluginId) && workspaceId === this.#initialWorkspaceId) {
-                for (const [key, value] of Object.entries(this.#initialSettingsDefaults)) {
-                    defaults.set(key, cloneTestValue(value));
-                }
-            }
-        }
-        return defaults;
-    }
-
-    #settingsRevisionsFor(workspaceId: string, pluginId: string): Map<string, number> {
-        const scopeKey = this.#pluginWorkspaceKey(workspaceId, pluginId);
-        let revisions = this.#settingsRevisionsByWorkspace.get(scopeKey);
-        if (!revisions) {
-            revisions = new Map();
-            this.#settingsRevisionsByWorkspace.set(scopeKey, revisions);
-            if (this.#claimInitialState(pluginId) && workspaceId === this.#initialWorkspaceId) {
-                for (const key of Object.keys(this.#initialSettings)) revisions.set(key, 1);
-            }
-        }
-        return revisions;
-    }
-
-    #pluginWorkspaceKey(workspaceId: string, pluginId: string): string {
-        return `${workspaceId}\u0000${pluginId}`;
-    }
-
-    #storageFor(workspaceId: string, pluginId: string): {
-        readonly values: Map<string, PluginJsonValue>;
-        readonly revisions: Map<string, number>;
-        readonly updatedAt: Map<string, number>;
-    } {
-        const scopeKey = this.#pluginWorkspaceKey(workspaceId, pluginId);
-        let values = this.#storageByWorkspace.get(scopeKey);
-        if (!values) {
-            values = new Map();
-            this.#storageByWorkspace.set(scopeKey, values);
-        }
-        let revisions = this.#storageRevisionsByWorkspace.get(scopeKey);
-        if (!revisions) {
-            revisions = new Map();
-            this.#storageRevisionsByWorkspace.set(scopeKey, revisions);
-        }
-        let updatedAt = this.#storageUpdatedAtByWorkspace.get(scopeKey);
-        if (!updatedAt) {
-            updatedAt = new Map();
-            this.#storageUpdatedAtByWorkspace.set(scopeKey, updatedAt);
-        }
-        if (this.#claimInitialState(pluginId) && workspaceId === this.#initialWorkspaceId && values.size === 0) {
-            for (const [key, value] of Object.entries(this.#initialStorage)) {
-                values.set(key, cloneTestValue(value));
-                revisions.set(key, 1);
-                updatedAt.set(key, 0);
-            }
-        }
-        return { values, revisions, updatedAt };
-    }
-
-    #secretsFor(workspaceId: string, pluginId: string): Map<string, {
-        value: string;
-        revision: number;
-        persistence: 'memory' | 'session' | 'persistent';
-    }> {
-        const scopeKey = this.#pluginWorkspaceKey(workspaceId, pluginId);
-        let secrets = this.#secretsByWorkspace.get(scopeKey);
-        if (!secrets) {
-            secrets = new Map();
-            this.#secretsByWorkspace.set(scopeKey, secrets);
-            if (this.#claimInitialState(pluginId) && workspaceId === this.#initialWorkspaceId) {
-                for (const [key, value] of Object.entries(this.#initialSecrets)) {
-                    secrets.set(key, { value, revision: 1, persistence: 'session' });
-                }
-            }
-        }
-        return secrets;
-    }
-
-    #filesFor(workspaceId: string, pluginId: string): Map<string, PluginTestFile> {
-        const scopeKey = this.#pluginWorkspaceKey(workspaceId, pluginId);
-        let files = this.#filesByWorkspace.get(scopeKey);
-        if (!files) {
-            files = new Map();
-            this.#filesByWorkspace.set(scopeKey, files);
-            if (this.#claimInitialState(pluginId) && workspaceId === this.#initialWorkspaceId) {
-                for (const file of this.#initialFiles) {
-                    files.set(file.id, Object.freeze({ ...file, data: new Uint8Array(file.data) }));
-                }
-            }
-        }
-        return files;
+        return state;
     }
 
     #createStorageClient(scope: HostPluginScope): PluginStorageClient {
-        const storage = this.#storageFor(scope.workspaceId, scope.pluginId);
-        const validateKey = (key: string): PluginResult<never> | null => {
-            if (!key || key.length > 200 || key.includes('\u0000')) {
-                return pluginError('invalid-input', 'Storage keys must be 1–200 characters without NUL');
+        const { storage } = this.#stateFor(scope);
+        // An empty initial storage scope is seeded each time the fixture is activated.
+        if (this.#initialStateOwner === scope.pluginId && scope.workspaceId === this.#initialWorkspaceId &&
+            storage.values.size === 0) {
+            for (const [key, value] of Object.entries(this.#fixture.initialStorage ?? {})) {
+                storage.values.set(key, cloneTestValue(value));
+                storage.revisions.set(key, 1);
+                storage.updatedAt.set(key, 0);
             }
-            return null;
-        };
+        }
+        const listEntries = (prefix: string, cursor?: string) => [...storage.values.entries()]
+            .filter(([key]) => key.startsWith(prefix) && (cursor === undefined || comparePluginStorageKeys(key, cursor) > 0))
+            .sort(([left], [right]) => comparePluginStorageKeys(left, right))
+            .map(([key, value]) => ({
+                key,
+                sizeBytes: new TextEncoder().encode(JSON.stringify(value)).byteLength,
+                updatedAt: storage.updatedAt.get(key) ?? 0,
+                revision: storage.revisions.get(key) ?? 0,
+            }));
         return Object.freeze({
             get: async <T extends PluginJsonValue>(key: string) => {
-                const denied = this.#guard(scope, 'storage.read', 'storage');
-                if (denied) return asFailure<T | null>(denied);
-                const invalid = validateKey(key);
-                if (invalid) return asFailure<T | null>(invalid);
+                const denied = this.#guard(scope, 'storage.read', 'storage') ?? invalidStoreKey(key, 'Storage');
+                if (denied) return denied;
                 const stored = storage.values.get(key) ?? null;
                 return pluginOk((stored === null ? null : cloneTestValue(stored)) as T | null);
             },
             getRecord: async <T extends PluginJsonValue>(key: string) => {
-                const denied = this.#guard(scope, 'storage.read', 'storage');
-                if (denied) return asFailure<{
-                    readonly value: T | null;
-                    readonly revision: number;
-                    readonly sizeBytes: number;
-                    readonly updatedAt: number;
-                }>(denied);
-                const invalid = validateKey(key);
-                if (invalid) return asFailure<{
-                    readonly value: T | null;
-                    readonly revision: number;
-                    readonly sizeBytes: number;
-                    readonly updatedAt: number;
-                }>(invalid);
+                const denied = this.#guard(scope, 'storage.read', 'storage') ?? invalidStoreKey(key, 'Storage');
+                if (denied) return denied;
                 const stored = (storage.values.get(key) ?? null) as T | null;
                 const value = stored === null ? null : cloneTestValue(stored);
                 return pluginOk({
@@ -1523,10 +1389,8 @@ export class PluginTestHost {
                 value: PluginJsonValue,
                 options: PluginStorageMutationOptions = {}
             ) => {
-                const denied = this.#guard(scope, 'storage.write', 'storage');
-                if (denied) return asFailure<void>(denied);
-                const invalid = validateKey(key);
-                if (invalid) return asFailure<void>(invalid);
+                const denied = this.#guard(scope, 'storage.write', 'storage') ?? invalidStoreKey(key, 'Storage');
+                if (denied) return denied;
                 let serialized: string;
                 try {
                     const encoded = JSON.stringify(value);
@@ -1557,10 +1421,8 @@ export class PluginTestHost {
                 return pluginOk(undefined);
             },
             delete: async (key: string) => {
-                const denied = this.#guard(scope, 'storage.write', 'storage');
-                if (denied) return asFailure<void>(denied);
-                const invalid = validateKey(key);
-                if (invalid) return asFailure<void>(invalid);
+                const denied = this.#guard(scope, 'storage.write', 'storage') ?? invalidStoreKey(key, 'Storage');
+                if (denied) return denied;
                 storage.values.delete(key);
                 storage.revisions.delete(key);
                 storage.updatedAt.delete(key);
@@ -1568,25 +1430,15 @@ export class PluginTestHost {
             },
             list: async (prefix = '') => {
                 const denied = this.#guard(scope, 'storage.read', 'storage');
-                if (denied) return asFailure<readonly never[]>(denied);
+                if (denied) return denied;
                 if (prefix.length > 200 || prefix.includes('\u0000')) {
                     return pluginError('invalid-input', 'Storage list prefix is invalid');
                 }
-                return pluginOk(
-                    [...storage.values.entries()]
-                        .filter(([key]) => key.startsWith(prefix))
-                        .sort(([left], [right]) => comparePluginStorageKeys(left, right))
-                        .map(([key, value]) => ({
-                            key,
-                            sizeBytes: new TextEncoder().encode(JSON.stringify(value)).byteLength,
-                            updatedAt: storage.updatedAt.get(key) ?? 0,
-                            revision: storage.revisions.get(key) ?? 0,
-                        }))
-                );
+                return pluginOk(listEntries(prefix));
             },
             listPage: async (options: { prefix?: string; cursor?: string; limit?: number } = {}) => {
                 const denied = this.#guard(scope, 'storage.read', 'storage');
-                if (denied) return asFailure<{ entries: readonly never[] }>(denied);
+                if (denied) return denied;
                 const prefix = options.prefix ?? '';
                 if (prefix.length > 200 || prefix.includes('\u0000')) {
                     return pluginError('invalid-input', 'Storage list prefix is invalid');
@@ -1602,15 +1454,7 @@ export class PluginTestHost {
                 if (cursor.length > 200 || cursor.includes('\u0000')) {
                     return pluginError('invalid-input', 'Storage list cursor is invalid');
                 }
-                const entries = [...storage.values.entries()]
-                    .filter(([key]) => key.startsWith(prefix) && comparePluginStorageKeys(key, cursor) > 0)
-                    .sort(([left], [right]) => comparePluginStorageKeys(left, right))
-                    .map(([key, value]) => ({
-                        key,
-                        sizeBytes: new TextEncoder().encode(JSON.stringify(value)).byteLength,
-                        updatedAt: storage.updatedAt.get(key) ?? 0,
-                        revision: storage.revisions.get(key) ?? 0,
-                    }));
+                const entries = listEntries(prefix, cursor);
                 const page = entries.slice(0, limit);
                 return pluginOk({
                     entries: page,
@@ -2054,12 +1898,8 @@ export function createPortableTestHost(options: PortableTestHostOptions = {}): P
         string,
         (params: Readonly<Record<string, unknown>>) => unknown | Promise<unknown>
     >();
-    const settings = new Map<string, PluginJsonValue>(
-        Object.entries(options.initialSettings ?? {}).map(([key, value]) => [key, cloneTestValue(value)])
-    );
-    const storage = new Map<string, PluginJsonValue>(
-        Object.entries(options.initialStorage ?? {}).map(([key, value]) => [key, cloneTestValue(value)])
-    );
+    const settings = cloneEntries(options.initialSettings);
+    const storage = cloneEntries(options.initialStorage);
     const storageRevisions = new Map<string, number>(
         [...storage.keys()].map((key) => [key, 1])
     );
@@ -2134,27 +1974,15 @@ export function createPortableTestHost(options: PortableTestHostOptions = {}): P
             // Grant enforcement mirrors production dispatch (see
             // `SDK_LOGIC_RPC_METHODS` in the host broker): an unapproved
             // settings/storage call is refused before any handler runs.
-            const requiredGrant: string | null =
-                method === 'settings.get' || method === 'settings.list'
-                    ? 'settings.read'
-                    : method === 'settings.set' || method === 'settings.delete'
-                      ? 'settings.write'
-                      : method === 'storage.get' ||
-                          method === 'storage.getRecord' ||
-                          method === 'storage.list' ||
-                          method === 'storage.listPage'
-                        ? 'storage.read'
-                        : method === 'storage.set' || method === 'storage.delete'
-                          ? 'storage.write'
-                          : null;
-            if (requiredGrant && !(options.approvedGrants ?? []).includes(requiredGrant as never)) {
+            const requiredGrant = getStoreMethodGrant(method);
+            if (requiredGrant && !(options.approvedGrants ?? []).includes(requiredGrant)) {
                 return {
                     ok: false,
                     code: 'grant-denied',
                     message: `Grant ${requiredGrant} was not approved`,
                 };
             }
-            const store = requiredGrant === null ? null : capability === 'settings' ? settings : capability === 'storage' ? storage : null;
+            const store = requiredGrant === undefined ? null : capability === 'settings' ? settings : capability === 'storage' ? storage : null;
             // Key shape mirrors the production validators: malformed keys are
             // refused, never coerced into an empty-key lookup. Listing methods
             // take a prefix instead of a key and skip this check.

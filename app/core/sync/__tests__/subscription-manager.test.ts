@@ -63,6 +63,20 @@ vi.mock('~/core/sync/cursor-manager', async original => {
     };
 });
 
+function makeSubscriptionProvider(
+    overrides: Pick<SyncProvider, 'id' | 'pull'> & Partial<SyncProvider>
+): SyncProvider {
+    return {
+        mode: 'direct',
+        auth: undefined,
+        subscribe: vi.fn(async () => () => undefined),
+        push: vi.fn(async () => { throw new Error('push not used'); }),
+        updateCursor: vi.fn(async () => undefined),
+        dispose: vi.fn(async () => undefined),
+        ...overrides,
+    };
+}
+
 class SubscriptionProvider implements SyncProvider {
     id = 'sub-provider';
     mode = 'direct' as const;
@@ -79,29 +93,7 @@ class SubscriptionProvider implements SyncProvider {
         if (request.cursor === 100) {
             return {
                 changes: [
-                    {
-                        serverVersion: 105,
-                        tableName: 'messages',
-                        pk: 'm105',
-                        op: 'put',
-                        payload: {
-                            id: 'm105',
-                            thread_id: 't1',
-                            role: 'user',
-                            index: 1,
-                            order_key: '0000000000105:0000:node',
-                            deleted: false,
-                            created_at: 1050,
-                            updated_at: 1050,
-                            clock: 1,
-                        },
-                        stamp: {
-                            clock: 1,
-                            hlc: '0000000000105:0000:node',
-                            deviceId: 'device-2',
-                            opId: testUuid('op-105'),
-                        },
-                    },
+                    buildChange(105, { id: 'm105', index: 1, timestamp: 1050, deviceId: 'device-2' }),
                 ],
                 nextCursor: 105,
                 hasMore: true,
@@ -112,52 +104,8 @@ class SubscriptionProvider implements SyncProvider {
         if (request.cursor === 105) {
             return {
                 changes: [
-                    {
-                        serverVersion: 110,
-                        tableName: 'messages',
-                        pk: 'm110',
-                        op: 'put',
-                        payload: {
-                            id: 'm110',
-                            thread_id: 't1',
-                            role: 'user',
-                            index: 1,
-                            order_key: '0000000000110:0000:node',
-                            deleted: false,
-                            created_at: 1100,
-                            updated_at: 1100,
-                            clock: 1,
-                        },
-                        stamp: {
-                            clock: 1,
-                            hlc: '0000000000110:0000:node',
-                            deviceId: 'device-2',
-                            opId: testUuid('op-110'),
-                        },
-                    },
-                    {
-                        serverVersion: 120,
-                        tableName: 'messages',
-                        pk: 'm2',
-                        op: 'put',
-                        payload: {
-                            id: 'm2',
-                            thread_id: 't1',
-                            role: 'user',
-                            index: 1,
-                            order_key: '0000000000120:0000:node',
-                            deleted: false,
-                            created_at: 1200,
-                            updated_at: 1200,
-                            clock: 1,
-                        },
-                        stamp: {
-                            clock: 1,
-                            hlc: '0000000000120:0000:node',
-                            deviceId: 'device-2',
-                            opId: testUuid('op-120'),
-                        },
-                    },
+                    buildChange(110, { id: 'm110', index: 1, timestamp: 1100, deviceId: 'device-2' }),
+                    buildChange(120, { id: 'm2', index: 1, timestamp: 1200, deviceId: 'device-2' }),
                 ],
                 nextCursor: 120,
                 hasMore: false,
@@ -186,28 +134,40 @@ class SubscriptionProvider implements SyncProvider {
     }
 }
 
-function buildChange(version: number): SyncChange {
+function buildChange(version: number, options: {
+    id?: string;
+    index?: number;
+    timestamp?: number;
+    deviceId?: string;
+    opId?: string;
+    hlc?: string;
+} = {}): SyncChange {
+    const {
+        id = `m-${version}`, index = 0, timestamp = version,
+        deviceId = 'device-1', opId = testUuid(`op-${version}`),
+        hlc = `0000000000${version}:0000:node`,
+    } = options;
     return {
         serverVersion: version,
         tableName: 'messages',
-        pk: `m-${version}`,
+        pk: id,
         op: 'put',
         payload: {
-            id: `m-${version}`,
+            id,
             thread_id: 't1',
             role: 'user',
-            index: 0,
-            order_key: `0000000000${version}:0000:node`,
+            index,
+            order_key: hlc,
             deleted: false,
-            created_at: version,
-            updated_at: version,
+            created_at: timestamp,
+            updated_at: timestamp,
             clock: 1,
         },
         stamp: {
             clock: 1,
-            hlc: `0000000000${version}:0000:node`,
-            deviceId: 'device-1',
-            opId: testUuid(`op-${version}`),
+            hlc,
+            deviceId,
+            opId,
         },
     };
 }
@@ -376,20 +336,12 @@ describe('SubscriptionManager', () => {
         ).__cursorState;
         cursorState.cursor = 100;
 
-        const provider: SyncProvider = {
+        const provider: SyncProvider = makeSubscriptionProvider({
             id: 'sub-provider-gap-failure',
-            mode: 'direct',
-            auth: undefined,
-            subscribe: vi.fn(async () => () => undefined),
             pull: vi.fn(async () => {
                 throw new Error('backlog unavailable');
             }),
-            push: vi.fn(async () => {
-                throw new Error('push not used');
-            }),
-            updateCursor: vi.fn(async () => undefined),
-            dispose: vi.fn(async () => undefined),
-        };
+        });
         const messages = createMemoryTable('id');
         const tombstones = createMemoryTable('id');
         const pending_ops = createMemoryTable('id');
@@ -415,28 +367,15 @@ describe('SubscriptionManager', () => {
     it('suppresses echoed changes by opId', async () => {
         (cursorManagerModule as unknown as { __cursorState: { cursor: number } }).__cursorState.cursor = 1;
 
-        const provider: SyncProvider = {
+        const provider: SyncProvider = makeSubscriptionProvider({
             id: 'sub-provider-echo',
-            mode: 'direct',
-            auth: undefined,
-            subscribe: vi.fn(async (
-                _scope: SyncScope,
-                _tables: string[],
-                _onChanges: (changes: SyncChange[]) => void,
-                _options?: SyncSubscribeOptions
-            ) => () => undefined),
             pull: vi.fn(async () => ({
                 changes: [],
                 nextCursor: 1,
                 hasMore: false,
                 ...FULL_HISTORY_PULL_RETENTION,
             })),
-            push: vi.fn(async () => {
-                throw new Error('push not used');
-            }),
-            updateCursor: vi.fn(async () => undefined),
-            dispose: vi.fn(async () => undefined),
-        };
+        });
 
         const messages = createMemoryTable('id');
         const tombstones = createMemoryTable('id');
@@ -451,52 +390,8 @@ describe('SubscriptionManager', () => {
         markRecentOpId(testUuid('op-echo'), { dbName: db.name });
 
         await onChanges([
-            {
-                serverVersion: 2,
-                tableName: 'messages',
-                pk: 'm-echo',
-                op: 'put',
-                payload: {
-                    id: 'm-echo',
-                    thread_id: 't1',
-                    role: 'user',
-                    index: 0,
-                    order_key: '0000000000002:0000:node',
-                    deleted: false,
-                    created_at: 2,
-                    updated_at: 2,
-                    clock: 1,
-                },
-                stamp: {
-                    clock: 1,
-                    hlc: '0000000000002:0000:node',
-                    deviceId: 'device-1',
-                    opId: testUuid('op-echo'),
-                },
-            },
-            {
-                serverVersion: 3,
-                tableName: 'messages',
-                pk: 'm-live',
-                op: 'put',
-                payload: {
-                    id: 'm-live',
-                    thread_id: 't1',
-                    role: 'user',
-                    index: 0,
-                    order_key: '0000000000003:0000:node',
-                    deleted: false,
-                    created_at: 3,
-                    updated_at: 3,
-                    clock: 1,
-                },
-                stamp: {
-                    clock: 1,
-                    hlc: '0000000000003:0000:node',
-                    deviceId: 'device-1',
-                    opId: testUuid('op-live'),
-                },
-            },
+            buildChange(2, { id: 'm-echo', opId: testUuid('op-echo'), hlc: '0000000000002:0000:node' }),
+            buildChange(3, { id: 'm-live', opId: testUuid('op-live'), hlc: '0000000000003:0000:node' }),
         ]);
 
         await vi.runAllTimersAsync();
@@ -510,28 +405,15 @@ describe('SubscriptionManager', () => {
     it('advances cursor even when all changes are filtered', async () => {
         (cursorManagerModule as unknown as { __cursorState: { cursor: number } }).__cursorState.cursor = 1;
 
-        const provider: SyncProvider = {
+        const provider: SyncProvider = makeSubscriptionProvider({
             id: 'sub-provider-filtered',
-            mode: 'direct',
-            auth: undefined,
-            subscribe: vi.fn(async (
-                _scope: SyncScope,
-                _tables: string[],
-                _onChanges: (changes: SyncChange[]) => void,
-                _options?: SyncSubscribeOptions
-            ) => () => undefined),
             pull: vi.fn(async () => ({
                 changes: [],
                 nextCursor: 1,
                 hasMore: false,
                 ...FULL_HISTORY_PULL_RETENTION,
             })),
-            push: vi.fn(async () => {
-                throw new Error('push not used');
-            }),
-            updateCursor: vi.fn(async () => undefined),
-            dispose: vi.fn(async () => undefined),
-        };
+        });
 
         const messages = createMemoryTable('id');
         const tombstones = createMemoryTable('id');
@@ -546,29 +428,7 @@ describe('SubscriptionManager', () => {
         markRecentOpId(testUuid('op-only'), { dbName: db.name });
 
         await onChanges([
-            {
-                serverVersion: 5,
-                tableName: 'messages',
-                pk: 'm-only',
-                op: 'put',
-                payload: {
-                    id: 'm-only',
-                    thread_id: 't1',
-                    role: 'user',
-                    index: 0,
-                    order_key: '0000000000005:0000:node',
-                    deleted: false,
-                    created_at: 5,
-                    updated_at: 5,
-                    clock: 1,
-                },
-                stamp: {
-                    clock: 1,
-                    hlc: '0000000000005:0000:node',
-                    deviceId: 'device-1',
-                    opId: testUuid('op-only'),
-                },
-            },
+            buildChange(5, { id: 'm-only', opId: testUuid('op-only'), hlc: '0000000000005:0000:node' }),
         ]);
 
         await vi.runAllTimersAsync();
@@ -587,33 +447,21 @@ describe('SubscriptionManager', () => {
 
         let updateCalls = 0;
 
-        const provider: SyncProvider = {
+        const provider: SyncProvider = makeSubscriptionProvider({
             id: 'sub-provider-serial',
-            mode: 'direct',
-            auth: undefined,
-            subscribe: vi.fn(async (
-                _scope: SyncScope,
-                _tables: string[],
-                _onChanges: (changes: SyncChange[]) => void,
-                _options?: SyncSubscribeOptions
-            ) => () => undefined),
             pull: vi.fn(async (request: PullRequest) => ({
                 changes: [],
                 nextCursor: request.cursor,
                 hasMore: false,
                 ...FULL_HISTORY_PULL_RETENTION,
             })),
-            push: vi.fn(async () => {
-                throw new Error('push not used');
-            }),
             updateCursor: vi.fn(async () => {
                 updateCalls += 1;
                 if (updateCalls === 1) {
                     await barrier;
                 }
             }),
-            dispose: vi.fn(async () => undefined),
-        };
+        });
 
         const messages = createMemoryTable('id');
         const tombstones = createMemoryTable('id');
@@ -652,23 +500,15 @@ describe('SubscriptionManager', () => {
     });
 
     it('does not flag bootstrap completion as infinite loop when hasMore is false', async () => {
-        const provider: SyncProvider = {
+        const provider: SyncProvider = makeSubscriptionProvider({
             id: 'sub-provider-bootstrap-terminal',
-            mode: 'direct',
-            auth: undefined,
-            subscribe: vi.fn(async () => () => undefined),
             pull: vi.fn(async (request: PullRequest) => ({
                 changes: [],
                 nextCursor: request.cursor,
                 hasMore: false,
                 ...FULL_HISTORY_PULL_RETENTION,
             })),
-            push: vi.fn(async () => {
-                throw new Error('push not used');
-            }),
-            updateCursor: vi.fn(async () => undefined),
-            dispose: vi.fn(async () => undefined),
-        };
+        });
 
         const messages = createMemoryTable('id');
         const tombstones = createMemoryTable('id');
@@ -698,23 +538,15 @@ describe('SubscriptionManager', () => {
         cursorApi.markSyncComplete.mockClear();
         cursorApi.setCursor.mockClear();
 
-        const provider: SyncProvider = {
+        const provider: SyncProvider = makeSubscriptionProvider({
             id: 'sub-provider-incomplete-bootstrap',
-            mode: 'direct',
-            auth: undefined,
-            subscribe: vi.fn(async () => () => undefined),
             pull: vi.fn(async () => ({
                 changes: [buildChange(1)],
                 nextCursor: 0,
                 hasMore: true,
                 ...FULL_HISTORY_PULL_RETENTION,
             })),
-            push: vi.fn(async () => {
-                throw new Error('push not used');
-            }),
-            updateCursor: vi.fn(async () => undefined),
-            dispose: vi.fn(async () => undefined),
-        };
+        });
         const db = createMockDb({
             messages: createMemoryTable('id'),
             tombstones: createMemoryTable('id'),
@@ -746,18 +578,7 @@ describe('SubscriptionManager', () => {
             ...FULL_HISTORY_PULL_RETENTION,
         }));
 
-        const provider: SyncProvider = {
-            id: 'sub-provider-backlog-loop-guard',
-            mode: 'direct',
-            auth: undefined,
-            subscribe: vi.fn(async () => () => undefined),
-            pull,
-            push: vi.fn(async () => {
-                throw new Error('push not used');
-            }),
-            updateCursor: vi.fn(async () => undefined),
-            dispose: vi.fn(async () => undefined),
-        };
+        const provider: SyncProvider = makeSubscriptionProvider({ id: 'sub-provider-backlog-loop-guard', pull });
 
         const messages = createMemoryTable('id');
         const tombstones = createMemoryTable('id');
@@ -824,16 +645,7 @@ describe('SubscriptionManager', () => {
             };
         });
 
-        const provider: SyncProvider = {
-            id: 'sub-provider-prefetch',
-            mode: 'direct',
-            auth: undefined,
-            subscribe: vi.fn(async () => () => undefined),
-            pull,
-            push: vi.fn(async () => { throw new Error('push not used'); }),
-            updateCursor: vi.fn(async () => undefined),
-            dispose: vi.fn(async () => undefined),
-        };
+        const provider: SyncProvider = makeSubscriptionProvider({ id: 'sub-provider-prefetch', pull });
 
         const messages = createMemoryTable('id');
         const tombstones = createMemoryTable('id');
@@ -868,24 +680,19 @@ describe('SubscriptionManager', () => {
             updateCursorRelease = resolve;
         });
 
-        const provider: SyncProvider = {
+        const provider: SyncProvider = makeSubscriptionProvider({
             id: 'sub-provider-fire-forget',
-            mode: 'direct',
-            auth: undefined,
-            subscribe: vi.fn(async () => () => undefined),
             pull: vi.fn(async (request: PullRequest): Promise<PullResponse> => ({
                 changes: request.cursor === 0 ? [buildChange(1)] : [],
                 nextCursor: request.cursor === 0 ? 1 : request.cursor,
                 hasMore: false,
                 ...FULL_HISTORY_PULL_RETENTION,
             })),
-            push: vi.fn(async () => { throw new Error('push not used'); }),
             updateCursor: vi.fn(async () => {
                 await updateCursorBarrier;
                 updateCursorResolved = true;
             }),
-            dispose: vi.fn(async () => undefined),
-        };
+        });
 
         const messages = createMemoryTable('id');
         const tombstones = createMemoryTable('id');
@@ -918,21 +725,15 @@ describe('SubscriptionManager', () => {
         const cursorApi = (cursorManagerModule as unknown as { getCursorManager: () => { isBootstrapNeeded: ReturnType<typeof vi.fn> } }).getCursorManager();
         cursorApi.isBootstrapNeeded = vi.fn(async () => true) as any;
 
-        const provider: SyncProvider = {
+        const provider: SyncProvider = makeSubscriptionProvider({
             id: 'sub-provider-elapsed',
-            mode: 'direct',
-            auth: undefined,
-            subscribe: vi.fn(async () => () => undefined),
             pull: vi.fn(async (): Promise<PullResponse> => ({
                 changes: [],
                 nextCursor: 0,
                 hasMore: false,
                 ...FULL_HISTORY_PULL_RETENTION,
             })),
-            push: vi.fn(async () => { throw new Error('push not used'); }),
-            updateCursor: vi.fn(async () => undefined),
-            dispose: vi.fn(async () => undefined),
-        };
+        });
 
         const messages = createMemoryTable('id');
         const tombstones = createMemoryTable('id');
@@ -986,16 +787,7 @@ describe('SubscriptionManager', () => {
         const pullBarrier = new Promise<PullResponse>((resolve) => {
             releasePull = resolve;
         });
-        const provider: SyncProvider = {
-            id: 'stopped-bootstrap',
-            mode: 'direct',
-            auth: undefined,
-            subscribe: vi.fn(async () => () => undefined),
-            pull: vi.fn(async () => pullBarrier),
-            push: vi.fn(async () => { throw new Error('push not used'); }),
-            updateCursor: vi.fn(async () => undefined),
-            dispose: vi.fn(async () => undefined),
-        };
+        const provider: SyncProvider = makeSubscriptionProvider({ id: 'stopped-bootstrap', pull: vi.fn(async () => pullBarrier) });
         const messages = createMemoryTable('id');
         const manager = new SubscriptionManager(
             createMockDb({ messages, tombstones: createMemoryTable('id'), pending_ops: createMemoryTable('id') }) as any,
@@ -1248,17 +1040,7 @@ describe('SubscriptionManager', () => {
                 ...FULL_HISTORY_PULL_RETENTION,
             };
         });
-        const provider: SyncProvider = {
-            id: 'sub-snapshot',
-            mode: 'direct',
-            auth: undefined,
-            subscribe: vi.fn(async () => () => undefined),
-            pull,
-            snapshot,
-            push: vi.fn(async () => { throw new Error('push not used'); }),
-            updateCursor: vi.fn(async () => undefined),
-            dispose: vi.fn(async () => undefined),
-        };
+        const provider: SyncProvider = makeSubscriptionProvider({ id: 'sub-snapshot', pull, snapshot });
         const db = new Or3DB(`subscription-snapshot-${crypto.randomUUID()}`);
         await db.open();
         const manager = new SubscriptionManager(db, provider, { workspaceId: 'ws-1' });

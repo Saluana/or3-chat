@@ -10,7 +10,7 @@ import {
     getWorkspaceAccessStore,
     getWorkspaceSettingsStore,
 } from '../../../admin/stores/registry';
-import { isAdminEnabled } from '../../../utils/admin/is-admin-enabled';
+import { requireAdminEnabled } from '../../../utils/admin/is-admin-enabled';
 import { enforceGenericAdminRateLimit } from '../../../admin/auth/rate-limit';
 import { PLUGIN_PROVISIONING_REPAIRS_KEY, type PluginProvisioningRepair } from '../../../workspaces/provisioning';
 
@@ -26,13 +26,7 @@ import { PLUGIN_PROVISIONING_REPAIRS_KEY, type PluginProvisioningRepair } from '
  * - Returns 404 if not found.
  */
 export default defineEventHandler(async (event) => {
-    // Admin must be enabled
-    if (!isAdminEnabled(event)) {
-        throw createError({
-            statusCode: 404,
-            statusMessage: 'Not Found',
-        });
-    }
+    requireAdminEnabled(event);
 
     // Rate limit check
     enforceGenericAdminRateLimit(event);

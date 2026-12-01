@@ -103,31 +103,15 @@
                     aria-label="Image layout"
                 >
                     <button
+                        v-for="(label, layout) in layoutLabels"
+                        :key="layout"
                         type="button"
                         :disabled="!bgEnabled"
-                        :class="{ active: repeat === 'no-repeat' && !fit }"
-                        :aria-pressed="repeat === 'no-repeat' && !fit"
-                        @click="selectLayout('single')"
+                        :class="{ active: layout === activeLayout }"
+                        :aria-pressed="layout === activeLayout"
+                        @click="selectLayout(layout)"
                     >
-                        Single
-                    </button>
-                    <button
-                        type="button"
-                        :disabled="!bgEnabled"
-                        :class="{ active: repeat === 'repeat' && !fit }"
-                        :aria-pressed="repeat === 'repeat' && !fit"
-                        @click="selectLayout('repeat')"
-                    >
-                        Repeat
-                    </button>
-                    <button
-                        type="button"
-                        :disabled="!bgEnabled"
-                        :class="{ active: fit }"
-                        :aria-pressed="fit"
-                        @click="selectLayout('fit')"
-                    >
-                        Fill area
+                        {{ label }}
                     </button>
                 </div>
             </section>
@@ -287,7 +271,12 @@ function onSizeInput(event: Event) {
     emit('update:sizePx', Number((event.currentTarget as HTMLInputElement).value));
 }
 
-function selectLayout(layout: 'single' | 'repeat' | 'fit') {
+const layoutLabels = { single: 'Single', repeat: 'Repeat', fit: 'Fill area' } as const;
+const activeLayout = computed(() =>
+    props.fit ? 'fit' : props.repeat === 'repeat' ? 'repeat' : 'single'
+);
+
+function selectLayout(layout: keyof typeof layoutLabels) {
     if (!props.bgEnabled) return;
     emit('update:fit', layout === 'fit');
     emit('update:repeat', layout === 'repeat' ? 'repeat' : 'no-repeat');

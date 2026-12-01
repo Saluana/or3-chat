@@ -3,48 +3,9 @@ vi.mock('../../../utils/sync/history-incarnation', () => ({ requireHistoryCapabi
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { H3Event } from 'h3';
 
-const readBodyMock = vi.fn();
-const setResponseHeaderMock = vi.fn();
-const setHeaderMock = vi.fn();
-vi.mock('h3', () => ({
-    defineEventHandler: (handler: unknown) => handler,
-    readBody: readBodyMock,
-    getHeader: () => undefined,
-    setResponseHeader: setResponseHeaderMock,
-    setHeader: setHeaderMock,
-    createError: (input: { statusCode: number; statusMessage?: string }) =>
-        Object.assign(new Error(input.statusMessage), { statusCode: input.statusCode }),
-}));
-
-const resolveSessionContextMock = vi.fn();
-vi.mock('../../../auth/session', () => ({ resolveSessionContext: resolveSessionContextMock }));
-const requireCanMock = vi.fn();
-vi.mock('../../../auth/can', () => ({ requireCan: requireCanMock }));
-const isSsrAuthEnabledMock = vi.fn(() => true);
-vi.mock('../../../utils/auth/is-ssr-auth-enabled', () => ({
-    isSsrAuthEnabled: isSsrAuthEnabledMock,
-}));
-const isSyncEnabledMock = vi.fn(() => true);
-vi.mock('../../../utils/sync/is-sync-enabled', () => ({ isSyncEnabled: isSyncEnabledMock }));
-
-const checkSyncRateLimitMock = vi.fn();
-const getSyncRateLimitStatsMock = vi.fn();
-const recordSyncRequestMock = vi.fn();
-vi.mock('../../../utils/sync/rate-limiter', () => ({
-    checkSyncRateLimit: checkSyncRateLimitMock,
-    getSyncRateLimitStats: getSyncRateLimitStatsMock,
-    recordSyncRequest: recordSyncRequestMock,
-}));
+import { gateway, makeEvent, resetGateway } from './gateway-fixture';
 
 const snapshotMock = vi.fn();
-const getActiveSyncGatewayAdapterMock = vi.fn();
-vi.mock('../../../sync/gateway/registry', () => ({
-    getActiveSyncGatewayAdapter: getActiveSyncGatewayAdapterMock,
-}));
-
-function event(): H3Event {
-    return { context: {}, node: { req: { headers: {} } } } as H3Event;
-}
 
 const request = {
     scope: { workspaceId: 'ws-1' },
@@ -65,60 +26,48 @@ describe('POST /api/sync/snapshot', () => {
         const unavailable = [{ tableName: 'messages', pk: 'bad', originalKind: 'tombstone',
             snapshotId: response.snapshotId, highWatermark: 9, evidenceRef: 'e1', reason: 'invalid_revision' }];
         snapshotMock.mockResolvedValue({ ...response, unavailable });
-        getActiveSyncGatewayAdapterMock.mockReturnValue({ snapshot: snapshotMock, capabilities: { unavailableRecords: 'v1' } });
-        await expect(handler(event())).rejects.toMatchObject({ statusCode: 426 });
-        readBodyMock.mockResolvedValue({ ...request, unavailableRecordCapability: 'unavailable-v1' });
-        await expect(handler(event())).resolves.toMatchObject({ unavailable, nextPageToken: null });
+        gateway.getActiveSyncGatewayAdapter.mockReturnValue({ snapshot: snapshotMock, capabilities: { unavailableRecords: 'v1' } });
+        await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 426 });
+        gateway.readBody.mockResolvedValue({ ...request, unavailableRecordCapability: 'unavailable-v1' });
+        await expect(handler(makeEvent())).resolves.toMatchObject({ unavailable, nextPageToken: null });
     });
 
     beforeEach(() => {
-        readBodyMock.mockReset().mockResolvedValue(request);
-        setResponseHeaderMock.mockReset();
-        setHeaderMock.mockReset();
-        requireCanMock.mockReset();
-        isSsrAuthEnabledMock.mockReset().mockReturnValue(true);
-        isSyncEnabledMock.mockReset().mockReturnValue(true);
-        resolveSessionContextMock.mockReset().mockResolvedValue({
-            authenticated: true,
-            user: { id: 'user-1' },
-            workspace: { id: 'ws-1' },
-        });
-        checkSyncRateLimitMock.mockReset().mockReturnValue({ allowed: true });
-        getSyncRateLimitStatsMock.mockReset().mockReturnValue({ limit: 120, remaining: 119 });
-        recordSyncRequestMock.mockReset();
+        resetGateway({ limit: 120, remaining: 119 });
+        gateway.readBody.mockResolvedValue(request);
         snapshotMock.mockReset().mockResolvedValue(response);
-        getActiveSyncGatewayAdapterMock.mockReset().mockReturnValue({ snapshot: snapshotMock });
+        gateway.getActiveSyncGatewayAdapter.mockReturnValue({ snapshot: snapshotMock });
     });
 
     it('validates, authorizes, and dispatches snapshot pages', async () => {
         const handler = (await import('../snapshot.post')).default as
             (input: H3Event) => Promise<unknown>;
 
-        await expect(handler(event())).resolves.toEqual(response);
-        expect(requireCanMock).toHaveBeenCalledWith(expect.anything(), 'workspace.read', {
+        await expect(handler(makeEvent())).resolves.toEqual(response);
+        expect(gateway.requireCan).toHaveBeenCalledWith(expect.anything(), 'workspace.read', {
             kind: 'workspace',
             id: 'ws-1',
         });
         expect(snapshotMock).toHaveBeenCalledWith(expect.anything(), request);
-        expect(checkSyncRateLimitMock).toHaveBeenCalledWith('user-1', 'sync:snapshot');
-        expect(recordSyncRequestMock).toHaveBeenCalledWith('user-1', 'sync:snapshot');
+        expect(gateway.checkSyncRateLimit).toHaveBeenCalledWith('user-1', 'sync:snapshot');
+        expect(gateway.recordSyncRequest).toHaveBeenCalledWith('user-1', 'sync:snapshot');
     });
 
     it('rejects malformed requests before provider dispatch', async () => {
         const handler = (await import('../snapshot.post')).default as
             (input: H3Event) => Promise<unknown>;
-        readBodyMock.mockResolvedValue({ scope: { workspaceId: 'ws-1' }, pageSize: 0 });
+        gateway.readBody.mockResolvedValue({ scope: { workspaceId: 'ws-1' }, pageSize: 0 });
 
-        await expect(handler(event())).rejects.toMatchObject({ statusCode: 400 });
+        await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 400 });
         expect(snapshotMock).not.toHaveBeenCalled();
     });
 
     it('fails closed when the active adapter has no snapshot capability', async () => {
         const handler = (await import('../snapshot.post')).default as
             (input: H3Event) => Promise<unknown>;
-        getActiveSyncGatewayAdapterMock.mockReturnValue({});
+        gateway.getActiveSyncGatewayAdapter.mockReturnValue({});
 
-        await expect(handler(event())).rejects.toMatchObject({ statusCode: 503 });
+        await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 503 });
     });
 
     it('rejects a generic file row before an older reader can apply the page', async () => {
@@ -144,12 +93,12 @@ describe('POST /api/sync/snapshot', () => {
             }],
         });
 
-        const failure = await handler(event()).catch((error: unknown) => error);
+        const failure = await handler(makeEvent()).catch((error: unknown) => error);
         expect(failure).toMatchObject({
             statusCode: 426,
             message: 'Update OR3 Chat to use general files',
         });
-        expect(recordSyncRequestMock).toHaveBeenCalledWith('user-1', 'sync:snapshot');
+        expect(gateway.recordSyncRequest).toHaveBeenCalledWith('user-1', 'sync:snapshot');
     });
 
     it('rejects malformed adapter output', async () => {
@@ -157,8 +106,8 @@ describe('POST /api/sync/snapshot', () => {
             (input: H3Event) => Promise<unknown>;
         snapshotMock.mockResolvedValue({ highWatermark: -1 });
 
-        await expect(handler(event())).rejects.toMatchObject({ statusCode: 502 });
-        expect(recordSyncRequestMock).toHaveBeenCalledWith('user-1', 'sync:snapshot');
+        await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 502 });
+        expect(gateway.recordSyncRequest).toHaveBeenCalledWith('user-1', 'sync:snapshot');
     });
 
     it.each([
@@ -202,18 +151,18 @@ describe('POST /api/sync/snapshot', () => {
         ) => Promise<unknown>;
         snapshotMock.mockResolvedValue(adapterResponse);
 
-        await expect(handler(event())).rejects.toMatchObject({
+        await expect(handler(makeEvent())).rejects.toMatchObject({
             statusCode: 502,
         });
-        expect(recordSyncRequestMock).toHaveBeenCalledWith('user-1', 'sync:snapshot');
+        expect(gateway.recordSyncRequest).toHaveBeenCalledWith('user-1', 'sync:snapshot');
     });
 
     it('returns Retry-After when snapshot paging is rate limited', async () => {
         const handler = (await import('../snapshot.post')).default as
             (input: H3Event) => Promise<unknown>;
-        checkSyncRateLimitMock.mockReturnValue({ allowed: false, retryAfterMs: 2100 });
+        gateway.checkSyncRateLimit.mockReturnValue({ allowed: false, retryAfterMs: 2100 });
 
-        await expect(handler(event())).rejects.toMatchObject({ statusCode: 429 });
-        expect(setResponseHeaderMock).toHaveBeenCalledWith(expect.anything(), 'Retry-After', 3);
+        await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 429 });
+        expect(gateway.setResponseHeader).toHaveBeenCalledWith(expect.anything(), 'Retry-After', 3);
     });
 });

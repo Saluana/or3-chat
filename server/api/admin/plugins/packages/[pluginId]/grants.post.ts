@@ -13,7 +13,8 @@
  * that changed between display and save is refused instead of silently
  * approved.
  */
-import { createError, defineEventHandler, getRouterParam, readBody } from 'h3';
+import { readPluginPackageMutation } from '../../../../../admin/input';
+import { createError, defineEventHandler } from 'h3';
 import { z } from 'zod';
 import { requireAdminApiContext } from '../../../../../admin/api';
 import { assertExpectedAdminWorkspace, resolveAdminWorkspaceTarget } from '../../../../../admin/workspace-target';
@@ -65,35 +66,31 @@ export default defineEventHandler(async (event) => {
         mutation: true,
         superAdminOnly: true,
     });
-    const pluginId = getRouterParam(event, 'pluginId');
-    const body = BodySchema.safeParse(await readBody(event));
-    if (!pluginId || !body.success) {
-        throw createError({ statusCode: 400, statusMessage: 'Invalid request' });
-    }
-    assertExpectedAdminWorkspace(context, body.data.expectedWorkspaceId);
-    if (body.data.deploymentWide && body.data.workspaceId) {
+    const { pluginId, body } = await readPluginPackageMutation(event, BodySchema);
+    assertExpectedAdminWorkspace(context, body.expectedWorkspaceId);
+    if (body.deploymentWide && body.workspaceId) {
         throw createError({ statusCode: 400, statusMessage: 'Choose either deployment-wide or one workspace.' });
     }
-    if (body.data.deploymentWide && !body.data.expectedEnabledWorkspaceSha256) {
+    if (body.deploymentWide && !body.expectedEnabledWorkspaceSha256) {
         throw createError({ statusCode: 400, statusMessage: 'Review the enabled workspace set before approving this release.' });
     }
-    if (body.data.deploymentWide && !body.data.version) {
+    if (body.deploymentWide && !body.version) {
         throw createError({ statusCode: 400, statusMessage: 'Review one exact site-approved version before approving enabled workspaces.' });
     }
-    const workspaceId = resolveAdminWorkspaceTarget(context, body.data.workspaceId);
+    const workspaceId = resolveAdminWorkspaceTarget(context, body.workspaceId);
     const services = pluginPackageServices(getWorkspaceSettingsStore(event));
 
     const pointer = await services.pointers.readPointer(pluginId).catch(() => null);
     let candidate: PluginGrantCandidate;
-    if (body.data.target === 'current') {
+    if (body.target === 'current') {
         const packageDigest = pointer?.current?.packageDigest;
-        if (!packageDigest || body.data.expectedPackageDigest !== packageDigest) {
+        if (!packageDigest || body.expectedPackageDigest !== packageDigest) {
             throw createError({ statusCode: 409, statusMessage: 'The selected package changed since review.', data: { code: 'candidate-digest-mismatch' } });
         }
         await services.packages.verifyStoredPackage(pluginId, packageDigest);
         const packagePath = services.packages.packagePath(pluginId, packageDigest);
         const manifest = await readPackageManifest(packagePath);
-        if (body.data.version && body.data.version !== manifest.version) {
+        if (body.version && body.version !== manifest.version) {
             throw createError({ statusCode: 409, statusMessage: 'The selected package version changed since review.' });
         }
         const explicitAdmission = await readLocalAdmission(pluginId, packageDigest) ||
@@ -106,7 +103,7 @@ export default defineEventHandler(async (event) => {
             const client = registryClientFor(acquisitionConfig(), registryState.acceptedAdvisorySequence, state, registryState.acceptedAdvisoryCheckpoint);
             const release = await client.resolveRelease({ expectation: { pluginId, version: manifest.version } });
             if (!release.ok || release.value.document.packageTreeSha256 !== packageDigest ||
-                release.value.document.authoritySha256 !== body.data.expectedAuthoritySha256) {
+                release.value.document.authoritySha256 !== body.expectedAuthoritySha256) {
                 throw createError({ statusCode: 409, statusMessage: 'The selected package does not match the signed release.' });
             }
             const document = release.value.document;
@@ -134,10 +131,10 @@ export default defineEventHandler(async (event) => {
         // changed candidate. The archive digest identifies transport bytes,
         // while consent is bound to the immutable extracted package tree used
         // by the runtime and promotion services.
-        const matchesStaged = body.data.expectedPackageDigest === packageDigest;
+        const matchesStaged = body.expectedPackageDigest === packageDigest;
         const matchesSignedArtifact =
             operation !== undefined &&
-            body.data.expectedPackageDigest === operation.release.packageTreeSha256;
+            body.expectedPackageDigest === operation.release.packageTreeSha256;
         if (!matchesStaged && !matchesSignedArtifact) {
             throw createError({
                 statusCode: 409,
@@ -172,7 +169,7 @@ export default defineEventHandler(async (event) => {
         const release = await client.resolveRelease({
             expectation: {
                 pluginId,
-                ...(body.data.version === undefined ? {} : { version: body.data.version }),
+                ...(body.version === undefined ? {} : { version: body.version }),
             },
         });
         if (!release.ok) {
@@ -183,7 +180,7 @@ export default defineEventHandler(async (event) => {
             });
         }
         const document = release.value.document;
-        if (document.authoritySha256 !== body.data.expectedAuthoritySha256) {
+        if (document.authoritySha256 !== body.expectedAuthoritySha256) {
             throw createError({
                 statusCode: 409,
                 statusMessage:
@@ -192,8 +189,8 @@ export default defineEventHandler(async (event) => {
             });
         }
         if (
-            body.data.expectedPackageDigest !== null &&
-            body.data.expectedPackageDigest !== document.packageTreeSha256
+            body.expectedPackageDigest !== null &&
+            body.expectedPackageDigest !== document.packageTreeSha256
         ) {
             throw createError({
                 statusCode: 409,
@@ -214,7 +211,7 @@ export default defineEventHandler(async (event) => {
         };
     }
 
-    if (candidate.authoritySha256 !== body.data.expectedAuthoritySha256) {
+    if (candidate.authoritySha256 !== body.expectedAuthoritySha256) {
         throw createError({
             statusCode: 409,
             statusMessage:
@@ -223,7 +220,7 @@ export default defineEventHandler(async (event) => {
         });
     }
 
-    const approved = [...new Set(body.data.approvedGrants)];
+    const approved = [...new Set(body.approvedGrants)];
     if (!approved.every((grant) => candidate.requestedGrants.includes(grant))) {
         throw createError({
             statusCode: 400,
@@ -238,26 +235,26 @@ export default defineEventHandler(async (event) => {
             retainedPointer?.candidate?.packageDigest,
             retainedPointer?.previous?.packageDigest,
         ].filter((digest): digest is NonNullable<typeof digest> => Boolean(digest));
-        if (body.data.deploymentWide && (!candidate.releaseId || !candidate.packageDigest ||
+        if (body.deploymentWide && (!candidate.releaseId || !candidate.packageDigest ||
             !await isSiteReleaseStillApproved(pluginId, {
-                version: body.data.version!, packageTreeSha256: candidate.packageDigest as `sha256-${string}`,
+                version: body.version!, packageTreeSha256: candidate.packageDigest as `sha256-${string}`,
                 releaseId: candidate.releaseId, authoritySha256: candidate.authoritySha256!,
             }))) {
             throw createError({ statusCode: 409, statusMessage: 'Site approval changed. Review this exact release again.',
                 data: { code: 'site-approval-required' } });
         }
-        const workspaceIds = body.data.deploymentWide
+        const workspaceIds = body.deploymentWide
             ? [...new Set([workspaceId, ...await listAllWorkspaceIds(event)])].sort()
             : [workspaceId];
         const targets: string[] = [];
-        if (body.data.deploymentWide) {
+        if (body.deploymentWide) {
             for (let offset = 0; offset < workspaceIds.length; offset += 25) {
                 const chunk = workspaceIds.slice(offset, offset + 25);
                 const flags = await Promise.all(chunk.map(async (id) =>
                     (await getEnabledPlugins(services.settings, id)).includes(pluginId)));
                 for (let index = 0; index < chunk.length; index++) if (flags[index]) targets.push(chunk[index]!);
             }
-            if (enabledWorkspaceFingerprint(targets) !== body.data.expectedEnabledWorkspaceSha256) {
+            if (enabledWorkspaceFingerprint(targets) !== body.expectedEnabledWorkspaceSha256) {
                 throw createError({ statusCode: 409, statusMessage: 'The enabled workspace set changed. Refresh the update review.',
                     data: { code: 'enabled-workspace-set-changed' } });
             }

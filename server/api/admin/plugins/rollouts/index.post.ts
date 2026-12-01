@@ -1,4 +1,5 @@
-import { createError, defineEventHandler, readBody, setResponseHeader } from 'h3';
+import { parseAdminInput } from '../../../../admin/input';
+import { defineEventHandler, readBody, setResponseHeader } from 'h3';
 import { z } from 'zod';
 import { requireAdminApiContext } from '../../../../admin/api';
 import { requesterIdentity } from '../../../../utils/plugins/acquisition/route-identity';
@@ -21,12 +22,11 @@ const BodySchema = z.object({
 export default defineEventHandler(async (event) => {
     const context = await requireAdminApiContext(event, { ownerOnly: true, superAdminOnly: true, mutation: true });
     setResponseHeader(event, 'Cache-Control', 'no-store');
-    const parsed = BodySchema.safeParse(await readBody(event));
-    if (!parsed.success) throw createError({ statusCode: 400, statusMessage: 'Invalid rollout selection' });
+    const parsed = parseAdminInput(BodySchema, await readBody(event), 'Invalid rollout selection');
     try {
-        const { candidate, release, policy } = await rolloutCandidateFor(parsed.data.pluginId, !parsed.data.enabled);
+        const { candidate, release, policy } = await rolloutCandidateFor(parsed.pluginId, !parsed.enabled);
         const coordinator = rolloutCoordinatorFor(event);
-        const record = await coordinator.createPreview({ ...parsed.data, approvedGrants: parsed.data.approvedGrants ?? candidate.requestedGrants, actorId: requesterIdentity(context), candidate });
+        const record = await coordinator.createPreview({ ...parsed, approvedGrants: parsed.approvedGrants ?? candidate.requestedGrants, actorId: requesterIdentity(context), candidate });
         return {
             ok: true,
             preview: await coordinator.deps.records.page(record.id),

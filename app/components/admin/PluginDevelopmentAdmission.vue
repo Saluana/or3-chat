@@ -91,6 +91,12 @@ onMounted(async () => {
     }
 });
 
+const candidateInputs = [
+    { target: 'package', name: 'package.zip', accept: '.zip' },
+    { target: 'source', name: 'source.zip', accept: '.zip' },
+    { target: 'receipt', name: 'receipt.json', accept: '.json' },
+] as const;
+
 function pick(target: 'package' | 'source' | 'receipt', files: FileList | null): void {
     const file = files?.[0] ?? null;
     if (target === 'package') packageFile.value = file;
@@ -293,46 +299,13 @@ async function exportVerification(): Promise<void> {    if (!admitted.value) ret
 
         <div v-else-if="eligibility?.eligible" class="mt-3 flex flex-col gap-3">
             <div class="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
-                <label class="flex flex-col gap-1 text-xs">
-                    package.zip
+                <label v-for="input in candidateInputs" :key="input.target" class="flex flex-col gap-1 text-xs">
+                    {{ input.name }}
                     <input
                         type="file"
-                        accept=".zip"
-                        data-testid="dev-candidate-package"
-                        @change="
-                            pick(
-                                'package',
-                                ($event.target as HTMLInputElement).files
-                            )
-                        "
-                    />
-                </label>
-                <label class="flex flex-col gap-1 text-xs">
-                    source.zip
-                    <input
-                        type="file"
-                        accept=".zip"
-                        data-testid="dev-candidate-source"
-                        @change="
-                            pick(
-                                'source',
-                                ($event.target as HTMLInputElement).files
-                            )
-                        "
-                    />
-                </label>
-                <label class="flex flex-col gap-1 text-xs">
-                    receipt.json
-                    <input
-                        type="file"
-                        accept=".json"
-                        data-testid="dev-candidate-receipt"
-                        @change="
-                            pick(
-                                'receipt',
-                                ($event.target as HTMLInputElement).files
-                            )
-                        "
+                        :accept="input.accept"
+                        :data-testid="`dev-candidate-${input.target}`"
+                        @change="pick(input.target, ($event.target as HTMLInputElement).files)"
                     />
                 </label>
             </div>

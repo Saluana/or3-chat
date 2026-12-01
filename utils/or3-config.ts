@@ -4,201 +4,72 @@ import type {
     Or3ConfigOptions,
     ResolvedOr3Config,
 } from '../types/or3-config';
-import {
-    DEFAULT_SITE_NAME,
-    DEFAULT_THEME,
-    DEFAULT_MAX_FILE_SIZE_BYTES,
-    DEFAULT_MAX_CLOUD_FILE_SIZE_BYTES,
-    DEFAULT_MAX_FILES_PER_MESSAGE,
-    DEFAULT_PANE_COUNT,
-    DEFAULT_MAX_PANES,
-} from '../shared/config/constants';
+import { createDefaultOr3Config } from '../shared/config/app-defaults';
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Default Configuration
-// ─────────────────────────────────────────────────────────────────────────────
-
-export const DEFAULT_OR3_CONFIG: ResolvedOr3Config = {
-    site: {
-        name: DEFAULT_SITE_NAME,
-        description: '',
-        logoUrl: '',
-        faviconUrl: '',
-        defaultTheme: DEFAULT_THEME,
-        disabledThemes: [],
-    },
-    features: {
-        workflows: {
-            enabled: true,
-            editor: true,
-            slashCommands: true,
-            execution: true,
-        },
-        documents: {
-            enabled: true,
-        },
-        backup: {
-            enabled: true,
-        },
-        mentions: {
-            enabled: true,
-            documents: true,
-            conversations: true,
-        },
-        dashboard: {
-            enabled: true,
-        },
-        workspaceTabs: {
-            enabled: true,
-        },
-    },
-    limits: {
-        maxFileSizeBytes: DEFAULT_MAX_FILE_SIZE_BYTES,
-        maxCloudFileSizeBytes: DEFAULT_MAX_CLOUD_FILE_SIZE_BYTES,
-        maxFilesPerMessage: DEFAULT_MAX_FILES_PER_MESSAGE,
-        localStorageQuotaMB: null,
-    },
-    ui: {
-        defaultPaneCount: DEFAULT_PANE_COUNT,
-        maxPanes: DEFAULT_MAX_PANES,
-        sidebarCollapsedByDefault: false,
-    },
-    extensions: {
-        plugins: {
-            modules: [],
-            defaultEnabled: [],
-        },
-    },
-    legal: {
-        termsUrl: '',
-        privacyUrl: '',
-    },
-};
+export const DEFAULT_OR3_CONFIG = createDefaultOr3Config();
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Zod Schema
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Resolve only declared keys in schema order. Read defaults at parse time so
+// callers can customize DEFAULT_OR3_CONFIG before validating a config.
+function section<Shape extends z.ZodRawShape, Defaults extends {
+    [Key in keyof Shape]: z.output<Shape[Key]>;
+}>(shape: Shape, defaults: () => Defaults) {
+    const keys = Object.keys(shape) as Array<keyof Shape & string>;
+    return z.object(shape).optional().transform((input) => {
+        const values: Record<string, unknown> | undefined = input;
+        const fallback = defaults();
+        return Object.fromEntries(
+            keys.map((key) => [key, values?.[key] ?? fallback[key]])
+        ) as Defaults;
+    });
+}
+
+const optionalBoolean = z.boolean().optional();
+const optionalString = z.string().optional();
+const featureToggle = { enabled: optionalBoolean };
+const positiveInteger = z.number().int().positive();
+
 const or3ConfigSchema = z
     .object({
-        site: z
-            .object({
-                name: z.string().min(1).optional(),
-                description: z.string().optional(),
-                logoUrl: z.string().optional(),
-                faviconUrl: z.string().optional(),
-                defaultTheme: z.string().optional(),
-                disabledThemes: z.array(z.string()).optional(),
-            })
-            .optional()
-            .transform((val) => ({
-                name: val?.name ?? DEFAULT_OR3_CONFIG.site.name,
-                description: val?.description ?? DEFAULT_OR3_CONFIG.site.description,
-                logoUrl: val?.logoUrl ?? DEFAULT_OR3_CONFIG.site.logoUrl,
-                faviconUrl: val?.faviconUrl ?? DEFAULT_OR3_CONFIG.site.faviconUrl,
-                defaultTheme: val?.defaultTheme ?? DEFAULT_OR3_CONFIG.site.defaultTheme,
-                disabledThemes: val?.disabledThemes ?? DEFAULT_OR3_CONFIG.site.disabledThemes,
-            })),
-        features: z
-            .object({
-                workflows: z
-                    .object({
-                        enabled: z.boolean().optional(),
-                        editor: z.boolean().optional(),
-                        slashCommands: z.boolean().optional(),
-                        execution: z.boolean().optional(),
-                    })
-                    .optional()
-                    .transform((val) => ({
-                        enabled: val?.enabled ?? DEFAULT_OR3_CONFIG.features.workflows.enabled,
-                        editor: val?.editor ?? DEFAULT_OR3_CONFIG.features.workflows.editor,
-                        slashCommands: val?.slashCommands ?? DEFAULT_OR3_CONFIG.features.workflows.slashCommands,
-                        execution: val?.execution ?? DEFAULT_OR3_CONFIG.features.workflows.execution,
-                    })),
-                documents: z
-                    .object({
-                        enabled: z.boolean().optional(),
-                    })
-                    .optional()
-                    .transform((val) => ({
-                        enabled: val?.enabled ?? DEFAULT_OR3_CONFIG.features.documents.enabled,
-                    })),
-                backup: z
-                    .object({
-                        enabled: z.boolean().optional(),
-                    })
-                    .optional()
-                    .transform((val) => ({
-                        enabled: val?.enabled ?? DEFAULT_OR3_CONFIG.features.backup.enabled,
-                    })),
-                mentions: z
-                    .object({
-                        enabled: z.boolean().optional(),
-                        documents: z.boolean().optional(),
-                        conversations: z.boolean().optional(),
-                    })
-                    .optional()
-                    .transform((val) => ({
-                        enabled: val?.enabled ?? DEFAULT_OR3_CONFIG.features.mentions.enabled,
-                        documents: val?.documents ?? DEFAULT_OR3_CONFIG.features.mentions.documents,
-                        conversations: val?.conversations ?? DEFAULT_OR3_CONFIG.features.mentions.conversations,
-                    })),
-                dashboard: z
-                    .object({
-                        enabled: z.boolean().optional(),
-                    })
-                    .optional()
-                    .transform((val) => ({
-                        enabled: val?.enabled ?? DEFAULT_OR3_CONFIG.features.dashboard.enabled,
-                    })),
-                workspaceTabs: z
-                    .object({
-                        enabled: z.boolean().optional(),
-                    })
-                    .optional()
-                    .transform((val) => ({
-                        enabled:
-                            val?.enabled ??
-                            DEFAULT_OR3_CONFIG.features.workspaceTabs.enabled,
-                    })),
-            })
-            .optional()
-            .transform((val) => ({
-                workflows: val?.workflows ?? DEFAULT_OR3_CONFIG.features.workflows,
-                documents: val?.documents ?? DEFAULT_OR3_CONFIG.features.documents,
-                backup: val?.backup ?? DEFAULT_OR3_CONFIG.features.backup,
-                mentions: val?.mentions ?? DEFAULT_OR3_CONFIG.features.mentions,
-                dashboard: val?.dashboard ?? DEFAULT_OR3_CONFIG.features.dashboard,
-                workspaceTabs:
-                    val?.workspaceTabs ??
-                    DEFAULT_OR3_CONFIG.features.workspaceTabs,
-            })),
-        limits: z
-            .object({
-                maxFileSizeBytes: z.number().int().positive().optional(),
-                maxCloudFileSizeBytes: z.number().int().positive().optional(),
-                maxFilesPerMessage: z.number().int().min(1).optional(),
-                localStorageQuotaMB: z.number().int().positive().nullable().optional(),
-            })
-            .optional()
-            .transform((val) => ({
-                maxFileSizeBytes: val?.maxFileSizeBytes ?? DEFAULT_OR3_CONFIG.limits.maxFileSizeBytes,
-                maxCloudFileSizeBytes: val?.maxCloudFileSizeBytes ?? DEFAULT_OR3_CONFIG.limits.maxCloudFileSizeBytes,
-                maxFilesPerMessage: val?.maxFilesPerMessage ?? DEFAULT_OR3_CONFIG.limits.maxFilesPerMessage,
-                localStorageQuotaMB: val?.localStorageQuotaMB ?? DEFAULT_OR3_CONFIG.limits.localStorageQuotaMB,
-            })),
-        ui: z
-            .object({
-                defaultPaneCount: z.number().int().min(1).max(4).optional(),
-                maxPanes: z.number().int().min(1).max(8).optional(),
-                sidebarCollapsedByDefault: z.boolean().optional(),
-            })
-            .optional()
-            .transform((val) => ({
-                defaultPaneCount: val?.defaultPaneCount ?? DEFAULT_OR3_CONFIG.ui.defaultPaneCount,
-                maxPanes: val?.maxPanes ?? DEFAULT_OR3_CONFIG.ui.maxPanes,
-                sidebarCollapsedByDefault: val?.sidebarCollapsedByDefault ?? DEFAULT_OR3_CONFIG.ui.sidebarCollapsedByDefault,
-            })),
+        site: section({
+            name: z.string().min(1).optional(),
+            description: optionalString,
+            logoUrl: optionalString,
+            faviconUrl: optionalString,
+            defaultTheme: optionalString,
+            disabledThemes: z.array(z.string()).optional(),
+        }, () => DEFAULT_OR3_CONFIG.site),
+        features: section({
+            workflows: section({
+                enabled: optionalBoolean,
+                editor: optionalBoolean,
+                slashCommands: optionalBoolean,
+                execution: optionalBoolean,
+            }, () => DEFAULT_OR3_CONFIG.features.workflows),
+            documents: section(featureToggle, () => DEFAULT_OR3_CONFIG.features.documents),
+            backup: section(featureToggle, () => DEFAULT_OR3_CONFIG.features.backup),
+            mentions: section({
+                enabled: optionalBoolean,
+                documents: optionalBoolean,
+                conversations: optionalBoolean,
+            }, () => DEFAULT_OR3_CONFIG.features.mentions),
+            dashboard: section(featureToggle, () => DEFAULT_OR3_CONFIG.features.dashboard),
+            workspaceTabs: section(featureToggle, () => DEFAULT_OR3_CONFIG.features.workspaceTabs),
+        }, () => DEFAULT_OR3_CONFIG.features),
+        limits: section({
+            maxFileSizeBytes: positiveInteger.optional(),
+            maxCloudFileSizeBytes: positiveInteger.optional(),
+            maxFilesPerMessage: z.number().int().min(1).optional(),
+            localStorageQuotaMB: positiveInteger.nullable().optional(),
+        }, () => DEFAULT_OR3_CONFIG.limits),
+        ui: section({
+            defaultPaneCount: z.number().int().min(1).max(4).optional(),
+            maxPanes: z.number().int().min(1).max(8).optional(),
+            sidebarCollapsedByDefault: optionalBoolean,
+        }, () => DEFAULT_OR3_CONFIG.ui),
         extensions: z
             .object({
                 plugins: z
@@ -223,16 +94,10 @@ const or3ConfigSchema = z
                             ?.defaultEnabled ?? []),
                 },
             })),
-        legal: z
-            .object({
-                termsUrl: z.string().url().or(z.literal('')).optional(),
-                privacyUrl: z.string().url().or(z.literal('')).optional(),
-            })
-            .optional()
-            .transform((val) => ({
-                termsUrl: val?.termsUrl ?? DEFAULT_OR3_CONFIG.legal.termsUrl,
-                privacyUrl: val?.privacyUrl ?? DEFAULT_OR3_CONFIG.legal.privacyUrl,
-            })),
+        legal: section({
+            termsUrl: z.string().url().or(z.literal('')).optional(),
+            privacyUrl: z.string().url().or(z.literal('')).optional(),
+        }, () => DEFAULT_OR3_CONFIG.legal),
     })
     .passthrough();
 

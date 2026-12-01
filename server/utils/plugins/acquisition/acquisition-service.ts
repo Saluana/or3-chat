@@ -91,7 +91,7 @@ import {
     PluginAcquisitionOperationStore,
     type AcquisitionOperationPatch,
 } from './operation-store';
-import type { CandidateCanaryStepResult } from '../../../admin/plugins/package-candidate-canary';
+import type { CandidateCanaryGrantReviewInput, CandidateCanaryStepResult } from '../../../admin/plugins/package-candidate-canary';
 import { getPluginSettings } from '../../../admin/plugins/workspace-plugin-store';
 import { RegistryClient, sha256FileIdentity, type RegistryFailureCode } from './registry-client';
 import type { LibraryArtifactAccessResult } from '../../../admin/library/link-service';
@@ -1278,12 +1278,12 @@ export class PluginAcquisitionService {
         return { kind: 'continue', operation: next };
     }
 
-    /** 5.4/5.5: instance-wide preflight, then the minimally authorized canary. */
-    async #healthCheck(record: PluginAcquisitionOperation): Promise<StepResult> {
-        if (!record.candidateDigest) {
-            return await this.#fail(record, 'internal-error', 'No candidate is recorded.', false);
-        }
-        const manifest = await this.#readStoredManifest(record.pluginId, record.candidateDigest);
+    async #checkCandidate(
+        record: PluginAcquisitionOperation,
+        packageDigest: NonNullable<PluginAcquisitionOperation['candidateDigest']>,
+        restage?: 'candidate-recorded'
+    ) {
+        const manifest = await this.#readStoredManifest(record.pluginId, packageDigest);
         if (!manifest) {
             return await this.#fail(
                 record,
@@ -1292,7 +1292,7 @@ export class PluginAcquisitionService {
                 false
             );
         }
-        const readiness = await this.#setupReadiness(record, record.candidateDigest);
+        const readiness = await this.#setupReadiness(record, packageDigest);
         if (readiness.status === 'blocked') {
             return await this.#fail(record, 'package-policy-mismatch', readiness.message, false);
         }
@@ -1305,11 +1305,12 @@ export class PluginAcquisitionService {
                 'paused'
             );
         }
-        const preflight = await this.preflightWorkspaces(
+        const preflightWorkspaces = async () => this.preflightWorkspaces(
             record.pluginId,
             await this.#consentCandidate(record, manifest.requestedGrants),
             { operationId: record.operationId, includeWorkspaceId: record.workspaceId }
         );
+        const preflight = await preflightWorkspaces();
         if (preflight.blocking.length > 0) {
             const detail = preflight.blocking.slice(0, 3)
                 .map((entry) => `${entry.workspaceId} (${entry.code})`)
@@ -1321,35 +1322,52 @@ export class PluginAcquisitionService {
                 true,
                 'blocked',
                 {},
-                undefined,
+                restage,
                 { total: preflight.blocking.length, items: preflight.blocking.slice(0, 25) }
             );
         }
+
+        return {
+            kind: 'ready' as const,
+            preflightWorkspaces,
+            review: {
+                snapshotState: () =>
+                    readPluginStateSnapshot(
+                        this.#deps.services,
+                        record.workspaceId,
+                        record.pluginId
+                    ),
+                readGrantReview: (candidate: CandidateCanaryGrantReviewInput) =>
+                    readPackageGrantReview({
+                        packages: this.#deps.services.packages,
+                        settings: this.#deps.services.settings,
+                        workspaceId: record.workspaceId,
+                        pluginId: candidate.pluginId,
+                        packageDigest: candidate.packageDigest,
+                        release: {
+                            releaseId: record.release.releaseId,
+                            authoritySha256: record.release.authoritySha256,
+                            authority: record.release.authority,
+                        },
+                    }),
+            },
+        };
+    }
+
+    /** 5.4/5.5: instance-wide preflight, then the minimally authorized canary. */
+    async #healthCheck(record: PluginAcquisitionOperation): Promise<StepResult> {
+        if (!record.candidateDigest) {
+            return await this.#fail(record, 'internal-error', 'No candidate is recorded.', false);
+        }
+        const candidate = await this.#checkCandidate(record, record.candidateDigest);
+        if (candidate.kind !== 'ready') return candidate;
 
         const canary = await this.#deps.services.canary.run({
             pluginId: record.pluginId,
             workspaceId: record.workspaceId,
             packageDigest: record.candidateDigest,
             clientId: `acquisition-server:${record.operationId}`,
-            snapshotState: () =>
-                readPluginStateSnapshot(
-                    this.#deps.services,
-                    record.workspaceId,
-                    record.pluginId
-                ),
-            readGrantReview: (candidate) =>
-                readPackageGrantReview({
-                    packages: this.#deps.services.packages,
-                    settings: this.#deps.services.settings,
-                    workspaceId: record.workspaceId,
-                    pluginId: candidate.pluginId,
-                    packageDigest: candidate.packageDigest,
-                    release: {
-                        releaseId: record.release.releaseId,
-                        authoritySha256: record.release.authoritySha256,
-                        authority: record.release.authority,
-                    },
-                }),
+            ...candidate.review,
             serverDryRun: (dryRun) =>
                 this.#serverDryRun(record, dryRun),
             // A profile that requires a client runtime needs a real client pass.
@@ -1421,51 +1439,9 @@ export class PluginAcquisitionService {
         // The instance-wide preflight is re-run at the commit boundary: another
         // workspace can have been enabled or made incompatible since the canary,
         // and promotion must not ignore that.
-        const manifest = await this.#readStoredManifest(record.pluginId, record.candidateDigest);
-        if (!manifest) {
-            return await this.#fail(
-                record,
-                'package-verification-failed',
-                'The stored candidate package is unreadable.',
-                false
-            );
-        }
-        const readiness = await this.#setupReadiness(record, record.candidateDigest);
-        if (readiness.status === 'blocked') {
-            return await this.#fail(record, 'package-policy-mismatch', readiness.message, false);
-        }
-        if (readiness.status === 'needs-setup') {
-            return await this.#fail(
-                record,
-                'setup-required',
-                readiness.message,
-                true,
-                'paused'
-            );
-        }
-        const preflight = await this.preflightWorkspaces(
-            record.pluginId,
-            await this.#consentCandidate(record, manifest.requestedGrants),
-            { operationId: record.operationId, includeWorkspaceId: record.workspaceId }
-        );
-        if (preflight.blocking.length > 0) {
-            const detail = preflight.blocking.slice(0, 3)
-                .map((entry) => `${entry.workspaceId} (${entry.code})`)
-                .join(', ');
-            // The candidate was health-checked against a different workspace set,
-            // so its evidence no longer covers this one: the operation restages so
-            // a retry re-runs the preflight and the canary instead of reusing it.
-            return await this.#fail(
-                record,
-                'workspace-preflight-blocked',
-                `Update blocked in ${preflight.blocking.length} workspace(s): ${detail}`,
-                true,
-                'blocked',
-                {},
-                'candidate-recorded',
-                { total: preflight.blocking.length, items: preflight.blocking.slice(0, 25) }
-            );
-        }
+        // If eligibility changed after the canary, retry from the candidate stage.
+        const candidate = await this.#checkCandidate(record, record.candidateDigest, 'candidate-recorded');
+        if (candidate.kind !== 'ready') return candidate;
 
         const beforePromotion = await this.#deps.store.requireRecord(record.operationId);
         if (beforePromotion.cancelRequested) {
@@ -1475,11 +1451,7 @@ export class PluginAcquisitionService {
             pluginId: record.pluginId,
             workspaceId: record.workspaceId,
             expectedCandidateDigest: record.candidateDigest,
-            preflightWorkspaces: async () => this.preflightWorkspaces(
-                record.pluginId,
-                await this.#consentCandidate(record, manifest.requestedGrants),
-                { operationId: record.operationId, includeWorkspaceId: record.workspaceId },
-            ),
+            preflightWorkspaces: candidate.preflightWorkspaces,
             ...(this.#deps.verifySiteApproval ? {
                 verifySiteApproval: () => this.#deps.verifySiteApproval!(record.release),
             } : {}),
@@ -1487,25 +1459,7 @@ export class PluginAcquisitionService {
                 record.workspaceId,
                 record.pluginId
             ),
-            snapshotState: () =>
-                readPluginStateSnapshot(
-                    this.#deps.services,
-                    record.workspaceId,
-                    record.pluginId
-                ),
-            readGrantReview: (candidate) =>
-                readPackageGrantReview({
-                    packages: this.#deps.services.packages,
-                    settings: this.#deps.services.settings,
-                    workspaceId: record.workspaceId,
-                    pluginId: candidate.pluginId,
-                    packageDigest: candidate.packageDigest,
-                    release: {
-                        releaseId: record.release.releaseId,
-                        authoritySha256: record.release.authoritySha256,
-                        authority: record.release.authority,
-                    },
-                }),
+            ...candidate.review,
             restoreState: (snapshot) =>
                 restorePluginStateSnapshot(
                     this.#deps.services,

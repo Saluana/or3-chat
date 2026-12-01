@@ -1,6 +1,6 @@
 import { effectiveToolRoundLimit } from '~~/shared/chat/chat-limits';
 import type { Ref } from 'vue';
-import type { TypedHookEngine } from '~/core/hooks/typed-hooks';
+import { finalizeTurnFailure, releaseTurnView, type TurnLifecyclePorts } from './turnFailure';
 import type { PaneContext } from '~~/types/chat-internal';
 import type { ChatMessage, SendResult } from '~/utils/chat/types';
 import type { ToolCallInfo } from '~/utils/chat/uiMessages';
@@ -10,10 +10,8 @@ import { useAiSettings } from '~/composables/chat/useAiSettings';
 import { getDb, getWorkspaceGeneration } from '~/db/client';
 import { newId } from '~/db/util';
 import { serializeFileHashes } from '~/db/files-util';
-import { asAppError, reportError } from '~/utils/errors';
 import { errorDiagnostics } from '~~/shared/errors';
 import { readAiCompletionNotice } from '~~/shared/ai/events';
-import { ToolIterationLimitError } from '~~/shared/chat/stream-errors';
 import { contextAdmissionFailureReason } from '~~/shared/chat/context-budget';
 import { startBackgroundStream, prepareOpenRouterRequest } from '~/utils/chat/openrouterStream';
 import { saveNativeRecoveryCheckpoint } from '~/utils/chat/native-recovery';
@@ -21,7 +19,7 @@ import { BackgroundTrackerConflict } from './background-tracker-conflict';
 import { makeAssistantPersister, updateMessageRecord, startForegroundGenerationHeartbeat } from './persistence';
 import { projectCanonicalBackgroundMessage } from './backgroundJobPersistence';
 import { reloadTurnIntoRawMessages } from './turnWriteback';
-import { finalizeRequest, publishRequest, type ChatRequest, type RequestFinalization } from './requestController';
+import { finalizeRequest, publishRequest, type ChatRequest } from './requestController';
 import type { createChatViewProjection } from './viewProjection';
 import type { createBackgroundAttachmentCoordinator } from './backgroundAttachment';
 import type { createNativeRecoveryCandidates } from './nativeRecovery';
@@ -30,15 +28,9 @@ import { prepareToolRouting } from '~/utils/chat/tool-routing';
 import { toolsWithToolRouting } from '~~/shared/chat/tool-routing';
 
 /** Runs one already-admitted native request. The request controller remains the lifecycle authority. */
-export function createNativeExecution(ports: {
-    view: Pick<ReturnType<typeof createChatViewProjection>, 'rawMessages' | 'tailAssistant' | 'resolveUiMessage'> & {
+export function createNativeExecution(ports: TurnLifecyclePorts & {
+    view: Pick<ReturnType<typeof createChatViewProjection>, 'rawMessages' | 'resolveUiMessage'> & {
         threadIdRef: Ref<string | undefined>;
-        visibleRequest: Ref<ChatRequest | null>;
-        abortController: Ref<AbortController | null>;
-        loading: Readonly<Ref<boolean>>;
-        activeRequest: () => ChatRequest | null;
-        isDetached: () => boolean;
-        resetStream: () => void;
         getActivePaneContext: () => PaneContext | null;
     };
     background: Pick<ReturnType<typeof createBackgroundAttachmentCoordinator>, 'attachBackgroundJobToUi' | 'ensureScopedBackgroundTracker' | 'normalizeBackgroundToolCalls'> & {
@@ -51,23 +43,19 @@ export function createNativeExecution(ports: {
         logBgStream: (stage: string, details?: Record<string, unknown>) => void;
         warnBgStream: (stage: string, details?: Record<string, unknown>) => void;
     };
-    hooks: TypedHookEngine;
     nativeRecoveryCandidates: ReturnType<typeof createNativeRecoveryCandidates>;
     effectiveApiKey: Readonly<Ref<string | null>>;
     resolveChatLimits: (workspaceId: string, signal?: AbortSignal) => Promise<import('~~/shared/chat/chat-limits').ChatLimits>;
     taskPrompt: () => unknown;
     canonicalOutputLimitBytes: number | undefined;
     ownsCurrentView: (request: ChatRequest) => boolean;
-    reportFinalization: (result: RequestFinalization) => void;
-    isStaleDevModuleError: (error: unknown) => boolean;
 }) {
-    const { rawMessages, tailAssistant, resolveUiMessage, threadIdRef, visibleRequest, abortController,
-        loading, isDetached, resetStream, getActivePaneContext } = ports.view;
+    const { rawMessages, tailAssistant, resolveUiMessage, threadIdRef, abortController, getActivePaneContext } = ports.view;
     const { backgroundStreamingAllowed, serverNotificationsEnabled, backgroundJobId, backgroundJobMode,
         backgroundJobInfo, attachBackgroundJobToUi, ensureScopedBackgroundTracker, normalizeBackgroundToolCalls,
         notifyBackgroundAdmissionUncertain, logBgStream, warnBgStream } = ports.background;
     const { hooks, nativeRecoveryCandidates, effectiveApiKey, canonicalOutputLimitBytes,
-        ownsCurrentView, reportFinalization, isStaleDevModuleError } = ports;
+        ownsCurrentView, reportFinalization } = ports;
     const isRequestCancelled = (scope: ChatRequest): boolean => scope.cancelled;
     /** One native foreground/background owner, shared by new turns and explicit unsent recovery. */
     return async function runPreparedNative(input: NativeExecutionInput): Promise<SendResult> {
@@ -79,7 +67,7 @@ export function createNativeExecution(ports: {
         const toolRegistry = useToolRegistry(); const activeToolCalls = new Map<string, ToolCallInfo>();
         const assistantFileHashes: string[] = []; const persistAssistant = makeAssistantPersister(requestScope.originDb, assistantDbMsg, assistantFileHashes, requestId);
         requestScope.persistAssistant = persistAssistant;
-        const currentModelId = modelId; let terminalResult: SendResult | undefined; let stopForegroundHeartbeat: (() => void) | undefined;
+        let stopForegroundHeartbeat: (() => void) | undefined;
         try {
             // Old side-effecting final filters retain their once-only post-write
             // order. Their final native body is still admitted before inference;
@@ -651,144 +639,20 @@ export function createNativeExecution(ports: {
                     assistantMessageId: assistantDbMsg.id,
                 };
             }
-            terminalResult = {
+            return {
                 status: 'complete',
                 requestId,
                 userMessageId: userDbMsg.id,
                 assistantMessageId: assistantDbMsg.id,
             };
-        } catch (err) {
+        } catch (error) {
             stopForegroundHeartbeat?.();
-            if (err instanceof Error && err.name === 'AbortError') {
-                if (isDetached()) {
-                    return {
-                        status: 'detached',
-                        requestId,
-                        reason: 'detached',
-                        userMessageId: userDbMsg.id,
-                    };
-                }
-            }
-            if (
-                visibleRequest.value === requestScope &&
-                tailAssistant.value?.id === requestScope.assistantMessageId
-            )
-                requestScope.message = tailAssistant.value;
-            const stopped =
-                isRequestCancelled(requestScope) ||
-                requestScope.abortController?.signal.aborted === true;
-            if (
-                stopped &&
-                requestScope.stopConfirmation &&
-                !(await requestScope.stopConfirmation)
-            ) {
-                requestScope.attached.value = false;
-                return {
-                    status: 'detached',
-                    requestId,
-                    reason: 'detached',
-                    userMessageId: userDbMsg.id,
-                    assistantMessageId: requestScope.assistantMessageId,
-                };
-            }
-            const rawError = err instanceof Error ? err : new Error(String(err));
-            const visibleError = asAppError(rawError, {
-                code: 'ERR_STREAM_FAILURE',
-                operation: 'chat_reply',
-                ...(isStaleDevModuleError(err) ? {
-                    fallbackMessage: 'The development server reloaded. Reload OR3, then retry the saved message from the conversation.',
-                } : {}),
+            return await finalizeTurnFailure(ports, requestScope, error, {
+                phase: 'native', requestId, threadId: requestThreadId, userMessageId: userDbMsg.id, modelId,
             });
-            if (stopped) {
-                terminalResult = {
-                    status: 'aborted',
-                    requestId,
-                    reason: 'aborted',
-                    userMessageId: userDbMsg.id,
-                    assistantMessageId: requestScope.assistantMessageId,
-                };
-                reportFinalization(
-                    await finalizeRequest(requestScope, {
-                        outcome: 'aborted',
-                        messageError: 'stopped',
-                        deleteEmpty: true,
-                        persistence: requestScope.backgroundAdmissionId
-                            ? 'tracker'
-                            : 'request',
-                        beforePersist: async () => {
-                            await hooks.doAction('ai.chat.send:action:after', {
-                                threadId: requestThreadId,
-                                aborted: true,
-                            });
-                        },
-                    })
-                );
-            } else {
-                terminalResult = {
-                    status: 'failed',
-                    requestId,
-                    reason:
-                        contextAdmissionFailureReason(rawError) ?? contextAdmissionFailureReason(visibleError) ?? (err instanceof ToolIterationLimitError ? 'tool_iteration_limit' : 'stream_error'),
-                    error: visibleError.message,
-                    userMessageId: userDbMsg.id,
-                    assistantMessageId: requestScope.assistantMessageId,
-                };
-                reportError(visibleError, {
-                    code: 'ERR_STREAM_FAILURE',
-                    diagnostic: { checkpoint: requestScope.diagnosticCheckpoint, localRequestId: requestId },
-                    tags: {
-                        domain: 'chat',
-                        threadId: requestThreadId,
-                        streamId: requestScope.streamId || '',
-                        modelId: currentModelId || '',
-                        stage: 'stream',
-                    },
-                    toast: true,
-                });
-                reportFinalization(
-                    await finalizeRequest(requestScope, {
-                        outcome: 'failed',
-                        error: visibleError,
-                        messageError: terminalResult.reason === 'context_full' ? 'context_full' : 'stream_interrupted',
-                        generationState: 'interrupted',
-                        deleteEmpty: false,
-                        beforePersist: async () => {
-                            if (requestScope.ownsView())
-                                requestScope.accumulator.finalize({
-                                    error: visibleError,
-                                });
-                            await hooks.doAction(
-                                'ai.chat.stream:action:error',
-                                {
-                                    threadId: requestThreadId,
-                                    streamId: requestScope.streamId,
-                                    error: visibleError,
-                                    aborted: false,
-                                }
-                            );
-                        },
-                    })
-                );
-            }
         } finally {
             stopForegroundHeartbeat?.();
-            // CRITICAL: Ensure abort controller is cleaned up to prevent memory leak
-            if (ports.view.activeRequest() === requestScope) {
-                if (abortController.value) {
-                    abortController.value = null;
-                }
-            }
-            setTimeout(() => {
-                if (
-                    ports.view.activeRequest() === null &&
-                    !loading.value &&
-                    requestScope.accumulator.state.finalized
-                ) {
-                    resetStream();
-                }
-            }, 0);
+            releaseTurnView(ports.view, requestScope);
         }
-        return terminalResult;
-    }
-
+    };
 }

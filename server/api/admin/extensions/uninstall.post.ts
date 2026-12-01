@@ -4,6 +4,7 @@
  * Purpose:
  * Removes an installed extension from the file system.
  */
+import { parseAdminInput } from '../../../admin/input';
 import { defineEventHandler, readBody, createError } from 'h3';
 import { z } from 'zod';
 import { requireAdminApi } from '../../../admin/api';
@@ -36,13 +37,10 @@ const BodySchema = z.object({
 export default defineEventHandler(async (event) => {
     await requireAdminApi(event, { ownerOnly: true, mutation: true });
 
-    const body = BodySchema.safeParse(await readBody(event));
-    if (!body.success) {
-        throw createError({ statusCode: 400, statusMessage: 'Invalid request' });
-    }
+    const body = parseAdminInput(BodySchema, await readBody(event));
 
     try {
-        await uninstallExtension(body.data.kind, body.data.id);
+        await uninstallExtension(body.kind, body.id);
         invalidateExtensionsCache();
     } catch (error) {
         throw createError({
@@ -53,6 +51,6 @@ export default defineEventHandler(async (event) => {
 
     return {
         ok: true,
-        restartRequired: body.data.kind === 'theme' || body.data.kind === 'admin_plugin',
+        restartRequired: body.kind === 'theme' || body.kind === 'admin_plugin',
     };
 });

@@ -340,6 +340,22 @@ describe('atomic sync capture integration', () => {
         }
     });
 
+    it('rolls back every remote row if a batched put violates the unique KV name index', async () => {
+        const changes = ['kv:first', 'kv:second'].map((pk, index): SyncChange => ({
+            tableName: 'kv',
+            pk,
+            op: 'put',
+            serverVersion: index + 1,
+            payload: { id: pk, name: 'shared-name', value: pk, created_at: 1, updated_at: 1, clock: 1 },
+            stamp: { clock: 1, hlc: '0000000000001:0000:remote', deviceId: 'remote', opId: crypto.randomUUID() },
+        }));
+
+        await expect(new ConflictResolver(db).applyChanges(changes)).rejects.toThrow();
+
+        expect(await db.kv.bulkGet(changes.map(change => change.pk))).toEqual([undefined, undefined]);
+        expect(await db.pending_ops.count()).toBe(0);
+    });
+
     it('does not enqueue pending_ops when applying remote deletes', async () => {
         const now = nowSec();
         await db.transaction(

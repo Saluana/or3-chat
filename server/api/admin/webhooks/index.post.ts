@@ -1,4 +1,5 @@
-import { createError, defineEventHandler } from 'h3';
+import { parseAdminInput } from '../../../admin/input';
+import { defineEventHandler } from 'h3';
 import { createLimitedWebhook } from '../../../utils/webhooks/registration';
 import { readLimitedJsonBody } from '../../../utils/security/limited-json-body';
 import { z } from 'zod';
@@ -36,27 +37,21 @@ const BodySchema = z
 
 export default defineEventHandler(async (event) => {
     const { store } = await requireAdminWebhookApiContext(event, { mutation: true });
-    const body = BodySchema.safeParse(await readLimitedJsonBody(event));
-    if (!body.success) {
-        throw createError({
-            statusCode: 400,
-            statusMessage: 'Invalid request',
-        });
-    }
+    const body = parseAdminInput(BodySchema, await readLimitedJsonBody(event));
 
     const settings = getAdminWebhookRuntimeSettings();
 
-    await validateWebhookTargetUrl(body.data.url);
-    const customHooks = normalizeCustomHookNames(body.data.custom_hooks);
+    await validateWebhookTargetUrl(body.url);
+    const customHooks = normalizeCustomHookNames(body.custom_hooks);
     const signingSecret = generateSigningSecret();
 
     const created = await createLimitedWebhook(store, {
         scope: 'admin',
         user_id: null,
-        workspace_id: body.data.workspace_id ?? null,
-        url: body.data.url,
-        label: body.data.label?.trim() ?? '',
-        events: body.data.events,
+        workspace_id: body.workspace_id ?? null,
+        url: body.url,
+        label: body.label?.trim() ?? '',
+        events: body.events,
         custom_hooks: customHooks,
         signing_secret_enc: encryptSecret(
             signingSecret,

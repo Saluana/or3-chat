@@ -31,129 +31,24 @@
         </p>
 
         <div class="shape-controls">
-            <div class="shape-control">
+            <div v-for="control in controls" :key="control.key" class="shape-control">
                 <div class="shape-control-heading">
-                    <label for="theme-border-width-subtle">Divider thickness</label>
-                    <span>{{ formatPixels(localBorderWidthSubtlePx) }}</span>
+                    <label :for="control.id">{{ control.label }}</label>
+                    <span>{{ control.value }}px</span>
                 </div>
                 <input
-                    id="theme-border-width-subtle"
-                    aria-describedby="theme-border-width-subtle-help"
-                    v-model.number="localBorderWidthSubtlePx"
+                    :id="control.id"
+                    :aria-describedby="`${control.id}-help`"
+                    v-model.number="control.value"
                     type="range"
                     min="0"
-                    max="6"
-                    step="0.5"
+                    :max="control.max"
+                    :step="control.step"
                     :disabled="!shapeOverridesEnabled"
-                    @input="commitBorderWidthSubtle(localBorderWidthSubtlePx)"
+                    @input="control.commit(control.value)"
                 />
-                <p id="theme-border-width-subtle-help" class="supporting-text">
-                    {{ descriptions.borderWidthSubtlePx }}
-                </p>
-            </div>
-
-            <div class="shape-control">
-                <div class="shape-control-heading">
-                    <label for="theme-border-width">Component thickness</label>
-                    <span>{{ formatPixels(localBorderWidthPx) }}</span>
-                </div>
-                <input
-                    id="theme-border-width"
-                    aria-describedby="theme-border-width-help"
-                    v-model.number="localBorderWidthPx"
-                    type="range"
-                    min="0"
-                    max="6"
-                    step="0.5"
-                    :disabled="!shapeOverridesEnabled"
-                    @input="commitBorderWidth(localBorderWidthPx)"
-                />
-                <p id="theme-border-width-help" class="supporting-text">
-                    {{ descriptions.borderWidthPx }}
-                </p>
-            </div>
-
-            <div class="shape-control">
-                <div class="shape-control-heading">
-                    <label for="theme-border-width-strong">Emphasis thickness</label>
-                    <span>{{ formatPixels(localBorderWidthStrongPx) }}</span>
-                </div>
-                <input
-                    id="theme-border-width-strong"
-                    aria-describedby="theme-border-width-strong-help"
-                    v-model.number="localBorderWidthStrongPx"
-                    type="range"
-                    min="0"
-                    max="6"
-                    step="0.5"
-                    :disabled="!shapeOverridesEnabled"
-                    @input="commitBorderWidthStrong(localBorderWidthStrongPx)"
-                />
-                <p id="theme-border-width-strong-help" class="supporting-text">
-                    {{ descriptions.borderWidthStrongPx }}
-                </p>
-            </div>
-
-            <div class="shape-control">
-                <div class="shape-control-heading">
-                    <label for="theme-border-radius-small">Control radius</label>
-                    <span>{{ formatPixels(localBorderRadiusSmallPx) }}</span>
-                </div>
-                <input
-                    id="theme-border-radius-small"
-                    aria-describedby="theme-border-radius-small-help"
-                    v-model.number="localBorderRadiusSmallPx"
-                    type="range"
-                    min="0"
-                    max="32"
-                    step="1"
-                    :disabled="!shapeOverridesEnabled"
-                    @input="commitBorderRadiusSmall(localBorderRadiusSmallPx)"
-                />
-                <p id="theme-border-radius-small-help" class="supporting-text">
-                    {{ descriptions.borderRadiusSmallPx }}
-                </p>
-            </div>
-
-            <div class="shape-control">
-                <div class="shape-control-heading">
-                    <label for="theme-border-radius">Surface radius</label>
-                    <span>{{ formatPixels(localBorderRadiusPx) }}</span>
-                </div>
-                <input
-                    id="theme-border-radius"
-                    aria-describedby="theme-border-radius-help"
-                    v-model.number="localBorderRadiusPx"
-                    type="range"
-                    min="0"
-                    max="32"
-                    step="1"
-                    :disabled="!shapeOverridesEnabled"
-                    @input="commitBorderRadius(localBorderRadiusPx)"
-                />
-                <p id="theme-border-radius-help" class="supporting-text">
-                    {{ descriptions.borderRadiusPx }}
-                </p>
-            </div>
-
-            <div class="shape-control">
-                <div class="shape-control-heading">
-                    <label for="theme-border-radius-large">Large-surface radius</label>
-                    <span>{{ formatPixels(localBorderRadiusLargePx) }}</span>
-                </div>
-                <input
-                    id="theme-border-radius-large"
-                    aria-describedby="theme-border-radius-large-help"
-                    v-model.number="localBorderRadiusLargePx"
-                    type="range"
-                    min="0"
-                    max="32"
-                    step="1"
-                    :disabled="!shapeOverridesEnabled"
-                    @input="commitBorderRadiusLarge(localBorderRadiusLargePx)"
-                />
-                <p id="theme-border-radius-large-help" class="supporting-text">
-                    {{ descriptions.borderRadiusLargePx }}
+                <p :id="`${control.id}-help`" class="supporting-text">
+                    {{ descriptions[control.key] }}
                 </p>
             </div>
         </div>
@@ -162,10 +57,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onMounted, reactive, watch } from 'vue';
 import { useDebounceFn } from '@vueuse/core';
 import { APPEARANCE_SETTING_DESCRIPTIONS } from '~/core/theme/appearance-setting-descriptions';
 import { useUserThemeOverrides } from '~/core/theme/useUserThemeOverrides';
+import type { UserThemeOverrides } from '~/core/theme/user-overrides-types';
 import { isBrowser } from '~/utils/env';
 
 const themeApi = useUserThemeOverrides();
@@ -173,48 +69,32 @@ const overrides = themeApi.overrides;
 const set = themeApi.set;
 const descriptions = APPEARANCE_SETTING_DESCRIPTIONS.shape;
 
-const localBorderWidthSubtlePx = ref(
-    overrides.value.shape?.borderWidthSubtlePx ?? 1
-);
-const localBorderWidthPx = ref(overrides.value.shape?.borderWidthPx ?? 1);
-const localBorderWidthStrongPx = ref(
-    overrides.value.shape?.borderWidthStrongPx ?? 1
-);
-const localBorderRadiusSmallPx = ref(
-    overrides.value.shape?.borderRadiusSmallPx ?? 8
-);
-const localBorderRadiusPx = ref(overrides.value.shape?.borderRadiusPx ?? 8);
-const localBorderRadiusLargePx = ref(
-    overrides.value.shape?.borderRadiusLargePx ?? 8
-);
-const shapeOverridesEnabled = computed(
-    () => overrides.value.shape?.enabled ?? false
-);
+type Shape = NonNullable<UserThemeOverrides['shape']>;
+type ShapeKey = Exclude<keyof Shape, 'enabled'>;
 
-const commitBorderWidth = useDebounceFn(
-    (value: number) => set({ shape: { borderWidthPx: value } }),
-    50
-);
-const commitBorderWidthSubtle = useDebounceFn(
-    (value: number) => set({ shape: { borderWidthSubtlePx: value } }),
-    50
-);
-const commitBorderWidthStrong = useDebounceFn(
-    (value: number) => set({ shape: { borderWidthStrongPx: value } }),
-    50
-);
-const commitBorderRadius = useDebounceFn(
-    (value: number) => set({ shape: { borderRadiusPx: value } }),
-    50
-);
-const commitBorderRadiusSmall = useDebounceFn(
-    (value: number) => set({ shape: { borderRadiusSmallPx: value } }),
-    50
-);
-const commitBorderRadiusLarge = useDebounceFn(
-    (value: number) => set({ shape: { borderRadiusLargePx: value } }),
-    50
-);
+function shapeControl(key: ShapeKey, token: string, label: string, kind: 'width' | 'radius') {
+    const width = kind === 'width';
+    return reactive({
+        key, label, kind,
+        id: `theme-${token}`,
+        cssVariable: `--md-${token}`,
+        max: width ? 6 : 32,
+        step: width ? 0.5 : 1,
+        value: overrides.value.shape?.[key] ?? (width ? 1 : 8),
+        // Each control owns a timer so dragging another slider preserves the previous edit.
+        commit: useDebounceFn((value: number) => set({ shape: { [key]: value } }), 50),
+    });
+}
+
+const controls = [
+    shapeControl('borderWidthSubtlePx', 'border-width-subtle', 'Divider thickness', 'width'),
+    shapeControl('borderWidthPx', 'border-width', 'Component thickness', 'width'),
+    shapeControl('borderWidthStrongPx', 'border-width-strong', 'Emphasis thickness', 'width'),
+    shapeControl('borderRadiusSmallPx', 'border-radius-small', 'Control radius', 'radius'),
+    shapeControl('borderRadiusPx', 'border-radius', 'Surface radius', 'radius'),
+    shapeControl('borderRadiusLargePx', 'border-radius-large', 'Large-surface radius', 'radius'),
+];
+const shapeOverridesEnabled = computed(() => overrides.value.shape?.enabled ?? false);
 
 function currentPixels(variable: string, fallback: number): number {
     if (!isBrowser()) return fallback;
@@ -227,118 +107,29 @@ function currentPixels(variable: string, fallback: number): number {
 }
 
 function syncCurrentThemeValues() {
-    const currentBorderWidthPx = currentPixels('--md-border-width', 1);
-    const currentBorderRadiusPx = currentPixels('--md-border-radius', 8);
-    if (overrides.value.shape?.borderWidthSubtlePx === undefined) {
-        localBorderWidthSubtlePx.value = currentPixels(
-            '--md-border-width-subtle',
-            currentBorderWidthPx
-        );
-    }
-    if (overrides.value.shape?.borderWidthPx === undefined) {
-        localBorderWidthPx.value = currentBorderWidthPx;
-    }
-    if (overrides.value.shape?.borderWidthStrongPx === undefined) {
-        localBorderWidthStrongPx.value = currentPixels(
-            '--md-border-width-strong',
-            currentBorderWidthPx
-        );
-    }
-    if (overrides.value.shape?.borderRadiusSmallPx === undefined) {
-        localBorderRadiusSmallPx.value = currentPixels(
-            '--md-border-radius-small',
-            currentBorderRadiusPx
-        );
-    }
-    if (overrides.value.shape?.borderRadiusPx === undefined) {
-        localBorderRadiusPx.value = currentBorderRadiusPx;
-    }
-    if (overrides.value.shape?.borderRadiusLargePx === undefined) {
-        localBorderRadiusLargePx.value = currentPixels(
-            '--md-border-radius-large',
-            currentBorderRadiusPx
-        );
+    const fallbacks = {
+        width: currentPixels('--md-border-width', 1),
+        radius: currentPixels('--md-border-radius', 8),
+    };
+    for (const control of controls) {
+        control.value = overrides.value.shape?.[control.key]
+            ?? currentPixels(control.cssVariable, fallbacks[control.kind]);
     }
 }
 
 function toggleShapeOverrides() {
-    const currentlyEnabled = shapeOverridesEnabled.value;
-    if (currentlyEnabled) {
+    if (shapeOverridesEnabled.value) {
         set({ shape: { enabled: false } });
         return;
     }
-
-    const currentBorderWidthPx = currentPixels('--md-border-width', 1);
-    const currentBorderRadiusPx = currentPixels('--md-border-radius', 8);
-    const borderWidthSubtlePx =
-        overrides.value.shape?.borderWidthSubtlePx ??
-        currentPixels('--md-border-width-subtle', currentBorderWidthPx);
-    const borderWidthPx =
-        overrides.value.shape?.borderWidthPx ??
-        currentBorderWidthPx;
-    const borderWidthStrongPx =
-        overrides.value.shape?.borderWidthStrongPx ??
-        currentPixels('--md-border-width-strong', currentBorderWidthPx);
-    const borderRadiusSmallPx =
-        overrides.value.shape?.borderRadiusSmallPx ??
-        currentPixels('--md-border-radius-small', currentBorderRadiusPx);
-    const borderRadiusPx =
-        overrides.value.shape?.borderRadiusPx ??
-        currentBorderRadiusPx;
-    const borderRadiusLargePx =
-        overrides.value.shape?.borderRadiusLargePx ??
-        currentPixels('--md-border-radius-large', currentBorderRadiusPx);
-    localBorderWidthSubtlePx.value = borderWidthSubtlePx;
-    localBorderWidthPx.value = borderWidthPx;
-    localBorderWidthStrongPx.value = borderWidthStrongPx;
-    localBorderRadiusSmallPx.value = borderRadiusSmallPx;
-    localBorderRadiusPx.value = borderRadiusPx;
-    localBorderRadiusLargePx.value = borderRadiusLargePx;
-    set({
-        shape: {
-            enabled: true,
-            borderWidthSubtlePx,
-            borderWidthPx,
-            borderWidthStrongPx,
-            borderRadiusSmallPx,
-            borderRadiusPx,
-            borderRadiusLargePx,
-        },
-    });
+    syncCurrentThemeValues();
+    const shape: Shape = { enabled: true };
+    for (const control of controls) shape[control.key] = control.value;
+    set({ shape });
 }
 
-function formatPixels(value: number): string {
-    return `${value}px`;
-}
-
-watch(
-    () => overrides.value.shape,
-    (shape) => {
-        // Mode switches can load legacy/partial shape data. Refresh omitted
-        // tiers from the newly active theme instead of retaining the old mode.
-        syncCurrentThemeValues();
-        if (shape?.borderWidthSubtlePx !== undefined) {
-            localBorderWidthSubtlePx.value = shape.borderWidthSubtlePx;
-        }
-        if (shape?.borderWidthPx !== undefined) {
-            localBorderWidthPx.value = shape.borderWidthPx;
-        }
-        if (shape?.borderWidthStrongPx !== undefined) {
-            localBorderWidthStrongPx.value = shape.borderWidthStrongPx;
-        }
-        if (shape?.borderRadiusSmallPx !== undefined) {
-            localBorderRadiusSmallPx.value = shape.borderRadiusSmallPx;
-        }
-        if (shape?.borderRadiusPx !== undefined) {
-            localBorderRadiusPx.value = shape.borderRadiusPx;
-        }
-        if (shape?.borderRadiusLargePx !== undefined) {
-            localBorderRadiusLargePx.value = shape.borderRadiusLargePx;
-        }
-    },
-    { deep: true }
-);
-
+// A color mode can have partial or legacy settings. Read missing tiers from its CSS.
+watch(() => overrides.value.shape, syncCurrentThemeValues, { deep: true });
 onMounted(syncCurrentThemeValues);
 </script>
 

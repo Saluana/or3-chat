@@ -21,6 +21,10 @@ import {
     clearAllJobs,
 } from '../../server/utils/background-jobs/providers/memory';
 
+function jobParams(overrides: Partial<CreateJobParams> = {}): CreateJobParams {
+    return { userId: 'user-1', threadId: 'thread-1', messageId: 'msg-1', model: 'test-model', ...overrides };
+}
+
 // Helper to update mock config
 async function setMockJobConfig(config: {
     maxConcurrentJobs?: number;
@@ -55,14 +59,7 @@ describe('Memory Background Job Provider', () => {
 
     describe('CRUD Operations', () => {
         it('should create a job and return a UUID', async () => {
-            const params: CreateJobParams = {
-                userId: 'user-1',
-                threadId: 'thread-1',
-                messageId: 'msg-1',
-                model: 'test-model',
-            };
-
-            const jobId = await memoryJobProvider.createJob(params);
+            const jobId = await memoryJobProvider.createJob(jobParams());
 
             expect(jobId).toBeTruthy();
             expect(typeof jobId).toBe('string');
@@ -70,14 +67,7 @@ describe('Memory Background Job Provider', () => {
         });
 
         it('should retrieve a created job by ID with correct userId', async () => {
-            const params: CreateJobParams = {
-                userId: 'user-1',
-                threadId: 'thread-1',
-                messageId: 'msg-1',
-                model: 'test-model',
-            };
-
-            const jobId = await memoryJobProvider.createJob(params);
+            const jobId = await memoryJobProvider.createJob(jobParams());
             const job = await memoryJobProvider.getJob(jobId, 'user-1');
 
             expect(job).toBeTruthy();
@@ -97,28 +87,14 @@ describe('Memory Background Job Provider', () => {
         });
 
         it('should return null when userId does not match (authorization)', async () => {
-            const params: CreateJobParams = {
-                userId: 'user-1',
-                threadId: 'thread-1',
-                messageId: 'msg-1',
-                model: 'test-model',
-            };
-
-            const jobId = await memoryJobProvider.createJob(params);
+            const jobId = await memoryJobProvider.createJob(jobParams());
             const job = await memoryJobProvider.getJob(jobId, 'user-2');
 
             expect(job).toBeNull();
         });
 
         it('should allow wildcard userId (*) to bypass authorization', async () => {
-            const params: CreateJobParams = {
-                userId: 'user-1',
-                threadId: 'thread-1',
-                messageId: 'msg-1',
-                model: 'test-model',
-            };
-
-            const jobId = await memoryJobProvider.createJob(params);
+            const jobId = await memoryJobProvider.createJob(jobParams());
             const job = await memoryJobProvider.getJob(jobId, '*');
 
             expect(job).toBeTruthy();
@@ -126,14 +102,7 @@ describe('Memory Background Job Provider', () => {
         });
 
         it('should update job content with chunks', async () => {
-            const params: CreateJobParams = {
-                userId: 'user-1',
-                threadId: 'thread-1',
-                messageId: 'msg-1',
-                model: 'test-model',
-            };
-
-            const jobId = await memoryJobProvider.createJob(params);
+            const jobId = await memoryJobProvider.createJob(jobParams());
 
             await memoryJobProvider.updateJob(jobId, {
                 contentChunk: 'Hello ',
@@ -155,14 +124,7 @@ describe('Memory Background Job Provider', () => {
         });
 
         it('should not update non-streaming jobs', async () => {
-            const params: CreateJobParams = {
-                userId: 'user-1',
-                threadId: 'thread-1',
-                messageId: 'msg-1',
-                model: 'test-model',
-            };
-
-            const jobId = await memoryJobProvider.createJob(params);
+            const jobId = await memoryJobProvider.createJob(jobParams());
             await memoryJobProvider.completeJob(jobId, 'Final content');
 
             await memoryJobProvider.updateJob(jobId, {
@@ -176,14 +138,7 @@ describe('Memory Background Job Provider', () => {
         });
 
         it('should complete a job with final content', async () => {
-            const params: CreateJobParams = {
-                userId: 'user-1',
-                threadId: 'thread-1',
-                messageId: 'msg-1',
-                model: 'test-model',
-            };
-
-            const jobId = await memoryJobProvider.createJob(params);
+            const jobId = await memoryJobProvider.createJob(jobParams());
             await memoryJobProvider.completeJob(jobId, 'Final content here');
 
             const job = await memoryJobProvider.getJob(jobId, 'user-1');
@@ -193,14 +148,7 @@ describe('Memory Background Job Provider', () => {
         });
 
         it('should fail a job with error message', async () => {
-            const params: CreateJobParams = {
-                userId: 'user-1',
-                threadId: 'thread-1',
-                messageId: 'msg-1',
-                model: 'test-model',
-            };
-
-            const jobId = await memoryJobProvider.createJob(params);
+            const jobId = await memoryJobProvider.createJob(jobParams());
             await memoryJobProvider.failJob(jobId, 'Network error');
 
             const job = await memoryJobProvider.getJob(jobId, 'user-1');
@@ -210,14 +158,7 @@ describe('Memory Background Job Provider', () => {
         });
 
         it('should abort a streaming job', async () => {
-            const params: CreateJobParams = {
-                userId: 'user-1',
-                threadId: 'thread-1',
-                messageId: 'msg-1',
-                model: 'test-model',
-            };
-
-            const jobId = await memoryJobProvider.createJob(params);
+            const jobId = await memoryJobProvider.createJob(jobParams());
             const aborted = await memoryJobProvider.abortJob(jobId, 'user-1');
 
             expect(aborted).toBe(true);
@@ -228,14 +169,7 @@ describe('Memory Background Job Provider', () => {
         });
 
         it('should not abort job with wrong userId', async () => {
-            const params: CreateJobParams = {
-                userId: 'user-1',
-                threadId: 'thread-1',
-                messageId: 'msg-1',
-                model: 'test-model',
-            };
-
-            const jobId = await memoryJobProvider.createJob(params);
+            const jobId = await memoryJobProvider.createJob(jobParams());
             const aborted = await memoryJobProvider.abortJob(jobId, 'user-2');
 
             expect(aborted).toBe(false);
@@ -245,14 +179,7 @@ describe('Memory Background Job Provider', () => {
         });
 
         it('should not abort already completed job', async () => {
-            const params: CreateJobParams = {
-                userId: 'user-1',
-                threadId: 'thread-1',
-                messageId: 'msg-1',
-                model: 'test-model',
-            };
-
-            const jobId = await memoryJobProvider.createJob(params);
+            const jobId = await memoryJobProvider.createJob(jobParams());
             await memoryJobProvider.completeJob(jobId, 'Done');
 
             const aborted = await memoryJobProvider.abortJob(jobId, 'user-1');
@@ -272,21 +199,14 @@ describe('Memory Background Job Provider', () => {
 
             clearAllJobs();
 
-            const params: CreateJobParams = {
-                userId: 'user-1',
-                threadId: 'thread-1',
-                messageId: 'msg-1',
-                model: 'test-model',
-            };
-
-            const job1 = await memoryJobProvider.createJob({ ...params, messageId: 'msg-1' });
-            const job2 = await memoryJobProvider.createJob({ ...params, messageId: 'msg-2' });
+            const job1 = await memoryJobProvider.createJob(jobParams());
+            const job2 = await memoryJobProvider.createJob(jobParams({ messageId: 'msg-2' }));
 
             // Complete one job
             await memoryJobProvider.completeJob(job1, 'Done');
 
             // Now we can create another
-            const job3 = await memoryJobProvider.createJob({ ...params, messageId: 'msg-3' });
+            const job3 = await memoryJobProvider.createJob(jobParams({ messageId: 'msg-3' }));
             expect(job3).toBeTruthy();
 
             // Restore defaults
@@ -300,18 +220,11 @@ describe('Memory Background Job Provider', () => {
             });
             clearAllJobs();
 
-            const params: CreateJobParams = {
-                userId: 'user-1',
-                threadId: 'thread-1',
-                messageId: 'msg-1',
-                model: 'test-model',
-            };
-
-            await memoryJobProvider.createJob({ ...params, messageId: 'msg-1' });
-            await memoryJobProvider.createJob({ ...params, messageId: 'msg-2' });
+            await memoryJobProvider.createJob(jobParams());
+            await memoryJobProvider.createJob(jobParams({ messageId: 'msg-2' }));
 
             await expect(
-                memoryJobProvider.createJob({ ...params, messageId: 'msg-3' })
+                memoryJobProvider.createJob(jobParams({ messageId: 'msg-3' }))
             ).rejects.toThrow(/per user/);
 
             await resetMockJobConfig();
@@ -324,21 +237,10 @@ describe('Memory Background Job Provider', () => {
             });
             clearAllJobs();
 
-            const base: CreateJobParams = {
-                userId: 'user-1',
-                threadId: 'thread-1',
-                messageId: 'msg-1',
-                model: 'test-model',
-            };
+            await memoryJobProvider.createJob(jobParams());
+            await memoryJobProvider.createJob(jobParams({ messageId: 'msg-2' }));
 
-            await memoryJobProvider.createJob({ ...base, messageId: 'msg-1' });
-            await memoryJobProvider.createJob({ ...base, messageId: 'msg-2' });
-
-            const otherUserJob = await memoryJobProvider.createJob({
-                ...base,
-                userId: 'user-2',
-                messageId: 'msg-3',
-            });
+            const otherUserJob = await memoryJobProvider.createJob(jobParams({ userId: 'user-2', messageId: 'msg-3' }));
             expect(otherUserJob).toBeTruthy();
 
             await resetMockJobConfig();
@@ -350,17 +252,10 @@ describe('Memory Background Job Provider', () => {
         it('should clean up stale completed jobs', async () => {
             vi.useRealTimers();
 
-            const params: CreateJobParams = {
-                userId: 'user-1',
-                threadId: 'thread-1',
-                messageId: 'msg-1',
-                model: 'test-model',
-            };
-
             // Mock config to use short retention
             await setMockJobConfig({ completedJobRetentionMs: 100 });
 
-            const jobId = await memoryJobProvider.createJob(params);
+            const jobId = await memoryJobProvider.createJob(jobParams());
             await memoryJobProvider.completeJob(jobId, 'Done');
 
             // Wait past retention time
@@ -380,17 +275,10 @@ describe('Memory Background Job Provider', () => {
         it('should not clean up recent completed jobs', async () => {
             vi.useRealTimers();
 
-            const params: CreateJobParams = {
-                userId: 'user-1',
-                threadId: 'thread-1',
-                messageId: 'msg-1',
-                model: 'test-model',
-            };
-
             // Use longer retention
             await setMockJobConfig({ completedJobRetentionMs: 1000 });
 
-            const jobId = await memoryJobProvider.createJob(params);
+            const jobId = await memoryJobProvider.createJob(jobParams());
             await memoryJobProvider.completeJob(jobId, 'Done');
 
             // Wait less than retention
@@ -411,14 +299,7 @@ describe('Memory Background Job Provider', () => {
 
     describe('AbortController', () => {
         it('should provide AbortController for active jobs', async () => {
-            const params: CreateJobParams = {
-                userId: 'user-1',
-                threadId: 'thread-1',
-                messageId: 'msg-1',
-                model: 'test-model',
-            };
-
-            const jobId = await memoryJobProvider.createJob(params);
+            const jobId = await memoryJobProvider.createJob(jobParams());
             const ac = memoryJobProvider.getAbortController?.(jobId);
 
             expect(ac).toBeInstanceOf(AbortController);
@@ -433,18 +314,11 @@ describe('Memory Background Job Provider', () => {
 
     describe('Active Job Count', () => {
         it('should return correct active job count', async () => {
-            const params: CreateJobParams = {
-                userId: 'user-1',
-                threadId: 'thread-1',
-                messageId: 'msg-1',
-                model: 'test-model',
-            };
-
             let count = await memoryJobProvider.getActiveJobCount?.();
             expect(count).toBe(0);
 
-            const job1 = await memoryJobProvider.createJob({ ...params, messageId: 'msg-1' });
-            const job2 = await memoryJobProvider.createJob({ ...params, messageId: 'msg-2' });
+            const job1 = await memoryJobProvider.createJob(jobParams());
+            const job2 = await memoryJobProvider.createJob(jobParams({ messageId: 'msg-2' }));
 
             count = await memoryJobProvider.getActiveJobCount?.();
             expect(count).toBe(2);

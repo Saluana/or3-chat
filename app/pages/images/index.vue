@@ -5,6 +5,7 @@ const hoistedUiWarningIcon = useIcon('ui.warning');
 const hoistedDashboardImagesIcon = useIcon('dashboard.images');
 
 import { ref, onMounted, onUnmounted, computed } from 'vue';
+import type { ButtonProps } from '@nuxt/ui';
 import type { FileMeta } from '../../db/schema';
 import { updateFileName } from '../../db/files-select';
 import {
@@ -113,20 +114,6 @@ const sortOptions = [
     { label: 'Largest first', value: 'largest' },
     { label: 'Smallest first', value: 'smallest' },
 ];
-
-type DeleteOutcome = {
-    attempted: string[];
-    removed: string[];
-    remaining: string[];
-    aborted: boolean;
-};
-
-type RestoreOutcome = {
-    attempted: string[];
-    restored: string[];
-    remaining: string[];
-    aborted: boolean;
-};
 
 function formatCount(value: number | null | undefined): string {
     if (typeof value === 'number') return String(value);
@@ -290,424 +277,115 @@ function removeHashesFromState(hashes: string[]): void {
     }
 }
 
-async function executeDeleteByMode(
-    hashes: string[],
-    options: {
-        mode: 'soft-delete' | 'hard-delete';
-        confirmMessage: string;
-        successMessage: (count: number) => string;
-        successTitle: string;
-        successColor: 'success' | 'error';
-        failedErrorMessage: string;
-        failedToastTitle: string;
-    }
-): Promise<DeleteOutcome> {
-    const attempted = Array.from(new Set(hashes.filter(Boolean)));
-    if (!attempted.length) {
-        return { attempted, removed: [], remaining: [], aborted: true };
-    }
-    if (typeof window !== 'undefined') {
-        const ok = window.confirm(options.confirmMessage);
-        if (!ok) {
-            return {
-                attempted,
-                removed: [],
-                remaining: attempted,
-                aborted: true,
-            };
-        }
-    }
-    mutationState.value = options.mode;
+const imageMutations = {
+    'soft-delete': {
+        apply: softDeleteMany, title: 'Images deleted', color: 'success', failedTitle: 'Delete failed',
+        success: (count: number, name?: string) => name ? `Removed "${name}".` : `${imageCount(count)} removed.`,
+    },
+    'hard-delete': {
+        apply: hardDeleteMany, title: 'Images permanently deleted', color: 'error', failedTitle: 'Permanent delete failed',
+        success: (count: number, name?: string) => name ? `Permanently deleted "${name}".` : `${imageCount(count)} permanently deleted.`,
+    },
+    restore: {
+        apply: restoreMany, title: 'Images restored', color: 'success', failedTitle: 'Restore failed',
+        success: (count: number, name?: string) => name ? `Restored "${name}".` : `${imageCount(count)} restored.`,
+    },
+} as const;
+
+function imageCount(count: number) {
+    return `${count} image${count === 1 ? '' : 's'}`;
+}
+
+function confirmImageDeletion(permanent: boolean, count: number, name?: string) {
+    if (typeof window === 'undefined') return true;
+    const subject = name ? `"${name}"` : imageCount(count);
+    return window.confirm(permanent
+        ? `Permanently delete ${subject}? This cannot be undone.`
+        : `Move ${subject} to Trash? You can restore ${name ? 'it' : 'them'} from Image trash.`);
+}
+
+async function applyImageMutation(mode: keyof typeof imageMutations, attempted: string[], name?: string) {
+    const operation = imageMutations[mode];
+    const restoring = mode === 'restore';
+    mutationState.value = mode;
     try {
-        const affected =
-            options.mode === 'hard-delete'
-                ? await hardDeleteMany(attempted)
-                : await softDeleteMany(attempted);
+        const affected = await operation.apply(attempted);
         const affectedSet = new Set(affected);
-        const removedHashes = attempted.filter((hash) =>
-            affectedSet.has(hash)
-        );
-        const remaining = attempted.filter((hash) => !affectedSet.has(hash));
-        removeHashesFromState(removedHashes);
+        const changed = restoring ? affected : attempted.filter(hash => affectedSet.has(hash));
+        const partial = attempted.some(hash => !affectedSet.has(hash));
+        removeHashesFromState(changed);
         refreshGallery();
-        if (removedHashes.length > 0) {
-            toast.add({
-                title: options.successTitle,
-                description: options.successMessage(removedHashes.length),
-                color: options.successColor,
-            });
+        if (changed.length) {
+            toast.add({ title: operation.title, description: operation.success(changed.length, name), color: operation.color });
         }
-        if (remaining.length > 0) {
+        if (partial) {
             toast.add({
-                title: 'Some images remain',
-                description:
-                    'A few selected items are still present. Please retry.',
+                title: restoring ? 'Some images were not restored' : 'Some images remain',
+                description: restoring ? 'A few selected items are still in the trash. Please retry.' : 'A few selected items are still present. Please retry.',
                 color: 'warning',
             });
         }
-        return {
-            attempted,
-            removed: removedHashes,
-            remaining,
-            aborted: false,
-        };
+        return { changed: changed.length > 0, partial };
     } catch (error) {
-        const wrapped = fileDeleteError(options.failedErrorMessage, error);
-        reportError(wrapped);
+        if (restoring) {
+            reportError(error, { code: 'ERR_DB_WRITE_FAILED', message: 'Failed to restore images.', tags: { domain: 'images', action: 'restore' } });
+        } else {
+            reportError(fileDeleteError(mode === 'hard-delete' ? 'Failed to permanently delete images' : 'Failed to delete images', error));
+        }
         toast.add({
-            title: options.failedToastTitle,
-            description: 'We could not remove the selected images.',
+            title: operation.failedTitle,
+            description: restoring ? 'We could not restore the selected images.' : 'We could not remove the selected images.',
             color: 'error',
         });
-        return {
-            attempted,
-            removed: [],
-            remaining: attempted,
-            aborted: false,
-        };
+        return { changed: false, partial: true };
     } finally {
         mutationState.value = 'idle';
     }
 }
 
-async function executeDelete(
-    hashes: string[],
-    confirmMessage: string,
-    successMessage: (count: number) => string
-): Promise<DeleteOutcome> {
-    return executeDeleteByMode(hashes, {
-        mode: 'soft-delete',
-        confirmMessage,
-        successMessage,
-        successTitle: 'Images deleted',
-        successColor: 'success',
-        failedErrorMessage: 'Failed to delete images',
-        failedToastTitle: 'Delete failed',
-    });
-}
-
-async function executeHardDelete(
-    hashes: string[],
-    confirmMessage: string,
-    successMessage: (count: number) => string
-): Promise<DeleteOutcome> {
-    return executeDeleteByMode(hashes, {
-        mode: 'hard-delete',
-        confirmMessage,
-        successMessage,
-        successTitle: 'Images permanently deleted',
-        successColor: 'error',
-        failedErrorMessage: 'Failed to permanently delete images',
-        failedToastTitle: 'Permanent delete failed',
-    });
-}
-
-async function executeRestore(
-    hashes: string[],
-    successMessage: (count: number) => string
-): Promise<RestoreOutcome> {
-    const attempted = Array.from(new Set(hashes.filter(Boolean)));
-    if (!attempted.length) {
-        return { attempted, restored: [], remaining: [], aborted: true };
+async function changeImages(mode: keyof typeof imageMutations, hashes: string[], name?: string) {
+    const attempted = [...new Set(hashes.filter(Boolean))];
+    if (!attempted.length || (mode !== 'restore' && !confirmImageDeletion(mode === 'hard-delete', hashes.length, name))) {
+        return false;
     }
-    mutationState.value = 'restore';
-    try {
-        const restored = await restoreMany(attempted);
-        const restoredSet = new Set(restored);
-        const remaining = attempted.filter((hash) => !restoredSet.has(hash));
-        removeHashesFromState(restored);
-        refreshGallery();
-        if (restored.length > 0) {
-            toast.add({
-                title: 'Images restored',
-                description: successMessage(restored.length),
-                color: 'success',
-            });
-        }
-        if (remaining.length > 0) {
-            toast.add({
-                title: 'Some images were not restored',
-                description:
-                    'A few selected items are still in the trash. Please retry.',
-                color: 'warning',
-            });
-        }
-        return {
-            attempted,
-            restored,
-            remaining,
-            aborted: false,
-        };
-    } catch (error) {
-        reportError(error, {
-            code: 'ERR_DB_WRITE_FAILED',
-            message: 'Failed to restore images.',
-            tags: { domain: 'images', action: 'restore' },
-        });
-        toast.add({
-            title: 'Restore failed',
-            description: 'We could not restore the selected images.',
-            color: 'error',
-        });
-        return {
-            attempted,
-            restored: [],
-            remaining: attempted,
-            aborted: false,
-        };
-    } finally {
-        mutationState.value = 'idle';
-    }
-}
-
-async function deleteSingle(meta: FileMeta | null) {
-    if (!meta) return false;
-    const name = meta.name || 'this image';
-    if (trashMode.value) {
-        const confirmMessage = `Permanently delete "${name}"? This cannot be undone.`;
-        const outcome = await executeHardDelete(
-            [meta.hash],
-            confirmMessage,
-            () => `Permanently deleted "${name}".`
-        );
-        if (outcome.removed.length > 0 && outcome.remaining.length === 0) {
-            clearSelection();
-            selectionMode.value = false;
-        }
-        return outcome.removed.length > 0;
-    }
-    const confirmMessage = `Move "${name}" to Trash? You can restore it from Image trash.`;
-    const outcome = await executeDelete(
-        [meta.hash],
-        confirmMessage,
-        () => `Removed "${name}".`
-    );
-    if (outcome.removed.length > 0 && outcome.remaining.length === 0) {
+    const outcome = await applyImageMutation(mode, attempted, name);
+    if (outcome.changed && !outcome.partial) {
         clearSelection();
         selectionMode.value = false;
     }
-    return outcome.removed.length > 0;
+    return outcome.changed;
 }
 
-async function deleteSelected() {
-    const hashes = Array.from(selectedHashes.value);
-    if (!hashes.length) return false;
-    const count = hashes.length;
-    if (trashMode.value) {
-        const confirmMessage = `Permanently delete ${count} image${
-            count === 1 ? '' : 's'
-        }? This cannot be undone.`;
-        const outcome = await executeHardDelete(
-            hashes,
-            confirmMessage,
-            (removedCount) =>
-                `${removedCount} image${
-                    removedCount === 1 ? '' : 's'
-                } permanently deleted.`
-        );
-        if (outcome.removed.length > 0 && outcome.remaining.length === 0) {
-            clearSelection();
-            selectionMode.value = false;
-        }
-        return outcome.removed.length > 0;
-    }
-    const confirmMessage = `Move ${count} image${
-        count === 1 ? '' : 's'
-    } to Trash? You can restore them from Image trash.`;
-    const outcome = await executeDelete(
-        hashes,
-        confirmMessage,
-        (removedCount) =>
-            `${removedCount} image${removedCount === 1 ? '' : 's'} removed.`
-    );
-    if (outcome.removed.length > 0 && outcome.remaining.length === 0) {
-        clearSelection();
-        selectionMode.value = false;
-    }
-    return outcome.removed.length > 0;
+const deleteMode = computed(() => trashMode.value ? 'hard-delete' : 'soft-delete');
+function deleteSingle(meta: FileMeta | null) {
+    return meta ? changeImages(deleteMode.value, [meta.hash], meta.name || 'this image') : Promise.resolve(false);
+}
+function restoreSingle(meta: FileMeta | null) {
+    return meta ? changeImages('restore', [meta.hash], meta.name || 'this image') : Promise.resolve(false);
 }
 
-const handleDeleteSelectedClick = async () => {
-    await deleteSelected();
-};
+const selectionStyle = { variant: 'outline', class: 'px-3 py-1 text-sm' } as const;
 
-async function restoreSingle(meta: FileMeta | null) {
-    if (!meta) return false;
-    const name = meta.name || 'this image';
-    const outcome = await executeRestore(
-        [meta.hash],
-        () => `Restored "${name}".`
-    );
-    if (outcome.restored.length > 0 && outcome.remaining.length === 0) {
-        clearSelection();
-        selectionMode.value = false;
-    }
-    return outcome.restored.length > 0;
+function imageButton(identifier: string, defaults: Pick<ButtonProps, 'variant' | 'class' | 'color'> = selectionStyle) {
+    const overrides = useThemeOverrides({ component: 'button', context: 'images', identifier, isNuxtUI: true });
+    return computed(() => ({ size: 'sm' as const, type: 'button' as const, ...defaults, ...overrides.value }));
 }
+const selectionToggleButtonProps = imageButton('images.selection-toggle');
+const selectAllButtonProps = imageButton('images.select-all');
+const restoreSelectedButtonProps = imageButton('images.restore', { ...selectionStyle, color: 'success' });
+const deletePermanentlyButtonProps = imageButton('images.delete', { ...selectionStyle, color: 'error' });
+const clearSelectionButtonProps = imageButton('images.clear-selection');
+const deleteSelectionButtonProps = imageButton('images.delete-selection', { ...selectionStyle, color: 'error' });
+const loadMoreButtonProps = imageButton('images.load-more', { variant: 'outline', class: 'px-3 py-1' });
+const uploadButtonProps = imageButton('images.upload', { variant: 'solid', color: 'primary' });
 
-const handleRestoreSelectedClick = async () => {
-    await restoreSelected();
-};
-
-async function restoreSelected() {
-    const hashes = Array.from(selectedHashes.value);
-    if (!hashes.length) return false;
-    const outcome = await executeRestore(
-        hashes,
-        (restoredCount) =>
-            `${restoredCount} image${restoredCount === 1 ? '' : 's'} restored.`
-    );
-    if (outcome.restored.length > 0 && outcome.remaining.length === 0) {
-        clearSelection();
-        selectionMode.value = false;
-    }
-    return outcome.restored.length > 0;
-}
-
-const selectionToggleButtonProps = computed(() => {
-    const overrides = useThemeOverrides({
-        component: 'button',
-        context: 'images',
-        identifier: 'images.selection-toggle',
-        isNuxtUI: true,
-    });
-    return {
-        size: 'sm' as const,
-        variant: 'outline' as const,
-        class: 'px-3 py-1 text-sm',
-        type: 'button' as const,
-        ...overrides.value,
-    };
+const searchIcon = useIcon('palette.search');
+const searchOverrides = useThemeOverrides({
+    component: 'input', context: 'images', identifier: 'images.search', isNuxtUI: true,
 });
-
-const selectAllButtonProps = computed(() => {
-    const overrides = useThemeOverrides({
-        component: 'button',
-        context: 'images',
-        identifier: 'images.select-all',
-        isNuxtUI: true,
-    });
-    return {
-        size: 'sm' as const,
-        variant: 'outline' as const,
-        class: 'px-3 py-1 text-sm',
-        type: 'button' as const,
-        ...overrides.value,
-    };
-});
-
-const restoreSelectedButtonProps = computed(() => {
-    const overrides = useThemeOverrides({
-        component: 'button',
-        context: 'images',
-        identifier: 'images.restore',
-        isNuxtUI: true,
-    });
-    return {
-        size: 'sm' as const,
-        variant: 'outline' as const,
-        color: 'success' as const,
-        class: 'px-3 py-1 text-sm',
-        type: 'button' as const,
-        ...overrides.value,
-    };
-});
-
-const deletePermanentlyButtonProps = computed(() => {
-    const overrides = useThemeOverrides({
-        component: 'button',
-        context: 'images',
-        identifier: 'images.delete',
-        isNuxtUI: true,
-    });
-    return {
-        size: 'sm' as const,
-        variant: 'outline' as const,
-        color: 'error' as const,
-        class: 'px-3 py-1 text-sm',
-        type: 'button' as const,
-        ...overrides.value,
-    };
-});
-
-const clearSelectionButtonProps = computed(() => {
-    const overrides = useThemeOverrides({
-        component: 'button',
-        context: 'images',
-        identifier: 'images.clear-selection',
-        isNuxtUI: true,
-    });
-    return {
-        size: 'sm' as const,
-        variant: 'outline' as const,
-        class: 'px-3 py-1 text-sm',
-        type: 'button' as const,
-        ...overrides.value,
-    };
-});
-
-const deleteSelectionButtonProps = computed(() => {
-    const overrides = useThemeOverrides({
-        component: 'button',
-        context: 'images',
-        identifier: 'images.delete-selection',
-        isNuxtUI: true,
-    });
-    return {
-        size: 'sm' as const,
-        variant: 'outline' as const,
-        color: 'error' as const,
-        class: 'px-3 py-1 text-sm',
-        type: 'button' as const,
-        ...overrides.value,
-    };
-});
-
-const loadMoreButtonProps = computed(() => {
-    const overrides = useThemeOverrides({
-        component: 'button',
-        context: 'images',
-        identifier: 'images.load-more',
-        isNuxtUI: true,
-    });
-    return {
-        size: 'sm' as const,
-        variant: 'outline' as const,
-        class: 'px-3 py-1',
-        type: 'button' as const,
-        ...overrides.value,
-    };
-});
-
-const uploadButtonProps = computed(() => {
-    const overrides = useThemeOverrides({
-        component: 'button',
-        context: 'images',
-        identifier: 'images.upload',
-        isNuxtUI: true,
-    });
-    return {
-        size: 'sm' as const,
-        variant: 'solid' as const,
-        color: 'primary' as const,
-        type: 'button' as const,
-        ...overrides.value,
-    };
-});
-
-const searchInputProps = computed(() => {
-    const overrides = useThemeOverrides({
-        component: 'input',
-        context: 'images',
-        identifier: 'images.search',
-        isNuxtUI: true,
-    });
-    return {
-        icon: useIcon('palette.search').value,
-        size: 'md' as const,
-        ...overrides.value,
-    };
-});
+const searchInputProps = computed(() => ({
+    icon: searchIcon.value, size: 'md' as const, ...searchOverrides.value,
+}));
 </script>
 
 <template>
@@ -881,7 +559,7 @@ const searchInputProps = computed(() => {
                             <UButton
                                 v-bind="restoreSelectedButtonProps"
                                 :disabled="!hasSelection || isMutating"
-                                @click="handleRestoreSelectedClick"
+                                @click="changeImages('restore', [...selectedHashes])"
                             >
                                 {{
                                     isRestoring
@@ -893,7 +571,7 @@ const searchInputProps = computed(() => {
                                 v-bind="deletePermanentlyButtonProps"
                                 :disabled="!hasSelection || isMutating"
                                 data-test="delete-selected"
-                                @click="handleDeleteSelectedClick"
+                                @click="changeImages(deleteMode, [...selectedHashes])"
                             >
                                 {{
                                     isHardDeleting
@@ -914,7 +592,7 @@ const searchInputProps = computed(() => {
                                 v-bind="deleteSelectionButtonProps"
                                 :disabled="!hasSelection || isMutating"
                                 data-test="delete-selected"
-                                @click="handleDeleteSelectedClick"
+                                @click="changeImages(deleteMode, [...selectedHashes])"
                             >
                                 {{
                                     isSoftDeleting

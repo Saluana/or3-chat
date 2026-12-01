@@ -1,7 +1,12 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
+import { link, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { verifyPublicApplication } from '../src/runtime/verification';
+import { storageProbe } from '../../../scripts/release/smoke-deployment.mjs';
 import { consumeRateLimit, provenanceStatement, validDashboardUpdateJob, validReleaseCheck, validStartInput } from '../assets/dashboard-operator.mjs';
 
 const ASSET_ROOT = resolve(import.meta.dir, '../assets');
@@ -37,6 +42,11 @@ function cloudCliSource(): string {
 
 function cloudModule(relativePath: string): string {
   return readFileSync(resolve(CLOUD_SOURCE_DIR, relativePath), 'utf8');
+}
+
+async function inDisposableDeployment(check: (directory: string) => Promise<void>) {
+  const directory = await mkdtemp(resolve(tmpdir(), 'or3-assets-'));
+  try { await check(directory); } finally { await rm(directory, { recursive: true, force: true }); }
 }
 
 test('Caddyfile sets the full security header set inside the site block', () => {
@@ -309,17 +319,61 @@ test('container-side CLI probes support current and legacy explicit Node paths',
   expect(cli).not.toContain("'or3', CONTAINER_NODE, '-e'");
 });
 
-test('public verification syncs canonical file metadata before downloading the storage probe', () => {
-  const verification = cloudModule('runtime/verification.ts');
-  const verify = verification.slice(verification.indexOf('async function verifyPublicApplication'));
-  expect(verify).toContain("'/api/storage/commit'");
-  expect(verify).toContain("'/api/sync/push'");
-  expect(verify).toContain("tableName: 'file_meta'");
-  expect(verify).toContain("operation: 'put'");
-  expect(verify).toContain('pushed.results?.[0]?.success !== true');
-  expect(verify.indexOf("operation: 'put'")).toBeLessThan(verify.indexOf("'/api/storage/presign-download'"));
-  expect(verify).toContain("operation: 'delete'");
-  expect(verify).toContain('deleted.results?.[0]?.success !== true');
+test.each(['success', 'put', 'delete'] as const)('public verification orders canonical metadata and storage requests (%s)', async (failure) => {
+  const base = new URL('https://fixture.invalid');
+  const credentials = { email: 'fixture@example.test', password: 'fixture-only' };
+  const historyIncarnation = 'fixture-history';
+  const events: string[] = [];
+  let bytes: ArrayBuffer;
+  let hash: string;
+  const transport = spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const request = new Request(input, init);
+    const { origin, pathname } = new URL(request.url);
+    expect(origin).toBe(base.origin);
+    switch (pathname) {
+      case '/': return new Response('fixture');
+      case '/api/health': return Response.json({ status: 'ok', providers: { auth: { provider: 'basic-auth' }, sync: { provider: 'sqlite' }, storage: { provider: 'fs' } } });
+      case '/api/basic-auth/sign-in': return Response.json({}, { headers: { 'set-cookie': 'fixture=session' } });
+      case '/api/auth/session': return Response.json({ session: { user: { email: credentials.email }, workspace: { id: 'workspace' } } });
+      case '/api/sync/pull': return Response.json({ changes: [], nextCursor: 0, historyIncarnation });
+      case '/api/storage/presign-upload':
+        hash = (await request.json()).hash;
+        return Response.json({ storageId: 'storage', intentId: 'reservation', url: '/upload' });
+      case '/upload':
+        bytes = await request.arrayBuffer();
+        return new Response();
+      case '/api/sync/push': {
+        const { ops } = await request.json();
+        expect(ops).toHaveLength(1);
+        const [{ operation, tableName, pk, payload }] = ops;
+        expect({ tableName, pk }).toEqual({ tableName: 'file_meta', pk: hash });
+        if (operation === 'put') expect(payload).toMatchObject({ hash, storage_id: 'storage', size_bytes: bytes.byteLength });
+        else expect(payload).toEqual({ hash });
+        events.push(operation);
+        return Response.json({ historyIncarnation, results: [{ success: operation !== failure }] });
+      }
+      case '/download':
+        events.push('download');
+        return new Response(bytes);
+      case '/api/storage/commit':
+      case '/api/storage/presign-download':
+      case '/api/storage/delete':
+      case '/api/basic-auth/sign-out':
+        events.push(pathname);
+        return Response.json(pathname.endsWith('/presign-download') ? { url: '/download' } : {});
+      default: throw new Error(`Unexpected fixture request ${pathname}`);
+    }
+  });
+  try {
+    const verification = verifyPublicApplication(base, credentials);
+    if (failure === 'success') expect((await verification).status).toBe('ok');
+    else await expect(verification).rejects.toThrow(`metadata ${failure === 'put' ? 'sync' : 'cleanup'} failed`);
+    expect(events).toEqual([
+      '/api/storage/commit', 'put',
+      ...(failure === 'put' ? [] : ['/api/storage/presign-download', 'download']),
+      'delete', ...(failure === 'delete' ? [] : ['/api/storage/delete']), '/api/basic-auth/sign-out',
+    ]);
+  } finally { transport.mockRestore(); }
 });
 
 test('updates rebuild legacy-owned data from the checksummed backup without recursive chown', () => {
@@ -344,7 +398,7 @@ test('credential reset keeps plaintext passwords out of Docker arguments', () =>
   expect(cli).not.toContain('`OR3_RESET_ADMIN_PASSWORD=${values.adminPassword}`');
 });
 
-test('lifecycle writes retain durability and streaming child ownership safeguards', () => {
+test('lifecycle writes retain durability and streaming child ownership safeguards', async () => {
   const cli = cloudCliSource();
   const operator = readFileSync(DASHBOARD_OPERATOR, 'utf8');
   expect(cli).toContain('detached: process.platform');
@@ -352,8 +406,38 @@ test('lifecycle writes retain durability and streaming child ownership safeguard
   expect(cli).toContain("await run('docker', ['info', '--format', '{{.Architecture}}'])");
   expect(cli).toContain('await durableRename(temporary, path)');
   expect(cli).toContain('await syncDirectory(dirname(destination))');
-  expect(operator).toContain('await durableRename(temporary, jobPath)');
   expect(operator).toContain('await directory.sync()');
+
+  await inDisposableDeployment(async (directory) => {
+    const cloud = resolve(directory, '.or3-cloud');
+    const jobPath = resolve(cloud, 'dashboard-update.json');
+    const previous = resolve(directory, 'previous-job.json');
+    const job = { id: '123e4567-e89b-42d3-a456-426614174000', targetVersion: '1.2.3', phase: 'running', startedAt: new Date().toISOString() };
+    await mkdir(cloud);
+    await writeFile(resolve(cloud, 'state.json'), JSON.stringify({ schemaVersion: 1, appVersion: job.targetVersion }));
+    await writeFile(jobPath, JSON.stringify(job));
+    await link(jobPath, previous);
+    const child = Bun.spawn([process.execPath, DASHBOARD_OPERATOR], {
+      cwd: directory, env: { OR3_DASHBOARD_OPERATOR_SOCKET: resolve(directory, 'operator.sock') },
+      stdout: 'ignore', stderr: 'pipe',
+    });
+    try {
+      // Startup reconciles the interrupted job. Existing readers retain the complete old record.
+      const deadline = Date.now() + 3000;
+      let current = JSON.parse(await readFile(jobPath, 'utf8'));
+      while (current.phase === 'running' && child.exitCode === null && Date.now() < deadline) {
+        await Bun.sleep(10);
+        current = JSON.parse(await readFile(jobPath, 'utf8'));
+      }
+      if (child.exitCode !== null) throw new Error(await new Response(child.stderr).text());
+      expect(current).toMatchObject({ ...job, phase: 'succeeded', completedAt: expect.any(String) });
+      expect(JSON.parse(await readFile(previous, 'utf8'))).toEqual(job);
+      expect((await stat(jobPath)).mode & 0o777).toBe(0o600);
+    } finally {
+      child.kill();
+      await child.exited;
+    }
+  });
 });
 
 test('updates and recovery use journaled snapshots rather than resuming a partial target', () => {
@@ -460,10 +544,21 @@ test('development compose deployment is separate from managed installers', () =>
   expect(effective).not.toContain('@or3/cloud');
 });
 
-test('clean browser smoke uses the explicit super-admin elevation route', () => {
+test('clean browser smoke uses the explicit super-admin elevation route', async () => {
   const smoke = readFileSync(BROWSER_SMOKE, 'utf8');
   expect(smoke).toContain("page.goto(`${baseUrl}/admin/login`, { waitUntil: 'domcontentloaded' })");
-  expect(smoke).toContain("readFile(resolve('.or3-initial-credentials'), 'utf8')");
+  await inDisposableDeployment(async (directory) => {
+    await writeFile(resolve(directory, '.env'), 'OR3_MANAGED_OWNER_EMAIL=owner@example.test\nOR3_ADMIN_USERNAME=separate-admin\nOR3_ADMIN_PASSWORD=wrong-source');
+    await writeFile(resolve(directory, '.or3-initial-credentials'), 'OR3_BASIC_AUTH_BOOTSTRAP_PASSWORD=fixture-owner\nOR3_ADMIN_PASSWORD=fixture-admin');
+    const helper = pathToFileURL(resolve(import.meta.dir, '../../../scripts/release/smoke-deployment.mjs')).href;
+    const readCredentials = `import { deploymentCredentials } from ${JSON.stringify(helper)}; console.log(JSON.stringify(await deploymentCredentials()));`;
+    const result = spawnSync(process.execPath, ['-e', readCredentials], { cwd: directory, encoding: 'utf8' });
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({
+      ownerEmail: 'owner@example.test', ownerPassword: 'fixture-owner',
+      adminUsername: 'separate-admin', adminPassword: 'fixture-admin',
+    });
+  });
   expect(smoke).not.toContain("page.goto(`${baseUrl}/admin`, { waitUntil: 'commit' })");
 });
 
@@ -632,7 +727,12 @@ test('release storage smokes persist canonical metadata before download', () => 
 test('browser smoke reaches the mutation and invite-only policies it claims to check', () => {
   const smoke = readFileSync(BROWSER_SMOKE, 'utf8');
   expect(smoke).toContain("'x-or3-cloud-intent': 'mutation'");
-  expect(smoke).toContain('intent_id: presign.intentId');
+  const probe = storageProbe('fixture-workspace', 'fixture-hash', 31, 'probe.png');
+  expect(probe.commit({ storageId: 'fixture-object', intentId: 'fixture-reservation' })).toEqual({
+    workspace_id: 'fixture-workspace', hash: 'fixture-hash', storage_id: 'fixture-object',
+    intent_id: 'fixture-reservation', storage_provider_id: 'fs', size_bytes: 31,
+    name: 'probe.png', mime_type: 'image/png', kind: 'image',
+  });
   expect(smoke).toContain('Enter an invite code to create an account.');
 });
 

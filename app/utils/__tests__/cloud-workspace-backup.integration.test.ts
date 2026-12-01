@@ -1,7 +1,7 @@
 import { Blob as NodeBlob } from 'node:buffer';
 import { createHash } from 'node:crypto';
 import { afterEach, expect, it, vi } from 'vitest';
-import { createCloudBackupStreamCheck, scanCloudBackup } from '~~/shared/storage/workspace-archive';
+import { createCloudBackupStreamCheck, readCloudBackupRows, scanCloudBackup } from '~~/shared/storage/workspace-archive';
 import type { PendingOp } from '~~/shared/sync/types';
 import { restoreCloudWorkspace } from '../cloud-workspace-backup';
 
@@ -34,7 +34,7 @@ afterEach(() => { vi.unstubAllGlobals(); context.workspaceId = 'source'; context
 // Failure inventory: truncation, altered bytes, missing originals, duplicate file
 // identities, and device secrets must all fail before creating a destination.
 // Fixtures encode the wire format independently of the production writer.
-function archive(options: { corrupt?: boolean; omitFile?: boolean; truncate?: boolean; secret?: boolean; body?: string; extraRows?: number } = {}) {
+function archive(options: { corrupt?: boolean; omitFile?: boolean; truncate?: boolean; secret?: boolean; body?: string; extraRows?: number; settingValue?: string } = {}) {
     const chunks: Uint8Array[] = [new TextEncoder().encode('OR3CLOUD1\n')];
     const digest = createHash('sha256');
     const append = (header: object, body = new Uint8Array()) => {
@@ -48,7 +48,7 @@ function archive(options: { corrupt?: boolean; omitFile?: boolean; truncate?: bo
     const row = new TextEncoder().encode(JSON.stringify(meta));
     append({ type: 'row', table: 'file_meta', size: row.length }, row);
     for (let index = 0; index < (options.extraRows ?? 0); index++) {
-        const extra = new TextEncoder().encode(JSON.stringify({ id: `setting-${index}`, name: `setting-${index}`, value: 'saved', clock: 1, created_at: 1, updated_at: 1, deleted: false }));
+        const extra = new TextEncoder().encode(JSON.stringify({ id: `setting-${index}`, name: `setting-${index}`, value: options.settingValue ?? 'saved', clock: 1, created_at: 1, updated_at: 1, deleted: false }));
         append({ type: 'row', table: 'kv', size: extra.length }, extra);
     }
     if (options.secret) {
@@ -60,12 +60,22 @@ function archive(options: { corrupt?: boolean; omitFile?: boolean; truncate?: bo
     if (options.corrupt) chunks[chunks.length - 2] = new TextEncoder().encode('corrupt!');
     return new NodeBlob(chunks) as unknown as Blob;
 }
-it('validates a complete archive without materializing its original into memory', async () => {
-    const file = archive();
-    const found: string[] = [];
-    const meta = await scanCloudBackup(file, async frame => { if (frame.header.type === 'file') found.push(await frame.body.text()); });
+it('validates and replays large Unicode records and preserves the original file slice', async () => {
+    const setting = 'résumé 📋'.repeat(8_000);
+    const original = 'source bytes'.repeat(90_000);
+    const file = archive({ extraRows: 2, settingValue: setting, body: original });
+    const originals: Blob[] = [];
+    const meta = await scanCloudBackup(file, async frame => {
+        if (frame.header.type === 'file') originals.push(frame.body);
+    });
     expect(meta.workspaceName).toBe('Original workspace');
-    expect(found).toEqual(['original']);
+    expect(originals).toHaveLength(1);
+    await expect(originals[0]!.text()).resolves.toBe(original);
+    const settings = [];
+    for await (const { table, row } of readCloudBackupRows(file)) {
+        if (table === 'kv') settings.push([row.id, row.value]);
+    }
+    expect(settings).toEqual([['setting-0', setting], ['setting-1', setting]]);
 });
 it.each([{ truncate: true }, { corrupt: true }, { omitFile: true }, { secret: true }])('rejects an unsafe archive %j', async options => {
     await expect(scanCloudBackup(archive(options))).rejects.toThrow();

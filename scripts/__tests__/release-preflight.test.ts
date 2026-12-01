@@ -127,19 +127,39 @@ describe('managed Docker profile projection', () => {
         expect(result.status).not.toBe(0);
     });
 
-    it('does not accept the default lock as the launch profile lock', async () => {
+    it('qualifies the frozen Clerk graph and refuses inherited drift or a Basic graph substitution', async () => {
         const directory = await mkdtemp(join(tmpdir(), 'or3-profile-lock-'));
         try {
-            const manifest = await readFile(join(root, 'package.json'), 'utf8');
-            const lock = await readFile(join(root, 'package-lock.json'), 'utf8');
-            await writeFile(join(directory, 'package.json'), manifest);
-            await writeFile(join(directory, 'package-lock.json'), lock);
-            await writeFile(join(directory, 'package-lock.clerk-sqlite-s3.json'), lock);
-            const result = spawnSync('bun', [join(root, 'scripts/release/check-lock-drift.mjs')], {
+            const overlay = 'package-lock.clerk-sqlite-s3.overlay.json';
+            for (const name of ['package.json', 'package-lock.json', overlay]) {
+                await writeFile(join(directory, name), await readFile(join(root, name)));
+            }
+            const options = {
                 cwd: directory, env: { ...process.env, OR3_DOCKER_PROFILE: 'clerk-sqlite-s3' },
-                encoding: 'utf8', timeout: 10_000,
-            });
-            expect(result.status, result.stdout).not.toBe(0);
+                encoding: 'utf8' as const, timeout: 10_000, maxBuffer: 16 * 1024 * 1024,
+            };
+            const check = () => spawnSync('bun', [join(root, 'scripts/release/check-lock-drift.mjs'), '--emit-lock'], options);
+            const original = check();
+            expect(original.status, original.stderr).toBe(0);
+            const packages = JSON.parse(original.stdout).packages;
+            expect(packages['node_modules/or3-provider-s3'].version).toBe('0.0.15');
+            expect(packages['node_modules/or3-provider-fs']).toBeUndefined();
+
+            const basePath = join(directory, 'package-lock.json');
+            const base = JSON.parse(await readFile(basePath, 'utf8'));
+            base.packages['node_modules/pathe'].resolved = 'https://example.invalid/other.tgz';
+            await writeFile(basePath, JSON.stringify(base));
+            const drift = check();
+            expect(drift.status).not.toBe(0);
+            expect(drift.stderr).toContain('digest mismatch');
+            expect(drift.stdout).toBe('');
+
+            // Even a self-consistently hashed lock must match the projected profile.
+            const substitute = spawnSync('bun', [join(root, 'scripts/docker/profile-lock.mjs'), 'record', basePath], options);
+            expect(substitute.status, substitute.stderr).toBe(0);
+            const wrongProfile = check();
+            expect(wrongProfile.status).not.toBe(0);
+            expect(wrongProfile.stderr).toContain('inactive fixed-profile dependency node_modules/or3-provider-fs');
         } finally { await rm(directory, { recursive: true, force: true }); }
     });
 

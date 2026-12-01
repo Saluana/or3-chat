@@ -1,5 +1,5 @@
-import { requireHistoryCapability, checkHistory } from '../../utils/sync/history-incarnation';
-import { observeSyncRequest } from '../../sync/observations';
+import { checkHistory } from '../../utils/sync/history-incarnation';
+import { defineSyncDataHandler } from '../../sync/gateway/data-handler';
 /**
  * @module server/api/sync/update-cursor.post
  *
@@ -7,22 +7,11 @@ import { observeSyncRequest } from '../../sync/observations';
  * Updates the "last seen" version for a specific device.
  * Used for calculating change log retention (don't GC data a device hasn't seen yet).
  */
-import { requireCloudMutation } from '../../utils/security/cloud-mutation';
-import { defineEventHandler, createError, setResponseHeader } from 'h3';
+import { createError } from 'h3';
 import { z } from 'zod';
 import { HistoryRequestFields, SyncScopeSchema } from '~~/shared/sync/schemas';
-import { resolveSessionContext } from '../../auth/session';
-import { readLimitedJsonBody } from '../../utils/security/limited-json-body';
-import { requireCan } from '../../auth/can';
-import { isSsrAuthEnabled } from '../../utils/auth/is-ssr-auth-enabled';
-import { isSyncEnabled } from '../../utils/sync/is-sync-enabled';
 import { getActiveSyncGatewayAdapter } from '../../sync/gateway/registry';
-import {
-    checkSyncRateLimit,
-    recordSyncRequest,
-    getSyncRateLimitStats,
-} from '../../utils/sync/rate-limiter';
-import { enforceRateLimit } from '../../utils/rate-limit/enforce';
+import { recordSyncRequest } from '../../utils/sync/rate-limiter';
 
 const UpdateCursorSchema = z.object({
     ...HistoryRequestFields,
@@ -41,55 +30,17 @@ const UpdateCursorSchema = z.object({
  * - Updates device cursors via registered SyncGatewayAdapter.
  * - Allows backend to safely trim oplog.
  */
-export default defineEventHandler(async (event) => {
-    if (!isSsrAuthEnabled(event) || !isSyncEnabled(event)) {
-        throw createError({ statusCode: 404, statusMessage: 'Not Found' });
+export default defineSyncDataHandler('cursor', UpdateCursorSchema, 8 * 1024, async (event, request, userId) => {
+    const adapter = getActiveSyncGatewayAdapter();
+    if (!adapter) {
+        throw createError({ statusCode: 500, statusMessage: 'Sync adapter not configured' });
     }
 
-    requireCloudMutation(event);
+    const history = await checkHistory(event, adapter, request);
+    recordSyncRequest(userId, 'sync:cursor');
 
-    const body: unknown = await readLimitedJsonBody(event, 8 * 1024);
-    requireHistoryCapability(body);
-    const parsed = UpdateCursorSchema.safeParse(body);
-    if (!parsed.success) {
-        throw createError({ statusCode: 400, statusMessage: 'Invalid cursor request' });
-    }
+    // Dispatch to adapter
+    await adapter.updateCursor(event, request);
 
-    const session = await resolveSessionContext(event);
-    if (!session.authenticated || !session.user || !session.workspace) {
-        throw createError({ statusCode: 401, statusMessage: 'Unauthorized' });
-    }
-
-    requireCan(session, 'workspace.read', {
-        kind: 'workspace',
-        id: parsed.data.scope.workspaceId,
-    });
-
-    // Rate limiting (per-user)
-    const userId = session.user.id;
-    return await observeSyncRequest(event, userId, parsed.data.scope.workspaceId, 'cursor', async () => {
-        const rateLimitResult = checkSyncRateLimit(userId, 'sync:cursor');
-        enforceRateLimit(event, rateLimitResult);
-
-        // Add rate limit headers
-        const stats = getSyncRateLimitStats(userId, 'sync:cursor');
-        if (stats) {
-            setResponseHeader(event, 'X-RateLimit-Limit', String(stats.limit));
-            setResponseHeader(event, 'X-RateLimit-Remaining', String(stats.remaining));
-        }
-
-        // Get sync gateway adapter from registry
-        const adapter = getActiveSyncGatewayAdapter();
-        if (!adapter) {
-            throw createError({ statusCode: 500, statusMessage: 'Sync adapter not configured' });
-        }
-
-        const history = await checkHistory(event, adapter, parsed.data);
-        recordSyncRequest(userId, 'sync:cursor');
-
-        // Dispatch to adapter
-        await adapter.updateCursor(event, parsed.data);
-
-        return { ok: true, historyIncarnation: history };
-    });
+    return { ok: true, historyIncarnation: history };
 });

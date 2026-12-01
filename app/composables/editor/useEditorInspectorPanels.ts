@@ -1,7 +1,5 @@
 import { computed, type Component } from 'vue';
-import { createRegistry } from '../_registry';
-import { getContributionSurfaceKernel } from '../plugins/contribution-surface-kernel';
-import { getContributionSurfaceSelection } from '../plugins/contribution-surface-selection';
+import { createSelectedRegistry } from '~/utils/plugins/selected-registry';
 import { getPluginGateDecision } from '~/utils/plugins/access-gate';
 import type { PluginGatePolicy } from '~~/shared/plugins/access-policy';
 
@@ -15,34 +13,20 @@ export interface EditorInspectorPanel {
     access?: PluginGatePolicy;
 }
 
-const registry = createRegistry<EditorInspectorPanel>('__or3EditorInspectorPanelsRegistry');
-const kernel = getContributionSurfaceKernel<EditorInspectorPanel>(
-    'editor-inspector-panels',
-    {
-        getId: (panel) => panel.id,
-        normalize: (panel) => Object.freeze({ ...panel }),
-        compare: (left, right) => (left.order ?? 200) - (right.order ?? 200)
-            || left.id.localeCompare(right.id),
-    }
+const registry = createSelectedRegistry<EditorInspectorPanel>(
+    'editor-inspector-panels', '__or3EditorInspectorPanelsRegistry',
 );
 
-function useV2Surface() {
-    return getContributionSurfaceSelection().isSelected('editor-inspector-panels');
-}
-
 export function registerEditorInspectorPanel(panel: EditorInspectorPanel) {
-    return useV2Surface()
-        ? kernel.registry.registerLegacy({ value: panel })
-        : registry.register(panel);
+    return registry.register(panel);
 }
 
 export function unregisterEditorInspectorPanel(id: string) {
-    if (useV2Surface()) kernel.registry.unregisterLegacy(id);
-    else registry.unregister(id);
+    registry.unregister(id);
 }
 
 export function useEditorInspectorPanels() {
-    const panels = useV2Surface() ? kernel.items : registry.useItems();
+    const panels = registry.useItems();
     return computed(() => panels.value.filter((panel) =>
         getPluginGateDecision(panel.pluginId, panel.access).allowed
     ));

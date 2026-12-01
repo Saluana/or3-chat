@@ -127,6 +127,13 @@ const values = computed<Record<string, string | boolean>>(
 /** Ids the user edited; a declarative update must never discard their typing. */
 const ownedDirty = new Set<string>();
 const dirty = computed<Set<string>>(() => props.dirtyKeys ?? props.retainedDirtyKeys ?? ownedDirty);
+const childTreeProps = computed(() => ({
+    store: values.value,
+    form: props.form,
+    dirtyKeys: dirty.value,
+    disabled: props.disabled,
+    onUiEvent: (payload: PortableUiEvent) => emit('ui-event', payload),
+}));
 /** Field ids seen in the last render, so removed fields release their state. */
 const knownFields = new Set<string>();
 /** Only the root reconciles: it walks the whole tree and shares the dirty set. */
@@ -511,13 +518,13 @@ defineOptions({ name: 'PortableUiTree' });
             :inspector-key="inspectorKeyFor(node)"
         >
             <template #notices>
-                <PortableUiTree v-if="workspaceNode === node" :nodes="workspaceNotices" :store="values" :form="form" :dirty-keys="dirty" :disabled="disabled" @ui-event="(payload) => emit('ui-event', payload)" />
+                <PortableUiTree v-if="workspaceNode === node" :nodes="workspaceNotices" v-bind="childTreeProps" />
             </template>
             <template #main>
-                <PortableUiTree :nodes="[...(childrenOf(visibleColumns(node)[0]) ?? []), ...visibleColumns(node).slice(2)]" :store="values" :form="form" :dirty-keys="dirty" :disabled="disabled" @ui-event="(payload) => emit('ui-event', payload)" />
+                <PortableUiTree :nodes="[...(childrenOf(visibleColumns(node)[0]) ?? []), ...visibleColumns(node).slice(2)]" v-bind="childTreeProps" />
             </template>
             <template #inspector>
-                <PortableUiTree :nodes="visibleColumns(node)[1] ? childrenOf(visibleColumns(node)[1]!) ?? [] : []" :store="values" :form="form" :dirty-keys="dirty" :disabled="disabled" @ui-event="(payload) => emit('ui-event', payload)" />
+                <PortableUiTree :nodes="visibleColumns(node)[1] ? childrenOf(visibleColumns(node)[1]!) ?? [] : []" v-bind="childTreeProps" />
             </template>
         </PortableWorkspace>
         <div
@@ -526,11 +533,7 @@ defineOptions({ name: 'PortableUiTree' });
             >
             <PortableUiTree
                 :nodes="visibleColumns(node)"
-                :store="values"
-                :form="form"
-                :dirty-keys="dirty"
-                :disabled="disabled"
-                @ui-event="(payload) => emit('ui-event', payload)"
+                v-bind="childTreeProps"
             />
         </div>
         <div
@@ -538,14 +541,7 @@ defineOptions({ name: 'PortableUiTree' });
             class="portable-column flex min-w-0 flex-col gap-3"
             :style="COLUMN_BASIS[node.width ?? 'fill']"
         >
-            <PortableUiTree
-                :nodes="node.children"
-                :store="values"
-                :form="form"
-                :dirty-keys="dirty"
-                :disabled="disabled"
-                @ui-event="(payload) => emit('ui-event', payload)"
-            />
+            <PortableUiTree :nodes="node.children" v-bind="childTreeProps" />
         </div>
         <div v-else-if="node.type === 'item'" class="portable-item-group flex flex-col">
             <div
@@ -592,14 +588,7 @@ defineOptions({ name: 'PortableUiTree' });
                 v-if="node.children && node.children.length > 0"
                 class="mt-0.5 ml-6 flex flex-col"
             >
-            <PortableUiTree
-                :nodes="node.children"
-                :store="values"
-                :form="form"
-                :dirty-keys="dirty"
-                :disabled="disabled"
-                @ui-event="(payload) => emit('ui-event', payload)"
-            />
+            <PortableUiTree :nodes="node.children" v-bind="childTreeProps" />
             </div>
         </div>
         <p v-else-if="node.type === 'text'" class="text-sm whitespace-pre-wrap" :class="TEXT_TONE_CLASS[node.tone ?? 'default']">
@@ -631,25 +620,11 @@ defineOptions({ name: 'PortableUiTree' });
                     : 'flex flex-col gap-3'
             "
         >
-            <PortableUiTree
-                :nodes="node.children"
-                :store="values"
-                :form="form"
-                :dirty-keys="dirty"
-                :disabled="disabled"
-                @ui-event="(payload) => emit('ui-event', payload)"
-            />
+            <PortableUiTree :nodes="node.children" v-bind="childTreeProps" />
         </div>
 
         <div v-else-if="node.type === 'box'" class="flex flex-col gap-3 rounded-xl border border-(--ui-border) bg-(--ui-bg-elevated)/40 p-4">
-            <PortableUiTree
-                :nodes="node.children"
-                :store="values"
-                :form="form"
-                :dirty-keys="dirty"
-                :disabled="disabled"
-                @ui-event="(payload) => emit('ui-event', payload)"
-            />
+            <PortableUiTree :nodes="node.children" v-bind="childTreeProps" />
         </div>
 
         <form
@@ -660,11 +635,8 @@ defineOptions({ name: 'PortableUiTree' });
         >
             <PortableUiTree
                 :nodes="node.children"
-                :store="values"
+                v-bind="childTreeProps"
                 :form="{ id: node.id, nodes: node.children as readonly PortableUiNode[] }"
-                :dirty-keys="dirty"
-                :disabled="disabled"
-                @ui-event="(payload) => emit('ui-event', payload)"
             />
         </form>
 

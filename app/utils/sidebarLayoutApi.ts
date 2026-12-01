@@ -48,12 +48,16 @@ export function getGlobalSidebarLayoutApi(): SidebarLayoutApi | undefined {
  * `setGlobalSidebarLayoutApi`
  *
  * Purpose:
- * Registers the sidebar layout API on `globalThis`.
+ * Registers the sidebar layout API and releases it when the owning shell leaves.
  */
 export function setGlobalSidebarLayoutApi(
     api: SidebarLayoutApi | undefined
-): void {
-    (globalThis as GlobalSidebarLayout).__or3SidebarLayoutApi = api;
+): () => void {
+    const host = globalThis as GlobalSidebarLayout;
+    host.__or3SidebarLayoutApi = api;
+    return () => {
+        if (host.__or3SidebarLayoutApi === api) delete host.__or3SidebarLayoutApi;
+    };
 }
 
 /**

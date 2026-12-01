@@ -97,15 +97,19 @@ function compareVersions(left, right) {
   return 0;
 }
 
-async function readJob() {
+async function readDashboardRecord(path, valid, errorMessage) {
   try {
-    const job = JSON.parse(await readFile(jobPath, 'utf8'));
-    if (!validDashboardUpdateJob(job)) throw new Error('The dashboard update job record is invalid.');
-    return job;
+    const value = JSON.parse(await readFile(path, 'utf8'));
+    if (!valid(value)) throw new Error(errorMessage);
+    return value;
   } catch (error) {
     if (error && typeof error === 'object' && error.code === 'ENOENT') return null;
     throw error;
   }
+}
+
+function readJob() {
+  return readDashboardRecord(jobPath, validDashboardUpdateJob, 'The dashboard update job record is invalid.');
 }
 
 function exactKeys(value, allowed) {
@@ -146,24 +150,14 @@ export function validReleaseCheck(value) {
     && (value.lastSuccessful === undefined || validSuccessfulCheck(value.lastSuccessful));
 }
 
-async function readReleaseCheck() {
-  try {
-    const checked = JSON.parse(await readFile(releaseCheckPath, 'utf8'));
-    if (!validReleaseCheck(checked)) throw new Error('The dashboard release-check record is invalid.');
-    return checked;
-  } catch (error) {
-    if (error && typeof error === 'object' && error.code === 'ENOENT') return null;
-    throw error;
-  }
+function readReleaseCheck() {
+  return readDashboardRecord(releaseCheckPath, validReleaseCheck, 'The dashboard release-check record is invalid.');
 }
 
 async function writeReleaseCheck(checked) {
   if (!validReleaseCheck(checked)) throw new Error('Refusing to persist an invalid dashboard release-check result.');
   await mkdir(dirname(releaseCheckPath), { recursive: true, mode: 0o700 });
-  const temporary = `${releaseCheckPath}.${randomUUID()}.tmp`;
-  await writeFile(temporary, `${JSON.stringify(checked, null, 2)}\n`, { mode: 0o600 });
-  await chmod(temporary, 0o600);
-  await durableRename(temporary, releaseCheckPath);
+  await atomicWriteJson(releaseCheckPath, checked);
 }
 
 async function durableRename(source, destination) {
@@ -174,6 +168,13 @@ async function durableRename(source, destination) {
   try { await directory.sync(); } finally { await directory.close(); }
 }
 
+async function atomicWriteJson(path, value) {
+  const temporary = `${path}.${randomUUID()}.tmp`;
+  await writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
+  await chmod(temporary, 0o600);
+  await durableRename(temporary, path);
+}
+
 async function writeJob(job) {
   const persisted = {
     ...job,
@@ -181,10 +182,7 @@ async function writeJob(job) {
   };
   if (!validDashboardUpdateJob(persisted)) throw new Error('Refusing to persist an invalid dashboard update job.');
   await mkdir(dirname(jobPath), { recursive: true, mode: 0o700 });
-  const temporary = `${jobPath}.${randomUUID()}.tmp`;
-  await writeFile(temporary, `${JSON.stringify(persisted, null, 2)}\n`, { mode: 0o600 });
-  await chmod(temporary, 0o600);
-  await durableRename(temporary, jobPath);
+  await atomicWriteJson(jobPath, persisted);
 }
 
 async function registryJson(url, maxBytes) {
@@ -739,13 +737,6 @@ async function acquireDeploymentLease() {
   return async () => {
     await rm(leasePath, { recursive: true, force: true }).catch(() => undefined);
   };
-}
-
-async function atomicWriteJson(path, value) {
-  const temporary = `${path}.${randomUUID()}.tmp`;
-  await writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
-  await chmod(temporary, 0o600);
-  await durableRename(temporary, path);
 }
 
 /**

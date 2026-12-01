@@ -28,6 +28,8 @@
  * - Trusted-host plugins (they receive a host-constructed context directly).
  */
 
+import { notifyPluginListener, readonlySet } from './context-utils';
+import { STORE_METHOD_GRANTS, type StoreMethod } from './portable-store-grants';
 import type {
     Or3PluginDefinition,
     PluginContext,
@@ -44,16 +46,13 @@ import {
     createUnsupportedPluginClients,
     type PluginEventName,
     type PluginHostClients,
-    type PluginWorkspaceChange,
 } from './capabilities';
 import type {
     PluginJsonValue,
     PluginSettingsClient,
     PluginStorageClient,
     PluginStorageListEntry,
-    PluginStorageListOptions,
     PluginStoragePage,
-    PluginStorageMutationOptions,
     PluginStorageRecord,
 } from './clients';
 import {
@@ -209,39 +208,6 @@ function readValue<T>(result: unknown): T | null {
     return (value ?? null) as T | null;
 }
 
-function readonlySet<T>(values: readonly T[]): ReadonlySet<T> {
-    const set = new Set(values);
-    const facade = {
-        get size() {
-            return set.size;
-        },
-        has: (value: T) => set.has(value),
-        forEach: (
-            callback: (value: T, value2: T, set: ReadonlySet<T>) => void,
-            thisArg?: unknown
-        ) => set.forEach((value) => callback.call(thisArg, value, value, facade)),
-        entries: () => set.entries(),
-        keys: () => set.keys(),
-        values: () => set.values(),
-        [Symbol.iterator]: () => set[Symbol.iterator](),
-    } as ReadonlySet<T>;
-    return Object.freeze(facade);
-}
-
-function notifyEventListener(
-    listener: (payload: never) => void | Promise<void>,
-    payload: never
-): void {
-    try {
-        const result = listener(payload);
-        if (result && typeof (result as Promise<void>).then === 'function') {
-            void (result as Promise<void>).catch(() => undefined);
-        }
-    } catch {
-        // Event subscribers cannot affect host delivery or other subscribers.
-    }
-}
-
 function validEventPayload(name: PluginEventName, payload: unknown): boolean {
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return false;
     const value = payload as Record<string, unknown>;
@@ -367,93 +333,57 @@ export function createPortablePlugin<const TManifest extends PluginManifestV2>(
         return grants.has(grant) ? null : refusedGrant(grant);
     }
 
-    function createSettingsClient(grants: ReadonlySet<string>): PluginSettingsClient {
+    function createStoreClients(grants: ReadonlySet<string>): {
+        settings: PluginSettingsClient;
+        storage: PluginStorageClient;
+    } {
+        type Params = Readonly<Record<string, unknown>>;
+        async function request<T>(
+            method: StoreMethod,
+            params: () => Params = () => ({})
+        ): Promise<PluginResult<T>> {
+            const denied = grantGuard(grants, STORE_METHOD_GRANTS[method]);
+            if (denied) return { ok: false, error: denied };
+            return call<T>(client, method, params());
+        }
+        async function get<T extends PluginJsonValue>(method: 'settings.get' | 'storage.get', key: string) {
+            const result = await request<{ value: T | null }>(method, () => ({ key }));
+            return result.ok ? pluginOk(readValue<T>(result.value)) : result;
+        }
+        async function write(method: StoreMethod, params: () => Params) {
+            const result = await request<void>(method, params);
+            return result.ok ? pluginOk(undefined) : result;
+        }
         return {
-            async get<T extends PluginJsonValue = PluginJsonValue>(key: string) {
-                const denied = grantGuard(grants, 'settings.read');
-                if (denied) return { ok: false, error: denied };
-                const result = await call<{ value: T | null }>(client, 'settings.get', { key });
-                return result.ok ? pluginOk(readValue<T>(result.value)) : result;
+            settings: {
+                get: <T extends PluginJsonValue>(key: string) => get<T>('settings.get', key),
+                async list() {
+                    const result = await request<{ values?: Record<string, PluginJsonValue> }>('settings.list');
+                    if (!result.ok) return result;
+                    const values = result.value.values;
+                    return pluginOk(values && typeof values === 'object' ? values : {});
+                },
+                set: (key, value) => write('settings.set', () => ({ key, value })),
+                delete: (key) => write('settings.delete', () => ({ key })),
             },
-            async list() {
-                const denied = grantGuard(grants, 'settings.read');
-                if (denied) return { ok: false, error: denied };
-                const result = await call<{ values?: Record<string, PluginJsonValue> }>(
-                    client,
-                    'settings.list'
-                );
-                if (!result.ok) return result;
-                const values = result.value.values;
-                return pluginOk(
-                    values && typeof values === 'object' ? values : ({} as Record<string, PluginJsonValue>)
-                );
-            },
-            async set(key: string, value: PluginJsonValue) {
-                const denied = grantGuard(grants, 'settings.write');
-                if (denied) return { ok: false, error: denied };
-                const result = await call<void>(client, 'settings.set', { key, value });
-                return result.ok ? pluginOk(undefined) : result;
-            },
-            async delete(key: string) {
-                const denied = grantGuard(grants, 'settings.write');
-                if (denied) return { ok: false, error: denied };
-                const result = await call<void>(client, 'settings.delete', { key });
-                return result.ok ? pluginOk(undefined) : result;
-            },
-        };
-    }
-
-    function createStorageClient(grants: ReadonlySet<string>): PluginStorageClient {
-        return {
-            async get<T extends PluginJsonValue = PluginJsonValue>(key: string) {
-                const denied = grantGuard(grants, 'storage.read');
-                if (denied) return { ok: false, error: denied };
-                const result = await call<{ value: T | null }>(client, 'storage.get', { key });
-                return result.ok ? pluginOk(readValue<T>(result.value)) : result;
-            },
-            async getRecord<T extends PluginJsonValue = PluginJsonValue>(key: string) {
-                const denied = grantGuard(grants, 'storage.read');
-                if (denied) return { ok: false, error: denied };
-                const result = await call<PluginStorageRecord<T>>(client, 'storage.getRecord', { key });
-                return result.ok ? pluginOk(result.value) : result;
-            },
-            async set(key: string, value: PluginJsonValue, options?: PluginStorageMutationOptions) {
-                const denied = grantGuard(grants, 'storage.write');
-                if (denied) return { ok: false, error: denied };
-                const result = await call<void>(client, 'storage.set', {
+            storage: {
+                get: <T extends PluginJsonValue>(key: string) => get<T>('storage.get', key),
+                getRecord: <T extends PluginJsonValue>(key: string) =>
+                    request<PluginStorageRecord<T>>('storage.getRecord', () => ({ key })),
+                set: (key, value, options) => write('storage.set', () => ({
                     key,
                     value,
                     ...(options?.ifRevision === undefined ? {} : { ifRevision: options.ifRevision }),
-                });
-                return result.ok ? pluginOk(undefined) : result;
-            },
-            async delete(key: string) {
-                const denied = grantGuard(grants, 'storage.write');
-                if (denied) return { ok: false, error: denied };
-                const result = await call<void>(client, 'storage.delete', { key });
-                return result.ok ? pluginOk(undefined) : result;
-            },
-            async list(prefix?: string) {
-                const denied = grantGuard(grants, 'storage.read');
-                if (denied) return { ok: false, error: denied };
-                const result = await call<{ entries?: readonly PluginStorageListEntry[] }>(
-                    client,
-                    'storage.list',
-                    prefix === undefined ? {} : { prefix }
-                );
-                if (!result.ok) return result;
-                const entries = result.value.entries;
-                return pluginOk(Array.isArray(entries) ? entries : ([] as PluginStorageListEntry[]));
-            },
-            async listPage(options: PluginStorageListOptions = {}) {
-                const denied = grantGuard(grants, 'storage.read');
-                if (denied) return { ok: false, error: denied };
-                const result = await call<PluginStoragePage>(
-                    client,
-                    'storage.listPage',
-                    options as unknown as Readonly<Record<string, unknown>>
-                );
-                return result.ok ? pluginOk(result.value) : result;
+                })),
+                delete: (key) => write('storage.delete', () => ({ key })),
+                async list(prefix) {
+                    const result = await request<{ entries?: readonly PluginStorageListEntry[] }>(
+                        'storage.list', () => prefix === undefined ? {} : { prefix }
+                    );
+                    if (!result.ok) return result;
+                    return pluginOk(Array.isArray(result.value.entries) ? result.value.entries : []);
+                },
+                listPage: (options = {}) => request<PluginStoragePage>('storage.listPage', () => options as Params),
             },
         };
     }
@@ -466,39 +396,17 @@ export function createPortablePlugin<const TManifest extends PluginManifestV2>(
         const base = createUnsupportedPluginClients({ workspaceId });
         const allowedAi = (grant: string) =>
             grants.has(grant) || grants.has('network.http');
-        const requireRegistrationGrant = (grant: string): void => {
+        const subscribe = (
+            grant: 'events.register' | 'workspace.read',
+            name: PluginEventName,
+            listener: (payload: never) => void | Promise<void>
+        ): PluginRegistrationHandle => {
             const denied = grantGuard(grants, grant);
             if (denied) throw new Error(denied.message);
-        };
-        const events = {
-            on(name: PluginEventName, listener: (payload: never) => void | Promise<void>) {
-                requireRegistrationGrant('events.register');
-                const unsubscribe = client.onEvent((event) => {
-                    if (event.name !== name) return;
-                    if (!validEventPayload(name, event.payload)) return;
-                    notifyEventListener(listener, event.payload as never);
-                });
-                let disposed = false;
-                const dispose = () => {
-                    if (disposed) return;
-                    disposed = true;
-                    unsubscribe();
-                };
-                cleanups.push(dispose);
-                return { dispose };
-            },
-        } as PluginHostClients['events'];
-        const workspaceOnChange = (
-            listener: (payload: PluginWorkspaceChange) => void | Promise<void>
-        ): PluginRegistrationHandle => {
-            requireRegistrationGrant('workspace.read');
             const unsubscribe = client.onEvent((event) => {
-                if (event.name !== 'workspace.changed') return;
-                if (!validEventPayload('workspace.changed', event.payload)) return;
-                notifyEventListener(
-                    listener as (payload: never) => void | Promise<void>,
-                    event.payload as never
-                );
+                if (event.name === name && validEventPayload(name, event.payload)) {
+                    notifyPluginListener(listener, event.payload as never);
+                }
             });
             let disposed = false;
             const dispose = () => {
@@ -524,11 +432,11 @@ export function createPortablePlugin<const TManifest extends PluginManifestV2>(
                     return call(client, 'ai.complete', input as unknown as Readonly<Record<string, unknown>>);
                 },
             },
-            events,
+            events: { on: (name, listener) => subscribe('events.register', name, listener) },
             workspace: {
                 ...base.workspace,
                 id: workspaceId,
-                onChange: workspaceOnChange,
+                onChange: (listener) => subscribe('workspace.read', 'workspace.changed', listener),
                 switch: async (id) => {
                     const denied = grantGuard(grants, 'workspace.switch');
                     if (denied) return { ok: false, error: denied };
@@ -575,8 +483,7 @@ export function createPortablePlugin<const TManifest extends PluginManifestV2>(
             features: featureNegotiation,
             hooks,
             contributions: createContributions(grants),
-            settings: createSettingsClient(grants),
-            storage: createStorageClient(grants),
+            ...createStoreClients(grants),
             ...createClients(grants, bootstrap),
             onCleanup(callback: () => void | Promise<void>) {
                 cleanups.push(callback);
