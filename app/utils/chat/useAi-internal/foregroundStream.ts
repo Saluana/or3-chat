@@ -526,7 +526,7 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
                     );
                     current.text = normalizedState.cumulativeText;
                     writeCoalescer.markDirty(utf8Bytes(delta));
-                } else {
+                } else if (ev.type === 'image') {
                     if (current.pending) current.pending = false;
                     if (ctx.assistantFileHashes.length < chatLimits.generatedImages) {
                         imageOwner.assertCurrent();
