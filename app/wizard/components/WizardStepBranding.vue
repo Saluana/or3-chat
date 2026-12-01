@@ -1,16 +1,6 @@
 <template>
     <div class="space-y-6">
-        <header class="space-y-2">
-            <h2 class="font-heading text-lg text-[var(--md-on-surface)]">
-                {{ step.title }}
-            </h2>
-            <p
-                v-if="step.description"
-                class="text-sm leading-relaxed whitespace-pre-line text-[var(--md-on-surface)]/60"
-            >
-                {{ step.description }}
-            </p>
-        </header>
+        <WizardStepHeading :step="step" />
 
         <div class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
             <div class="space-y-5">
@@ -55,8 +45,10 @@
 </template>
 
 <script setup lang="ts">
+import WizardStepHeading from './WizardStepHeading.vue';
 import { computed } from 'vue';
-import type { WizardAnswers, WizardField, WizardStep } from '~~/shared/cloud/wizard/types';
+import type { WizardAnswers, WizardStep } from '~~/shared/cloud/wizard/types';
+import { getVisibleWizardFields } from '~~/shared/cloud/wizard/fields';
 import WizardFieldRenderer from './WizardFieldRenderer.vue';
 
 const props = defineProps<{
@@ -70,11 +62,5 @@ const emit = defineEmits<{
     (event: 'generate-secret', key: keyof WizardAnswers): void;
 }>();
 
-const visibleFields = computed<WizardField[]>(() =>
-    props.step.fields.filter((field) =>
-        typeof field.visibleWhen === 'function'
-            ? field.visibleWhen(props.answers)
-            : true
-    )
-);
+const visibleFields = computed(() => getVisibleWizardFields(props.step, props.answers));
 </script>

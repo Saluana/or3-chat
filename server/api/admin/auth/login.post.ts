@@ -28,7 +28,7 @@ import {
     clearRateLimit,
     getClientIp,
 } from '../../../admin/auth/rate-limit';
-import { isAdminEnabled } from '../../../utils/admin/is-admin-enabled';
+import { requireAdminEnabled } from '../../../utils/admin/is-admin-enabled';
 
 import { useRuntimeConfig } from '#imports';
 import { readLimitedJsonBody } from '../../../utils/security/limited-json-body';
@@ -57,13 +57,7 @@ interface LoginBody {
  * - 500: Server misconfiguration (missing credential file)
  */
 export default defineEventHandler(async (event) => {
-    // Admin must be enabled
-    if (!isAdminEnabled(event)) {
-        throw createError({
-            statusCode: 404,
-            statusMessage: 'Not Found',
-        });
-    }
+    requireAdminEnabled(event);
 
     enforceGenericAdminRateLimit(event, 'admin-login-ip');
     const body = await readLimitedJsonBody<LoginBody | null>(event);

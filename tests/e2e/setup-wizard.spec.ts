@@ -18,7 +18,7 @@ test.describe.configure({ timeout: 360_000 });
 
 const APP = 'http://127.0.0.1:3000';
 const START = 'bun run dev';
-const SELF_HOSTED = 'Self-hosted OR3 — accounts, SQLite, and filesystem storage';
+const selfHostedOption = (page: Page) => page.getByText(/^Self-hosted OR3\b/);
 const BROWSER_ONLY = 'This device only — private, offline, and no account';
 // Deploys install missing packages, prepare Nuxt and wait for the first start.
 const DEPLOY_TIMEOUT = 240_000;
@@ -40,7 +40,7 @@ async function openWizard(page: Page) {
     );
     await page.goto(wizardUrl, { timeout: 180_000 });
     await sessionLoaded;
-    await expect(page.getByText(SELF_HOSTED, { exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(selfHostedOption(page)).toBeVisible({ timeout: 30_000 });
 }
 
 const heading = (page: Page) => page.locator('.wizard-content h2').first();
@@ -64,7 +64,7 @@ async function reachReview(page: Page) {
 
 async function recommendedToReview(page: Page, email: string) {
     await openWizard(page);
-    await page.getByText(SELF_HOSTED, { exact: true }).click();
+    await selfHostedOption(page).click();
     await continueTo(page, 'Login Setup');
     await page.getByLabel('Your admin email').fill(email);
     await continueTo(page, 'Review & Confirm');
@@ -119,7 +119,7 @@ test('R1 opens to an interactive first screen within 10 seconds, three cold runs
             const sessionLoaded = page.waitForResponse((r) => r.url().includes('/api/wizard/session') && r.request().method() === 'GET');
             await page.goto(await setup.url);
             await sessionLoaded;
-            await page.getByText(SELF_HOSTED, { exact: true }).click();
+            await selfHostedOption(page).click();
             await expect(page.getByText('Selected')).toBeVisible();
             runs.push(Date.now() - launchedAt);
         } finally {
@@ -173,7 +173,7 @@ test('W1 saves the recommended setup from a template-first screen', async ({ pag
     await expect(page.locator('.wizard-content')).not.toContainText(/\b(Enabled|Disabled)\b/);
     await evidence(page, info, 'w1-first-step');
 
-    await page.getByText(SELF_HOSTED, { exact: true }).click();
+    await selfHostedOption(page).click();
     await continueTo(page, 'Login Setup');
     await expect(page.getByRole('button', { name: 'Back', exact: true })).toBeVisible();
     await page.getByLabel('Your admin email').fill('owner-w1@example.test');

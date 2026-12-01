@@ -138,121 +138,33 @@ const sourceDocumentIcon = useIcon('sidebar.project.knowledge.document');
 const sourceFileIcon = useIcon('sidebar.project.knowledge.file');
 const sourceAttachmentIcon = useIcon('sidebar.project.knowledge.saved-file');
 
-const resourceInputTheme = useThemeOverrides({
-    component: 'input',
-    context: 'sidebar',
-    identifier: 'sidebar.project-content.field',
-    isNuxtUI: false,
-});
-const resourceTextareaTheme = useThemeOverrides({
-    component: 'textarea',
-    context: 'sidebar',
-    identifier: 'sidebar.project-content.field',
-    isNuxtUI: false,
-});
-const resourceSelectTheme = useThemeOverrides({
-    component: 'select',
-    context: 'sidebar',
-    identifier: 'sidebar.project-content.field',
-    isNuxtUI: false,
-});
-const resourceActionTheme = useThemeOverrides({
-    component: 'button',
-    context: 'sidebar',
-    identifier: 'sidebar.project-content.action',
-    isNuxtUI: true,
-});
-const resourceSaveTheme = useThemeOverrides({
-    component: 'button',
-    context: 'sidebar',
-    identifier: 'sidebar.project-content.save',
-    isNuxtUI: true,
-});
-const sourceMenuItemTheme = useThemeOverrides({
-    component: 'button',
-    context: 'sidebar',
-    identifier: 'sidebar.project-content.source-menu-item',
-    isNuxtUI: true,
-});
-const sourcePopoverTheme = useThemeOverrides({
-    component: 'popover',
-    context: 'sidebar',
-    identifier: 'sidebar.project-content.source-menu',
-    isNuxtUI: true,
-});
-const memoryMenuTheme = useThemeOverrides({
-    component: 'dropdownmenu',
-    context: 'sidebar',
-    identifier: 'sidebar.project-content.memory-menu',
-    isNuxtUI: true,
-});
-const memoryActionsTheme = useThemeOverrides({
-    component: 'button',
-    context: 'sidebar',
-    identifier: 'sidebar.project-content.memory-actions',
-    isNuxtUI: true,
-});
+// The directive decorates the element and the composable resolves its component props.
+function projectControl(component: string, identifier: string, isNuxtUI = true) {
+    const target = { context: 'sidebar', identifier };
+    const props = useThemeOverrides({ component, ...target, isNuxtUI });
+    return computed(() => ({ target, props: props.value }));
+}
 
-const instructionsTheme = useThemeOverrides({
-    component: 'textarea',
-    context: 'sidebar',
-    identifier: 'sidebar.project-settings.instructions',
-    isNuxtUI: true,
-});
-const repositoriesTheme = useThemeOverrides({
-    component: 'textarea',
-    context: 'sidebar',
-    identifier: 'sidebar.project-settings.repositories',
-    isNuxtUI: true,
-});
-const modelTheme = useThemeOverrides({
-    component: 'selectmenu',
-    context: 'sidebar',
-    identifier: 'sidebar.project-settings.model',
-    isNuxtUI: true,
-});
-const toolSearchTheme = useThemeOverrides({
-    component: 'input',
-    context: 'sidebar',
-    identifier: 'sidebar.project-settings.tool-search',
-    isNuxtUI: true,
-});
-const permissionTheme = useThemeOverrides({
-    component: 'select',
-    context: 'sidebar',
-    identifier: 'sidebar.project-settings.permission',
-    isNuxtUI: true,
-});
-const saveTheme = useThemeOverrides({
-    component: 'button',
-    context: 'sidebar',
-    identifier: 'sidebar.project-settings.save',
-    isNuxtUI: true,
-});
-const discardTheme = useThemeOverrides({
-    component: 'button',
-    context: 'sidebar',
-    identifier: 'sidebar.project-settings.discard',
-    isNuxtUI: true,
-});
-const actionTheme = useThemeOverrides({
-    component: 'button',
-    context: 'sidebar',
-    identifier: 'sidebar.project-settings.action',
-    isNuxtUI: true,
-});
-const removeTheme = useThemeOverrides({
-    component: 'button',
-    context: 'sidebar',
-    identifier: 'sidebar.project-settings.remove',
-    isNuxtUI: true,
-});
-const memoryTheme = useThemeOverrides({
-    component: 'switch',
-    context: 'sidebar',
-    identifier: 'sidebar.project-settings.memory',
-    isNuxtUI: true,
-});
+const resourceInputTheme = projectControl('input', 'sidebar.project-content.field', false);
+const resourceTextareaTheme = projectControl('textarea', 'sidebar.project-content.field', false);
+const resourceSelectTheme = projectControl('select', 'sidebar.project-content.field', false);
+const resourceActionTheme = projectControl('button', 'sidebar.project-content.action');
+const resourceSaveTheme = projectControl('button', 'sidebar.project-content.save');
+const sourceMenuItemTheme = projectControl('button', 'sidebar.project-content.source-menu-item');
+const sourcePopoverTheme = projectControl('popover', 'sidebar.project-content.source-menu');
+const memoryMenuTheme = projectControl('dropdownmenu', 'sidebar.project-content.memory-menu');
+const memoryActionsTheme = projectControl('button', 'sidebar.project-content.memory-actions');
+
+const instructionsTheme = projectControl('textarea', 'sidebar.project-settings.instructions');
+const repositoriesTheme = projectControl('textarea', 'sidebar.project-settings.repositories');
+const modelTheme = projectControl('selectmenu', 'sidebar.project-settings.model');
+const toolSearchTheme = projectControl('input', 'sidebar.project-settings.tool-search');
+const permissionTheme = projectControl('select', 'sidebar.project-settings.permission');
+const saveTheme = projectControl('button', 'sidebar.project-settings.save');
+const discardTheme = projectControl('button', 'sidebar.project-settings.discard');
+const actionTheme = projectControl('button', 'sidebar.project-settings.action');
+const removeTheme = projectControl('button', 'sidebar.project-settings.remove');
+const memoryTheme = projectControl('switch', 'sidebar.project-settings.memory');
 const sourceInput = ref<'' | 'note' | 'document' | 'file'>('');
 const sourceDestination = shallowRef<ExplorerFolderRow>();
 const sourceMenuOpen = ref(false);
@@ -291,6 +203,26 @@ const memory = ref('');
 const documentId = ref('');
 const fileId = ref('');
 const files = ref<Post[]>([]);
+const existingSource = computed(() => {
+    if (sourceInput.value === 'document') return {
+        title: 'Add an OR3 document', label: 'Existing OR3 document',
+        placeholder: 'Choose an OR3 document', action: 'Add document',
+        choices: documents.value, submit: addSelectedDocument,
+    };
+    if (sourceInput.value === 'file') return {
+        title: sourceDestination.value ? 'Add a saved file in ' + sourceDestination.value.payload.name : 'Add a saved file',
+        label: 'Existing workspace file', placeholder: 'Choose a saved file', action: 'Add saved file',
+        choices: files.value, submit: addSelectedFile,
+    };
+    return null;
+});
+const existingSourceId = computed({
+    get: () => sourceInput.value === 'document' ? documentId.value : fileId.value,
+    set(value: string) {
+        if (sourceInput.value === 'document') documentId.value = value;
+        else if (sourceInput.value === 'file') fileId.value = value;
+    },
+});
 const busy = ref(false);
 const error = ref('');
 const toast = useToast();
@@ -1417,7 +1349,7 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                             @change="uploadFiles"
                         />
                         <UPopover
-                            v-bind="sourcePopoverTheme"
+                            v-bind="sourcePopoverTheme.props"
                             v-model:open="sourceMenuOpen"
                             :content="{
                                 align: 'start',
@@ -1432,11 +1364,8 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                                 class="project-start theme-btn"
                                 color="neutral"
                                 :disabled="busy"
-                                v-bind="resourceSaveTheme"
-                                v-theme="{
-                                    identifier: 'sidebar.project-content.save',
-                                    context: 'sidebar',
-                                }"
+                                v-bind="resourceSaveTheme.props"
+                                v-theme="resourceSaveTheme.target"
                             />
                             <template #content>
                                 <div class="or3-action-menu p-1 w-56">
@@ -1447,11 +1376,8 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                                         color="neutral"
                                         variant="ghost"
                                         class="w-full justify-start"
-                                        v-bind="sourceMenuItemTheme"
-                                        v-theme="{
-                                            identifier: 'sidebar.project-content.source-menu-item',
-                                            context: 'sidebar',
-                                        }"
+                                        v-bind="sourceMenuItemTheme.props"
+                                        v-theme="sourceMenuItemTheme.target"
                                         @click="
                                             sourceMenuOpen = false;
                                             replace = undefined;
@@ -1464,11 +1390,8 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                                         color="neutral"
                                         variant="ghost"
                                         class="w-full justify-start"
-                                        v-bind="sourceMenuItemTheme"
-                                        v-theme="{
-                                            identifier: 'sidebar.project-content.source-menu-item',
-                                            context: 'sidebar',
-                                        }"
+                                        v-bind="sourceMenuItemTheme.props"
+                                        v-theme="sourceMenuItemTheme.target"
                                         @click="chooseSource('note')"
                                     />
                                     <UButton
@@ -1477,11 +1400,8 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                                         color="neutral"
                                         variant="ghost"
                                         class="w-full justify-start"
-                                        v-bind="sourceMenuItemTheme"
-                                        v-theme="{
-                                            identifier: 'sidebar.project-content.source-menu-item',
-                                            context: 'sidebar',
-                                        }"
+                                        v-bind="sourceMenuItemTheme.props"
+                                        v-theme="sourceMenuItemTheme.target"
                                         @click="chooseSource('document')"
                                     />
                                     <UButton
@@ -1490,11 +1410,8 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                                         color="neutral"
                                         variant="ghost"
                                         class="w-full justify-start"
-                                        v-bind="sourceMenuItemTheme"
-                                        v-theme="{
-                                            identifier: 'sidebar.project-content.source-menu-item',
-                                            context: 'sidebar',
-                                        }"
+                                        v-bind="sourceMenuItemTheme.props"
+                                        v-theme="sourceMenuItemTheme.target"
                                         @click="chooseSource('file')"
                                     />
                                 </div>
@@ -1508,11 +1425,8 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                         >
                             <h2 class="font-semibold text-xs">Write a note</h2>
                             <input
-                                v-bind="resourceInputTheme"
-                                v-theme="{
-                                    identifier: 'sidebar.project-content.field',
-                                    context: 'sidebar',
-                                }"
+                                v-bind="resourceInputTheme.props"
+                                v-theme="resourceInputTheme.target"
                                 v-model="noteTitle"
                                 aria-label="Note title"
                                 placeholder="Note title"
@@ -1521,11 +1435,8 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                                 maxlength="500"
                                 required
                             /><textarea
-                                v-bind="resourceTextareaTheme"
-                                v-theme="{
-                                    identifier: 'sidebar.project-content.field',
-                                    context: 'sidebar',
-                                }"
+                                v-bind="resourceTextareaTheme.props"
+                                v-theme="resourceTextareaTheme.target"
                                 v-model="noteText"
                                 aria-label="Note text"
                                 placeholder="Write your note…"
@@ -1539,51 +1450,43 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                                     label="Cancel"
                                     color="neutral"
                                     variant="ghost"
-                                    v-bind="resourceActionTheme"
-                                    v-theme="{
-                                        identifier: 'sidebar.project-content.action',
-                                        context: 'sidebar',
-                                    }"
+                                    v-bind="resourceActionTheme.props"
+                                    v-theme="resourceActionTheme.target"
                                     @click="sourceInput = ''"
                                 /><UButton
                                     type="submit"
                                     label="Add note"
                                     :disabled="busy"
-                                    v-bind="resourceSaveTheme"
-                                    v-theme="{
-                                        identifier: 'sidebar.project-content.save',
-                                        context: 'sidebar',
-                                    }"
+                                    v-bind="resourceSaveTheme.props"
+                                    v-theme="resourceSaveTheme.target"
                                 />
                             </div>
                         </form>
                         <form
-                            v-if="sourceInput === 'document'"
+                            v-if="existingSource"
+                            :key="sourceInput"
                             ref="sourceForm"
                             class="project-editor space-y-3"
-                            @submit.prevent="run(addSelectedDocument)"
+                            @submit.prevent="existingSource && run(existingSource.submit)"
                         >
                             <h2 class="font-semibold text-xs">
-                                Add an OR3 document
+                                {{ existingSource.title }}
                             </h2>
                             <select
-                                v-bind="resourceSelectTheme"
-                                v-theme="{
-                                    identifier: 'sidebar.project-content.field',
-                                    context: 'sidebar',
-                                }"
-                                v-model="documentId"
-                                aria-label="Existing OR3 document"
+                                v-bind="resourceSelectTheme.props"
+                                v-theme="resourceSelectTheme.target"
+                                v-model="existingSourceId"
+                                :aria-label="existingSource.label"
                                 class="project-input"
                                 required
                             >
-                                <option value="">Choose an OR3 document</option>
+                                <option value="">{{ existingSource.placeholder }}</option>
                                 <option
-                                    v-for="doc in documents"
-                                    :key="doc.id"
-                                    :value="doc.id"
+                                    v-for="item in existingSource.choices"
+                                    :key="item.id"
+                                    :value="item.id"
                                 >
-                                    {{ doc.title }}
+                                    {{ item.title }}
                                 </option>
                             </select>
                             <div class="flex justify-end gap-2">
@@ -1591,73 +1494,15 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                                     label="Cancel"
                                     color="neutral"
                                     variant="ghost"
-                                    v-bind="resourceActionTheme"
-                                    v-theme="{
-                                        identifier: 'sidebar.project-content.action',
-                                        context: 'sidebar',
-                                    }"
+                                    v-bind="resourceActionTheme.props"
+                                    v-theme="resourceActionTheme.target"
                                     @click="sourceInput = ''"
                                 /><UButton
                                     type="submit"
-                                    label="Add document"
+                                    :label="existingSource.action"
                                     :disabled="busy"
-                                    v-bind="resourceSaveTheme"
-                                    v-theme="{
-                                        identifier: 'sidebar.project-content.save',
-                                        context: 'sidebar',
-                                    }"
-                                />
-                            </div>
-                        </form>
-                        <form
-                            v-if="sourceInput === 'file'"
-                            ref="sourceForm"
-                            class="project-editor space-y-3"
-                            @submit.prevent="run(addSelectedFile)"
-                        >
-                            <h2 class="font-semibold text-xs">
-                                {{ sourceDestination ? 'Add a saved file in ' + sourceDestination.payload.name : 'Add a saved file' }}
-                            </h2>
-                            <select
-                                v-bind="resourceSelectTheme"
-                                v-theme="{
-                                    identifier: 'sidebar.project-content.field',
-                                    context: 'sidebar',
-                                }"
-                                v-model="fileId"
-                                aria-label="Existing workspace file"
-                                class="project-input"
-                                required
-                            >
-                                <option value="">Choose a saved file</option>
-                                <option
-                                    v-for="file in files"
-                                    :key="file.id"
-                                    :value="file.id"
-                                >
-                                    {{ file.title }}
-                                </option>
-                            </select>
-                            <div class="flex justify-end gap-2">
-                                <UButton
-                                    label="Cancel"
-                                    color="neutral"
-                                    variant="ghost"
-                                    v-bind="resourceActionTheme"
-                                    v-theme="{
-                                        identifier: 'sidebar.project-content.action',
-                                        context: 'sidebar',
-                                    }"
-                                    @click="sourceInput = ''"
-                                /><UButton
-                                    type="submit"
-                                    label="Add saved file"
-                                    :disabled="busy"
-                                    v-bind="resourceSaveTheme"
-                                    v-theme="{
-                                        identifier: 'sidebar.project-content.save',
-                                        context: 'sidebar',
-                                    }"
+                                    v-bind="resourceSaveTheme.props"
+                                    v-theme="resourceSaveTheme.target"
                                 />
                             </div>
                         </form>
@@ -1719,11 +1564,8 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                                     color="neutral"
                                     variant="ghost"
                                     size="xs"
-                                    v-bind="resourceActionTheme"
-                                    v-theme="{
-                                        identifier: 'sidebar.project-content.action',
-                                        context: 'sidebar',
-                                    }"
+                                    v-bind="resourceActionTheme.props"
+                                    v-theme="resourceActionTheme.target"
                                     @click="
                                         run(() =>
                                             showRevision(
@@ -1757,11 +1599,8 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                             <label
                                 class="flex items-center gap-2 text-xs project-muted"
                                 >Context<select
-                                    v-bind="resourceSelectTheme"
-                                    v-theme="{
-                                        identifier: 'sidebar.project-content.field',
-                                        context: 'sidebar',
-                                    }"
+                                    v-bind="resourceSelectTheme.props"
+                                    v-theme="resourceSelectTheme.target"
                                     :disabled="busy"
                                     :value="source.value.mode"
                                     class="project-input flex-1!"
@@ -1832,11 +1671,8 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                                             color="neutral"
                                             variant="ghost"
                                             label="Preview revision"
-                                            v-bind="resourceActionTheme"
-                                            v-theme="{
-                                                identifier: 'sidebar.project-content.action',
-                                                context: 'sidebar',
-                                            }"
+                                            v-bind="resourceActionTheme.props"
+                                            v-theme="resourceActionTheme.target"
                                             @click="
                                                 run(() =>
                                                     showRevision(
@@ -1850,11 +1686,8 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                                             color="neutral"
                                             variant="ghost"
                                             label="Download original"
-                                            v-bind="resourceActionTheme"
-                                            v-theme="{
-                                                identifier: 'sidebar.project-content.action',
-                                                context: 'sidebar',
-                                            }"
+                                            v-bind="resourceActionTheme.props"
+                                            v-theme="resourceActionTheme.target"
                                             @click="
                                                 run(() =>
                                                     download(
@@ -1873,11 +1706,8 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                                             :disabled="busy"
                                             color="neutral"
                                             variant="ghost"
-                                            v-bind="resourceActionTheme"
-                                            v-theme="{
-                                                identifier: 'sidebar.project-content.action',
-                                                context: 'sidebar',
-                                            }"
+                                            v-bind="resourceActionTheme.props"
+                                            v-theme="resourceActionTheme.target"
                                             @click="
                                                 run(() =>
                                                     processProjectSource(
@@ -1902,11 +1732,8 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                                         :disabled="busy"
                                         color="neutral"
                                         variant="outline"
-                                        v-bind="resourceActionTheme"
-                                        v-theme="{
-                                            identifier: 'sidebar.project-content.action',
-                                            context: 'sidebar',
-                                        }"
+                                        v-bind="resourceActionTheme.props"
+                                        v-theme="resourceActionTheme.target"
                                         @click="
                                             replace = source;
                                             upload?.click();
@@ -1915,11 +1742,8 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                                         label="Remove knowledge"
                                         color="neutral"
                                         variant="ghost"
-                                        v-bind="resourceActionTheme"
-                                        v-theme="{
-                                            identifier: 'sidebar.project-content.action',
-                                            context: 'sidebar',
-                                        }"
+                                        v-bind="resourceActionTheme.props"
+                                        v-theme="resourceActionTheme.target"
                                         @click="
                                             run(() =>
                                                 deleteProjectRecord(
@@ -1985,11 +1809,8 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                                     variant="ghost"
                                     color="neutral"
                                     :disabled="busy"
-                                    v-bind="resourceActionTheme"
-                                    v-theme="{
-                                        identifier: 'sidebar.project-content.action',
-                                        context: 'sidebar',
-                                    }"
+                                    v-bind="resourceActionTheme.props"
+                                    v-theme="resourceActionTheme.target"
                                     @click="startMemory"
                                 />
                             </div>
@@ -2002,11 +1823,8 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                                     New memory
                                 </h3>
                                 <textarea
-                                    v-bind="resourceTextareaTheme"
-                                    v-theme="{
-                                        identifier: 'sidebar.project-content.field',
-                                        context: 'sidebar',
-                                    }"
+                                    v-bind="resourceTextareaTheme.props"
+                                    v-theme="resourceTextareaTheme.target"
                                     ref="newMemoryInput"
                                     v-model="memory"
                                     class="project-input"
@@ -2021,11 +1839,8 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                                         label="Cancel"
                                         color="neutral"
                                         variant="ghost"
-                                        v-bind="resourceActionTheme"
-                                        v-theme="{
-                                            identifier: 'sidebar.project-content.action',
-                                            context: 'sidebar',
-                                        }"
+                                        v-bind="resourceActionTheme.props"
+                                        v-theme="resourceActionTheme.target"
                                         @click="
                                             creatingMemory = false;
                                             memory = '';
@@ -2035,11 +1850,8 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                                         type="submit"
                                         label="Save memory"
                                         :disabled="busy || !memory.trim()"
-                                        v-bind="resourceSaveTheme"
-                                        v-theme="{
-                                            identifier: 'sidebar.project-content.save',
-                                            context: 'sidebar',
-                                        }"
+                                        v-bind="resourceSaveTheme.props"
+                                        v-theme="resourceSaveTheme.target"
                                     />
                                 </div>
                             </form>
@@ -2071,7 +1883,7 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                                 }"
                             >
                                 <UDropdownMenu
-                                    v-bind="memoryMenuTheme"
+                                    v-bind="memoryMenuTheme.props"
                                     v-if="
                                         editingMemory?.record.row.id !==
                                         record.row.id
@@ -2126,11 +1938,8 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                                         size="xs"
                                         color="neutral"
                                         variant="ghost"
-                                        v-bind="memoryActionsTheme"
-                                        v-theme="{
-                                            identifier: 'sidebar.project-content.memory-actions',
-                                            context: 'sidebar',
-                                        }"
+                                        v-bind="memoryActionsTheme.props"
+                                        v-theme="memoryActionsTheme.target"
                                     />
                                 </UDropdownMenu>
                                 <form
@@ -2142,11 +1951,8 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                                     @submit.prevent="run(saveMemoryEdit)"
                                 >
                                     <textarea
-                                        v-bind="resourceTextareaTheme"
-                                        v-theme="{
-                                            identifier: 'sidebar.project-content.field',
-                                            context: 'sidebar',
-                                        }"
+                                        v-bind="resourceTextareaTheme.props"
+                                        v-theme="resourceTextareaTheme.target"
                                         v-model="editingMemory.text"
                                         aria-label="Edit saved memory"
                                         class="project-input"
@@ -2159,22 +1965,16 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                                             label="Cancel"
                                             color="neutral"
                                             variant="ghost"
-                                            v-bind="resourceActionTheme"
-                                            v-theme="{
-                                                identifier: 'sidebar.project-content.action',
-                                                context: 'sidebar',
-                                            }"
+                                            v-bind="resourceActionTheme.props"
+                                            v-theme="resourceActionTheme.target"
                                             @click="editingMemory = null"
                                         />
                                         <UButton
                                             type="submit"
                                             label="Save changes"
                                             :disabled="busy"
-                                            v-bind="resourceSaveTheme"
-                                            v-theme="{
-                                                identifier: 'sidebar.project-content.save',
-                                                context: 'sidebar',
-                                            }"
+                                            v-bind="resourceSaveTheme.props"
+                                            v-theme="resourceSaveTheme.target"
                                         />
                                     </div>
                                 </form>
@@ -2208,11 +2008,8 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                                     :ui="{ base: 'project-input mt-0! ring-0' }"
                                     size="sm"
                                     color="neutral"
-                                    v-bind="instructionsTheme"
-                                    v-theme="{
-                                        identifier: 'sidebar.project-settings.instructions',
-                                        context: 'sidebar',
-                                    }"
+                                    v-bind="instructionsTheme.props"
+                                    v-theme="instructionsTheme.target"
                                     placeholder="Tone, goals, or guidelines to keep in mind…"
                                     :maxlength="16000"
                                     :rows="4"
@@ -2240,11 +2037,8 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                                     class="w-full min-w-0"
                                     size="sm"
                                     color="neutral"
-                                    v-bind="modelTheme"
-                                    v-theme="{
-                                        identifier: 'sidebar.project-settings.model',
-                                        context: 'sidebar',
-                                    }"
+                                    v-bind="modelTheme.props"
+                                    v-theme="modelTheme.target"
                                     @update:model-value="
                                         settings.default_model =
                                             $event === chatDefaultModel
@@ -2285,11 +2079,8 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                                 :ui="{
                                     base: 'border-0! bg-[var(--md-surface-container-low)]! focus-visible:outline-2 focus-visible:outline-[var(--md-primary)]',
                                 }"
-                                v-bind="toolSearchTheme"
-                                v-theme="{
-                                    identifier: 'sidebar.project-settings.tool-search',
-                                    context: 'sidebar',
-                                }"
+                                v-bind="toolSearchTheme.props"
+                                v-theme="toolSearchTheme.target"
                             />
                             <details
                                 v-for="group in toolGroups"
@@ -2358,11 +2149,8 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                                                 base: 'border-0! bg-transparent! shadow-none! min-h-8',
                                                 content: 'w-56! max-w-[calc(100vw-2rem)]!',
                                             }"
-                                            v-bind="permissionTheme"
-                                            v-theme="{
-                                                identifier: 'sidebar.project-settings.permission',
-                                                context: 'sidebar',
-                                            }"
+                                            v-bind="permissionTheme.props"
+                                            v-theme="permissionTheme.target"
                                             @update:model-value="
                                                 toolMode(
                                                     tool.definition.function
@@ -2438,11 +2226,8 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                                                 :ui="{ base: 'project-input mt-0! ring-0' }"
                                                 size="sm"
                                                 color="neutral"
-                                                v-bind="repositoriesTheme"
-                                                v-theme="{
-                                                    identifier: 'sidebar.project-settings.repositories',
-                                                    context: 'sidebar',
-                                                }"
+                                                v-bind="repositoriesTheme.props"
+                                                v-theme="repositoriesTheme.target"
                                                 placeholder="owner/repository"
                                                 :rows="2"
                                                 @update:model-value="
@@ -2478,11 +2263,8 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                                             color="neutral"
                                             variant="ghost"
                                             size="xs"
-                                            v-bind="actionTheme"
-                                            v-theme="{
-                                                identifier: 'sidebar.project-settings.action',
-                                                context: 'sidebar',
-                                            }"
+                                            v-bind="actionTheme.props"
+                                            v-theme="actionTheme.target"
                                             @click="
                                                 setToolResources(
                                                     tool.definition.function
@@ -2634,11 +2416,8 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                                     size="xs"
                                     color="neutral"
                                     variant="outline"
-                                    v-bind="actionTheme"
-                                    v-theme="{
-                                        identifier: 'sidebar.project-settings.action',
-                                        context: 'sidebar',
-                                    }"
+                                    v-bind="actionTheme.props"
+                                    v-theme="actionTheme.target"
                                     :disabled="busy || dirty || !existingChatId"
                                 />
                             </form>
@@ -2687,11 +2466,8 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                                     "
                                     :disabled="busy || dirty"
                                     size="xs"
-                                    v-bind="memoryTheme"
-                                    v-theme="{
-                                        identifier: 'sidebar.project-settings.memory',
-                                        context: 'sidebar',
-                                    }"
+                                    v-bind="memoryTheme.props"
+                                    v-theme="memoryTheme.target"
                                     @update:model-value="
                                         run(() => exclude(chat))
                                     "
@@ -2704,11 +2480,8 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                                         variant="ghost"
                                         size="xs"
                                         square
-                                        v-bind="removeTheme"
-                                        v-theme="{
-                                            identifier: 'sidebar.project-settings.remove',
-                                            context: 'sidebar',
-                                        }"
+                                        v-bind="removeTheme.props"
+                                        v-theme="removeTheme.target"
                                         :disabled="busy || dirty"
                                         @click="
                                             run(() =>
@@ -2742,11 +2515,8 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                         color="neutral"
                         variant="ghost"
                         size="xs"
-                        v-bind="discardTheme"
-                        v-theme="{
-                            identifier: 'sidebar.project-settings.discard',
-                            context: 'sidebar',
-                        }"
+                        v-bind="discardTheme.props"
+                        v-theme="discardTheme.target"
                         :disabled="busy"
                         @click="discardSettings"
                     />
@@ -2757,11 +2527,8 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                         color="neutral"
                         size="xs"
                         class="project-settings-save"
-                        v-bind="saveTheme"
-                        v-theme="{
-                            identifier: 'sidebar.project-settings.save',
-                            context: 'sidebar',
-                        }"
+                        v-bind="saveTheme.props"
+                        v-theme="saveTheme.target"
                         :disabled="busy || !dirty"
                         :loading="busy"
                     />

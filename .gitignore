@@ -1,4 +1,7 @@
 # Nuxt dev/build outputs
+/public/themes/blank.css
+/public/themes/cyberpunk.css
+/public/themes/retro.css
 .output
 .data
 .nuxt

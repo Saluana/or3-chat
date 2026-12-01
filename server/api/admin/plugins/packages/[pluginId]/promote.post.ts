@@ -1,4 +1,5 @@
-import { createError, defineEventHandler, getRouterParam, readBody } from 'h3';
+import { readPluginPackageMutation } from '../../../../../admin/input';
+import { createError, defineEventHandler } from 'h3';
 import { z } from 'zod';
 import { requireAdminApiContext } from '../../../../../admin/api';
 import { resolveAdminWorkspaceTarget } from '../../../../../admin/workspace-target';
@@ -33,12 +34,8 @@ export default defineEventHandler(async (event) => {
         mutation: true,
         superAdminOnly: true,
     });
-    const pluginId = getRouterParam(event, 'pluginId');
-    const body = BodySchema.safeParse(await readBody(event));
-    if (!pluginId || !body.success) {
-        throw createError({ statusCode: 400, statusMessage: 'Invalid request' });
-    }
-    const workspaceId = resolveAdminWorkspaceTarget(context, body.data.workspaceId);
+    const { pluginId, body } = await readPluginPackageMutation(event, BodySchema);
+    const workspaceId = resolveAdminWorkspaceTarget(context, body.workspaceId);
     const services = pluginPackageServices(getWorkspaceSettingsStore(event));
 
     // A candidate staged by an install operation belongs to that operation: the
@@ -67,7 +64,7 @@ export default defineEventHandler(async (event) => {
         });
     const owned = operations.find(
         (operation) =>
-            operation.candidateDigest === body.data.candidateDigest &&
+            operation.candidateDigest === body.candidateDigest &&
             operation.status !== 'completed' &&
             operation.status !== 'canceled'
     );
@@ -81,7 +78,7 @@ export default defineEventHandler(async (event) => {
     // The instance-wide preflight protects every enabled workspace, whatever
     // created the candidate: one selected version is shared by all of them.
     const candidateManifest = await readPackageManifest(
-        services.packages.packagePath(pluginId, body.data.candidateDigest as `sha256-${string}`)
+        services.packages.packagePath(pluginId, body.candidateDigest as `sha256-${string}`)
     ).catch(() => null);
     if (!candidateManifest) {
         throw createError({
@@ -89,8 +86,8 @@ export default defineEventHandler(async (event) => {
             statusMessage: 'The stored candidate package is unreadable.',
         });
     }
-    const localAdmission = await readLocalAdmission(pluginId, body.data.candidateDigest);
-    const adminUpload = await readAdminUploadProvenance(pluginId, body.data.candidateDigest);
+    const localAdmission = await readLocalAdmission(pluginId, body.candidateDigest);
+    const adminUpload = await readAdminUploadProvenance(pluginId, body.candidateDigest);
     const explicitAdmission = Boolean(localAdmission || adminUpload);
     const signed = explicitAdmission ? null : await signedRelease(pluginId, candidateManifest.version).catch((error) => {
         const refusal = error as { code?: string; retryable?: boolean };
@@ -100,12 +97,12 @@ export default defineEventHandler(async (event) => {
             data: { code: refusal.code ?? 'registry-unreachable' },
         });
     });
-    if (signed && signed.packageTreeSha256 !== body.data.candidateDigest) {
+    if (signed && signed.packageTreeSha256 !== body.candidateDigest) {
         throw createError({ statusCode: 409, statusMessage: 'The staged package no longer matches the signed release.' });
     }
     const candidateGrant = await packageGrantCandidate({
-        packagePath: services.packages.packagePath(pluginId, body.data.candidateDigest as `sha256-${string}`),
-        packageDigest: body.data.candidateDigest as `sha256-${string}`,
+        packagePath: services.packages.packagePath(pluginId, body.candidateDigest as `sha256-${string}`),
+        packageDigest: body.candidateDigest as `sha256-${string}`,
     });
     if (signed && candidateGrant.authoritySha256 !== signed.authoritySha256) {
         throw createError({ statusCode: 409, statusMessage: 'The staged package authority differs from the signed release.' });
@@ -133,14 +130,14 @@ export default defineEventHandler(async (event) => {
     const result = await services.promotion.promote({
         pluginId,
         workspaceId,
-        expectedCandidateDigest: body.data.candidateDigest as `sha256-${string}`,
+        expectedCandidateDigest: body.candidateDigest as `sha256-${string}`,
         preflightWorkspaces: () => acquisition.preflightWorkspaces(pluginId, candidateGrant, {
             operationId: 'direct-promotion', includeWorkspaceId: workspaceId,
         }),
         verifySiteApproval: async () => explicitAdmission ||
             isSiteReleaseStillApproved(pluginId, {
                 version: candidateManifest.version,
-                packageTreeSha256: body.data.candidateDigest as `sha256-${string}`,
+                packageTreeSha256: body.candidateDigest as `sha256-${string}`,
                 ...(signed ? { releaseId: signed.releaseId, authoritySha256: signed.authoritySha256 } : {}),
             }),
         storedStateVersion: await services.migration.getStateVersion(workspaceId, pluginId),
@@ -187,7 +184,7 @@ export default defineEventHandler(async (event) => {
                         services.settings,
                         targetWorkspaceId,
                         pluginId,
-                        body.data.candidateDigest,
+                        body.candidateDigest,
                         'direct-promotion',
                         // Inherit from the verified running version (the
                         // recovered previous when current is unreadable), never
@@ -220,11 +217,11 @@ export default defineEventHandler(async (event) => {
         if (!result.wasInstalled) {
             try {
                 await services.packages.runPluginOperation(pluginId, async () => {
-                    if (!await readLocalAdmission(pluginId, body.data.candidateDigest) &&
-                        !await readAdminUploadProvenance(pluginId, body.data.candidateDigest) &&
+                    if (!await readLocalAdmission(pluginId, body.candidateDigest) &&
+                        !await readAdminUploadProvenance(pluginId, body.candidateDigest) &&
                         !await isSiteReleaseStillApproved(pluginId, {
                             version: candidateManifest.version,
-                            packageTreeSha256: body.data.candidateDigest as `sha256-${string}`,
+                            packageTreeSha256: body.candidateDigest as `sha256-${string}`,
                         })) {
                         throw createError({ statusCode: 409, statusMessage: 'Site approval changed before workspace enablement.' });
                     }
@@ -244,7 +241,7 @@ export default defineEventHandler(async (event) => {
             await event.context.adminHooks?.doAction('admin.plugin:action:promoted', {
                 id: pluginId,
                 workspaceId,
-                packageDigest: body.data.candidateDigest,
+                packageDigest: body.candidateDigest,
             });
         } catch {
             console.warn('[plugin-promotion] Post-commit admin hook failed', { pluginId });

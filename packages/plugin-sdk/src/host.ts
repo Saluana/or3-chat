@@ -1,3 +1,4 @@
+import { readonlySet } from './context-utils';
 import type { PluginSettingsClient, PluginStorageClient } from './clients';
 import {
     createUnsupportedPluginClients,
@@ -46,27 +47,6 @@ export interface CreateHostPluginContextInput {
     readonly clients: HostPluginClientFactories;
     readonly onCleanup: (callback: () => void | Promise<void>) => void;
     readonly onActivate: (callback: () => void | Promise<void>) => void;
-}
-
-function readonlySet<T>(values: readonly T[]): ReadonlySet<T> {
-    const set = new Set(values);
-    const facade = {
-        get size() {
-            return set.size;
-        },
-        has: (value: T) => set.has(value),
-        forEach: (
-            callback: (value: T, value2: T, set: ReadonlySet<T>) => void,
-            thisArg?: unknown
-        ) => {
-            set.forEach((value) => callback.call(thisArg, value, value, facade));
-        },
-        entries: () => set.entries(),
-        keys: () => set.keys(),
-        values: () => set.values(),
-        [Symbol.iterator]: () => set[Symbol.iterator](),
-    } as ReadonlySet<T>;
-    return Object.freeze(facade);
 }
 
 /** Host-only construction boundary that closes identity over every mediated client. */

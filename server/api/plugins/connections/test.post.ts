@@ -1,11 +1,6 @@
 import { createError, defineEventHandler } from 'h3';
 import { EXTENSIONS_BASE_DIR } from '../../../admin/extensions/paths';
-import { getWorkspaceSettingsStore } from '../../../admin/stores/registry';
-import {
-    ImmutablePluginPackageStore,
-    PluginPackageStoreError,
-} from '../../../admin/plugins/package-store';
-import { PackageOperationLockError } from '../../../admin/plugins/package-operation-lock';
+import { requireSetupOperationBinding, runSetupMutation } from '../../../utils/plugins/setup/mutation';
 import {
     readConnectionBody,
     requireConnectionApiContext,
@@ -19,10 +14,7 @@ import {
     toConnectionDispatchPolicy,
 } from '../../../utils/plugins/setup/load-descriptors';
 import { resolveSetupTestTarget } from '../../../utils/plugins/setup/test-target';
-import {
-    bindCandidateOperation,
-    resolvePluginPackage,
-} from '../../../utils/plugins/setup/discovery';
+import { resolvePluginPackage } from '../../../utils/plugins/setup/discovery';
 
 type TestBody = {
     readonly ref?: unknown;
@@ -77,120 +69,84 @@ export default defineEventHandler(async (event) => {
         });
     }
 
-    const packages = new ImmutablePluginPackageStore(EXTENSIONS_BASE_DIR);
-    try {
-        return await packages.runPluginOperation(pluginId, async () => {
-            const resolved = await context.service.resolve({
-                ref,
-                pluginId,
-                workspaceId: context.workspaceId,
-                ownerUserId: context.userId,
-            });
-            if (resolved.status === 'denied') {
-                throw createError({ statusCode: 403, statusMessage: resolved.message });
-            }
-            const connection = resolved.connection;
-            const provider = requireConnectionProvider(connection.providerId);
-
-            const selection = await resolvePluginPackage(
-                pluginId,
-                EXTENSIONS_BASE_DIR,
-                'auto'
-            );
-            if (!selection) {
-                throw createError({
-                    statusCode: 404,
-                    statusMessage: 'Plugin is not installed',
-                });
-            }
-            if (selection.status === 'blocked' || !selection.path) {
-                throw createError({
-                    statusCode: 409,
-                    statusMessage: 'The selected plugin package is blocked or inactive.',
-                    data: { code: 'plugin-package-blocked', issues: selection.issues },
-                });
-            }
-            if (
-                expectedPackageDigest !== null &&
-                selection.digest !== expectedPackageDigest
-            ) {
-                throw createError({
-                    statusCode: 409,
-                    statusMessage:
-                        'The package changed since this setup page was loaded. Reload and try again.',
-                    data: { code: 'setup-package-conflict' },
-                });
-            }
-            if (selection.status === 'candidate' && selection.digest !== null) {
-                const binding = await bindCandidateOperation({
-                    pluginId,
-                    workspaceId: context.workspaceId,
-                    candidateDigest: selection.digest,
-                    requestedOperationId,
-                    settingsStore: getWorkspaceSettingsStore(event),
-                });
-                if (!binding.ok) {
-                    throw createError({
-                        statusCode: 409,
-                        statusMessage: binding.message,
-                        data: { code: binding.code },
-                    });
-                }
-            } else if (requestedOperationId !== null) {
-                throw createError({
-                    statusCode: 409,
-                    statusMessage:
-                        'The requested install candidate is no longer pending.',
-                    data: { code: 'setup-operation-conflict' },
-                });
-            }
-            const descriptors = await loadPackageDescriptors({
-                extensionsBaseDir: EXTENSIONS_BASE_DIR,
-                packagePath: selection.path,
-            });
-            if (!descriptors.setup) {
-                throw createError({
-                    statusCode: 409,
-                    statusMessage: 'The package setup descriptor is unavailable',
-                });
-            }
-
-            const target = resolveSetupTestTarget({
-                setup: descriptors.setup,
-                policy: descriptors.policy,
-                provider,
-                slotId: connection.slotId,
-            });
-            if (!target.ok) {
-                throw createError({ statusCode: 409, statusMessage: target.message });
-            }
-
-            return await runConnectionSetupTest({
-                service: context.service,
-                provider,
-                ref,
-                pluginId,
-                workspaceId: context.workspaceId,
-                ownerUserId: context.userId,
-                operationId: target.target.operationId,
-                url: target.target.url,
-                deadlineMs: target.target.deadlineMs,
-                transport: createFetchConnectionTransport(),
-                policy: toConnectionDispatchPolicy(descriptors.policy),
-            });
+    return await runSetupMutation(pluginId, async () => {
+        const resolved = await context.service.resolve({
+            ref,
+            pluginId,
+            workspaceId: context.workspaceId,
+            ownerUserId: context.userId,
         });
-    } catch (error) {
-        if (error instanceof PackageOperationLockError) {
+        if (resolved.status === 'denied') {
+            throw createError({ statusCode: 403, statusMessage: resolved.message });
+        }
+        const connection = resolved.connection;
+        const provider = requireConnectionProvider(connection.providerId);
+
+        const selection = await resolvePluginPackage(
+            pluginId,
+            EXTENSIONS_BASE_DIR,
+            'auto'
+        );
+        if (!selection) {
+            throw createError({
+                statusCode: 404,
+                statusMessage: 'Plugin is not installed',
+            });
+        }
+        if (selection.status === 'blocked' || !selection.path) {
+            throw createError({
+                statusCode: 409,
+                statusMessage: 'The selected plugin package is blocked or inactive.',
+                data: { code: 'plugin-package-blocked', issues: selection.issues },
+            });
+        }
+        if (
+            expectedPackageDigest !== null &&
+            selection.digest !== expectedPackageDigest
+        ) {
             throw createError({
                 statusCode: 409,
                 statusMessage:
-                    'The package is being updated right now. Retry once the operation finishes.',
-                data: { code: 'setup-package-busy' },
+                    'The package changed since this setup page was loaded. Reload and try again.',
+                data: { code: 'setup-package-conflict' },
             });
         }
-        if (error instanceof PluginPackageStoreError && error.code === 'invalid-plugin-id') {
-            throw createError({ statusCode: 400, statusMessage: 'pluginId is invalid' });
+        await requireSetupOperationBinding(
+            event, selection, pluginId, context.workspaceId, requestedOperationId
+        );
+        const descriptors = await loadPackageDescriptors({
+            extensionsBaseDir: EXTENSIONS_BASE_DIR,
+            packagePath: selection.path,
+        });
+        if (!descriptors.setup) {
+            throw createError({
+                statusCode: 409,
+                statusMessage: 'The package setup descriptor is unavailable',
+            });
         }
-        throw error;
-    }
+
+        const target = resolveSetupTestTarget({
+            setup: descriptors.setup,
+            policy: descriptors.policy,
+            provider,
+            slotId: connection.slotId,
+        });
+        if (!target.ok) {
+            throw createError({ statusCode: 409, statusMessage: target.message });
+        }
+
+        return await runConnectionSetupTest({
+            service: context.service,
+            provider,
+            ref,
+            pluginId,
+            workspaceId: context.workspaceId,
+            ownerUserId: context.userId,
+            operationId: target.target.operationId,
+            url: target.target.url,
+            deadlineMs: target.target.deadlineMs,
+            transport: createFetchConnectionTransport(),
+            policy: toConnectionDispatchPolicy(descriptors.policy),
+        });
+    });
 });

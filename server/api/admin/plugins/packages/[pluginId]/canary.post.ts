@@ -1,4 +1,5 @@
-import { createError, defineEventHandler, getRouterParam, readBody } from 'h3';
+import { readPluginPackageMutation } from '../../../../../admin/input';
+import { createError, defineEventHandler } from 'h3';
 import { z } from 'zod';
 import { requireAdminApiContext } from '../../../../../admin/api';
 import { resolveAdminWorkspaceTarget } from '../../../../../admin/workspace-target';
@@ -33,13 +34,9 @@ export default defineEventHandler(async (event) => {
         mutation: true,
         superAdminOnly: true,
     });
-    const pluginId = getRouterParam(event, 'pluginId');
-    const body = BodySchema.safeParse(await readBody(event));
-    if (!pluginId || !body.success) {
-        throw createError({ statusCode: 400, statusMessage: 'Invalid request' });
-    }
-    const workspaceId = resolveAdminWorkspaceTarget(context, body.data.workspaceId);
-    const clientId = body.data.clientId ?? 'admin-browser-canary';
+    const { pluginId, body } = await readPluginPackageMutation(event, BodySchema);
+    const workspaceId = resolveAdminWorkspaceTarget(context, body.workspaceId);
+    const clientId = body.clientId ?? 'admin-browser-canary';
     const services = pluginPackageServices(getWorkspaceSettingsStore(event));
     const pointer = await services.pointers.readPointer(pluginId);
     if (!pointer?.candidate) {

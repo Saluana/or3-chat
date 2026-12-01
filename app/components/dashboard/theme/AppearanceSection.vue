@@ -15,59 +15,30 @@
             </p>
         </div>
 
-        <div class="appearance-control">
+        <div v-for="control in controls" :key="control.key" class="appearance-control">
             <div class="appearance-control-heading">
                 <div>
-                    <label for="theme-density-preset">Interface density</label>
+                    <label :for="`theme-${control.key}-preset`">{{ control.label }}</label>
                     <p class="supporting-text">
-                        Adjust shared control heights and layout gaps.
+                        {{ control.description }}
                     </p>
                 </div>
                 <label class="appearance-toggle">
                     <input
                         type="checkbox"
-                        :checked="densityEnabled"
-                        @change="setDensityEnabled"
+                        :checked="overrides[control.key]?.enabled ?? false"
+                        @change="setEnabled(control.key, $event)"
                     />
                     <span>Enable</span>
                 </label>
             </div>
             <select
-                id="theme-density-preset"
-                :value="densityPreset"
-                :disabled="!densityEnabled"
-                @change="setDensityPreset"
+                :id="`theme-${control.key}-preset`"
+                :value="overrides[control.key]?.preset ?? 'theme'"
+                :disabled="!overrides[control.key]?.enabled"
+                @change="setPreset(control.key, $event)"
             >
-                <option v-for="option in densityOptions" :key="option.value" :value="option.value">
-                    {{ option.label }}
-                </option>
-            </select>
-        </div>
-
-        <div class="appearance-control">
-            <div class="appearance-control-heading">
-                <div>
-                    <label for="theme-elevation-preset">Elevation</label>
-                    <p class="supporting-text">
-                        Flat keeps component borders while removing migrated shadows.
-                    </p>
-                </div>
-                <label class="appearance-toggle">
-                    <input
-                        type="checkbox"
-                        :checked="elevationEnabled"
-                        @change="setElevationEnabled"
-                    />
-                    <span>Enable</span>
-                </label>
-            </div>
-            <select
-                id="theme-elevation-preset"
-                :value="elevationPreset"
-                :disabled="!elevationEnabled"
-                @change="setElevationPreset"
-            >
-                <option v-for="option in elevationOptions" :key="option.value" :value="option.value">
+                <option v-for="option in control.options" :key="option.value" :value="option.value">
                     {{ option.label }}
                 </option>
             </select>
@@ -76,7 +47,6 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
 import { useUserThemeOverrides } from '~/core/theme/useUserThemeOverrides';
 import type {
     DensityPreset,
@@ -99,50 +69,30 @@ const elevationOptions: Array<{ value: ElevationPreset; label: string }> = [
     { value: 'expressive', label: 'Expressive' },
 ];
 
-const densityEnabled = computed(() => overrides.value.density?.enabled ?? false);
-const elevationEnabled = computed(
-    () => overrides.value.elevation?.enabled ?? false
-);
-const densityPreset = computed<DensityPreset>(
-    () => overrides.value.density?.preset ?? 'theme'
-);
-const elevationPreset = computed<ElevationPreset>(
-    () => overrides.value.elevation?.preset ?? 'theme'
-);
+const controls = [
+    {
+        key: 'density',
+        label: 'Interface density',
+        description: 'Adjust shared control heights and layout gaps.',
+        options: densityOptions,
+    },
+    {
+        key: 'elevation',
+        label: 'Elevation',
+        description: 'Flat keeps component borders while removing migrated shadows.',
+        options: elevationOptions,
+    },
+] as const;
+type Setting = (typeof controls)[number]['key'];
 
-function setDensityEnabled(event: Event): void {
-    set({
-        density: {
-            enabled: (event.target as HTMLInputElement).checked,
-            preset: densityPreset.value,
-        },
-    });
+function setEnabled(key: Setting, event: Event) {
+    const enabled = (event.target as HTMLInputElement).checked;
+    set({ [key]: { enabled, preset: overrides.value[key]?.preset ?? 'theme' } });
 }
 
-function setElevationEnabled(event: Event): void {
-    set({
-        elevation: {
-            enabled: (event.target as HTMLInputElement).checked,
-            preset: elevationPreset.value,
-        },
-    });
-}
-
-function setDensityPreset(event: Event): void {
-    set({
-        density: {
-            preset: (event.target as HTMLSelectElement).value as DensityPreset,
-        },
-    });
-}
-
-function setElevationPreset(event: Event): void {
-    set({
-        elevation: {
-            preset: (event.target as HTMLSelectElement)
-                .value as ElevationPreset,
-        },
-    });
+function setPreset(key: Setting, event: Event) {
+    const preset = (event.target as HTMLSelectElement).value;
+    set({ [key]: { preset } });
 }
 </script>
 

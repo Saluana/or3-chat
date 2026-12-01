@@ -10,50 +10,22 @@ import type {
     WebhookStore,
 } from '../../utils/webhooks/store/types';
 
-type RouteContext = {
+import { resetWebhookRateLimits } from '../../utils/webhooks/rate-limit';
+import {
+    createWebhookRouteDispatcher, requireWebhookId, requireWebhookSigningSecret,
+    resolveWebhookLogSince, serializeWebhook,
+} from './_helpers';
+
+interface RouteContext {
     store: WebhookStore;
-};
-
-type ResolveContext<TContext extends RouteContext> = (
-    event: H3Event
-) => Promise<TContext>;
-type ResolveWebhook<TContext extends RouteContext> = (
-    context: TContext,
-    webhookId: string
-) => Promise<WebhookRegistration>;
-
-interface WebhookHandlerOptions<TContext extends RouteContext> {
-    getWebhookId: (event: H3Event) => string;
-    resolveContext: ResolveContext<TContext>;
-    resolveWebhook: ResolveWebhook<TContext>;
 }
 
-interface WebhookMutationOptions<TContext extends RouteContext>
-    extends WebhookHandlerOptions<TContext> {
-    serializeWebhook?: (webhook: WebhookRegistration) => unknown;
-    afterMutation?: (
-        context: TContext,
-        webhook: WebhookRegistration
-    ) => Promise<void> | void;
-}
-
-interface WebhookTestHandlerOptions<TContext extends RouteContext>
-    extends WebhookHandlerOptions<TContext> {
-    createDispatcher: (store: WebhookStore) => {
-        sendTestPing: (
-            webhook: WebhookRegistration,
-            signingSecret: string,
-            payload: ReturnType<typeof buildWebhookTestPingPayload>
-        ) => Promise<{
-            success: boolean;
-            statusCode: number | null;
-            error: string | null;
-            responseBody: string | null;
-            durationMs: number | null;
-        }>;
-        stop: () => void;
-    };
-    getSigningSecret: (webhook: WebhookRegistration) => string;
+// Each surface supplies its own authorization and ownership lookup. The
+// request limits, delivery logging and response redaction are shared.
+interface WebhookScope<T extends RouteContext> {
+    resolveContext: (event: H3Event, options?: { mutation: true }) => Promise<T>;
+    resolveWebhook: (context: T, webhookId: string) => Promise<WebhookRegistration>;
+    afterMutation?: () => Promise<void>;
 }
 
 const ToggleBodySchema = z.object({
@@ -61,10 +33,10 @@ const ToggleBodySchema = z.object({
 });
 
 export function createWebhookToggleHandler<TContext extends RouteContext>(
-    options: WebhookMutationOptions<TContext>
+    scope: WebhookScope<TContext>
 ) {
     return defineEventHandler(async (event) => {
-        const context = await options.resolveContext(event);
+        const context = await scope.resolveContext(event, { mutation: true });
         const body = ToggleBodySchema.safeParse((await readLimitedJsonBody(event)) ?? {});
         if (!body.success) {
             throw createError({
@@ -73,36 +45,33 @@ export function createWebhookToggleHandler<TContext extends RouteContext>(
             });
         }
 
-        const webhookId = options.getWebhookId(event);
-        const existing = await options.resolveWebhook(context, webhookId);
+        const webhookId = requireWebhookId(event);
+        const existing = await scope.resolveWebhook(context, webhookId);
 
         const updated = await context.store.updateWebhook(webhookId, {
             enabled: body.data.enabled ?? !existing.enabled,
         });
 
-        await options.afterMutation?.(context, updated);
+        await scope.afterMutation?.();
 
         return {
-            webhook: options.serializeWebhook
-                ? options.serializeWebhook(updated)
-                : updated,
+            webhook: serializeWebhook(updated),
         };
     });
 }
 
 export function createWebhookDeleteHandler<TContext extends RouteContext>(
-    options: WebhookMutationOptions<TContext>,
-    resetRateLimits: (webhookId: string) => void
+    scope: WebhookScope<TContext>
 ) {
     return defineEventHandler(async (event) => {
-        const context = await options.resolveContext(event);
-        const webhookId = options.getWebhookId(event);
+        const context = await scope.resolveContext(event, { mutation: true });
+        const webhookId = requireWebhookId(event);
 
-        const webhook = await options.resolveWebhook(context, webhookId);
+        const webhook = await scope.resolveWebhook(context, webhookId);
         await context.store.cancelDeliveriesByWebhook(webhook.id);
         await context.store.deleteWebhook(webhookId);
-        resetRateLimits(webhookId);
-        await options.afterMutation?.(context, webhook);
+        resetWebhookRateLimits(webhookId);
+        await scope.afterMutation?.();
 
         return {
             ok: true,
@@ -111,15 +80,14 @@ export function createWebhookDeleteHandler<TContext extends RouteContext>(
 }
 
 export function createWebhookLogsHandler<TContext extends RouteContext>(
-    options: WebhookHandlerOptions<TContext>,
-    resolveSince: (since: unknown) => number
+    scope: WebhookScope<TContext>
 ) {
     return defineEventHandler(async (event) => {
-        const context = await options.resolveContext(event);
-        const webhookId = options.getWebhookId(event);
-        await options.resolveWebhook(context, webhookId);
+        const context = await scope.resolveContext(event);
+        const webhookId = requireWebhookId(event);
+        await scope.resolveWebhook(context, webhookId);
 
-        const since = resolveSince(getQuery(event).since);
+        const since = resolveWebhookLogSince(getQuery(event).since);
         const logs = await context.store.getDeliveryLogs(webhookId, since);
 
         return {
@@ -129,13 +97,13 @@ export function createWebhookLogsHandler<TContext extends RouteContext>(
 }
 
 export function createWebhookTestHandler<TContext extends RouteContext>(
-    options: WebhookTestHandlerOptions<TContext>
+    scope: WebhookScope<TContext>
 ) {
     return defineEventHandler(async (event) => {
-        const context = await options.resolveContext(event);
-        const webhookId = options.getWebhookId(event);
-        const webhook = await options.resolveWebhook(context, webhookId);
-        const signingSecret = options.getSigningSecret(webhook);
+        const context = await scope.resolveContext(event, { mutation: true });
+        const webhookId = requireWebhookId(event);
+        const webhook = await scope.resolveWebhook(context, webhookId);
+        const signingSecret = requireWebhookSigningSecret(webhook);
         const payload = buildWebhookTestPingPayload(webhook);
         const requestPayload = JSON.stringify(payload);
 
@@ -156,7 +124,7 @@ export function createWebhookTestHandler<TContext extends RouteContext>(
             created_at: Date.now(),
         });
 
-        const dispatcher = options.createDispatcher(context.store);
+        const dispatcher = createWebhookRouteDispatcher(context.store);
 
         try {
             const result = await dispatcher.sendTestPing(

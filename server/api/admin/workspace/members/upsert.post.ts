@@ -4,7 +4,8 @@
  * Purpose:
  * Adds a new member or updates an existing member's role.
  */
-import { defineEventHandler, readBody, createError } from 'h3';
+import { parseAdminInput } from '../../../../admin/input';
+import { defineEventHandler, readBody } from 'h3';
 import { z } from 'zod';
 import { requireAdminApiContext } from '../../../../admin/api';
 import { getWorkspaceAccessStore } from '../../../../admin/stores/registry';
@@ -37,22 +38,19 @@ export default defineEventHandler(async (event) => {
         allowWorkspaceAdmin: true,
     });
 
-    const body = BodySchema.safeParse(await readBody(event));
-    if (!body.success) {
-        throw createError({ statusCode: 400, statusMessage: 'Invalid request' });
-    }
+    const body = parseAdminInput(BodySchema, await readBody(event));
 
     const workspaceId = resolveAdminWorkspaceTarget(
         context,
-        body.data.workspaceId
+        body.workspaceId
     );
 
     const store = getWorkspaceAccessStore(event);
     await store.upsertMember({
         workspaceId,
-        emailOrProviderId: body.data.emailOrProviderId,
-        role: body.data.role,
-        provider: body.data.provider,
+        emailOrProviderId: body.emailOrProviderId,
+        role: body.role,
+        provider: body.provider,
     });
 
     invalidateSharedSessionCacheForIdentity({

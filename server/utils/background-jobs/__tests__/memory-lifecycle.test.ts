@@ -13,7 +13,7 @@ import { startBackgroundStream } from '../stream-handler';
 import { backgroundJobClientToolIdentity } from '../client-tool-identity';
 import { backgroundClientToolDigest } from '~~/shared/chat/background-client-tool-claim';
 import { getChatJobExecution } from '../types';
-import type { JobUpdate } from '../types';
+import type { CreateJobParams, JobUpdate } from '../types';
 import type { RequestUsage } from '~~/shared/chat/compaction';
 import { createNormalizedStreamState } from '~~/shared/chat/normalized-stream-reducer';
 import { normalizeError } from '~~/shared/errors';
@@ -66,6 +66,13 @@ vi.mock('../history', () => ({
 
 const secret = 'background-lifecycle-test-secret-that-is-long-enough';
 
+function createJob(overrides: Partial<CreateJobParams> = {}) {
+    return memoryJobProvider.createJob({
+        userId: 'user-1', threadId: 'thread-1', messageId: 'message-1', model: 'test-model',
+        ...overrides,
+    });
+}
+
 function execution(contentBase = '') {
     return {
         version: 1 as const,
@@ -112,10 +119,7 @@ describe('memory background job admission and lifecycle', () => {
     it('blocks restart after cancellation until pending admission history settles', async () => {
         // A Stop can make status terminal before canonical admission completes.
         // Worker counts must not turn that outstanding history delivery into idle.
-        const jobId = await memoryJobProvider.createJob({
-            userId: 'user-1', threadId: 'thread-1', messageId: 'message-1',
-            model: 'test-model', historyPhase: 'admission_pending',
-        });
+        const jobId = await createJob({ historyPhase: 'admission_pending' });
         expect(await memoryJobProvider.getShutdownBlockerCount!()).toBe(1);
         await memoryJobProvider.abortJob(jobId, 'user-1');
         expect(await memoryJobProvider.getActiveJobCount!()).toBe(0);
@@ -128,9 +132,7 @@ describe('memory background job admission and lifecycle', () => {
         const { controller } = getShutdownRuntime();
         const requestId = crypto.randomUUID();
         expect(await controller.prepare(requestId, 100)).toEqual({ drained: true });
-        const jobId = await memoryJobProvider.createJob({
-            userId: 'user-1', threadId: 'thread-1', messageId: 'message-1', model: 'test-model', execution: execution(),
-        });
+        const jobId = await createJob({ execution: execution() });
         const execute = vi.fn(async () => { await memoryJobProvider.completeJob(jobId, ''); });
         const dependencies = { provider: memoryJobProvider, encryptionKey: secret, execute };
         try {
@@ -148,8 +150,7 @@ describe('memory background job admission and lifecycle', () => {
             prefix_hash: 'prefix', configuration_hash: 'configuration', input_estimate_tokens: 5,
         });
         const checkpointUsage = measurement(150);
-        const jobId = await memoryJobProvider.createJob({
-            userId: 'user-1', threadId: 'thread-1', messageId: 'message-1', model: 'test-model',
+        const jobId = await createJob({
             execution: { ...execution('checkpoint:'), normalizedToolState: {
                 ...createNormalizedStreamState(), ...(checkpoint ? { requestUsage: checkpointUsage } : {}),
             } },
@@ -168,11 +169,10 @@ describe('memory background job admission and lifecycle', () => {
     it('admits concurrent jobs atomically at the configured cap', async () => {
         const results = await Promise.allSettled(
             Array.from({ length: 8 }, (_, index) =>
-                memoryJobProvider.createJob({
+                createJob({
                     userId: `user-${index}`,
                     threadId: `thread-${index}`,
                     messageId: `message-${index}`,
-                    model: 'test-model',
                     idempotencyKey: `message-${index}`,
                     execution: execution(),
                 })
@@ -232,11 +232,7 @@ describe('memory background job admission and lifecycle', () => {
                 },
             },
         };
-        const jobId = await memoryJobProvider.createJob({
-            userId: 'user-1',
-            threadId: 'thread-1',
-            messageId: 'message-1',
-            model: 'test-model',
+        const jobId = await createJob({
             execution: pendingExecution,
             tool_calls: [
                 { id: 'call-1', name: 'client_tool', status: 'pending' },
@@ -272,8 +268,7 @@ describe('memory background job admission and lifecycle', () => {
         // effect must stay durable while its model continuation waits for room.
         const running: string[] = [];
         for (let index = 0; index < 2; index++) {
-            const id = await memoryJobProvider.createJob({ userId: 'user-1', threadId: 'other', messageId: `other-${index}`,
-                model: 'test-model', execution: execution() });
+            const id = await createJob({ threadId: 'other', messageId: `other-${index}`, execution: execution() });
             await memoryJobProvider.claimJob!(id, `active-${index}`, Date.now(), Date.now() + 30_000);
             running.push(id);
         }
@@ -319,11 +314,7 @@ describe('memory background job admission and lifecycle', () => {
             },
             runtime: 'client' as const,
         };
-        const jobId = await memoryJobProvider.createJob({
-            userId: 'user-1',
-            threadId: 'thread-1',
-            messageId: 'message-1',
-            model: 'test-model',
+        const jobId = await createJob({
             execution: execution(),
             tool_calls: [
                 { id: 'call-1', name: 'client_tool', status: 'pending' },
@@ -405,11 +396,7 @@ describe('memory background job admission and lifecycle', () => {
                 definition: toolDefinition,
             },
         });
-        const jobId = await memoryJobProvider.createJob({
-            userId: 'user-1',
-            threadId: 'thread-1',
-            messageId: 'message-1',
-            model: 'test-model',
+        const jobId = await createJob({
             execution: execution(),
             tool_calls: [
                 { id: 'call-1', name: 'client_tool', status: 'pending' },
@@ -483,11 +470,8 @@ describe('memory background job admission and lifecycle', () => {
             runtime: 'client' as const,
         };
         const makeJob = async (callId: string) => {
-            const jobId = await memoryJobProvider.createJob({
-                userId: 'user-1',
-                threadId: 'thread-1',
+            const jobId = await createJob({
                 messageId: `message-${callId}`,
-                model: 'test-model',
                 execution: {
                     ...execution(),
                     clientToolCall: {
@@ -561,13 +545,7 @@ describe('memory background job admission and lifecycle', () => {
         // Failure mode: a remote run finishing after the bridge considers it
         // terminal must not resurrect or overwrite the recorded outcome. The
         // first terminal write wins; later ones are dropped and logged.
-        const jobId = await memoryJobProvider.createJob({
-            userId: 'user-1',
-            threadId: 'thread-1',
-            messageId: 'message-1',
-            model: 'test-model',
-            execution: execution(),
-        });
+        const jobId = await createJob({ execution: execution() });
         await expect(
             memoryJobProvider.abortJob(jobId, 'user-1')
         ).resolves.toBe(true);
@@ -589,13 +567,7 @@ describe('memory background job admission and lifecycle', () => {
     });
 
     it('rejects abort of non-streaming, missing, and foreign jobs', async () => {
-        const jobId = await memoryJobProvider.createJob({
-            userId: 'user-1',
-            threadId: 'thread-1',
-            messageId: 'message-1',
-            model: 'test-model',
-            execution: execution(),
-        });
+        const jobId = await createJob({ execution: execution() });
         await memoryJobProvider.completeJob(jobId, 'done');
         await expect(
             memoryJobProvider.abortJob(jobId, 'user-1')
@@ -620,19 +592,9 @@ describe('memory background job admission and lifecycle', () => {
             },
             runtime: 'client' as const,
         };
-        const jobA = await memoryJobProvider.createJob({
-            userId: 'user-1',
-            threadId: 'thread-1',
-            messageId: 'message-a',
-            model: 'test-model',
-            idempotencyKey: 'admission-a',
-            execution: execution(),
-        });
-        const jobB = await memoryJobProvider.createJob({
-            userId: 'user-1',
-            threadId: 'thread-1',
+        const jobA = await createJob({ messageId: 'message-a', idempotencyKey: 'admission-a', execution: execution() });
+        const jobB = await createJob({
             messageId: 'message-b',
-            model: 'test-model',
             idempotencyKey: 'admission-b',
             execution: {
                 ...execution(),
@@ -682,8 +644,7 @@ describe('memory background job admission and lifecycle', () => {
     });
 
     it.each(['arguments', 'name', 'definition'] as const)('atomically rejects changed %s even when diagnostic digest and token are retained', async (field) => {
-        const jobId = await memoryJobProvider.createJob({ userId: 'user-1', threadId: 'thread-1',
-            messageId: 'message-1', model: 'test-model', execution: execution() });
+        const jobId = await createJob({ execution: execution() });
         const now = Date.now();
         await memoryJobProvider.claimJob!(jobId, 'worker', now, now + 30_000);
         await memoryJobProvider.updateJobExecution!(jobId, { ...execution(), clientToolCall: {
@@ -709,13 +670,7 @@ describe('memory background job admission and lifecycle', () => {
         try {
             config.jobTimeoutMs = 1_000;
             vi.setSystemTime(new Date('2026-08-09T00:00:00.000Z'));
-            const jobId = await memoryJobProvider.createJob({
-                userId: 'user-1',
-                threadId: 'thread-1',
-                messageId: 'message-1',
-                model: 'test-model',
-                execution: execution(),
-            });
+            const jobId = await createJob({ execution: execution() });
 
             await vi.advanceTimersByTimeAsync(999);
             await memoryJobProvider.updateJob(jobId, {
@@ -742,13 +697,7 @@ describe('memory background job admission and lifecycle', () => {
     });
 
     it('aborts the upstream signal when a streaming job is stopped', async () => {
-        const jobId = await memoryJobProvider.createJob({
-            userId: 'user-1',
-            threadId: 'thread-1',
-            messageId: 'message-1',
-            model: 'test-model',
-            execution: execution(),
-        });
+        const jobId = await createJob({ execution: execution() });
         const abortSignal =
             memoryJobProvider.getAbortController?.(jobId)?.signal;
 
@@ -903,7 +852,7 @@ describe('memory background job admission and lifecycle', () => {
 
     it('settles a cancelled dead worker from its last durable checkpoint without dispatching again', async () => {
         const now = Date.now();
-        const id = await memoryJobProvider.createJob({ userId: 'user-1', threadId: 'thread-1', messageId: 'message-1', model: 'test-model', execution: execution('older iteration:') });
+        const id = await createJob({ execution: execution('older iteration:') });
         await memoryJobProvider.claimJob!(id, 'dead', now, now + 10);
         await memoryJobProvider.updateJob(id, { contentChunk: 'durable checkpoint', reasoningChunk: 'durable reason', leaseOwner: 'dead' });
         await memoryJobProvider.abortJob(id, 'user-1');
@@ -919,9 +868,10 @@ describe('memory background job admission and lifecycle', () => {
 
     it('refuses to dispatch a recovered request with outstanding model-dispatch evidence', async () => {
         const now = Date.now();
-        const id = await memoryJobProvider.createJob({ userId: 'user-1', threadId: 'thread-1', messageId: 'message-1',
-            model: 'test-model', execution: { ...execution(), delegationRecoveryPolicy: 'v1',
-                delegationDispatchSequence: 1, delegationDispatch: { version: 1, sequence: 1, state: 'started' } } });
+        const id = await createJob({
+            execution: { ...execution(), delegationRecoveryPolicy: 'v1',
+                delegationDispatchSequence: 1, delegationDispatch: { version: 1, sequence: 1, state: 'started' } },
+        });
         const job = await memoryJobProvider.claimJob!(id, 'recovery', now, now + 60_000);
         const execute = vi.fn();
         await runClaimedBackgroundJob(job!, { provider: memoryJobProvider, encryptionKey: secret, execute });
@@ -932,13 +882,7 @@ describe('memory background job admission and lifecycle', () => {
     });
 
     it('reclaims an expired lease, resets partial text, and fences the old worker', async () => {
-        const jobId = await memoryJobProvider.createJob({
-            userId: 'user-1',
-            threadId: 'thread-1',
-            messageId: 'message-1',
-            model: 'test-model',
-            execution: execution('checkpoint:'),
-        });
+        const jobId = await createJob({ execution: execution('checkpoint:') });
         const now = Date.now();
         await memoryJobProvider.claimJob?.(jobId, 'worker-1', now, now + 10);
         await memoryJobProvider.updateJob(jobId, {
@@ -974,10 +918,7 @@ describe('memory background job admission and lifecycle', () => {
     });
 
     it('publishes checkpointed reasoning when a recovered attempt replaces live progress', async () => {
-        const jobId = await memoryJobProvider.createJob({
-            userId: 'user-1', threadId: 'thread-1', messageId: 'message-1', model: 'test-model',
-            execution: { ...execution('checkpoint:'), reasoningBase: 'saved reasoning' },
-        });
+        const jobId = await createJob({ execution: { ...execution('checkpoint:'), reasoningBase: 'saved reasoning' } });
         const now = Date.now();
         await memoryJobProvider.claimJob(jobId, 'worker-1', now, now + 10);
         emitJobStatus(jobId, 'streaming', {
@@ -999,13 +940,7 @@ describe('memory background job admission and lifecycle', () => {
     });
 
     it('decrypts and completes a reclaimed job through the lifecycle runner', async () => {
-        const jobId = await memoryJobProvider.createJob({
-            userId: 'user-1',
-            threadId: 'thread-1',
-            messageId: 'message-1',
-            model: 'test-model',
-            execution: execution('checkpoint:'),
-        });
+        const jobId = await createJob({ execution: execution('checkpoint:') });
         const now = Date.now();
         await memoryJobProvider.claimJob?.(jobId, 'worker-1', now, now + 10);
         const reclaimed = await memoryJobProvider.claimJob?.(
@@ -1041,13 +976,7 @@ describe('memory background job admission and lifecycle', () => {
     });
 
     it('discovers and resumes an expired job during the startup reconciliation scan', async () => {
-        const jobId = await memoryJobProvider.createJob({
-            userId: 'user-1',
-            threadId: 'thread-1',
-            messageId: 'message-1',
-            model: 'test-model',
-            execution: execution(),
-        });
+        const jobId = await createJob({ execution: execution() });
         const now = Date.now();
         await memoryJobProvider.claimJob?.(jobId, 'dead-worker', now, now + 10);
         const execute = vi.fn(async (id, params, provider) => {
@@ -1073,11 +1002,7 @@ describe('memory background job admission and lifecycle', () => {
     });
 
     it('fails safely instead of replaying an uncheckpointed tool side effect', async () => {
-        const jobId = await memoryJobProvider.createJob({
-            userId: 'user-1',
-            threadId: 'thread-1',
-            messageId: 'message-1',
-            model: 'test-model',
+        const jobId = await createJob({
             execution: execution(),
             tool_calls: [
                 { id: 'call-1', name: 'write_tool', status: 'loading' },
@@ -1113,26 +1038,14 @@ describe('memory background job admission and lifecycle', () => {
         ).resolves.toMatchObject({ aborted: false, pending: true });
 
         await expect(
-            memoryJobProvider.createJob({
-                userId: 'user-1',
-                threadId: 'thread-1',
-                messageId: 'message-1',
-                model: 'test-model',
-                idempotencyKey: 'admission-x',
-            })
+            createJob({ idempotencyKey: 'admission-x' })
         ).rejects.toMatchObject({ name: 'AdmissionCancelledError' });
 
         await expect(memoryJobProvider.getActiveJobCount!()).resolves.toBe(0);
     });
 
     it('cancels a committed streaming job and keeps replay idempotent', async () => {
-        const jobId = await memoryJobProvider.createJob({
-            userId: 'user-1',
-            threadId: 'thread-1',
-            messageId: 'message-1',
-            model: 'test-model',
-            idempotencyKey: 'admission-y',
-        });
+        const jobId = await createJob({ idempotencyKey: 'admission-y' });
 
         await expect(
             memoryJobProvider.cancelAdmission!('user-1', 'admission-y')
@@ -1146,13 +1059,7 @@ describe('memory background job admission and lifecycle', () => {
 
         // A duplicate admission returns the same terminal row, not new work.
         await expect(
-            memoryJobProvider.createJob({
-                userId: 'user-1',
-                threadId: 'thread-1',
-                messageId: 'message-1',
-                model: 'test-model',
-                idempotencyKey: 'admission-y',
-            })
+            createJob({ idempotencyKey: 'admission-y' })
         ).resolves.toBe(jobId);
     });
 });

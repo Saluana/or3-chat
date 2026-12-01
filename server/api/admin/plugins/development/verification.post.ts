@@ -16,6 +16,7 @@
  *   attestation in the request body. It records that the developer exercised
  *   the plugin, not that any trusted party did.
  */
+import { parseAdminInput } from '../../../../admin/input';
 import { createError, defineEventHandler, readBody } from 'h3';
 import { promises as fs } from 'node:fs';
 import { z } from 'zod';
@@ -52,14 +53,11 @@ export default defineEventHandler(async (event) => {
             data: { code: 'development-host-ineligible', reasons: eligibility.reasons },
         });
     }
-    const body = BodySchema.safeParse(await readBody(event));
-    if (!body.success) {
-        throw createError({ statusCode: 400, statusMessage: 'Invalid request' });
-    }
-    const workspaceId = resolveAdminWorkspaceTarget(adminContext, body.data.workspaceId);
+    const body = parseAdminInput(BodySchema, await readBody(event));
+    const workspaceId = resolveAdminWorkspaceTarget(adminContext, body.workspaceId);
     const services = pluginPackageServices(getWorkspaceSettingsStore(event));
 
-    const admission = await readLocalAdmission(body.data.pluginId, body.data.packageDigest);
+    const admission = await readLocalAdmission(body.pluginId, body.packageDigest);
     if (!admission) {
         throw createError({
             statusCode: 404,
@@ -77,7 +75,7 @@ export default defineEventHandler(async (event) => {
             data: { code: 'receipt-hash-legacy' },
         });
     }
-    if (body.data.scope === 'recorded-interaction-check' && body.data.attestedInteraction !== true) {
+    if (body.scope === 'recorded-interaction-check' && body.attestedInteraction !== true) {
         throw createError({
             statusCode: 400,
             statusMessage: 'An interaction receipt needs your explicit attestation that you exercised the candidate.',
@@ -90,7 +88,7 @@ export default defineEventHandler(async (event) => {
     let canary: { server?: { status?: string }; client?: { status?: string } } | null = null;
     try {
         const raw = await fs.readFile(
-            services.canary.evidencePath(body.data.pluginId, body.data.packageDigest as `sha256-${string}`, workspaceId),
+            services.canary.evidencePath(body.pluginId, body.packageDigest as `sha256-${string}`, workspaceId),
             'utf8'
         );
         canary = JSON.parse(raw) as { server?: { status?: string }; client?: { status?: string } };
@@ -110,7 +108,7 @@ export default defineEventHandler(async (event) => {
         candidateReceiptSha256: admission.receiptSha256,
         hostBuild: `or3-host@${OR3_PLUGIN_V2_HOST_CAPABILITIES.or3Version}+development`,
         hostFeatures: [...OR3_PLUGIN_V2_HOST_CAPABILITIES.supportedFeatures],
-        scope: body.data.scope,
+        scope: body.scope,
         outcome: 'passed',
         recordedAt: new Date().toISOString(),
     } as const;

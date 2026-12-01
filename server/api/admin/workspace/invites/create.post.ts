@@ -1,11 +1,11 @@
+import { parseAdminInput } from '../../../../admin/input';
 import { createError, defineEventHandler, readBody, setResponseHeader } from 'h3';
 import { z } from 'zod';
 import { requireAdminApiContext } from '../../../../admin/api';
-import { getAuthWorkspaceStore } from '../../../../auth/store/registry';
+import { requireInviteActor, requireInviteStore, throwInviteMutationError } from '../../../../admin/workspace-invites';
 import { createInviteToken, hashInviteToken } from '../../../../auth/invite-token';
-import { isAdminEnabled } from '../../../../utils/admin/is-admin-enabled';
+import { requireAdminEnabled } from '../../../../utils/admin/is-admin-enabled';
 import { resolveAdminWorkspaceTarget } from '../../../../admin/workspace-target';
-import { getWorkspaceAccessStore } from '../../../../admin/stores/registry';
 
 const BodySchema = z.object({
     email: z.string().email().max(320),
@@ -14,18 +14,8 @@ const BodySchema = z.object({
     workspaceId: z.string().min(1).optional(),
 });
 
-function isMissingConvexFunctionError(error: unknown, functionName: string): boolean {
-    if (!(error instanceof Error)) return false;
-    return error.message.includes(`Could not find public function for '${functionName}'`);
-}
-
 export default defineEventHandler(async (event) => {
-    if (!isAdminEnabled(event)) {
-        throw createError({
-            statusCode: 404,
-            statusMessage: 'Not Found',
-        });
-    }
+    requireAdminEnabled(event);
 
     const adminCtx = await requireAdminApiContext(event, {
         ownerOnly: true,
@@ -34,32 +24,13 @@ export default defineEventHandler(async (event) => {
     });
     setResponseHeader(event, 'Cache-Control', 'no-store');
 
-    const body = BodySchema.safeParse(await readBody(event));
-    if (!body.success) {
-        throw createError({ statusCode: 400, statusMessage: 'Invalid request' });
-    }
+    const body = parseAdminInput(BodySchema, await readBody(event));
 
     const workspaceId = resolveAdminWorkspaceTarget(
         adminCtx,
-        body.data.workspaceId
+        body.workspaceId
     );
-    const workspace = await getWorkspaceAccessStore(event).getWorkspace({
-        workspaceId,
-    });
-    if (!workspace) {
-        throw createError({
-            statusCode: 404,
-            statusMessage: 'Workspace not found',
-        });
-    }
-    const invitedByUserId =
-        adminCtx.session?.user?.id ?? workspace.ownerUserId;
-    if (!invitedByUserId) {
-        throw createError({
-            statusCode: 409,
-            statusMessage: 'Workspace has no owner to attribute this invite to',
-        });
-    }
+    const invitedByUserId = await requireInviteActor(event, adminCtx, workspaceId, 'invite');
 
     const config = useRuntimeConfig();
     const authConfig = config.auth as { invite?: { tokenSecret?: string; tokenTtlSeconds?: number } };
@@ -71,20 +42,13 @@ export default defineEventHandler(async (event) => {
         });
     }
 
-    const storeId = config.public.sync.provider;
-    const store = getAuthWorkspaceStore(storeId);
-    if (!store || typeof store.createInvite !== 'function') {
-        throw createError({
-            statusCode: 503,
-            statusMessage: 'Selected auth store does not support invites',
-        });
-    }
+    const store = requireInviteStore(config.public.sync.provider, 'createInvite');
 
     const nowSeconds = Math.floor(Date.now() / 1000);
-    const ttlSeconds = body.data.expiresInSeconds ?? Math.max(60, Number(authConfig.invite?.tokenTtlSeconds ?? 7 * 24 * 60 * 60));
+    const ttlSeconds = body.expiresInSeconds ?? Math.max(60, Number(authConfig.invite?.tokenTtlSeconds ?? 7 * 24 * 60 * 60));
     const expiresAt = nowSeconds + ttlSeconds;
 
-    const email = body.data.email.trim().toLowerCase();
+    const email = body.email.trim().toLowerCase();
 
     const token = createInviteToken(
         {
@@ -100,20 +64,13 @@ export default defineEventHandler(async (event) => {
         created = await store.createInvite({
             workspaceId,
             email,
-            role: body.data.role,
+            role: body.role,
             invitedByUserId,
             expiresAt,
             tokenHash: hashInviteToken(token),
         });
     } catch (error) {
-        if (isMissingConvexFunctionError(error, 'workspaces:createInvite')) {
-            throw createError({
-                statusCode: 503,
-                statusMessage:
-                    'Invites are unavailable because Convex invite functions are not deployed.',
-            });
-        }
-        throw error;
+        throwInviteMutationError(error, 'createInvite');
     }
 
     return {
@@ -121,7 +78,7 @@ export default defineEventHandler(async (event) => {
         invite: {
             id: created.inviteId,
             email,
-            role: body.data.role,
+            role: body.role,
             expiresAt,
             token,
             inviteUrl: `/?invite=${encodeURIComponent(token)}`,

@@ -4,6 +4,7 @@
  * Purpose:
  * Updates the permission level (role) of a workspace member.
  */
+import { parseAdminInput } from '../../../../admin/input';
 import { defineEventHandler, readBody, createError } from 'h3';
 import { z } from 'zod';
 import { requireAdminApiContext } from '../../../../admin/api';
@@ -36,22 +37,19 @@ export default defineEventHandler(async (event) => {
         allowWorkspaceAdmin: true,
     });
 
-    const body = BodySchema.safeParse(await readBody(event));
-    if (!body.success) {
-        throw createError({ statusCode: 400, statusMessage: 'Invalid request' });
-    }
+    const body = parseAdminInput(BodySchema, await readBody(event));
 
     const workspaceId = resolveAdminWorkspaceTarget(
         context,
-        body.data.workspaceId
+        body.workspaceId
     );
 
     const store = getWorkspaceAccessStore(event);
     try {
         await store.setMemberRole({
             workspaceId,
-            userId: body.data.userId,
-            role: body.data.role,
+            userId: body.userId,
+            role: body.role,
         });
     } catch (error) {
         if (
@@ -75,8 +73,8 @@ export default defineEventHandler(async (event) => {
 
     await event.context.adminHooks?.doAction('admin.user:action:role_changed', {
         workspaceId,
-        userId: body.data.userId,
-        role: body.data.role,
+        userId: body.userId,
+        role: body.role,
     });
 
     return { ok: true };

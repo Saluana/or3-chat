@@ -38,6 +38,7 @@ import {
     getAdminPasswordPolicyFailures,
 } from './admin-dashboard';
 import type { WizardAnswers, WizardField, WizardStep } from './types';
+import { field } from './fields';
 
 function providerOptions(kind: 'auth' | 'sync' | 'storage') {
     return listImplementedProviders(kind).map((provider) => ({
@@ -53,18 +54,6 @@ function providerOptions(kind: 'auth' | 'sync' | 'storage') {
 
 function isBaseAdvancedEnabled(answers: WizardAnswers): boolean {
     return answers.allAdvancedEnabled || answers.baseAdvancedEnabled;
-}
-
-function isAuthAdvancedEnabled(answers: WizardAnswers): boolean {
-    return answers.allAdvancedEnabled || answers.authAdvancedEnabled;
-}
-
-function isSyncAdvancedEnabled(answers: WizardAnswers): boolean {
-    return answers.allAdvancedEnabled || answers.syncAdvancedEnabled;
-}
-
-function isStorageAdvancedEnabled(answers: WizardAnswers): boolean {
-    return answers.allAdvancedEnabled || answers.storageAdvancedEnabled;
 }
 
 function isCloudAdvancedEnabled(answers: WizardAnswers): boolean {
@@ -104,10 +93,9 @@ function withVisibleWhen(
 }
 
 function providerFieldsStep(
-    id: string,
-    title: string,
     answers: WizardAnswers,
-    kind: 'auth' | 'sync' | 'storage'
+    kind: 'auth' | 'sync' | 'storage',
+    title: string
 ): WizardStep | null {
     if (
         isSimplifiedRecommendedSetup(answers) &&
@@ -115,43 +103,19 @@ function providerFieldsStep(
     ) {
         return null;
     }
-    const providerId =
-        kind === 'auth'
-            ? answers.authProvider
-            : kind === 'sync'
-              ? answers.syncProvider
-              : answers.storageProvider;
-
+    const providerKey = `${kind}Provider` as const;
+    const advancedToggleKey = `${kind}AdvancedEnabled` as const;
+    const providerId = answers[providerKey];
     const descriptor = getProviderDescriptor(kind, providerId);
     if (!descriptor || descriptor.fields.length === 0) {
         return null;
     }
 
-    const advancedEnabled =
-        kind === 'auth'
-            ? isAuthAdvancedEnabled
-            : kind === 'sync'
-              ? isSyncAdvancedEnabled
-              : isStorageAdvancedEnabled;
-
-    const advancedToggleKey =
-        kind === 'auth'
-            ? 'authAdvancedEnabled'
-            : kind === 'sync'
-              ? 'syncAdvancedEnabled'
-              : 'storageAdvancedEnabled';
-
     const visibleForSelectedProvider = (current: WizardAnswers): boolean => {
         if (!current.ssrAuthEnabled) return false;
         if (kind === 'storage' && !current.storageEnabled) return false;
 
-        const selectedProviderId =
-            kind === 'auth'
-                ? current.authProvider
-                : kind === 'sync'
-                  ? current.syncProvider
-                  : current.storageProvider;
-        return selectedProviderId === providerId;
+        return current[providerKey] === providerId;
     };
 
     const coreFields = descriptor.fields
@@ -162,38 +126,27 @@ function providerFieldsStep(
         .map((field) =>
             withVisibleWhen(field, (current) => {
                 if (!visibleForSelectedProvider(current)) return false;
-                return advancedEnabled(current);
+                return current.allAdvancedEnabled || current[advancedToggleKey];
             })
         );
 
-    const fields: WizardField[] = [
-        ...coreFields,
-        ...(advancedFields.length > 0 && !isSimplifiedRecommendedSetup(answers)
-            ? [
-                  {
-                      key: advancedToggleKey,
-                      type: 'boolean',
-                      label: 'Show advanced options?',
-                      help: 'Enable extra provider tuning options for this section.',
-                      defaultValue: false,
-                      tier: 'core',
-                      visibleWhen: visibleForSelectedProvider,
-                  } satisfies WizardField,
-              ]
-            : []),
-        ...advancedFields,
-    ];
+    const fields = [...coreFields];
+    if (advancedFields.length > 0 && !isSimplifiedRecommendedSetup(answers)) {
+        fields.push(field.boolean(advancedToggleKey, 'Show advanced options?', {
+            help: 'Enable extra provider tuning options for this section.',
+            defaultValue: false,
+            tier: 'core',
+            visibleWhen: visibleForSelectedProvider,
+        }));
+    }
+    fields.push(...advancedFields);
 
     return {
-        id,
+        id: `provider-${kind}`,
         title,
         description: `Configure your ${descriptor.label.replace(/ \(.*\)$/, '')} settings. Defaults are filled automatically.`,
         fields,
-        canSkip: (current) => {
-            if (!current.ssrAuthEnabled) return true;
-            if (kind === 'storage') return !current.storageEnabled;
-            return false;
-        },
+        canSkip: (current) => !current.ssrAuthEnabled || (kind === 'storage' && !current.storageEnabled),
     };
 }
 
@@ -227,10 +180,7 @@ export function getWizardSteps(answers: WizardAnswers): WizardStep[] {
             title: 'Choose a setup',
             description: 'Defaults work for almost everyone. You can change them later.',
             fields: [
-                {
-                    key: 'wizardMode',
-                    type: 'select',
-                    label: 'Which setup do you want?',
+                field.select('wizardMode', 'Which setup do you want?', {
                     help: 'Self-hosted is the quickest path to accounts and sync. Custom lets you pick each provider.',
                     options: [
                         ...(answers.cloudSetupEntry
@@ -262,26 +212,17 @@ export function getWizardSteps(answers: WizardAnswers): WizardStep[] {
                                 'Choose each backend and advanced deployment setting yourself.',
                         },
                     ],
-                },
-                {
-                    key: 'targetAdvancedEnabled',
-                    type: 'boolean',
-                    label: 'Advanced setup',
+                }),
+                field.boolean('targetAdvancedEnabled', 'Advanced setup', {
                     help: 'Choose the project folder, settings file, and how OR3 runs, and add branding, theme, feature, and provider steps.',
                     defaultValue: false,
-                },
-                {
-                    key: 'instanceDir',
-                    type: 'text',
-                    label: 'Project folder',
+                }),
+                field.text('instanceDir', 'Project folder', {
                     help: 'The folder where your OR3 Chat project is. Defaults to the folder you started setup from.',
                     required: true,
                     visibleWhen: (current) => current.targetAdvancedEnabled,
-                },
-                {
-                    key: 'envFile',
-                    type: 'select',
-                    label: 'Settings file',
+                }),
+                field.select('envFile', 'Settings file', {
                     help: 'Where to save your settings. `.env` is the default choice.',
                     defaultValue: '.env',
                     options: [
@@ -289,22 +230,16 @@ export function getWizardSteps(answers: WizardAnswers): WizardStep[] {
                         { label: '.env.local', value: '.env.local' },
                     ],
                     visibleWhen: (current) => current.targetAdvancedEnabled,
-                },
-                {
-                    key: 'packageManager',
-                    type: 'select',
-                    label: 'Package manager',
+                }),
+                field.select('packageManager', 'Package manager', {
                     help: 'This is detected automatically by the initializer.',
                     options: [
                         { label: 'npm', value: 'npm' },
                         { label: 'Bun', value: 'bun' },
                     ],
                     visibleWhen: (current) => current.targetAdvancedEnabled,
-                },
-                {
-                    key: 'deploymentTarget',
-                    type: 'select',
-                    label: 'How will you run this?',
+                }),
+                field.select('deploymentTarget', 'How will you run this?', {
                     help: 'Use local development on this computer, Docker for a server, or configure without starting anything.',
                     options: [
                         {
@@ -321,11 +256,8 @@ export function getWizardSteps(answers: WizardAnswers): WizardStep[] {
                         },
                     ],
                     visibleWhen: (current) => current.targetAdvancedEnabled,
-                },
-                {
-                    key: 'dockerExposure',
-                    type: 'select',
-                    label: 'Docker access',
+                }),
+                field.select('dockerExposure', 'Docker access', {
                     help: 'Private mode listens only on this machine. Public mode adds Caddy with automatic HTTPS.',
                     options: [
                         {
@@ -339,11 +271,8 @@ export function getWizardSteps(answers: WizardAnswers): WizardStep[] {
                     ],
                     visibleWhen: (current) =>
                         current.deploymentTarget === 'docker',
-                },
-                {
-                    key: 'publicDomain',
-                    type: 'text',
-                    label: 'Public domain',
+                }),
+                field.text('publicDomain', 'Public domain', {
                     help: 'Point this hostname at the server before deploying, for example chat.example.com.',
                     required: true,
                     visibleWhen: (current) =>
@@ -361,14 +290,11 @@ export function getWizardSteps(answers: WizardAnswers): WizardStep[] {
                         }
                         return null;
                     },
-                },
-                {
-                    key: 'dryRun',
-                    type: 'boolean',
-                    label: 'Preview only? (no files will be changed)',
+                }),
+                field.boolean('dryRun', 'Preview only? (no files will be changed)', {
                     defaultValue: false,
                     visibleWhen: (current) => current.targetAdvancedEnabled,
-                },
+                }),
             ],
         },
         {
@@ -376,38 +302,26 @@ export function getWizardSteps(answers: WizardAnswers): WizardStep[] {
             title: 'Your Brand',
             description: 'Give your instance a name. You can always change this later.',
             fields: [
-                {
-                    key: 'or3SiteName',
-                    type: 'text',
-                    label: 'What should your site be called?',
+                field.text('or3SiteName', 'What should your site be called?', {
                     help: 'This name appears in the browser tab and UI. Example: "Acme AI Chat"',
                     required: true,
                     tier: 'core',
-                },
-                {
-                    key: 'baseAdvancedEnabled',
-                    type: 'boolean',
-                    label: 'Show advanced options?',
+                }),
+                field.boolean('baseAdvancedEnabled', 'Show advanced options?', {
                     help: 'Enable logo/favicon and theme installation controls.',
                     defaultValue: false,
                     tier: 'core',
-                },
-                {
-                    key: 'or3LogoUrl',
-                    type: 'text',
-                    label: 'Logo URL (optional, press Enter to skip)',
+                }),
+                field.text('or3LogoUrl', 'Logo URL (optional, press Enter to skip)', {
                     help: 'A URL to your logo image. You can add this later.',
                     tier: 'advanced',
                     visibleWhen: isBaseAdvancedEnabled,
-                },
-                {
-                    key: 'or3FaviconUrl',
-                    type: 'text',
-                    label: 'Favicon URL (optional, press Enter to skip)',
+                }),
+                field.text('or3FaviconUrl', 'Favicon URL (optional, press Enter to skip)', {
                     help: 'The small icon shown in the browser tab.',
                     tier: 'advanced',
                     visibleWhen: isBaseAdvancedEnabled,
-                },
+                }),
             ],
             canSkip: isSimplifiedRecommendedSetup,
         },
@@ -416,21 +330,15 @@ export function getWizardSteps(answers: WizardAnswers): WizardStep[] {
             title: 'Look & Feel',
             description: 'Choose how your chat app looks.',
             fields: [
-                {
-                    key: 'or3DefaultTheme',
-                    type: 'select',
-                    label: 'Visual style',
+                field.select('or3DefaultTheme', 'Visual style', {
                     help: '"retro" has a pixel-art CRT look. "blank" is a clean modern starting point.',
                     tier: 'core',
                     options: [
                         { label: 'retro — pixel-art, CRT vibes', value: 'retro' },
                         { label: 'blank — clean and minimal', value: 'blank' },
                     ],
-                },
-                {
-                    key: 'themeInstallMode',
-                    type: 'select',
-                    label: 'Theme installation',
+                }),
+                field.select('themeInstallMode', 'Theme installation', {
                     help: 'You can install additional themes later. For now, using what\'s already included is fine.',
                     tier: 'advanced',
                     visibleWhen: isBaseAdvancedEnabled,
@@ -439,16 +347,13 @@ export function getWizardSteps(answers: WizardAnswers): WizardStep[] {
                         { label: 'Install specific themes', value: 'install-selected' },
                         { label: 'Install all available themes', value: 'install-all' },
                     ],
-                },
-                {
-                    key: 'themesToInstall',
-                    type: 'multi-string',
-                    label: 'Themes to install (comma-separated)',
+                }),
+                field.stringList('themesToInstall', 'Themes to install (comma-separated)', {
                     tier: 'advanced',
                     visibleWhen: (current) =>
                         isBaseAdvancedEnabled(current) &&
                         current.themeInstallMode === 'install-selected',
-                },
+                }),
             ],
             canSkip: isSimplifiedRecommendedSetup,
         },
@@ -457,13 +362,10 @@ export function getWizardSteps(answers: WizardAnswers): WizardStep[] {
             title: 'Features',
             description: 'Built-in features and installed plugin options are enabled by default. Plugins are installed separately from the Marketplace.',
             fields: [
-                {
-                    key: 'featuresAdvancedEnabled',
-                    type: 'boolean',
-                    label: 'Customize features?',
+                field.boolean('featuresAdvancedEnabled', 'Customize features?', {
                     help: 'Only say yes if you already know you want to turn something off.',
                     defaultValue: false,
-                },
+                }),
                 { key: 'workflowsEnabled', type: 'boolean', label: 'Allow Workflows when installed', help: 'This setting does not install Workflows. Install its standalone package from the Marketplace after setup.', visibleWhen: (current) => current.featuresAdvancedEnabled },
                 { key: 'documentsEnabled', type: 'boolean', label: 'Documents (rich text editor)', visibleWhen: (current) => current.featuresAdvancedEnabled },
                 { key: 'backupEnabled', type: 'boolean', label: 'Backups (export/import conversations)', visibleWhen: (current) => current.featuresAdvancedEnabled },
@@ -479,56 +381,35 @@ export function getWizardSteps(answers: WizardAnswers): WizardStep[] {
                 'Choose how your instance handles accounts, sync, and file storage.\n' +
                 'Defaults are pre-filled from your template, and you can mix providers however you want.',
             fields: [
-                {
-                    key: 'ssrAuthEnabled',
-                    type: 'boolean',
-                    label: 'Enable cloud features (user accounts, sync, storage)',
+                field.boolean('ssrAuthEnabled', 'Enable cloud features (user accounts, sync, storage)', {
                     help: 'This must be on for multi-user or hosted deployments.',
                     defaultValue: true,
-                },
-                {
-                    key: 'authProvider',
-                    type: 'select',
-                    label: 'How should users log in?',
+                }),
+                field.select('authProvider', 'How should users log in?', {
                     options: providerOptions('auth'),
                     visibleWhen: (current) => current.ssrAuthEnabled,
-                },
-                {
-                    key: 'guestAccessEnabled',
-                    type: 'boolean',
-                    label: 'Allow guests to use the app without an account',
+                }),
+                field.boolean('guestAccessEnabled', 'Allow guests to use the app without an account', {
                     visibleWhen: (current) => current.ssrAuthEnabled,
-                },
-                {
-                    key: 'syncEnabled',
-                    type: 'boolean',
-                    label: 'Enable data sync (conversations sync across devices)',
+                }),
+                field.boolean('syncEnabled', 'Enable data sync (conversations sync across devices)', {
                     help: 'Turning this off stops conversation sync. Accounts still need the workspace store selected below.',
                     defaultValue: true,
                     visibleWhen: (current) => current.ssrAuthEnabled,
-                },
-                {
-                    key: 'syncProvider',
-                    type: 'select',
-                    label: 'Where should workspace and synced data be stored?',
+                }),
+                field.select('syncProvider', 'Where should workspace and synced data be stored?', {
                     options: providerOptions('sync'),
                     visibleWhen: (current) => current.ssrAuthEnabled,
-                },
-                {
-                    key: 'storageEnabled',
-                    type: 'boolean',
-                    label: 'Enable file storage (attachments, images)',
+                }),
+                field.boolean('storageEnabled', 'Enable file storage (attachments, images)', {
                     defaultValue: true,
                     visibleWhen: (current) => current.ssrAuthEnabled,
-                },
-                {
-                    key: 'storageProvider',
-                    type: 'select',
-                    label: 'Where should uploaded files be stored?',
+                }),
+                field.select('storageProvider', 'Where should uploaded files be stored?', {
                     options: providerOptions('storage'),
                     visibleWhen: (current) =>
                         current.ssrAuthEnabled && current.storageEnabled,
-                },
+                }),
             ],
             canSkip: (current) =>
                 current.wizardMode !== 'custom' &&
@@ -536,29 +417,14 @@ export function getWizardSteps(answers: WizardAnswers): WizardStep[] {
         },
     ];
 
-    const authStep = providerFieldsStep(
-        'provider-auth',
-        'Login Setup',
-        answers,
-        'auth'
-    );
-    if (authStep) steps.push(authStep);
-
-    const syncStep = providerFieldsStep(
-        'provider-sync',
-        'Database Setup',
-        answers,
-        'sync'
-    );
-    if (syncStep) steps.push(syncStep);
-
-    const storageStep = providerFieldsStep(
-        'provider-storage',
-        'File Storage Setup',
-        answers,
-        'storage'
-    );
-    if (storageStep) steps.push(storageStep);
+    for (const [kind, title] of [
+        ['auth', 'Login Setup'],
+        ['sync', 'Database Setup'],
+        ['storage', 'File Storage Setup'],
+    ] as const) {
+        const step = providerFieldsStep(answers, kind, title);
+        if (step) steps.push(step);
+    }
 
     steps.push({
         id: 'connect',
@@ -567,38 +433,26 @@ export function getWizardSteps(answers: WizardAnswers): WizardStep[] {
             'Optionally reach computers running or3-intern from anywhere.\n' +
             'OR3 uses an outbound encrypted tunnel, so you do not need to open a port or install a VPN.',
         fields: [
-            {
-                key: 'connectEnabled',
-                type: 'boolean',
-                label: 'Access your agent computers remotely?',
+            field.boolean('connectEnabled', 'Access your agent computers remotely?', {
                 help: 'Leave this off if you only use agents on the same device or local network.',
                 defaultValue: false,
                 tier: 'core',
-            },
-            {
-                key: 'connectPublicUrl',
-                type: 'text',
-                label: 'Public OR3 URL',
+            }),
+            field.text('connectPublicUrl', 'Public OR3 URL', {
                 help: 'The HTTPS address where people sign in, such as https://chat.example.com.',
                 required: true,
                 tier: 'core',
                 visibleWhen: (current) => current.connectEnabled,
-            },
-            {
-                key: 'connectHostnameSuffix',
-                type: 'text',
-                label: 'Remote computer domain',
+            }),
+            field.text('connectHostnameSuffix', 'Remote computer domain', {
                 help: 'A Cloudflare-managed hostname such as connect.example.com. Individual computers receive private subdomains beneath it.',
                 required: true,
                 tier: 'core',
                 visibleWhen: (current) =>
                     current.connectEnabled &&
                     current.connectRelayProvider === 'cloudflare',
-            },
-            {
-                key: 'connectCloudflareApiToken',
-                type: 'password',
-                label: 'Cloudflare authorization token',
+            }),
+            field.password('connectCloudflareApiToken', 'Cloudflare authorization token', {
                 help: 'Use a server-only token with Tunnel Edit, DNS Edit, and Zone Read. OR3 never shows this token after setup.',
                 required: true,
                 secret: true,
@@ -607,31 +461,22 @@ export function getWizardSteps(answers: WizardAnswers): WizardStep[] {
                 visibleWhen: (current) =>
                     current.connectEnabled &&
                     current.connectRelayProvider === 'cloudflare',
-            },
-            {
-                key: 'connectEncryptionKey',
-                type: 'password',
-                label: 'Credential encryption key',
+            }),
+            field.password('connectEncryptionKey', 'Credential encryption key', {
                 help: 'Leave blank and OR3 will generate this server-only key for you.',
                 required: true,
                 secret: true,
                 autoGenerate: true,
                 tier: 'core',
                 visibleWhen: (current) => current.connectEnabled,
-            },
-            {
-                key: 'connectAdvancedEnabled',
-                type: 'boolean',
-                label: 'Show advanced remote access options?',
+            }),
+            field.boolean('connectAdvancedEnabled', 'Show advanced remote access options?', {
                 help: 'Provider overrides, raw Cloudflare IDs, and the connected-computer limit.',
                 defaultValue: false,
                 tier: 'core',
                 visibleWhen: (current) => current.connectEnabled,
-            },
-            {
-                key: 'connectProvider',
-                type: 'select',
-                label: 'Connection record provider',
+            }),
+            field.select('connectProvider', 'Connection record provider', {
                 help: 'Normally this should match your sync database.',
                 tier: 'advanced',
                 options: [
@@ -642,11 +487,8 @@ export function getWizardSteps(answers: WizardAnswers): WizardStep[] {
                 visibleWhen: (current) =>
                     current.connectEnabled &&
                     isConnectAdvancedEnabled(current),
-            },
-            {
-                key: 'connectRelayProvider',
-                type: 'select',
-                label: 'Remote relay provider',
+            }),
+            field.select('connectRelayProvider', 'Remote relay provider', {
                 tier: 'advanced',
                 options: [
                     { label: 'Cloudflare Tunnel', value: 'cloudflare' },
@@ -655,169 +497,33 @@ export function getWizardSteps(answers: WizardAnswers): WizardStep[] {
                 visibleWhen: (current) =>
                     current.connectEnabled &&
                     isConnectAdvancedEnabled(current),
-            },
-            {
-                key: 'connectMaxComputers',
-                type: 'number',
-                label: 'Maximum computers per account',
+            }),
+            field.number('connectMaxComputers', 'Maximum computers per account', {
                 help: 'Three is a safe default. Increase this only when your deployment needs it.',
                 tier: 'advanced',
                 visibleWhen: (current) =>
                     current.connectEnabled &&
                     isConnectAdvancedEnabled(current),
-            },
-            {
-                key: 'connectCloudflareAccountId',
-                type: 'text',
-                label: 'Cloudflare account ID override',
+            }),
+            field.text('connectCloudflareAccountId', 'Cloudflare account ID override', {
                 help: 'Optional. OR3 normally discovers this from the remote computer domain.',
                 tier: 'advanced',
                 visibleWhen: (current) =>
                     current.connectEnabled &&
                     current.connectRelayProvider === 'cloudflare' &&
                     isConnectAdvancedEnabled(current),
-            },
-            {
-                key: 'connectCloudflareZoneId',
-                type: 'text',
-                label: 'Cloudflare zone ID override',
+            }),
+            field.text('connectCloudflareZoneId', 'Cloudflare zone ID override', {
                 help: 'Optional. OR3 normally discovers the matching zone.',
                 tier: 'advanced',
                 visibleWhen: (current) =>
                     current.connectEnabled &&
                     current.connectRelayProvider === 'cloudflare' &&
                     isConnectAdvancedEnabled(current),
-            },
+            }),
         ],
         canSkip: (current) =>
             !current.ssrAuthEnabled || isSimplifiedRecommendedSetup(current),
-    });
-
-    steps.push({
-        id: 'openrouter-limits-security',
-        title: 'AI, Limits & Security',
-        description: 'Optional settings for AI access, usage limits, and security. Defaults are fine for most setups.',
-        fields: [
-            {
-                key: 'openrouterInstanceApiKey',
-                type: 'password',
-                label: 'OpenRouter API key (optional, press Enter to skip)',
-                help: 'If provided, your users can chat using your API key. Get one at openrouter.ai.',
-                secret: true,
-                tier: 'core',
-            },
-            {
-                key: 'cloudAdvancedEnabled',
-                type: 'boolean',
-                label: 'Show limits & security options?',
-                help: 'Usage limits, HTTPS enforcement, and reverse-proxy settings. Off is right for most local setups.',
-                defaultValue: false,
-                tier: 'core',
-            },
-            {
-                key: 'limitsEnabled',
-                type: 'boolean',
-                label: 'Enable usage limits',
-                help: 'Helps prevent abuse by capping how much users can do.',
-                tier: 'core',
-                visibleWhen: isCloudAdvancedEnabled,
-            },
-            {
-                key: 'openrouterAllowUserOverride',
-                type: 'boolean',
-                label: 'Let users bring their own OpenRouter key',
-                help: 'When on, users can enter their own API key in settings.',
-                tier: 'advanced',
-                visibleWhen: isCloudAdvancedEnabled,
-            },
-            {
-                key: 'openrouterRequireUserKey',
-                type: 'boolean',
-                label: 'Require users to provide their own key',
-                help: 'When on, users must enter their own key to use the app. Useful if you don\'t want to pay for API usage.',
-                tier: 'advanced',
-                visibleWhen: isCloudAdvancedEnabled,
-            },
-            {
-                key: 'requestsPerMinute',
-                type: 'number',
-                label: 'Max requests per minute per user',
-                tier: 'advanced',
-                visibleWhen: (current) =>
-                    current.limitsEnabled && isCloudAdvancedEnabled(current),
-            },
-            {
-                key: 'maxConversations',
-                type: 'number',
-                label: 'Max conversations per user (0 = unlimited)',
-                tier: 'advanced',
-                visibleWhen: (current) =>
-                    current.limitsEnabled && isCloudAdvancedEnabled(current),
-            },
-            {
-                key: 'maxMessagesPerDay',
-                type: 'number',
-                label: 'Max messages per day per user (0 = unlimited)',
-                tier: 'advanced',
-                visibleWhen: (current) =>
-                    current.limitsEnabled && isCloudAdvancedEnabled(current),
-            },
-            {
-                key: 'limitsStorageProvider',
-                type: 'text',
-                label: 'Limits storage backend (optional, press Enter to skip)',
-                help: 'Where usage counters are stored. Leave blank for automatic.',
-                tier: 'advanced',
-                visibleWhen: (current) =>
-                    current.limitsEnabled && isCloudAdvancedEnabled(current),
-            },
-            {
-                key: 'allowedOrigins',
-                type: 'multi-string',
-                label: 'Allowed web origins (comma-separated, press Enter to skip)',
-                help: 'Restrict which websites can access your instance. Example: https://my-app.com',
-                tier: 'advanced',
-                visibleWhen: isCloudAdvancedEnabled,
-            },
-            {
-                key: 'forceHttps',
-                type: 'boolean',
-                label: 'Force HTTPS',
-                help: 'Recommended for production. Ensures all traffic is encrypted.',
-                tier: 'core',
-                visibleWhen: isCloudAdvancedEnabled,
-            },
-            {
-                key: 'trustProxy',
-                type: 'boolean',
-                label: 'Behind a reverse proxy (nginx, Cloudflare, etc.)?',
-                help: 'Turn this on if your server is behind a load balancer or CDN.',
-                tier: 'core',
-                visibleWhen: isCloudAdvancedEnabled,
-            },
-            {
-                key: 'forwardedForHeader',
-                type: 'select',
-                label: 'Proxy IP header',
-                help: 'How your proxy passes the real user IP. Most proxies use x-forwarded-for.',
-                tier: 'advanced',
-                visibleWhen: (current) =>
-                    current.trustProxy && isCloudAdvancedEnabled(current),
-                options: [
-                    { label: 'x-forwarded-for (most common)', value: 'x-forwarded-for' },
-                    { label: 'x-real-ip (nginx default)', value: 'x-real-ip' },
-                ],
-            },
-            {
-                key: 'strictConfig',
-                type: 'boolean',
-                label: 'Strict validation (fail on missing settings)',
-                help: 'Automatically enabled in production. In dev mode, missing optional settings just show warnings.',
-                tier: 'advanced',
-                visibleWhen: isCloudAdvancedEnabled,
-            },
-        ],
-        canSkip: isSimplifiedRecommendedSetup,
     });
 
     steps.push({
@@ -827,19 +533,13 @@ export function getWizardSteps(answers: WizardAnswers): WizardStep[] {
             'You selected Clerk with Convex.\n' +
             'Add the auth values Convex needs to validate Clerk sessions.',
         fields: [
-            {
-                key: 'convexClerkIssuerUrl',
-                type: 'text',
-                label: 'Clerk Issuer URL',
+            field.text('convexClerkIssuerUrl', 'Clerk Issuer URL', {
                 help: 'Find this in your Clerk dashboard under JWT Templates.',
-            },
-            {
-                key: 'convexAdminJwtSecret',
-                type: 'password',
-                label: 'Admin JWT Secret',
+            }),
+            field.password('convexAdminJwtSecret', 'Admin JWT Secret', {
                 help: 'A secret key for server-to-server auth with Convex.',
                 secret: true,
-            },
+            }),
         ],
         canSkip: (current) =>
             !(
@@ -857,10 +557,7 @@ export function getWizardSteps(answers: WizardAnswers): WizardStep[] {
             'This is separate from user login — it\'s how you manage your instance.\n' +
             'The password is auto-generated unless you enable advanced options.',
         fields: [
-            {
-                key: 'adminUsername',
-                type: 'text',
-                label: 'Admin username',
+            field.text('adminUsername', 'Admin username', {
                 help: 'Choose a username for the admin dashboard. This is not the same as a user account.',
                 required: true,
                 tier: 'core',
@@ -882,11 +579,8 @@ export function getWizardSteps(answers: WizardAnswers): WizardStep[] {
                     }
                     return null;
                 },
-            },
-            {
-                key: 'adminPassword',
-                type: 'password',
-                label: 'Admin password (leave blank to auto-generate)',
+            }),
+            field.password('adminPassword', 'Admin password (leave blank to auto-generate)', {
                 help: 'Leave blank and we\'ll generate a secure password for you.',
                 required: true,
                 secret: true,
@@ -915,21 +609,96 @@ export function getWizardSteps(answers: WizardAnswers): WizardStep[] {
                         verb: 'must',
                     });
                 },
-            },
+            }),
         ],
         canSkip: (current) =>
             !current.ssrAuthEnabled || isSimplifiedRecommendedSetup(current),
     });
 
-    const openRouterStepIndex = steps.findIndex(
-        (step) => step.id === 'openrouter-limits-security'
-    );
-    if (openRouterStepIndex >= 0) {
-        const [openRouterStep] = steps.splice(openRouterStepIndex, 1);
-        if (openRouterStep) {
-            steps.push(openRouterStep);
-        }
-    }
+    steps.push({
+        id: 'openrouter-limits-security',
+        title: 'AI, Limits & Security',
+        description: 'Optional settings for AI access, usage limits, and security. Defaults are fine for most setups.',
+        fields: [
+            field.password('openrouterInstanceApiKey', 'OpenRouter API key (optional, press Enter to skip)', {
+                help: 'If provided, your users can chat using your API key. Get one at openrouter.ai.',
+                secret: true,
+                tier: 'core',
+            }),
+            field.boolean('cloudAdvancedEnabled', 'Show limits & security options?', {
+                help: 'Usage limits, HTTPS enforcement, and reverse-proxy settings. Off is right for most local setups.',
+                defaultValue: false,
+                tier: 'core',
+            }),
+            field.boolean('limitsEnabled', 'Enable usage limits', {
+                help: 'Helps prevent abuse by capping how much users can do.',
+                tier: 'core',
+                visibleWhen: isCloudAdvancedEnabled,
+            }),
+            field.boolean('openrouterAllowUserOverride', 'Let users bring their own OpenRouter key', {
+                help: 'When on, users can enter their own API key in settings.',
+                tier: 'advanced',
+                visibleWhen: isCloudAdvancedEnabled,
+            }),
+            field.boolean('openrouterRequireUserKey', 'Require users to provide their own key', {
+                help: 'When on, users must enter their own key to use the app. Useful if you don\'t want to pay for API usage.',
+                tier: 'advanced',
+                visibleWhen: isCloudAdvancedEnabled,
+            }),
+            field.number('requestsPerMinute', 'Max requests per minute per user', {
+                tier: 'advanced',
+                visibleWhen: (current) =>
+                    current.limitsEnabled && isCloudAdvancedEnabled(current),
+            }),
+            field.number('maxConversations', 'Max conversations per user (0 = unlimited)', {
+                tier: 'advanced',
+                visibleWhen: (current) =>
+                    current.limitsEnabled && isCloudAdvancedEnabled(current),
+            }),
+            field.number('maxMessagesPerDay', 'Max messages per day per user (0 = unlimited)', {
+                tier: 'advanced',
+                visibleWhen: (current) =>
+                    current.limitsEnabled && isCloudAdvancedEnabled(current),
+            }),
+            field.text('limitsStorageProvider', 'Limits storage backend (optional, press Enter to skip)', {
+                help: 'Where usage counters are stored. Leave blank for automatic.',
+                tier: 'advanced',
+                visibleWhen: (current) =>
+                    current.limitsEnabled && isCloudAdvancedEnabled(current),
+            }),
+            field.stringList('allowedOrigins', 'Allowed web origins (comma-separated, press Enter to skip)', {
+                help: 'Restrict which websites can access your instance. Example: https://my-app.com',
+                tier: 'advanced',
+                visibleWhen: isCloudAdvancedEnabled,
+            }),
+            field.boolean('forceHttps', 'Force HTTPS', {
+                help: 'Recommended for production. Ensures all traffic is encrypted.',
+                tier: 'core',
+                visibleWhen: isCloudAdvancedEnabled,
+            }),
+            field.boolean('trustProxy', 'Behind a reverse proxy (nginx, Cloudflare, etc.)?', {
+                help: 'Turn this on if your server is behind a load balancer or CDN.',
+                tier: 'core',
+                visibleWhen: isCloudAdvancedEnabled,
+            }),
+            field.select('forwardedForHeader', 'Proxy IP header', {
+                help: 'How your proxy passes the real user IP. Most proxies use x-forwarded-for.',
+                tier: 'advanced',
+                visibleWhen: (current) =>
+                    current.trustProxy && isCloudAdvancedEnabled(current),
+                options: [
+                    { label: 'x-forwarded-for (most common)', value: 'x-forwarded-for' },
+                    { label: 'x-real-ip (nginx default)', value: 'x-real-ip' },
+                ],
+            }),
+            field.boolean('strictConfig', 'Strict validation (fail on missing settings)', {
+                help: 'Automatically enabled in production. In dev mode, missing optional settings just show warnings.',
+                tier: 'advanced',
+                visibleWhen: isCloudAdvancedEnabled,
+            }),
+        ],
+        canSkip: isSimplifiedRecommendedSetup,
+    });
 
     steps.push({
         id: 'review',

@@ -1,4 +1,5 @@
-import { createError, defineEventHandler, getRouterParam, readBody } from 'h3';
+import { readPluginPackageMutation } from '../../../../../admin/input';
+import { createError, defineEventHandler } from 'h3';
 import { z } from 'zod';
 import { requireAdminApiContext } from '../../../../../admin/api';
 import { getWorkspaceSettingsStore } from '../../../../../admin/stores/registry';
@@ -21,20 +22,16 @@ export default defineEventHandler(async (event) => {
         mutation: true,
         superAdminOnly: true,
     });
-    const pluginId = getRouterParam(event, 'pluginId');
-    const body = BodySchema.safeParse(await readBody(event));
-    if (!pluginId || !body.success) {
-        throw createError({ statusCode: 400, statusMessage: 'Invalid request' });
-    }
+    const { pluginId, body } = await readPluginPackageMutation(event, BodySchema);
     const services = pluginPackageServices(getWorkspaceSettingsStore(event));
     const pointer = await services.pointers.readPointer(pluginId);
-    if (!pointer?.current || !pointer.previous || pointer.current.packageDigest !== body.data.expectedCurrentDigest ||
-        pointer.previous.packageDigest !== body.data.expectedPreviousDigest || pointer.revision !== body.data.expectedPointerRevision) {
+    if (!pointer?.current || !pointer.previous || pointer.current.packageDigest !== body.expectedCurrentDigest ||
+        pointer.previous.packageDigest !== body.expectedPreviousDigest || pointer.revision !== body.expectedPointerRevision) {
         throw createError({ statusCode: 409, statusMessage: 'The selected version changed. Review rollback again.' });
     }
     let preflightWorkspaces;
     try { preflightWorkspaces = await prepareRollbackWorkspacePreflight(event, services, pluginId, pointer.previous,
-        { expectedEnabledWorkspaceSha256: body.data.expectedEnabledWorkspaceSha256 }); }
+        { expectedEnabledWorkspaceSha256: body.expectedEnabledWorkspaceSha256 }); }
     catch { throw createError({ statusCode: 409, statusMessage: 'The previous release cannot be verified for rollback.' }); }
     const result = await services.promotion.rollback({
         pluginId,

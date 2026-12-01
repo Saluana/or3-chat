@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { readFile } from 'node:fs/promises';
-import { spawn } from 'node:child_process';
+import { checkRegistryVersion, requireExactVersion } from './first-party-registry.mjs';
 import { resolve } from 'node:path';
 
 const root = process.cwd();
@@ -42,31 +42,11 @@ if (tag?.startsWith('v') && tag !== `v${cloudManifest.version}`) {
   throw new Error(`Release tag ${tag} does not match Cloud version ${cloudManifest.version}.`);
 }
 
-for (const [name, version] of Object.entries(qualifiedVersions)) {
-  if (!/^\d+\.\d+\.\d+(?:[-+].+)?$/.test(String(version))) {
-    throw new Error(`First-party dependency ${name} must use an exact published version, got ${version}.`);
-  }
-}
-
-function npmView(name, version) {
-  return new Promise((resolvePromise, rejectPromise) => {
-    const child = spawn('npm', ['view', `${name}@${version}`, 'version'], {
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    let stdout = '';
-    let stderr = '';
-    child.stdout.on('data', (chunk) => { stdout += String(chunk); });
-    child.stderr.on('data', (chunk) => { stderr += String(chunk); });
-    child.once('error', rejectPromise);
-    child.once('exit', (code) => {
-      if (code === 0 && stdout.trim() === version) return resolvePromise();
-      rejectPromise(new Error(`Missing registry dependency ${name}@${version}: ${stderr.trim() || stdout.trim()}`));
-    });
-  });
-}
+const registryDependencies = Object.entries(qualifiedVersions);
+for (const [name, version] of registryDependencies) requireExactVersion(name, version);
 
 if (verifyRegistry) {
-  for (const [name, version] of Object.entries(qualifiedVersions)) await npmView(name, version);
+  for (const [name, version] of registryDependencies) await checkRegistryVersion(name, version);
 }
 
 console.log(`OR3 Cloud ${cloudManifest.version} is version-aligned with the application and image tag${verifyRegistry ? ' and exact first-party registry dependencies' : ''}.`);

@@ -1,3 +1,4 @@
+import { parseAdminInput } from '../../../admin/input';
 import { createError, defineEventHandler, readBody } from 'h3';
 import { z } from 'zod';
 import {
@@ -26,13 +27,7 @@ const BodySchema = z
     });
 
 export default defineEventHandler(async (event) => {
-    const body = BodySchema.safeParse(await readBody(event));
-    if (!body.success) {
-        throw createError({
-            statusCode: 400,
-            statusMessage: 'Invalid request',
-        });
-    }
+    const body = parseAdminInput(BodySchema, await readBody(event));
 
     const { store } = await requireAdminWebhookApiContext(event, {
         mutation: true,
@@ -40,15 +35,15 @@ export default defineEventHandler(async (event) => {
     const webhookId = requireWebhookId(event);
     const existing = await requireAdminWebhook(store, webhookId);
 
-    if (body.data.url && body.data.url !== existing.url) {
-        await validateWebhookTargetUrl(body.data.url);
+    if (body.url && body.url !== existing.url) {
+        await validateWebhookTargetUrl(body.url);
     }
 
     const nextCustomHooks =
-        body.data.custom_hooks === undefined
+        body.custom_hooks === undefined
             ? existing.custom_hooks
-            : normalizeCustomHookNames(body.data.custom_hooks);
-    const nextEvents = body.data.events ?? existing.events;
+            : normalizeCustomHookNames(body.custom_hooks);
+    const nextEvents = body.events ?? existing.events;
 
     if (nextEvents.length === 0 && nextCustomHooks.length === 0) {
         throw createError({
@@ -58,20 +53,20 @@ export default defineEventHandler(async (event) => {
     }
 
     const patch: Parameters<typeof store.updateWebhook>[1] = {};
-    if (body.data.url !== undefined) {
-        patch.url = body.data.url;
+    if (body.url !== undefined) {
+        patch.url = body.url;
     }
-    if (body.data.label !== undefined) {
-        patch.label = body.data.label;
+    if (body.label !== undefined) {
+        patch.label = body.label;
     }
-    if (body.data.events !== undefined) {
-        patch.events = body.data.events;
+    if (body.events !== undefined) {
+        patch.events = body.events;
     }
-    if (body.data.custom_hooks !== undefined) {
+    if (body.custom_hooks !== undefined) {
         patch.custom_hooks = nextCustomHooks;
     }
-    if (body.data.workspace_id !== undefined) {
-        patch.workspace_id = body.data.workspace_id;
+    if (body.workspace_id !== undefined) {
+        patch.workspace_id = body.workspace_id;
     }
 
     const updated = await store.updateWebhook(webhookId, patch);

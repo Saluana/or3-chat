@@ -73,7 +73,7 @@
 <script lang="ts" setup>
 import { computed, defineAsyncComponent, ref, useAttrs, watch } from 'vue';
 import { useNuxtApp, useRuntimeConfig } from '#imports';
-import { useThemeOverrides } from '~/composables/useThemeResolver';
+import { useButtonOverrides } from '~/composables/useTypedThemeOverrides';
 import { useIcon } from '~/composables/useIcon';
 import SidebarAuthButton from '~/components/sidebar/SidebarAuthButton.vue';
 
@@ -112,52 +112,15 @@ const rootAttrs = computed(() => {
     ) as Record<string, unknown>;
 });
 
-// Theme-integrated button props
-const infoButtonProps = computed(() => {
-    const overrides = useThemeOverrides({
-        component: 'button',
-        context: 'sidebar',
-        identifier: 'sidebar.bottom-nav.info',
-        isNuxtUI: true,
-    });
-    return {
-        variant: 'soft' as const,
-        color: 'neutral' as const,
-        block: true,
-        ...overrides.value,
-    };
-});
-
-// Popover menu buttons
-const activityButtonProps = computed(() => {
-    const overrides = useThemeOverrides({
-        component: 'button',
-        context: 'sidebar',
-        identifier: 'sidebar.bottom-nav.activity',
-        isNuxtUI: true,
-    });
-    return {
-        variant: 'ghost' as const,
-        color: 'neutral' as const,
-        block: true,
-        ...overrides.value,
-    };
-});
-
-const creditsButtonProps = computed(() => {
-    const overrides = useThemeOverrides({
-        component: 'button',
-        context: 'sidebar',
-        identifier: 'sidebar.bottom-nav.credits',
-        isNuxtUI: true,
-    });
-    return {
-        variant: 'ghost' as const,
-        color: 'neutral' as const,
-        block: true,
-        ...overrides.value,
-    };
-});
+function navButton(action: string, variant: 'soft' | 'ghost' = 'ghost') {
+    return useButtonOverrides(
+        { component: 'button', context: 'sidebar', identifier: `sidebar.bottom-nav.${action}` },
+        { variant, color: 'neutral', block: true }
+    );
+}
+const infoButtonProps = navButton('info', 'soft');
+const activityButtonProps = navButton('activity');
+const creditsButtonProps = navButton('credits');
 
 function navigateToActivity() {
     window.open('https://openrouter.ai/activity', '_blank');

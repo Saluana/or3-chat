@@ -59,6 +59,7 @@ import { requestWorkspacePluginReconcile } from './workspace-plugin-coordinator'
 import { resolvePackageDescriptor } from '~~/shared/plugins/descriptor-resolver';
 import { getKvByName, getKvRecordByName, setKvByName, tombstoneKvByName } from '~/db/kv';
 import { getDb } from '~/db/client';
+import type { Kv } from '~/db/schema';
 
 export type PortableActivationStatus =
     | 'starting'
@@ -287,17 +288,10 @@ export function createPortableSettingsServices(
     ): row is T => row !== undefined && row.deleted !== true;
     const invalid = (message: string) =>
         Object.assign(new Error(message), { rpcCode: 'invalid-input' });
-    const readStorageKey = (params: Readonly<Record<string, unknown>>): string => {
+    const readKey = (params: Readonly<Record<string, unknown>>, service: 'storage' | 'settings'): string => {
         const key = typeof params.key === 'string' ? params.key : '';
         if (!key || key.length > 200 || key.includes('\u0000')) {
-            throw invalid('storage calls require a key of 1–200 characters');
-        }
-        return key;
-    };
-    const readSettingsKey = (params: Readonly<Record<string, unknown>>): string => {
-        const key = typeof params.key === 'string' ? params.key : '';
-        if (!key || key.length > 200 || key.includes('\u0000')) {
-            throw invalid('settings calls require a key of 1–200 characters');
+            throw invalid(`${service} calls require a key of 1–200 characters`);
         }
         return key;
     };
@@ -317,117 +311,67 @@ export function createPortableSettingsServices(
         maxKeys: MAX_STORAGE_KEYS,
         maxRetainedKeys: 10_000,
     };
+    async function writeSetting(
+        params: Readonly<Record<string, unknown>>,
+        deleted: boolean,
+        context?: Pick<HostRpcHandlerContext, 'emitEvent' | 'markCommitted'>
+    ) {
+        const key = readKey(params, 'settings');
+        const url: string = `/api/plugins/${pluginId}/setup-values?slot=current`;
+        try {
+            // Bind the write to the package and the live activation that opened the editor.
+            const response = await ($fetch as unknown as (
+                url: string, options: Record<string, unknown>
+            ) => Promise<unknown>)(url, {
+                method: 'POST',
+                headers: { 'x-or3-plugin-intent': 'plugin' },
+                body: {
+                    values: { [key]: deleted ? null : params.value ?? null },
+                    ...(packageDigest ? { expectedPackageDigest: packageDigest } : {}),
+                    ...(activationId ? { activationId } : {}),
+                },
+            });
+            context?.markCommitted?.();
+            if (response && typeof response === 'object' && 'revision' in response &&
+                typeof response.revision === 'number') {
+                context?.emitEvent?.('settings.changed', { key, revision: response.revision, deleted });
+            }
+        } catch (error) {
+            const code = settingsLifecycleCode(error);
+            if (!code) throw error;
+            // Keep the user's draft and require an explicit restart. A failed write is never replayed.
+            lifecycle?.onActivationStale(code);
+            const failure = error instanceof Error ? error :
+                new Error(deleted ? 'The settings delete was refused' : 'The settings write was refused');
+            throw Object.assign(failure, { rpcCode: 'policy-denied' });
+        }
+        return { ok: true };
+    }
+
+    function storageEntry(row: Kv) {
+        return {
+            key: row.name.slice(storagePrefix.length),
+            sizeBytes: typeof row.value === 'string' ? new TextEncoder().encode(row.value).byteLength : 0,
+            updatedAt: row.updated_at * 1000,
+            ...(typeof row.clock === 'number' ? { revision: row.clock } : {}),
+        };
+    }
     return {
         settings: {
             async get(params) {
-                const key = readSettingsKey(params);
+                const key = readKey(params, 'settings');
                 const values = await loadValues();
                 return { value: values[key] ?? null };
             },
-            async set(params, context) {
-                const key = readSettingsKey(params);
-                const url: string = `/api/plugins/${pluginId}/setup-values?slot=current`;
-                try {
-                    const response = await (
-                        $fetch as unknown as (
-                            input: string,
-                            options: Record<string, unknown>
-                        ) => Promise<unknown>
-                    )(url, {
-                        method: 'POST',
-                        headers: { 'x-or3-plugin-intent': 'plugin' },
-                        // The digest this activation is executing binds the write:
-                        // after a promotion the old activation's save is refused
-                        // instead of landing in the new package's configuration.
-                        // The activation handle proves the writer is still the
-                        // live, enabled, unrevoked activation for those bytes.
-                        body: {
-                            values: { [key]: params.value ?? null },
-                            ...(packageDigest ? { expectedPackageDigest: packageDigest } : {}),
-                            ...(activationId ? { activationId } : {}),
-                        },
-                    });
-                    context?.markCommitted?.();
-                    const revision =
-                        response && typeof response === 'object' &&
-                        typeof (response as { revision?: unknown }).revision === 'number'
-                            ? (response as { revision: number }).revision
-                            : null;
-                    if (revision !== null) {
-                        context?.emitEvent?.('settings.changed', {
-                            key,
-                            revision,
-                            deleted: false,
-                        });
-                    }
-                } catch (error) {
-                    const code = settingsLifecycleCode(error);
-                    if (code) {
-                        // The failed write is never replayed: the host stops the
-                        // matching activation, keeps the rendered view (and the
-                        // user's typed values), and requires an explicit restart.
-                        lifecycle?.onActivationStale(code);
-                        const failure =
-                            error instanceof Error
-                                ? error
-                                : new Error('The settings write was refused');
-                        Object.assign(failure, { rpcCode: 'policy-denied' });
-                        throw failure;
-                    }
-                    throw error;
-                }
-                return { ok: true };
-            },
+            set: (params, context) => writeSetting(params, false, context),
             async list() {
                 return { values: await loadValues() };
             },
-            async delete(params, context) {
-                const key = readSettingsKey(params);
-                const url: string = `/api/plugins/${pluginId}/setup-values?slot=current`;
-                try {
-                    const response = await (
-                        $fetch as unknown as (
-                            input: string,
-                            options: Record<string, unknown>
-                        ) => Promise<unknown>
-                    )(url, {
-                        method: 'POST',
-                        headers: { 'x-or3-plugin-intent': 'plugin' },
-                        body: {
-                            values: { [key]: null },
-                            ...(packageDigest ? { expectedPackageDigest: packageDigest } : {}),
-                            ...(activationId ? { activationId } : {}),
-                        },
-                    });
-                    context?.markCommitted?.();
-                    const revision =
-                        response && typeof response === 'object' &&
-                        typeof (response as { revision?: unknown }).revision === 'number'
-                            ? (response as { revision: number }).revision
-                            : null;
-                    if (revision !== null) {
-                        context?.emitEvent?.('settings.changed', {
-                            key,
-                            revision,
-                            deleted: true,
-                        });
-                    }
-                } catch (error) {
-                    const code = settingsLifecycleCode(error);
-                    if (code) {
-                        lifecycle?.onActivationStale(code);
-                        const failure = error instanceof Error ? error : new Error('The settings delete was refused');
-                        Object.assign(failure, { rpcCode: 'policy-denied' });
-                        throw failure;
-                    }
-                    throw error;
-                }
-                return { ok: true };
-            },
+            delete: (params, context) => writeSetting(params, true, context),
         },
         storage: {
             async get(params) {
-                const key = readStorageKey(params);
+                const key = readKey(params, 'storage');
                 const row = await getStorageKv(`${storagePrefix}${key}`);
                 if (!isLiveStorageRow(row) || row.value === null || row.value === undefined) {
                     return { value: null };
@@ -439,7 +383,7 @@ export function createPortableSettingsServices(
                 }
             },
             async getRecord(params) {
-                const key = readStorageKey(params);
+                const key = readKey(params, 'storage');
                 const { row, revision } = await getKvRecordByName(`${storagePrefix}${key}`, capturedDb);
                 if (!isLiveStorageRow(row) || row.value === null || row.value === undefined) {
                     return { value: null, revision, sizeBytes: 0, updatedAt: 0 };
@@ -466,7 +410,7 @@ export function createPortableSettingsServices(
                         rpcCode: 'cancelled',
                     });
                 }
-                const key = readStorageKey(params);
+                const key = readKey(params, 'storage');
                 const value = params.value ?? null;
                 let serialized: string;
                 try {
@@ -500,15 +444,7 @@ export function createPortableSettingsServices(
                     .limit(MAX_STORAGE_LIST_ENTRIES)
                     .toArray();
                 return {
-                    entries: rows.map((row) => {
-                            const rowRevision = (row as unknown as { clock?: unknown }).clock;
-                            return {
-                                key: row.name.slice(storagePrefix.length),
-                                sizeBytes: typeof row.value === 'string' ? new TextEncoder().encode(row.value).byteLength : 0,
-                                updatedAt: row.updated_at * 1000,
-                                ...(typeof rowRevision === 'number' ? { revision: rowRevision } : {}),
-                            };
-                        }),
+                    entries: rows.map(storageEntry),
                 };
             },
             async listPage(params) {
@@ -544,15 +480,7 @@ export function createPortableSettingsServices(
                 const page = rows.slice(0, limit);
                 const hasMore = rows.length > limit;
                 return {
-                    entries: page.map((row) => {
-                        const rowRevision = (row as unknown as { clock?: unknown }).clock;
-                        return {
-                            key: row.name.slice(storagePrefix.length),
-                            sizeBytes: typeof row.value === 'string' ? new TextEncoder().encode(row.value).byteLength : 0,
-                            updatedAt: row.updated_at * 1000,
-                            ...(typeof rowRevision === 'number' ? { revision: rowRevision } : {}),
-                        };
-                    }),
+                    entries: page.map(storageEntry),
                     ...(hasMore && page.length > 0
                         ? { nextCursor: `cursor:${page[page.length - 1]!.name.slice(storagePrefix.length)}` }
                         : {}),
@@ -564,7 +492,7 @@ export function createPortableSettingsServices(
                         rpcCode: 'cancelled',
                     });
                 }
-                const key = readStorageKey(params);
+                const key = readKey(params, 'storage');
                 await deleteStorageKv(
                     `${storagePrefix}${key}`,
                     context?.signal === undefined ? undefined : { signal: context.signal }
@@ -760,6 +688,48 @@ export async function activatePortableClient(
     // This activation claims the plugin's next epoch before any await, so a
     // replacement started while it is still resolving supersedes it cleanly.
     const epoch = claimActivationEpoch(pluginId);
+    function emptyActivation(): InternalActivation {
+        return {
+            pluginId,
+            version: descriptor.version,
+            packageDigest: descriptor.artifact.packageDigest,
+            workspaceId,
+            generation: 0,
+            activationId: null,
+            epoch,
+            descriptorKey: descriptor.descriptorKey,
+            status: 'stopped',
+            blockCode: null,
+            blockMessage: null,
+            view: null,
+            contributions: [],
+            capabilities: [],
+            approvedGrants: [...descriptor.effectiveGrants],
+            contributionReadiness: { pane: 'pending', sidebar: 'pending', tools: 'not-required' },
+            degradedContributions: [],
+            logs: [],
+            crashed: false,
+            startedAt: null,
+            runtime: null,
+        };
+    }
+
+    function superseded(): PortableActivation {
+        // A superseded start reports its replacement, or its own stopped snapshot after teardown.
+        return activations.has(pluginId) ? snapshot(pluginId) : snapshotOf(emptyActivation());
+    }
+
+    function blocked(blockCode: string, blockMessage: string): PortableActivation {
+        activations.set(pluginId, {
+            ...emptyActivation(),
+            status: 'blocked',
+            blockCode,
+            blockMessage,
+            contributionReadiness: { pane: 'failed', sidebar: 'failed', tools: 'not-required' },
+        });
+        return snapshot(pluginId);
+    }
+
     const previous = activations.get(pluginId);
     if (previous) {
         previous.runtime?.dispose();
@@ -779,26 +749,19 @@ export async function activatePortableClient(
             runtimeEntry: input.runtimeEntry,
             requireClientEntry: true,
         });
-        if (!holdsActivationEpoch(pluginId, epoch)) return currentActivationOr(pluginId, descriptor, workspaceId, epoch);
+        if (!holdsActivationEpoch(pluginId, epoch)) return superseded();
         if (resolution.status === 'blocked') {
-            return recordBlocked(pluginId, descriptor, workspaceId, resolution.failure.code, resolution.failure.message, epoch);
+            return blocked(resolution.failure.code, resolution.failure.message);
         }
     }
 
     const clientEntry = descriptor.artifact.client;
     if (!clientEntry) {
-        if (!holdsActivationEpoch(pluginId, epoch)) return currentActivationOr(pluginId, descriptor, workspaceId, epoch);
-        return recordBlocked(
-            pluginId,
-            descriptor,
-            workspaceId,
-            'catalog-artifact-mismatch',
-            'The selected package has no digest-addressed client entry',
-            epoch
-        );
+        if (!holdsActivationEpoch(pluginId, epoch)) return superseded();
+        return blocked('catalog-artifact-mismatch', 'The selected package has no digest-addressed client entry');
     }
 
-    if (!holdsActivationEpoch(pluginId, epoch)) return currentActivationOr(pluginId, descriptor, workspaceId, epoch);
+    if (!holdsActivationEpoch(pluginId, epoch)) return superseded();
 
     /**
      * The server mints the activation before any sandbox starts: it seals the
@@ -809,17 +772,10 @@ export async function activatePortableClient(
     const minted = await mintHostActivation(pluginId);
     if (!holdsActivationEpoch(pluginId, epoch)) {
         if (minted.ok) void revokeHostActivationHandle(minted.activationId);
-        return currentActivationOr(pluginId, descriptor, workspaceId, epoch);
+        return superseded();
     }
     if (!minted.ok) {
-        return recordBlocked(
-            pluginId,
-            descriptor,
-            workspaceId,
-            minted.code,
-            minted.message,
-            epoch
-        );
+        return blocked(minted.code, minted.message);
     }
     const expectedGrants = [...descriptor.effectiveGrants].sort();
     const mintedGrants = [...minted.approvedGrants].sort();
@@ -828,27 +784,15 @@ export async function activatePortableClient(
         expectedGrants.some((grant, index) => grant !== mintedGrants[index])) {
         void revokeHostActivationHandle(minted.activationId);
         requestWorkspacePluginReconcile('manifest-revision-change');
-        return recordBlocked(pluginId, descriptor, workspaceId, 'activation-identity-mismatch',
-            'The selected plugin changed while starting. Refreshing its package and permissions.', epoch);
+        return blocked('activation-identity-mismatch', 'The selected plugin changed while starting. Refreshing its package and permissions.');
     }
     const generation = minted.generation;
 
     const base: InternalActivation = {
-        pluginId,
-        version: descriptor.version,
-        packageDigest: descriptor.artifact.packageDigest,
-        workspaceId,
+        ...emptyActivation(),
+        status: 'starting',
         generation,
         activationId: minted.activationId,
-        epoch,
-        descriptorKey: descriptor.descriptorKey,
-        status: 'starting',
-        blockCode: null,
-        blockMessage: null,
-        view: null,
-        contributions: [],
-        capabilities: [],
-        approvedGrants: [...descriptor.effectiveGrants],
         contributionReadiness: inheritedReadiness(
             pluginId,
             descriptor.descriptorKey,
@@ -858,10 +802,7 @@ export async function activatePortableClient(
         degradedContributions: [
             ...inheritedToolsDegradation(pluginId, descriptor.descriptorKey, workspaceId),
         ],
-        logs: [],
-        crashed: false,
         startedAt: Date.now(),
-        runtime: null,
     };
     activations.set(pluginId, base);
 
@@ -955,19 +896,12 @@ export async function activatePortableClient(
     if (!holdsActivationEpoch(pluginId, epoch)) {
         if (started.status !== 'blocked') started.runtime.dispose();
         void revokeHostActivationHandle(activationId);
-        return currentActivationOr(pluginId, descriptor, workspaceId, epoch);
+        return superseded();
     }
 
     if (started.status === 'blocked') {
         void revokeHostActivationHandle(activationId);
-        return recordBlocked(
-            pluginId,
-            descriptor,
-            workspaceId,
-            started.codes[0] ?? 'bootstrap-failed',
-            started.message,
-            epoch
-        );
+        return blocked(started.codes[0] ?? 'bootstrap-failed', started.message);
     }
 
     update(pluginId, epoch, {
@@ -978,79 +912,6 @@ export async function activatePortableClient(
     });
     return snapshot(pluginId);
 }
-/**
- * The activation to report for a completion that no longer owns the plugin: the
- * live one when something replaced it, otherwise the superseded activation
- * marked stopped. Throws for nobody's plugin only if the caller never had one.
- */
-function currentActivationOr(
-    pluginId: string,
-    descriptor: PackageV2PluginDescriptor,
-    workspaceId: string,
-    epoch: number
-): PortableActivation {
-    const current = activations.get(pluginId);
-    if (current) return snapshot(pluginId);
-    return snapshotOf({
-        pluginId,
-        version: descriptor.version,
-        packageDigest: descriptor.artifact.packageDigest,
-        workspaceId,
-        generation: 0,
-        epoch,
-        activationId: null,
-        descriptorKey: descriptor.descriptorKey,
-        status: 'stopped',
-        blockCode: null,
-        blockMessage: null,
-        view: null,
-        contributions: [],
-        capabilities: [],
-        approvedGrants: [...descriptor.effectiveGrants],
-        contributionReadiness: { pane: 'pending', sidebar: 'pending', tools: 'not-required' },
-        degradedContributions: [],
-        logs: [],
-        crashed: false,
-        startedAt: null,
-        runtime: null,
-    });
-}
-
-function recordBlocked(
-    pluginId: string,
-    descriptor: PackageV2PluginDescriptor,
-    workspaceId: string,
-    blockCode: string,
-    blockMessage: string,
-    epoch: number
-): PortableActivation {
-    const activation: InternalActivation = {
-        pluginId,
-        version: descriptor.version,
-        packageDigest: descriptor.artifact.packageDigest,
-        workspaceId,
-        generation: 0,
-        activationId: null,
-        epoch,
-        descriptorKey: descriptor.descriptorKey,
-        status: 'blocked',
-        blockCode,
-        blockMessage,
-        view: null,
-        contributions: [],
-        capabilities: [],
-        approvedGrants: [...descriptor.effectiveGrants],
-        contributionReadiness: { pane: 'failed', sidebar: 'failed', tools: 'not-required' },
-        degradedContributions: [],
-        logs: [],
-        crashed: false,
-        startedAt: null,
-        runtime: null,
-    };
-    activations.set(pluginId, activation);
-    return snapshot(pluginId);
-}
-
 /**
  * Verified manifest sources for demand-driven activation. The manifest sync
  * records what may run; a surface starts its plugin when the user opens it,

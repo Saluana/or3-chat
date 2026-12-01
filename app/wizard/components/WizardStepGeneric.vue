@@ -1,16 +1,6 @@
 <template>
     <div class="space-y-6">
-        <header class="space-y-2">
-            <h2 class="font-heading text-lg text-[var(--md-on-surface)]">
-                {{ step.title }}
-            </h2>
-            <p
-                v-if="step.description"
-                class="text-sm leading-relaxed whitespace-pre-line text-[var(--md-on-surface)]/60"
-            >
-                {{ step.description }}
-            </p>
-        </header>
+        <WizardStepHeading :step="step" />
 
         <div class="space-y-5">
             <WizardFieldRenderer
@@ -19,8 +9,8 @@
                 :field="field"
                 :model-value="answers[field.key]"
                 :error="fieldErrors[field.key]"
-                @update:model-value="(value) => emitUpdateField(field.key, value)"
-                @generate-secret="emitGenerateSecret"
+                @update:model-value="(value) => emit('update-field', field.key, value)"
+                @generate-secret="(key) => emit('generate-secret', key)"
             />
         </div>
 
@@ -57,13 +47,14 @@
 </template>
 
 <script setup lang="ts">
+import WizardStepHeading from './WizardStepHeading.vue';
 import { computed } from 'vue';
 import type {
     WizardAnswers,
     WizardConnectionTestResult,
-    WizardField,
     WizardStep,
 } from '~~/shared/cloud/wizard/types';
+import { getVisibleWizardFields } from '~~/shared/cloud/wizard/fields';
 import WizardFieldRenderer from './WizardFieldRenderer.vue';
 
 const props = withDefaults(
@@ -88,19 +79,6 @@ const emit = defineEmits<{
     (event: 'test-connection'): void;
 }>();
 
-const visibleFields = computed<WizardField[]>(() =>
-    props.step.fields.filter((field) =>
-        typeof field.visibleWhen === 'function'
-            ? field.visibleWhen(props.answers)
-            : true
-    )
-);
+const visibleFields = computed(() => getVisibleWizardFields(props.step, props.answers));
 
-function emitUpdateField(key: keyof WizardAnswers, value: unknown): void {
-    emit('update-field', key, value);
-}
-
-function emitGenerateSecret(key: keyof WizardAnswers): void {
-    emit('generate-secret', key);
-}
 </script>

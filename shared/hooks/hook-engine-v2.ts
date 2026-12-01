@@ -3,14 +3,15 @@ import type { HookDiagnostics } from './hook-diagnostics';
 import { createV1HookDiagnosticsAdapter } from './hook-diagnostics-compat';
 import { HookRecordStore, type HookRecord } from './hook-record-store';
 import type {
-    ActionObserverDispatch,
     HookEngine,
     HookEngineOptions,
     HookFn,
     HookKind,
 } from './hook-engine-core';
-
-const DEFAULT_PRIORITY = 10;
+import {
+    consumeThenableRejection, createHookDispatch, DEFAULT_PRIORITY, isThenable,
+    limitHookArgs,
+} from './hook-dispatch';
 
 export const LEGACY_HOOK_POLICY = Object.freeze({
     actionMode: 'series' as const,
@@ -62,76 +63,6 @@ export class HookCallbackTimeoutError extends Error {
     }
 }
 
-function isThenable(value: unknown): value is PromiseLike<unknown> {
-    return (
-        typeof value === 'object' &&
-        value !== null &&
-        typeof (value as { then?: unknown }).then === 'function'
-    );
-}
-
-function normalizeAcceptedArgs(value: unknown): number | undefined {
-    if (typeof value !== 'number' || !Number.isFinite(value)) {
-        return undefined;
-    }
-    if (value <= 0) return 0;
-    return Math.floor(value);
-}
-
-function sliceActionArgs(
-    args: unknown[],
-    acceptedArgs: number | undefined
-): unknown[] {
-    const normalized = normalizeAcceptedArgs(acceptedArgs);
-    if (normalized === undefined) return args;
-    return args.slice(0, normalized);
-}
-
-function sliceFilterCallArgs(
-    value: unknown,
-    args: unknown[],
-    acceptedArgs: number | undefined
-): unknown[] {
-    const normalized = normalizeAcceptedArgs(acceptedArgs);
-    if (normalized === undefined) return [value, ...args];
-    return [value, ...args].slice(0, normalized);
-}
-
-type PriorityAlsStore = number[];
-interface PriorityAls {
-    getStore(): PriorityAlsStore | undefined;
-    run<T>(store: PriorityAlsStore, fn: () => T): T;
-}
-
-function createPriorityAls(): PriorityAls | null {
-    try {
-        const proc = (globalThis as { process?: unknown }).process as
-            | { getBuiltinModule?: (name: string) => unknown }
-            | undefined;
-        const ctor = (proc?.getBuiltinModule?.('async_hooks') as
-            | { AsyncLocalStorage?: new () => PriorityAls }
-            | undefined)?.AsyncLocalStorage;
-        if (typeof ctor === 'function') return new ctor();
-        const globalCtor = (globalThis as Record<string, unknown>)
-            .AsyncLocalStorage as new () => PriorityAls;
-        if (typeof globalCtor === 'function') return new globalCtor();
-    } catch {
-        // Async isolation unavailable; synchronous callback frames still support introspection.
-    }
-    return null;
-}
-
-function consumeThenableRejection(
-    thenable: unknown,
-    onRejection: (error: unknown) => void
-): void {
-    try {
-        Promise.resolve(thenable).catch(onRejection);
-    } catch {
-        // Never let rejection tracking break dispatch.
-    }
-}
-
 export interface HookEngineV2Runtime {
     readonly activationTable: ActivationTable;
     readonly diagnostics: HookDiagnostics;
@@ -159,43 +90,8 @@ export function createHookEngineV2(
         options.resolveOnKind ??
         ((_name: string, explicitKind: HookKind | undefined) =>
             explicitKind ?? 'action');
-    const currentPriorityStack: number[] = [];
-    const priorityAls = createPriorityAls();
     const definitions = new Map<string, HookDefinition>();
 
-    function invokeWithFallbackPriority<T>(priority: number, callback: () => T): T {
-        if (priorityAls) return callback();
-        currentPriorityStack.push(priority);
-        try {
-            return callback();
-        } finally {
-            currentPriorityStack.pop();
-        }
-    }
-
-    function readCurrentPriority(): number | false {
-        const store = priorityAls?.getStore();
-        if (store && store.length > 0) return store[store.length - 1]!;
-        return currentPriorityStack.length > 0
-            ? currentPriorityStack[currentPriorityStack.length - 1]!
-            : false;
-    }
-
-    function setRunningPriority(priority: number): void {
-        const store = priorityAls?.getStore();
-        if (store && store.length > 0) {
-            store[store.length - 1] = priority;
-            return;
-        }
-        currentPriorityStack[currentPriorityStack.length - 1] = priority;
-    }
-
-    function alsSeed(firstPriority: number): number[] {
-        const parent = priorityAls?.getStore();
-        return parent && parent.length > 0
-            ? [...parent, firstPriority]
-            : [firstPriority];
-    }
     const diagnosticsAdapter = createV1HookDiagnosticsAdapter({
         callbacks: (kind) => records.visibleCount(kind),
     });
@@ -210,18 +106,10 @@ export function createHookEngineV2(
         diagnosticsAdapter.recordError(name);
     }
 
-    function logCallbackError(
-        error: unknown,
-        name: string,
-        isFilter: boolean,
-    ): void {
-        if (!options.logCallbackError) return;
-        try {
-            options.logCallbackError({ error, isFilter, name });
-        } catch {
-            // Logging failures must never break hook execution.
-        }
-    }
+    const {
+        callAsync, callSync, dispatchObservers, readCurrentPriority, logCallbackError,
+        withAsyncFrame, withSyncFrame, invokeWithFallbackPriority, setRunningPriority,
+    } = createHookDispatch(options, recordError, recordTiming);
 
     function definitionKey(kind: HookKind, name: string): string {
         return `${kind === 'action' ? 'a' : 'f'}${name}`;
@@ -285,25 +173,6 @@ export function createHookEngineV2(
         });
     }
 
-    function reportSyncThenable(
-        thenable: unknown,
-        name: string,
-        isFilter: boolean
-    ): void {
-        recordError(name);
-        logCallbackError(
-            new Error(
-                `Synchronous ${isFilter ? 'filter' : 'action'} callback returned a Promise`
-            ),
-            name,
-            isFilter
-        );
-        consumeThenableRejection(thenable, (error) => {
-            recordError(name);
-            logCallbackError(error, name, isFilter);
-        });
-    }
-
     async function runPolicySerialBody(
         callbacks: readonly HookRecord[],
         name: string,
@@ -315,32 +184,17 @@ export function createHookEngineV2(
         const errors: unknown[] = [];
         let value = initialValue;
         for (const { fn, priority, acceptedArgs } of callbacks) {
-            if (priorityAls) setRunningPriority(priority);
+            setRunningPriority(priority, false);
             const start = performance.now();
             try {
-                if (isFilter) {
-                    value = await invokeWithTimeout(
-                        name,
-                        definition.policy.timeoutMs,
-                        () => invokeWithFallbackPriority(priority, () =>
-                            (fn as (...a: unknown[]) => unknown)(
-                                ...sliceFilterCallArgs(
-                                    value,
-                                    args,
-                                    acceptedArgs
-                                )
-                            )),
-                    );
-                } else {
-                    await invokeWithTimeout(
-                        name,
-                        definition.policy.timeoutMs,
-                        () => invokeWithFallbackPriority(priority, () =>
-                            (fn as (...a: unknown[]) => unknown)(
-                                ...sliceActionArgs(args, acceptedArgs)
-                            )),
-                    );
-                }
+                const invoke = () => {
+                    const callArgs = isFilter ? [value, ...args] : args;
+                    return fn(...limitHookArgs(callArgs, acceptedArgs));
+                };
+                const next = await invokeWithTimeout(name, definition.policy.timeoutMs, () =>
+                    invokeWithFallbackPriority(priority, invoke)
+                );
+                if (isFilter) value = next;
             } catch (error) {
                 recordError(name);
                 logCallbackError(error, name, isFilter);
@@ -370,21 +224,9 @@ export function createHookEngineV2(
         initialValue: unknown,
         definition: HookDefinition,
     ): Promise<unknown> {
-        const firstPriority =
-            callbacks[0]?.priority ?? DEFAULT_PRIORITY;
-        if (priorityAls) {
-            return priorityAls.run(alsSeed(firstPriority), () =>
-                runPolicySerialBody(
-                    callbacks,
-                    name,
-                    args,
-                    isFilter,
-                    initialValue,
-                    definition
-                )
-            );
-        }
-        return runPolicySerialBody(callbacks, name, args, isFilter, initialValue, definition);
+        return withAsyncFrame(callbacks[0]?.priority ?? DEFAULT_PRIORITY, () =>
+            runPolicySerialBody(callbacks, name, args, isFilter, initialValue, definition)
+        );
     }
 
     async function callPolicyParallelAction(
@@ -399,33 +241,12 @@ export function createHookEngineV2(
             const results = await Promise.all(
                 callbacks.map(async ({ fn, priority, acceptedArgs }) => {
                     const start = performance.now();
-                    const invoke = async () => {
-                        if (priorityAls) {
-                            return priorityAls.run(
-                                alsSeed(priority),
-                                () =>
-                                    invokeWithTimeout(
-                                        name,
-                                        definition.policy.timeoutMs,
-                                        () =>
-                                            (fn as (...a: unknown[]) => unknown)(
-                                                ...sliceActionArgs(
-                                                    args,
-                                                    acceptedArgs
-                                                )
-                                            )
-                                    )
-                            );
-                        }
-                        return invokeWithTimeout(
-                            name,
-                            definition.policy.timeoutMs,
-                            () => invokeWithFallbackPriority(priority, () =>
-                                (fn as (...a: unknown[]) => unknown)(
-                                    ...sliceActionArgs(args, acceptedArgs)
-                                ))
-                        );
-                    };
+                    const call = () => fn(...limitHookArgs(args, acceptedArgs));
+                    const invoke = async () => withAsyncFrame(priority, () =>
+                        invokeWithTimeout(name, definition.policy.timeoutMs, () =>
+                            invokeWithFallbackPriority(priority, call)
+                        )
+                    );
                     try {
                         await invoke();
                         return { ok: true as const };
@@ -452,10 +273,7 @@ export function createHookEngineV2(
             }
             throw errors[0];
         };
-        if (priorityAls) {
-            return priorityAls.run(alsSeed(firstPriority), runParallel);
-        }
-        return runParallel();
+        return withAsyncFrame(firstPriority, runParallel);
     }
 
     function runPolicySyncBody(
@@ -472,13 +290,8 @@ export function createHookEngineV2(
             setRunningPriority(priority);
             const start = performance.now();
             try {
-                const next = isFilter
-                    ? (fn as (...a: unknown[]) => unknown)(
-                          ...sliceFilterCallArgs(value, args, acceptedArgs)
-                      )
-                    : (fn as (...a: unknown[]) => unknown)(
-                          ...sliceActionArgs(args, acceptedArgs)
-                      );
+                const callArgs = isFilter ? [value, ...args] : args;
+                const next = fn(...limitHookArgs(callArgs, acceptedArgs));
                 if (isThenable(next)) {
                     consumeThenableRejection(next, (error) => {
                         recordError(name);
@@ -523,171 +336,9 @@ export function createHookEngineV2(
                 `Parallel hook ${name} requires asynchronous dispatch`
             );
         }
-        const firstPriority =
-            callbacks[0]?.priority ?? DEFAULT_PRIORITY;
-        if (priorityAls) {
-            return priorityAls.run(alsSeed(firstPriority), () =>
-                runPolicySyncBody(
-                    callbacks,
-                    name,
-                    args,
-                    isFilter,
-                    initialValue,
-                    definition
-                )
-            );
-        }
-        currentPriorityStack.push(firstPriority);
-        try {
-            return runPolicySyncBody(
-                callbacks,
-                name,
-                args,
-                isFilter,
-                initialValue,
-                definition
-            );
-        } finally {
-            currentPriorityStack.pop();
-        }
-    }
-
-    async function runAsyncBody(
-        callbacks: readonly HookRecord[],
-        name: string,
-        args: unknown[],
-        isFilter: boolean,
-        initialValue?: unknown,
-    ): Promise<unknown> {
-        let value = initialValue;
-        for (const { fn, priority, acceptedArgs } of callbacks) {
-            if (priorityAls) setRunningPriority(priority);
-            const start = performance.now();
-            try {
-                if (isFilter) {
-                    value = await invokeWithFallbackPriority(
-                        priority,
-                        () => (fn as (...a: unknown[]) => unknown)(
-                            ...sliceFilterCallArgs(value, args, acceptedArgs)
-                        )
-                    );
-                } else {
-                    await invokeWithFallbackPriority(
-                        priority,
-                        () => (fn as (...a: unknown[]) => unknown)(
-                            ...sliceActionArgs(args, acceptedArgs)
-                        )
-                    );
-                }
-            } catch (error) {
-                recordError(name);
-                logCallbackError(error, name, isFilter);
-            } finally {
-                recordTiming(name, performance.now() - start);
-            }
-        }
-        return value;
-    }
-
-    async function callAsync(
-        callbacks: readonly HookRecord[],
-        name: string,
-        args: unknown[],
-        isFilter: boolean,
-        initialValue?: unknown,
-    ): Promise<unknown> {
-        const firstPriority =
-            callbacks[0]?.priority ?? DEFAULT_PRIORITY;
-        if (priorityAls) {
-            return priorityAls.run(alsSeed(firstPriority), () =>
-                runAsyncBody(callbacks, name, args, isFilter, initialValue)
-            );
-        }
-        return runAsyncBody(callbacks, name, args, isFilter, initialValue);
-    }
-
-    const activeObservers = new WeakMap<HookFn, Set<string>>();
-
-    function runSyncBody(
-        callbacks: readonly HookRecord[],
-        name: string,
-        args: unknown[],
-        isFilter: boolean,
-        initialValue?: unknown,
-        observers?: ActionObserverDispatch,
-    ): unknown {
-        let value = initialValue;
-        for (const { fn, priority, acceptedArgs } of callbacks) {
-            const active = observers && (observers.active.get(fn) ?? new Set<string>());
-            if (active?.has(name)) continue;
-            if (active) {
-                observers!.active.set(fn, active);
-                active.add(name); // Reserve before invocation, including reentrant dispatch.
-            }
-            let asynchronous = false;
-            setRunningPriority(priority);
-            const start = performance.now();
-            try {
-                if (isFilter) {
-                    const next = (fn as (...a: unknown[]) => unknown)(
-                        ...sliceFilterCallArgs(value, args, acceptedArgs)
-                    );
-                    if (isThenable(next)) {
-                        reportSyncThenable(next, name, true);
-                    } else {
-                        value = next;
-                    }
-                } else {
-                    const callArgs = sliceActionArgs(args, acceptedArgs);
-                    // Concurrent observer continuations need their own priority
-                    // context; later invocations must not mutate that context.
-                    const result = observers && priorityAls
-                        ? priorityAls.run([...(priorityAls.getStore() ?? []), priority], () => fn(...callArgs))
-                        : fn(...callArgs);
-                    if (isThenable(result)) {
-                        if (observers) {
-                            asynchronous = true;
-                            observers.pending.push(Promise.resolve(result).catch(error => {
-                                recordError(name);
-                                logCallbackError(error, name, false);
-                            }).then(() => { active!.delete(name); }));
-                        } else {
-                            reportSyncThenable(result, name, false);
-                        }
-                    }
-                }
-            } catch (error) {
-                recordError(name);
-                logCallbackError(error, name, isFilter);
-            } finally {
-                if (!asynchronous) active?.delete(name);
-                recordTiming(name, performance.now() - start);
-            }
-        }
-        return value;
-    }
-
-    function callSync(
-        callbacks: readonly HookRecord[],
-        name: string,
-        args: unknown[],
-        isFilter: boolean,
-        initialValue?: unknown,
-        observers?: ActionObserverDispatch,
-    ): unknown {
-        const firstPriority =
-            callbacks[0]?.priority ?? DEFAULT_PRIORITY;
-        if (priorityAls) {
-            return priorityAls.run(alsSeed(firstPriority), () =>
-                runSyncBody(callbacks, name, args, isFilter, initialValue, observers)
-            );
-        }
-        currentPriorityStack.push(firstPriority);
-        try {
-            return runSyncBody(callbacks, name, args, isFilter, initialValue, observers);
-        } finally {
-            currentPriorityStack.pop();
-        }
+        return withSyncFrame(callbacks[0]?.priority ?? DEFAULT_PRIORITY, () =>
+            runPolicySyncBody(callbacks, name, args, isFilter, initialValue, definition)
+        );
     }
 
     const engine: HookEngineV2 = {
@@ -805,9 +456,7 @@ export function createHookEngineV2(
             callSync(callbacks, name, args, false);
         },
         _dispatchActionObservers(name, args) {
-            const pending: Promise<unknown>[] = [];
-            callSync(records.matching('action', name), name, args, false, undefined, { active: activeObservers, pending });
-            return Promise.all(pending).then(() => undefined);
+            return dispatchObservers(records.matching('action', name), name, args);
         },
         hasFilter(name?: string, fn?: HookFn) {
             return records.has('filter', name, fn);
@@ -829,9 +478,7 @@ export function createHookEngineV2(
         removeAllCallbacks(priority?: number) {
             records.removeAllLegacy(priority);
         },
-        currentPriority() {
-            return readCurrentPriority();
-        },
+        currentPriority: readCurrentPriority,
         onceAction(name, fn, priority) {
             let settled = false;
             const wrapper = (...args: unknown[]) => {

@@ -1,8 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { effectScope, nextTick, ref } from 'vue';
+import type { SendMessageParams } from '~/utils/chat/types';
+
 // Request/generation IDs remain distinct across requests and module resets.
 // A retained terminal-save retry must not mistake a later fixture for its row.
 let syntheticIdSequence = 0;
+
+function messageOptions(): SendMessageParams {
+    return { files: [], model: 'test-model', file_hashes: [], online: false, context_hashes: [] };
+}
 
 const startBackgroundStreamMock = vi.fn();
 const ensureBackgroundJobTrackerMock = vi.fn();
@@ -1084,13 +1090,7 @@ describe('useChat background detach race', () => {
 
         const chat = useChat([], 'thread-1');
 
-        const sendPromise = chat.sendMessage('hello', {
-            files: [],
-            model: 'test-model',
-            file_hashes: [],
-            online: false,
-            context_hashes: [],
-        } as any);
+        const sendPromise = chat.sendMessage('hello', messageOptions());
 
         await waitForCall(startBackgroundStreamMock);
         chat.clear();
@@ -1113,13 +1113,7 @@ describe('useChat background detach race', () => {
         const chat = useChat([], 'thread-1');
 
         await expect(
-            chat.sendMessage('generate an image', {
-                files: [],
-                model: 'test-model',
-                file_hashes: [],
-                online: false,
-                context_hashes: [],
-            } as any)
+            chat.sendMessage('generate an image', messageOptions())
         ).resolves.toMatchObject({
             status: 'detached',
             assistantMessageId: 'assistant-msg-1',
@@ -1165,13 +1159,7 @@ describe('useChat background detach race', () => {
         const { useChat } = await import('~/composables/chat/useAi');
         const chat = useChat([], 'thread-1');
         await expect(
-            chat.sendMessage('generate an image', {
-                files: [],
-                model: 'test-model',
-                file_hashes: [],
-                online: false,
-                context_hashes: [],
-            } as any)
+            chat.sendMessage('generate an image', messageOptions())
         ).resolves.toMatchObject({ status: 'detached' });
 
         const workflowHook = hookOnMock.mock.calls.find(
@@ -1205,13 +1193,7 @@ describe('useChat background detach race', () => {
         const { useChat } = await import('~/composables/chat/useAi');
         const chat = useChat([], 'thread-1');
         await expect(
-            chat.sendMessage('generate an image', {
-                files: [],
-                model: 'test-model',
-                file_hashes: [],
-                online: false,
-                context_hashes: [],
-            } as any)
+            chat.sendMessage('generate an image', messageOptions())
         ).resolves.toMatchObject({ status: 'detached' });
 
         const workflowHook = hookOnMock.mock.calls.find(
@@ -1229,13 +1211,7 @@ describe('useChat background detach race', () => {
         });
 
         consumeWorkflowSend = false;
-        const secondSend = chat.sendMessage('unrelated request', {
-            files: [],
-            model: 'test-model',
-            file_hashes: [],
-            online: false,
-            context_hashes: [],
-        } as any);
+        const secondSend = chat.sendMessage('unrelated request', messageOptions());
         await waitForCall(startBackgroundStreamMock);
 
         workflowHook?.({
@@ -1257,13 +1233,7 @@ describe('useChat background detach race', () => {
         hookDoActionMock.mockRejectedValueOnce(new Error('setup failed'));
         const chat = useChat([], 'thread-1');
         await expect(
-            chat.sendMessage('hello', {
-                files: [],
-                model: 'test-model',
-                file_hashes: [],
-                online: false,
-                context_hashes: [],
-            } as any)
+            chat.sendMessage('hello', messageOptions())
         ).resolves.toMatchObject({ status: 'failed' });
 
         const workflowHook = hookOnMock.mock.calls.find(
@@ -1290,13 +1260,7 @@ describe('useChat background detach race', () => {
         vi.resetModules();
         const { useChat } = await import('~/composables/chat/useAi');
         const chat = useChat([], 'thread-1');
-        const params = {
-            files: [],
-            model: 'test-model',
-            file_hashes: [],
-            online: false,
-            context_hashes: [],
-        } as any;
+        const params = messageOptions();
 
         const first = chat.sendMessage('first', params);
         const firstState = chat.requestState.value;
@@ -1506,13 +1470,7 @@ describe('useChat background detach race', () => {
 
         const chat = useChat([], 'thread-1');
 
-        const sendPromise = chat.sendMessage('hello', {
-            files: [],
-            model: 'test-model',
-            file_hashes: [],
-            online: false,
-            context_hashes: [],
-        } as any);
+        const sendPromise = chat.sendMessage('hello', messageOptions());
 
         await waitForCall(startBackgroundStreamMock);
         if (!resolveBackgroundStart) {
@@ -1585,13 +1543,7 @@ describe('useChat background detach race', () => {
         const { useChat } = await import('~/composables/chat/useAi');
 
         const chat = useChat([], 'thread-1');
-        const sendPromise = chat.sendMessage('hello with tools', {
-            files: [],
-            model: 'test-model',
-            file_hashes: [],
-            online: false,
-            context_hashes: [],
-        } as any);
+        const sendPromise = chat.sendMessage('hello with tools', messageOptions());
 
         await waitForCall(startBackgroundStreamMock);
         if (!resolveBackgroundStart) {
@@ -1636,13 +1588,7 @@ describe('useChat background detach race', () => {
         vi.resetModules();
         const { useChat } = await import('~/composables/chat/useAi');
         const chat = useChat([], 'thread-1');
-        const sendPromise = chat.sendMessage('use a client tool', {
-            files: [],
-            model: 'test-model',
-            file_hashes: [],
-            online: false,
-            context_hashes: [],
-        } as any);
+        const sendPromise = chat.sendMessage('use a client tool', messageOptions());
         await waitForCall(startBackgroundStreamMock);
         resolveBackgroundStart?.({ jobId: 'job-mixed-tools' });
         await sendPromise;
@@ -1732,13 +1678,7 @@ describe('useChat background detach race', () => {
         vi.resetModules();
         const { useChat } = await import('~/composables/chat/useAi');
         const chat = useChat([], 'thread-1');
-        const sendPromise = chat.sendMessage('foreground please', {
-            files: [],
-            model: 'test-model',
-            file_hashes: [],
-            online: false,
-            context_hashes: [],
-        } as any);
+        const sendPromise = chat.sendMessage('foreground please', messageOptions());
 
         await waitForCall(runForegroundStreamLoopMock);
         const switchPromise = chat.switchThread('thread-2');
@@ -1779,13 +1719,7 @@ describe('useChat background detach race', () => {
 
         const chat = useChat([], 'thread-1');
 
-        const sendPromise = chat.sendMessage('hello', {
-            files: [],
-            model: 'test-model',
-            file_hashes: [],
-            online: false,
-            context_hashes: [],
-        } as any);
+        const sendPromise = chat.sendMessage('hello', messageOptions());
 
         await waitForCall(startBackgroundStreamMock);
         if (!resolveBackgroundStart) {
@@ -1835,13 +1769,7 @@ describe('useChat background detach race', () => {
         vi.resetModules();
         const { useChat } = await import('~/composables/chat/useAi');
         const chat = useChat([], 'thread-1');
-        const sendPromise = chat.sendMessage('hello', {
-            files: [],
-            model: 'test-model',
-            file_hashes: [],
-            online: false,
-            context_hashes: [],
-        } as any);
+        const sendPromise = chat.sendMessage('hello', messageOptions());
         await waitForCall(startBackgroundStreamMock);
         if (!resolveBackgroundStart) {
             throw new Error('Background start resolver was not initialized');
@@ -1927,13 +1855,7 @@ describe('useChat background detach race', () => {
         const { useChat } = await import('~/composables/chat/useAi');
         const chat = useChat([], 'thread-1');
 
-        const result = await chat.sendMessage('hello', {
-            files: [],
-            model: 'test-model',
-            file_hashes: [],
-            online: false,
-            context_hashes: [],
-        });
+        const result = await chat.sendMessage('hello', messageOptions());
 
         expect(result).toMatchObject({ status: 'failed' });
         expect(messageStore.get('assistant-msg-1')).toMatchObject({
@@ -1957,13 +1879,7 @@ describe('useChat background detach race', () => {
         const { useChat } = await import('~/composables/chat/useAi');
         const chat = useChat([], 'thread-1');
 
-        const result = await chat.sendMessage('hello', {
-            files: [],
-            model: 'test-model',
-            file_hashes: [],
-            online: false,
-            context_hashes: [],
-        });
+        const result = await chat.sendMessage('hello', messageOptions());
 
         expect(result).toMatchObject({
             status: 'failed',
@@ -2010,13 +1926,7 @@ describe('useChat background detach race', () => {
         const { useChat } = await import('~/composables/chat/useAi');
         const chat = useChat([], 'thread-1');
 
-        const sendPromise = chat.sendMessage('hello', {
-            files: [],
-            model: 'test-model',
-            file_hashes: [],
-            online: false,
-            context_hashes: [],
-        });
+        const sendPromise = chat.sendMessage('hello', messageOptions());
 
         await waitForCall(startBackgroundStreamMock);
         chat.abort();
@@ -2051,8 +1961,7 @@ describe('useChat background detach race', () => {
         });
         const { useChat } = await import('~/composables/chat/useAi');
         const chat = useChat([], 'thread-1');
-        const result = await chat.sendMessage('hello', { files: [], model: 'test-model',
-            file_hashes: [], online: false, context_hashes: [] });
+        const result = await chat.sendMessage('hello', messageOptions());
         expect(result, JSON.stringify(result)).toMatchObject({ status: 'detached', reason: 'detached' });
         const assistant = messageStore.get('assistant-msg-1');
         expect(assistant).toBeDefined();

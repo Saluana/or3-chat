@@ -318,6 +318,123 @@ async function persistTerminalGenerationSnapshot(
     }
 }
 
+type StreamProgress = Pick<TerminalGenerationSnapshot, 'content' | 'reasoning' | 'usage' | 'toolCalls'> & {
+    attempt?: number;
+    chunksReceived: number;
+};
+
+/** Commit the fenced result before publishing it to viewers, hooks and notifications.
+ * Both stream consumers finish their own pending progress writes first. */
+function createStreamTerminal(
+    params: {
+        jobId: string;
+        context: BackgroundStreamParams;
+        provider: DurableBackgroundJobProvider;
+        shouldNotify?: () => boolean;
+    },
+    streamKind: 'chat' | 'tools',
+    readProgress: () => StreamProgress
+) {
+    const { jobId, context, provider } = params;
+    const emitter = getNotificationEmitter(provider.name);
+    const shouldNotify = params.shouldNotify ?? (() => true);
+
+    async function publish(status: TerminalGenerationSnapshot['status'], completedAt: number, error?: string) {
+        const { attempt, chunksReceived, ...output } = readProgress();
+        const result = status === 'aborted' ? {} : { error };
+        await persistTerminalGenerationSnapshot(provider, jobId, {
+            ...output, ...result, status, completedAt,
+        }, context.leaseOwner);
+
+        const { toolCalls } = readProgress();
+        if (status === 'complete' && toolCalls) {
+            logBackgroundEvent('info', 'background.tools.completed', {
+                jobId, chunksReceived, contentLength: output.content.length,
+                toolCalls: toolCalls.map(({ id, name, status }) => ({ id, name, status })),
+            });
+        }
+        emitJobStatus(jobId, status, {
+            ...result, attempt, chunksReceived, content: output.content, reasoning: output.reasoning,
+            usage: output.usage, contentLength: output.content.length, reasoningLength: output.reasoning.length,
+            completedAt: status === 'aborted' ? Date.now() : completedAt,
+            ...(toolCalls ? { tool_calls: toolCalls } : {}),
+        });
+    }
+
+    const identity = () => ({
+        jobId, workspaceId: context.workspaceId, userId: context.userId,
+        threadId: context.threadId, messageId: context.messageId,
+    });
+
+    async function notify(message?: () => string) {
+        if (!shouldNotify()) return;
+        const { workspaceId, userId, threadId, messageId } = context;
+        try {
+            if (message) {
+                await emitter?.emitBackgroundJobError(workspaceId, userId, threadId, jobId, message());
+            } else {
+                await emitter?.emitBackgroundJobComplete(workspaceId, userId, threadId, jobId, messageId);
+            }
+        } catch (error) {
+            logBackgroundEvent('warn', `background.${streamKind}.notification.${message ? 'error' : 'complete'}_failed`, {
+                jobId, error: error instanceof Error ? error.message : String(error),
+            });
+        }
+    }
+
+    return {
+        async requireStreaming() {
+            const latest = await provider.getJob(jobId, context.userId);
+            if (!latest) throw new Error('Background job disappeared before completion');
+            if (latest.status === 'aborted') throw createAbortError();
+            if (latest.status !== 'streaming') {
+                throw new Error(`Background job is no longer streaming (status: ${latest.status})`);
+            }
+        },
+        async complete(notice?: string) {
+            await publish('complete', Date.now(), notice);
+            await emitBackgroundJobWebhookEvent({ ...identity(), status: 'completed' });
+            await emitMessageCompletedWebhookEvent({
+                jobId, workspaceId: context.workspaceId, threadId: context.threadId, messageId: context.messageId,
+                modelId: typeof context.body.model === 'string' ? context.body.model : null,
+            });
+            await notify();
+        },
+        async fail(error: unknown, iteration: number) {
+            if (error instanceof Error && error.name === 'AbortError') {
+                const latest = await provider.getJob(jobId, context.userId).catch(() => null);
+                // A superseded worker cannot publish a user cancellation.
+                if (latest?.status !== 'aborted' && !getChatJobExecution(latest ?? {})?.cancellationRequestedAt) throw error;
+                await publish('aborted', Date.now());
+                return;
+            }
+
+            const failedAt = Date.now();
+            const details = { code: 'ERR_STREAM_FAILURE', source: 'provider',
+                credentialSource: context.credentialSource ?? context.execution?.credentialSource } as const;
+            const failure = serializeError(classifyDelegationDispatchFailure(error, context.execution), details);
+            const rawMessage = () => error instanceof Error ? error.message : String(error);
+            await publish('error', failedAt, failure);
+            const { toolCalls, chunksReceived, content } = readProgress();
+            await emitBackgroundJobWebhookEvent({
+                ...identity(), status: 'failed', error: toolCalls ? failure : rawMessage(),
+            });
+            if (toolCalls) {
+                logBackgroundEvent('error', 'background.tools.failed', {
+                    jobId, iteration, chunksReceived, contentLength: content.length, error: rawMessage(),
+                    toolCalls: toolCalls.map(call => ({
+                        id: call.id, name: call.name, status: call.status,
+                        argumentMetadata: call.args ? sensitiveValueMetadata(call.args) : undefined,
+                        errorMetadata: call.error ? sensitiveValueMetadata(call.error) : undefined,
+                    })),
+                });
+            }
+            await notify(() => toolCalls ? rawMessage() : presentError(error, details).message);
+            throw error;
+        },
+    };
+}
+
 /** Only provider-visible fields enter the request fingerprint. */
 async function captureBackgroundUsagePrefix(body: Record<string, unknown>): Promise<UsagePrefix | undefined> {
     const providerBody = encodeProviderRequest(body);
@@ -603,8 +720,9 @@ export async function consumeBackgroundStream(params: {
     );
     const UPDATE_BUFFER_CHARS = 16 * 1024;
     const UPDATE_INTERVAL_MS = 500;
-    const notificationEmitter = getNotificationEmitter(params.provider.name);
-    const shouldNotify = params.shouldNotify ?? (() => true);
+    const terminal = createStreamTerminal(params, 'chat', () => ({
+        content: fullContent, reasoning: fullReasoning, usage: requestUsage, attempt, chunksReceived: chunks,
+    }));
     let pendingChunk = '';
     let pendingReasoning = '';
     let lastUpdateAt = Date.now();
@@ -759,96 +877,8 @@ export async function consumeBackgroundStream(params: {
             params.context.execution?.chatLimits?.toolIterations ?? DEFAULT_CHAT_LIMITS.toolIterations
         ).state;
 
-        const latestJob = await params.provider.getJob(
-            params.jobId,
-            params.context.userId
-        );
-        if (!latestJob) {
-            throw new Error('Background job disappeared before completion');
-        }
-        if (latestJob.status !== 'streaming') {
-            if (latestJob.status === 'aborted') {
-                throw createAbortError();
-            }
-            throw new Error(
-                `Background job is no longer streaming (status: ${latestJob.status})`
-            );
-        }
-
-        // Complete the job with a single terminal snapshot so the canonical
-        // history worker consumes exactly the accepted content and reasoning.
-        const completedAt = Date.now();
-        await persistTerminalGenerationSnapshot(
-            params.provider,
-            params.jobId,
-            {
-                status: 'complete',
-                content: fullContent,
-                error: normalizedState.completionNotice,
-                usage: requestUsage,
-                reasoning: fullReasoning,
-                completedAt,
-            },
-            params.context.leaseOwner
-        );
-
-        emitJobStatus(params.jobId, 'complete', {
-            attempt,
-            content: fullContent,
-            error: normalizedState.completionNotice,
-            usage: requestUsage,
-            contentLength: fullContent.length,
-            reasoning: fullReasoning,
-            reasoningLength: fullReasoning.length,
-            chunksReceived: chunks,
-            completedAt,
-        });
-        await emitBackgroundJobWebhookEvent({
-            status: 'completed',
-            jobId: params.jobId,
-            workspaceId: params.context.workspaceId,
-            userId: params.context.userId,
-            threadId: params.context.threadId,
-            messageId: params.context.messageId,
-        });
-        await emitMessageCompletedWebhookEvent({
-            workspaceId: params.context.workspaceId,
-            threadId: params.context.threadId,
-            messageId: params.context.messageId,
-            modelId:
-                typeof params.context.body.model === 'string'
-                    ? params.context.body.model
-                    : null,
-            jobId: params.jobId,
-        });
-
-        const notifyOnComplete = shouldNotify();
-
-        if (notifyOnComplete) {
-            // Emit server-side notification for job completion
-            try {
-                await notificationEmitter?.emitBackgroundJobComplete(
-                    params.context.workspaceId,
-                    params.context.userId,
-                    params.context.threadId,
-                    params.jobId,
-                    params.context.messageId
-                );
-
-            } catch (err) {
-                logBackgroundEvent(
-                    'warn',
-                    'background.chat.notification.complete_failed',
-                    {
-                        jobId: params.jobId,
-                        error: err instanceof Error ? err.message : String(err),
-                    }
-                );
-
-                // Do not fail the job if notification fails
-            }
-        }
-
+        await terminal.requireStreaming();
+        await terminal.complete(normalizedState.completionNotice);
     } catch (err) {
         if (isBackgroundJobLeaseLost(err)) throw err;
         normalizedState = failNormalizedStream(normalizedState, err);
@@ -859,95 +889,7 @@ export async function consumeBackgroundStream(params: {
         } catch {
             /* terminal handling below remains authoritative */
         }
-        if (err instanceof Error && err.name === 'AbortError') {
-            const latest = await params.provider
-                .getJob(params.jobId, params.context.userId)
-                .catch(() => null);
-            // A user abort is terminal. A lease-loss abort must bubble so a
-            // new worker can resume without publishing a false aborted state.
-            if (latest?.status !== 'aborted' && !getChatJobExecution(latest ?? {})?.cancellationRequestedAt) throw err;
-            await persistTerminalGenerationSnapshot(params.provider, params.jobId, {
-                status: 'aborted', content: fullContent, reasoning: fullReasoning, usage: requestUsage, completedAt: Date.now(),
-            }, params.context.leaseOwner);
-            emitJobStatus(params.jobId, 'aborted', {
-                attempt,
-                content: fullContent,
-                usage: requestUsage,
-                contentLength: fullContent.length,
-                reasoning: fullReasoning,
-                reasoningLength: fullReasoning.length,
-                chunksReceived: chunks,
-                completedAt: Date.now(),
-            });
-            return;
-        }
-
-        const failedAt = Date.now();
-        const failureMessage = serializeError(classifyDelegationDispatchFailure(err, params.context.execution), { code: 'ERR_STREAM_FAILURE', source: 'provider', credentialSource: params.context.credentialSource ?? params.context.execution?.credentialSource });
-        await persistTerminalGenerationSnapshot(
-            params.provider,
-            params.jobId,
-            {
-                status: 'error',
-                content: fullContent,
-                usage: requestUsage,
-                reasoning: fullReasoning,
-                error: failureMessage,
-                completedAt: failedAt,
-            },
-            params.context.leaseOwner
-        );
-        emitJobStatus(params.jobId, 'error', {
-            attempt,
-            content: fullContent,
-            usage: requestUsage,
-            contentLength: fullContent.length,
-            reasoning: fullReasoning,
-            reasoningLength: fullReasoning.length,
-            chunksReceived: chunks,
-            completedAt: failedAt,
-            error: failureMessage,
-        });
-        await emitBackgroundJobWebhookEvent({
-            status: 'failed',
-            jobId: params.jobId,
-            workspaceId: params.context.workspaceId,
-            userId: params.context.userId,
-            threadId: params.context.threadId,
-            messageId: params.context.messageId,
-            error: err instanceof Error ? err.message : String(err),
-        });
-
-        const notifyOnError = shouldNotify();
-
-        if (notifyOnError) {
-            // Emit error notification
-            try {
-                await notificationEmitter?.emitBackgroundJobError(
-                    params.context.workspaceId,
-                    params.context.userId,
-                    params.context.threadId,
-                    params.jobId,
-                    presentError(err, { code: 'ERR_STREAM_FAILURE', source: 'provider', credentialSource: params.context.credentialSource ?? params.context.execution?.credentialSource }).message
-                );
-
-            } catch (notifyErr) {
-                logBackgroundEvent(
-                    'warn',
-                    'background.chat.notification.error_failed',
-                    {
-                        jobId: params.jobId,
-                        error:
-                            notifyErr instanceof Error
-                                ? notifyErr.message
-                                : String(notifyErr),
-                    }
-                );
-
-            }
-        }
-
-        throw err;
+        await terminal.fail(err, normalizedState.iteration);
     }
 }
 
@@ -993,8 +935,10 @@ export async function consumeBackgroundStreamWithTools(params: {
         : createNormalizedStreamState({
               outputLimitBytes: MAX_CANONICAL_MESSAGE_OUTPUT_BYTES,
           });
-    const notificationEmitter = getNotificationEmitter(params.provider.name);
-    const shouldNotify = params.shouldNotify ?? (() => true);
+    const terminal = createStreamTerminal(params, 'tools', () => ({
+        content: fullContent, reasoning: fullReasoning, usage: requestUsage, attempt, chunksReceived: chunks,
+        toolCalls: Array.from(toolStates.values()),
+    }));
     const tools = snapshotToolDefinitions(
         Array.isArray(params.body.tools)
             ? (params.body.tools as ToolDefinition[])
@@ -1673,103 +1617,9 @@ export async function consumeBackgroundStreamWithTools(params: {
 
         }
 
-        const latestJob = await params.provider.getJob(
-            params.jobId,
-            params.context.userId
-        );
-        if (!latestJob) {
-            throw new Error('Background job disappeared before completion');
-        }
-        if (latestJob.status !== 'streaming') {
-            if (latestJob.status === 'aborted') {
-                throw createAbortError();
-            }
-            throw new Error(
-                `Background job is no longer streaming (status: ${latestJob.status})`
-            );
-        }
-
+        await terminal.requireStreaming();
         await flushProviderProgress(true);
-        const toolCompletedAt = Date.now();
-        await persistTerminalGenerationSnapshot(
-            params.provider,
-            params.jobId,
-            {
-                status: 'complete',
-                content: fullContent,
-                error: normalizedState.completionNotice,
-                usage: requestUsage,
-                reasoning: fullReasoning,
-                toolCalls: Array.from(toolStates.values()),
-                completedAt: toolCompletedAt,
-            },
-            params.context.leaseOwner
-        );
-        logBackgroundEvent('info', 'background.tools.completed', {
-            jobId: params.jobId,
-            chunksReceived: chunks,
-            contentLength: fullContent.length,
-            toolCalls: Array.from(toolStates.values()).map((call) => ({
-                id: call.id,
-                name: call.name,
-                status: call.status,
-            })),
-        });
-        emitJobStatus(params.jobId, 'complete', {
-            attempt,
-            content: fullContent,
-            error: normalizedState.completionNotice,
-            usage: requestUsage,
-            contentLength: fullContent.length,
-            reasoning: fullReasoning,
-            reasoningLength: fullReasoning.length,
-            chunksReceived: chunks,
-            completedAt: toolCompletedAt,
-            tool_calls: Array.from(toolStates.values()),
-        });
-        await emitBackgroundJobWebhookEvent({
-            status: 'completed',
-            jobId: params.jobId,
-            workspaceId: params.context.workspaceId,
-            userId: params.context.userId,
-            threadId: params.context.threadId,
-            messageId: params.context.messageId,
-        });
-        await emitMessageCompletedWebhookEvent({
-            workspaceId: params.context.workspaceId,
-            threadId: params.context.threadId,
-            messageId: params.context.messageId,
-            modelId:
-                typeof params.context.body.model === 'string'
-                    ? params.context.body.model
-                    : null,
-            jobId: params.jobId,
-        });
-
-        const notifyOnComplete = shouldNotify();
-
-        if (notifyOnComplete) {
-            try {
-                await notificationEmitter?.emitBackgroundJobComplete(
-                    params.context.workspaceId,
-                    params.context.userId,
-                    params.context.threadId,
-                    params.jobId,
-                    params.context.messageId
-                );
-
-            } catch (err) {
-                logBackgroundEvent(
-                    'warn',
-                    'background.tools.notification.complete_failed',
-                    {
-                        jobId: params.jobId,
-                        error: err instanceof Error ? err.message : String(err),
-                    }
-                );
-
-            }
-        }
+        await terminal.complete(normalizedState.completionNotice);
     } catch (err) {
         if (isBackgroundJobLeaseLost(err)) throw err;
         normalizedState = failNormalizedStream(normalizedState, err);
@@ -1780,115 +1630,7 @@ export async function consumeBackgroundStreamWithTools(params: {
         } catch {
             /* terminal handling below remains authoritative */
         }
-        if (err instanceof Error && err.name === 'AbortError') {
-            const latest = await params.provider
-                .getJob(params.jobId, params.context.userId)
-                .catch(() => null);
-            if (latest?.status !== 'aborted' && !getChatJobExecution(latest ?? {})?.cancellationRequestedAt) throw err;
-            await persistTerminalGenerationSnapshot(params.provider, params.jobId, {
-                status: 'aborted', content: fullContent, reasoning: fullReasoning, usage: requestUsage,
-                toolCalls: Array.from(toolStates.values()), completedAt: Date.now(),
-            }, params.context.leaseOwner);
-            emitJobStatus(params.jobId, 'aborted', {
-                attempt,
-                content: fullContent,
-                usage: requestUsage,
-                contentLength: fullContent.length,
-                reasoning: fullReasoning,
-                reasoningLength: fullReasoning.length,
-                chunksReceived: chunks,
-                completedAt: Date.now(),
-                tool_calls: Array.from(toolStates.values()),
-            });
-            return;
-        }
-
-        const toolFailedAt = Date.now();
-        const toolFailureMessage = serializeError(classifyDelegationDispatchFailure(err, params.context.execution), { code: 'ERR_STREAM_FAILURE', source: 'provider', credentialSource: params.context.credentialSource ?? params.context.execution?.credentialSource });
-        await persistTerminalGenerationSnapshot(
-            params.provider,
-            params.jobId,
-            {
-                status: 'error',
-                content: fullContent,
-                usage: requestUsage,
-                reasoning: fullReasoning,
-                toolCalls: Array.from(toolStates.values()),
-                error: toolFailureMessage,
-                completedAt: toolFailedAt,
-            },
-            params.context.leaseOwner
-        );
-        emitJobStatus(params.jobId, 'error', {
-            attempt,
-            content: fullContent,
-            usage: requestUsage,
-            contentLength: fullContent.length,
-            reasoning: fullReasoning,
-            reasoningLength: fullReasoning.length,
-            chunksReceived: chunks,
-            completedAt: toolFailedAt,
-            error: toolFailureMessage,
-            tool_calls: Array.from(toolStates.values()),
-        });
-        await emitBackgroundJobWebhookEvent({
-            status: 'failed',
-            jobId: params.jobId,
-            workspaceId: params.context.workspaceId,
-            userId: params.context.userId,
-            threadId: params.context.threadId,
-            messageId: params.context.messageId,
-            error: toolFailureMessage,
-        });
-
-        logBackgroundEvent('error', 'background.tools.failed', {
-            jobId: params.jobId,
-            iteration: normalizedState.iteration,
-            chunksReceived: chunks,
-            contentLength: fullContent.length,
-            error: err instanceof Error ? err.message : String(err),
-            toolCalls: Array.from(toolStates.values()).map((call) => ({
-                id: call.id,
-                name: call.name,
-                status: call.status,
-                argumentMetadata: call.args
-                    ? sensitiveValueMetadata(call.args)
-                    : undefined,
-                errorMetadata: call.error
-                    ? sensitiveValueMetadata(call.error)
-                    : undefined,
-            })),
-        });
-
-        const notifyOnError = shouldNotify();
-
-        if (notifyOnError) {
-            try {
-                await notificationEmitter?.emitBackgroundJobError(
-                    params.context.workspaceId,
-                    params.context.userId,
-                    params.context.threadId,
-                    params.jobId,
-                    err instanceof Error ? err.message : String(err)
-                );
-
-            } catch (notifyErr) {
-                logBackgroundEvent(
-                    'warn',
-                    'background.tools.notification.error_failed',
-                    {
-                        jobId: params.jobId,
-                        error:
-                            notifyErr instanceof Error
-                                ? notifyErr.message
-                                : String(notifyErr),
-                    }
-                );
-
-            }
-        }
-
-        throw err;
+        await terminal.fail(err, normalizedState.iteration);
     }
 }
 

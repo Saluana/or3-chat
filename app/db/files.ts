@@ -583,51 +583,9 @@ export async function softDeleteFile(hash: string): Promise<void> {
     await softDeleteMany([hash]);
 }
 
-/**
- * Purpose:
- * Soft delete multiple files in a single transaction.
- *
- * Behavior:
- * Updates deletion flags and timestamps for each unique hash and emits hooks.
- *
- * Constraints:
- * - Skips hashes that are missing or already deleted.
- *
- * Non-Goals:
- * - Does not remove blobs from storage.
- *
- * @returns Hashes that were actually marked deleted.
- */
-export async function softDeleteMany(hashes: string[]): Promise<string[]> {
-    const unique = Array.from(new Set(hashes.filter(Boolean)));
-    if (!unique.length) return [];
-    const hooks = useHooks();
-    const { db, assertCurrent } = captureFileWrite();
-    const metas = (await db.file_meta.bulkGet(unique)).filter((meta): meta is FileMeta => !!meta && !meta.deleted);
-    const payloads = metas.map(meta => createFileDeletePayload(meta, meta.hash));
-    for (const payload of payloads) {
-        assertCurrent();
-        await hooks.doAction('db.files.delete:action:soft:before', payload);
-    }
-    assertCurrent();
-    const removed = metas.map(meta => meta.hash);
-    await db.transaction('rw', getWriteTxTableNames(db, 'file_meta', {
-        include: ['sync_quarantine', 'posts', 'messages', 'workspace_tab_drafts', 'workspace_draft_versions'], includeTombstones: true,
-    }), async () => {
-        const current = await db.file_meta.bulkGet(removed);
-        assertCurrent();
-        for (const [index, meta] of metas.entries()) assertFileUnchanged(current[index], meta);
-        await assertFilesUnreferenced(db, removed);
-        const now = nowSec();
-        await db.file_meta.bulkPut(metas.map(meta => ({ ...meta, deleted: true,
-            deleted_at: now, updated_at: now, clock: nextClock(meta.clock) })));
-        assertCurrent();
-    });
-    for (const payload of payloads) {
-        try { await hooks.doAction('db.files.delete:action:soft:after', payload); }
-        catch (error) { console.warn('[files] Deletion committed; notification failed', error); }
-    }
-    return removed;
+/** Mark live metadata deleted and return its hashes. Blob data remains available for restore. */
+export function softDeleteMany(hashes: string[]): Promise<string[]> {
+    return deleteFileRows(hashes, 'soft');
 }
 
 /**
@@ -680,51 +638,51 @@ export async function restoreMany(hashes: string[]): Promise<string[]> {
     return updates.map(meta => meta.hash);
 }
 
-/**
- * Purpose:
- * Hard delete file metadata and blobs.
- *
- * Behavior:
- * Removes rows from file meta and blob tables in a transaction.
- *
- * Constraints:
- * - Deletes are permanent for local storage.
- *
- * Non-Goals:
- * - Does not delete remote storage objects.
- *
- * @returns The unique hashes whose local rows were removed.
- */
-export async function hardDeleteMany(hashes: string[]): Promise<string[]> {
+/** Remove local metadata and blobs, including orphan blobs whose metadata is missing. */
+export function hardDeleteMany(hashes: string[]): Promise<string[]> {
+    return deleteFileRows(hashes, 'hard');
+}
+
+async function deleteFileRows(hashes: string[], kind: 'soft' | 'hard'): Promise<string[]> {
     const unique = Array.from(new Set(hashes.filter(Boolean)));
     if (!unique.length) return [];
     const hooks = useHooks();
     const { db, assertCurrent } = captureFileWrite();
-    const metas = await db.file_meta.bulkGet(unique);
-    const payloads = unique.map((hash, index) => createFileDeletePayload(metas[index], hash));
+    const rows = await db.file_meta.bulkGet(unique);
+    const live = kind === 'soft' ? rows.filter((meta): meta is FileMeta => !!meta && !meta.deleted) : [];
+    const targets = kind === 'soft' ? live.map(meta => meta.hash) : unique;
+    const expected = kind === 'soft' ? live : rows;
+    const payloads = targets.map((hash, index) => createFileDeletePayload(expected[index], hash));
     for (const payload of payloads) {
         assertCurrent();
-        await hooks.doAction('db.files.delete:action:hard:before', payload);
+        await hooks.doAction(`db.files.delete:action:${kind}:before`, payload);
     }
     assertCurrent();
-    await db.transaction('rw', getWriteTxTableNames(db, 'file_meta', {
-        include: ['sync_quarantine', 'file_blobs', 'posts', 'messages', 'workspace_tab_drafts', 'workspace_draft_versions'], includeTombstones: true,
-    }), async () => {
-        const current = await db.file_meta.bulkGet(unique);
+    const include = ['sync_quarantine', ...(kind === 'hard' ? ['file_blobs'] : []),
+        'posts', 'messages', 'workspace_tab_drafts', 'workspace_draft_versions'];
+    await db.transaction('rw', getWriteTxTableNames(db, 'file_meta', { include, includeTombstones: true }), async () => {
+        const current = await db.file_meta.bulkGet(targets);
         assertCurrent();
-        for (let index = 0; index < unique.length; index++) assertFileUnchanged(current[index], metas[index]);
-        await assertFilesUnreferenced(db, unique);
-        for (const hash of unique) {
-            await db.file_meta.delete(hash);
-            await db.file_blobs.delete(hash);
+        for (let index = 0; index < targets.length; index++) assertFileUnchanged(current[index], expected[index]);
+        await assertFilesUnreferenced(db, targets);
+        if (kind === 'soft') {
+            const now = nowSec();
+            await db.file_meta.bulkPut(live.map(meta => ({
+                ...meta, deleted: true, deleted_at: now, updated_at: now, clock: nextClock(meta.clock),
+            })));
+        } else {
+            for (const hash of targets) {
+                await db.file_meta.delete(hash);
+                await db.file_blobs.delete(hash);
+            }
         }
         assertCurrent();
     });
     for (const payload of payloads) {
-        try { await hooks.doAction('db.files.delete:action:hard:after', payload); }
+        try { await hooks.doAction(`db.files.delete:action:${kind}:after`, payload); }
         catch (error) { console.warn('[files] Deletion committed; notification failed', error); }
     }
-    return unique;
+    return targets;
 }
 
 /**

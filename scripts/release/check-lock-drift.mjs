@@ -6,16 +6,16 @@
 
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { readDockerLock } from '../docker/profile-lock.mjs';
 import { dockerProfile, inactiveDockerProviders, prepareDockerManifest } from '../docker/prepare-manifest.mjs';
 
 const root = process.cwd();
 const manifestPath = resolve(root, 'package.json');
 const profile = dockerProfile();
-const lockName = profile === 'basic-sqlite-fs' ? 'package-lock.json' : 'package-lock.clerk-sqlite-s3.json';
-const lockPath = resolve(root, lockName);
+const lockName = `${profile} npm lock`;
 
 const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
-const lock = JSON.parse(await readFile(lockPath, 'utf8'));
+const lock = await readDockerLock(root, profile);
 
 const pruned = prepareDockerManifest(manifest, profile);
 const rootPackage = lock.packages?.[''];
@@ -30,29 +30,18 @@ if (!rootPackage) {
   if (rootPackage.version !== manifest.version) {
     failures.push(`${lockName} root version is ${rootPackage.version ?? 'missing'}, expected ${manifest.version}.`);
   }
-  const expectedDeps = pruned.dependencies ?? {};
-  const expectedDevDeps = pruned.devDependencies ?? {};
-  const actualDeps = rootPackage.dependencies ?? {};
-  const actualDevDeps = rootPackage.devDependencies ?? {};
-
-  for (const [name, version] of Object.entries(expectedDeps)) {
-    if (actualDeps[name] !== version) {
-      failures.push(`lock root dependency ${name} is ${actualDeps[name] ?? 'missing'}, expected ${version}.`);
+  for (const [section, label] of [['dependencies', 'dependency'], ['devDependencies', 'devDependency']]) {
+    const expected = pruned[section] ?? {};
+    const actual = rootPackage[section] ?? {};
+    for (const [name, version] of Object.entries(expected)) {
+      if (actual[name] !== version) {
+        failures.push(`lock root ${label} ${name} is ${actual[name] ?? 'missing'}, expected ${version}.`);
+      }
     }
-  }
-  for (const name of Object.keys(actualDeps)) {
-    if (!(name in expectedDeps)) {
-      failures.push(`lock root dependency ${name} is not in the pruned manifest.`);
-    }
-  }
-  for (const [name, version] of Object.entries(expectedDevDeps)) {
-    if (actualDevDeps[name] !== version) {
-      failures.push(`lock root devDependency ${name} is ${actualDevDeps[name] ?? 'missing'}, expected ${version}.`);
-    }
-  }
-  for (const name of Object.keys(actualDevDeps)) {
-    if (!(name in expectedDevDeps)) {
-      failures.push(`lock root devDependency ${name} is not in the pruned manifest.`);
+    for (const name of Object.keys(actual)) {
+      if (!(name in expected)) {
+        failures.push(`lock root ${label} ${name} is not in the pruned manifest.`);
+      }
     }
   }
 }
@@ -87,4 +76,8 @@ if (failures.length > 0) {
   process.exit(1);
 }
 
-console.log(`Lock drift check passed: ${lockName} matches the ${profile} manifest and is registry-clean.`);
+if (process.argv.includes('--emit-lock')) {
+  process.stdout.write(JSON.stringify(lock, null, 2) + '\n');
+} else {
+  console.log(`Lock drift check passed: ${lockName} matches the manifest and is registry-clean.`);
+}

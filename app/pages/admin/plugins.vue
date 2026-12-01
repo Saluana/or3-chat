@@ -146,7 +146,7 @@
             </div>
 
             <!-- URL Import Modal -->
-            <AdminUrlImportModal v-model="showUrlModal" label="Plugin" :loading="urlInstalling" :code-trust-warning="true" @install="installPluginFromUrl" />
+            <AdminUrlImportModal v-model="showUrlModal" label="Plugin" :loading="urlInstalling" :code-trust-warning="true" @install="installPlugin" />
 
             <div
                 v-if="configuredPluginModules.length > 0"
@@ -697,18 +697,18 @@ function confirmPluginFileInstall() {
     void installPlugin();
 }
 
-async function installPluginFromUrl(url: string) {
-    if (!canManageSitePlugins.value) return;
-    urlInstalling.value = true;
+async function installPlugin(url?: string) {
+    const fromUrl = url !== undefined;
+    if (!canManageSitePlugins.value || (!fromUrl && fileInstalling.value)) return;
+    const busy = fromUrl ? urlInstalling : fileInstalling;
+    busy.value = true;
     try {
-        const installed = await installFromUrl(
-            'plugin',
-            url,
-            refresh,
-            selectedWorkspaceId.value || undefined
-        );
+        const workspace = selectedWorkspaceId.value || undefined;
+        const installed = fromUrl
+            ? await installFromUrl('plugin', url, refresh, workspace)
+            : await install('plugin', refresh, workspace);
         if (!installed) return;
-        showUrlModal.value = false;
+        if (fromUrl) showUrlModal.value = false;
         if ('kind' in installed && installed.kind === 'v2-candidate') {
             toast.add({
                 title: 'V2 candidate prepared',
@@ -720,15 +720,15 @@ async function installPluginFromUrl(url: string) {
         rebuildRequired.value = true;
         toast.add({
             title: 'Plugin installed',
-            description:
-                'The plugin has been installed from URL. Rebuild + Restart is required before new client runtime modules can load in production.',
+            description: `The plugin has been installed${fromUrl ? ' from URL' : ''}. Rebuild + Restart is required before new client runtime modules can load in production.`,
             color: 'info',
         });
     } catch (error: unknown) {
-        const message = parseErrorMessage(error, 'Failed to install plugin from URL');
+        const message = parseErrorMessage(error, `Failed to install plugin${fromUrl ? ' from URL' : ''}`);
         toast.add({ title: 'Error', description: message, color: 'error' });
     } finally {
-        urlInstalling.value = false;
+        busy.value = false;
+        if (!fromUrl && fileInput.value) fileInput.value.value = '';
     }
 }
 const configuredPluginModules =
@@ -839,40 +839,6 @@ async function togglePlugin(pluginId: string) {
         await setEnabled(pluginId, !enabledSet.value.has(pluginId));
     } finally {
         toggleLoading[pluginId] = false;
-    }
-}
-
-async function installPlugin() {
-    if (!canManageSitePlugins.value || fileInstalling.value) return;
-    fileInstalling.value = true;
-    try {
-        const installed = await install(
-            'plugin',
-            refresh,
-            selectedWorkspaceId.value || undefined
-        );
-        if (!installed) return;
-        if ('kind' in installed && installed.kind === 'v2-candidate') {
-            toast.add({
-                title: 'V2 candidate prepared',
-                description: `Digest ${installed.packageDigest} is inactive. ${installed.grantReviewRequired ? 'Review permissions, then run' : 'Run'} its canary, promote it, then activate it for this workspace.`,
-                color: 'info',
-            });
-            return;
-        }
-        rebuildRequired.value = true;
-        toast.add({
-            title: 'Plugin installed',
-            description:
-                'The plugin has been installed. Rebuild + Restart is required before new client runtime modules can load in production.',
-            color: 'info',
-        });
-    } catch (error: unknown) {
-        const message = parseErrorMessage(error, 'Failed to install plugin');
-        toast.add({ title: 'Error', description: message, color: 'error' });
-    } finally {
-        fileInstalling.value = false;
-        if (fileInput.value) fileInput.value.value = '';
     }
 }
 
