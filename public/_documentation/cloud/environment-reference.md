@@ -19,6 +19,8 @@ The tables below cover runtime and deployment settings. Test, benchmark,
 release-pipeline, and browser-harness variables are intentionally excluded;
 they are not application configuration.
 
+To move a supported setting out of `.env`, look up its JSON field in the editor schema beside `or3.config.json`. The [configuration reference](/documentation/cloud/config-reference) walks through converting an upload limit from bytes to MiB.
+
 ## How environment values are resolved
 
 - Put deployment values in `.env` (or `.env.local` for local development). Keep
@@ -39,6 +41,7 @@ they are not application configuration.
 
 | Variable | Default | Purpose |
 |---|---:|---|
+| `OR3_CONFIG_FILE` | `or3.config.json` in the working directory | Select the operator settings file in a source checkout. An explicitly selected file must exist. |
 | `NODE_ENV` | host-defined | Selects production validation and secure cookies. |
 | `SSR_AUTH_ENABLED` | `false` | Enables SSR auth and the dependent server cloud surfaces. |
 | `OR3_AUTH_PROVIDER` / `AUTH_PROVIDER` | `clerk` | Auth provider ID (`basic-auth`, `clerk`, or a registered custom provider). |

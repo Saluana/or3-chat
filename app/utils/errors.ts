@@ -263,6 +263,10 @@ export function setErrorToastApi(api: ErrorToastApi | null): void {
     errorToastApi = api;
 }
 
+export function showWarningToast(id: string, title: string, description: string): void {
+    errorToastApi?.add({ id, title, description, color: 'warning' });
+}
+
 // Use Nuxt UI toast directly; no custom store.
 function pushToast(error: AppError, retry?: () => void, diagnostics?: DiagnosticContext) {
     const toast = errorToastApi;

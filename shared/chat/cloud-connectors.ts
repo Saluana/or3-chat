@@ -1,3 +1,4 @@
+import { policyNumber } from '../config/operator-policy';
 import { z } from 'zod';
 import type { JsonSchemaObject } from './tool-schema';
 
@@ -17,7 +18,7 @@ export type CloudReadBinding = z.infer<typeof cloudReadBindingSchema>;
 export type CloudConnectorFailure = 'sign-in-expired' | 'vault-unavailable' | 'temporary-failure' | 'incompatible';
 export type CloudConnectorStatus = 'untested' | 'ready' | 'disconnected' | 'needs-key' | CloudConnectorFailure;
 
-export const MAX_CLOUD_CONNECTOR_ACTIONS = 128;
+export const MAX_CLOUD_CONNECTOR_ACTIONS = policyNumber('integrations.connectors.maxToolsPerConnector', 128);
 
 export const connectorPermissionSchema = z.enum(['auto', 'ask', 'off']);
 export type ConnectorPermission = z.infer<typeof connectorPermissionSchema>;
@@ -165,7 +166,7 @@ export interface CloudConnectorAction {
 
 /** Colons never pass discovery's tool-name check, so this cannot collide with a server's tool. */
 export const CONNECTOR_UPLOAD_ACTION = 'or3:send_file';
-export const MAX_CONNECTOR_UPLOAD_BYTES = 16 * 1024 * 1024;
+export const MAX_CONNECTOR_UPLOAD_BYTES = policyNumber('integrations.connectors.maxUploadMiB', 16) * 1024 * 1024;
 export const connectorUploadArgsSchema = z.object({
     upload_url: z.string().max(2048),
     file: z.number().int().min(1).max(50).optional(),
@@ -293,7 +294,7 @@ export function cloudConnectorDefinition(action: CloudConnectorAction, connector
     return definition;
 }
 
-export const CONNECTOR_APPROVAL_WAIT_MS = 90_000;
+export const CONNECTOR_APPROVAL_WAIT_MS = policyNumber('integrations.connectors.approvalWaitSeconds', 90) * 1000;
 
 export const connectorRequestCardSchema = z.object({
     messageId: z.string().min(1).max(128),

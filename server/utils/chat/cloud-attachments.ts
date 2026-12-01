@@ -1,3 +1,4 @@
+import { maxChatReferenceBytes } from '~~/shared/chat/attachment-limits';
 import { createError, type H3Event } from 'h3';
 import { createHash } from 'node:crypto';
 import type { SessionContext } from '~/core/hooks/hook-types';
@@ -7,7 +8,7 @@ import { requireStorageWorkspaceAccess } from '../storage/workspace-access';
 import { MODEL_REQUEST_BODY_LIMIT_BYTES } from '../security/limited-json-body';
 import type { CanonicalStorageMetadataRecord, SyncGatewayAdapter } from '../../sync/gateway/types';
 
-export const MAX_CHAT_ATTACHMENT_REFERENCE_BYTES = 16 * 1024 * 1024;
+export const MAX_CHAT_ATTACHMENT_REFERENCE_BYTES = maxChatReferenceBytes;
 const MAX_REFERENCES = 32;
 const marker = (index: number) => `or3-cloud-attachment:${index}`;
 

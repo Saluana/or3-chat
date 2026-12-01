@@ -1,3 +1,4 @@
+import { operator } from './shared/config/source-env';
 import { defineOr3Config } from './utils/or3-config';
 
 /**
@@ -46,77 +47,78 @@ export const APP_VERSION = '0.1.0';
  *
  * For cloud features (auth, sync, storage), see config.or3cloud.ts
  */
+const env = operator.environment;
 export const or3Config = defineOr3Config({
     // Optional hosted Cloud extension. Ordinary self-hosted installs load no waitlist code.
     extensions: {
         plugins: {
-            modules: process.env.OR3_CLOUD_WAITLIST_ENABLED === 'true'
+            modules: env.OR3_CLOUD_WAITLIST_ENABLED === 'true'
                 ? ['./packages/cloud-waitlist/module.ts'] : [],
         },
     },
     site: {
-        name: process.env.OR3_SITE_NAME || 'OR3',
-        description: process.env.OR3_SITE_DESCRIPTION || '',
-        logoUrl: process.env.OR3_LOGO_URL || '',
-        faviconUrl: process.env.OR3_FAVICON_URL || '',
-        defaultTheme: process.env.OR3_DEFAULT_THEME || 'blank',
-        disabledThemes: process.env.OR3_DISABLED_THEMES
-            ? process.env.OR3_DISABLED_THEMES.split(',').map(s => s.trim()).filter(Boolean)
+        name: env.OR3_SITE_NAME || 'OR3',
+        description: env.OR3_SITE_DESCRIPTION || '',
+        logoUrl: env.OR3_LOGO_URL || '',
+        faviconUrl: env.OR3_FAVICON_URL || '',
+        defaultTheme: env.OR3_DEFAULT_THEME || 'blank',
+        disabledThemes: env.OR3_DISABLED_THEMES
+            ? env.OR3_DISABLED_THEMES.split(',').map(s => s.trim()).filter(Boolean)
             : [],
     },
 
     // All features enabled by default. Set OR3_*_ENABLED=false to disable.
     features: {
         workflows: {
-            enabled: process.env.OR3_WORKFLOWS_ENABLED !== 'false',
-            editor: process.env.OR3_WORKFLOWS_EDITOR !== 'false',
-            slashCommands: process.env.OR3_WORKFLOWS_SLASH_COMMANDS !== 'false',
-            execution: process.env.OR3_WORKFLOWS_EXECUTION !== 'false',
+            enabled: env.OR3_WORKFLOWS_ENABLED !== 'false',
+            editor: env.OR3_WORKFLOWS_EDITOR !== 'false',
+            slashCommands: env.OR3_WORKFLOWS_SLASH_COMMANDS !== 'false',
+            execution: env.OR3_WORKFLOWS_EXECUTION !== 'false',
         },
         documents: {
-            enabled: process.env.OR3_DOCUMENTS_ENABLED !== 'false',
+            enabled: env.OR3_DOCUMENTS_ENABLED !== 'false',
         },
         backup: {
-            enabled: process.env.OR3_BACKUP_ENABLED !== 'false',
+            enabled: env.OR3_BACKUP_ENABLED !== 'false',
         },
         mentions: {
-            enabled: process.env.OR3_MENTIONS_ENABLED !== 'false',
-            documents: process.env.OR3_MENTIONS_DOCUMENTS !== 'false',
-            conversations: process.env.OR3_MENTIONS_CONVERSATIONS !== 'false',
+            enabled: env.OR3_MENTIONS_ENABLED !== 'false',
+            documents: env.OR3_MENTIONS_DOCUMENTS !== 'false',
+            conversations: env.OR3_MENTIONS_CONVERSATIONS !== 'false',
         },
         dashboard: {
-            enabled: process.env.OR3_DASHBOARD_ENABLED !== 'false',
+            enabled: env.OR3_DASHBOARD_ENABLED !== 'false',
         },
         workspaceTabs: {
-            enabled: process.env.OR3_WORKSPACE_TABS_ENABLED !== 'false',
+            enabled: env.OR3_WORKSPACE_TABS_ENABLED !== 'false',
         },
     },
 
     limits: {
-        maxFileSizeBytes: process.env.OR3_MAX_FILE_SIZE_BYTES
-            ? Number(process.env.OR3_MAX_FILE_SIZE_BYTES)
+        maxFileSizeBytes: env.OR3_MAX_FILE_SIZE_BYTES
+            ? Number(env.OR3_MAX_FILE_SIZE_BYTES)
             : undefined,
-        maxCloudFileSizeBytes: process.env.OR3_MAX_CLOUD_FILE_SIZE_BYTES
-            ? Number(process.env.OR3_MAX_CLOUD_FILE_SIZE_BYTES)
+        maxCloudFileSizeBytes: env.OR3_MAX_CLOUD_FILE_SIZE_BYTES
+            ? Number(env.OR3_MAX_CLOUD_FILE_SIZE_BYTES)
             : undefined,
-        maxFilesPerMessage: process.env.OR3_MAX_FILES_PER_MESSAGE
-            ? Number(process.env.OR3_MAX_FILES_PER_MESSAGE)
+        maxFilesPerMessage: env.OR3_MAX_FILES_PER_MESSAGE
+            ? Number(env.OR3_MAX_FILES_PER_MESSAGE)
             : undefined,
-        localStorageQuotaMB: process.env.OR3_LOCAL_STORAGE_QUOTA_MB
-            ? Number(process.env.OR3_LOCAL_STORAGE_QUOTA_MB)
+        localStorageQuotaMB: env.OR3_LOCAL_STORAGE_QUOTA_MB
+            ? Number(env.OR3_LOCAL_STORAGE_QUOTA_MB)
             : undefined,
     },
 
     ui: {
-        defaultPaneCount: process.env.OR3_DEFAULT_PANE_COUNT
-            ? Number(process.env.OR3_DEFAULT_PANE_COUNT)
+        defaultPaneCount: env.OR3_DEFAULT_PANE_COUNT
+            ? Number(env.OR3_DEFAULT_PANE_COUNT)
             : undefined,
-        maxPanes: process.env.OR3_MAX_PANES ? Number(process.env.OR3_MAX_PANES) : undefined,
-        sidebarCollapsedByDefault: process.env.OR3_SIDEBAR_COLLAPSED === 'true',
+        maxPanes: env.OR3_MAX_PANES ? Number(env.OR3_MAX_PANES) : undefined,
+        sidebarCollapsedByDefault: env.OR3_SIDEBAR_COLLAPSED === 'true',
     },
 
     legal: {
-        termsUrl: process.env.OR3_TERMS_URL || '',
-        privacyUrl: process.env.OR3_PRIVACY_URL || '',
+        termsUrl: env.OR3_TERMS_URL || '',
+        privacyUrl: env.OR3_PRIVACY_URL || '',
     },
 });

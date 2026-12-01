@@ -34,7 +34,7 @@ import { useHooks } from '../core/hooks/useHooks';
 import { parseOrThrow, nowSec, nextClock, getWriteTxTableNames } from './util';
 import { FileMetaCreateSchema, FileMetaSchema, type FileMeta } from './schema';
 import { computeFileHash } from '../utils/hash';
-import { reportError, err } from '../utils/errors';
+import { reportError, err, showWarningToast } from '../utils/errors';
 import type {
     DbCreatePayload,
     DbDeletePayload,
@@ -110,6 +110,13 @@ function resolveConfiguredMaxFileSize(): number {
         // Runtime config unavailable; keep fallback.
     }
     return DEFAULT_MAX_FILE_SIZE_BYTES;
+}
+
+function localStorageWarning() {
+    try {
+        const limit = Number(useRuntimeConfig().public.or3?.limits?.localStorageQuotaMB);
+        if (limit > 0) return limit;
+    } catch { /* Local DB calls can also run without a Nuxt context. */ }
 }
 
 // Get max file size from OR3 config
@@ -262,6 +269,7 @@ export async function createOrRefFileWithStatus(
     name: string,
     owner?: Parameters<typeof createOrRefFile>[2]
 ): Promise<{ meta: FileMeta; created: boolean }> {
+    const warning = localStorageWarning();
     const { db, assertCurrent } = captureFileWrite();
     const assertCurrentDb = () => {
         owner?.assertCurrent();
@@ -305,8 +313,14 @@ export async function createOrRefFileWithStatus(
         ? undefined : navigator.storage as Partial<StorageManager> | undefined;
     if (!direct && typeof browserStorage?.estimate === 'function') {
         const storage = await browserStorage.estimate();
-        if (storage.quota && (storage.usage ?? 0) + file.size > storage.quota) {
+        assertCurrentDb();
+        const projected = (storage.usage ?? 0) + file.size;
+        if (storage.quota && projected > storage.quota) {
             throw new Error('Browser storage is full. Save your local originals before freeing space, or use Cloud upload.');
+        }
+        if (warning && projected > warning * 1024 * 1024) {
+            showWarningToast('local-storage-warning', 'Local storage usage is high',
+                `Estimated browser usage with this file exceeds ${warning} MiB.`);
         }
     }
     assertCurrentDb();

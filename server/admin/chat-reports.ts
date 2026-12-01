@@ -1,3 +1,4 @@
+import { policyNumber } from '../../shared/config/operator-policy';
 import { randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
@@ -13,8 +14,8 @@ import { resolveAdminDataDir } from './auth/data-paths';
 import { AdvisoryPluginOperationLock } from './plugins/package-operation-lock';
 
 const REPORTS_FILE = 'chat-diagnostic-reports.json';
-const MAX_REPORTS = 200;
-const RETENTION_MS = 30 * 86_400_000;
+const MAX_REPORTS = policyNumber('operations.diagnostics.chatReportMaxCount', 200);
+const RETENTION_MS = policyNumber('operations.diagnostics.chatReportRetentionDays', 30) * 86_400_000;
 const stored = chatReportSchema.extend({ receivedAt: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER) });
 
 export function requireChatReportsEnabled(event: H3Event) {
@@ -28,7 +29,7 @@ async function readRows(path: string): Promise<StoredChatReport[]> {
         if (error.code === 'ENOENT') return '[]';
         throw error;
     });
-    return stored.array().max(MAX_REPORTS).parse(JSON.parse(json));
+    return stored.array().parse(JSON.parse(json));
 }
 
 async function writeRows(path: string, rows: StoredChatReport[]) {
@@ -58,7 +59,7 @@ async function withReports<T>(
     try {
         const now = Date.now();
         const old = await readRows(path);
-        const kept = old.filter(item => item.receivedAt > now - RETENTION_MS);
+        const kept = old.filter(item => item.receivedAt > now - RETENTION_MS).slice(0, MAX_REPORTS);
         const next = update(kept, now);
         if (next.rows !== kept || kept.length !== old.length) await writeRows(path, next.rows);
         return next.result;

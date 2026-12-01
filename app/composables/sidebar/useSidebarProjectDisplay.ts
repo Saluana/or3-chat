@@ -1,3 +1,4 @@
+import { policyNumber } from '~~/shared/config/operator-policy';
 import { computed, type Ref } from 'vue';
 import type { Post, Project, Thread } from '~/db';
 import {
@@ -31,7 +32,7 @@ export function useSidebarProjectDisplay(
         if (!options.sidebarQuery.value.trim()) {
             // Five Home shortcuts plus one sentinel for Show more. Do not walk
             // the membership of projects that Home will never render.
-            return options.projects.value.slice(0, 6).map((project) => ({
+            return options.projects.value.slice(0, Math.max(6, policyNumber('workspaceDefaults.navigation.recentProjects', 5))).map((project) => ({
                 ...project,
                 data: normalizeProjectData(project.data),
             }));

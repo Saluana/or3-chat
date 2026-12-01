@@ -1,3 +1,4 @@
+import { policyNumber } from '../../shared/config/operator-policy';
 import type { Or3DB } from './client';
 import Dexie from 'dexie';
 import { PostSchema, type Post, type Thread, type Project } from './schema';
@@ -34,7 +35,7 @@ export const projectSettingsId = (projectId: string) =>
     `project-settings-${projectId}`;
 // Extraction itself has a 30-second deadline; allow a short persistence grace.
 export const PROJECT_INTAKE_TIMEOUT_SECONDS = 45;
-export const PROJECT_MEMORY_LIMIT = 500;
+export const PROJECT_MEMORY_LIMIT = policyNumber('projects.memory.maxEntriesPerProject', 500);
 export interface ProjectRecord<T> {
     row: Post;
     value: T;

@@ -1,9 +1,10 @@
+import { readOperatorConfig } from '../../../../shared/config/operator-config.mjs';
 import type { Mode } from '../deployment/contracts';
 import { redact } from '../util/primitives';
 import { run } from './command-runner';
 import { captureComposeDiagnostics, composeArgs, diagnostics } from './compose';
 
-const DEEP_HEALTH_TIMEOUT_MS = 180_000;
+
 
 export const HEALTH_SCRIPT = "const fs=require('node:fs');try{const auth=process.env.AUTH_PROVIDER||process.env.OR3_AUTH_PROVIDER||'basic-auth',storage=process.env.NUXT_PUBLIC_STORAGE_PROVIDER||'fs',sync=process.env.OR3_SYNC_PROVIDER||'sqlite';if(sync!=='sqlite'||!(auth==='basic-auth'&&storage==='fs'||auth==='clerk'&&storage==='s3')||process.env.AUTH_PROVIDER&&process.env.OR3_AUTH_PROVIDER&&process.env.AUTH_PROVIDER!==process.env.OR3_AUTH_PROVIDER)throw Error('profile');fs.accessSync('/data',fs.constants.R_OK|fs.constants.W_OK);const paths=auth==='basic-auth'?[process.env.OR3_BASIC_AUTH_DB_PATH,process.env.OR3_SQLITE_DB_PATH]:[process.env.OR3_SQLITE_DB_PATH];if(paths.some(p=>!p))throw Error('database path');for(const path of paths){const fd=fs.openSync(path,'r+');fs.closeSync(fd)}}catch{process.exit(1)}fetch('http://127.0.0.1:3000/api/health?deep=true').then(async response=>{const body=await response.json().catch(()=>({}));if(!response.ok||body.status!=='ok'||body.providers?.auth?.provider!==(process.env.AUTH_PROVIDER||process.env.OR3_AUTH_PROVIDER||'basic-auth')||body.providers?.sync?.provider!=='sqlite'||body.providers?.storage?.provider!==(process.env.NUXT_PUBLIC_STORAGE_PROVIDER||'fs'))process.exit(1)}).catch(()=>process.exit(1))";
 
@@ -41,14 +42,15 @@ export function containerNodeCommand(script: string) {
 
 export async function waitForDeepHealthWithArgs(composeCommand: string[], directory: string, secrets: string[] = []) {
   const startedAt = Date.now();
-  const deadline = startedAt + DEEP_HEALTH_TIMEOUT_MS;
+  const timeoutSeconds = readOperatorConfig(directory, {}).operations?.deadlines?.startupHealthSeconds ?? 180;
+  const deadline = startedAt + timeoutSeconds * 1000;
   let lastError = 'health check did not complete';
   let lastProgressAt = startedAt;
   while (Date.now() < deadline) {
     const result = await run('docker', [
       ...composeCommand,
       'exec', '-T', 'or3', ...containerNodeCommand(HEALTH_SCRIPT),
-    ], directory);
+    ], directory, undefined, deadline - Date.now());
     if (result.ok) return;
     lastError = redact(result.stderr, secrets);
     // Bounded waits must still surface progress every 15 seconds.
@@ -56,9 +58,9 @@ export async function waitForDeepHealthWithArgs(composeCommand: string[], direct
       console.error(`Waiting for OR3 deep health (${Math.round((Date.now() - startedAt) / 1000)}s elapsed)…`);
       lastProgressAt = Date.now();
     }
-    await new Promise((resolvePromise) => setTimeout(resolvePromise, 1000));
+    await new Promise((resolvePromise) => setTimeout(resolvePromise, Math.min(1000, Math.max(0, deadline - Date.now()))));
   }
-  throw new Error(`OR3 deep health did not pass within ${DEEP_HEALTH_TIMEOUT_MS / 1000} seconds. Last error: ${lastError}`);
+  throw new Error(`OR3 deep health did not pass within ${timeoutSeconds} seconds. Last error: ${lastError}`);
 }
 
 export async function waitForDeepHealth(directory: string, mode: Mode, secrets: string[] = []) {

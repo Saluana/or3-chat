@@ -1,11 +1,12 @@
+import { policyNumber } from '../../../shared/config/operator-policy';
 import type { Or3DB } from '~/db/client';
 import type { FileMeta } from '~/db/schema';
 import { err } from '~/utils/errors';
 import type { RecoverableFileTransferState } from '~~/shared/storage/types';
 
-export const DEFAULT_MAX_ATTEMPTS = 5;
+export const DEFAULT_MAX_ATTEMPTS = policyNumber('files.transfers.maxAttempts', 5);
 export const DEFAULT_BACKOFF_BASE_MS = 1000;
-export const DEFAULT_BACKOFF_MAX_MS = 60000;
+export const DEFAULT_BACKOFF_MAX_MS = policyNumber('files.transfers.maxRetryDelaySeconds', 60) * 1000;
 export const DEFAULT_PRESIGN_EXPIRY_MS = 60 * 60 * 1000;
 export const TRANSFER_RETENTION_SEC = 7 * 24 * 60 * 60;
 export const TRANSFER_CLEANUP_INTERVAL_MS = 60 * 60 * 1000;
@@ -15,7 +16,9 @@ export const DEFAULT_MAX_DOWNLOAD_BYTES = 100 * 1024 * 1024;
 /** Permit large originals on slower links, bounded below the one-hour URL/intent lifetime. */
 export function transferDeadlineMs(bytes: number): number {
     const size = Number.isSafeInteger(bytes) && bytes >= 0 ? bytes : 0;
-    return Math.min(50 * 60_000, 5 * 60_000 + Math.ceil(size / (512 * 1024)) * 1000);
+    const ceiling = policyNumber('files.transfers.maxDeadlineMinutes', 50) * 60_000;
+    const initial = policyNumber('files.transfers.initialDeadlineMinutes', 5) * 60_000;
+    return Math.min(ceiling, initial + Math.ceil(size / (512 * 1024)) * 1000);
 }
 
 export interface FileTransferQueueConfig {

@@ -153,6 +153,7 @@
 </template>
 
 <script setup lang="ts">
+import { policyNumber } from '~~/shared/config/operator-policy';
 import { useLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
 import { useSignInGate } from '~/composables/auth/useSignInGate';
 import {
@@ -421,7 +422,7 @@ function bindProjectQuery() {
         const recent = workspaceDb.projects.orderBy('updated_at').reverse().filter(project => !project.deleted);
         const [settings, projects] = await Promise.all([
             workspaceDb.posts.where('postType').equals(PROJECT_POST_TYPES.settings).toArray(),
-            (fullCatalog ? recent : recent.limit(6)).toArray(),
+            (fullCatalog ? recent : recent.limit(Math.max(6, policyNumber('workspaceDefaults.navigation.recentProjects', 5)))).toArray(),
         ]);
         const pinnedIds = new Set(settings.flatMap(row =>
             !row.deleted && row.id === projectSettingsId(row.title)
@@ -434,7 +435,7 @@ function bindProjectQuery() {
         }
         const ordered = projects.map(project => ({ ...project, pinned: pinnedIds.has(project.id) }));
         ordered.sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updated_at - a.updated_at);
-        return fullCatalog ? ordered : ordered.slice(0, 6);
+        return fullCatalog ? ordered : ordered.slice(0, Math.max(6, policyNumber('workspaceDefaults.navigation.recentProjects', 5)));
     }).subscribe({
         next: rows => { if (generation === getWorkspaceGeneration()) projects.value = rows; },
         error: err => console.error("projects liveQuery error", err),

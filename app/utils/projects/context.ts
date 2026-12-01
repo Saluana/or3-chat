@@ -1,3 +1,4 @@
+import { policyNumber } from '../../../shared/config/operator-policy';
 import { useOverlay } from '@nuxt/ui/composables/useOverlay';
 import {
     readProjectWorkspace,
@@ -29,7 +30,7 @@ export { projectToolEnabled } from '~~/shared/projects/workspace';
 import type { ProjectContextSnapshot } from './types';
 export type { ProjectContextSnapshot } from './types';
 
-const MANUAL_MEMORY_BYTES = 12 * 1024;
+const MANUAL_MEMORY_BYTES = policyNumber('projects.memory.manualContextKiB', 12) * 1024;
 const QUERY_STOP_WORDS = new Set(['the', 'and', 'for', 'you', 'your', 'are', 'was', 'were', 'what', 'how', 'can', 'this', 'that',
     'these', 'those', 'with', 'from', 'have', 'has', 'had', 'not', 'but', 'all', 'any', 'our', 'its', 'into', 'about', 'does', 'did',
     'why', 'who', 'when', 'where', 'which', 'will', 'would', 'should', 'could', 'there', 'their', 'them', 'they', 'then', 'than',
@@ -110,7 +111,7 @@ export async function buildProjectContext(
         ...automaticMemories.filter(memory =>
             (purpose === 'handoff' || scoreMemory(memory.value.text) > 0))
             .sort((a, b) => scoreMemory(b.value.text) - scoreMemory(a.value.text) || b.row.updated_at - a.row.updated_at)
-            .slice(0, 4),
+            .slice(0, policyNumber('projects.memory.automaticContextEntries', 4)),
     ];
     const receipt: ProjectContextReceipt = {
         version: 1,

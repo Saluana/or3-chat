@@ -148,7 +148,7 @@
                             <strong>Quick actions</strong>
                             <span>Create and edit reusable document prompts.</span>
                         </div>
-                        <UButton :icon="icons.plus" label="Add action" color="neutral" variant="outline" size="sm" :disabled="readOnly || settings.quickActions.length >= 12" @click="addQuickAction" />
+                        <UButton :icon="icons.plus" label="Add action" color="neutral" variant="outline" size="sm" :disabled="readOnly || settings.quickActions.length >= maxQuickActions" @click="addQuickAction" />
                     </div>
 
                     <div v-if="settings.quickActions.length" class="action-list" role="list">
@@ -323,6 +323,7 @@
 </template>
 
 <script setup lang="ts">
+import { policyNumber } from '~~/shared/config/operator-policy';
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useToast } from '#imports';
 import { useOnline } from '@vueuse/core';
@@ -361,6 +362,7 @@ interface PendingDocumentAiAttachment extends DocumentAiAttachment {
 }
 
 const toast = useToast();
+const maxQuickActions = policyNumber('documents.ai.maxQuickActions', 12);
 const MAX_ATTACHMENTS = MAX_DOCUMENT_AI_ATTACHMENTS;
 const props = defineProps<{
     status: string;
@@ -658,23 +660,23 @@ function updateQuickActionFromEvent(index: number, field: 'label' | 'prompt', ev
     updateQuickAction(index, field, (event.target as HTMLInputElement | HTMLTextAreaElement).value);
 }
 function addQuickAction() {
-    if (settings.value.quickActions.length >= 12) return;
+    if (settings.value.quickActions.length >= maxQuickActions) return;
     const id = createRuntimeUuid();
-    void update(current => ({ quickActions: current.quickActions.length >= 12 ? current.quickActions : [
+    void update(current => ({ quickActions: current.quickActions.length >= maxQuickActions ? current.quickActions : [
         ...current.quickActions,
         { id, label: 'Custom action', prompt: 'Describe the edit to make.', defaultScope: 'document' },
     ] }));
     editingActionId.value = id;
 }
 function duplicateQuickAction(index: number) {
-    if (settings.value.quickActions.length >= 12) return;
+    if (settings.value.quickActions.length >= maxQuickActions) return;
     const sourceId = settings.value.quickActions[index]?.id;
     if (!sourceId) return;
     const id = createRuntimeUuid();
     void update(current => {
         const sourceIndex = current.quickActions.findIndex(action => action.id === sourceId);
         const source = current.quickActions[sourceIndex];
-        if (!source || current.quickActions.length >= 12) return {};
+        if (!source || current.quickActions.length >= maxQuickActions) return {};
         const quickActions = [...current.quickActions];
         quickActions.splice(sourceIndex + 1, 0, { ...source, id, label: `${source.label} copy`.slice(0, 60) });
         return { quickActions };

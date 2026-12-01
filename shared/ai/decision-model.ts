@@ -1,8 +1,9 @@
+import { policyString } from '../config/operator-policy';
 import { z } from 'zod';
 import { isOpenAiModel } from '../openai/models';
 import { OPENAI_DECISIONS_MODEL } from '../openai/decisions';
 
-export const DEFAULT_OPENROUTER_DECISION_MODEL = 'perplexity/pplx-decider-v1.2';
+export const DEFAULT_OPENROUTER_DECISION_MODEL = policyString('ai.defaultModels.openRouterDecision', 'perplexity/pplx-decider-v1.2');
 export const OpenRouterDecisionModelSchema = z.string().max(128).regex(/^[\w.-]+\/[\w.-]+(?::free)?$/);
 
 export function decisionModelFor(fastModel: string, openRouterModel = DEFAULT_OPENROUTER_DECISION_MODEL) {

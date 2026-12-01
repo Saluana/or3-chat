@@ -1,3 +1,4 @@
+import { policyNumber } from '~~/shared/config/operator-policy';
 import { parseToolResultArtifact, readToolResultStorage } from '~~/shared/chat/tool-result-artifact';
 import { projectToolResult } from '~~/shared/chat/tool-limits';
 /**
@@ -197,7 +198,11 @@ async function remoteRefToDataUrl(ref: string, media: MediaHydration): Promise<s
     const cached = media.cache.get(ref);
     if (cached) return cached;
     try {
-        const blob = await fetchBoundedBlob(ref, { maxBytes: 5 * 1024 * 1024, timeoutMs: 8000, signal: media.signal });
+        const blob = await fetchBoundedBlob(ref, {
+            maxBytes: policyNumber('chat.attachments.remoteImageMaxMiB', 5) * 1024 * 1024,
+            timeoutMs: policyNumber('chat.attachments.remoteImageTimeoutMs', 8000),
+            signal: media.signal,
+        });
         media.scope.assertCurrent();
         const dataUrl = await blobToDataUrl(blob, media.signal);
         media.scope.assertCurrent();
@@ -421,7 +426,7 @@ export interface BuildOptions {
 }
 
 // Default heuristics constants
-const DEFAULT_MAX_IMAGE_INPUTS = 8;
+const DEFAULT_MAX_IMAGE_INPUTS = policyNumber('chat.attachments.maxModelImagesPerRequest', 8);
 
 interface ChatMessageLike {
     role: 'user' | 'assistant' | 'system' | 'tool';

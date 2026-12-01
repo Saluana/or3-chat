@@ -1,3 +1,4 @@
+import { policyNumber } from '../../shared/config/operator-policy';
 import { PostSchema, type Post } from './schema';
 import { createOrRefFile, changeRefCount, changeFileRefRows, notifyFileRefChanges, type FileRefNotification, getFileBlob } from './files';
 import { FileOriginalUnavailableError, parseFileHashes } from './files-util';
@@ -15,7 +16,7 @@ import {
     type WorkspaceItemMetadata,
 } from '~~/shared/posts/workspace-item';
 
-const TEXT_BYTES = 64 * 1024;
+const TEXT_BYTES = policyNumber('files.indexing.workspaceTextPrefixKiB', 64) * 1024;
 type ExtractedText = { text: string; coverage: 'full' | 'prefix' | 'none'; indexed_bytes: number };
 
 /** Decode a bounded prefix; stream mode retains an incomplete final code point. */

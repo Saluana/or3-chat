@@ -36,6 +36,8 @@ Connect an OpenRouter account or paste an OpenRouter key to send AI messages. Cl
 
 The managed image includes bundled plugins and themes. Custom trusted source upload/install controls are hidden because the immutable image cannot rebuild them. Use the editable source path for extensions you maintain.
 
+Operator JSON-enabled releases create `or3.config.json` and its editor schema in the deployment directory. Use the file to change upload limits, model defaults and backup retention. See the [configuration reference](/documentation/cloud/config-reference).
+
 ## Verify the deployment
 
 From the deployment directory:

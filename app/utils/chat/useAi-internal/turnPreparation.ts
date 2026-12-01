@@ -1,3 +1,4 @@
+import { maxChatModelImages } from '~~/shared/chat/attachment-limits';
 import type { Ref } from 'vue';
 import type { useToast } from '#imports';
 import type { TypedHookEngine } from '~/core/hooks/typed-hooks';
@@ -479,7 +480,7 @@ export function createTurnPreparation(ports: {
         const sanitizedEffectiveMessages = (Array.isArray(effectiveMessages) ? effectiveMessages : []).filter(shouldKeepAssistantMessage);
         let orMessages = await buildOpenRouterMessagesForSend({ effectiveMessages: sanitizedEffectiveMessages,
             assistantHashes, prevAssistantId: prevAssistant?.id, contextHashes: context_hashes,
-            fileHashes: Array.isArray(file_hashes) ? file_hashes : [], maxImageInputs: 5, imageInclusionPolicy: 'all',
+            fileHashes: Array.isArray(file_hashes) ? file_hashes : [], maxImageInputs: maxChatModelImages, imageInclusionPolicy: 'all',
             acceptsImageInput: imageInput, signal: preparationSignal,
             toolRouting: capturedPreference.experimentalToolRouting });
         // Only the composer text passed through the outgoing filter. Model

@@ -3,7 +3,7 @@ import { assertVaultVolumesExist } from '../backup/vault';
 import { assertBackupSourceProfile, assertSupportedBackupProfile } from '../backup/references';
 import { exportBackup } from '../backup/export';
 import { inventoryBackups } from '../backup/manifests';
-import { BACKUP_RETENTION_KEEP, pruneBackups } from '../backup/retention';
+import { backupRetentionKeep, pruneBackups } from '../backup/retention';
 import { boolFlag, type Flags, stringFlag } from '../cli/args';
 import type { BackupListing, PendingOperation } from '../deployment/contracts';
 import { secretValues } from '../deployment/env';
@@ -20,8 +20,8 @@ import { ensureDocker } from '../runtime/docker';
 import { managedVaultEnabled, projectServiceRunning } from '../runtime/project';
 import { id, now, redact } from '../util/primitives';
 
-function parseKeep(flags: Flags) {
-  const value = stringFlag(flags, 'keep') ?? String(BACKUP_RETENTION_KEEP);
+function parseKeep(flags: Flags, directory: string) {
+  const value = stringFlag(flags, 'keep') ?? String(backupRetentionKeep(directory));
   const keep = Number(value);
   if (!Number.isInteger(keep) || keep < 1) throw new Error('--keep must be an integer of at least 1.');
   return keep;
@@ -86,7 +86,7 @@ async function backupCreateCommand(directory: string) {
   // Retention cannot turn a committed backup into an incomplete operation.
   console.error('Maintenance: checking backup retention after snapshot verification and service recovery.');
   try {
-    const prune = await pruneBackups(loaded.directory, loaded.state, BACKUP_RETENTION_KEEP, false, { automatic: true });
+    const prune = await pruneBackups(loaded.directory, loaded.state, backupRetentionKeep(loaded.directory), false, { automatic: true });
     if (prune.deferred.length > 0) {
       console.warn(`Maintenance warning: ${prune.deferred.length} backup entr${prune.deferred.length === 1 ? 'y' : 'ies'} need inspection; all backups were preserved. Run "npx @or3/cloud backup list" for details.`);
     }
@@ -162,7 +162,7 @@ async function backupListCommand(directory: string, flags: Flags = {}) {
 async function backupPruneCommand(directory: string, flags: Flags) {
   const loaded = await loadManaged(directory);
   assertNoPending(loaded.state);
-  const keep = parseKeep(flags);
+  const keep = parseKeep(flags, loaded.directory);
   const force = boolFlag(flags, 'force');
   if (force && !boolFlag(flags, 'yes')) throw new Error('--force may delete backups beyond the retention count. Re-run with --force --yes after confirming the exact backups shown by `backup list`.');
   const result = await pruneBackups(loaded.directory, loaded.state, keep, force, { automatic: !force });

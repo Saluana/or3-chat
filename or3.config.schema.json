@@ -1,0 +1,1020 @@
+{
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "$schema": {
+      "type": "string"
+    },
+    "site": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "App name shown to users. Environment override: OR3_SITE_NAME"
+        },
+        "logoUrl": {
+          "type": "string",
+          "description": "Image URL for the site logo. Environment override: OR3_LOGO_URL"
+        },
+        "description": {
+          "type": "string",
+          "description": "Short description used in site metadata. Environment override: OR3_SITE_DESCRIPTION"
+        },
+        "faviconUrl": {
+          "type": "string",
+          "description": "Image URL for the browser tab icon. Environment override: OR3_FAVICON_URL"
+        },
+        "links": {
+          "type": "object",
+          "properties": {
+            "termsUrl": {
+              "type": "string",
+              "description": "Public link to the site's terms of service. Environment override: OR3_TERMS_URL"
+            },
+            "privacyUrl": {
+              "type": "string",
+              "description": "Public link to the site's privacy policy. Environment override: OR3_PRIVACY_URL"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false,
+      "description": "Branding and legal links."
+    },
+    "features": {
+      "type": "object",
+      "properties": {
+        "backup": {
+          "type": "boolean",
+          "description": "Show the backup dashboard for workspace data. Environment override: OR3_BACKUP_ENABLED"
+        },
+        "dashboard": {
+          "type": "boolean",
+          "description": "Enable the application dashboard. Environment override: OR3_DASHBOARD_ENABLED"
+        },
+        "documents": {
+          "type": "boolean",
+          "description": "Enable the document editor. Environment override: OR3_DOCUMENTS_ENABLED"
+        },
+        "workspaceTabs": {
+          "type": "boolean",
+          "description": "Enable workspace tabs. Environment override: OR3_WORKSPACE_TABS_ENABLED"
+        },
+        "mentions": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Enable references using @ in chat. Environment override: OR3_MENTIONS_ENABLED"
+            },
+            "documents": {
+              "type": "boolean",
+              "description": "Include documents among the available mention sources when document references are enabled. Environment override: OR3_MENTIONS_DOCUMENTS"
+            },
+            "conversations": {
+              "type": "boolean",
+              "description": "Include conversations among the available chat mention sources. Environment override: OR3_MENTIONS_CONVERSATIONS"
+            }
+          },
+          "additionalProperties": false
+        },
+        "workflows": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Enable workflow features when the Workflows plugin is installed. Environment override: OR3_WORKFLOWS_ENABLED"
+            },
+            "editor": {
+              "type": "boolean",
+              "description": "Make the workflow editor available. Environment override: OR3_WORKFLOWS_EDITOR"
+            },
+            "slashCommands": {
+              "type": "boolean",
+              "description": "Allow workflow shortcuts in the chat composer. Environment override: OR3_WORKFLOWS_SLASH_COMMANDS"
+            },
+            "execution": {
+              "type": "boolean",
+              "description": "Allow users to run workflows. Environment override: OR3_WORKFLOWS_EXECUTION"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false,
+      "description": "Availability of installed features."
+    },
+    "workspaceDefaults": {
+      "type": "object",
+      "properties": {
+        "appearance": {
+          "type": "object",
+          "properties": {
+            "theme": {
+              "type": "string",
+              "description": "Bundled theme ID for users who have yet to choose a theme. Environment override: OR3_DEFAULT_THEME"
+            },
+            "hiddenThemes": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[^,]+$"
+              },
+              "description": "Bundled theme IDs to hide from the theme picker. Environment override: OR3_DISABLED_THEMES"
+            },
+            "sidebarCollapsed": {
+              "type": "boolean",
+              "description": "Start with the sidebar collapsed until the user saves a preference. Environment override: OR3_SIDEBAR_COLLAPSED"
+            }
+          },
+          "additionalProperties": false
+        },
+        "navigation": {
+          "type": "object",
+          "properties": {
+            "initialPaneCount": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4,
+              "description": "Number of panes in a new Standard layout, subject to screen size and the pane limit. Environment override: OR3_DEFAULT_PANE_COUNT"
+            },
+            "maxPanes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 8,
+              "description": "Maximum number of panes in a workspace layout. Environment override: OR3_MAX_PANES"
+            },
+            "recentProjects": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "Number of recent projects shown on the sidebar home page."
+            },
+            "recentlyClosedTabs": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "Maximum number of closed tabs kept for reopening."
+            }
+          },
+          "additionalProperties": false
+        },
+        "composer": {
+          "type": "object",
+          "properties": {
+            "largePasteThresholdWords": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "At this word count, the chat composer treats pasted text as a large text block."
+            },
+            "desktopEnterBehavior": {
+              "type": "string",
+              "enum": [
+                "send",
+                "newline"
+              ],
+              "description": "Choose whether Enter sends the message or inserts a newline on desktop."
+            },
+            "branchMode": {
+              "type": "string",
+              "enum": [
+                "copy",
+                "reference"
+              ],
+              "description": "Initial choice in the branch dialog. Choose copy or reference."
+            }
+          },
+          "additionalProperties": false
+        },
+        "search": {
+          "type": "object",
+          "properties": {
+            "paletteResultsPerSource": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "Maximum command palette results from any one search source."
+            },
+            "paletteTotalResults": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "Maximum results across all command palette sources."
+            },
+            "mentionResultsPerGroup": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "Maximum suggestions shown for each mention source."
+            },
+            "modelSearchPageSize": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "Maximum model matches returned by a search."
+            },
+            "mentionContextBytes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "Maximum bytes of text included in the model context for a resolved mention."
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false,
+      "description": "Starting choices for navigation, appearance, searches, and the composer."
+    },
+    "files": {
+      "type": "object",
+      "properties": {
+        "uploads": {
+          "type": "object",
+          "properties": {
+            "localMaxMiB": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 50,
+              "multipleOf": 9.5367431640625e-7,
+              "description": "Maximum size of a locally stored original in MiB. Default 20. The local file format supports up to 50. Environment override: OR3_MAX_FILE_SIZE_BYTES"
+            },
+            "cloudMaxMiB": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1024,
+              "multipleOf": 9.5367431640625e-7,
+              "description": "Default upload limit for a Cloud workspace in MiB. Default 100. A saved workspace file policy takes precedence. Environment override: OR3_MAX_CLOUD_FILE_SIZE_BYTES"
+            },
+            "allowAnyFileType": {
+              "type": "boolean",
+              "description": "Allow Cloud uploads beyond the configured MIME type list. Environment override: OR3_STORAGE_ALLOW_ANY_FILE_TYPE"
+            },
+            "allowedMimeTypes": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[^,]+$"
+              },
+              "description": "MIME types accepted for Cloud uploads when allowAnyFileType is false. Environment override: OR3_STORAGE_ALLOWED_MIME_TYPES"
+            }
+          },
+          "additionalProperties": false
+        },
+        "storage": {
+          "type": "object",
+          "properties": {
+            "workspaceQuotaBytes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "Storage allowance in bytes for a Cloud workspace. Environment override: OR3_STORAGE_WORKSPACE_QUOTA_BYTES"
+            },
+            "gcRetentionSeconds": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483,
+              "description": "Retention window in seconds for Cloud storage garbage collection. Environment override: OR3_STORAGE_GC_RETENTION_SECONDS"
+            },
+            "gcCooldownMs": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647,
+              "description": "Minimum time in milliseconds between manual garbage collection runs for a workspace. Environment override: OR3_STORAGE_GC_COOLDOWN_MS"
+            },
+            "capacityWarningPercent": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "description": "Show a warning at this percentage of measured host storage capacity. Set it below the critical threshold. Environment override: OR3_STORAGE_CAPACITY_WARNING_PERCENT"
+            },
+            "capacityCriticalPercent": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "description": "Show a critical alert at this percentage of measured host storage capacity. Environment override: OR3_STORAGE_CAPACITY_CRITICAL_PERCENT"
+            },
+            "localWarningMiB": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "Show a warning when a local write would take estimated browser usage above this many MiB. Environment override: OR3_LOCAL_STORAGE_QUOTA_MB"
+            }
+          },
+          "additionalProperties": false
+        },
+        "indexing": {
+          "type": "object",
+          "properties": {
+            "workspaceTextPrefixKiB": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "How much of the beginning of a text file to index for workspace search, in KiB."
+            },
+            "projectPdfMaxPages": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "Maximum pages to extract from one project PDF."
+            },
+            "projectExtractedTextMaxMiB": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "Maximum extracted text retained per project source, in MiB."
+            },
+            "projectInputMaxMiB": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1024,
+              "description": "Largest project file to attempt text extraction on, in MiB."
+            },
+            "projectTimeoutMs": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647,
+              "description": "Time allowed in milliseconds for a project document extraction attempt."
+            }
+          },
+          "additionalProperties": false
+        },
+        "transfers": {
+          "type": "object",
+          "properties": {
+            "maxAttempts": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "Number of failed attempts before a queued file transfer is marked failed."
+            },
+            "maxRetryDelaySeconds": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483,
+              "description": "Maximum backoff in seconds between file transfer attempts."
+            },
+            "maxDeadlineMinutes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 59,
+              "description": "Upper bound in minutes on the transfer deadline as file size increases."
+            },
+            "initialDeadlineMinutes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 59,
+              "description": "Starting transfer allowance in minutes, before adding time for file size."
+            }
+          },
+          "additionalProperties": false
+        },
+        "previews": {
+          "type": "object",
+          "properties": {
+            "searchThumbnailMaxMiB": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1024,
+              "description": "Largest image to decode for a search thumbnail, in MiB."
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false,
+      "description": "Upload acceptance, local storage, indexing and transfer retries."
+    },
+    "chat": {
+      "type": "object",
+      "properties": {
+        "attachments": {
+          "type": "object",
+          "properties": {
+            "maxFilesPerMessage": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "Maximum files a user can attach to a single chat message. Environment override: OR3_MAX_FILES_PER_MESSAGE"
+            },
+            "maxModelImagesPerRequest": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "Maximum images sent to the model across conversation history. Default 5."
+            },
+            "remoteImageMaxMiB": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1024,
+              "description": "Largest externally referenced image to fetch while building a model request, in MiB."
+            },
+            "remoteImageTimeoutMs": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647,
+              "description": "Time allowed in milliseconds to fetch a remote input image or a generated image."
+            },
+            "maxCloudReferenceMiB": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1024,
+              "description": "Largest original eligible for a filesystem attachment reference. Larger originals use the inline path. Default 16 MiB."
+            }
+          },
+          "additionalProperties": false
+        },
+        "generation": {
+          "type": "object",
+          "properties": {
+            "maxGeneratedImages": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 24,
+              "description": "Instance limit on generated images for a chat generation. A workspace can set a lower limit. Environment override: OR3_CHAT_GENERATED_IMAGES"
+            },
+            "maxToolRounds": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1,
+              "maximum": 100,
+              "description": "Maximum tool rounds. Set null for the existing unlimited policy. Environment override: OR3_CHAT_TOOL_ITERATIONS"
+            },
+            "defaultReplyMaxTokens": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "Reply token allowance when the request leaves it unspecified. Model and route limits still apply."
+            },
+            "generatedImageMaxMiB": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1024,
+              "description": "Largest individual generated image the client will decode or download, in MiB."
+            },
+            "maxRequestBodyMiB": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1024,
+              "description": "Maximum JSON bytes in MiB for the model proxy, including expanded attachments. Default 128."
+            }
+          },
+          "additionalProperties": false
+        },
+        "draftRecovery": {
+          "type": "object",
+          "properties": {
+            "maxSerializedChars": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "Maximum serialized length in characters for a persisted workspace tab draft."
+            },
+            "maxJournalChars": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "Maximum serialized characters in one tab’s recovery journal entry."
+            },
+            "maxVersionsPerAccount": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "Maximum saved recovery versions per account before saving a new version requires freeing space."
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false,
+      "description": "Attachment handling, generation and unsent draft recovery."
+    },
+    "quotas": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Enable instance usage limits. Environment override: OR3_LIMITS_ENABLED"
+        },
+        "requestsPerMinutePerUser": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "Per-user allowance for LLM requests in one minute. Environment override: OR3_REQUESTS_PER_MINUTE"
+        },
+        "maxConversationsPerUser": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "Configured conversation limit per user. Set null for unlimited. Environment override: OR3_MAX_CONVERSATIONS"
+        },
+        "maxMessagesPerUserPerDay": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "Configured daily message limit per user. Set null for unlimited. Environment override: OR3_MAX_MESSAGES_PER_DAY"
+        },
+        "operationRateLimits": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "windowMs": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "maxRequests": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              }
+            },
+            "additionalProperties": false
+          },
+          "description": "Override rates for named server operations. Each entry can set windowMs, maxRequests, or both. Environment override: OR3_RATE_LIMIT_OVERRIDES_JSON"
+        }
+      },
+      "additionalProperties": false,
+      "description": "Instance usage limits and per-operation rate limits."
+    },
+    "ai": {
+      "type": "object",
+      "properties": {
+        "providers": {
+          "type": "object",
+          "properties": {
+            "openRouter": {
+              "type": "object",
+              "properties": {
+                "baseUrl": {
+                  "type": "string",
+                  "format": "uri",
+                  "pattern": "^https?://[^/@?#]+(:[0-9]+)?(/[^?#]*)?$",
+                  "description": "Base URL for the OpenRouter API. Environment override: OR3_OPENROUTER_BASE_URL"
+                },
+                "allowUserKeyOverride": {
+                  "type": "boolean",
+                  "description": "Allow a user to supply their own OpenRouter key when the instance has a key. Environment override: OR3_OPENROUTER_ALLOW_USER_OVERRIDE"
+                },
+                "requireUserKey": {
+                  "type": "boolean",
+                  "description": "Require users to supply an OpenRouter key. Environment override: OR3_OPENROUTER_REQUIRE_USER_KEY"
+                },
+                "responseHeadersTimeoutMs": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647,
+                  "description": "Time in milliseconds to wait for upstream response headers."
+                },
+                "streamIdleTimeoutMs": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647,
+                  "description": "Time in milliseconds a stream may be idle between upstream reads."
+                },
+                "oauth": {
+                  "type": "object",
+                  "properties": {
+                    "redirectUri": {
+                      "type": "string",
+                      "description": "Public callback URI for the OpenRouter authorization flow. Environment override: NUXT_PUBLIC_OPENROUTER_REDIRECT_URI"
+                    },
+                    "clientId": {
+                      "type": "string",
+                      "description": "Public client identifier for OpenRouter authorization. Environment override: NUXT_PUBLIC_OPENROUTER_CLIENT_ID"
+                    },
+                    "authUrl": {
+                      "type": "string",
+                      "description": "URL used to start the OpenRouter authorization flow. Environment override: NUXT_PUBLIC_OPENROUTER_AUTH_URL"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "additionalProperties": false
+            },
+            "openAi": {
+              "type": "object",
+              "properties": {
+                "baseUrl": {
+                  "type": "string",
+                  "format": "uri",
+                  "pattern": "^https?://[^/@?#]+(:[0-9]+)?(/[^?#]*)?$",
+                  "description": "Server endpoint for direct OpenAI API requests. Environment override: OR3_OPENAI_BASE_URL"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        },
+        "toolSelectionTimeoutMs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647,
+          "description": "Time allowed in milliseconds for the tool selection model to choose tools."
+        },
+        "defaultModels": {
+          "type": "object",
+          "properties": {
+            "chat": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "Model ID used for chat when there is no saved selection or applicable workspace model."
+            },
+            "document": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "Fallback model ID for the document AI editor."
+            },
+            "fast": {
+              "type": "string",
+              "maxLength": 200,
+              "pattern": "^(?:@openai/[\\w.-]+|[\\w.~/-]+(?::free)?(?::(?:nitro|floor))?)$",
+              "description": "Model ID for short tasks such as title generation and editor autocomplete."
+            },
+            "openRouterDecision": {
+              "type": "string",
+              "maxLength": 128,
+              "pattern": "^[\\w.-]+/[\\w.-]+(?::free)?$",
+              "description": "OpenRouter model ID for decision requests routed through OpenRouter."
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false,
+      "description": "Model defaults by task, provider endpoints and request deadlines."
+    },
+    "backgroundJobs": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Enable background generation on a supported authenticated deployment. Configure its encryption key in the environment. Environment override: OR3_BACKGROUND_STREAMING_ENABLED"
+        },
+        "maxConcurrentJobs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "Maximum concurrent background jobs across the instance. Environment override: OR3_BACKGROUND_MAX_JOBS"
+        },
+        "maxConcurrentJobsPerUser": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "Maximum concurrent background jobs for one user. Environment override: OR3_BACKGROUND_MAX_JOBS_PER_USER"
+        },
+        "jobTimeoutSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483,
+          "description": "Maximum lifetime of a background job in seconds. Environment override: OR3_BACKGROUND_JOB_TIMEOUT"
+        },
+        "admissionTimeoutMs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647,
+          "description": "Time in milliseconds to wait for confirmation that a background generation started."
+        }
+      },
+      "additionalProperties": false,
+      "description": "Resource limits for background generation."
+    },
+    "integrations": {
+      "type": "object",
+      "properties": {
+        "webhooks": {
+          "type": "object",
+          "properties": {
+            "maxPerUser": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "Maximum webhooks a user can register. Environment override: OR3_WEBHOOKS_MAX_PER_USER"
+            },
+            "adminMax": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "Maximum admin webhooks. Environment override: OR3_WEBHOOKS_ADMIN_MAX"
+            },
+            "rateLimitPerMinute": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "Webhook delivery rate limit per minute. Environment override: OR3_WEBHOOKS_RATE_LIMIT_PER_MINUTE"
+            },
+            "deliveryTimeoutMs": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647,
+              "description": "Time allowed in milliseconds for a webhook delivery request. Environment override: OR3_WEBHOOKS_DELIVERY_TIMEOUT_MS"
+            },
+            "maxRetryHours": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "Maximum time in hours to retry a failed webhook delivery. Environment override: OR3_WEBHOOKS_MAX_RETRY_HOURS"
+            },
+            "logRetentionHours": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "Time in hours to keep webhook delivery logs. Environment override: OR3_WEBHOOKS_LOG_RETENTION_HOURS"
+            },
+            "maxConcurrentDeliveries": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "Maximum webhook deliveries the dispatcher runs concurrently."
+            },
+            "messagePreviewMaxChars": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "Maximum characters of message content included in a webhook preview."
+            },
+            "enabled": {
+              "type": "boolean",
+              "description": "Enable webhooks for an authenticated deployment. Environment override: OR3_WEBHOOKS_ENABLED"
+            }
+          },
+          "additionalProperties": false
+        },
+        "connectors": {
+          "type": "object",
+          "properties": {
+            "maxPerWorkspace": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "Maximum connectors registered in one workspace."
+            },
+            "maxToolsPerConnector": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "Maximum actions one connector can advertise during discovery."
+            },
+            "maxUploadMiB": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "Maximum size in MiB of a file sent through a connector upload action."
+            },
+            "discoveryTimeoutMs": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647,
+              "description": "Time allowed in milliseconds to discover connector capabilities."
+            },
+            "actionTimeoutMs": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647,
+              "description": "Time allowed in milliseconds for a connector action request."
+            },
+            "approvalWaitSeconds": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483,
+              "description": "Time in seconds to wait for approval of a connector action."
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false,
+      "description": "Connector and webhook limits."
+    },
+    "documents": {
+      "type": "object",
+      "properties": {
+        "history": {
+          "type": "object",
+          "properties": {
+            "recentRevisions": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "Number of newest document revisions to prioritize during retention."
+            },
+            "dailySnapshotDays": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "Number of previous UTC days for which to retain one available document revision per day, subject to the revision budget."
+            },
+            "budgetMiBPerDocument": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "Space budget in MiB for one document's revisions. The newest complete revision is preserved."
+            }
+          },
+          "additionalProperties": false
+        },
+        "ai": {
+          "type": "object",
+          "properties": {
+            "maxAttachments": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "Maximum attachments included with a document AI prompt."
+            },
+            "maxQuickActions": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "Maximum custom quick actions available in the document AI editor."
+            }
+          },
+          "additionalProperties": false
+        },
+        "autocomplete": {
+          "type": "object",
+          "properties": {
+            "debounceMs": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647,
+              "description": "Pause in milliseconds after typing before requesting a document completion."
+            },
+            "timeoutMs": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647,
+              "description": "Time in milliseconds to wait for an editor autocomplete response."
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false,
+      "description": "Revision retention, editor AI and autocomplete."
+    },
+    "projects": {
+      "type": "object",
+      "properties": {
+        "memory": {
+          "type": "object",
+          "properties": {
+            "maxEntriesPerProject": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "Maximum memory entries stored for one project."
+            },
+            "manualContextKiB": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "Total text budget in KiB for manually added memories selected for project context."
+            },
+            "automaticContextEntries": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "Maximum automatically generated memories selected for project context."
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false,
+      "description": "Project memory and context budgets."
+    },
+    "operations": {
+      "type": "object",
+      "properties": {
+        "backups": {
+          "type": "object",
+          "properties": {
+            "keepPerCategory": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "Verified automatic backups to retain per category, in addition to protected recovery points. Default 5."
+            }
+          },
+          "additionalProperties": false
+        },
+        "diagnostics": {
+          "type": "object",
+          "properties": {
+            "chatReportMaxCount": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "Maximum number of chat diagnostic reports kept by the instance."
+            },
+            "chatReportRetentionDays": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "Maximum age in days of a retained chat diagnostic report."
+            }
+          },
+          "additionalProperties": false
+        },
+        "deadlines": {
+          "type": "object",
+          "properties": {
+            "startupHealthSeconds": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483,
+              "description": "How long the managed CLI waits in seconds for the app's deep health check."
+            },
+            "updateSeconds": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483,
+              "description": "Time in seconds allowed for the managed dashboard operator's update, recovery or preview subprocess."
+            },
+            "shutdownMs": {
+              "type": "integer",
+              "minimum": 1000,
+              "maximum": 15000,
+              "description": "Time in milliseconds allowed for graceful server shutdown. Environment override: OR3_SHUTDOWN_TIMEOUT_MS"
+            }
+          },
+          "additionalProperties": false
+        },
+        "retention": {
+          "type": "object",
+          "properties": {
+            "deletedWorkspaceDays": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991,
+              "description": "Retention period in days for soft-deleted workspaces. Environment override: OR3_ADMIN_DELETED_WORKSPACE_RETENTION_DAYS"
+            }
+          },
+          "additionalProperties": false
+        },
+        "pluginArchives": {
+          "type": "object",
+          "properties": {
+            "maxZipBytes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "Maximum compressed size in bytes for an uploaded plugin archive. Environment override: OR3_ADMIN_EXTENSION_MAX_ZIP_BYTES"
+            },
+            "maxFiles": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "Maximum files accepted by the plugin archive installer. Environment override: OR3_ADMIN_EXTENSION_MAX_FILES"
+            },
+            "maxTotalBytes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "Maximum total unpacked size in bytes for a plugin archive. Environment override: OR3_ADMIN_EXTENSION_MAX_TOTAL_BYTES"
+            },
+            "allowedExtensions": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[^,]+$"
+              },
+              "description": "Filename extensions accepted when installing a plugin archive. Environment override: OR3_ADMIN_EXTENSION_ALLOWED_EXTENSIONS"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false,
+      "description": "Managed backups, diagnostic retention, plugin archives and process deadlines."
+    }
+  },
+  "additionalProperties": false,
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OR3 operator settings",
+  "description": "Set only the values you want to override. Credentials belong in the deployment environment or vault.",
+  "required": [
+    "schemaVersion"
+  ]
+}

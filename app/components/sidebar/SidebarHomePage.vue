@@ -331,6 +331,7 @@
 </template>
 
 <script setup lang="ts">
+import { policyNumber } from '../../../shared/config/operator-policy';
 import { ref, computed, reactive, onUnmounted } from 'vue';
 import type { Component } from 'vue';
 
@@ -455,7 +456,7 @@ const bottomNavRef = ref<HTMLElement | null>(null);
 
 // Project state
 const projectsCollapsed = ref(false);
-const homeProjects = computed(() => props.displayProjects.slice(0, 5));
+const homeProjects = computed(() => props.displayProjects.slice(0, policyNumber('workspaceDefaults.navigation.recentProjects', 5)));
 
 // Time grouping state
 const collapsedGroups = reactive(new Set<string>());

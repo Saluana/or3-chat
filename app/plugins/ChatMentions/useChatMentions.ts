@@ -17,6 +17,7 @@ export interface MentionItem {
 }
 
 let MAX_PER_GROUP = 5;
+export function mentionResultsPerGroup() { return MAX_PER_GROUP; }
 let MAX_CONTEXT_BYTES = 50_000;
 let ENABLED_SOURCES: { documents: boolean; conversations: boolean } = {
     documents: true,

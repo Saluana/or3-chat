@@ -8,6 +8,7 @@ services:
     env_file:
       - .env
     environment:
+      OR3_CONFIG_FILE: /app/or3.config.json
       HOST: 0.0.0.0
       PORT: 3000
       # Nuxt only applies nested runtime-config overrides from NUXT_* names.
@@ -27,6 +28,12 @@ services:
     ports:
       - "127.0.0.1:${OR3_PORT}:3000"
     volumes:
+      - type: bind
+        source: ./or3.config.json
+        target: /app/or3.config.json
+        read_only: true
+        bind:
+          create_host_path: false
       - or3-data:/data
       - or3-vault-run:/run/or3-secrets:ro
       - or3-vault-client:/run/or3-secrets-client:ro

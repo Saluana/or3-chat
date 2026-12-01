@@ -4,3 +4,7 @@
 !scripts/
 !scripts/docker/
 !scripts/docker/runtime-entrypoint.mjs
+
+!shared/
+!shared/config/
+!shared/config/operator-config.mjs

@@ -15,6 +15,7 @@
 </template>
 
 <script setup lang="ts">
+import { policyNumber } from '~~/shared/config/operator-policy';
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useThumbnailUrlCache } from '~/composables/core/useThumbnailUrlCache';
 import { getFileBlob, getFileMeta } from '~/db/files';
@@ -29,7 +30,7 @@ const props = defineProps<{
 }>();
 
 /** Above this the decode/memory cost outweighs a 28px thumbnail. */
-const MAX_THUMB_BYTES = 6 * 1024 * 1024;
+const MAX_THUMB_BYTES = policyNumber('files.previews.searchThumbnailMaxMiB', 6) * 1024 * 1024;
 
 const cache = useThumbnailUrlCache({ graceMs: 15_000 });
 const rootRef = ref<HTMLElement | null>(null);

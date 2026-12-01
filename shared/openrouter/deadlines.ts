@@ -1,8 +1,9 @@
+import { policyNumber } from '../config/operator-policy';
 import { OpenRouterStreamError } from './errors';
 
-export const DEFAULT_UPSTREAM_RESPONSE_TIMEOUT_MS = 30_000;
-export const DEFAULT_UPSTREAM_IDLE_TIMEOUT_MS = 45_000;
-export const DEFAULT_BACKGROUND_START_TIMEOUT_MS = 15_000;
+export const DEFAULT_UPSTREAM_RESPONSE_TIMEOUT_MS = policyNumber('ai.providers.openRouter.responseHeadersTimeoutMs', 30000);
+export const DEFAULT_UPSTREAM_IDLE_TIMEOUT_MS = policyNumber('ai.providers.openRouter.streamIdleTimeoutMs', 45000);
+export const DEFAULT_BACKGROUND_START_TIMEOUT_MS = policyNumber('backgroundJobs.admissionTimeoutMs', 15000);
 
 export type UpstreamTimeoutPhase = 'response' | 'idle';
 

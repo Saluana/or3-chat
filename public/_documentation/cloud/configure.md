@@ -1,6 +1,8 @@
 # Configure OR3
 
-For a managed deployment, start with [Set up Cloud](/documentation/cloud/setup): the operator creates a coherent configuration and credentials for its fixed Basic Auth + SQLite + filesystem profile. The environment and source configuration described below is for contributors and advanced operators. Selecting other providers is an editable-source path.
+To change upload sizes, chat limits, model defaults or other instance settings, edit `or3.config.json` beside the deployment’s `.env` or at the root of a source checkout. See the upload example, environment precedence and activation instructions in the [configuration reference](/documentation/cloud/config-reference).
+
+For a new managed deployment, the installer provisions Basic Auth, SQLite and filesystem storage. Follow [Set up Cloud](/documentation/cloud/setup).
 
 ## Settings in the admin dashboard
 
@@ -18,7 +20,7 @@ setting is a starting preference; a person's saved choice wins.
 
 Dashboard values are stored in `site-settings.json` under `OR3_ADMIN_DATA_DIR`
 (default `.data`). Keep this directory persistent and include it in backups.
-Saved values override the built-in values from `config.or3.ts` and the environment
+Saved values override the built-in values from `or3.config.json`, the typed configuration and the environment
 for these public app settings. Keep secrets out of these fields. Static exports
 have no settings server and continue to use their build configuration.
 

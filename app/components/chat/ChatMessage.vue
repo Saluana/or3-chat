@@ -625,6 +625,7 @@
 </template>
 
 <script setup lang="ts">
+import { policyString } from '~~/shared/config/operator-policy';
 import ChatToolBlock from './tool-cards/ChatToolBlock.vue';
 import ChatToolCardsEnd from './tool-cards/ChatToolCardsEnd.vue';
 import ThreadChildLinks from './ThreadChildLinks.vue';
@@ -1278,7 +1279,7 @@ function onContinue() {
 import { forkThread } from '~/db/branching';
 
 // Branch popover state
-const branchMode = ref<'reference' | 'copy'>('copy');
+const branchMode = ref<'reference' | 'copy'>(policyString('workspaceDefaults.composer.branchMode', 'copy') === 'reference' ? 'reference' : 'copy');
 
 const branchTitle = ref('');
 const branching = ref(false);

@@ -6,7 +6,7 @@ import { createBackup } from '../backup/create';
 import { assertBackupSourceProfile, assertSupportedBackupProfile } from '../backup/references';
 import { restoreBackupData, restoreGenerationIdentities } from '../backup/restore';
 import {
-  BACKUP_RETENTION_KEEP,
+  backupRetentionKeep,
   planRetention,
   pruneBackups,
   type PruneResult,
@@ -152,7 +152,7 @@ export async function assessUpdate(
   // Retention plan: show what automatic pruning would keep/remove/preserve.
   const plan = planRetention(
     observation.backups?.entries ?? [],
-    BACKUP_RETENTION_KEEP,
+    backupRetentionKeep(directory),
     state ? retentionProtectedIds(state) : new Set(),
     { automatic: true },
   );
@@ -582,7 +582,7 @@ async function runUpdateCommand(directory: string, flags: Flags, asJson: boolean
     } catch (error) {
       warnings.push({ code: 'operation-mirror-delete-failed', severity: 'warning', resource: commit.operationId, message: redact(error instanceof Error ? error.message : String(error), secretValues(nextEnv)) });
     }
-    const prune = await pruneBackups(loaded.directory, state, BACKUP_RETENTION_KEEP, false, { automatic: true, log: progress, warn: progress }).catch((error) => {
+    const prune = await pruneBackups(loaded.directory, state, backupRetentionKeep(loaded.directory), false, { automatic: true, log: progress, warn: progress }).catch((error) => {
       warnings.push({ code: 'retention-failed', severity: 'warning', message: redact(error instanceof Error ? error.message : String(error), secretValues(nextEnv)) });
       return { removed: 0, deferred: [] } as PruneResult;
     });

@@ -1,3 +1,4 @@
+import { policyNumber } from '../../../shared/config/operator-policy';
 import { createRuntimeUuid } from '~~/shared/runtime-id';
 import {
     getCanonicalResourceKey,
@@ -12,7 +13,7 @@ import type {
     WorkspaceTabsState,
 } from '~/core/workspace-tabs/types';
 
-const MAX_RECENTLY_CLOSED = 10;
+const MAX_RECENTLY_CLOSED = policyNumber('workspaceDefaults.navigation.recentlyClosedTabs', 10);
 
 export interface TransitionFactory {
     createId?: () => string;

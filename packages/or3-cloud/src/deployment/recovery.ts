@@ -1,5 +1,5 @@
 import { recordedBackupPath } from '../backup/manifests';
-import { BACKUP_RETENTION_KEEP, pruneBackups } from '../backup/retention';
+import { backupRetentionKeep, pruneBackups } from '../backup/retention';
 import { expectedOperatorImageDigest, PACKAGE_VERSION, packagedSourceRevision } from '../package-info';
 import { run } from '../runtime/command-runner';
 import { assertRunningAppImage, composeArgs } from '../runtime/compose';
@@ -305,7 +305,7 @@ export async function finishTargetReadyUpdate(
   const commit = await commitTerminalState(directory, next, receipt);
   await removeOperationRecordSafely(directory, commit.operationId);
   const maintenance: Diagnostic[] = [];
-  const prune = await pruneBackups(directory, next, BACKUP_RETENTION_KEEP, false, {
+  const prune = await pruneBackups(directory, next, backupRetentionKeep(directory), false, {
     automatic: true,
     log: (message) => report(message),
     warn: (message) => report(message),

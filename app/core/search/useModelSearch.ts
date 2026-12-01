@@ -1,3 +1,4 @@
+import { policyNumber } from '../../../shared/config/operator-policy';
 import { modelSearchText } from '~/utils/modelCatalog';
 /**
  * @module app/core/search/useModelSearch
@@ -133,7 +134,7 @@ export function useModelSearch(models: Ref<OpenRouterModel[]>) {
 
     const fallbackSearch = (raw: string) => {
         const terms = raw.toLowerCase().split(/\s+/).filter(Boolean);
-        return models.value.filter(model => terms.every(term => modelSearchText(model).includes(term))).slice(0, 100);
+        return models.value.filter(model => terms.every(term => modelSearchText(model).includes(term))).slice(0, policyNumber('workspaceDefaults.search.modelSearchPageSize', 100));
     };
     async function runSearch(token: number) {
         if (isDisposed() || token !== lastQueryToken) return;
@@ -166,14 +167,14 @@ export function useModelSearch(models: Ref<OpenRouterModel[]>) {
         const named = nameQuery ? models.value.map((model) => ({ model, rank: nameRank(model) }))
             .filter((entry) => entry.rank < 3).sort((a, b) => a.rank - b.rank).map((entry) => entry.model) : [];
         if (named.length) {
-            results.value = named.slice(0, 100);
+            results.value = named.slice(0, policyNumber('workspaceDefaults.search.modelSearchPageSize', 100));
             return;
         }
         results.value = fallbackSearch(raw);
         await ensureIndex();
         if (isDisposed() || token !== lastQueryToken || !currentDb) return;
         try {
-            const r = await searchWithIndex(currentDb, raw, 100);
+            const r = await searchWithIndex(currentDb, raw, policyNumber('workspaceDefaults.search.modelSearchPageSize', 100));
             if (isDisposed() || token !== lastQueryToken) return;
             const hits = (Array.isArray(r.hits) ? r.hits : []) as Array<{
                 document?: { id?: string };

@@ -1,3 +1,4 @@
+import { maxChatModelImages } from '~~/shared/chat/attachment-limits';
 import { addUsageTotals, readMeasuredRequestUsage } from '~~/shared/chat/request-usage';
 import { readRequestUsage, type RequestUsage } from '~~/shared/chat/compaction';
 import { resolveThreadProjection } from '~/utils/chat/compaction/history';
@@ -381,7 +382,7 @@ export async function continueMessageImpl(
             // don't clear them. Context-hash injection is not wired for continue yet.
             contextHashes: [],
             fileHashes: [],
-            maxImageInputs: 5,
+            maxImageInputs: maxChatModelImages,
             imageInclusionPolicy: 'all',
             acceptsImageInput: acceptsImageInput(ctx.catalogModel?.(selection.requestModel)),
         });
@@ -423,7 +424,7 @@ export async function continueMessageImpl(
         const projectContext = initialProjectId ? await buildProjectContext(captureProjectOperation(continuationAbortController.signal, originThreadId), originThreadId,
             retrievalQuery, resolvedPolicy.model.architecture?.input_modalities?.includes('image') === true, initialProjectId) : null;
         if (projectContext) {
-            const projectMessages = await buildOpenRouterMessagesForSend({ signal: continuationAbortController.signal, effectiveMessages: projectContext.messages, assistantHashes: [], contextHashes: [], fileHashes: [], maxImageInputs: 5, imageInclusionPolicy: 'all' });
+            const projectMessages = await buildOpenRouterMessagesForSend({ signal: continuationAbortController.signal, effectiveMessages: projectContext.messages, assistantHashes: [], contextHashes: [], fileHashes: [], maxImageInputs: maxChatModelImages, imageInclusionPolicy: 'all' });
             orMessages = [...orMessages.slice(0, -1), ...projectMessages, ...orMessages.slice(-1)];
         }
         const contextPolicy = { ...resolvedPolicy, measuredUsage: target.data && typeof target.data === 'object'

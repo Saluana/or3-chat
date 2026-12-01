@@ -504,6 +504,11 @@ test('snapshots and restores checksummed managed deployment assets', async () =>
   const backup = join(directory, 'backup');
   try {
     await copyAssets(directory, 'public');
+    const operatorFile = join(directory, 'or3.config.json');
+    const originalPolicy = JSON.stringify({ schemaVersion: 1, operations: { backups: { keepPerCategory: 9 } } });
+    await writeFile(operatorFile, originalPolicy);
+    await copyAssets(directory, 'public');
+    expect(await readFile(operatorFile, 'utf8')).toBe(originalPolicy);
     const originalCompose = await readFile(join(directory, 'compose.yaml'), 'utf8');
     const managedAssetSha256 = await snapshotManagedAssets(directory, 'public', backup);
     const manifest = {
@@ -519,8 +524,10 @@ test('snapshots and restores checksummed managed deployment assets', async () =>
       mode: 'public' as const,
     };
 
+    await writeFile(operatorFile, JSON.stringify({ schemaVersion: 1 }));
     await writeFile(join(directory, 'compose.yaml'), 'stale compose\n');
     expect(await restoreManagedAssets(directory, backup, manifest)).toBe(true);
+    expect(await readFile(operatorFile, 'utf8')).toBe(originalPolicy);
     expect(await readFile(join(directory, 'compose.yaml'), 'utf8')).toBe(originalCompose);
     expect((await stat(join(directory, 'compose.yaml'))).mode & 0o777).toBe(0o644);
 

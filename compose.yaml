@@ -25,6 +25,12 @@ services:
     ports:
       - "127.0.0.1:${OR3_PORT:-3000}:3000"
     volumes:
+      - type: bind
+        source: ./or3.config.json
+        target: /app/or3.config.json
+        read_only: true
+        bind:
+          create_host_path: false
       - or3-data:/data
     restart: unless-stopped
     # Give active chat streams time to close cleanly during a deploy or restart.

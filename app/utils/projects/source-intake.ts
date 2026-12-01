@@ -1,3 +1,4 @@
+import { policyNumber } from '~~/shared/config/operator-policy';
 import { createOrRefFile, getFileBlob, changeRefCount } from '~/db/files';
 import {
     importWorkspaceFile,
@@ -40,10 +41,12 @@ async function extract(
     signal: AbortSignal,
 ): Promise<Extraction> {
     signal.throwIfAborted();
-    if (blob.size > 20 * 1024 * 1024)
+    const maxInputMiB = policyNumber('files.indexing.projectInputMaxMiB', 20);
+    const timeoutMs = policyNumber('files.indexing.projectTimeoutMs', 30_000);
+    if (blob.size > maxInputMiB * 1024 * 1024)
         return {
             ok: false,
-            error: 'Extractable uploads are limited to 20 MiB.',
+            error: `Extractable uploads are limited to ${maxInputMiB} MiB.`,
         };
     const bytes = await blob.arrayBuffer();
     signal.throwIfAborted();
@@ -68,9 +71,9 @@ async function extract(
             finish();
             resolve({
                 ok: false,
-                error: 'Extraction exceeded 30 seconds. Retry or use a smaller document.',
+                error: `Extraction exceeded ${timeoutMs / 1000} seconds. Retry or use a smaller document.`,
             });
-        }, 30000);
+        }, timeoutMs);
         signal.addEventListener('abort', abort, { once: true });
         worker.onmessage = (event: MessageEvent<Extraction | null | undefined>) => {
             // PDF.js also emits its worker protocol's readiness message on this port.
@@ -86,7 +89,12 @@ async function extract(
                 error: 'Could not read this file. Try adding it again.',
             });
         };
-        worker.postMessage({ bytes, name }, [bytes]);
+        worker.postMessage({
+            bytes, name,
+            maxText: policyNumber('files.indexing.projectExtractedTextMaxMiB', 2) * 1024 * 1024,
+            maxInputMiB,
+            maxPages: policyNumber('files.indexing.projectPdfMaxPages', 200),
+        }, [bytes]);
     });
 }
 

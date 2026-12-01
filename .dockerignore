@@ -24,6 +24,7 @@ tests
 **/*.spec.*
 .env
 .env.*
+or3.config.json
 !.env.example
 .or3-initial-credentials
 .or3/

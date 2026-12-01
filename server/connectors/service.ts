@@ -1,3 +1,4 @@
+import { policyNumber } from '../../shared/config/operator-policy';
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createError, isError, type H3Event } from 'h3';
@@ -27,7 +28,7 @@ import { bearer, isConnectorAccessToken, refreshCredential, revokeCredential } f
 import { assertReconnectable, emptyMember, grantsKey, memberKey, openCatalog, openSettings, openVault, pastedKeyMember, readMember, saveMemberCredential, updateCatalog,
     type Credential, type Member, type Service } from './store';
 
-const maxServices = 24;
+const maxServices = policyNumber('integrations.connectors.maxPerWorkspace', 24);
 const maxActionSchemaBytes = 32 * 1024;
 let active = 0;
 type OperationLease = { id: string; expiresAt: number };

@@ -1,0 +1,28 @@
+{
+  "$schema": "./or3.config.schema.json",
+  "schemaVersion": 1,
+  "files": {
+    "uploads": {
+      "localMaxMiB": 20,
+      "cloudMaxMiB": 100
+    }
+  },
+  "chat": {
+    "attachments": {
+      "maxFilesPerMessage": 10,
+      "maxModelImagesPerRequest": 5,
+      "maxCloudReferenceMiB": 16
+    },
+    "generation": {
+      "maxRequestBodyMiB": 128
+    }
+  },
+  "ai": {
+    "defaultModels": {
+      "chat": "~openai/gpt-luna-latest",
+      "document": "openai/gpt-5.6-luna",
+      "fast": "deepseek/deepseek-v4.1-flash:nitro",
+      "openRouterDecision": "perplexity/pplx-decider-v1.2"
+    }
+  }
+}

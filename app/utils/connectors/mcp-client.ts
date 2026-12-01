@@ -1,3 +1,4 @@
+import { policyNumber } from '../../../shared/config/operator-policy';
 import { containsConnectorKey } from './credential-echo';
 
 const legacyProtocolVersion = '2024-11-05';
@@ -5,8 +6,8 @@ const protocolVersion = '2025-06-18';
 const maxResponseBytes = 512 * 1024;
 // Tool replies may carry inline images. Discovery and setup replies keep the smaller bound.
 const maxCallResponseBytes = 24 * 1024 * 1024;
-const discoveryTimeoutMs = 8_000;
-export const CONNECTOR_ACTION_TIMEOUT_MS = 60_000;
+const discoveryTimeoutMs = policyNumber('integrations.connectors.discoveryTimeoutMs', 8000);
+export const CONNECTOR_ACTION_TIMEOUT_MS = policyNumber('integrations.connectors.actionTimeoutMs', 60000);
 
 export class ConnectorRequestError extends Error {
     constructor(readonly status: 'needs-key' | 'temporary-failure' | 'incompatible', message?: string) {
