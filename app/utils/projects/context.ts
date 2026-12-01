@@ -81,20 +81,26 @@ export async function buildProjectContext(
     scope.assertCurrent();
     const marker = `[OR3 project ${projectId}]`;
     const terms = projectQueryTerms(query);
-    const scoreMemory = (text: string) => terms.filter(term => text.toLowerCase().includes(term)).length;
+    const rankedMemories = state.memories.map(memory => {
+        const text = memory.value.text.toLowerCase();
+        return { memory, score: terms.filter(term => text.includes(term)).length };
+    }).sort((a, b) => b.score - a.score || b.memory.row.updated_at - a.memory.row.updated_at);
     // Manual memories are bounded by relevance/recency so they cannot exhaust the model context.
     let manualBudget = MANUAL_MEMORY_BYTES;
     const encoder = new TextEncoder();
-    const rankedManual = state.memories.filter(memory => memory.value.origin !== 'automatic')
-        .sort((a, b) => scoreMemory(b.value.text) - scoreMemory(a.value.text) || b.row.updated_at - a.row.updated_at);
+    const rankedManual = rankedMemories.filter(({ memory }) => memory.value.origin !== 'automatic')
+        .map(({ memory }) => memory);
     const selectedManual = rankedManual.filter(memory => {
         const bytes = encoder.encode(memory.value.text).byteLength;
         if (bytes > manualBudget) return false;
         manualBudget -= bytes;
         return true;
     });
-    const automaticMemories = [];
-    for (const memory of state.memories.filter(memory => memory.value.origin === 'automatic')) {
+    // Validate evidence in relevance order until all four recall slots are
+    // filled. Stale or moved evidence gives the next candidate a chance.
+    const selectedMemories = [...selectedManual];
+    for (const { memory, score } of rankedMemories) {
+        if (memory.value.origin !== 'automatic' || (!score && purpose !== 'handoff')) continue;
         const sourceId = memory.value.source_thread_id;
         if (!sourceId || state.settings.excluded_chat_ids.includes(sourceId) ||
             (await resolveChatProject(scope.db, sourceId).catch(() => null)) !== projectId) continue;
@@ -102,16 +108,10 @@ export async function buildProjectContext(
             const message = await scope.db.messages.get(memory.value.source_message_id);
             if (!message || message.deleted || message.thread_id !== sourceId) continue;
         }
-        automaticMemories.push(memory);
+        selectedMemories.push(memory);
+        if (selectedMemories.length === selectedManual.length + 4) break;
     }
     scope.assertCurrent();
-    const selectedMemories = [
-        ...selectedManual,
-        ...automaticMemories.filter(memory =>
-            (purpose === 'handoff' || scoreMemory(memory.value.text) > 0))
-            .sort((a, b) => scoreMemory(b.value.text) - scoreMemory(a.value.text) || b.row.updated_at - a.row.updated_at)
-            .slice(0, 4),
-    ];
     const receipt: ProjectContextReceipt = {
         version: 1,
         project_id: projectId,

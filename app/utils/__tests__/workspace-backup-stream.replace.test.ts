@@ -495,6 +495,35 @@ describe('workspace backup export reliability', () => {
 });
 
 describe('workspace backup replace safety', () => {
+    it('restores UTF-8 and CRLF split across reads, including an unterminated final record', async () => {
+        const db = createDb();
+        await db.open();
+        const row = { id: 'split', value: '🌲' };
+        const lines = [
+            header(db, [{ name: 'messages', rowCount: 1, inbound: true }]),
+            { type: 'table-start', table: 'messages' },
+            { type: 'rows', table: 'messages', rows: [row] },
+            { type: 'table-end', table: 'messages' },
+            { type: 'end' },
+        ];
+        const bytes = new TextEncoder().encode(lines.map(line => JSON.stringify(line)).join('\r\n'));
+        const file = createBlob([bytes]);
+        const chunks = [bytes.indexOf(13) + 1, bytes.indexOf(0xf0) + 2, bytes.length - 2];
+        vi.spyOn(file, 'stream').mockImplementation(() => new ReadableStream<Uint8Array<ArrayBuffer>>({
+            start(controller) {
+                let start = 0;
+                for (const end of [...chunks, bytes.length]) {
+                    controller.enqueue(bytes.subarray(start, end));
+                    start = end;
+                }
+                controller.close();
+            },
+        }));
+
+        await importWorkspaceStream({ db: db as unknown as Or3DB, file, clearTables: false, overwriteValues: false });
+        await expect(db.messages.get(row.id)).resolves.toEqual(row);
+    });
+
     it.each([false, true])('rejects duplicate source IDs across batches=%s and restores every cleared table', async (split) => {
         const db = createDb();
         await seed(db);

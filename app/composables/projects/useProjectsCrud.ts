@@ -142,6 +142,13 @@ export function useProjectsCrud() {
             data: mergeProjectEntries(existing.data, normalized), updated_at: nowSec() }, 'upsert');
         if (prepared.row.id !== id || prepared.row.deleted) throw new Error('A project hook changed the operation target.');
         const requested = normalizeProjectData(prepared.row.data);
+        const requestedIds: Record<ProjectEntryKind, Set<string>> = {
+            chat: new Set(), doc: new Set(), file: new Set(),
+        };
+        for (const entry of requested) requestedIds[entry.kind].add(entry.id);
+        const previousChatIds = new Set(previous.filter(entry => entry.kind === 'chat').map(entry => entry.id));
+        const addedChats = requested.filter(entry => entry.kind === 'chat' && !previousChatIds.has(entry.id));
+        const removedChats = previous.filter(entry => entry.kind === 'chat' && !requestedIds.chat.has(entry.id));
         const changes: Awaited<ReturnType<typeof moveChatProjectRows>>[] = [];
         let related = 0;
         const saved = await db.transaction('rw', getWriteTxTableNames(db, ['projects', 'threads', 'posts', 'kv']), async () => {
@@ -151,17 +158,16 @@ export function useProjectsCrud() {
                 || JSON.stringify(observed.data) !== JSON.stringify(existing.data))
                 throw new Error('Project changed. Reload before editing membership.');
             // Branch families move with the chat they belong to, so relatives keep a readable shared history.
-            const ownership = await db.projects.toArray();
+            const ownership = removedChats.length ? await db.projects.toArray() : [];
             const familyIn = new Set<string>();
             const detached = new Set<string>();
-            for (const entry of requested.filter(entry => entry.kind === 'chat' &&
-                !previous.some(prior => prior.kind === 'chat' && prior.id === entry.id))) {
+            for (const entry of addedChats) {
                 for (const relative of await chatFamilyIds(db, entry.id)) familyIn.add(relative);
                 const change = await moveChatProjectRows(scope, entry.id, id, { family: true });
                 changes.push(change);
                 related += change.threads.filter(thread => thread.id !== entry.id).length;
             }
-            for (const entry of previous.filter(entry => entry.kind === 'chat' && !requested.some(next => next.kind === 'chat' && next.id === entry.id))) {
+            for (const entry of removedChats) {
                 const chat = await db.threads.get(entry.id);
                 if (!chat || chatOwnerIn(chat, ownership) !== id) continue;
                 const change = await moveChatProjectRows(scope, entry.id, null, { family: true });
@@ -169,10 +175,10 @@ export function useProjectsCrud() {
                 for (const thread of change.threads) detached.add(thread.id);
                 related += change.threads.filter(thread => thread.id !== entry.id).length;
             }
-            const current = await db.projects.get(id);
+            const current = changes.length ? await db.projects.get(id) : observed;
             if (!current || current.deleted) throw new Error('Project unavailable.');
-            const relatives = normalizeProjectData(current.data).filter(entry => entry.kind === 'chat'
-                && familyIn.has(entry.id) && !requested.some(next => next.kind === 'chat' && next.id === entry.id));
+            const relatives = familyIn.size ? normalizeProjectData(current.data).filter(entry =>
+                entry.kind === 'chat' && familyIn.has(entry.id) && !requestedIds.chat.has(entry.id)) : [];
             const next = {
                 ...current,
                 data: mergeProjectEntries(current.data, [...requested.filter(entry =>
@@ -181,7 +187,7 @@ export function useProjectsCrud() {
                 clock: nextClock(current.clock),
             };
             for (const entry of previous) {
-                if (entry.kind !== 'chat' && !requested.some(candidate => candidate.kind === entry.kind && candidate.id === entry.id)) {
+                if (entry.kind !== 'chat' && !requestedIds[entry.kind].has(entry.id)) {
                     await clearProjectPlacement(db, id, { kind: entry.kind === 'doc' ? 'document' : 'file', item_id: entry.id });
                 }
             }

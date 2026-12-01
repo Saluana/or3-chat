@@ -13,7 +13,7 @@
  * - File upload or download logic
  * - Complex search or filtering semantics
  */
-import Dexie from 'dexie';
+import Dexie, { cmp } from 'dexie';
 import { getDb } from './client';
 import type { FileMeta } from './schema';
 import { nowSec, nextClock, getWriteTxTableNames } from './util';
@@ -52,12 +52,12 @@ export interface ImagePage {
 
 const PAGE_SORT_INDEX: Record<
     ImagePageSort,
-    { index: string; direction: 1 | -1 }
+    { field: 'created_at' | 'size_bytes'; direction: 1 | -1 }
 > = {
-    newest: { index: '[gallery_state+created_at+hash]', direction: -1 },
-    oldest: { index: '[gallery_state+created_at+hash]', direction: 1 },
-    largest: { index: '[gallery_state+size_bytes+hash]', direction: -1 },
-    smallest: { index: '[gallery_state+size_bytes+hash]', direction: 1 },
+    newest: { field: 'created_at', direction: -1 },
+    oldest: { field: 'created_at', direction: 1 },
+    largest: { field: 'size_bytes', direction: -1 },
+    smallest: { field: 'size_bytes', direction: 1 },
 };
 
 const SUMMARY_INDEX =
@@ -180,9 +180,9 @@ export async function listImageSummaries(): Promise<ImageSummary[]> {
 }
 
 /**
- * Read one bounded page of full image metadata. Selection walks ordered index
- * keys with an exclusive `[sortValue, hash]` bound and hydrates at most `limit`
- * rows, returning a lookahead match count for `hasMore`.
+ * Read one bounded page of full image metadata. A selection that fits on the
+ * first page is fetched by hash. Larger results use an ordered index with an
+ * exclusive `[sortValue, hash]` cursor and one lookahead for `hasMore`.
  */
 export async function listImagePage(input: {
     state: GalleryState;
@@ -204,15 +204,27 @@ export async function listImagePage(input: {
         throw new Error('Image page cursor does not match its query.');
     }
 
-    const spec = PAGE_SORT_INDEX[input.sort];
+    const { field, direction } = PAGE_SORT_INDEX[input.sort];
     const db = getDb();
-    const collection = db.file_meta.where(spec.index);
+    // A filter that fits on one page already supplies every candidate primary
+    // key. Searching for them in gallery order could walk the entire library.
+    if (!cursor && input.hashes && input.hashes.size <= limit) {
+        const rows = await db.file_meta.bulkGet([...input.hashes]);
+        const selected = rows.filter((row): row is FileMeta => !!row
+            && row.gallery_state === input.state
+            && typeof row[field] === 'number' && !Number.isNaN(row[field]));
+        const items = selected.filter(row => isTrustedRasterMeta(row)
+            && (row.deleted === true) === (input.state === 'trash'));
+        items.sort((a, b) => direction * (a[field] - b[field] || cmp(a.hash, b.hash)));
+        return { items, hasMore: false, nextCursor: null, missing: selected.length - items.length };
+    }
+    const collection = db.file_meta.where(`[gallery_state+${field}+hash]`);
     // Bound both ends to the requested partition so an empty active/trash
     // view never walks the opposite state's keys.
     const lower = [input.state, Dexie.minKey];
     const upper = [input.state, Dexie.maxKey];
     let ordered;
-    if (spec.direction === 1) {
+    if (direction === 1) {
         ordered = cursor
             ? collection.between(
                   [input.state, cursor.last[0], cursor.last[1]],

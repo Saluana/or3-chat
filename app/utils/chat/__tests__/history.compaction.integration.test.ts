@@ -52,6 +52,26 @@ async function loaded(id: string) {
 }
 
 describe('canonical lineage history and summary readiness', () => {
+    it('keeps navigation on a late linked reply and rejects a fork at an inherited inactive answer', async () => {
+        await thread('root');
+        await message('old', 'root', 0, { data: {
+            answer_revision_group: 'g', answer_revision_id: 'old', superseded_by: 'new',
+        } });
+        await message('old-reply', 'root', 1, { role: 'assistant', data: { parent_turn_id: 'old' } });
+        await message('new', 'root', 2, { data: {
+            turn_id: 'selected-turn', answer_revision_group: 'g', answer_revision_id: 'new',
+        } });
+        await message('adjacent', 'root', 3, { role: 'assistant' });
+        await message('another-user', 'root', 4);
+        await message('linked', 'root', 5, { role: 'assistant', data: { parent_turn_id: 'selected-turn' } });
+        await message('unrelated', 'root', 6, { role: 'assistant' });
+
+        const history = await loaded('root');
+        expect(history.rows.filter(row => row.answerVersions).map(row => [row.id, row.answerVersions]))
+            .toEqual([['linked', { groupId: 'g', versionId: 'new', position: 2, total: 2, previousId: 'old' }]]);
+        await expect(forkThread({ sourceThreadId: 'root', anchorMessageId: 'old-reply' })).rejects.toThrow('Invalid anchor');
+    });
+
     it('converges on one answer after two offline selections and keeps all choices available', async () => {
         const db = getDb();
         const peer = new Or3DB(`answer-versions-${crypto.randomUUID()}`);

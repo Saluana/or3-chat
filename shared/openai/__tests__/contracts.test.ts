@@ -34,9 +34,13 @@ describe('OpenAI Responses stream contract', () => {
         const event = responseFrame({ type: 'response.in_progress', padding });
         expect(await readResponseEvents([new TextEncoder().encode(event + event + responseFrame(completedResponse))]))
             .toEqual([{ type: 'done' }]);
-        await expect(readResponseEvents([new TextEncoder().encode(responseFrame({
+        const oversized = new TextEncoder().encode(responseFrame({
             type: 'response.in_progress', padding: 'a'.repeat(MAX_SSE_EVENT_BYTES),
-        }))])).rejects.toThrow('exceeds the size limit');
+        }));
+        const midpoint = Math.floor(oversized.length / 2);
+        for (const chunks of [[oversized], [oversized.subarray(0, midpoint), oversized.subarray(midpoint)]]) {
+            await expect(readResponseEvents(chunks)).rejects.toThrow('exceeds the size limit');
+        }
     });
 
     it('surfaces provider error messages', async () => {

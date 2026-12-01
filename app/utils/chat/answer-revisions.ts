@@ -45,6 +45,13 @@ export function nextAnswerSelection(rows: readonly TurnRow[], groupId: string, v
 }
 
 /** New tool results inherit the answer revision from their stored assistant link. */
+export function answerRevisionParentId(row: TurnRow): string | undefined {
+    if (row.role !== 'assistant' && row.role !== 'tool') return;
+    const data = rowData(row);
+    const parent = data.parent_assistant_id ?? data.parent_turn_id;
+    return typeof parent === 'string' ? parent : undefined;
+}
+
 export function answerRevisionMembership(rows: readonly TurnRow[]) {
     const membership = new Map<string, AnswerRevision>();
     for (const row of rows) {
@@ -52,10 +59,9 @@ export function answerRevisionMembership(rows: readonly TurnRow[]) {
         if (revision) membership.set(row.id, revision);
     }
     for (const row of rows) {
-        if (membership.has(row.id) || (row.role !== 'assistant' && row.role !== 'tool')) continue;
-        const data = rowData(row);
-        const parent = data.parent_assistant_id ?? data.parent_turn_id;
-        const revision = typeof parent === 'string' ? membership.get(parent) : undefined;
+        if (membership.has(row.id)) continue;
+        const parent = answerRevisionParentId(row);
+        const revision = parent !== undefined ? membership.get(parent) : undefined;
         if (revision) membership.set(row.id, revision);
     }
     return membership;
@@ -133,6 +139,20 @@ export function projectAnswerVersionRows<T extends TurnRow>(rows: readonly T[], 
     }
     if (!versions.size) return visible;
 
+    // Linked replies can land outside their user's adjacent rows. Unlinked
+    // legacy replies belong to the preceding visible user. Track positions
+    // for both forms so the later assistant owns the navigation.
+    const linkedAnswers = new Map<unknown, number>();
+    const adjacentAnswers = new Map<string, number>();
+    let precedingUser: T | undefined;
+    for (const [position, row] of visible.entries()) {
+        if (row.role === 'user') precedingUser = row;
+        if (row.role !== 'assistant') continue;
+        const parent = rowData(row).parent_turn_id;
+        if (parent) linkedAnswers.set(parent, position);
+        else if (precedingUser) adjacentAnswers.set(precedingUser.id, position);
+    }
+
     const navigation = new Map<string, AnswerVersionNavigation>();
     for (const user of visible) {
         const revision = user.role === 'user' ? answerRevisionOf(user) : undefined;
@@ -140,7 +160,10 @@ export function projectAnswerVersionRows<T extends TurnRow>(rows: readonly T[], 
         const group = versions.get(revision.groupId);
         if (!group || group.length < 2) continue;
         const index = group.indexOf(user.id);
-        const answer = rowsForUserTurn(visible, user).findLast(row => row.role === 'assistant');
+        const answer = visible[Math.max(
+            linkedAnswers.get(rowData(user).turn_id || user.id) ?? -1,
+            adjacentAnswers.get(user.id) ?? -1,
+        )];
         navigation.set(answer?.id ?? user.id, { ...revision, position: index + 1, total: group.length,
             previousId: group[index - 1], nextId: group[index + 1] });
     }

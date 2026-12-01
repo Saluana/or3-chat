@@ -5,22 +5,18 @@ import { effectScope, ref } from 'vue';
 let originalDb: any;
 let hookActionCalls: Array<{ name: string; payload: unknown }> = [];
 
+function mockMessageRows(rows: unknown[]) {
+    vi.doMock('~/db/client', () => ({
+        getDb: () => ({
+            messages: { where: () => ({ between: () => ({ toArray: async () => rows }) }) },
+        }),
+    }));
+}
+
 beforeEach(async () => {
     hookActionCalls = [];
     // Mock db module
-    vi.doMock('~/db/client', () => ({
-        getDb: () => ({
-            messages: {
-                where: () => ({
-                    between: () => ({
-                        filter: () => ({
-                            toArray: async () => [],
-                        }),
-                    }),
-                }),
-            },
-        }),
-    }));
+    mockMessageRows([]);
 
     // Mock hooks
     vi.doMock('~/core/hooks/useHooks', () => {
@@ -531,49 +527,36 @@ describe('useMultiPane - message loading with validation', () => {
 
     it('skips invalid message rows without crashing', async () => {
         // Mock db with mixed valid/invalid messages
-        vi.doUnmock('~/db/client');
-        vi.doMock('~/db/client', () => ({
-            getDb: () => ({
-                messages: {
-                    where: () => ({
-                        between: () => ({
-                            filter: () => ({
-                                toArray: async () => [
-                                    // Valid message
-                                    {
-                                        id: 'msg-1',
-                                        role: 'user',
-                                        content: 'Hello',
-                                        deleted: false,
-                                        index: 0,
-                                    },
-                                    // Invalid - no id
-                                    {
-                                        role: 'assistant',
-                                        content: 'Hi',
-                                        deleted: false,
-                                    },
-                                    // Invalid - no role
-                                    {
-                                        id: 'msg-3',
-                                        content: 'Test',
-                                        deleted: false,
-                                    },
-                                    // Valid message
-                                    {
-                                        id: 'msg-4',
-                                        role: 'assistant',
-                                        content: 'Valid response',
-                                        deleted: false,
-                                        index: 1,
-                                    },
-                                ],
-                            }),
-                        }),
-                    }),
-                },
-            }),
-        }));
+        mockMessageRows([
+            // Valid message
+            {
+                id: 'msg-1',
+                role: 'user',
+                content: 'Hello',
+                deleted: false,
+                index: 0,
+            },
+            // Invalid - no id
+            {
+                role: 'assistant',
+                content: 'Hi',
+                deleted: false,
+            },
+            // Invalid - no role
+            {
+                id: 'msg-3',
+                content: 'Test',
+                deleted: false,
+            },
+            // Valid message
+            {
+                id: 'msg-4',
+                role: 'assistant',
+                content: 'Valid response',
+                deleted: false,
+                index: 1,
+            },
+        ]);
 
         // Re-import to get the mocked version
         const { useMultiPane } = await import('../useMultiPane');
@@ -588,34 +571,21 @@ describe('useMultiPane - message loading with validation', () => {
         expect(messages[1]?.id).toBe('msg-4');
     });
 
-    it('skips deleted messages even if they pass initial filter', async () => {
-        vi.doUnmock('~/db/client');
-        vi.doMock('~/db/client', () => ({
-            getDb: () => ({
-                messages: {
-                    where: () => ({
-                        between: () => ({
-                            filter: () => ({
-                                toArray: async () => [
-                                    {
-                                        id: 'msg-1',
-                                        role: 'user',
-                                        content: 'Hello',
-                                        deleted: false,
-                                    },
-                                    {
-                                        id: 'msg-2',
-                                        role: 'assistant',
-                                        content: 'Response',
-                                        deleted: true, // Should be skipped
-                                    },
-                                ],
-                            }),
-                        }),
-                    }),
-                },
-            }),
-        }));
+    it('skips deleted messages', async () => {
+        mockMessageRows([
+            {
+                id: 'msg-1',
+                role: 'user',
+                content: 'Hello',
+                deleted: false,
+            },
+            {
+                id: 'msg-2',
+                role: 'assistant',
+                content: 'Response',
+                deleted: true, // Should be skipped
+            },
+        ]);
 
         const { useMultiPane } = await import('../useMultiPane');
         const multiPane = useMultiPane();
@@ -627,27 +597,14 @@ describe('useMultiPane - message loading with validation', () => {
     });
 
     it('reloads the retried turn at the bottom without resurrecting its superseded pair', async () => {
-        vi.doUnmock('~/db/client');
-        vi.doMock('~/db/client', () => ({
-            getDb: () => ({
-                messages: {
-                    where: () => ({
-                        between: () => ({
-                            filter: () => ({
-                                toArray: async () => [
-                                    { id: 'u1', role: 'user', content: 'retry me', index: 1, data: { superseded_by: 'u3' }, deleted: false },
-                                    { id: 'a1', role: 'assistant', content: 'old answer', index: 2, data: { superseded_by: 'u3' }, deleted: false },
-                                    { id: 'a2', role: 'assistant', content: 'later answer', index: 4, deleted: false },
-                                    { id: 'u2', role: 'user', content: 'later turn', index: 3, deleted: false },
-                                    { id: 'u3', role: 'user', content: 'retry me', index: 5, deleted: false },
-                                    { id: 'a3', role: 'assistant', content: 'new answer', index: 6, deleted: false },
-                                ],
-                            }),
-                        }),
-                    }),
-                },
-            }),
-        }));
+        mockMessageRows([
+            { id: 'u1', role: 'user', content: 'retry me', index: 1, data: { superseded_by: 'u3' }, deleted: false },
+            { id: 'a1', role: 'assistant', content: 'old answer', index: 2, data: { superseded_by: 'u3' }, deleted: false },
+            { id: 'a2', role: 'assistant', content: 'later answer', index: 4, deleted: false },
+            { id: 'u2', role: 'user', content: 'later turn', index: 3, deleted: false },
+            { id: 'u3', role: 'user', content: 'retry me', index: 5, deleted: false },
+            { id: 'a3', role: 'assistant', content: 'new answer', index: 6, deleted: false },
+        ]);
 
         const { useMultiPane } = await import('../useMultiPane');
         const messages = await useMultiPane().loadMessagesFor('thread-retry');
@@ -656,26 +613,13 @@ describe('useMultiPane - message loading with validation', () => {
     });
 
     it('handles completely invalid data without crashing', async () => {
-        vi.doUnmock('~/db/client');
-        vi.doMock('~/db/client', () => ({
-            getDb: () => ({
-                messages: {
-                    where: () => ({
-                        between: () => ({
-                            filter: () => ({
-                                toArray: async () => [
-                                    null,
-                                    undefined,
-                                    'not an object',
-                                    123,
-                                    { random: 'data' },
-                                ],
-                            }),
-                        }),
-                    }),
-                },
-            }),
-        }));
+        mockMessageRows([
+            null,
+            undefined,
+            'not an object',
+            123,
+            { random: 'data' },
+        ]);
 
         const { useMultiPane } = await import('../useMultiPane');
         const multiPane = useMultiPane();
