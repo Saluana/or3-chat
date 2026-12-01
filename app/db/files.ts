@@ -294,7 +294,7 @@ export async function createOrRefFileWithStatus(
     assertCurrentDb();
     const maxUploadBytes = offline ? Math.min(policy?.maxUploadBytes ?? Infinity, getMaxFileSizeBytes())
         : policy?.maxUploadBytes ?? getMaxFileSizeBytes();
-    if (file.size > maxUploadBytes) throw new Error('File exceeds the upload size limit.');
+    if (file.size > maxUploadBytes) throw err('ERR_FILE_TOO_LARGE', 'File exceeds the upload size limit.', { source: 'storage' });
     const direct = Boolean(!offline && policy && file.size > policy.maxCachedFileBytes);
     const queueContext = workspaceId && (cloud || offlineWorkspaceId)
         ? { db, workspaceId, assertLocalUpload: offlineWorkspaceId ? assertCurrentDb : undefined } : null;
