@@ -171,7 +171,7 @@ export interface CreateTrustedHostContextInput {
     readonly settingDefaults?: Readonly<Record<string, PluginJsonValue>>;
     readonly requestedFeatures?: readonly string[];
     readonly activationId?: string;
-    readonly runtimeServices?: (authority: { activationId?: string; pluginId: string; db: ReturnType<typeof getDb>; messageTypes?: ReadonlySet<string>; allow(grant: PluginGrant): void; current(): boolean; cleanup(callback: () => void): void }) => ReturnType<typeof createTrustedRuntimeServices>;
+    readonly runtimeServices?: typeof createTrustedRuntimeServices;
     readonly emitHook?: (name: string, payload: unknown) => Promise<void>;
     readonly mediation?: Pick<
         TrustedMediationOptions,
@@ -297,7 +297,8 @@ export function createTrustedHostContext(
     const messageTypes = new Set<string>();
     let beforeSendDepth = 0;
     const cleanup = (callback: () => void) => runtime.api.onCleanup(callback);
-    const services = input.runtimeServices?.({ activationId: input.activationId, pluginId: input.pluginId, db: activationDb, messageTypes, allow, current: () => !ended(), cleanup });
+    const services = input.runtimeServices?.({ activationId: input.activationId, pluginId: input.pluginId, db: activationDb,
+        signal: controller.signal, messageTypes, allow, current: () => !ended(), cleanup });
     const { settings, storage } = createTrustedWorkspaceStorage({ pluginId: input.pluginId, db: activationDb, grants: granted, ended, defaults: { ...services?.settingDefaults, ...input.settingDefaults } });
     const records = createTrustedRecords({ db: activationDb, allow, postTypes, messageTypes, inBeforeSend: () => beforeSendDepth > 0, current: () => !ended(), cleanup });
     const workspaceFiles = createTrustedWorkspaceFiles({ pluginId: input.pluginId,

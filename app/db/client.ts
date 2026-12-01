@@ -15,6 +15,7 @@
  */
 import Dexie, { type Table, type Transaction } from 'dexie';
 import { shallowRef } from 'vue';
+import { isBrowser } from '~/utils/env';
 import { installHistoryRevisionTracking } from '~/utils/chat/history-revisions';
 import type { NativeRecoveryCheckpoint } from '~/utils/chat/native-recovery';
 import type { PersistedWorkspaceTabDraft } from '~/components/chat/chat-input/types';
@@ -685,6 +686,8 @@ const activeWorkspaceListeners = new Set<ActiveWorkspaceListener>();
 export function subscribeActiveWorkspaceDb(
     listener: ActiveWorkspaceListener
 ): () => void {
+    // Server-rendered components never unmount or observe browser DB changes.
+    if (!isBrowser()) return () => {};
     activeWorkspaceListeners.add(listener);
     return () => {
         activeWorkspaceListeners.delete(listener);

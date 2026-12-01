@@ -277,8 +277,9 @@ describe('fetchZipFromUrl', () => {
     });
 
     it('rejects when Content-Length exceeds maxBytes', async () => {
+        const cancel = vi.fn();
         mockFetch().mockResolvedValue(
-            mockFetchResponse(new Uint8Array(10), {
+            new Response(new ReadableStream({ cancel }), {
                 headers: { 'content-length': '999999999' },
             })
         );
@@ -289,6 +290,7 @@ describe('fetchZipFromUrl', () => {
                 _dnsResolve: publicDns,
             })
         ).rejects.toThrow('too large');
+        expect(cancel).toHaveBeenCalledOnce();
     });
 
     it('rejects when streamed body exceeds maxBytes', async () => {
@@ -304,8 +306,9 @@ describe('fetchZipFromUrl', () => {
     });
 
     it('rejects on HTTP error status', async () => {
+        const cancel = vi.fn();
         mockFetch().mockResolvedValue(
-            new Response(null, { status: 404, statusText: 'Not Found' })
+            new Response(new ReadableStream({ cancel }), { status: 404, statusText: 'Not Found' })
         );
 
         await expect(
@@ -313,6 +316,7 @@ describe('fetchZipFromUrl', () => {
                 _dnsResolve: publicDns,
             })
         ).rejects.toThrow('404');
+        expect(cancel).toHaveBeenCalledOnce();
     });
 
     it('throws on too many redirects', async () => {
@@ -372,12 +376,13 @@ describe('fetchZipFromUrl', () => {
 
     it('follows redirects successfully', async () => {
         let callCount = 0;
+        const cancel = vi.fn();
         const payload = new Uint8Array([0x50, 0x4b, 0x03, 0x04]);
 
         mockFetch(() => {
             callCount++;
             if (callCount === 1) {
-                return Promise.resolve(new Response(null, {
+                return Promise.resolve(new Response(new ReadableStream({ cancel }), {
                     status: 302,
                     headers: { location: 'https://cdn.example.com/ext.zip' },
                 }));
@@ -390,5 +395,6 @@ describe('fetchZipFromUrl', () => {
         });
         expect(buf.length).toBe(4);
         expect(callCount).toBe(2);
+        expect(cancel).toHaveBeenCalledOnce();
     });
 });

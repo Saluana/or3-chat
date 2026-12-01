@@ -243,6 +243,7 @@ function fetchPinnedToAddress(
                 port: url.port || 443,
                 path: `${url.pathname}${url.search}`,
                 method: 'GET',
+                signal,
                 servername: url.hostname,
                 headers: {
                     Accept: 'application/zip, application/octet-stream, */*',
@@ -270,11 +271,6 @@ function fetchPinnedToAddress(
             }
         );
         request.on('error', reject);
-        signal.addEventListener(
-            'abort',
-            () => request.destroy(new DOMException('Aborted', 'AbortError')),
-            { once: true }
-        );
         request.end();
     });
 }
@@ -339,6 +335,7 @@ export async function fetchZipFromUrl(
 
             // Handle redirects manually so we can validate each hop
             if (REDIRECT_STATUSES.has(response.status)) {
+                void response.body?.cancel().catch(() => {});
                 const location = response.headers.get('location');
                 if (!location) {
                     throw new Error('Redirect without Location header');
@@ -349,6 +346,7 @@ export async function fetchZipFromUrl(
             }
 
             if (!response.ok) {
+                void response.body?.cancel().catch(() => {});
                 throw new Error(
                     `Remote server returned ${response.status}: ${response.statusText}`
                 );
@@ -359,6 +357,7 @@ export async function fetchZipFromUrl(
             if (contentLength) {
                 const declaredSize = Number(contentLength);
                 if (declaredSize > maxBytes) {
+                    void response.body?.cancel().catch(() => {});
                     throw new Error(
                         `Remote file too large: ${declaredSize} bytes (max ${maxBytes})`
                     );
@@ -374,18 +373,22 @@ export async function fetchZipFromUrl(
             const chunks: Uint8Array[] = [];
             let totalSize = 0;
 
-            for (;;) {
-                const { done, value } = await reader.read();
-                if (done) break;
+            try {
+                for (;;) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
 
-                totalSize += value.byteLength;
-                if (totalSize > maxBytes) {
-                    reader.cancel().catch(() => {});
-                    throw new Error(
-                        `Remote file too large: exceeded ${maxBytes} byte limit`
-                    );
+                    totalSize += value.byteLength;
+                    if (totalSize > maxBytes) {
+                        void reader.cancel().catch(() => {});
+                        throw new Error(
+                            `Remote file too large: exceeded ${maxBytes} byte limit`
+                        );
+                    }
+                    chunks.push(value);
                 }
-                chunks.push(value);
+            } finally {
+                reader.releaseLock();
             }
 
             if (totalSize === 0) {

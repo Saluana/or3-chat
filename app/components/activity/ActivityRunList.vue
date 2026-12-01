@@ -163,6 +163,7 @@ const degradedSources = ref<
 const loading = ref(true);
 let subscription: ActivitySubscription | undefined;
 let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+let disposed = false;
 
 const filterLabel = computed(
     () =>
@@ -184,11 +185,13 @@ function statusesForFilter(value: ActivityFilter): ActivityRunStatus[] {
 }
 
 async function load() {
+    if (disposed) return;
     loading.value = true;
     const result = await registry.listRuns({
         statuses: statusesForFilter(filter.value),
         limit: 100,
     });
+    if (disposed) return;
     runs.value = [...result.runs];
     degradedSources.value = result.degradedSources;
     loading.value = false;
@@ -250,6 +253,7 @@ function elapsed(value: string): string {
 
 onMounted(async () => {
     const saved = await getKvByName(FILTER_KV_KEY).catch(() => undefined);
+    if (disposed) return;
     if (
         saved?.value &&
         filterOptions.some((option) => option.id === saved.value)
@@ -257,6 +261,7 @@ onMounted(async () => {
         filter.value = saved.value as ActivityFilter;
     }
     await load();
+    if (disposed) return;
     subscription = registry.subscribe({
         onEvent: scheduleLoad,
         onError: scheduleLoad,
@@ -264,6 +269,7 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
+    disposed = true;
     if (refreshTimer) clearTimeout(refreshTimer);
     subscription?.dispose();
 });

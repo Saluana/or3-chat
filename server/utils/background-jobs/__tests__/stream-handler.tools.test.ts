@@ -1662,6 +1662,7 @@ describe('background usage through terminal history', () => {
         await expect(executeBackgroundJob(jobId, context, memoryJobProvider))
             .rejects.toMatchObject({ name: 'BackgroundJobLeaseLostError' });
         expect(await memoryJobProvider.getJob(jobId, 'owner')).toMatchObject({ status: 'streaming', attempts: 2, leaseOwner: 'new-worker' });
+        expect(getJobLiveState(jobId)?.producing).toBe(false);
         expect((await memoryJobProvider.getJob(jobId, 'owner'))?.usage).toBeUndefined();
         expect(statuses).not.toContain('complete');
         expect(finalize).not.toHaveBeenCalled();

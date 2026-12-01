@@ -142,6 +142,29 @@ describe('job reconciliation', () => {
         expect(getJobLiveState('job-1')).toMatchObject({ producing: false, status: 'streaming' });
     });
 
+    it('releases a remote job after its last local viewer disconnects', () => {
+        vi.useFakeTimers();
+        const leave = registerJobStream('remote', vi.fn());
+        leave();
+        const reconnect = registerJobStream('remote', vi.fn());
+        vi.advanceTimersByTime(60_000);
+        expect(getJobLiveState('remote')).not.toBeNull();
+        reconnect();
+        vi.advanceTimersByTime(60_000);
+        expect(getJobLiveState('remote')).toBeNull();
+    });
+
+    it('keeps an active producer and retires its parked snapshot once unobserved', () => {
+        vi.useFakeTimers();
+        initJobLiveState('parked', { attempt: 1, contentBase: 'checkpoint' });
+        registerJobStream('parked', vi.fn())();
+        vi.advanceTimersByTime(60_000);
+        expect(getJobLiveState('parked')?.producing).toBe(true);
+        pauseJobLiveState('parked', 1);
+        vi.advanceTimersByTime(60_000);
+        expect(getJobLiveState('parked')).toBeNull();
+    });
+
     // A status-only read can confirm the producer is still authoritative
     // without loading/delivering its full response; terminal state still wins.
     it('keeps listening after an unchanged control read and delivers the terminal snapshot', async () => {
@@ -180,6 +203,24 @@ describe('job reconciliation', () => {
 
         disposeFirst();
         disposeSecond();
+        expect(getJobReconcilerCount()).toBe(0);
+    });
+
+    it('hands polling to a connected viewer when the original viewer leaves mid-read', async () => {
+        vi.useFakeTimers();
+        let finish!: (job: BackgroundJob) => void;
+        const firstPoll = vi.fn(() => new Promise<BackgroundJob>(resolve => { finish = resolve; }));
+        const secondPoll = vi.fn(async () => streamingJob());
+        const secondListener = vi.fn();
+        const leave = registerJobReconciler('job-1', firstPoll, vi.fn());
+        const leaveSecond = registerJobReconciler('job-1', secondPoll, secondListener);
+        leave();
+        finish({ ...streamingJob(), status: 'complete' });
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(firstPoll).toHaveBeenCalledTimes(1);
+        expect(secondPoll).toHaveBeenCalled();
+        expect(secondListener.mock.calls.every(([job]) => job?.status === 'streaming')).toBe(true);
+        leaveSecond();
         expect(getJobReconcilerCount()).toBe(0);
     });
 });

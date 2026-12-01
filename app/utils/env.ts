@@ -9,13 +9,15 @@
  * - These checks are intentionally conservative and return `false` during SSR.
  */
 
+const browserGlobals = globalThis as { window?: unknown; document?: unknown };
+
 /**
  * `isBrowser`
  *
  * Purpose:
  * Returns true when running in a browser environment.
  */
-export const isBrowser = (): boolean => typeof window !== 'undefined';
+export const isBrowser = (): boolean => typeof browserGlobals.window !== 'undefined';
 
 /**
  * `hasLocalStorage`
@@ -32,7 +34,7 @@ export const hasLocalStorage = (): boolean =>
  * Purpose:
  * Returns true when `document` is available.
  */
-export const hasDocument = (): boolean => typeof document !== 'undefined';
+export const hasDocument = (): boolean => typeof browserGlobals.document !== 'undefined';
 
 /**
  * `hasNavigator`
@@ -48,5 +50,4 @@ export const hasNavigator = (): boolean => typeof navigator !== 'undefined';
  * Purpose:
  * Returns true when both `window` and `document` are available.
  */
-export const isBrowserWithDocument = (): boolean =>
-    typeof window !== 'undefined' && typeof document !== 'undefined';
+export const isBrowserWithDocument = (): boolean => isBrowser() && hasDocument();

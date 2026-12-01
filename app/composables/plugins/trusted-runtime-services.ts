@@ -25,6 +25,7 @@ import { resolveChatProject } from '~/db/project-workspace';
 /** Resolve Nuxt services once during activation; callbacks retain their authority. */
 export function createTrustedRuntimeServices(input: {
     activationId?: string; pluginId: string; db: Or3DB; messageTypes?: ReadonlySet<string>; allow(grant: PluginGrant): void; current(): boolean;
+    signal: AbortSignal;
     cleanup(callback: () => void): void;
 }) {
     const runtime = useRuntimeConfig(); const config = useOr3Config();
@@ -74,10 +75,9 @@ export function createTrustedRuntimeServices(input: {
             const origin = originInput && Object.freeze({ ...originInput });
             if (origin && [origin.threadId, origin.messageId, origin.streamId].some(id => typeof id !== 'string' || !id))
                 throw Object.assign(new Error('Invalid request origin'), { code: 'invalid-input' });
-            const controller = new AbortController(); input.cleanup(() => controller.abort());
             const scope = captureWorkspaceOperation({ subject: null, workspaceId: getActiveWorkspaceId() ?? 'local',
                 threadId: origin?.threadId ?? 'plugin-provider', messageId: origin?.messageId ?? null,
-                callId: input.pluginId, requestId: input.pluginId, abortSignal: controller.signal });
+                callId: input.pluginId, requestId: input.pluginId, abortSignal: input.signal });
             const authorize = async () => {
                 input.allow('ai.provider'); scope.assertCurrent('write');
                 if (!input.current() || scope.db !== input.db) throw new Error('Plugin workspace changed');
@@ -108,7 +108,7 @@ export function createTrustedRuntimeServices(input: {
                     throw new Error('Request origin is required in workspaces with projects. Update the plugin.');
                 scope.assertCurrent('write');
                 return fetch(request, { ...init, signal: init?.signal
-                    ? AbortSignal.any([init.signal, controller.signal]) : controller.signal });
+                    ? AbortSignal.any([init.signal, input.signal]) : input.signal });
             } });
             return { client: createOpenRouterClient({ apiKey: apiKey.value, httpClient }), apiKey: apiKey.value, headers: DEFAULT_HEADERS };
         }),
@@ -117,9 +117,8 @@ export function createTrustedRuntimeServices(input: {
         complete: value => run('ai.provider', async () => {
             if (runtime.public.ssrAuthEnabled !== true) throw Object.assign(new Error('Use ai.provider() in local deployments.'), { code: 'unsupported' });
             if (!input.activationId || !input.current()) throw Object.assign(new Error('Plugin activation ended'), { code: 'stale-context' });
-            const controller = new AbortController(); input.cleanup(() => controller.abort());
             const response = await fetch('/api/plugins/isolation/capability', {
-                method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: controller.signal,
+                method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: input.signal,
                 headers: { 'content-type': 'application/json', 'x-or3-plugin-intent': 'plugin' },
                 body: JSON.stringify({ activationId: input.activationId, method: 'ai.complete', params: value, requestId: createRuntimeUuid() }),
             });

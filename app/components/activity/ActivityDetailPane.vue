@@ -197,7 +197,7 @@
 <script setup lang="ts">
 import { presentError } from '~~/shared/errors';
 import { activityStatusLabel } from "~/core/activity/display";
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import type {
   ActivityEvent,
   ActivityRunAction,
@@ -229,7 +229,7 @@ const actionError = ref<string | null>(null);
 const pendingAction = ref<ActivityRunAction | null>(null);
 const timelineEvents = ref<ActivityEvent[]>([]);
 let timeline = new ActivityTimeline();
-let subscription: ActivitySubscription | undefined;
+let runRevision = 0;
 let reloadTimer: ReturnType<typeof setTimeout> | undefined;
 
 const sourceLabel = computed(
@@ -240,6 +240,7 @@ const sourceLabel = computed(
 );
 
 async function load() {
+  const revision = runRevision;
   const refValue = runRef.value;
   if (!refValue) {
     error.value = "Invalid activity reference";
@@ -248,6 +249,7 @@ async function load() {
   }
   loading.value = true;
   const result = await registry.getRun(refValue.sourceId, refValue.runId);
+  if (revision !== runRevision) return;
   if (!result.ok) {
     error.value = result.error.message;
     loading.value = false;
@@ -262,10 +264,9 @@ async function load() {
 }
 
 function subscribe() {
-  subscription?.dispose();
   const refValue = runRef.value;
   if (!refValue) return;
-  subscription = registry.subscribe({
+  return registry.subscribe({
     sourceIds: [refValue.sourceId],
     runId: refValue.runId,
     onEvent(event) {
@@ -289,6 +290,7 @@ function scheduleReload() {
 async function runAction(action: ActivityRunAction) {
   const refValue = runRef.value;
   if (!refValue) return;
+  const revision = runRevision;
   pendingAction.value = action;
   actionError.value = null;
   const approval = detail.value?.approvals?.find(
@@ -305,6 +307,7 @@ async function runAction(action: ActivityRunAction) {
           }
         : undefined,
   });
+  if (revision !== runRevision) return;
   if (!result.ok) actionError.value = result.error.message;
   pendingAction.value = null;
   if (result.ok) await load();
@@ -373,21 +376,21 @@ function eventText(event: ActivityEvent): string {
   return "Activity updated";
 }
 
-watch(
-  () => props.recordId,
-  async () => {
+onMounted(() => {
+  watch(runRef, async (_target, _previous, onCleanup) => {
+    const revision = runRevision;
+    let subscription: ActivitySubscription | undefined;
+    onCleanup(() => {
+      runRevision++;
+      clearTimeout(reloadTimer);
+      subscription?.dispose();
+    });
+    detail.value = null;
+    streamError.value = null;
+    actionError.value = null;
+    pendingAction.value = null;
     await load();
-    subscribe();
-  },
-);
-
-onMounted(async () => {
-  await load();
-  subscribe();
-});
-
-onBeforeUnmount(() => {
-  if (reloadTimer) clearTimeout(reloadTimer);
-  subscription?.dispose();
+    if (revision === runRevision) subscription = subscribe();
+  }, { immediate: true });
 });
 </script>
