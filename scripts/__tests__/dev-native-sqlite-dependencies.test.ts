@@ -159,8 +159,9 @@ describe('dev launcher runtime', () => {
         const receipt = JSON.parse(result.stdout.split('NUXT_RECEIPT=')[1]!);
         expect(receipt.runtime).toBe('bun');
         expect(receipt.nodeOptions).not.toContain('--localstorage-file');
-        expect(receipt.args.slice(0, 2)).toEqual(['dev', '--port']);
-        expect(Number(receipt.args[2])).toBeGreaterThan(0);
+        // The launcher passes an explicit host so Nuxt never relies on its cached dev-server hints.
+        expect(receipt.args.slice(0, 3)).toEqual(['dev', '--host=127.0.0.1', '--port']);
+        expect(Number(receipt.args[3])).toBeGreaterThan(0);
     });
 
     it('keeps the default SQLite and offline launchers under Node', async () => {
