@@ -1480,16 +1480,16 @@ describe('background usage through terminal history', () => {
         expect(fetch).not.toHaveBeenCalled(); expect(contextCatalog.calls).toBe(1);
     });
 
-    // Failure inventory: a fresh finder can exceed the next request's budget.
+    // Failure inventory: a fresh schema description can exceed the next request's budget.
     // A replay can exceed it by appending a second copy of a previously admitted schema.
     it.each([false, true])('budgets background discoveries before continuing (replayed: %s)', async replay => {
         const largeTool = { ...toolDef, function: { ...toolDef.function,
             description: 'Echo a value. Detailed schema instructions. '.repeat(replay ? 65 : 450) } };
         const { jobId, context } = await admitted(true, { version: 1, user_max_context_tokens: replay ? 1400 : 700,
             requested_completion_tokens: 100 }, largeTool);
-        const find = () => makeToolCallResponse('or3_find_or_use', '{"action":"find","query":"echo"}');
-        const upstream = vi.fn().mockResolvedValueOnce(find());
-        if (replay) upstream.mockResolvedValueOnce(find());
+        const describe = () => makeToolCallResponse('or3_find_or_use', JSON.stringify({ action: 'describe', name: largeTool.function.name }));
+        const upstream = vi.fn().mockResolvedValueOnce(describe());
+        if (replay) upstream.mockResolvedValueOnce(describe());
         upstream.mockResolvedValueOnce(makeTextResponse('Done'));
         vi.stubGlobal('fetch', upstream);
         await expect(executeBackgroundJob(jobId, context, memoryJobProvider)).resolves.toBeUndefined();

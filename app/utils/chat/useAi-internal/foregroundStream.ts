@@ -377,17 +377,19 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
 
     const hasConnectorTools = () => admittedTools?.some(tool => isConnectorToolName(tool.function.name));
     async function pruneConnectorTools() {
-        const preferences = ctx.originDb && await readChatToolPreferences(ctx.originDb, ctx.threadId);
-        const available = preferences && ctx.toolRegistry.getEnabledDefinitions?.({
-            workspaceId: ctx.workspaceId ?? null, threadId: ctx.threadId,
-        }, preferences);
+        const preferences = !ctx.toolRouting && ctx.originDb
+            ? await readChatToolPreferences(ctx.originDb, ctx.threadId) : undefined;
+        const available = ctx.toolRouting ? await ctx.toolRouting.revalidateDirectTools()
+            : preferences && ctx.toolRegistry.getEnabledDefinitions?.({
+                workspaceId: ctx.workspaceId ?? null, threadId: ctx.threadId,
+            }, preferences);
         admittedTools = admittedTools?.filter(tool => !isConnectorToolName(tool.function.name) ||
             available?.some(current => toolDefinitionEquals(current, tool)));
         ctx.abortSignal.throwIfAborted();
     }
     while (normalizedState.terminal === 'active') {
         ctx.abortSignal.throwIfAborted();
-        if (hasConnectorTools()) await pruneConnectorTools();
+        if (!ctx.toolRouting && hasConnectorTools()) await pruneConnectorTools();
         normalizedState = beginNormalizedIteration(normalizedState);
         const streamHooks = createStreamHookDispatcher(ctx.hooks);
 
@@ -650,13 +652,13 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
                     const decision = decide(toolCall);
                     const toolRouting = toolCall.function.name === TOOL_ROUTING_TOOL ? routing : undefined;
                     const routed = toolCall.function.name === TOOL_ROUTING_TOOL ? parseToolRoutingCall(toolCall.function.arguments) : undefined;
-                    if (toolRouting && routed?.action === 'find' && !discoveries) {
+                    if (toolRouting && isRoutingDiscovery(toolCall) && !discoveries) {
                         const calls = iterationCalls.slice(index).filter(isRoutingDiscovery);
                         const results = new Map<string, string>();
                         for (const call of calls) {
                             const candidate = call === toolCall ? decision : decide(call);
                             const result = candidate.action === 'execute' ? await toolRouting.discover(call.function.arguments)
-                                : candidate.action === 'replay' ? await toolRouting.replayDiscovery(candidate.result)
+                                : candidate.action === 'replay' ? await toolRouting.replayDiscovery(call.function.arguments, candidate.result)
                                     : toolErrorResult(call, replayError(call, candidate));
                             results.set(call.id, result);
                         }

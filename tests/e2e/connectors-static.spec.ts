@@ -239,12 +239,13 @@ async function screenshot(page: Page, info: TestInfo, name: string) {
 
 test.use({ viewport: { width: 1440, height: 960 } });
 
-test('Experimental routing keeps a stable interface, reuses selections after reload and searches another category', async ({ page, evidence }, info) => {
+test('Experimental routing ranks large catalogs, describes schemas and keeps tool prompts stable', async ({ page, evidence }, info) => {
     test.setTimeout(60_000);
     await evidence.launch();
     await openDashboard(page);
     await addConnector(page, team, 'routing-notes');
     await addConnector(page, locked, 'routing-other');
+    await addConnector(page, 'Small Notes', 'open');
     await dashboard(page).getByRole('button', { name: 'Settings', exact: true }).click();
     await dashboard(page).getByRole('button', { name: /^AI Settings/ }).click();
     await dashboard(page).getByRole('button', { name: /Decision model/ }).click();
@@ -265,41 +266,61 @@ test('Experimental routing keeps a stable interface, reuses selections after rel
     await grant(page, locked).click();
     await button(page, 'Close chat settings').click();
 
+    evidence.replies.push(completion('Hello from the fixture.'));
+    await send(page, 'Hello!');
+    await finished(page, 'Hello from the fixture.');
+    expect(evidence.decisions).toHaveLength(0);
+
+    const firstToolRequest = evidence.requests.length;
     let notesAction = '';
     const brokerCall = (id: string, args: object): Reply => route => route.fulfill({ contentType: 'text/event-stream',
         body: toolResponse([{ name: routingTool, id, args: JSON.stringify(args) }]) });
     evidence.replies.push(async (route, body) => {
         notesAction = /or3_connector_[\w-]+/.exec(JSON.stringify(body.messages.at(-1)))?.[0] ?? '';
         expect(notesAction).toBeTruthy();
-        expect(JSON.stringify(body.messages.at(-1))).not.toContain('Actions for this turn: [{"category":"Locked Notes"');
+        const prompt = JSON.stringify(body.messages.at(-1)?.content);
+        expect(prompt).toContain('query: string');
+        expect(prompt).not.toContain('Search terms. Search terms.');
+        return brokerCall('describe-friday', { action: 'describe', name: notesAction })(route, body);
+    }, async (route, body) => {
+        const content = JSON.stringify(body.messages.at(-1)?.content);
+        expect(content).toContain('Search terms. Search terms.');
         return brokerCall('read-friday', { action: 'call', name: notesAction, arguments: { query: 'Friday launch' } })(route, body);
     }, completion('Friday notes found.'));
-    await send(page, question);
+    await send(page, 'Search Team Notes for the Friday decision.');
     await finished(page, 'Friday notes found.');
     await expect(replyText(page, 'Searched Team Notes')).toBeVisible();
     expect(evidence.decisions[0]).toMatchObject({ model: 'perplexity/pplx-decider-v1.3:free', authorization: 'Bearer sk-or-connectors-e2e-disposable' });
     expect(await evidence.counts('after decider call', 'routing-notes')).toMatchObject({ call: 1 });
-    const openingUser = evidence.requests[0]!.messages.find(message => message.role === 'user');
-    const openingTools = evidence.requests[0]!.tools;
-    expect(toolNames(evidence.requests[0]!)).toContain(routingTool);
-    expect(connectorNames(evidence.requests[0]!)).toEqual([]);
+    const opening = evidence.requests[firstToolRequest]!;
+    const openingTools = opening.tools;
+    expect(toolNames(opening)).toContain(routingTool);
+    expect(connectorNames(opening)).toEqual([]);
+    expect(Object.values(evidence.decisions[0]!.questions.connector!.criteria).some(value => value.includes('Search notes'))).toBe(true);
 
     await page.reload();
     await expect(replyText(page, 'Searched Team Notes')).toBeVisible();
     evidence.replies.push(brokerCall('read-again', { action: 'call', name: notesAction, arguments: { query: 'Friday launch' } }),
         completion('Same notes found.'));
+    const followUpIndex = evidence.requests.length;
     await send(page, 'Look for the Friday decision again.');
     await finished(page, 'Same notes found.');
-    const followUp = evidence.requests[2]!;
-    expect(followUp.messages.find(message => message.role === 'user')).toEqual(openingUser);
+    const followUp = evidence.requests[followUpIndex]!;
+    const oldUser = followUp.messages.find(message => message.role === 'user' && JSON.stringify(message.content).includes('Friday decision'));
+    expect(oldUser).toEqual(opening.messages.findLast(message => message.role === 'user'));
     expect(followUp.tools).toEqual(openingTools);
     expect(JSON.stringify(followUp.messages.at(-1))).not.toContain(notesAction);
 
-    evidence.replies.push(brokerCall('find-locked', { action: 'find', category: locked, query: 'search notes' }), async (route, body) => {
+    evidence.replies.push(brokerCall('wrong-category-match', { action: 'find', category: locked, query: 'seismometer' }), async (route, body) => {
+        expect(JSON.stringify(body.messages.at(-1)?.content)).toContain('No matching action');
+        return brokerCall('find-locked', { action: 'find', category: locked, query: 'search notes' })(route, body);
+    }, async (route, body) => {
         const content = JSON.stringify(body.messages.at(-1)?.content);
         const found = /or3_connector_[\w-]+/.exec(content)?.[0];
         expect(found).toBeTruthy();
         expect(found).not.toBe(notesAction);
+        expect(content).toContain('query: string');
+        expect(content).not.toContain('additionalProperties');
         return brokerCall('read-locked', { action: 'call', name: found, arguments: { query: 'launch' } })(route, body);
     }, completion('Locked notes found.'));
     await send(page, 'Look in Locked Notes for the launch.');
@@ -313,14 +334,29 @@ test('Experimental routing keeps a stable interface, reuses selections after rel
     await grant(page, team).click();
     await expect(grant(page, team)).not.toBeChecked();
     await button(page, 'Close chat settings').click();
-    evidence.replies.push(brokerCall('revoked-notes', { action: 'call', name: notesAction, arguments: { query: 'Friday launch' } }),
-        async (route, body) => {
-            expect(JSON.stringify(body.messages.at(-1)?.content)).toContain('That action is unavailable');
-            return completion('Team Notes is turned off.')(route, body);
-        });
+    evidence.replies.push(brokerCall('revoked-description', { action: 'describe', name: notesAction }), async (route, body) => {
+        expect(JSON.stringify(body.messages.at(-1)?.content)).toContain('That action is unavailable');
+        return brokerCall('revoked-notes', { action: 'call', name: notesAction, arguments: { query: 'Friday launch' } })(route, body);
+    }, async (route, body) => {
+        expect(JSON.stringify(body.messages.at(-1)?.content)).toContain('That action is unavailable');
+        return completion('Team Notes is turned off.')(route, body);
+    });
     await send(page, 'Repeat the earlier search.');
     await finished(page, 'Team Notes is turned off.');
     expect(await evidence.counts('after revoking a remembered action', 'routing-notes')).toMatchObject({ call: 2 });
+
+    await picker(page);
+    await grant(page, locked).click();
+    await grant(page, 'Small Notes').click();
+    await button(page, 'Close chat settings').click();
+    evidence.replies.push(async (route, body) => {
+        const names = connectorNames(body);
+        expect(names).toHaveLength(1);
+        return call(names[0]!, 'small-notes')(route, body);
+    }, completion('Small catalog handled directly.'));
+    await send(page, 'Search Small Notes.');
+    await finished(page, 'Small catalog handled directly.');
+    await expect(replyText(page, 'Searched Small Notes')).toBeVisible();
     evidence.verify();
 });
 

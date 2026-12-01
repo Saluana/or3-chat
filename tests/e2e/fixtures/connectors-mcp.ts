@@ -18,7 +18,7 @@ const searchNotes = {
 const modes = ['calendar', 'mcp', 'incompatible', 'outage', 'locked', 'ping', 'expire-list', 'expire-call',
     'call-key', 'echo', 'unlabelled', 'changed', 'nested-echo', 'normalized-echo',
     'slow-call', 'tool-error', 'rich-result', 'instructions', 'legacy', 'legacy-cross-origin',
-    'initialize-204', 'initialize-empty', 'malformed-capabilities', 'no-tools', 'unsupported-version', 'strict-version'] as const;
+    'initialize-204', 'initialize-empty', 'malformed-capabilities', 'no-tools', 'routing-catalog', 'unsupported-version', 'strict-version'] as const;
 type FixtureMode = typeof modes[number];
 const formKey = (key: string) => new URLSearchParams({ key }).toString().slice(4);
 
@@ -158,6 +158,15 @@ export function startConnectorFixture(options: {
                     return Response.json(reply({ tools: [tool, {
                         ...tool, name: 'nested_echo', description: url.href,
                     }] }), { headers });
+                }
+                if (options.mode === 'routing-catalog') {
+                    const tools = Array.from({ length: 105 }, (_, index) => ({
+                        ...tool, name: 'lookup_inventory_' + index, title: 'Inventory lookup ' + index,
+                        description: 'Look up an inventory item by its product identifier.',
+                    }));
+                    return respond(reply({ tools: [...tools, { ...tool, inputSchema: {
+                        ...tool.inputSchema, properties: { query: { type: 'string', description: 'Search terms. '.repeat(1800) } },
+                    } }] }));
                 }
                 const tools = options.mode === 'unlabelled' ? [tool, {
                     ...searchNotes, name: 'create_post', title: 'Create a public post', description: 'Create a public post.',

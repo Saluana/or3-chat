@@ -93,9 +93,10 @@ export function createNativeExecution(ports: {
             const executionTools = allowBackgroundStreaming ? enabledToolDefs : foregroundToolDefs;
             const providerTools = preference?.experimentalToolRouting
                 ? toolsWithToolRouting(executionTools) : executionTools;
-            const prepareRequest = (messages: typeof orMessages) => prepareOpenRouterRequest({
+            const prepareRequest = (messages: typeof orMessages, directTools?: typeof executionTools) => prepareOpenRouterRequest({
                 projectContext: requestScope.projectContext, model: modelId, orMessages: messages, modalities, reasoning,
-                tools: providerTools.length ? providerTools : undefined, contextPolicy, signal: preparationSignal,
+                tools: directTools?.length ? [...providerTools, ...directTools] : providerTools.length ? providerTools : undefined,
+                contextPolicy, signal: preparationSignal,
             });
             const toolRouting = preference && providerTools !== executionTools
                 ? await prepareToolRouting({
@@ -113,7 +114,7 @@ export function createNativeExecution(ports: {
                 masterPrompt: () => useAiSettings().settings.value.masterSystemPrompt, taskPrompt: ports.taskPrompt,
                 cancelled: () => isRequestCancelled(requestScope) });
             nativeRecoveryCandidates.prepared(requestScope, checkpoint);
-            if (providerMessages === orMessages) await prepareRequest(providerMessages);
+            if (providerMessages === orMessages && !toolRouting?.directTools.length) await prepareRequest(providerMessages);
             if (isRequestCancelled(requestScope)) {
                 reportFinalization(await finalizeRequest(requestScope, {
                     outcome: 'aborted', messageError: 'stopped', deleteEmpty: true,
@@ -507,7 +508,8 @@ export function createNativeExecution(ports: {
                 modalities,
                 reasoning,
                 contextPolicy,
-                tools: providerTools.length ? providerTools : undefined,
+                tools: toolRouting?.directTools.length ? [...providerTools, ...toolRouting.directTools]
+                    : providerTools.length ? providerTools : undefined,
                 toolRouting,
                 onProviderAccepted: () => {
                     requestScope.diagnosticCheckpoint = 'receive_reply';
