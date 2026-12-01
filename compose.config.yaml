@@ -1,0 +1,12 @@
+# Optional operator settings for the source Docker Compose deployment.
+services:
+  or3:
+    environment:
+      OR3_CONFIG_FILE: /app/or3.config.json
+    volumes:
+      - type: bind
+        source: ./or3.config.json
+        target: /app/or3.config.json
+        read_only: true
+        bind:
+          create_host_path: false

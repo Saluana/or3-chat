@@ -63,6 +63,7 @@ Omit a key to inherit the application default. Use `null` only for fields that a
 | --- | --- |
 | Source development | Restart `bun run dev`, then refresh the browser tab. |
 | Static export | Regenerate with `bun run generate:static` and publish the resulting output. |
+| Source Docker Compose | Create `or3.config.json` first, then run `docker compose -f compose.yaml -f compose.config.yaml up -d --build`. Without the overlay, the regular Compose command still works with defaults and environment variables. |
 | Source-built production server | Rebuild with `bun run build` and restart the server using the new output. |
 | Managed Cloud with operator JSON support | Edit the file beside the deployment’s `.env`. Recreate the app container and refresh the browser tab. Recreating picks up edits from editors that replace a file by renaming it. The container user needs read access. |
 | Managed CLI backup and deadline settings | The CLI reads the file when the operation starts. Updates preserve the operator file. Backups using the new asset inventory include it. |
