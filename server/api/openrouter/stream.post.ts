@@ -39,7 +39,7 @@ import {
 import { resolveSessionContext } from '../../auth/session';
 import { requireCloudMutation } from '../../utils/security/cloud-mutation';
 import { requireCan } from '../../auth/can';
-import { requireCloudAccess, requireBackgroundAdmission } from '../../cloud/access';
+import { canUseDeviceConnectors, requireCloudAccess, requireBackgroundAdmission } from '../../cloud/access';
 import { requireNotPaused } from '../../admin/pauses';
 import { isSsrAuthEnabled } from '../../utils/auth/is-ssr-auth-enabled';
 import {
@@ -64,7 +64,7 @@ import { isAdmissionCancelledError } from '../../utils/background-jobs/types';
 import {
     monitorForegroundStreamForClient,
 } from '../../utils/webhooks/foreground-stream-monitor';
-import { hasReservedConnectorTools, validateServerToolRequest } from '../../utils/chat/tool-registry';
+import { hasDeviceConnectorTools, hasReservedConnectorTools, validateServerToolRequest } from '../../utils/chat/tool-registry';
 import { verifyCloudConnectorTools } from '../../connectors/service';
 import { resolveServerContextPolicy, admitServerProviderBody, admitBackgroundProviderBody, contextAdmissionResponse, OpenRouterCatalogUnavailableError } from '../../utils/chat/context-admission';
 import { ChatContextAdmissionError, captureContextEnvelope } from '~~/shared/chat/context-budget';
@@ -160,6 +160,10 @@ export default defineEventHandler(async (event) => {
     };
     if (isSsrAuthEnabled(event)) requireCloudMutation(event);
     const modelSession = await getSession();
+    if (hasDeviceConnectorTools(body.tools) && (backgroundRequested || !await canUseDeviceConnectors(event, modelSession))) {
+        setResponseStatus(event, 403);
+        return { error: 'Device connectors are not available for this chat.' };
+    }
     if (isSsrAuthEnabled(event) && Array.isArray(body.tools) && hasReservedConnectorTools(body.tools))
         body.tools = await verifyCloudConnectorTools(event, modelSession, body._threadId, body.tools);
     if (backgroundRequested) await requireNotPaused(event, 'jobs');

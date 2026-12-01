@@ -2,9 +2,10 @@
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, useId, watch, reactive } from 'vue';
 import { useElementSize } from '@vueuse/core';
 import DashboardListRow from '~/components/dashboard/DashboardListRow.vue';
+import SidebarEmptyState from '~/components/sidebar/SidebarEmptyState.vue';
 import { DASHBOARD_SUBPAGE_KEY } from '~/core/dashboard/dashboard-navigation-types';
 import { useConnectors, type ConnectorTestStatus } from '~/composables/connectors/useConnectors';
-import { connectorPermissionSchema, type CloudConnectorInput, type CloudConnectorRegistration } from '~~/shared/chat/cloud-connectors';
+import { cloudConnectorUnavailableReasons, connectorPermissionSchema, type CloudConnectorInput, type CloudConnectorRegistration, type ConnectorPermission } from '~~/shared/chat/cloud-connectors';
 import { addCloudConnectorRegistration, cloudCalendarOwner } from '~/utils/connectors/cloud-client';
 import { containsConnectorKey } from '~/utils/connectors/credential-echo';
 import { useIcon } from '~/composables/useIcon';
@@ -34,16 +35,12 @@ const icons = reactive({
 type Connector = ReturnType<typeof useConnectors>['connectors']['value'][number];
 
 const connectorsApi = useConnectors();
-const { supported, ready, error, connectors, cloudMode, canManage } = connectorsApi;
+const { supported, ready, error, connectors, cloudMode, cloudPlanRequired, canManage } = connectorsApi;
+const connectorIcon = useIcon('connectors.connector');
 const displayConnectors = computed(() => savedSignInsFirst<Connector>(connectors.value));
 const offerPreset = computed(() => canManage.value && !cloudMode.value && !connectors.value.some(isMicrosoftLearn));
-const signInError = ref('');
 onMounted(() => {
-    if (!cloudMode.value) return;
-    void connectorsApi.reloadCloudConnectors();
-    const outcome = new URLSearchParams(location.search).get('connector-sign-in');
-    if (outcome === 'incomplete') signInError.value = 'Sign-in didn’t finish. Try again.';
-    if (outcome === 'vault-unavailable') signInError.value = 'Saved sign-ins are temporarily unavailable. Try again.';
+    if (cloudMode.value) void connectorsApi.reloadCloudConnectors();
 });
 const backIcon = useIcon('ui.chevron.left');
 const chevronUpIcon = useIcon('ui.chevron.up');
@@ -56,6 +53,7 @@ const tileId = (id: string) => `${formId}-tile-${id}`;
 
 // The dashboard shell owns the title and back link while a form or a connector's settings are open.
 const subpage = inject(DASHBOARD_SUBPAGE_KEY, null);
+const closeDashboard = inject<() => void>('or3:dashboard:close', () => {});
 const view = ref<'list' | 'add' | 'configure'>('list');
 const configuringId = ref<string | null>(null);
 const configuring = computed(() => connectors.value.find(item => item.id === configuringId.value));
@@ -172,8 +170,15 @@ function test(connector: Connector) {
     }, `Couldn’t test ${connector.name}. Try again.`);
 }
 
-function changePermission(connector: Connector, name: string, event: Event) {
-    const choice = connectorPermissionSchema.safeParse((event.target as HTMLSelectElement).value);
+const permissionChoices: { value: ConnectorPermission; label: string }[] = [
+    { value: 'ask', label: 'Ask first' },
+    { value: 'auto', label: 'Runs automatically' },
+    { value: 'off', label: 'Disabled' },
+];
+const restrictedPermissionChoices = permissionChoices.map(item => ({ ...item, disabled: item.value === 'auto' }));
+
+function changePermission(connector: Connector, name: string, value: unknown) {
+    const choice = connectorPermissionSchema.safeParse(value);
     if (!choice.success) return;
     return run(connector.id, () => connectorsApi.setActionPermission(connector.id, name, choice.data, connector.revision),
         'Couldn’t save this choice. Try again.');
@@ -222,6 +227,11 @@ function canRemove(connector: Connector) {
 
 function showFooter(connector: Connector) {
     return canDisconnect(connector) || canRemove(connector);
+}
+
+function personalApprovalText(action: object) {
+    const hosts = 'personalUploadHosts' in action ? action.personalUploadHosts as string[] | undefined : undefined;
+    return hosts?.length ? `Sends chat files to ${hosts.join(', ')} without asking` : 'You allowed this to run automatically';
 }
 
 function showActions(connector: Connector) {
@@ -426,15 +436,13 @@ async function submitCloudDraft(current: () => boolean) {
     const connector = added.value;
     const needsSignIn = memberSignIn && !key && !(connector?.cloud && connector.grant);
     if (!needsSignIn) {
-        if (key) {
-            const replacement = connector?.cloud && connector.grant && canReplaceKey(connector)
-                ? { revision: connector.revision, grant: connector.grant } : undefined;
-            await connectorsApi.reconnect(id, { key, replacement });
-            if (!current()) return;
-            draft.value.key = '';
-        }
-        const status = await connectorsApi.testConnector(id);
+        const replacement = key && connector?.cloud && connector.grant && canReplaceKey(connector)
+            ? { revision: connector.revision, grant: connector.grant } : undefined;
+        const status = key
+            ? await connectorsApi.reconnect(id, { key, replacement })
+            : await connectorsApi.testConnector(id);
         if (!current()) return;
+        if (key && added.value?.cloud && added.value.grant) draft.value.key = '';
         if (status !== 'ready') {
             addMessage.value = connectorCheckMessage(status, settings.name, Boolean(key)) ||
                 `Couldn’t test ${settings.name}. Try again.`;
@@ -491,9 +499,21 @@ async function submitDraft() {
 </script>
 
 <template>
-    <div ref="page" class="dashboard-page-frame connectors-page text-sm">
+    <div ref="page" class="dashboard-page-frame connectors-page text-sm" :class="{ 'min-h-full': cloudPlanRequired }">
         <p v-if="!ready" class="supporting-text opacity-70" role="status">Loading connectors…</p>
         <p v-else-if="!supported" class="supporting-text">Connectors aren’t available on this site yet.</p>
+
+        <SidebarEmptyState
+            v-else-if="cloudPlanRequired"
+            class="flex-1 !h-auto"
+            :icon="connectorIcon"
+            title="Cloud access required"
+            description="Use MCP tools in your chats with OR3 Cloud."
+        >
+            <template #actions>
+                <UButton color="neutral" variant="solid" to="/billing" label="View Cloud plan" @click="closeDashboard" />
+            </template>
+        </SidebarEmptyState>
 
         <template v-else-if="view === 'configure' && configuring">
             <div
@@ -596,7 +616,7 @@ async function submitDraft() {
                 <section v-if="showActions(connector)" class="dashboard-list-group" :aria-labelledby="`${cardId(connector.id)}-actions`">
                     <h3 :id="`${cardId(connector.id)}-actions`" class="dashboard-list-heading">What people can use in chat</h3>
                     <div class="dashboard-list">
-                        <label v-for="action in connector.actions" :key="action.name" class="dashboard-list-row connectors-switch-row">
+                        <div v-for="action in connector.actions" :key="action.name" class="dashboard-list-row connectors-permission-row">
                             <span class="dashboard-list-icon" aria-hidden="true">
                                 <UIcon :name="actionIcon(connectorActionCopy(connector, action).label)" class="size-5" />
                             </span>
@@ -605,22 +625,37 @@ async function submitDraft() {
                                 <span v-if="connectorActionCopy(connector, action).description" class="dashboard-list-description connectors-clamp">
                                     {{ connectorActionCopy(connector, action).description }}
                                 </span>
+                                <span v-if="action.alwaysAsk || action.readOnly === false"
+                                    :id="`${cardId(connector.id)}-permission-${action.name}`" class="dashboard-list-description text-warning">
+                                    {{ action.alwaysAsk ? 'Requires approval because this tool may take a high-impact action.'
+                                        : 'If set to automatic, this tool can make changes without asking.' }}
+                                </span>
                             </span>
-                            <span class="connectors-select">
-                                <select
-                                    :value="action.workspaceMode"
-                                    :aria-label="connectorActionCopy(connector, action).label"
-                                    @change="changePermission(connector, action.name, $event)"
-                                >
-                                    <option value="auto" :disabled="action.alwaysAsk">Runs automatically</option>
-                                    <option value="ask">{{ action.alwaysAsk ? 'Asks every time' : 'Asks first' }}</option>
-                                    <option value="off">Off</option>
-                                </select>
-                                <UIcon :name="chevronDownIcon" class="connectors-select-icon" aria-hidden="true" />
-                            </span>
-                        </label>
+                            <USelect :model-value="action.workspaceMode"
+                                :items="action.alwaysAsk ? restrictedPermissionChoices : permissionChoices"
+                                color="neutral" size="sm" class="shrink-0"
+                                :content="{ align: 'end' }"
+                                :ui="{ content: 'min-w-[11rem] max-w-[calc(100vw-1rem)]', itemLabel: 'whitespace-normal break-words' }"
+                                :aria-label="connectorActionCopy(connector, action).label"
+                                :aria-describedby="action.alwaysAsk || action.readOnly === false
+                                    ? `${cardId(connector.id)}-permission-${action.name}` : undefined"
+                                @update:model-value="changePermission(connector, action.name, $event)"
+                            />
+                        </div>
                     </div>
                 </section>
+
+                <details v-if="connector.cloud && connector.unavailableActions?.length" class="dashboard-list-group">
+                    <summary class="dashboard-list-heading">Tools unavailable in OR3 ({{ connector.unavailableActions.length }})</summary>
+                    <ul class="dashboard-list">
+                        <li v-for="action in connector.unavailableActions" :key="action.name" class="dashboard-list-row">
+                            <span class="dashboard-list-text">
+                                <span class="dashboard-list-label">{{ action.name }}</span>
+                                <span class="dashboard-list-description">{{ cloudConnectorUnavailableReasons[action.reason] }}</span>
+                            </span>
+                        </li>
+                    </ul>
+                </details>
 
                 <section v-if="!connector.retired && connector.actions.some(action => action.personalAuto)" class="dashboard-list-group"
                     :aria-labelledby="`${cardId(connector.id)}-personal-actions`">
@@ -629,7 +664,7 @@ async function submitDraft() {
                         <div v-for="action in connector.actions.filter(item => item.personalAuto)" :key="action.name" class="dashboard-list-row">
                             <span class="dashboard-list-text">
                                 <span class="dashboard-list-label">{{ connectorActionCopy(connector, action).label }}</span>
-                                <span class="dashboard-list-description">You allowed this to run automatically</span>
+                                <span class="dashboard-list-description">{{ personalApprovalText(action) }}</span>
                             </span>
                             <UButton size="sm" variant="outline" color="neutral" label="Undo"
                                 :aria-label="`Undo automatic approval for ${connectorActionCopy(connector, action).label}`"
@@ -671,7 +706,7 @@ async function submitDraft() {
         </template>
 
         <template v-else-if="view !== 'add'">
-            <p v-if="error || signInError" class="dashboard-list-footnote text-error" role="alert">{{ error || signInError }}</p>
+            <p v-if="error" class="dashboard-list-footnote text-error" role="alert">{{ error }}</p>
             <section v-if="connectors.length" class="connectors-section" aria-label="Your connectors">
                 <h3 class="connectors-section-title" aria-hidden="true">
                     Your connectors <span class="connectors-section-count">{{ connectors.length }}</span>
@@ -1050,48 +1085,6 @@ async function submitDraft() {
     padding: 0 14px 14px 42px;
 }
 
-/* A native picker (keeps the platform menu on phones) dressed in the theme's field style. */
-.connectors-select {
-    position: relative;
-    display: inline-flex;
-    flex-shrink: 0;
-}
-
-.connectors-select select {
-    appearance: none;
-    min-height: 32px;
-    padding: 0 30px 0 10px;
-    border: var(--md-border-width, 1px) solid var(--md-border-color);
-    border-radius: var(--md-border-radius-small, var(--md-border-radius, 8px));
-    background: var(--md-surface);
-    color: var(--md-on-surface);
-    font: inherit;
-    font-size: 13px;
-    line-height: 18px;
-    cursor: pointer;
-    transition: border-color var(--app-motion-duration-fast, 100ms) var(--app-motion-easing-standard, ease);
-}
-
-.connectors-select select:hover {
-    border-color: var(--md-outline, var(--md-border-color));
-}
-
-.connectors-select select:focus-visible {
-    outline: var(--app-focus-ring-width, 2px) solid var(--md-focus-ring, var(--md-primary));
-    outline-offset: 2px;
-}
-
-.connectors-select-icon {
-    position: absolute;
-    top: 50%;
-    right: 9px;
-    width: 14px;
-    height: 14px;
-    transform: translateY(-50%);
-    color: var(--md-on-surface-variant, var(--md-on-surface));
-    pointer-events: none;
-}
-
 .connectors-label-note {
     color: var(--md-on-surface-variant, var(--md-on-surface));
     font-weight: 400;
@@ -1217,9 +1210,8 @@ async function submitDraft() {
     min-height: 80px;
 }
 
-.connectors-switch-row {
+.connectors-permission-row {
     --dashboard-row-inset: 74px;
-    cursor: pointer;
 }
 
 .connectors-confirm-row {

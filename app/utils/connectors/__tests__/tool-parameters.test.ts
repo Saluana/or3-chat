@@ -10,8 +10,9 @@ function definition(parameters: unknown) {
 it('keeps declared draft-2020-12 types and bounds for a read tool with common schema keywords', () => {
     const remote = {
         $schema: dialect, type: 'object', required: ['query', 'options'], additionalProperties: false,
+        $defs: { query: { type: 'string', minLength: 2 } },
         properties: {
-            query: { type: 'string', minLength: 2 },
+            query: { $ref: '#/$defs/query' },
             options: {
                 type: 'object', required: ['tags'], additionalProperties: false,
                 properties: { tags: { type: 'array', minItems: 1, items: { type: 'string', enum: ['guide', 'api'] } } },
@@ -34,6 +35,7 @@ it('keeps declared draft-2020-12 types and bounds for a read tool with common sc
 
 it.each([
     { unevaluatedProperties: false },
+    { properties: { query: { $ref: 'https://example.test/schema' } } },
     { properties: { terms: { type: 'array', prefixItems: [{ type: 'string' }] } } },
     { properties: { query: { $ref: '#/$defs/query', minLength: 2 } }, $defs: { query: { type: 'string' } } },
     { properties: { query: { $schema: 'http://json-schema.org/draft-07/schema#', type: 'string' } } },

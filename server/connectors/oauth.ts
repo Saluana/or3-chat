@@ -104,39 +104,78 @@ export function signInUrl(authorization: Awaited<ReturnType<typeof discoverSignI
     return url.href;
 }
 
-export const bearer = /^[A-Za-z0-9._~+/-]+=*$/;
-function bearerValue(value: unknown) {
-    return typeof value === 'string' && value.length <= 8192 && bearer.test(value) ? value : undefined;
+export const bearer = /^[A-Za-z0-9._~+/-]+=*(?![\s\S])/;
+export function isConnectorAccessToken(value: unknown, service: Pick<Service, 'url' | 'issuer'>, oauth?: OAuthEndpoints): value is string {
+    if (typeof value !== 'string' || !value || value.length > 8192 || /[^\x21-\x7e]/.test(value)) return false;
+    if (bearer.test(value)) return true;
+    // A verified OAuth exchange can return an opaque value. Accept it unchanged,
+    // but never accept separators that could make it ambiguous as one header credential.
+    // Pasted keys have no OAuth provenance and keep the strict syntax above.
+    if (!oauth || /["\\,]/.test(value)) return false;
+    try {
+        const issuer = service.issuer ?? connectorUrl(service.url).origin;
+        if (oauth.issuer !== issuer) return false;
+        connectorUrl(oauth.token, connectorUrl(issuer).origin);
+        return true;
+    } catch { return false; }
 }
 
-async function exchange(service: Service, oauth: OAuthEndpoints, parameters: Record<string, string>, authorize: () => Promise<void>) {
+const oauthErrorCodes = new Set([
+    'invalid_request', 'invalid_client', 'invalid_grant', 'invalid_token', 'unauthorized_client',
+    'unsupported_grant_type', 'invalid_scope', 'invalid_target', 'server_error', 'temporarily_unavailable',
+]);
+type ExchangeDiagnostic = (stage: string, upstreamStatus?: number) => void;
+
+async function exchange(service: Service, oauth: OAuthEndpoints, parameters: Record<string, string>,
+    authorize: () => Promise<void>, diagnostic?: ExchangeDiagnostic) {
     const clientId = oauth.clientId ?? service.clientId;
-    if (!clientId) throw connectorFailure('temporary-failure');
+    if (!clientId) { diagnostic?.('token-client-missing'); throw connectorFailure('temporary-failure'); }
     await authorize();
-    const reply = await connectorFetch(connectorUrl(oauth.token, new URL(oauth.issuer).origin), {
+    const destination = connectorUrl(oauth.token, new URL(oauth.issuer).origin);
+    const reply = await connectorFetch(destination, {
         method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
         body: new URLSearchParams({ ...parameters, client_id: clientId, resource: service.url }).toString(),
+    }).catch(() => {
+        diagnostic?.('token-transport');
+        throw connectorFailure('temporary-failure');
     });
-    const result = await connectorJson(reply);
-    if (!reply.ok && (result.error === 'invalid_grant' || result.error === 'invalid_token')) return null;
-    const accessToken = bearerValue(result.access_token);
+    const result = await connectorJson(reply, reason => diagnostic?.('token-' + reason, reply.status));
+    if (!reply.ok) {
+        const code = typeof result.error === 'string' && oauthErrorCodes.has(result.error) ? result.error : 'other';
+        diagnostic?.('token-rejected-' + code, reply.status);
+        if (code === 'invalid_grant' || code === 'invalid_token') return null;
+        throw connectorFailure('temporary-failure');
+    }
+    const accessToken = result.access_token;
     const refreshToken = typeof result.refresh_token === 'string' && result.refresh_token.length > 0
         && result.refresh_token.length <= 8192 ? result.refresh_token : undefined;
-    if (!reply.ok || !accessToken || typeof result.token_type !== 'string' || result.token_type.toLowerCase() !== 'bearer'
-        || (result.refresh_token !== undefined && !refreshToken)) throw connectorFailure('temporary-failure');
+    if (!isConnectorAccessToken(accessToken, service, oauth)) {
+        const reason = typeof accessToken !== 'string' || !accessToken ? 'missing'
+            : accessToken.length > 8192 ? 'too-large'
+            : /[^\x21-\x7e]/.test(accessToken) ? 'unsafe-characters' : 'unsupported-format';
+        diagnostic?.('token-invalid-access-token-' + reason, reply.status);
+        throw connectorFailure('temporary-failure');
+    }
+    const invalid = typeof result.token_type !== 'string' || result.token_type.toLowerCase() !== 'bearer' ? 'token-invalid-type'
+        : result.refresh_token !== undefined && !refreshToken ? 'token-invalid-refresh-token' : undefined;
+    if (invalid) {
+        diagnostic?.(invalid, reply.status);
+        throw connectorFailure('temporary-failure');
+    }
     const expiresAt = typeof result.expires_in === 'number' && Number.isFinite(result.expires_in)
         ? Date.now() + Math.max(0, Math.min(result.expires_in, 31_536_000)) * 1000 : undefined;
     return { accessToken, refreshToken, expiresAt, oauth };
 }
 
 export async function exchangeCode(service: Service, oauth: OAuthEndpoints, code: string, verifier: string, redirect: string,
-    authorize: () => Promise<void>) {
+    authorize: () => Promise<void>, diagnostic?: ExchangeDiagnostic) {
     const credential = await exchange(service, oauth, { grant_type: 'authorization_code', code,
-        code_verifier: verifier, redirect_uri: redirect }, authorize);
+        code_verifier: verifier, redirect_uri: redirect }, authorize, diagnostic);
     if (!credential) throw connectorFailure('temporary-failure');
     let account = null;
     let accountId = null;
     if (oauth.userinfo) {
+        diagnostic?.('token-profile');
         await authorize();
         const reply = await connectorFetch(connectorUrl(oauth.userinfo, new URL(oauth.issuer).origin),
             { headers: { authorization: 'Bearer ' + credential.accessToken, accept: 'application/json' } });

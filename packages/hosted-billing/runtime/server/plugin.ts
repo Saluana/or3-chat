@@ -3,7 +3,8 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import Stripe from 'stripe';
 import { getEntitlementResolver, registerEntitlementResolver } from '~~/server/auth/entitlements/registry';
-import { readBillingConfig } from './config';
+import { can } from '~~/server/auth/can';
+import { freeConnectorsDefault, readBillingConfig } from './config';
 import { BillingStore } from './store';
 import { BillingService } from './service';
 import { installAccountQuota, installBillingService } from './runtime';
@@ -50,6 +51,14 @@ export default defineNitroPlugin(app => {
         };
     }, {
         requirePersonalAiCredentials: true,
+        deviceConnectors: (event, session) => {
+            if (!session.user?.id || !session.workspace?.id ||
+                !can(session, 'workspace.write', { kind: 'workspace', id: session.workspace.id }).allowed ||
+                !(store.freeConnectorsOverride() ?? freeConnectorsDefault())) return false;
+            ensureTrial(event, session, store);
+            const status = store.status(session.user.id);
+            return !status.allowed && status.state !== 'review' && status.state !== 'paused';
+        },
         backgroundAdmission: (_event, session) => {
             const owner = session.workspace?.id ? quota.workspaceOwner(session.workspace.id) : null;
             if (!owner) return 'The workspace owner could not be confirmed. Try again later.';

@@ -4508,6 +4508,8 @@ export declare function getServerTool(name: string): RegisteredServerTool | unde
 export declare function listServerTools(): RegisteredServerTool[];
 export declare const CONNECTOR_TOOLS_UNAVAILABLE = "Connectors need an open chat. Start this reply in the foreground.";
 export declare function hasReservedConnectorTools(tools: unknown): boolean;
+/** Device connectors are client tool descriptions; never a server runtime binding. */
+export declare function hasDeviceConnectorTools(tools: unknown): boolean;
 /** Validate provider-visible definitions and bind server/hybrid tools to handlers. */
 export declare function validateServerToolRequest(tools: unknown, runtimeHints: unknown, requireServerMatches: boolean, rejectBrowserConnectors?: boolean): {
     valid: true;

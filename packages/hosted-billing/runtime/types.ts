@@ -33,6 +33,12 @@ export interface BillingStatus {
     offer?: { amountCents: number; currency: string; interval: string; trialDays: number; paidStorageGb: number };
 }
 
+export interface FreeConnectorPolicy {
+    override: boolean | null;
+    deploymentDefault: boolean;
+    enabled: boolean;
+}
+
 export interface BillingSettings {
     trialStorageGb: number;
     paidStorageGb: number;

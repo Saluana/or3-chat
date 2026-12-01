@@ -24,6 +24,12 @@ const openSettings = async (page: Page, label: string) => {
     const configure = connection.getByRole('button', { name: 'Configure ' + label, exact: true });
     if (await configure.isVisible()) await configure.click();
 };
+/** Permission menus are Nuxt UI selects, not native ones. */
+const choosePermission = async (select: Locator, label: string) => {
+    await select.click();
+    await select.page().getByRole('option', { name: label, exact: true }).click();
+    await expect(select).toHaveText(label);
+};
 /** On the list, Test and Disconnect live in each connector's menu. */
 const fromMenu = async (page: Page, label: string, item: string) => {
     await panel(page).getByRole('button', { name: 'More for ' + label, exact: true }).click();
@@ -42,7 +48,7 @@ async function signInConnector(page: Page, account: string, label = name) {
     await openSettings(page, label);
     await connection.getByRole('button', { name: 'Sign in to ' + label }).click();
     await page.getByRole('link', { name: 'Continue as ' + account }).click();
-    await expect(page).toHaveURL(/connector-sign-in=connected/);
+    await expect(page.getByText(label + ' connected', { exact: true })).toBeVisible();
     await openConnectors(page);
     await expect(connection.getByRole('status').getByText('Ready', { exact: true })).toBeVisible();
     await expect(connection.getByText('Signed in as ' + account + ' at Team Notes', { exact: true })).toBeVisible();
@@ -71,6 +77,53 @@ async function done(page: Page) {
     await expect(finished(page)).toHaveCount((previousChecks.get(page) ?? 0) + 1);
     await expect(button(page, 'Stop generation')).toHaveCount(0);
 }
+
+test('plan-gated Connectors shows a themed empty state and links to billing', async ({ page, baseURL }, testInfo) => {
+    const origin = new URL(baseURL!).origin;
+    const login = await page.request.post('/api/basic-auth/sign-in', {
+        headers: { origin, 'x-or3-cloud-intent': 'mutation' }, data: { email: ownerEmail, password },
+    });
+    expect(login.ok(), await login.text()).toBe(true);
+
+    let responseCode = 'cloud_plan_required';
+    await page.route('**/api/connectors', async route => {
+        if (route.request().method() !== 'POST' || route.request().postDataJSON().operation !== 'list')
+            return route.continue();
+        await route.fulfill({ status: 402, json: {
+            statusMessage: 'Cloud plan required', data: { code: responseCode },
+        } });
+    });
+    const locked = panel(page).getByRole('heading', { name: 'Cloud access required' });
+    const plan = panel(page).getByRole('link', { name: 'View Cloud plan' });
+    for (const { theme, width, height } of [
+        { theme: 'blank', width: 390, height: 844 },
+        { theme: 'retro', width: 1280, height: 900 },
+    ]) {
+        await page.setViewportSize({ width: 1280, height: 900 });
+        await page.goto('/chat');
+        await openConnectors(page);
+        if (theme === 'retro') {
+            await panel(page).getByRole('button', { name: 'Settings', exact: true }).click();
+            await panel(page).getByRole('button', { name: /^Appearance/ }).click();
+            await panel(page).getByRole('tab', { name: 'Theme', exact: true }).click();
+            await panel(page).locator('#dashboard-theme-btn-retro').click();
+            await panel(page).getByRole('button', { name: 'Connectors', exact: true }).click();
+        }
+        await page.setViewportSize({ width, height });
+        await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+        await expect(locked).toBeVisible();
+        await expect(plan).toHaveAttribute('href', '/billing');
+        await expect(panel(page).getByRole('button', { name: 'Add a custom connector' })).toHaveCount(0);
+        await panel(page).screenshot({ path: testInfo.outputPath('connectors-locked-' + theme + '.png') });
+    }
+
+    // An identical message with a different code must stay an ordinary error.
+    responseCode = 'other_policy';
+    await page.goto('/chat');
+    await openConnectors(page);
+    await expect(panel(page).getByRole('alert')).toHaveText('Cloud plan required');
+    await expect(plan).toHaveCount(0);
+});
 
 test('Smart tool routing executes built-in and plugin tools in real Cloud background jobs', async ({ page, baseURL }) => {
     test.setTimeout(60_000);
@@ -365,7 +418,7 @@ test.describe('Cloud Add', () => {
         const settings = panel(page).getByRole('group', { name: label, exact: true });
         const action = settings.getByRole('combobox', { name: 'Search notes' });
         await expect(settings.getByRole('status').getByText('Ready', { exact: true })).toBeVisible();
-        await expect(action).toHaveValue('auto');
+        await expect(action).toHaveText('Runs automatically');
         const connected = await entries();
         expect(connected).toHaveLength(1);
         expect(connected[0]?.id).toBe(id);
@@ -440,7 +493,7 @@ test.describe('Cloud Add', () => {
         const settings = panel(page).getByRole('group', { name: label, exact: true });
         const ready = settings.getByRole('status').getByText('Ready', { exact: true });
         await expect(ready).toBeVisible();
-        await expect(settings.getByRole('combobox', { name: 'Read public notes' })).toHaveValue('auto');
+        await expect(settings.getByRole('combobox', { name: 'Read public notes' })).toHaveText('Runs automatically');
         await captureCloudAdd(page, 'success', ready);
         await button(page, 'Back to Connectors').click();
         await expect(panel(page).getByRole('group', { name: label, exact: true })).toHaveCount(1);
@@ -626,16 +679,15 @@ test('Cloud connectors keep separate accounts and recover custody without browse
         await expect(row(page).getByText('Not used yet', { exact: true })).toBeVisible();
         await row(page).getByRole('button', { name: 'Configure Team Notes' }).click();
         // The first successful check turns on every read.
-        await expect(row(page).getByRole('combobox', { name: 'Search notes' })).toHaveValue('auto');
-        await expect(row(page).getByRole('combobox', { name: 'Read private notes' })).toHaveValue('auto');
+        await expect(row(page).getByRole('combobox', { name: 'Search notes' })).toHaveText('Runs automatically');
+        await expect(row(page).getByRole('combobox', { name: 'Read private notes' })).toHaveText('Runs automatically');
         await expect(row(page).getByRole('combobox', { name: /Send invitations/ })).toHaveCount(0);
         expect(await operation('calendar-hint', { readOnly: 'false' })).toBe(true);
         await row(page).getByRole('button', { name: 'Test Team Notes' }).click();
-        await expect(row(page).getByRole('combobox', { name: /Send invitations/ })).toHaveValue('ask');
+        await expect(row(page).getByRole('combobox', { name: /Send invitations/ })).toHaveText('Ask first');
         // Reads start on; the owner turns Find times off to prove proposals respect it.
         const findTimes = row(page).getByRole('combobox', { name: 'Find times', exact: true });
-        await findTimes.selectOption('off');
-        await expect(findTimes).toHaveValue('off');
+        await choosePermission(findTimes, 'Disabled');
 
         const alice = await member('alice');
         const bob = await member('bob');
@@ -648,7 +700,7 @@ test('Cloud connectors keep separate accounts and recover custody without browse
         expect((await connector(page.context(), { operation: 'test', id: (await status(page)).id })).ok()).toBe(true);
         expect((await status(page)).revision).toBe(initialRevision);
         await alice.getByRole('link', { name: 'Continue as alice' }).click();
-        await expect(alice).toHaveURL(/connector-sign-in=connected/);
+        await expect(alice.getByText(name + ' connected', { exact: true })).toBeVisible();
         await openConnectors(alice);
         await signInConnector(bob, 'bob');
         await connectorScreenshots(alice, 'cloud-dashboard', row(alice).getByText('Signed in as alice at Team Notes', { exact: true }));
@@ -781,8 +833,7 @@ test('Cloud connectors keep separate accounts and recover custody without browse
         }
         await refuseCalendar('while Find times is disabled');
         await openSettings(page, name);
-        await findTimes.selectOption('auto');
-        await expect(findTimes).toHaveValue('auto');
+        await choosePermission(findTimes, 'Runs automatically');
         const settledChecks = await finished(alice).count();
         await alice.reload();
         await expect(finished(alice)).toHaveCount(settledChecks);
@@ -995,6 +1046,63 @@ test('Cloud members sign in without a client ID and reuse the workspace registra
         }) });
     } finally {
         await member.context().close();
+    }
+});
+
+test('OAuth return confirms the saved connection in chat even when the redirect lacks an app session', async ({ page, playwright, baseURL }) => {
+    test.skip(!fixture || !control, 'Requires the disposable Cloud connector harness.');
+    const origin = new URL(baseURL!).origin;
+    const login = await page.request.post('/api/basic-auth/sign-in', {
+        headers: { origin, 'x-or3-cloud-intent': 'mutation' }, data: { email: ownerEmail, password },
+    });
+    expect(login.ok()).toBe(true);
+    await page.goto('/chat');
+    await openConnectors(page);
+    const label = 'OAuth Return Notes';
+    const details = panel(page);
+    await details.getByRole('button', { name: /Add a custom connector/ }).click();
+    await details.getByLabel('Name', { exact: true }).fill(label);
+    await details.getByLabel('Web address', { exact: true }).fill(fixture + '/mcp');
+    await details.getByRole('button', { name: /sign-in settings/i }).click();
+    await details.getByLabel('Sign-in client ID').fill('fixture-client');
+    await details.getByLabel('I trust this service', { exact: true }).check();
+    await button(page, 'Add ' + label).click();
+    await expect(button(page, 'Sign in to ' + label)).toBeFocused();
+
+    const returnWithoutAppSession = await playwright.request.newContext();
+    try {
+        const callback = origin + '/api/connectors/oauth?';
+        const isCallback = (url: URL) => url.href.startsWith(callback);
+        await page.route(isCallback, async route => {
+            const cookies = await page.context().cookies(origin);
+            const cookie = cookies.filter(({ name }) => name.startsWith('or3-connector-local-'))
+                .map(({ name, value }) => name + '=' + value).join('; ');
+            expect(cookie).not.toBe('');
+            const response = await returnWithoutAppSession.get(route.request().url(), { headers: { cookie }, maxRedirects: 0 });
+            expect(response.status()).toBe(303);
+            expect(response.headers().location).toMatch(/^\/chat\?connector-sign-in=pending&/);
+            expect(response.headers().location).not.toContain('code=');
+            expect(response.headers()['set-cookie']).toMatch(/HttpOnly/i);
+            await route.fulfill({ response });
+        });
+        await button(page, 'Sign in to ' + label).click();
+        await page.getByRole('link', { name: 'Continue as owner' }).click();
+        await expect(page.getByText(label + ' connected', { exact: true })).toBeVisible();
+        await expect(page).toHaveURL(origin + '/chat');
+        await page.unroute(isCallback);
+        await openConnectors(page);
+        const connection = details.getByRole('group', { name: label, exact: true });
+        await expect(connection.getByRole('status').getByText('Ready', { exact: true })).toBeVisible();
+        await expect(connection.getByText('Signed in as owner at Team Notes', { exact: true })).toBeVisible();
+        await connection.getByRole('button', { name: 'Configure ' + label }).click();
+        await expect(details.getByRole('combobox', { name: 'Search notes', exact: true })).toBeVisible();
+
+        // Failed return notices belong to chat too, even when the dashboard is closed.
+        await page.goto('/chat?connector-sign-in=vault-unavailable');
+        await expect(page.getByText('Couldn’t save the connector sign-in', { exact: true })).toBeVisible();
+        await expect(page).toHaveURL(origin + '/chat');
+    } finally {
+        await returnWithoutAppSession.dispose();
     }
 });
 
@@ -1456,9 +1564,6 @@ test('Cloud members use anonymous connectors without opening credential custody'
         expect(await observe('inspect', { user: user.id, workspace: workspace.id, id: publicId })).toBeNull();
         const current = await connection(owner, publicId);
         const draft = current.actions.find((action: { name: string }) => action.name === 'save_draft');
-        const post = current.actions.find((action: { name: string }) => action.name === 'create_post');
-        expect((await owner.connector({ operation: 'permission', id: publicId, revision: current.revision,
-            name: post.name, mode: 'auto' })).status()).toBe(403);
         expect((await owner.connector({ operation: 'permission', id: publicId, revision: current.revision,
             name: draft.name, mode: 'ask' })).ok()).toBe(true);
         const askRevision = (await connection(owner, publicId)).revision;
@@ -1475,8 +1580,10 @@ test('Cloud members use anonymous connectors without opening credential custody'
         await send(member, 'Create a public post');
         await expect(button(member, 'Allow once')).toBeEnabled();
         await expect(button(member, 'Stop generation')).toBeVisible();
-        await expect(button(member, 'Always allow')).toHaveCount(0);
-        await button(member, 'Don’t allow').click();
+        // A high-impact tool asks first by default, but people can still choose to allow it.
+        await expect(button(member, 'Always allow')).toBeEnabled();
+        await expect(member.getByText('Always allow remembers this tool for your chats.')).toBeVisible();
+        await button(member, 'Deny').click();
         await done(member);
         await expect(message(member, 'You declined this action.')).toBeVisible();
 
@@ -1629,14 +1736,14 @@ test('Cloud members use anonymous connectors without opening credential custody'
             const beforeStale = (await observe()).mcpRequests;
             const staleCall = await currentMember.connector({ ...callPublic, revision: admitted.revision });
             expect(staleCall.status()).toBe(409);
-            expect((await staleCall.json()).statusMessage).toMatch(/connector changed.*review/i);
+            expect((await staleCall.json()).statusMessage).toMatch(/connector was updated/i);
 
             const staleReview = member.waitForResponse(response => new URL(response.url()).pathname === '/api/connectors'
                 && response.request().postDataJSON()?.operation === 'review-action');
             await button(member, 'Allow once').click();
             const refused = await staleReview;
             expect(refused.status()).toBe(409);
-            expect((await refused.json()).statusMessage).toMatch(/connector changed.*review/i);
+            expect((await refused.json()).statusMessage).toMatch(/connector was updated/i);
             await expect(button(member, 'Stop generation')).toHaveCount(0);
             const afterStale = (await observe()).mcpRequests;
             expect(afterStale).toBe(beforeStale);
@@ -1658,5 +1765,105 @@ test('Cloud members use anonymous connectors without opening credential custody'
         }) });
     } finally {
         await member.context().close();
+    }
+});
+
+test('Connector files · sends a chat photo only to an upload address the connector returned, and shows returned images', async ({ page, baseURL }, info) => {
+    test.skip(!fixture || !control, 'Requires the disposable Cloud connector harness.');
+    const origin = new URL(baseURL!).origin;
+    const mutation = { origin, 'x-or3-cloud-intent': 'mutation' };
+    const login = await page.request.post('/api/basic-auth/sign-in', { headers: mutation, data: { email: ownerEmail, password } });
+    expect(login.ok(), await login.text()).toBe(true);
+    const { session } = await (await page.request.get('/api/auth/session')).json();
+    const headers = { ...mutation, 'x-or3-account': JSON.stringify([session.provider, session.user.id, session.workspace.id]) };
+    const connector = (data: Record<string, unknown>) => page.request.post('/api/connectors', { headers, data });
+    const observe = async (query = '') => (await page.request.get(fixture + '/control' + query,
+        { headers: { 'x-fixture-control': control } })).json();
+    const added = await connector({ operation: 'add', name: 'Design Files', url: fixture + '/mcp-files', signIn: 'none' });
+    expect(added.ok(), await added.text()).toBe(true);
+    const { id } = await added.json();
+    try {
+        expect((await connector({ operation: 'test', id })).ok()).toBe(true);
+        const listed = (await (await connector({ operation: 'list' })).json()).connectors.find((entry: { id: string }) => entry.id === id);
+        // The app's own upload action joins the service's tools because one of them mentions uploads.
+        expect(listed.actions.map((action: { name: string }) => action.name)).toEqual(['create_upload_url', 'preview_design', 'get_design_pages', 'or3:send_file']);
+
+        await page.goto('/chat');
+        await page.getByRole('tabpanel').getByRole('button', { name: 'Settings', exact: true }).click();
+        await button(page, /^Plugins & Connectors/).click();
+        await page.getByRole('switch', { name: 'Use Design Files in this chat' }).click();
+        await button(page, 'Close chat settings').click();
+        const photo = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN1sAAAAASUVORK5CYII=', 'base64');
+        const photoHash = (await import('node:crypto')).createHash('sha256').update(photo).digest('hex');
+        const chooser = page.waitForEvent('filechooser');
+        await button(page, 'Add attachments').click();
+        await (await chooser).setFiles({ name: 'photo.png', mimeType: 'image/png', buffer: photo });
+        const uploadsBefore = (await observe()).uploads.length;
+        const sendText = async (text: string) => {
+            await page.getByRole('textbox', { name: 'Message input' }).fill(text);
+            await button(page, 'Send message').click();
+        };
+        const approval = page.locator('section[aria-label="Design Files · Send a chat file"]').last();
+
+        // First upload: the card shows the file and where it goes, then sends once.
+        await sendText('Send my photo to Design Files.');
+        await expect(approval.getByText('photo.png', { exact: false })).toBeVisible();
+        await expect(approval.getByText('127.0.0.1', { exact: true })).toBeVisible();
+        const shot = (name: string, target: Page | Locator = page) => target.screenshot({ path: resolve('test-results/connector-files', name + '.png') })
+            .then(body => info.attach(name, { body, contentType: 'image/png' }));
+        await shot('1-upload-approval-card', approval);
+        await shot('2-upload-approval-chat');
+        await button(page, 'Allow once').click();
+        await expect(message(page, 'Uploaded the photo as MEDIA_' + (uploadsBefore + 1) + '.')).toBeVisible();
+        await shot('3-upload-finished');
+        let { uploads } = await observe();
+        expect(uploads.slice(uploadsBefore)).toEqual([{ sha256: photoHash, contentType: 'application/octet-stream', hasAuthorization: false }]);
+
+        // Always allow covers this destination host for later uploads.
+        await sendText('Send my photo to Design Files again.');
+        await expect(button(page, 'Always allow')).toBeEnabled();
+        await button(page, 'Always allow').click();
+        await expect(message(page, 'Uploaded the photo as MEDIA_' + (uploadsBefore + 2) + '.')).toBeVisible();
+        await sendText('Send my photo to Design Files a third time.');
+        await expect(message(page, 'Uploaded the photo as MEDIA_' + (uploadsBefore + 3) + '.')).toBeVisible();
+        await expect(button(page, 'Allow once')).toHaveCount(0);
+        ({ uploads } = await observe());
+        expect(uploads.slice(uploadsBefore).map((upload: { sha256: string }) => upload.sha256)).toEqual([photoHash, photoHash, photoHash]);
+
+        // An address the connector never returned is refused before any byte leaves the app, even with Always allow.
+        await sendText('Send my photo to an invented address with Design Files.');
+        await expect(message(page, 'Invented upload finished.')).toBeVisible();
+        expect((await observe()).uploads).toHaveLength(uploadsBefore + 3);
+        expect(await observe('?action=model-saw&text=' + encodeURIComponent('upload address this connector returned in this chat'))).toBe(true);
+        // The refused call's card says why, instead of staying blank.
+        await expect(page.getByText('Send files only to an upload address this connector returned', { exact: false }).last()).toBeVisible();
+        await shot('4-invented-address-refused');
+
+        // A reply larger than the old 512 KB limit carries an image, which the card shows.
+        await sendText('Show the design preview from Design Files.');
+        await expect(message(page, 'Preview shown.')).toBeVisible();
+        const preview = page.getByRole('img', { name: 'Design preview' });
+        await expect(preview).toBeVisible();
+        expect(await preview.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(320);
+        await preview.scrollIntoViewIfNeeded();
+        await shot('5-connector-image');
+
+        // Previews returned as links are fetched and shown too. The read runs without approval even though its
+        // description mentions comments and replies, and the link that fails is skipped.
+        await sendText('Show the design page thumbnails from Design Files.');
+        await expect(message(page, 'Pages shown.')).toBeVisible();
+        const thumbnail = page.getByRole('img', { name: 'Image 1 from the connector' });
+        await expect(thumbnail).toBeVisible();
+        expect(await thumbnail.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(240);
+        await expect(page.getByRole('img', { name: 'Image 2 from the connector' })).toHaveCount(0);
+        await expect(button(page, 'Allow once')).toHaveCount(0);
+        await thumbnail.scrollIntoViewIfNeeded();
+        await shot('6-linked-thumbnail');
+        await info.attach('connector-observations', { contentType: 'application/json', body: JSON.stringify({
+            uploads: uploads.slice(uploadsBefore), refusedInventedAddress: true, previewShown: true, linkedThumbnailShown: true,
+        }) });
+    } finally {
+        const current = (await (await connector({ operation: 'list' })).json()).connectors.find((entry: { id: string }) => entry.id === id);
+        if (current) expect((await connector({ operation: 'remove', id, revision: current.revision })).ok()).toBe(true);
     }
 });

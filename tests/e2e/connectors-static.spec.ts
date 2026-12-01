@@ -1,5 +1,5 @@
 import { resolve } from 'node:path';
-import { expect, test as base, type Page, type Request, type Route, type TestInfo } from '@playwright/test';
+import { expect, test as base, type Locator, type Page, type Request, type Route, type TestInfo } from '@playwright/test';
 import { connectorScreenshots } from './fixtures/connector-status-screenshots';
 import { sseFrame, toolHistoryError, toolResponse } from './fixtures/chat-tool-script';
 
@@ -18,6 +18,20 @@ type RequestBody = {
 };
 type Reply = (route: Route, body: RequestBody) => Promise<void>;
 
+/** Permission menus are Nuxt UI selects, not native ones. */
+const permissionLabels = { auto: 'Runs automatically', ask: 'Ask first', off: 'Disabled' } as const;
+async function choosePermission(select: Locator, mode: keyof typeof permissionLabels) {
+    await select.click();
+    await select.page().getByRole('option', { name: permissionLabels[mode], exact: true }).click();
+    await expect(select).toHaveText(permissionLabels[mode]);
+}
+/** Whether a permission menu offers running automatically. Opens the menu, then closes it. */
+async function expectAutomaticChoice(select: Locator, enabled: boolean) {
+    await select.click();
+    const choice = select.page().getByRole('option', { name: permissionLabels.auto, exact: true });
+    await (enabled ? expect(choice).toBeEnabled() : expect(choice).toBeDisabled());
+    await select.page().keyboard.press('Escape');
+}
 const fixtures = JSON.parse(process.env.CONNECTORS_E2E_FIXTURES ?? '{}') as Record<Fixture, string>;
 const key = process.env.CONNECTORS_E2E_KEY ?? '';
 const model = '~openai/gpt-luna-latest';
@@ -177,9 +191,14 @@ async function addConnector(page: Page, name: string, fixture: Fixture, sessionK
     const panel = dashboard(page);
     await connectDraft(page, name, fixtures[fixture], sessionKey);
     if (fixture === 'open' || fixture === 'keyed' || fixture === 'unlabelled' || fixture === 'instructions' || fixture.startsWith('routing-')) {
-        // A passing connect opens its settings with every read turned on.
+        // A passing connect opens its settings with every read turned on. An action the service doesn't label
+        // as read-only asks first until someone allows it; these tests allow it so later steps run unattended.
         await expect(row(page, name).getByRole('status').getByText('Ready', { exact: true })).toBeVisible();
-        await expect(row(page, name).getByRole('combobox', { name: 'Search notes' })).toHaveValue('auto');
+        const search = row(page, name).getByRole('combobox', { name: 'Search notes' });
+        if (fixture === 'unlabelled' || fixture === 'routing-other') {
+            await expect(search).toHaveText('Ask first');
+            await choosePermission(search, 'auto');
+        } else await expect(search).toHaveText('Runs automatically');
         await expect(row(page, name).getByText('Not used yet', { exact: true })).toBeVisible();
         await button(page, 'Back to Connectors').click();
         await expect(row(page, name).getByRole('button', { name: `Configure ${name}`, exact: true })).toBeVisible();
@@ -463,11 +482,11 @@ test('Permissions · live anonymous DeepWiki discovery', async ({ page, evidence
     await expect(row(page, service).getByRole('status').getByText('Ready', { exact: true })).toBeVisible();
     const choices = row(page, service).getByRole('combobox');
     await expect(choices).toHaveCount(3);
-    for (const choice of await choices.all()) await expect(choice).toHaveValue('auto');
+    for (const choice of await choices.all()) await expect(choice).toHaveText('Runs automatically');
     evidence.verify();
 });
 
-test('Permissions · unlabelled actions run by default and approval resumes the same reply', async ({ page, evidence }) => {
+test('Permissions · unlabelled actions ask first until allowed and approval resumes the same reply', async ({ page, evidence }) => {
     const service = 'Draft Notes';
     await evidence.launch();
     await openDashboard(page);
@@ -496,14 +515,14 @@ test('Permissions · unlabelled actions run by default and approval resumes the 
     await openDashboard(page);
     await button(page, 'Configure Draft Notes').click();
     const searchMode = row(page, service).getByRole('combobox', { name: 'Search notes' });
-    await searchMode.selectOption('ask');
-    await expect(searchMode).toHaveValue('ask');
+    await choosePermission(searchMode, 'ask');
     for (const name of ['Create a public post', 'Buy credits', 'Erase records', 'Pay invoice']) {
         const permission = row(page, service).getByRole('combobox', { name, exact: true });
-        await expect(permission).toHaveValue('ask');
-        await expect(permission.locator('option[value=auto]')).toBeDisabled();
+        await expect(permission).toHaveText('Ask first');
+        // High-impact actions ask first by default and can still be set to run automatically.
+        await expectAutomaticChoice(permission, true);
     }
-    await expect(row(page, service).getByRole('combobox', { name: 'List orders' })).toHaveValue('auto');
+    await expect(row(page, service).getByRole('combobox', { name: 'List orders' })).toHaveText('Ask first');
     await closeDashboard(page);
 
     const allowedAnswer = 'I found the launch time in the approved search.';
@@ -530,8 +549,8 @@ test('Permissions · unlabelled actions run by default and approval resumes the 
     const declinedAnswer = 'I left the service alone because you declined.';
     evidence.replies.push(request('decline'), assertToolResult('You declined this action.', declinedAnswer));
     await send(page, 'Search again.');
-    await expect(button(page, 'Don’t allow')).toBeEnabled();
-    await button(page, 'Don’t allow').click();
+    await expect(button(page, 'Deny')).toBeEnabled();
+    await button(page, 'Deny').click();
     await finished(page, declinedAnswer);
     expect(await evidence.counts('after decline', 'unlabelled')).toEqual(afterOnce);
 
@@ -582,7 +601,7 @@ test('Permissions · unlabelled actions run by default and approval resumes the 
     await finished(page, alwaysAnswer);
     await openDashboard(page);
     await button(page, 'Configure Draft Notes').click();
-    await expect(searchMode).toHaveValue('auto');
+    await expect(searchMode).toHaveText('Runs automatically');
     await closeDashboard(page);
     expect((await evidence.counts('after always allow', 'unlabelled')).call).toBe(before + 5);
 
@@ -636,12 +655,14 @@ test('A · per-chat opt-in, one saved source, and execution denial', async ({ pa
     const existing = await currentThread(page);
     const existingTab = page.getByRole('tab', { name: /^A chat created before adding Team/ });
 
+    // The fixture's counts are shared by every test in the run, so compare with this test's start.
+    const start = await evidence.counts('before dashboard Test');
     await openDashboard(page);
     await addConnector(page, team, 'open');
     const checked = await evidence.counts('after dashboard Test');
-    expect(checked.initialize).toBeGreaterThan(0);
-    expect(checked.list).toBeGreaterThan(0);
-    expect(checked.call).toBe(0);
+    expect(checked.initialize).toBeGreaterThan(start.initialize);
+    expect(checked.list).toBeGreaterThan(start.list);
+    expect(checked.call).toBe(start.call);
     await closeDashboard(page);
 
     await existingTab.click();
@@ -693,7 +714,7 @@ test('A · per-chat opt-in, one saved source, and execution denial', async ({ pa
     await expect(source.getByText('Friday launch decision', { exact: true })).toBeVisible();
     await expect(excerpt).toBeVisible();
     await expect(open).toHaveAttribute('href', sourceUrl);
-    expect((await evidence.counts('after answer and expansion')).call).toBe(1);
+    expect((await evidence.counts('after answer and expansion')).call).toBe(start.call + 1);
     await open.scrollIntoViewIfNeeded();
     await expect(replyText(page, decision)).toBeInViewport();
     await expect(excerpt).toBeInViewport();
@@ -714,7 +735,7 @@ test('A · per-chat opt-in, one saved source, and execution denial', async ({ pa
     await expect(source).toHaveCount(1);
     if (!(await open.isVisible())) await source.locator('summary').click();
     await expect(open).toHaveAttribute('href', sourceUrl);
-    expect((await evidence.counts('after saved chat reload')).call).toBe(1);
+    expect((await evidence.counts('after saved chat reload')).call).toBe(start.call + 1);
 
     await existingTab.click();
     await expect(page).toHaveURL(existing);
@@ -728,13 +749,12 @@ test('A · per-chat opt-in, one saved source, and execution denial', async ({ pa
     const rejection = requests[denied + 1]!.messages.at(-1);
     expect(rejection).toMatchObject({ role: 'tool', tool_call_id: 'disabled-read' });
     expect(JSON.stringify(rejection?.content)).toMatch(/not advertised|disabled/);
-    expect((await evidence.counts('after ungranted model call')).call).toBe(1);
+    expect((await evidence.counts('after ungranted model call')).call).toBe(start.call + 1);
     await expect(cards).toHaveCount(0);
     await openDashboard(page);
     await button(page, `Configure ${team}`).click();
     const readPermission = row(page, team).getByRole('combobox', { name: 'Search notes', exact: true });
-    await readPermission.selectOption('off');
-    await expect(readPermission).toHaveValue('off');
+    await choosePermission(readPermission, 'off');
     await closeDashboard(page);
     await picker(page);
     await expect(grant(page, team)).toBeDisabled();
@@ -1040,13 +1060,12 @@ async function addCalendar(page: Page, fixture: CalendarFixture, options: {
     // Reads start on and invitations always require review.
     const findTimes = card.getByRole('combobox', { name: 'Find times', exact: true });
     const send = card.getByRole('combobox', { name: 'Send invitations — asks you first', exact: true });
-    await expect(findTimes).toHaveValue('auto');
-    await expect(send).toHaveValue('ask');
-    await expect(send.locator('option[value=auto]')).toBeDisabled();
+    await expect(findTimes).toHaveText('Runs automatically');
+    await expect(send).toHaveText('Ask first');
+    await expectAutomaticChoice(send, false);
     if (options.writeOnly || options.askForTimes) {
         const mode = options.writeOnly ? 'off' : 'ask';
-        await findTimes.selectOption(mode);
-        await expect(findTimes).toHaveValue(mode);
+        await choosePermission(findTimes, mode);
     }
     await closeDashboard(page);
     await enable(page, calendarName);
@@ -1190,7 +1209,7 @@ test('Calendar · select, reload, edit, cancel, recheck and send once', async ({
     await expect(row(page, calendarName).locator('time')).toHaveAttribute('datetime', new Date(sent!).toISOString());
     await expect(row(page, team).getByText('Not used yet')).toBeVisible();
     await button(page, `Configure ${calendarName}`).click();
-    await expect(row(page, calendarName).getByRole('combobox', { name: 'Find times', exact: true })).toHaveValue('auto');
+    await expect(row(page, calendarName).getByRole('combobox', { name: 'Find times', exact: true })).toHaveText('Runs automatically');
     evidence.receipt.notes.lastUse = { previewUse, rechecked, sent, reopened: sent, otherConnection: null };
     expect(await evidence.counts('after reopening sent invitation', 'calendar')).toEqual(booked);
     evidence.verify();
@@ -1311,7 +1330,7 @@ test('Calendar · model proposal and lost reply recover without resending', asyn
     await openDashboard(page);
     await testFromList(page, calendarName);
     await button(page, `Configure ${calendarName}`).click();
-    await expect(row(page, calendarName).getByRole('combobox', { name: 'Find times', exact: true })).toHaveValue('auto');
+    await expect(row(page, calendarName).getByRole('combobox', { name: 'Find times', exact: true })).toHaveText('Runs automatically');
     await expect(row(page, calendarName).getByRole('combobox', { name: /^Send invitations/ })).toHaveCount(0);
     expect((await evidence.counts('after testing the changed calendar again', fixture)).calendar).toEqual(recovered.calendar);
     expect(await calendarLastUse(page, fixture)).toBe(foundAt);
@@ -1447,8 +1466,7 @@ test('Calendar · proposals honor read grants and private drafts require a conne
     await openDashboard(page);
     await button(page, `Configure ${calendarName}`).click();
     const findTimes = row(page, calendarName).getByRole('combobox', { name: 'Find times', exact: true });
-    await findTimes.selectOption('auto');
-    await expect(findTimes).toHaveValue('auto');
+    await choosePermission(findTimes, 'auto');
     await closeDashboard(page);
     const granted = await evidence.counts('with Find times enabled', fixture);
     evidence.replies.push(calendarCall(/Propose an invitation/, 'malformed-slot', { ...people, slotId: 'bad slot!' }),
@@ -1829,12 +1847,11 @@ if (process.env.OR3_CONNECTORS_LIVE_PRESET === 'true') test('Preset · search Mi
     // The preset opens the same form; the person still confirms trust and connects.
     await dashboard(page).getByLabel('I trust this service', { exact: true }).check();
     await button(page, 'Connect Microsoft Learn').click();
-    await expect(row(page, service).getByRole('combobox', { name: 'Search Microsoft documentation', exact: true })).toHaveValue('auto');
+    await expect(row(page, service).getByRole('combobox', { name: 'Search Microsoft documentation', exact: true })).toHaveText('Runs automatically');
     for (const label of ['Find code examples', 'Read a documentation page']) {
         const action = row(page, service).getByRole('combobox', { name: label, exact: true });
         if (await action.count()) {
-            await action.selectOption('off');
-            await expect(action).toHaveValue('off');
+            await choosePermission(action, 'off');
         }
     }
     await expect(row(page, service).getByText('Not used yet')).toBeVisible();
@@ -1907,7 +1924,7 @@ test('Preset · split panes wait for restored drafts and preserve edits', async 
     await dashboard(page).getByRole('button', { name: /Find answers in Microsoft documentation/ }).click();
     await dashboard(page).getByLabel('I trust this service', { exact: true }).check();
     await button(page, 'Connect Microsoft Learn').click();
-    await expect(row(page, service).getByRole('combobox', { name: 'Search notes' })).toHaveValue('auto');
+    await expect(row(page, service).getByRole('combobox', { name: 'Search notes' })).toHaveText('Runs automatically');
     await closeDashboard(page);
     const panes = page.locator('.chat-container-root:visible');
     const pane = (index: number) => panes.nth(index);

@@ -12,7 +12,8 @@ import { classifyConnectorAction } from '~/utils/connectors/action-policy';
 import { connectorToolParameters } from '~/utils/connectors/tool-parameters';
 import { asConnectorRecord, CONNECTOR_ACTION_TIMEOUT_MS, ConnectorRequestError, withMcpSession, type McpSession } from '~/utils/connectors/mcp-client';
 import { microsoftLearn } from '~/utils/connectors/preset';
-import { CONNECTOR_TOOL_PREFIX, isConnectorToolName, readConnectorResult, serializeConnectorResult } from '~/utils/connectors/connector-result';
+import { CONNECTOR_TOOL_PREFIX, connectorImages, isConnectorToolName, readConnectorResult, serializeConnectorResult } from '~/utils/connectors/connector-result';
+import { saveConnectorImages } from '~/utils/connectors/chat-files';
 import { calendarModelResult, calendarOperation, calendarProposalParameters, checkedCalendarReply, readCalendarResult,
     type CalendarTarget } from '~/utils/connectors/calendar-actions';
 import { bindCalendarCredential, discardLegacyCalendarFingerprint, readCalendarCredentialTag } from '~/utils/connectors/calendar-credential-binding';
@@ -20,7 +21,7 @@ import { bookCalendarInvitation, calendarWritePrefix, findCalendarInvitation, ty
 import { onConnectorWriteDispatched, withConnectorReview, type ConnectorReviewContext } from '~/utils/connectors/action-review';
 import { captureWorkspaceOperation } from '~/utils/chat/workspace-access';
 import { containsConnectorKey } from '~/utils/connectors/credential-echo';
-import { CONNECTOR_GRANT_PREFIX } from '~~/shared/chat/connector-tool-names';
+import { CONNECTOR_GRANT_PREFIX, DEVICE_CONNECTOR_TOOL_PREFIX, isDeviceConnectorToolName } from '~~/shared/chat/connector-tool-names';
 import { toolDefinitionEquals } from '~~/shared/chat/tool-policy';
 import { validateToolDefinition, type JsonSchemaObject } from '~~/shared/chat/tool-schema';
 import { createRuntimeUuid } from '~~/shared/runtime-id';
@@ -29,6 +30,25 @@ export type ConnectorTestStatus = 'ready' | ConnectorRequestError['status'] | Cl
 export type ConnectorStatus = 'untested' | 'disconnected' | ConnectorTestStatus;
 
 const storagePrefix = 'or3.connectors.';
+// Separate from anonymous/static storage, which is scoped to the browser origin.
+const deviceStoragePrefix = 'or3.device-connectors.';
+interface DeviceScope {
+    ownerKey: string;
+    workspaceId: string;
+    recheck: () => Promise<boolean>;
+}
+let deviceScope: DeviceScope | undefined;
+const namespace = () => deviceScope ? deviceStoragePrefix + encodeURIComponent(deviceScope.ownerKey) + ':' : storagePrefix;
+const workspaceAllowed = (workspaceId: string | null) =>
+    deviceScope ? deviceScope.workspaceId === workspaceId && getActiveWorkspaceId() === workspaceId
+        : workspaceId === null || workspaceId === 'local';
+
+async function requireCurrentDeviceScope() {
+    const scope = deviceScope;
+    if (scope && (!workspaceAllowed(scope.workspaceId) || !await scope.recheck() || scope !== deviceScope || !workspaceAllowed(scope.workspaceId))) {
+        throw new Error('Device connectors are not available for this chat.');
+    }
+}
 const validActionName = /^[A-Za-z0-9_.-]{1,128}$/;
 const actionSchema = z.object({
     name: z.string().regex(validActionName),
@@ -106,7 +126,7 @@ const connectors = computed(() => Array.from(saved.values(), entry => ({
     selectedActions: [...entry.selectedActions],
     actions: entry.actions.map(action => ({
         name: action.name, label: action.label, toolName: action.toolName, description: action.description,
-        write: action.calendar === 'calendar-invitation', mode: connectorPermission(entry, action),
+        write: action.calendar === 'calendar-invitation', readOnly: action.readOnly, mode: connectorPermission(entry, action),
         alwaysAsk: mustAskConnectorAction(action), personalAuto: false, workspaceMode: connectorPermission(entry, action),
     })),
     canEnable: eligible(entry), retired: false,
@@ -121,11 +141,14 @@ export function missingConnectorKeys(preferences: ChatToolPreferences) {
 }
 
 function readStored(id: string): SavedConnector | undefined {
-    const value = localStorage.getItem(storagePrefix + id);
+    const value = localStorage.getItem(namespace() + id);
     if (!value) return;
     try {
         const result = connectorSchema.safeParse(JSON.parse(value));
-        if (result.success && result.data.id === id) return result.data;
+        if (result.success && result.data.id === id &&
+            result.data.actions.every(action => deviceScope ? isDeviceConnectorToolName(action.toolName) && !action.calendar && isConnectorRead(action)
+                : !isDeviceConnectorToolName(action.toolName)) &&
+            (!deviceScope || result.data.url.startsWith('https://'))) return result.data;
     } catch { return; }
 }
 
@@ -138,7 +161,7 @@ function requireSaved(id: string): SavedConnector {
 function save(entry: SavedConnector, changeRevision = true) {
     if (changeRevision) entry = { ...entry, revision: createRuntimeUuid() };
     try {
-        localStorage.setItem(storagePrefix + entry.id, JSON.stringify(entry));
+        localStorage.setItem(namespace() + entry.id, JSON.stringify(entry));
     } catch {
         throw new Error('Could not save connector settings on this device.');
     }
@@ -151,8 +174,9 @@ class StaleConnectorSettings extends Error {
 }
 
 function withStoredEntry<T>(id: string, operation: (current: SavedConnector | undefined) => T) {
-    return navigator.locks.request(storagePrefix + id, () => {
-        if (!supported.value) throw new Error('Connectors are unavailable on this site.');
+    const scope = deviceScope;
+    return navigator.locks.request(namespace() + id, () => {
+        if (!supported.value || scope !== deviceScope || (scope && !workspaceAllowed(scope.workspaceId))) throw new Error('Connectors are unavailable on this site.');
         return operation(readStored(id));
     });
 }
@@ -243,6 +267,7 @@ function discoverActions(entry: SavedConnector, value: unknown[], key?: string, 
         const policy = classifyConnectorAction(raw);
         if (!policy || echoesKey(raw)) continue;
         const { calendar, readOnly, alwaysAsk } = policy;
+        if (deviceScope && (calendar || !isConnectorRead(policy))) continue;
         const title = calendar === 'calendar-invitation' ? 'Send invitations'
             : raw.title ?? asConnectorRecord(raw.annotations)?.title;
         const words = name.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_.-]+/g, ' ').trim();
@@ -250,7 +275,7 @@ function discoverActions(entry: SavedConnector, value: unknown[], key?: string, 
             words ? words[0]!.toUpperCase() + words.slice(1) : 'Search').slice(0, 120);
         const parsed = actionSchema.safeParse({
             name, label,
-            toolName: previous.get(name) ?? CONNECTOR_TOOL_PREFIX + createRuntimeUuid(),
+            toolName: previous.get(name) ?? (deviceScope ? DEVICE_CONNECTOR_TOOL_PREFIX : CONNECTOR_TOOL_PREFIX) + createRuntimeUuid(),
             description: typeof raw.description === 'string' ? raw.description.slice(0, 2000) : label,
             parameters: connectorToolParameters(raw.inputSchema), calendar, readOnly, alwaysAsk,
         });
@@ -280,7 +305,10 @@ function syncRegistrations(id: string, entry?: SavedConnector) {
         const tool = useToolRegistry().registerTool({ ...definition, ui: { ...definition.ui, category: entry.name } }, async (args, context) => {
             const { threadId, workspaceId } = context;
             const unavailable = () => new Error('This connector is unavailable for this chat.');
-            if (!threadId || (workspaceId !== null && workspaceId !== 'local')) throw unavailable();
+            if (!threadId || !workspaceAllowed(workspaceId) || (deviceScope && context.projectId)) throw unavailable();
+            const scope = deviceScope;
+            if (scope) await requireCurrentDeviceScope();
+            if (scope !== deviceScope || !workspaceAllowed(workspaceId)) throw unavailable();
             const db = getDb();
             const generation = getWorkspaceGeneration();
             const storedAtStart = readStored(id);
@@ -346,9 +374,14 @@ function syncRegistrations(id: string, entry?: SavedConnector) {
                         }, signal, () => assertGrant(assertReadPolicy));
                     }
                     if (!action.calendar) {
-                        result = await withAction(async session => serializeConnectorResult(await session.call(action.name, args, beforeDispatch), key,
-                            current.url === microsoftLearn.url &&
-                            (action.name === 'microsoft_docs_search' || action.name === 'microsoft_code_sample_search')));
+                        result = await withAction(async session => {
+                            const reply = await session.call(action.name, args, beforeDispatch);
+                            const images = await connectorImages(reply);
+                            const serialized = serializeConnectorResult(reply, key, current.url === microsoftLearn.url &&
+                                (action.name === 'microsoft_docs_search' || action.name === 'microsoft_code_sample_search'), images);
+                            await saveConnectorImages(images);
+                            return serialized;
+                        });
                     } else {
                         const write = current.actions.find(item => item.calendar === 'calendar-invitation'
                             && current.selectedActions.includes(item.name));
@@ -433,7 +466,7 @@ function syncRegistrations(id: string, entry?: SavedConnector) {
             workflowPolicy: isConnectorRead(action) ? { sideEffect: 'none' } : undefined,
             available: context => {
                 const current = saved.get(id);
-                if (!supported.value || (context.workspaceId !== null && context.workspaceId !== 'local') ||
+                if (!supported.value || !workspaceAllowed(context.workspaceId) ||
                     current?.grant !== entry.grant || needsKey(current)) return false;
                 const stored = readStored(id);
                 return Boolean(stored && approved(stored) && !needsKey(stored) &&
@@ -538,7 +571,8 @@ function applyEntry(id: string, entry?: SavedConnector) {
 }
 
 /** Client plugin owns registration and the lifetime of all in-memory credentials. */
-export function startConnectors(authEnabled: boolean) {
+export function startConnectors(authEnabled: boolean, scope?: DeviceScope) {
+    deviceScope = scope;
     function clear() {
         supported.value = false;
         for (const id of saved.keys()) applyEntry(id);
@@ -547,14 +581,17 @@ export function startConnectors(authEnabled: boolean) {
         clear();
         ready.value = false;
         storageError.value = '';
-        supported.value = !authEnabled && getActiveWorkspaceId() === null && Boolean(navigator.locks);
+        supported.value = Boolean(navigator.locks) && (scope
+            ? deviceScope === scope && workspaceAllowed(scope.workspaceId)
+            : !authEnabled && getActiveWorkspaceId() === null);
+        const prefix = namespace();
         if (supported.value) {
             try {
                 for (const key of Object.keys(localStorage)) {
-                    if (key.startsWith(storagePrefix) || key.startsWith(calendarWritePrefix))
+                    if (!scope && (key.startsWith(prefix) || key.startsWith(calendarWritePrefix)))
                         discardLegacyCalendarFingerprint(key);
-                    if (!key.startsWith(storagePrefix)) continue;
-                    const id = key.slice(storagePrefix.length);
+                    if (!key.startsWith(prefix)) continue;
+                    const id = key.slice(prefix.length);
                     applyEntry(id, readStored(id));
                 }
             } catch { storageError.value = 'Could not load connectors saved on this device.'; }
@@ -564,8 +601,8 @@ export function startConnectors(authEnabled: boolean) {
     function onStorage(event: StorageEvent) {
         if (!supported.value || event.storageArea !== localStorage) return;
         if (event.key === null) load();
-        else if (event.key.startsWith(storagePrefix)) {
-            const id = event.key.slice(storagePrefix.length);
+        else if (event.key.startsWith(namespace())) {
+            const id = event.key.slice(namespace().length);
             const entry = readStored(id);
             const previous = saved.get(id);
             if (entry?.requiresKey && !entry.credentialFingerprint && previous && entryRevision(previous) !== entryRevision(entry))
@@ -580,6 +617,7 @@ export function startConnectors(authEnabled: boolean) {
         unsubscribe();
         window.removeEventListener('storage', onStorage);
         clear();
+        if (deviceScope === scope) deviceScope = undefined;
         ready.value = false;
     };
 }
@@ -601,7 +639,7 @@ function saveConnector(input: ConnectorInput & { id?: string; revision?: string 
     const name = input.name.trim();
     const url = normalizeAddress(input.url);
     if (!name || name.length > 120) throw new Error('Enter a name of up to 120 characters.');
-    if (!url) throw new Error('Enter a secure web address without a key or other details in the address.');
+    if (!url || (deviceScope && !url.startsWith('https://'))) throw new Error('Enter a secure web address without a key or other details in the address.');
     const key = parseKey(input.key);
     const fields = [input.name, input.url, name, url];
     const write = (previous?: SavedConnector) => {
@@ -651,6 +689,12 @@ async function check(id: string, input: { key?: string; revision?: string } = {}
     const controller = new AbortController();
     try {
         const entry = expectEntry(id, input.revision);
+        const scope = deviceScope;
+        if (scope) {
+            await requireCurrentDeviceScope();
+            if (scope !== deviceScope) return null;
+            expectEntry(id, entryRevision(entry));
+        }
         const retainedKey = keys.get(id);
         const key = input.key === undefined ? retainedKey : parseKey(input.key);
         const fields = [entry.url, entry.name];
@@ -720,7 +764,7 @@ async function disconnect(id: string, revision?: string) {
 
 async function removeConnector(id: string, revision?: string) {
     await withCurrentEntry(expectEntry(id, revision), () => {
-        try { localStorage.removeItem(storagePrefix + id); }
+        try { localStorage.removeItem(namespace() + id); }
         catch { throw new Error('Could not remove this connector from this device.'); }
         applyEntry(id);
     });
@@ -733,6 +777,7 @@ export function useConnectors() {
         supported: computed(() => cloudMode.value ? cloud.supported.value : supported.value),
         ready: computed(() => cloudMode.value ? cloud.ready.value : ready.value),
         error: computed(() => cloudMode.value ? cloud.error.value : storageError.value),
+        cloudPlanRequired: computed(() => cloudMode.value && cloud.cloudPlanRequired.value),
         connectors: computed(() => cloudMode.value ? cloud.list.value : connectors.value),
         pickerConnectors: computed(() => cloudMode.value ? cloud.list.value.filter(row => !row.retired) : pickerConnectors.value),
         addCloudConnector: cloud.add, renameCloudConnector: cloud.rename, undoAutomaticApproval: cloud.undoAutomaticApproval,

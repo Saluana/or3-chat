@@ -27,7 +27,7 @@ export async function connectorFetch(url: URL, init: RequestInit = {},
         const signal = mcp && init.signal ? init.signal
             : AbortSignal.any([...(init.signal ? [init.signal] : []), AbortSignal.timeout(8_000)]);
         const response = await safeFetch(url, {
-            method: init.method, body: typeof init.body === 'string' ? init.body : undefined,
+            method: init.method, body: typeof init.body === 'string' || init.body instanceof Uint8Array ? init.body : undefined,
             headers: Object.fromEntries(new Headers(init.headers)),
             signal,
             redirect: 'error', ...(isLocalFixture(url) ? {} : { dispatcher }),
@@ -38,12 +38,18 @@ export async function connectorFetch(url: URL, init: RequestInit = {},
     }
 }
 
-export async function connectorJson(response: Response) {
+type ConnectorJsonFailure = 'response-too-large' | 'response-unreadable' | 'response-invalid-json';
+
+export async function connectorJson(response: Response, onFailure?: (reason: ConnectorJsonFailure) => void) {
     const body = await readBoundedBody(response, { maxBytes: 32_768 });
-    if (!body.ok) throw connectorFailure('temporary-failure');
+    if (!body.ok) {
+        onFailure?.(body.code);
+        throw connectorFailure('temporary-failure');
+    }
     try {
         const value: unknown = JSON.parse(body.text);
         if (value && typeof value === 'object' && !Array.isArray(value)) return value as Record<string, unknown>;
     } catch { /* Upstream bodies are never returned as errors. */ }
+    onFailure?.('response-invalid-json');
     throw connectorFailure('temporary-failure');
 }

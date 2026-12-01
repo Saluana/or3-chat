@@ -1,7 +1,8 @@
 # Chat connectors
 
 Chat connectors let OR3 Chat use an MCP service over Streamable HTTP or legacy HTTP+SSE. The static
-build connects from the browser. Authenticated Cloud connects through OR3. They are an OR3 Chat feature. The declaration and
+build connects from the browser. Cloud plans normally connect through OR3; a
+deployment can also opt in to device-only Free Local connectors. The declaration and
 dispatch contracts for portable plugins live in the
 [Connections reference](/documentation/plugins/connections).
 
@@ -12,6 +13,18 @@ Turn on **Smart tool selection** in **Dashboard → Settings → Experimental**.
 **AI Settings → Decision model** is shared with Projects. When the current request has a local match, the decision model receives a short excerpt of the filtered composer text and only the highest-ranked matching action descriptions. General chat with no matching action, paste-only messages, and retries without a saved decision can use the finder directly. Project context, pasted blocks, attachments, and previous messages stay out of the decision request.
 
 The chat model gets compact input signatures for selected or discovered actions and can request a full input schema when it needs more detail. OR3 checks that action details fit the available context. Turn-specific hints are sent only for newly selected actions and remain stable in the chat’s request history. Later turns can reuse known actions from the chat and can search again if needed, including when the decision model is unavailable or you confirm history omissions. Cloud rechecks connector permissions and chat grants before offering actions, including when the model repeats a discovery call. Cloud resolves provider credentials on the server and supports smart selection in background chats for actions that already support background execution. Browser-only builds send OpenRouter requests directly. Local OpenAI decisions use the OR3 server's configured OpenAI endpoint and the device's key.
+
+## Device-only connectors on Free Local
+
+If your deployment enables them, you can add a connector under **Dashboard →
+Connectors** and turn it on from an individual non-project chat. The browser
+connects directly by HTTPS and requires endpoint CORS and an allowed CSP origin.
+Only actions the service marks read-only are offered. Run tools with an open
+chat tab; you cannot use Cloud OAuth, share the connector catalog, or pick up the
+same configuration on another device. An optional bearer key lives in the tab;
+OR3 does not store it on the server. The selected model still receives the data
+your foreground chat sends. Choose services you trust and restrict their keys
+to read access where possible.
 
 ## Static transport and custody
 
@@ -68,24 +81,36 @@ The service must enforce that its advertised reads are safe.
 
 ## Action permissions and review
 
-Open **Configure** to choose **Runs automatically**, **Asks first**, or **Off**
+Open **Configure** to choose **Ask first**, **Runs automatically**, or **Disabled**
 for each action. Each chat also needs its own opt-in. Actions run automatically
-by default, including actions the service leaves unlabelled. Actions known to
-publish, send messages, delete data or spend money always ask when enabled.
-OR3 checks the action name, title and description for these operations and
-rechecks the live definition and your settings before dispatch. An action
-named `chat.postMessage` or described as “finds slots and sends invitations”
-requires approval even if the service marks it read-only. Reads such as
-“List messages” and “Show sent emails” stay automatic by default.
+by default when marked read-only. Newly discovered actions the service leaves
+unlabelled or marks as writes ask first by default. Workspace owners (or device
+users in static builds) can set routine actions to run automatically. A warning
+explains that these actions may make changes without asking. Actions marked
+destructive ask first by default. So do unannotated actions whose name, title or
+description suggests publishing, sending messages, deleting data, changing
+permissions or spending money, such as `chat.postMessage` or “finds slots and
+sends invitations”. An action the service marks read-only and not destructive
+runs automatically by default. These are only defaults: owners can set any
+action to run automatically, and members can choose **Always allow**. Only
+calendar invitations ask every time. OR3 rechecks the live definition and your
+settings before dispatch.
 
 Static permission settings stay on this device. On Cloud, workspace owners
 manage the workspace defaults in **Configure**. Members can approve actions
 for themselves and can turn the connector off in any of their chats. Existing
-action choices are preserved, including actions that are off. Changes to the
-action definition require a new test. Cloud checks the connector revision and
+action choices are preserved, including actions that are off. When a workspace
+owner uses a connector, OR3 compares the service's live tool list with the saved
+one and saves any changes, so a changed or new tool needs no manual **Test**. A connector's first tool
+list is saved whoever discovers it, so tools are ready even when a member signs in
+before an owner. A
+changed action keeps its setting. One left at its default follows the new
+default, and one that may now make changes asks first. Personal **Always allow**
+choices for a changed action reset. Cloud checks the connector revision and
 member connection captured when the turn offered the action. If the connector
-changed, review it and make a new request. This applies to automatic actions
-and actions waiting for approval.
+changed during a reply, that reply's later calls to it stop with “This connector
+was updated. Send the request again.” The chat picks up the new tools for the
+next request. This applies to automatic actions and actions waiting for approval.
 
 When an action needs approval, the reply pauses and shows the service, action
 and details for review. **Allow once** runs that request. **Always allow**
@@ -93,7 +118,7 @@ remembers your choice for that connector action in your own chats. You can undo
 the choice under **Configure** on Cloud. Cloud still requires the workspace to
 allow the action. After **Always allow** for **Find times**, the returned times
 card is ready for invitation review.
-**Don’t allow** dismisses the request without calling the service. Multiple
+**Deny** dismisses the request without calling the service. Multiple
 requests have individual, collapsible cards. Calendar invitations keep their
 specialized review.
 
@@ -106,6 +131,46 @@ action. Cloud binds each short-lived approval to the member, workspace, chat,
 reply, call, connection, action and arguments. It claims the approval once
 before dispatch and cancels pending approvals when you stop, decline or the
 review times out.
+
+If Notion queues an approved create or update, the same tool card shows its
+status. You can keep chatting or reopen the chat to check again. OR3 only checks
+the remote job; it never submits the write a second time. If the outcome cannot
+be verified, check Notion before asking to repeat it.
+
+### Sending chat files
+
+Some services take files through a one-time upload address: one tool returns
+the address, and the client sends the file's bytes to it. When any of a
+connector's tools mentions uploads, OR3 adds its own **Send a chat file** action
+to that connector. It is not specific to any service.
+
+The model names the file by position, counting back from the newest file in the
+chat, and passes the address the connector returned. OR3 sends the file only
+when all of these hold:
+
+- the same connector returned that exact address in the same chat within the
+  last 15 minutes, and the address has not been used yet;
+- the address is a public HTTPS destination;
+- the file is at most 16 MB.
+
+OR3 sends only the file and the content type the service asked for. It never
+sends the connector's own credential. The service's reply, such as a media ID,
+goes back to the model.
+
+The action asks first by default. The review card shows the file name, its size
+and the destination host, not the full address. **Always allow** covers only
+that destination host. Approving binds to the exact file shown, so a different
+file needs a new approval. You can undo it under **Configure**. Admins can set
+the action to **Runs automatically** for every host, or turn it off.
+
+### Finding missing tools
+
+On Cloud, **Test** refreshes the full discovered catalog rather than keeping the
+first 24 actions. The catalog has a safety limit of 128 tools; a server that
+exceeds it gets an error rather than a partial list. On the Configure page,
+**Tools unavailable in OR3** lists individually rejected tools and the reason
+they were rejected, such as a schema over 32 KiB or MCP task execution being
+required. A tool that needs approval is still available to chat when enabled.
 
 ### Model descriptions
 
@@ -127,6 +192,9 @@ tests a connector and its guidance changes, start a new request to use the
 updated connector.
 
 ## Cloud setup and account custody
+
+When hosted billing requires Cloud access, **Dashboard → Connectors** shows an
+access notice. **View Cloud plan** opens the billing page.
 
 A workspace owner adds a service under **Dashboard → Connectors**. Enter its
 HTTPS address. Choose **No sign-in needed** for a public service. **Add** tests
@@ -156,13 +224,23 @@ OR3 verifies the resource and issuer metadata, pins the
 configured origins, and sends the resource indicator on authorization, exchange
 and refresh. Endpoints must serve HTTPS on public destinations. Outbound
 requests refuse redirects. DNS checks reject private and reserved addresses.
+OR3 treats OAuth tokens as opaque instead of expecting a provider-specific format.
+It rejects credentials that are oversized or unsafe in a single Authorization
+header. Pasted keys still use strict Bearer syntax.
 
 Workspace admins can rename a connector under **Configure → Edit details**.
 Members keep their saved sign-ins and chat access after a rename. To change
 the address, remove the connector and add it again. Members sign in and enable
 the new connector in their chats.
 
-After signing in to an account, the owner selects **Test** to discover actions.
+OR3 returns to chat and confirms the connection once the saved sign-in is
+ready. If sign-in is cancelled or cannot finish, chat shows a notice instead.
+Open **Connectors** to check the connection before trying again.
+
+OR3 checks for tools automatically when you return from OAuth sign-in, add a
+public connector, or save a personal key. A failed tool check does not discard
+a saved sign-in. Use **Test** to retry or refresh the tool list later. Only a
+workspace owner can update the shared tool list.
 In **Configure**, the owner chooses how members may use the discovered actions.
 Each member with workspace write access uses **Sign in to <name>** or pastes
 their own key. A public connector is ready for those members after the owner's
@@ -351,7 +429,8 @@ session. Each browser provider request in the turn, including a retry, drops
 any connector action that has lost its grant or matching registration. If the
 OR3 proxy receives a credit refusal for a request with connector actions, it
 returns that refusal to the browser. If the read hint or approved definition
-changes, test the connector again in Connectors before using it in chat.
+changes, the call stops and OR3 saves the new definition when a workspace owner
+made the call. Otherwise an owner's next use or **Test** saves it.
 
 The first accepted turn creates the thread, writes its first messages and
 chat preferences, and consumes the reviewed draft grant in one database
@@ -369,6 +448,16 @@ A successful call returns durable JSON `{ text, source? }`, where `text` is
 answer-ready text and `source` is `{ title, url, excerpt }`. The connector can
 supply text via `structuredContent.text` or MCP text content blocks. OR3 adds
 short descriptions of images and bounded text from embedded resources.
+Up to four PNG, JPEG, WebP or GIF image blocks of at most 5 MB each are saved to
+the chat's files and shown in the tool card. The result then also includes
+`images: [{ hash, mime, title? }]`. The model gets only a note that the images
+are shown. On Cloud, a successful reply with no inline images can still show
+previews. OR3 looks for HTTPS links under keys containing `thumbnail` or `preview`
+in structured content or JSON text, such as a design's page thumbnails. It
+fetches up to four of them without credentials through the connector's
+public-destination checks, with an 8-second limit. It keeps responses that are
+PNG, JPEG, WebP or GIF images of at most 5 MB. A preview that fails is skipped. A tool reply can be up to 24 MB; discovery replies keep the 512 KB
+limit.
 It includes valid HTTPS resource links in the answer and can use the first
 link as a source when the reply has no other source. OR3 accepts one source
 card URL and limits the title, excerpt and answer so the saved result fits

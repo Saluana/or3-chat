@@ -1,19 +1,22 @@
 import { createError, defineEventHandler, getHeader, setResponseHeader } from 'h3';
 import { z } from 'zod';
-import { cloudConnectorBindingSchema, cloudReadBindingSchema, connectorDeclinedResult, connectorApprovalSchema, connectorPermissionSchema, connectorRequestCardSchema } from '~~/shared/chat/cloud-connectors';
+import { MAX_CLOUD_CONNECTOR_ACTIONS, MAX_CONNECTOR_UPLOAD_BYTES, cloudConnectorBindingSchema, cloudReadBindingSchema, connectorDeclinedResult, connectorApprovalSchema, connectorPermissionSchema, connectorRequestCardSchema, connectorJobTargetSchema } from '~~/shared/chat/cloud-connectors';
 import { invitationSchema } from '~/utils/connectors/calendar-actions';
 import { connectorRequestAccess, denied } from '../../connectors/access';
 import { actionApprovalReceipt } from '../../connectors/action-approval';
 import { openSettings } from '../../connectors/store';
 import { authorizeCalendarCard } from '../../connectors/calendar';
 import { readCalendarReceipt } from '../../connectors/calendar-receipt';
-import { approveActions, createService, disconnectMember, getConnector, listConnectors, readCloudChatGrants, readCloudConnectorOffers, removeService, renameService, savePastedKey, setActionPermission, setChatGrants, undoAutomaticApproval, useService } from '../../connectors/service';
+import { approveActions, checkConnectorJob, createService, disconnectMember, getConnector, listConnectors, readCloudChatGrants, readCloudConnectorOffers, removeService, renameService, savePastedKey, setActionPermission, setChatGrants, undoAutomaticApproval, useService } from '../../connectors/service';
 import { requireCloudMutation } from '../../utils/security/cloud-mutation';
 import { readLimitedJsonBody } from '../../utils/security/limited-json-body';
 
 const id = z.string().uuid();
 const threadId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 const cardId = z.object({ messageId: z.string().min(1).max(128), callId: z.string().min(1).max(128) });
+// A chat file sent by the connector upload action travels as base64 in its own, larger request.
+const file = z.object({ data: z.string().max(4 * Math.ceil(MAX_CONNECTOR_UPLOAD_BYTES / 3)).regex(/^[A-Za-z0-9+/]*={0,2}$/) });
+const fileHash = z.string().regex(/^sha256:[a-f0-9]{64}$/);
 const body = z.discriminatedUnion('operation', [
     z.object({ operation: z.literal('list') }),
     z.object({ operation: z.literal('verify-offers'), threadId }),
@@ -25,7 +28,7 @@ const body = z.discriminatedUnion('operation', [
     z.object({ operation: z.literal('test'), id }),
     z.object({ operation: z.literal('key'), id, key: z.string().trim().min(1).max(4096),
         replacement: cloudConnectorBindingSchema.optional() }),
-    z.object({ operation: z.literal('approve'), id, revision: id, names: z.array(z.string().max(128)).max(24) }),
+    z.object({ operation: z.literal('approve'), id, revision: id, names: z.array(z.string().max(128)).max(MAX_CLOUD_CONNECTOR_ACTIONS) }),
     z.object({ operation: z.literal('permission'), id, revision: id, name: z.string().max(128), mode: connectorPermissionSchema }),
     z.object({ operation: z.literal('undo-automatic-approval'), id, revision: id, name: z.string().max(128) }),
     z.object({ operation: z.literal('disconnect'), id }),
@@ -33,11 +36,12 @@ const body = z.discriminatedUnion('operation', [
     z.object({ operation: z.literal('rename'), id, revision: id, name: z.string().trim().min(1).max(120) }),
     z.object({ operation: z.literal('grant'), threadId, initial: z.literal(true).optional(), entries: z.array(z.object({ id, grant: id, enabled: z.boolean() })).min(1).max(24) }),
     z.object({ operation: z.literal('call'), id, ...cloudConnectorBindingSchema.shape, threadId, toolName: z.string().max(64), args: z.record(z.string(), z.unknown()),
-        resumeRead: cloudReadBindingSchema.optional() }),
+        resumeRead: cloudReadBindingSchema.optional(), file: file.optional() }),
     z.object({ operation: z.literal('prepare-action'), id, ...cloudConnectorBindingSchema.shape, threadId, toolName: z.string().max(64),
-        args: z.record(z.string(), z.unknown()), card: connectorRequestCardSchema }),
+        args: z.record(z.string(), z.unknown()), card: connectorRequestCardSchema, fileHash: fileHash.optional() }),
     z.object({ operation: z.literal('review-action'), target: connectorApprovalSchema, card: connectorRequestCardSchema,
-        args: z.record(z.string(), z.unknown()), decision: z.enum(['once', 'always', 'decline']) }),
+        args: z.record(z.string(), z.unknown()), decision: z.enum(['once', 'always', 'decline']), file: file.optional() }),
+    z.object({ operation: z.literal('job-status'), target: connectorJobTargetSchema, card: connectorRequestCardSchema }),
     z.object({ operation: z.literal('calendar'), mode: z.enum(['book', 'find', 'validate']), invitation: invitationSchema,
         preview: z.string().max(16_384).optional(),
         card: cardId, requestId: id }),
@@ -48,9 +52,12 @@ export default defineEventHandler(async event => {
     setResponseHeader(event, 'Cache-Control', 'no-store');
     requireCloudMutation(event);
     const access = await connectorRequestAccess(event, true);
-    const parsed = body.safeParse(await readLimitedJsonBody(event, 32_768));
+    const uploading = getHeader(event, 'x-or3-connector-upload') === 'file';
+    const parsed = body.safeParse(await readLimitedJsonBody(event, uploading ? 4 * Math.ceil(MAX_CONNECTOR_UPLOAD_BYTES / 3) + 32_768 : 32_768));
     if (!parsed.success) throw createError({ statusCode: 400, statusMessage: 'This connector request could not be read.' });
     const input = parsed.data;
+    const upload = 'file' in input && input.file ? new Uint8Array(Buffer.from(input.file.data, 'base64')) : undefined;
+    if (upload && !uploading) throw createError({ statusCode: 400, statusMessage: 'This connector request could not be read.' });
     const controller = new AbortController();
     const abort = () => controller.abort();
     event.node.res.once('close', abort);
@@ -73,7 +80,7 @@ export default defineEventHandler(async event => {
             case 'undo-automatic-approval': await undoAutomaticApproval(event, access, input.id, input.revision, input.name); break;
             case 'disconnect': await disconnectMember(event, access, input.id); break;
             case 'grant': await setChatGrants(event, access, input.threadId, input.entries, controller.signal, input.initial); break;
-            case 'call': return await useService(event, access, input.id, controller.signal, input);
+            case 'call': return await useService(event, access, input.id, controller.signal, { ...input, upload });
             case 'prepare-action': return await useService(event, access, input.id, controller.signal, { ...input, prepare: input.card });
             case 'review-action': {
                 if (getHeader(event, 'x-or3-connector-approval') !== 'action') throw denied();
@@ -85,9 +92,10 @@ export default defineEventHandler(async event => {
                 }
                 const { connectorId, threadId, toolName, revision, grant } = input.target;
                 return await useService(event, access, connectorId, controller.signal, {
-                    threadId, toolName, revision, grant, review: { ...input, decision: input.decision },
+                    threadId, toolName, revision, grant, review: { ...input, decision: input.decision }, upload,
                 });
             }
+            case 'job-status': return await checkConnectorJob(event, access, input.target, input.card, controller.signal);
             case 'calendar-receipt': {
                 const { target, card } = input;
                 const { service, settings } = await getConnector(event, access, target.id, true);

@@ -62,7 +62,8 @@ export async function connectorRequestAccess(event: H3Event, compareTab: boolean
     const access = connectorAccess(await resolveSessionContext(event));
     if (compareTab && getHeader(event, 'x-or3-account') !== JSON.stringify([access.provider, access.userId, access.workspaceId]))
         throw changed();
-    if (!await checkRateLimit(rateScope + ':' + access.userId, { max: 60, window: 60 })) {
+    // Calls, approvals, list refreshes, job checks and sign-ins share this limit, so a busy agent stays well under it.
+    if (!await checkRateLimit(rateScope + ':' + access.userId, { max: 240, window: 60 })) {
         setResponseHeader(event, 'Retry-After', 60);
         throw createError({ statusCode: 429, statusMessage: 'Too many connector requests. Wait a minute and try again.' });
     }

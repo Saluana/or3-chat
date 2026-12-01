@@ -252,7 +252,7 @@ export function parseHost(argv: string[], env: NodeJS.ProcessEnv = process.env):
             return arg.slice('--host='.length);
         }
     }
-    return env.HOST || '127.0.0.1';
+    return env.NUXT_HOST || env.NITRO_HOST || env.HOST || '127.0.0.1';
 }
 
 export { isPortAvailable };
@@ -332,13 +332,17 @@ async function runNuxtDev(argv: string[]): Promise<number> {
         const secretsEnvironment = secrets.env;
         const requireFromProject = createRequire(resolve(process.cwd(), 'package.json'));
         const entry = resolve(dirname(requireFromProject.resolve('nuxt/package.json')), 'bin/nuxt.mjs');
+        const host = parseHost(argv);
+        // An explicit host also bypasses malformed Nuxt dev-server cache hints.
+        const listenArgs = argv.some(arg => arg === '--host' || arg.startsWith('--host='))
+            ? argv
+            : [`--host=${host}`, ...argv];
         if (process.platform === 'win32') {
-            await runForegroundCommand({ command: nuxtRuntime(startupEnv), args: [entry, 'dev', ...argv] }, {
+            await runForegroundCommand({ command: nuxtRuntime(startupEnv), args: [entry, 'dev', ...listenArgs] }, {
                 cwd: process.cwd(), env: startupEnv, label: 'Nuxt development',
             });
             return 0;
         }
-        const host = parseHost(argv);
         const preparedArtifacts = [entry, ...Object.values(localProviders)];
         const manifest = requireFromProject('./package.json') as { dependencies?: Record<string, string> };
         for (const name of Object.keys(manifest.dependencies ?? {}).filter(name => name.startsWith('or3-provider-'))) {
@@ -346,7 +350,7 @@ async function runNuxtDev(argv: string[]): Promise<number> {
         }
         return await superviseDevelopment({
             signal: controller.signal,
-            root: process.cwd(), runtime: nuxtRuntime(startupEnv), args: [resolve(process.cwd(), 'shared/dev/nuxt-child.mjs'), ...argv],
+            root: process.cwd(), runtime: nuxtRuntime(startupEnv), args: [resolve(process.cwd(), 'shared/dev/nuxt-child.mjs'), ...listenArgs],
             origin: `http://${host === '0.0.0.0' ? '127.0.0.1' : host === '::' ? '[::1]' : host.includes(':') ? `[${host}]` : host}:${parsePort(argv)}`,
             envFile: developmentEnvFile(process.cwd(), argv, inheritedEnvironment),
             environment: async () => ({

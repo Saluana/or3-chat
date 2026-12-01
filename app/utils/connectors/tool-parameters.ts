@@ -26,14 +26,21 @@ export function connectorToolParameters(value: unknown): JsonSchemaObject | unde
         if (typeof data === 'boolean') return true;
         const entry = asConnectorRecord(data);
         if (!entry) return false;
+        // Draft-07 ignores siblings of $ref, so only a local, standalone
+        // reference can be lowered without discarding constraints.
+        if (Object.hasOwn(entry, '$ref'))
+            return Object.keys(entry).length === 1 && typeof entry.$ref === 'string' && entry.$ref.startsWith('#/');
         return Object.entries(entry).every(([key, child]) => {
-            if (key === 'properties') {
+            if (key === 'properties' || key === 'patternProperties' || key === '$defs') {
                 const properties = asConnectorRecord(child);
                 return !!properties && Object.values(properties).every(property => compatible(property, depth + 1));
             }
-            if (key === 'items' || key === 'additionalProperties') return compatible(child, depth + 1);
+            if (key === 'allOf' || key === 'anyOf' || key === 'oneOf')
+                return Array.isArray(child) && child.every(branch => compatible(branch, depth + 1));
+            if (key === 'items' || key === 'additionalProperties' || key === 'propertyNames' ||
+                key === 'contains' || key === 'not' || key === 'if' || key === 'then' || key === 'else') return compatible(child, depth + 1);
             if (draft2020Scalar.has(key)) return true;
-            // In particular: no references, tuple schemas, or evaluation-dependent constraints.
+            // In particular: no external references, tuple schemas, or evaluation-dependent constraints.
             return false;
         });
     }

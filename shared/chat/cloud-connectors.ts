@@ -17,10 +17,12 @@ export type CloudReadBinding = z.infer<typeof cloudReadBindingSchema>;
 export type CloudConnectorFailure = 'sign-in-expired' | 'vault-unavailable' | 'temporary-failure' | 'incompatible';
 export type CloudConnectorStatus = 'untested' | 'ready' | 'disconnected' | 'needs-key' | CloudConnectorFailure;
 
+export const MAX_CLOUD_CONNECTOR_ACTIONS = 128;
+
 export const connectorPermissionSchema = z.enum(['auto', 'ask', 'off']);
 export type ConnectorPermission = z.infer<typeof connectorPermissionSchema>;
 
-export const cloudConnectorChangedText = 'This connector changed. Review it and try again.';
+export const cloudConnectorChangedText = 'This connector was updated. Send the request again.';
 export const cloudConnectorBindingEquals = (left?: CloudConnectorBinding, right?: CloudConnectorBinding) =>
     left?.revision === right?.revision && left?.grant === right?.grant;
 
@@ -70,31 +72,50 @@ function impactWords(text: string) {
 }
 
 export function looksHighImpact(name: string, description: string, title = '') {
-    return hasHighImpactWords(impactWords(name), true) || [title, description].some(text =>
-        text.split(/[.!?,;:\n]+/).some(clause => hasHighImpactWords(impactWords(clause), false)));
+    return hasHighImpactWords(impactWords(name), true) || [title, description].some(text => text
+        // These phrases describe input formatting or explicitly rule out a side effect.
+        // Names, destructive hints, and the remaining prose still get checked.
+        .replace(/(\bdo not use when[^.!?]{0,250}\bor )social media post(?=[.!?;])/gi, '$1social media content')
+        .replace(/\bfailureMessage\b/g, 'failure details')
+        .replace(/(\bcall\s+[\w-]+,\s*then )send(?= the attachment['’]s raw bytes to the returned upload URL\b)/gi, '$1provide')
+        .replace(/\bname or email(?=[.!?,;:\n]|$)/gi, 'name or address')
+        .replace(/\bsend(ing|s)? filters (?=as\b|or a non-relevance sort\b)/gi, 'provide filters ')
+        .replace(/\b(?:does not|do not) grant access\b/gi, 'leaves access unchanged')
+        .replace(/\bdo not combine draft mode with parent, or move or share it without direction\b/gi, 'keep the draft private')
+        .split(/[.!?,;:\n]+/).some(clause => hasHighImpactWords(impactWords(clause), false)));
 }
 
-type ActionImpact = Pick<CloudConnectorAction, 'alwaysAsk' | 'calendar'> & Partial<Pick<CloudConnectorAction, 'name' | 'description' | 'label'>>;
-type PermissionAction = Pick<CloudConnectorAction, 'name' | 'toolName' | 'readOnly' | 'alwaysAsk' | 'calendar' | 'description' | 'label'>;
-type PermissionSettings = { selectedActions: readonly string[]; actionModes?: Record<string, ConnectorPermission>; personalAutoActions?: readonly string[] };
-export const mustAskConnectorAction = (action: ActionImpact) =>
-    action.alwaysAsk === true || action.calendar === 'calendar-invitation' ||
-    (!!action.name && looksHighImpact(action.name, action.description ?? '', action.label));
+type ActionImpact = Pick<CloudConnectorAction, 'alwaysAsk' | 'calendar' | 'upload'> & Partial<Pick<CloudConnectorAction, 'name' | 'description' | 'label'>>;
+type PermissionAction = Pick<CloudConnectorAction, 'name' | 'toolName' | 'readOnly' | 'alwaysAsk' | 'calendar' | 'description' | 'label' | 'upload'>;
+type PermissionSettings = { selectedActions: readonly string[]; actionModes?: Record<string, ConnectorPermission>;
+    personalAutoActions?: readonly string[]; personalUploadHosts?: readonly string[] };
+/** Only a calendar invitation, which has its own review, asks every time. People can allow any other tool. */
+export const mustAskConnectorAction = (action: ActionImpact) => action.calendar === 'calendar-invitation';
+
+// A tool that may change something asks first until someone allows it. A tool marked read-only is judged
+// by its name and title, as in discovery. The app writes the upload action's text, so it is skipped.
+const asksFirst = (action: ActionImpact & Pick<CloudConnectorAction, 'readOnly'>) => action.upload !== true && (
+    action.alwaysAsk === true || mustAskConnectorAction(action) ||
+    (!!action.name && looksHighImpact(action.name,
+        action.readOnly === true && !action.calendar ? '' : action.description ?? '', action.label)));
 
 // Before this flag was stored, discovery admitted only explicitly annotated reads
 // and the separately identified calendar invitation.
 export const isConnectorRead = (action: ActionImpact & Pick<CloudConnectorAction, 'readOnly'>) =>
-    action.readOnly !== false && !mustAskConnectorAction(action);
+    action.readOnly !== false && !asksFirst(action);
 
-export const defaultConnectorPermission = (action: ActionImpact): ConnectorPermission =>
-    mustAskConnectorAction(action) ? 'ask' : 'auto';
+export const defaultConnectorPermission = (action: ActionImpact & Pick<CloudConnectorAction, 'readOnly'>): ConnectorPermission =>
+    asksFirst(action) || action.readOnly === false ? 'ask' : 'auto';
 
-export function connectorPermission(entry: PermissionSettings, action: PermissionAction): ConnectorPermission {
+/** A file upload's personal approval covers only the destination hosts the member allowed. */
+export function connectorPermission(entry: PermissionSettings, action: PermissionAction, uploadHost?: string): ConnectorPermission {
     if (!entry.selectedActions.includes(action.name)) return 'off';
     if (mustAskConnectorAction(action)) return 'ask';
     const mode = (entry.actionModes && Object.hasOwn(entry.actionModes, action.name) ? entry.actionModes[action.name] : undefined)
         ?? defaultConnectorPermission(action);
-    return mode === 'ask' && entry.personalAutoActions?.includes(action.toolName) ? 'auto' : mode;
+    if (mode !== 'ask') return mode;
+    if (action.upload) return uploadHost && entry.personalUploadHosts?.includes(uploadHost) ? 'auto' : 'ask';
+    return entry.personalAutoActions?.includes(action.toolName) ? 'auto' : mode;
 }
 
 export function connectorPermissionUpdate(entry: PermissionSettings, name: string, mode: ConnectorPermission) {
@@ -114,10 +135,15 @@ export function discoveredConnectorPermissions<T extends PermissionAction>(
     const fresh = Object.fromEntries(actions.map(action => {
         const previous = previousByName.get(action.name);
         const kept = Object.hasOwn(stored, action.name) ? stored[action.name] : undefined;
-        const mode = previous ? sameAction(previous, action) ? connectorPermission(entry, previous) : 'off'
-            // A returning action keeps a stricter choice; its old definition is gone, so never widen it.
-            : kept === 'off' || kept === 'ask' ? kept : defaultConnectorPermission(action);
-        return [action.name, mode];
+        if (!previous) // A returning action keeps a stricter choice; its old definition is gone, so never widen it.
+            return [action.name, kept === 'off' || kept === 'ask' ? kept : defaultConnectorPermission(action)];
+        const was = connectorPermission(entry, previous);
+        if (was === 'off' || sameAction(previous, action)) return [action.name, was];
+        // A changed tool keeps a chosen setting. One left at its default follows the new default,
+        // and one that may now make changes asks first.
+        const before = defaultConnectorPermission(previous);
+        const after = defaultConnectorPermission(action);
+        return [action.name, was === before || (before === 'auto' && after === 'ask') ? after : was];
     }));
     const actionModes = { ...stored, ...fresh };
     return { actionModes, selectedActions: actions.filter(action => fresh[action.name] !== 'off').map(action => action.name) };
@@ -133,6 +159,48 @@ export interface CloudConnectorAction {
     alwaysAsk?: boolean;
     parameters: JsonSchemaObject;
     calendar?: 'calendar-invitation' | 'calendar-times';
+    /** The app's own action that sends a chat file to an upload address the connector returned. */
+    upload?: true;
+}
+
+/** Colons never pass discovery's tool-name check, so this cannot collide with a server's tool. */
+export const CONNECTOR_UPLOAD_ACTION = 'or3:send_file';
+export const MAX_CONNECTOR_UPLOAD_BYTES = 16 * 1024 * 1024;
+export const connectorUploadArgsSchema = z.object({
+    upload_url: z.string().max(2048),
+    file: z.number().int().min(1).max(50).optional(),
+    method: z.enum(['POST', 'PUT']).optional(),
+    content_type: z.string().max(100).regex(/^[\w.+-]+\/[\w.+-]+$/).optional(),
+}).strict();
+export type ConnectorUploadArgs = z.infer<typeof connectorUploadArgsSchema>;
+
+/** Host of a model-supplied upload address. The server separately requires a public HTTPS destination. */
+export function connectorUploadHost(args: unknown) {
+    const parsed = connectorUploadArgsSchema.safeParse(args);
+    const url = parsed.success ? URL.parse(parsed.data.upload_url) : null;
+    return url?.protocol === 'https:' || url?.protocol === 'http:' ? url.hostname.toLowerCase() : undefined;
+}
+
+export function connectorUploadAction(toolName: string): CloudConnectorAction {
+    return {
+        name: CONNECTOR_UPLOAD_ACTION, label: 'Send a chat file', toolName, readOnly: false, alwaysAsk: false, upload: true,
+        description: 'Send a file from this chat to an upload address that one of this connector’s tools returned in this chat. '
+            + 'Use it when a tool asks you to upload or send a file’s bytes to a URL it gave you. '
+            + 'The reply contains the service’s response, such as IDs to pass to its other tools.',
+        parameters: {
+            type: 'object',
+            properties: {
+                upload_url: { type: 'string', maxLength: 2048, description: 'The exact HTTPS upload address the connector returned.' },
+                file: { type: 'integer', minimum: 1, maximum: 50,
+                    description: 'Which chat file to send, counting back from the newest: 1 is the most recent file in this chat. Defaults to 1.' },
+                method: { type: 'string', enum: ['POST', 'PUT'], description: 'The HTTP method the connector asked for. Defaults to POST.' },
+                content_type: { type: 'string', maxLength: 100, pattern: '^[\\w.+-]+/[\\w.+-]+$',
+                    description: 'The Content-Type the connector asked for. Defaults to application/octet-stream.' },
+            },
+            required: ['upload_url'],
+            additionalProperties: false,
+        },
+    };
 }
 
 export interface CloudConnectorInput {
@@ -153,6 +221,14 @@ export interface CloudConnectorRegistration extends CloudConnectorInput {
     revision: string;
 }
 
+export const cloudConnectorUnavailableReasons = {
+    'task-required': 'Requires MCP task execution, which OR3 does not support yet.',
+    'schema-too-large': 'Its input schema exceeds 32 KiB.',
+    'unsupported-schema': 'OR3 cannot validate its input schema.',
+    'duplicate-name': 'The server listed this tool name more than once.',
+} as const;
+export type CloudConnectorUnavailable = { name: string; reason: keyof typeof cloudConnectorUnavailableReasons };
+
 export interface CloudConnectorRow {
     id: string;
     revision: string;
@@ -167,9 +243,11 @@ export interface CloudConnectorRow {
     accountId: string | null;
     status: CloudConnectorStatus;
     actions: CloudConnectorAction[];
+    unavailableActions?: CloudConnectorUnavailable[];
     selectedActions: string[];
     actionModes?: Record<string, ConnectorPermission>;
     personalAutoActions?: string[];
+    personalUploadHosts?: string[];
     lastTestedAt: number | null;
     lastUsedAt: number | null;
 }
@@ -245,6 +323,22 @@ export type ConnectorRequestCard = z.infer<typeof connectorRequestCardSchema>;
 export function connectorApproval(input: Omit<ConnectorApproval, 'kind' | 'text'>) {
     return JSON.stringify({ ...input, kind: 'connector-approval', text: input.approved ? connectorUncertainText : waitingForApproval });
 }
+
+export const connectorJobTargetSchema = connectorApprovalSchema.pick({
+    requestId: true, connectorId: true, threadId: true, toolName: true,
+});
+export type ConnectorJobTarget = z.infer<typeof connectorJobTargetSchema>;
+export const connectorJobResultSchema = z.object({
+    kind: z.literal('connector-job'),
+    target: connectorJobTargetSchema,
+    text: z.string(),
+});
+export const connectorJobStatusSchema = z.object({
+    state: z.enum(['working', 'complete', 'failed', 'unknown']),
+    retryIn: z.number().min(0).max(30_000).optional(),
+    url: z.string().url().max(2048).optional(),
+});
+export type ConnectorJobStatus = z.infer<typeof connectorJobStatusSchema>;
 
 export const connectorUncertainResult = () => JSON.stringify({ kind: 'connector-decision', text: connectorUncertainText });
 export const connectorDeclinedResult = () => JSON.stringify({ kind: 'connector-decision', text: 'You declined this action.' });

@@ -10,7 +10,7 @@
 
 import type { ToolDefinition, ToolExecutionAdmission, ToolExecutionContext, ToolRuntime } from '~/utils/chat/types';
 import { getShutdownRuntime } from '../shutdown/runtime';
-import { CONNECTOR_TOOL_PREFIX } from '~~/shared/chat/connector-tool-names';
+import { CONNECTOR_TOOL_PREFIX, DEVICE_CONNECTOR_TOOL_PREFIX } from '~~/shared/chat/connector-tool-names';
 import { toolDefinitionEquals } from '~~/shared/chat/tool-policy';
 import { searchDelegationModels, type DelegationCatalogModel } from '~~/shared/openrouter/delegation-model-catalog';
 import { validateToolArguments, validateToolDefinition, validateToolDefinitions } from '~~/shared/chat/tool-schema';
@@ -146,12 +146,23 @@ export function listServerTools(): RegisteredServerTool[] {
     return Array.from(registry.values());
 }
 
+type UntrustedTool = { function?: { name?: unknown } | null } | null;
+
 export const CONNECTOR_TOOLS_UNAVAILABLE = 'Connectors need an open chat. Start this reply in the foreground.';
 
 export function hasReservedConnectorTools(tools: unknown): boolean {
-    return Array.isArray(tools) && tools.some((tool: ToolDefinition | null) => {
+    // Request tools are untrusted, so any entry may lack a function.
+    return Array.isArray(tools) && tools.some((tool: UntrustedTool) => {
         const name = tool?.function?.name;
         return typeof name === 'string' && name.startsWith(CONNECTOR_TOOL_PREFIX);
+    });
+}
+
+/** Device connectors are client tool descriptions; never a server runtime binding. */
+export function hasDeviceConnectorTools(tools: unknown): boolean {
+    return Array.isArray(tools) && tools.some((tool: UntrustedTool) => {
+        const name = tool?.function?.name;
+        return typeof name === 'string' && name.startsWith(DEVICE_CONNECTOR_TOOL_PREFIX);
     });
 }
 
@@ -164,7 +175,7 @@ export function validateServerToolRequest(
 ): { valid: true } | { valid: false; error: string } {
     const definitions = validateToolDefinitions(tools);
     if (!definitions.valid) return definitions;
-    if (rejectBrowserConnectors && hasReservedConnectorTools(definitions.value))
+    if (rejectBrowserConnectors && (hasReservedConnectorTools(definitions.value) || hasDeviceConnectorTools(definitions.value)))
         return { valid: false, error: CONNECTOR_TOOLS_UNAVAILABLE };
     if (!requireServerMatches) return { valid: true };
 
