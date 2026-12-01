@@ -347,7 +347,7 @@ export async function readManifest(backupPath: string, authenticatedForDirectory
     }
   }
   if (manifest.vaultSha256 && await sha256File(join(backupPath, 'vault.backup')) !== manifest.vaultSha256) throw new Error(`Vault backup checksum mismatch for ${manifest.backupId}.`);
-  await verifiedManagedAssetContents(backupPath, manifest);
+  await verifiedManagedAssetContents(backupPath, manifest, config);
   return manifest;
 }
 

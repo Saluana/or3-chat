@@ -639,6 +639,10 @@ export function readOperatorConfig(directory, env = process.env) {
         if (error.code === 'ENOENT' && !env.OR3_CONFIG_FILE) return {};
         throw error;
     }
+    return parseOperatorConfig(input, file);
+}
+
+function parseOperatorConfig(input, file) {
     let data;
     try {
         data = JSON.parse(input);
@@ -650,7 +654,14 @@ export function readOperatorConfig(directory, env = process.env) {
 }
 
 export function resolveOperatorConfig(directory, env = process.env) {
-    const data = readOperatorConfig(directory, env);
+    return resolveOperatorValues(readOperatorConfig(directory, env), env);
+}
+
+export function assertOperatorConfig(input, file, env) {
+    resolveOperatorValues(parseOperatorConfig(input, file), env);
+}
+
+function resolveOperatorValues(data, env) {
     const environment = { ...env };
     const publicPolicy = {};
     const privatePolicy = {};

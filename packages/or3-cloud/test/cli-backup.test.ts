@@ -27,6 +27,42 @@ afterEach(async () => {
 
 const DESTRUCTIVE = /compose .* (stop|down|restart)\b|compose .* up\b|volume rm|tar xzf|find \/data|chown/;
 
+test.each([
+  ['malformed JSON', '{'],
+  ['invalid capacity thresholds', JSON.stringify({ schemaVersion: 1, files: { storage: { capacityWarningPercent: 98, capacityCriticalPercent: 90 } } })],
+])('backup refuses %s in operator settings before stopping the app or journaling', async (_, content) => {
+  const fixture = await sandbox();
+  await writeFile(join(fixture.directory, 'or3.config.json'), content);
+  const before = await fixture.readStateText();
+  const result = await fixture.cli(['backup']);
+  expect(result.exitCode, result.output).toBe(1);
+  expect(result.output).toMatch(/operator settings|or3\.config\.json|storage thresholds/i);
+  expect(await fixture.traceText()).not.toMatch(DESTRUCTIVE);
+  expect(await fixture.readStateText()).toBe(before);
+  expect(await fixture.backupIds()).toEqual([]);
+});
+
+test('restore refuses authenticated but invalid archived operator settings before mutation', async () => {
+  const fixture = await sandbox();
+  const id = await createBackup(fixture);
+  const path = join(fixture.cloud, 'backups', id);
+  const manifest = JSON.parse(await readFile(join(path, 'manifest.json'), 'utf8'));
+  const contents = '{';
+  manifest.managedAssetSha256['or3.config.json'] = createHash('sha256').update(contents).digest('hex');
+  await writeFile(join(path, 'managed-assets', 'or3.config.json'), contents);
+  const signed = JSON.stringify(manifest);
+  await writeFile(join(path, 'manifest.json'), signed);
+  await writeBackupAuthentication(fixture.directory, path, signed);
+  await fixture.reset();
+  const before = await fixture.readStateText();
+  const result = await fixture.cli(['restore', id, '--yes']);
+  expect(result.exitCode, result.output).toBe(1);
+  expect(result.output).toMatch(/invalid json.*or3\.config\.json/i);
+  expect(await fixture.traceText()).not.toMatch(DESTRUCTIVE);
+  expect(await fixture.readStateText()).toBe(before);
+  expect(await fixture.backupIds()).toEqual([id]);
+});
+
 // A mixed or contradictory auth profile cannot be certified as the supported
 // Basic/SQLite/filesystem backup merely because its storage selector is fs.
 test('backup refuses an unsupported or inconsistent auth profile before journaling', async () => {

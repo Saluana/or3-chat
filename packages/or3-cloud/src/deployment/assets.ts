@@ -1,4 +1,4 @@
-import { operatorSchema } from '../../../../shared/config/operator-config.mjs';
+import { assertOperatorConfig, operatorSchema } from '../../../../shared/config/operator-config.mjs';
 import { createHash, randomBytes } from 'node:crypto';
 import { chmod, copyFile, lstat, mkdir, open, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -110,6 +110,26 @@ export async function installedManagedAssetChecksums(directory: string, mode: Mo
   return checksums;
 }
 
+/** Check the settings the next app start would load, before stopping the running app. */
+export async function assertManagedOperatorConfig(directory: string, env: Record<string, string>) {
+  const file = join(directory, 'or3.config.json');
+  const info = await lstat(file).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error;
+    return undefined;
+  });
+  if (!info) {
+    // Older Compose versions do not mount this file.
+    const compose = await readFile(join(directory, 'compose.yaml'), 'utf8').catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error;
+      return '';
+    });
+    if (compose.includes('/app/or3.config.json')) throw new Error('Missing managed or3.config.json.');
+    return;
+  }
+  if (!info.isFile()) throw new Error('Operator configuration must be a regular file.');
+  assertOperatorConfig(await readFile(file, 'utf8'), file, env);
+}
+
 export async function snapshotManagedAssets(directory: string, mode: Mode, backupDir: string) {
   const assetDir = join(backupDir, 'managed-assets');
   await mkdir(assetDir, { recursive: true, mode: 0o700 });
@@ -133,7 +153,7 @@ export async function snapshotManagedAssets(directory: string, mode: Mode, backu
   return checksums;
 }
 
-export async function verifiedManagedAssetContents(backupPath: string, manifest: BackupManifest) {
+export async function verifiedManagedAssetContents(backupPath: string, manifest: BackupManifest, env: Record<string, string> = {}) {
   const checksums = manifest.managedAssetSha256;
   if (!checksums) return undefined;
   const expected = managedAssetNamesForInventory(manifest.mode, manifest.managedAssetInventoryVersion).sort();
@@ -157,6 +177,7 @@ export async function verifiedManagedAssetContents(backupPath: string, manifest:
     if (actualSha !== expectedSha) {
       throw new Error(`Backup managed asset checksum mismatch for ${name}. Expected ${expectedSha}, got ${actualSha}.`);
     }
+    if (name === 'or3.config.json') assertOperatorConfig(contents.toString('utf8'), source, env);
     assets.set(name, contents);
   }
   return assets;

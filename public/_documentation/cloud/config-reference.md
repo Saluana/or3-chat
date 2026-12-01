@@ -75,6 +75,8 @@ OR3_CONFIG_FILE=./or3.config.json bun -e 'import { resolveOperatorConfig } from 
 
 A source checkout can set `OR3_CONFIG_FILE` to another path. Invalid JSON, unsupported schema versions and unknown keys stop startup.
 
+Managed backup and update commands validate operator settings before stopping OR3. Restore also checks the archived settings before changing the deployment. If either refuses invalid settings, correct the file or choose a valid backup.
+
 If a valid edit appears to have no effect, check the matching environment variable first. For Cloud file size, check the saved workspace upload policy. For `ai.defaultModels.chat`, try a new chat without a saved model selection or workspace default. Saved Dashboard branding and feature settings apply to newly loaded pages, while generated PWA assets use the branding available at build time.
 
 ## Typed configuration and environment

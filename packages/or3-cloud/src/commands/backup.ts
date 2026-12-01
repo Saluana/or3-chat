@@ -6,6 +6,7 @@ import { inventoryBackups } from '../backup/manifests';
 import { backupRetentionKeep, pruneBackups } from '../backup/retention';
 import { boolFlag, type Flags, stringFlag } from '../cli/args';
 import type { BackupListing, PendingOperation } from '../deployment/contracts';
+import { assertManagedOperatorConfig } from '../deployment/assets';
 import { secretValues } from '../deployment/env';
 import { backupDirectory } from '../deployment/paths';
 import {
@@ -31,6 +32,7 @@ async function backupCreateCommand(directory: string) {
   await ensureDocker();
   const loaded = await loadManaged(directory);
   assertNoPending(loaded.state);
+  await assertManagedOperatorConfig(loaded.directory, loaded.env);
   assertSupportedBackupProfile(loaded.env);
   await assertBackupSourceProfile(loaded.directory, loaded.state, loaded.env);
   if (managedVaultEnabled(loaded.directory, loaded.env)) await assertVaultVolumesExist(loaded.directory, loaded.state);

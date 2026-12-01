@@ -13,7 +13,7 @@ import {
   retentionProtectedIds,
 } from '../backup/retention';
 import { boolFlag, type Flags, stringFlag } from '../cli/args';
-import { copyAssets, installedManagedAssetChecksums, managedAssetNames } from '../deployment/assets';
+import { assertManagedOperatorConfig, copyAssets, installedManagedAssetChecksums, managedAssetNames } from '../deployment/assets';
 import {
   assertKnownStateSchema,
   type CheckResult,
@@ -149,19 +149,33 @@ export async function assessUpdate(
   checks.push({ code: 'image-pull', status: 'deferred', detail: 'The target image pull and architecture/provenance checks run at execution time.' });
   checks.push({ code: 'fresh-snapshot', status: 'deferred', detail: 'A fresh authenticated snapshot is created at execution time.' });
 
-  // Retention plan: show what automatic pruning would keep/remove/preserve.
+  let keep: number | undefined;
+  try {
+    await assertManagedOperatorConfig(directory, observation.env ?? {});
+    keep = backupRetentionKeep(directory);
+  } catch (error) {
+    findings.push({
+      code: 'operator-config-invalid',
+      severity: 'blocker',
+      message: redact(error instanceof Error ? error.message : String(error), secretValues(observation.env ?? {})),
+    });
+  }
+  // Invalid settings make retention non-executable; report all backups as kept.
   const plan = planRetention(
     observation.backups?.entries ?? [],
-    backupRetentionKeep(directory),
+    keep ?? Number.MAX_SAFE_INTEGER,
     state ? retentionProtectedIds(state) : new Set(),
     { automatic: true },
   );
+  if (keep === undefined) plan.canPrune = false;
   checks.push({
     code: 'retention',
     status: plan.canPrune ? 'passed' : 'deferred',
-    detail: plan.canPrune
-      ? `Would keep ${plan.keep.length} verified backup(s) and prune ${plan.remove.length}.`
-      : `${plan.warnings.length} entry(ies) need inspection; automatic pruning is deferred and all backups are preserved.`,
+    detail: keep === undefined
+      ? 'Fix the operator configuration before pruning backups.'
+      : plan.canPrune
+        ? `Would keep ${plan.keep.length} verified backup(s) and prune ${plan.remove.length}.`
+        : `${plan.warnings.length} entry(ies) need inspection; automatic pruning is deferred and all backups are preserved.`,
   });
   for (const warning of plan.warnings) findings.push(warning);
 

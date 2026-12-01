@@ -1,6 +1,6 @@
 import { chmod, lstat, mkdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { MANAGED_ASSET_INVENTORY_VERSION, snapshotManagedAssets } from '../deployment/assets';
+import { assertManagedOperatorConfig, MANAGED_ASSET_INVENTORY_VERSION, snapshotManagedAssets } from '../deployment/assets';
 import type { BackupManifest, BackupProgress, ManagedState } from '../deployment/contracts';
 import { imageAtDigest } from '../deployment/identity';
 import { backupDirectory, deploymentPaths } from '../deployment/paths';
@@ -64,6 +64,7 @@ export async function createBackup(
     onProgress?: (progress: BackupProgress) => void | Promise<void>;
   } = {},
 ) {
+  await assertManagedOperatorConfig(directory, env);
   const remoteStorage = env.NUXT_PUBLIC_STORAGE_PROVIDER === 's3';
   // Public operations remain gated until managed S3 restore and rollback are
   // complete. A safety snapshot records only offline references; it is not an
