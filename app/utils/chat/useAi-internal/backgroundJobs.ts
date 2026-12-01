@@ -268,7 +268,11 @@ async function executePendingClientTool(
         }
         if (!(await canExecute())) return;
         clientToolClaimDeferredUntil.delete(dispatchKey);
-        const claim = structuredClone(returned) as Omit<typeof returned, 'call' | 'context'> & Partial<Pick<typeof returned, 'call' | 'context'>>;
+        // The transport reads JSON: keep incomplete claims out of the tool registry.
+        const claim = structuredClone(returned) as Omit<typeof returned, 'call' | 'context'> & {
+            call?: Omit<typeof returned.call, 'definition'> & { definition?: typeof returned.call.definition };
+            context?: typeof returned.context;
+        };
         if (!claim.call || !claim.context || claim.call.id !== callId || claim.call.name !== toolName ||
             claim.context.workspaceId !== tracker.workspaceId || claim.context.threadId !== tracker.threadId ||
             claim.context.messageId !== tracker.messageId || !Number.isFinite(claim.claimExpiresAt)) {
@@ -288,10 +292,11 @@ async function executePendingClientTool(
             Object.freeze(value);
         };
         freeze(claim);
+        const definition = claim.call.definition;
         const claimedRoute = claim.call.name === TOOL_ROUTING_TOOL ? parseToolRoutingCall(claim.call.arguments) : undefined;
-        if (claim.call.name === TOOL_ROUTING_TOOL &&
+        if (!definition || (claim.call.name === TOOL_ROUTING_TOOL &&
             (claimedRoute?.action !== 'call' || claimedRoute.name !== dispatchName ||
-                claim.call.definition?.function.name !== dispatchName)) {
+                definition.function.name !== dispatchName))) {
             throw new Error('Tool selection does not match its claimed definition.');
         }
         const assertLocalClaim = () => {
@@ -380,7 +385,7 @@ async function executePendingClientTool(
                             }
                         },
                     },
-                    { definition: claim.call.definition, beforeExecute: async () => {
+                    { definition, beforeExecute: async () => {
                         assertLocalClaim();
                         try {
                             await validateBackgroundClientToolClaim({ jobId: tracker.jobId, callId,
