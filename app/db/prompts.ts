@@ -13,7 +13,8 @@
  * - Server-side prompt synchronization
  */
 import { getDb } from './client';
-import { newId, nowSec, nextClock, getWriteTxTableNames } from './util';
+import { newId, nowSec, nextClock } from './util';
+import { withPostWrite } from './post-write';
 import { useHooks } from '../core/hooks/useHooks';
 import type {
     DbCreatePayload,
@@ -97,32 +98,12 @@ const PROMPT_TABLE = 'prompts';
 
 async function putPromptPostRow(row: Post, includeTombstones = false): Promise<void> {
     const db = getDb();
-    if (typeof (db as { transaction?: unknown }).transaction !== 'function') {
-        await db.posts.put(row);
-        return;
-    }
-    await db.transaction(
-        'rw',
-        getWriteTxTableNames(db, 'posts', { includeTombstones }),
-        async () => {
-            await db.posts.put(row);
-        }
-    );
+    await withPostWrite(db, includeTombstones, () => db.posts.put(row));
 }
 
-async function deletePromptPostRow(id: string): Promise<void> {
-    const db = getDb();
-    if (typeof (db as { transaction?: unknown }).transaction !== 'function') {
-        await db.posts.delete(id);
-        return;
-    }
-    await db.transaction(
-        'rw',
-        getWriteTxTableNames(db, 'posts', { includeTombstones: true }),
-        async () => {
-            await db.posts.delete(id);
-        }
-    );
+function toPromptRow(post: Post): PromptRow {
+    const { id, title, content, postType, created_at, updated_at, deleted, meta, clock } = post;
+    return { id, title, content, postType, created_at, updated_at, deleted, meta, clock };
 }
 
 function toPromptEntity(row: PromptRow): PromptEntity {
@@ -363,19 +344,7 @@ export async function createPrompt(
     };
     await hooks.doAction('db.prompts.create:action:before', actionPayload);
     const persistedRow = promptEntityToRow(actionPayload.entity, filteredRow);
-    // Convert PromptRow to Post type for getDb().posts.put
-    const postRow: Post = {
-        id: persistedRow.id,
-        title: persistedRow.title,
-        content: persistedRow.content,
-        postType: persistedRow.postType,
-        created_at: persistedRow.created_at,
-        updated_at: persistedRow.updated_at,
-        deleted: persistedRow.deleted,
-        meta: persistedRow.meta,
-        clock: persistedRow.clock ?? 0,
-    };
-    await putPromptPostRow(postRow); // reuse posts table
+    await putPromptPostRow({ ...persistedRow, clock: persistedRow.clock ?? 0 });
     actionPayload = {
         ...actionPayload,
         entity: toPromptEntity(persistedRow),
@@ -401,17 +370,7 @@ export async function getPrompt(id: string): Promise<PromptRecord | undefined> {
     const hooks = useHooks();
     const row = await getDb().posts.get(id);
     if (!isPromptPost(row)) return undefined;
-    const baseRow: PromptRow = {
-        id: row.id,
-        title: row.title,
-        content: row.content,
-        postType: row.postType,
-        created_at: row.created_at,
-        updated_at: row.updated_at,
-        deleted: row.deleted,
-        meta: row.meta,
-        clock: row.clock,
-    };
+    const baseRow = toPromptRow(row);
     const filteredEntity = await hooks.applyFilters(
         'db.prompts.get:filter:output',
         toPromptEntity(baseRow)
@@ -496,17 +455,7 @@ export async function updatePrompt(
     const hooks = useHooks();
     const existing = await getDb().posts.get(id);
     if (!isPromptPost(existing)) return undefined;
-    const existingRow: PromptRow = {
-        id: existing.id,
-        title: existing.title,
-        content: existing.content,
-        postType: existing.postType,
-        created_at: existing.created_at,
-        updated_at: existing.updated_at,
-        deleted: existing.deleted,
-        meta: existing.meta,
-        clock: existing.clock,
-    };
+    const existingRow = toPromptRow(existing);
     const existingMeta = parsePromptMeta(existingRow.meta);
     const updatedRow: PromptRow = {
         id: existingRow.id,
@@ -553,19 +502,7 @@ export async function updatePrompt(
 
     await hooks.doAction('db.prompts.update:action:before', actionPayload);
     const persistedRow = promptEntityToRow(actionPayload.updated, mergedRow);
-    // Convert PromptRow to Post type for getDb().posts.put
-    const postRow: Post = {
-        id: persistedRow.id,
-        title: persistedRow.title,
-        content: persistedRow.content,
-        postType: persistedRow.postType,
-        created_at: persistedRow.created_at,
-        updated_at: persistedRow.updated_at,
-        deleted: persistedRow.deleted,
-        meta: persistedRow.meta,
-        clock: persistedRow.clock ?? 0,
-    };
-    await putPromptPostRow(postRow);
+    await putPromptPostRow({ ...persistedRow, clock: persistedRow.clock ?? 0 });
     actionPayload = {
         ...actionPayload,
         updated: toPromptEntity(persistedRow),
@@ -574,97 +511,28 @@ export async function updatePrompt(
     return rowToRecord(persistedRow);
 }
 
-/**
- * Purpose:
- * Soft delete a prompt by marking the row as deleted.
- *
- * Behavior:
- * Updates deletion metadata and emits delete hooks.
- *
- * Constraints:
- * - No-op when the prompt does not exist.
- *
- * Non-Goals:
- * - Does not permanently remove the row.
- */
-export async function softDeletePrompt(id: string): Promise<void> {
-    const hooks = useHooks();
-    const existing = await getDb().posts.get(id);
-    if (!isPromptPost(existing)) return;
-    if (existing.deleted) return;
-    const existingRow: PromptRow = {
-        id: existing.id,
-        title: existing.title,
-        content: existing.content,
-        postType: existing.postType,
-        created_at: existing.created_at,
-        updated_at: existing.updated_at,
-        deleted: existing.deleted,
-        meta: existing.meta,
-        clock: existing.clock,
-    };
-    const payload: DbDeletePayload<PromptEntity> = {
-        entity: toPromptEntity(existingRow),
-        id: existingRow.id,
-        tableName: PROMPT_TABLE,
-    };
-    await hooks.doAction('db.prompts.delete:action:soft:before', payload);
-    const updatedRow = {
-        ...existingRow,
-        deleted: true,
-        updated_at: nowSec(),
-        clock: nextClock(existingRow.clock),
-    };
-    // Convert to Post type for getDb().posts.put
-    const postRow: Post = {
-        id: updatedRow.id,
-        title: updatedRow.title,
-        content: updatedRow.content,
-        postType: updatedRow.postType,
-        created_at: updatedRow.created_at,
-        updated_at: updatedRow.updated_at,
-        deleted: updatedRow.deleted,
-        meta: updatedRow.meta,
-        clock: updatedRow.clock,
-    };
-    await putPromptPostRow(postRow, true);
-    await hooks.doAction('db.prompts.delete:action:soft:after', payload);
+export function softDeletePrompt(id: string): Promise<void> {
+    return deletePrompt(id, 'soft');
 }
 
-/**
- * Purpose:
- * Hard delete a prompt row from the posts table.
- *
- * Behavior:
- * Removes the row and emits delete hooks.
- *
- * Constraints:
- * - No-op when the prompt does not exist.
- *
- * Non-Goals:
- * - Does not clean up external resources.
- */
-export async function hardDeletePrompt(id: string): Promise<void> {
+export function hardDeletePrompt(id: string): Promise<void> {
+    return deletePrompt(id, 'hard');
+}
+
+async function deletePrompt(id: string, kind: 'soft' | 'hard'): Promise<void> {
     const hooks = useHooks();
     const existing = await getDb().posts.get(id);
-    if (!isPromptPost(existing)) return;
-    const existingRow: PromptRow = {
-        id: existing.id,
-        title: existing.title,
-        content: existing.content,
-        postType: existing.postType,
-        created_at: existing.created_at,
-        updated_at: existing.updated_at,
-        deleted: existing.deleted,
-        meta: existing.meta,
-        clock: existing.clock,
-    };
+    if (!isPromptPost(existing) || (kind === 'soft' && existing.deleted)) return;
+    const row = toPromptRow(existing);
     const payload: DbDeletePayload<PromptEntity> = {
-        entity: toPromptEntity(existingRow),
-        id: existingRow.id,
-        tableName: PROMPT_TABLE,
+        entity: toPromptEntity(row), id: row.id, tableName: PROMPT_TABLE,
     };
-    await hooks.doAction('db.prompts.delete:action:hard:before', payload);
-    await deletePromptPostRow(id);
-    await hooks.doAction('db.prompts.delete:action:hard:after', payload);
+    await hooks.doAction(`db.prompts.delete:action:${kind}:before`, payload);
+    if (kind === 'soft') {
+        await putPromptPostRow({ ...row, deleted: true, updated_at: nowSec(), clock: nextClock(row.clock) }, true);
+    } else {
+        const db = getDb();
+        await withPostWrite(db, true, () => db.posts.delete(id));
+    }
+    await hooks.doAction(`db.prompts.delete:action:${kind}:after`, payload);
 }

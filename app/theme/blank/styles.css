@@ -2072,250 +2072,193 @@ html[data-theme='blank'] .agent-conn-sidebar .border-dashed {
  * Agent connections — blank dark mode.
  * Light-token !important polish above would otherwise pin the modal white.
  */
-html[data-theme='blank'].dark .agent-connections-dialog,
-.dark html[data-theme='blank'] .agent-connections-dialog {
-    --agent-conn-border: #424242;
-    --agent-conn-border-soft: #383838;
-    --agent-conn-divider: #2f2f2f;
-    --agent-conn-sidebar: #191919;
-    --agent-conn-page: #212121;
-    --agent-conn-hover: #2a2a2a;
-    --agent-conn-selected: #2f2f2f;
-    --agent-conn-unlock: #2a2a2a;
-    --agent-conn-icon-well: #2f2f2f;
-    --agent-conn-icon: #b0b0b0;
-    --agent-conn-muted: #b0b0b0;
-    --agent-conn-btn: #ececec;
-    --agent-conn-btn-hover: #ffffff;
-    --agent-conn-ink: #ececec;
-    border-color: var(--agent-conn-border) !important;
-    background: var(--agent-conn-page) !important;
-    color: var(--agent-conn-ink) !important;
-    box-shadow:
-        0 18px 48px color-mix(in srgb, #000 45%, transparent),
-        0 2px 8px color-mix(in srgb, #000 30%, transparent) !important;
-}
+html[data-theme='blank'].dark,
+.dark html[data-theme='blank'] {
+    .agent-connections-dialog {
+        --agent-conn-border: #424242;
+        --agent-conn-border-soft: #383838;
+        --agent-conn-divider: #2f2f2f;
+        --agent-conn-sidebar: #191919;
+        --agent-conn-page: #212121;
+        --agent-conn-hover: #2a2a2a;
+        --agent-conn-selected: #2f2f2f;
+        --agent-conn-unlock: #2a2a2a;
+        --agent-conn-icon-well: #2f2f2f;
+        --agent-conn-icon: #b0b0b0;
+        --agent-conn-muted: #b0b0b0;
+        --agent-conn-btn: #ececec;
+        --agent-conn-btn-hover: #ffffff;
+        --agent-conn-ink: #ececec;
+        border-color: var(--agent-conn-border) !important;
+        background: var(--agent-conn-page) !important;
+        color: var(--agent-conn-ink) !important;
+        box-shadow:
+            0 18px 48px color-mix(in srgb, #000 45%, transparent),
+            0 2px 8px color-mix(in srgb, #000 30%, transparent) !important;
+    }
 
-html[data-theme='blank'].dark .agent-connections-dialog-header,
-.dark html[data-theme='blank'] .agent-connections-dialog-header {
-    background: var(--agent-conn-page) !important;
-    border-bottom-color: var(--agent-conn-divider) !important;
-    color: var(--agent-conn-ink) !important;
-}
+    .agent-connections-dialog-header {
+        background: var(--agent-conn-page) !important;
+        border-bottom-color: var(--agent-conn-divider) !important;
+        color: var(--agent-conn-ink) !important;
+    }
 
-html[data-theme='blank'].dark .agent-connections-dialog-header :is(h2, h3, span),
-.dark
-    html[data-theme='blank']
-    .agent-connections-dialog-header
-    :is(h2, h3, span) {
-    color: inherit !important;
-}
+    .agent-connections-dialog-header :is(h2, h3, span) {
+        color: inherit !important;
+    }
 
-html[data-theme='blank'].dark .agent-connections-dialog .agent-conn-close,
-.dark html[data-theme='blank'] .agent-connections-dialog .agent-conn-close {
-    color: color-mix(in srgb, var(--agent-conn-ink) 55%, transparent) !important;
-}
+    .agent-connections-dialog .agent-conn-close {
+        color: color-mix(in srgb, var(--agent-conn-ink) 55%, transparent) !important;
+    }
 
-html[data-theme='blank'].dark .agent-connections-dialog .agent-conn-close:hover,
-.dark
-    html[data-theme='blank']
-    .agent-connections-dialog
-    .agent-conn-close:hover {
-    background: var(--agent-conn-icon-well) !important;
-    color: var(--agent-conn-ink) !important;
-}
+    .agent-connections-dialog .agent-conn-close:hover {
+        background: var(--agent-conn-icon-well) !important;
+        color: var(--agent-conn-ink) !important;
+    }
 
-html[data-theme='blank'].dark [data-testid='agent-connections-modal'],
-.dark html[data-theme='blank'] [data-testid='agent-connections-modal'] {
-    background: var(--agent-conn-page) !important;
-}
+    [data-testid='agent-connections-modal'] {
+        background: var(--agent-conn-page) !important;
+    }
 
-html[data-theme='blank'].dark .agent-conn-sidebar,
-.dark html[data-theme='blank'] .agent-conn-sidebar {
-    background: var(--agent-conn-sidebar) !important;
-    border-color: var(--agent-conn-divider) !important;
-}
+    .agent-conn-sidebar {
+        background: var(--agent-conn-sidebar) !important;
+        border-color: var(--agent-conn-divider) !important;
+    }
 
-html[data-theme='blank'].dark .agent-conn-detail,
-.dark html[data-theme='blank'] .agent-conn-detail {
-    background: var(--agent-conn-page) !important;
-}
+    .agent-conn-detail {
+        background: var(--agent-conn-page) !important;
+    }
 
-html[data-theme='blank'].dark .agent-conn-sidebar-head h3,
-.dark html[data-theme='blank'] .agent-conn-sidebar-head h3,
-html[data-theme='blank'].dark .agent-conn-title,
-.dark html[data-theme='blank'] .agent-conn-title,
-html[data-theme='blank'].dark .agent-conn-host-name,
-.dark html[data-theme='blank'] .agent-conn-host-name,
-html[data-theme='blank'].dark .agent-conn-remote-title,
-.dark html[data-theme='blank'] .agent-conn-remote-title,
-html[data-theme='blank'].dark .agent-conn-advanced-summary,
-.dark html[data-theme='blank'] .agent-conn-advanced-summary,
-html[data-theme='blank'].dark .agent-conn-unlock > .flex p.text-sm,
-.dark html[data-theme='blank'] .agent-conn-unlock > .flex p.text-sm {
-    color: var(--agent-conn-ink) !important;
-}
+    .agent-conn-sidebar-head h3,
+    .agent-conn-title,
+    .agent-conn-host-name,
+    .agent-conn-remote-title,
+    .agent-conn-advanced-summary,
+    .agent-conn-unlock > .flex p.text-sm {
+        color: var(--agent-conn-ink) !important;
+    }
 
-html[data-theme='blank'].dark .agent-conn-muted,
-.dark html[data-theme='blank'] .agent-conn-muted {
-    color: var(--agent-conn-muted) !important;
-}
+    .agent-conn-muted {
+        color: var(--agent-conn-muted) !important;
+    }
 
-html[data-theme='blank'].dark .agent-conn-add,
-.dark html[data-theme='blank'] .agent-conn-add {
-    border-color: var(--agent-conn-border) !important;
-    background: var(--agent-conn-page) !important;
-    color: var(--agent-conn-ink) !important;
-}
+    .agent-conn-add {
+        border-color: var(--agent-conn-border) !important;
+        background: var(--agent-conn-page) !important;
+        color: var(--agent-conn-ink) !important;
+    }
 
-html[data-theme='blank'].dark .agent-conn-badge--active,
-.dark html[data-theme='blank'] .agent-conn-badge--active {
-    background: color-mix(in srgb, #10a37f 72%, #0a5c48) !important;
-    border-color: color-mix(in srgb, #10a37f 35%, transparent) !important;
-    color: #fff !important;
-}
+    .agent-conn-badge--active {
+        background: color-mix(in srgb, #10a37f 72%, #0a5c48) !important;
+        border-color: color-mix(in srgb, #10a37f 35%, transparent) !important;
+        color: #fff !important;
+    }
 
-html[data-theme='blank'].dark .agent-conn-badge--locked,
-.dark html[data-theme='blank'] .agent-conn-badge--locked {
-    background: color-mix(in srgb, #ef4444 16%, #2a2a2a) !important;
-    border-color: color-mix(in srgb, #ef4444 32%, var(--agent-conn-border)) !important;
-    color: #f5a8a8 !important;
-}
+    .agent-conn-badge--locked {
+        background: color-mix(in srgb, #ef4444 16%, #2a2a2a) !important;
+        border-color: color-mix(in srgb, #ef4444 32%, var(--agent-conn-border)) !important;
+        color: #f5a8a8 !important;
+    }
 
-html[data-theme='blank'].dark .agent-conn-badge--online,
-.dark html[data-theme='blank'] .agent-conn-badge--online {
-    background: color-mix(in srgb, #10a37f 16%, #2a2a2a) !important;
-    border-color: color-mix(in srgb, #10a37f 30%, var(--agent-conn-border)) !important;
-    color: #6fd4b4 !important;
-}
+    .agent-conn-badge--online {
+        background: color-mix(in srgb, #10a37f 16%, #2a2a2a) !important;
+        border-color: color-mix(in srgb, #10a37f 30%, var(--agent-conn-border)) !important;
+        color: #6fd4b4 !important;
+    }
 
-html[data-theme='blank'].dark .agent-conn-badge--pending,
-html[data-theme='blank'].dark .agent-conn-badge--idle,
-.dark html[data-theme='blank'] .agent-conn-badge--pending,
-.dark html[data-theme='blank'] .agent-conn-badge--idle {
-    background: #2f2f2f !important;
-    border-color: var(--agent-conn-border) !important;
-    color: #d0d0d0 !important;
-}
+    .agent-conn-badge--pending,
+    .agent-conn-badge--idle {
+        background: #2f2f2f !important;
+        border-color: var(--agent-conn-border) !important;
+        color: #d0d0d0 !important;
+    }
 
-html[data-theme='blank'].dark .agent-conn-icon-tile,
-.dark html[data-theme='blank'] .agent-conn-icon-tile {
-    border-color: var(--agent-conn-border) !important;
-    background: var(--agent-conn-icon-well) !important;
-    color: var(--agent-conn-icon) !important;
-}
+    .agent-conn-icon-tile {
+        border-color: var(--agent-conn-border) !important;
+        background: var(--agent-conn-icon-well) !important;
+        color: var(--agent-conn-icon) !important;
+    }
 
-html[data-theme='blank'].dark .agent-conn-host:hover:not(.agent-conn-host--selected),
-.dark
-    html[data-theme='blank']
     .agent-conn-host:hover:not(.agent-conn-host--selected) {
-    background: var(--agent-conn-hover) !important;
-    border-color: var(--agent-conn-border) !important;
-}
+        background: var(--agent-conn-hover) !important;
+        border-color: var(--agent-conn-border) !important;
+    }
 
-html[data-theme='blank'].dark .agent-conn-host--selected,
-.dark html[data-theme='blank'] .agent-conn-host--selected {
-    background: var(--agent-conn-selected) !important;
-    border-color: #555555 !important;
-    box-shadow: inset 2px 0 0 #9e9e9e !important;
-}
+    .agent-conn-host--selected {
+        background: var(--agent-conn-selected) !important;
+        border-color: #555555 !important;
+        box-shadow: inset 2px 0 0 #9e9e9e !important;
+    }
 
-html[data-theme='blank'].dark .agent-conn-host--selected:hover,
-.dark html[data-theme='blank'] .agent-conn-host--selected:hover {
-    background: #333333 !important;
-}
+    .agent-conn-host--selected:hover {
+        background: #333333 !important;
+    }
 
-html[data-theme='blank'].dark .agent-conn-notice,
-.dark html[data-theme='blank'] .agent-conn-notice {
-    border-color: var(--agent-conn-border-soft) !important;
-    background: #1c1c1c !important;
-}
+    .agent-conn-notice {
+        border-color: var(--agent-conn-border-soft) !important;
+        background: #1c1c1c !important;
+    }
 
-html[data-theme='blank'].dark .agent-conn-section,
-.dark html[data-theme='blank'] .agent-conn-section {
-    border-bottom-color: var(--agent-conn-divider) !important;
-}
+    .agent-conn-section {
+        border-bottom-color: var(--agent-conn-divider) !important;
+    }
 
-html[data-theme='blank'].dark .agent-conn-unlock,
-.dark html[data-theme='blank'] .agent-conn-unlock {
-    border-color: var(--agent-conn-border-soft) !important;
-    background: var(--agent-conn-unlock) !important;
-}
+    .agent-conn-unlock {
+        border-color: var(--agent-conn-border-soft) !important;
+        background: var(--agent-conn-unlock) !important;
+    }
 
-html[data-theme='blank'].dark .agent-conn-unlock-actions,
-.dark html[data-theme='blank'] .agent-conn-unlock-actions {
-    border-top-color: var(--agent-conn-divider) !important;
-}
+    .agent-conn-unlock-actions {
+        border-top-color: var(--agent-conn-divider) !important;
+    }
 
-html[data-theme='blank'].dark .agent-conn-pin-input [data-slot='base'],
-.dark html[data-theme='blank'] .agent-conn-pin-input [data-slot='base'] {
-    border-color: var(--agent-conn-border) !important;
-    background: #2f2f2f !important;
-    color: var(--agent-conn-ink) !important;
-}
+    .agent-conn-pin-input [data-slot='base'] {
+        border-color: var(--agent-conn-border) !important;
+        background: #2f2f2f !important;
+        color: var(--agent-conn-ink) !important;
+    }
 
-html[data-theme='blank'].dark .agent-conn-pin-input input,
-.dark html[data-theme='blank'] .agent-conn-pin-input input {
-    color: var(--agent-conn-ink) !important;
-}
+    .agent-conn-pin-input input {
+        color: var(--agent-conn-ink) !important;
+    }
 
-html[data-theme='blank'].dark .agent-conn-pin-input input::placeholder,
-.dark html[data-theme='blank'] .agent-conn-pin-input input::placeholder {
-    color: color-mix(in srgb, var(--agent-conn-muted) 80%, transparent) !important;
-}
+    .agent-conn-pin-input input::placeholder {
+        color: color-mix(in srgb, var(--agent-conn-muted) 80%, transparent) !important;
+    }
 
-html[data-theme='blank'].dark .agent-conn-pin-input svg,
-html[data-theme='blank'].dark .agent-conn-pin-input .iconify,
-.dark html[data-theme='blank'] .agent-conn-pin-input svg,
-.dark html[data-theme='blank'] .agent-conn-pin-input .iconify {
-    color: var(--agent-conn-icon) !important;
-}
+    .agent-conn-pin-input svg,
+    .agent-conn-pin-input .iconify {
+        color: var(--agent-conn-icon) !important;
+    }
 
-html[data-theme='blank'].dark .agent-conn-primary-btn,
-html[data-theme='blank'].dark
-    .agent-connections-dialog
     .agent-conn-primary-btn,
-.dark html[data-theme='blank'] .agent-conn-primary-btn,
-.dark
-    html[data-theme='blank']
-    .agent-connections-dialog
-    .agent-conn-primary-btn {
-    background: var(--agent-conn-btn) !important;
-    color: #0d0d0d !important;
-}
+    .agent-connections-dialog .agent-conn-primary-btn {
+        background: var(--agent-conn-btn) !important;
+        color: #0d0d0d !important;
+    }
 
-html[data-theme='blank'].dark .agent-conn-primary-btn:hover,
-html[data-theme='blank'].dark
-    .agent-connections-dialog
     .agent-conn-primary-btn:hover,
-.dark html[data-theme='blank'] .agent-conn-primary-btn:hover,
-.dark
-    html[data-theme='blank']
-    .agent-connections-dialog
-    .agent-conn-primary-btn:hover {
-    background: var(--agent-conn-btn-hover) !important;
-}
+    .agent-connections-dialog .agent-conn-primary-btn:hover {
+        background: var(--agent-conn-btn-hover) !important;
+    }
 
-html[data-theme='blank'].dark .agent-conn-forget,
-.dark html[data-theme='blank'] .agent-conn-forget {
-    color: #f87171 !important;
-}
+    .agent-conn-forget {
+        color: #f87171 !important;
+    }
 
-html[data-theme='blank'].dark .agent-conn-forget:hover,
-.dark html[data-theme='blank'] .agent-conn-forget:hover {
-    background: color-mix(in srgb, #ef4444 12%, transparent) !important;
-    color: #fca5a5 !important;
-}
+    .agent-conn-forget:hover {
+        background: color-mix(in srgb, #ef4444 12%, transparent) !important;
+        color: #fca5a5 !important;
+    }
 
-html[data-theme='blank'].dark .agent-conn-advanced-summary:hover,
-.dark html[data-theme='blank'] .agent-conn-advanced-summary:hover {
-    background: color-mix(in srgb, #fff 4%, transparent) !important;
-}
+    .agent-conn-advanced-summary:hover {
+        background: color-mix(in srgb, #fff 4%, transparent) !important;
+    }
 
-html[data-theme='blank'].dark .agent-conn-sidebar .border-dashed,
-.dark html[data-theme='blank'] .agent-conn-sidebar .border-dashed {
-    border-color: var(--agent-conn-border) !important;
-    background: var(--agent-conn-selected) !important;
+    .agent-conn-sidebar .border-dashed {
+        border-color: var(--agent-conn-border) !important;
+        background: var(--agent-conn-selected) !important;
+    }
 }
 
 /* Illustrated new-chat state: Blank opts in through its theme definition. */

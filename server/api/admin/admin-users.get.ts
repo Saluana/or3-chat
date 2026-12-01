@@ -4,10 +4,10 @@
  * Purpose:
  * Lists users with administrative privileges.
  */
-import { defineEventHandler, createError } from 'h3';
+import { defineEventHandler } from 'h3';
 import { requireAdminApiContext } from '../../admin/api';
 import { getAdminUserStore } from '../../admin/stores/registry';
-import { isAdminEnabled } from '../../utils/admin/is-admin-enabled';
+import { requireAdminEnabled } from '../../utils/admin/is-admin-enabled';
 import { hasDeploymentAdminChecker } from '../../auth/deployment-admin';
 
 /**
@@ -21,13 +21,7 @@ import { hasDeploymentAdminChecker } from '../../auth/deployment-admin';
  * - Requires admin feature flag enabled
  */
 export default defineEventHandler(async (event) => {
-    // Admin must be enabled
-    if (!isAdminEnabled(event)) {
-        throw createError({
-            statusCode: 404,
-            statusMessage: 'Not Found',
-        });
-    }
+    requireAdminEnabled(event);
 
     // Require admin context
     await requireAdminApiContext(event);

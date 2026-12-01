@@ -4,6 +4,7 @@
  * Purpose:
  * Executes provider-specific administrative tasks (e.g. database migration, index rebuild).
  */
+import { parseAdminInput } from '../../../admin/input';
 import { defineEventHandler, readBody, createError } from 'h3';
 import { z } from 'zod';
 import { requireAdminApi, getAdminContext } from '../../../admin/api';
@@ -34,13 +35,10 @@ const BodySchema = z.object({
 export default defineEventHandler(async (event) => {
     const session = await requireAdminApi(event, { ownerOnly: true, mutation: true });
 
-    const body = BodySchema.safeParse(await readBody(event));
-    if (!body.success) {
-        throw createError({ statusCode: 400, statusMessage: 'Invalid request' });
-    }
+    const body = parseAdminInput(BodySchema, await readBody(event));
 
     const config = useRuntimeConfig();
-    const kind = body.data.kind as ProviderKind;
+    const kind = body.kind as ProviderKind;
     const provider =
         kind === 'auth'
             ? config.auth.provider
@@ -64,8 +62,8 @@ export default defineEventHandler(async (event) => {
             : Boolean(config.storage.enabled);
 
     let actionSession = session;
-    if (kind === 'storage' && body.data.actionId === 'storage.usage') {
-        const workspaceId = resolveAdminWorkspaceTarget(getAdminContext(event)!, body.data.workspaceId);
+    if (kind === 'storage' && body.actionId === 'storage.usage') {
+        const workspaceId = resolveAdminWorkspaceTarget(getAdminContext(event)!, body.workspaceId);
         const workspace = await getWorkspaceAccessStore(event).getWorkspace({ workspaceId });
         if (!workspace || workspace.deleted) {
             throw createError({ statusCode: 404, statusMessage: 'Workspace not found' });
@@ -73,7 +71,7 @@ export default defineEventHandler(async (event) => {
         actionSession = { ...session, workspace: { id: workspace.id, name: workspace.name } };
     }
 
-    const result = await adapter.runAction(event, body.data.actionId, body.data.payload, {
+    const result = await adapter.runAction(event, body.actionId, body.payload, {
         provider,
         enabled,
         session: actionSession,

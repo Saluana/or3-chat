@@ -9,11 +9,11 @@
  * - Soft-deletion inclusion
  * - Caching results to reduce database load
  */
-import { defineEventHandler, getQuery, createError } from 'h3';
+import { defineEventHandler, getQuery } from 'h3';
 import { createHash } from 'crypto';
 import { requireAdminApiContext } from '../../admin/api';
 import { getWorkspaceAccessStore } from '../../admin/stores/registry';
-import { isAdminEnabled } from '../../utils/admin/is-admin-enabled';
+import { requireAdminEnabled } from '../../utils/admin/is-admin-enabled';
 import { getAdminFromCookie } from '../../admin/auth/jwt';
 
 const CACHE_TTL = 30000; // 30 seconds
@@ -69,13 +69,7 @@ function pruneCache(): void {
  */
 export default defineEventHandler(async (event) => {
     pruneCache();
-    // Admin must be enabled
-    if (!isAdminEnabled(event)) {
-        throw createError({
-            statusCode: 404,
-            statusMessage: 'Not Found',
-        });
-    }
+    requireAdminEnabled(event);
 
     // Require admin context
     await requireAdminApiContext(event, { superAdminOnly: true });

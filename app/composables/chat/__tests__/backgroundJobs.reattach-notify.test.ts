@@ -2,6 +2,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHookEngine, type HookEngine } from '~/core/hooks/hooks';
 import type { RequestUsage } from '~~/shared/chat/compaction';
 import { backgroundClientToolDigest } from '~~/shared/chat/background-client-tool-claim';
+import type { EnsureBackgroundJobTrackerParams } from '~/utils/chat/useAi-internal/types';
+
+function trackerParams(overrides: Partial<EnsureBackgroundJobTrackerParams> = {}): EnsureBackgroundJobTrackerParams {
+    return {
+        jobId: 'job-1',
+        userId: 'user-1',
+        threadId: 'thread-1',
+        messageId: 'msg-1',
+        useSse: true,
+        ...overrides,
+    };
+}
 
 const pollJobStatusMock = vi.fn();
 const subscribeBackgroundJobStreamMock = vi.fn();
@@ -206,8 +218,11 @@ describe('backgroundJobs reattach + notifications', () => {
             await db.messages.put({ id: 'msg-1', role: 'assistant', thread_id: 'thread-1', index: 1,
                 pending: true, deleted: false, created_at: 1, updated_at: 1, clock: 1,
                 data: { content: '', generation_id: 'generation-1', background_job_id: 'job-1' } });
-            const tracker = mod.ensureBackgroundJobTracker({ jobId: 'job-1', userId: 'user-1', threadId: 'thread-1',
-                messageId: 'msg-1', originDb: db, canonicalHistory: true, generationId: 'generation-1', useSse: true });
+            const tracker = mod.ensureBackgroundJobTracker(trackerParams({
+                originDb: db,
+                canonicalHistory: true,
+                generationId: 'generation-1',
+            }));
             const onUpdate = vi.fn(), onComplete = vi.fn();
             mod.subscribeBackgroundJob(tracker, { onUpdate, onComplete });
             const handlers = subscribeBackgroundJobStreamMock.mock.calls[0]![0] as { onStatus: (status: ReturnType<typeof makeStatus>) => void };
@@ -265,9 +280,12 @@ describe('backgroundJobs reattach + notifications', () => {
                 await db.messages.put({ id: 'msg-1', role: 'assistant', thread_id: 'thread-1', index: 1,
                     pending: true, deleted: false, created_at: 1, updated_at: 1, clock: 1,
                     data: { content: '', generation_id: 'generation-1', background_job_id: 'job-1' } });
-                const tracker = mod.ensureBackgroundJobTracker({ jobId: 'job-1', userId: 'user-1', threadId: 'thread-1',
-                    messageId: 'msg-1', workspaceId: 'workspace-1', originDb: db, canonicalHistory: true,
-                    generationId: 'generation-1', useSse: true });
+                const tracker = mod.ensureBackgroundJobTracker(trackerParams({
+                    workspaceId: 'workspace-1',
+                    originDb: db,
+                    canonicalHistory: true,
+                    generationId: 'generation-1',
+                }));
                 const handlers = subscribeBackgroundJobStreamMock.mock.calls[0]![0] as { onStatus: (status: ReturnType<typeof makeStatus>) => void };
                 handlers.onStatus(makeStatus('streaming', { tool_calls: [{ id: 'call-1', name: 'client_tool', status: 'pending', runtime: 'client' }] }));
                 await vi.waitFor(() => expect(claimBackgroundClientToolMock).toHaveBeenCalledTimes(1));
@@ -303,8 +321,12 @@ describe('backgroundJobs reattach + notifications', () => {
             await db.messages.put({ id: 'msg-1', role: 'assistant', thread_id: 'thread-1', index: 1,
                 pending: true, deleted: false, created_at: 1, updated_at: 1, clock: 1,
                 data: { content: '', generation_id: 'generation-1', background_job_id: 'job-1' } });
-            mod.ensureBackgroundJobTracker({ jobId: 'job-1', userId: 'user-1', threadId: 'thread-1', messageId: 'msg-1',
-                workspaceId: 'workspace-1', originDb: db, canonicalHistory: true, generationId: 'generation-1', useSse: true });
+            mod.ensureBackgroundJobTracker(trackerParams({
+                workspaceId: 'workspace-1',
+                originDb: db,
+                canonicalHistory: true,
+                generationId: 'generation-1',
+            }));
             mod.refreshPendingClientToolsForWorkspace('workspace-1');
             await vi.waitFor(() => expect(pollJobStatusMock).toHaveBeenCalledTimes(1));
             const row = (await db.messages.get('msg-1'))!;
@@ -335,9 +357,12 @@ describe('backgroundJobs reattach + notifications', () => {
             await db.messages.put({ id: 'msg-1', role: 'assistant', thread_id: 'thread-1', index: 1,
                 pending: true, deleted: false, created_at: 1, updated_at: 1, clock: 1,
                 data: { content: '', generation_id: 'generation-1', background_job_id: 'job-1' } });
-            const tracker = mod.ensureBackgroundJobTracker({ jobId: 'job-1', userId: 'user-1', threadId: 'thread-1',
-                messageId: 'msg-1', workspaceId: 'workspace-1', originDb: db, canonicalHistory: true,
-                generationId: 'generation-1', useSse: true });
+            const tracker = mod.ensureBackgroundJobTracker(trackerParams({
+                workspaceId: 'workspace-1',
+                originDb: db,
+                canonicalHistory: true,
+                generationId: 'generation-1',
+            }));
             const handlers = subscribeBackgroundJobStreamMock.mock.calls[0]![0] as { onStatus: (status: ReturnType<typeof makeStatus>) => void };
             handlers.onStatus(status);
             await tracker.streamChain;
@@ -370,9 +395,13 @@ describe('backgroundJobs reattach + notifications', () => {
             await db.messages.put({ id: 'msg-1', role: 'assistant', thread_id: 'thread-1', index: 1,
                 pending: true, deleted: false, created_at: 1, updated_at: 1, clock: 1,
                 data: { content: '', generation_id: 'generation-1', background_job_id: 'job-1', background_job_attempt: 2 } });
-            const tracker = mod.ensureBackgroundJobTracker({ jobId: 'job-1', userId: 'user-1', threadId: 'thread-1',
-                messageId: 'msg-1', workspaceId: 'workspace-1', originDb: db, canonicalHistory: true,
-                generationId: 'generation-1', initialAttempt: 2, useSse: true });
+            const tracker = mod.ensureBackgroundJobTracker(trackerParams({
+                workspaceId: 'workspace-1',
+                originDb: db,
+                canonicalHistory: true,
+                generationId: 'generation-1',
+                initialAttempt: 2,
+            }));
             const handlers = subscribeBackgroundJobStreamMock.mock.calls[0]![0] as { onStatus: (status: ReturnType<typeof makeStatus>) => void };
             handlers.onStatus(makeStatus('streaming', { attempt: 2, tool_calls: [{ id: 'call-1', name: 'client_tool', status: 'pending', runtime: 'client' }] }));
             await vi.waitFor(() => expect(claimBackgroundClientToolMock).toHaveBeenCalledTimes(1));
@@ -406,8 +435,12 @@ describe('backgroundJobs reattach + notifications', () => {
             await db.messages.put({ id: 'msg-1', role: 'assistant', thread_id: 'thread-1', index: 1,
                 pending: true, deleted: false, created_at: 1, updated_at: 1, clock: 1,
                 data: { content: '', generation_id: 'generation-1', background_job_id: 'job-1' } });
-            mod.ensureBackgroundJobTracker({ jobId: 'job-1', userId: 'user-1', threadId: 'thread-1', messageId: 'msg-1',
-                workspaceId: 'workspace-1', originDb: db, canonicalHistory: true, generationId: 'generation-1', useSse: true });
+            mod.ensureBackgroundJobTracker(trackerParams({
+                workspaceId: 'workspace-1',
+                originDb: db,
+                canonicalHistory: true,
+                generationId: 'generation-1',
+            }));
             const reads = vi.spyOn(db.messages, 'get').mockRejectedValueOnce(new Error('temporary IndexedDB failure'));
             mod.refreshPendingClientToolsForWorkspace('workspace-1');
             await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(1));
@@ -428,8 +461,7 @@ describe('backgroundJobs reattach + notifications', () => {
     it.each(['missing', 'malformed'] as const)('retains accepted usage after a failed write and %s later snapshots', async (laterUsage) => {
         subscribeBackgroundJobStreamMock.mockImplementation(() => () => {});
         const mod = await import('~/utils/chat/useAi-internal/backgroundJobs');
-        const tracker = mod.ensureBackgroundJobTracker({ jobId: 'job-1', userId: 'user-1', threadId: 'thread-1',
-            messageId: 'msg-1', initialAttempt: 2, useSse: true });
+        const tracker = mod.ensureBackgroundJobTracker(trackerParams({ initialAttempt: 2 }));
         const updates = vi.fn();
         mod.subscribeBackgroundJob(tracker, { onUpdate: updates });
         const handlers = subscribeBackgroundJobStreamMock.mock.calls[0]![0] as { onStatus: (status: ReturnType<typeof makeStatus>) => void };
@@ -452,8 +484,7 @@ describe('backgroundJobs reattach + notifications', () => {
         subscribeBackgroundJobStreamMock.mockImplementation(() => () => {});
         pollJobStatusMock.mockResolvedValue(makeStatus('complete', { content: 'full answer', content_length: 11 }));
         const mod = await import('~/utils/chat/useAi-internal/backgroundJobs');
-        const tracker = mod.ensureBackgroundJobTracker({ jobId: 'job-1', userId: 'user-1', threadId: 'thread-1',
-            messageId: 'msg-1', useSse: true });
+        const tracker = mod.ensureBackgroundJobTracker(trackerParams());
         const handlers = subscribeBackgroundJobStreamMock.mock.calls[0]![0] as { onStatus: (status: ReturnType<typeof makeStatus>) => void };
         handlers.onStatus(makeStatus('complete', { content: undefined, content_length: 11, usage: measurement(2) }));
         await expect(tracker.completion).resolves.toMatchObject({ content: 'full answer', usage: measurement(2) });
@@ -465,8 +496,7 @@ describe('backgroundJobs reattach + notifications', () => {
     it('does not regress the accepted iteration within one background attempt', async () => {
         subscribeBackgroundJobStreamMock.mockImplementation(() => () => {});
         const mod = await import('~/utils/chat/useAi-internal/backgroundJobs');
-        const tracker = mod.ensureBackgroundJobTracker({ jobId: 'job-1', userId: 'user-1', threadId: 'thread-1',
-            messageId: 'msg-1', initialAttempt: 1, useSse: true });
+        const tracker = mod.ensureBackgroundJobTracker(trackerParams({ initialAttempt: 1 }));
         const handlers = subscribeBackgroundJobStreamMock.mock.calls[0]![0] as { onStatus: (status: ReturnType<typeof makeStatus>) => void };
         handlers.onStatus(makeStatus('streaming', { attempt: 1, usage: measurement(2) }));
         await tracker.streamChain;
@@ -480,8 +510,7 @@ describe('backgroundJobs reattach + notifications', () => {
     it.each([{ attempt: 2 }, { attempt: 1, content_reset: true }])('drops discarded usage after recovery even if its local write fails: %j', async (reset) => {
         subscribeBackgroundJobStreamMock.mockImplementation(() => () => {});
         const mod = await import('~/utils/chat/useAi-internal/backgroundJobs');
-        const tracker = mod.ensureBackgroundJobTracker({ jobId: 'job-1', userId: 'user-1', threadId: 'thread-1',
-            messageId: 'msg-1', initialAttempt: 1, useSse: true });
+        const tracker = mod.ensureBackgroundJobTracker(trackerParams({ initialAttempt: 1 }));
         const handlers = subscribeBackgroundJobStreamMock.mock.calls[0]![0] as { onStatus: (status: ReturnType<typeof makeStatus>) => void };
         handlers.onStatus(makeStatus('streaming', { attempt: 1, usage: measurement(1) }));
         await tracker.streamChain;
@@ -501,8 +530,7 @@ describe('backgroundJobs reattach + notifications', () => {
         subscribeBackgroundJobStreamMock.mockImplementation(() => () => {});
         pollJobStatusMock.mockResolvedValue(makeStatus('complete', { attempt: 2, content: 'recovered', content_length: 9 }));
         const mod = await import('~/utils/chat/useAi-internal/backgroundJobs');
-        const tracker = mod.ensureBackgroundJobTracker({ jobId: 'job-1', userId: 'user-1', threadId: 'thread-1',
-            messageId: 'msg-1', initialAttempt: 1, useSse: true });
+        const tracker = mod.ensureBackgroundJobTracker(trackerParams({ initialAttempt: 1 }));
         const handlers = subscribeBackgroundJobStreamMock.mock.calls[0]![0] as { onStatus: (status: ReturnType<typeof makeStatus>) => void };
         handlers.onStatus(makeStatus('complete', { attempt: 1, content: undefined, content_length: 11, usage: measurement(1) }));
         await tracker.completion;
@@ -515,8 +543,7 @@ describe('backgroundJobs reattach + notifications', () => {
         subscribeBackgroundJobStreamMock.mockImplementation(() => () => {});
         pollJobStatusMock.mockResolvedValue(makeStatus('complete', { attempt: 1, content: 'recovered', content_length: 9 }));
         const mod = await import('~/utils/chat/useAi-internal/backgroundJobs');
-        const tracker = mod.ensureBackgroundJobTracker({ jobId: 'job-1', userId: 'user-1', threadId: 'thread-1',
-            messageId: 'msg-1', initialAttempt: 1, useSse: true });
+        const tracker = mod.ensureBackgroundJobTracker(trackerParams({ initialAttempt: 1 }));
         const handlers = subscribeBackgroundJobStreamMock.mock.calls[0]![0] as { onStatus: (status: ReturnType<typeof makeStatus>) => void };
         handlers.onStatus(makeStatus('streaming', { attempt: 1, usage: measurement(1) }));
         await tracker.streamChain;
@@ -532,8 +559,7 @@ describe('backgroundJobs reattach + notifications', () => {
         subscribeBackgroundJobStreamMock.mockImplementation(() => () => {});
         pollJobStatusMock.mockResolvedValue(makeStatus('complete', { attempt: 1, usage: measurement(1) }));
         const mod = await import('~/utils/chat/useAi-internal/backgroundJobs');
-        const tracker = mod.ensureBackgroundJobTracker({ jobId: 'job-1', userId: 'user-1', threadId: 'thread-1',
-            messageId: 'msg-1', initialAttempt: 1, useSse: true });
+        const tracker = mod.ensureBackgroundJobTracker(trackerParams({ initialAttempt: 1 }));
         const handlers = subscribeBackgroundJobStreamMock.mock.calls[0]![0] as { onStatus: (status: ReturnType<typeof makeStatus>) => void };
         handlers.onStatus(makeStatus('complete', { attempt: 2, content: undefined, content_length: 9, usage: measurement(2) }));
         await tracker.streamChain;
@@ -558,13 +584,7 @@ describe('backgroundJobs reattach + notifications', () => {
             backgroundJobTrackers,
         } = mod;
 
-        const tracker = ensureBackgroundJobTracker({
-            jobId: 'job-1',
-            userId: 'user-1',
-            threadId: 'thread-1',
-            messageId: 'msg-1',
-            useSse: true,
-        });
+        const tracker = ensureBackgroundJobTracker(trackerParams());
 
         const unsubscribeA = subscribeBackgroundJob(tracker, {});
         unsubscribeA();
@@ -596,14 +616,7 @@ describe('backgroundJobs reattach + notifications', () => {
         const claim = await makeClientToolClaim();
         claimBackgroundClientToolMock.mockResolvedValue(claim);
         const mod = await import('~/utils/chat/useAi-internal/backgroundJobs');
-        const tracker = mod.ensureBackgroundJobTracker({
-            jobId: 'job-1',
-            userId: 'user-1',
-            threadId: 'thread-1',
-            messageId: 'msg-1',
-            workspaceId: 'workspace-1',
-            useSse: true,
-        });
+        const tracker = mod.ensureBackgroundJobTracker(trackerParams({ workspaceId: 'workspace-1' }));
 
         streamParams!.onStatus(
             makeStatus('streaming', {
@@ -654,8 +667,7 @@ describe('backgroundJobs reattach + notifications', () => {
             let streamParams: any;
             subscribeBackgroundJobStreamMock.mockImplementation((params) => { streamParams = params; return () => {}; });
             const mod = await import('~/utils/chat/useAi-internal/backgroundJobs');
-            const tracker = mod.ensureBackgroundJobTracker({ jobId: 'job-1', userId: 'user-1',
-                threadId: 'thread-1', messageId: 'msg-1', workspaceId: 'workspace-1', useSse: true });
+            const tracker = mod.ensureBackgroundJobTracker(trackerParams({ workspaceId: 'workspace-1' }));
             streamParams.onStatus(makeStatus('streaming', { tool_calls: [
                 { id: 'call-1', name: 'client_tool', status: 'pending', runtime: 'client', args: '{}' },
             ] }));
@@ -685,8 +697,7 @@ describe('backgroundJobs reattach + notifications', () => {
         let streamParams: any;
         subscribeBackgroundJobStreamMock.mockImplementation((params) => { streamParams = params; return () => {}; });
         const mod = await import('~/utils/chat/useAi-internal/backgroundJobs');
-        const tracker = mod.ensureBackgroundJobTracker({ jobId: 'job-1', userId: 'user-1',
-            threadId: 'thread-1', messageId: 'msg-1', workspaceId: 'workspace-1', useSse: true });
+        const tracker = mod.ensureBackgroundJobTracker(trackerParams({ workspaceId: 'workspace-1' }));
         streamParams.onStatus(makeStatus('streaming', { tool_calls: [
             { id: 'call-1', name: 'client_tool', status: 'pending', runtime: 'client', args: '{}' },
         ] }));
@@ -712,8 +723,7 @@ describe('backgroundJobs reattach + notifications', () => {
         let streamParams: any;
         subscribeBackgroundJobStreamMock.mockImplementation((params) => { streamParams = params; return () => {}; });
         const mod = await import('~/utils/chat/useAi-internal/backgroundJobs');
-        const tracker = mod.ensureBackgroundJobTracker({ jobId: 'job-1', userId: 'user-1',
-            threadId: 'thread-1', messageId: 'msg-1', workspaceId: 'workspace-1', useSse: true });
+        const tracker = mod.ensureBackgroundJobTracker(trackerParams({ workspaceId: 'workspace-1' }));
         streamParams.onStatus(makeStatus('streaming', { tool_calls: [
             { id: 'call-1', name: 'client_tool', status: 'pending', runtime: 'client', args: '{}' },
         ] }));
@@ -740,8 +750,7 @@ describe('backgroundJobs reattach + notifications', () => {
         subscribeBackgroundJobStreamMock.mockImplementation((params) => { streamParams = params; return () => {}; });
         const mod = await import('~/utils/chat/useAi-internal/backgroundJobs');
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
-        const tracker = mod.ensureBackgroundJobTracker({ jobId: 'job-1', userId: 'user-1',
-            threadId: 'thread-1', messageId: 'msg-1', workspaceId: 'workspace-1', useSse: true });
+        const tracker = mod.ensureBackgroundJobTracker(trackerParams({ workspaceId: 'workspace-1' }));
         try {
             streamParams.onStatus(makeStatus('streaming', { tool_calls: [
                 { id: 'call-1', name: 'delegate_chat', status: 'pending', runtime: 'client', args: '{}' },
@@ -771,8 +780,7 @@ describe('backgroundJobs reattach + notifications', () => {
         subscribeBackgroundJobStreamMock.mockImplementation((params) => { streamParams = params; return () => {}; });
         const mod = await import('~/utils/chat/useAi-internal/backgroundJobs');
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
-        const tracker = mod.ensureBackgroundJobTracker({ jobId: 'job-1', userId: 'user-1',
-            threadId: 'thread-1', messageId: 'msg-1', workspaceId: 'workspace-1', useSse: true });
+        const tracker = mod.ensureBackgroundJobTracker(trackerParams({ workspaceId: 'workspace-1' }));
         try {
             streamParams.onStatus(makeStatus('streaming', { tool_calls: [
                 { id: 'call-1', name: 'delegate_chat', status: 'pending', runtime: 'client', args: '{}' },
@@ -793,8 +801,7 @@ describe('backgroundJobs reattach + notifications', () => {
         let streamParams: any;
         subscribeBackgroundJobStreamMock.mockImplementation((params) => { streamParams = params; return () => {}; });
         const mod = await import('~/utils/chat/useAi-internal/backgroundJobs');
-        const tracker = mod.ensureBackgroundJobTracker({ jobId: 'job-1', userId: 'user-1',
-            threadId: 'thread-1', messageId: 'msg-1', workspaceId: 'workspace-1', useSse: true });
+        const tracker = mod.ensureBackgroundJobTracker(trackerParams({ workspaceId: 'workspace-1' }));
         streamParams.onStatus(makeStatus('streaming', { tool_calls: [
             { id: 'call-1', name: 'client_tool', status: 'pending', runtime: 'client', args: '{}' },
         ] }));
@@ -824,15 +831,10 @@ describe('backgroundJobs reattach + notifications', () => {
             stopBackgroundJobTracking,
             backgroundJobTrackers,
         } = await import('~/utils/chat/useAi-internal/backgroundJobs');
-        const tracker = ensureBackgroundJobTracker({
-            jobId: 'job-1',
-            userId: 'user-1',
-            threadId: 'thread-1',
-            messageId: 'msg-1',
+        const tracker = ensureBackgroundJobTracker(trackerParams({
             initialContent: 'old partial response',
             initialAttempt: 1,
-            useSse: true,
-        });
+        }));
         const onUpdate = vi.fn();
         subscribeBackgroundJob(tracker, { onUpdate });
 
@@ -888,17 +890,12 @@ describe('backgroundJobs reattach + notifications', () => {
             stopBackgroundJobTracking,
             backgroundJobTrackers,
         } = await import('~/utils/chat/useAi-internal/backgroundJobs');
-        const tracker = ensureBackgroundJobTracker({
-            jobId: 'job-1', userId: 'user-1', threadId: 'thread-1',
-            messageId: 'msg-1', initialContent: 'old long response',
-            initialAttempt: 1, useSse: true,
-        });
+        const tracker = ensureBackgroundJobTracker(trackerParams({
+            initialContent: 'old long response',
+            initialAttempt: 1,
+        }));
 
-        const reused = ensureBackgroundJobTracker({
-            jobId: 'job-1', userId: 'user-1', threadId: 'thread-1',
-            messageId: 'msg-1', initialContent: 'new', initialAttempt: 2,
-            useSse: true,
-        });
+        const reused = ensureBackgroundJobTracker(trackerParams({ initialContent: 'new', initialAttempt: 2 }));
 
         expect(reused).toBe(tracker);
         expect(reused.lastAttempt).toBe(2);
@@ -921,11 +918,7 @@ describe('backgroundJobs reattach + notifications', () => {
             stopBackgroundJobTracking,
             backgroundJobTrackers,
         } = await import('~/utils/chat/useAi-internal/backgroundJobs');
-        const tracker = ensureBackgroundJobTracker({
-            jobId: 'job-1', userId: 'user-1', threadId: 'thread-1',
-            messageId: 'msg-1', initialContent: 'new', initialAttempt: 2,
-            useSse: true,
-        });
+        const tracker = ensureBackgroundJobTracker(trackerParams({ initialContent: 'new', initialAttempt: 2 }));
         const onUpdate = vi.fn();
         const onComplete = vi.fn();
         subscribeBackgroundJob(tracker, { onUpdate, onComplete });
@@ -962,11 +955,10 @@ describe('backgroundJobs reattach + notifications', () => {
             stopBackgroundJobTracking,
             backgroundJobTrackers,
         } = await import('~/utils/chat/useAi-internal/backgroundJobs');
-        const tracker = ensureBackgroundJobTracker({
-            jobId: 'job-1', userId: 'user-1', threadId: 'thread-1',
-            messageId: 'msg-1', initialContent: 'stale longer response',
-            initialAttempt: 2, useSse: true,
-        });
+        const tracker = ensureBackgroundJobTracker(trackerParams({
+            initialContent: 'stale longer response',
+            initialAttempt: 2,
+        }));
 
         await primeBackgroundJobUpdate(tracker);
 
@@ -989,8 +981,7 @@ describe('backgroundJobs reattach + notifications', () => {
         if (mode === 'plugin-startup') getToolMock.mockReturnValue(undefined);
         if (mode === 'delivery-failed') submitBackgroundClientToolResultMock.mockRejectedValueOnce(new Error('disconnected'));
         const mod = await import('~/utils/chat/useAi-internal/backgroundJobs');
-        const tracker = mod.ensureBackgroundJobTracker({ jobId: 'job-1', userId: 'user-1', threadId: 'thread-1',
-            messageId: 'msg-1', workspaceId: 'workspace-1', useSse: true });
+        const tracker = mod.ensureBackgroundJobTracker(trackerParams({ workspaceId: 'workspace-1' }));
         const status = makeStatus('streaming', { tool_calls: [{ id: 'call-1', name: 'client_tool',
             status: 'pending', runtime: 'client', args: '{}' }] });
         streamParams!.onStatus(status);
@@ -1029,10 +1020,7 @@ describe('backgroundJobs reattach + notifications', () => {
             data: { content: 'new partial', background_job_id: 'job-1', background_job_attempt: 2 },
         });
         const mod = await import('~/utils/chat/useAi-internal/backgroundJobs');
-        const tracker = mod.ensureBackgroundJobTracker({
-            jobId: 'job-1', userId: 'user-1', threadId: 'thread-1', messageId: 'msg-1',
-            initialContent: 'old partial', initialAttempt: 1, useSse: true,
-        });
+        const tracker = mod.ensureBackgroundJobTracker(trackerParams({ initialContent: 'old partial', initialAttempt: 1 }));
         const onUpdate = vi.fn();
         const onComplete = vi.fn();
         mod.subscribeBackgroundJob(tracker, { onUpdate, onComplete });
@@ -1088,11 +1076,7 @@ describe('backgroundJobs reattach + notifications', () => {
             stopBackgroundJobTracking,
             backgroundJobTrackers,
         } = await import('~/utils/chat/useAi-internal/backgroundJobs');
-        const tracker = ensureBackgroundJobTracker({
-            jobId: 'job-1', userId: 'user-1', threadId: 'thread-1',
-            messageId: 'msg-1', initialContent: 'old', initialAttempt: 1,
-            useSse: true,
-        });
+        const tracker = ensureBackgroundJobTracker(trackerParams({ initialContent: 'old', initialAttempt: 1 }));
         subscribeBackgroundJob(tracker, {});
 
         streamParams!.onStatus(makeStatus('streaming', {
@@ -1121,13 +1105,7 @@ describe('backgroundJobs reattach + notifications', () => {
             stopBackgroundJobTracking,
             backgroundJobTrackers,
         } = await import('~/utils/chat/useAi-internal/backgroundJobs');
-        const tracker = ensureBackgroundJobTracker({
-            jobId: 'job-1',
-            userId: 'user-1',
-            threadId: 'thread-1',
-            messageId: 'msg-1',
-            useSse: true,
-        });
+        const tracker = ensureBackgroundJobTracker(trackerParams());
 
         stopBackgroundJobTracking(tracker);
 
@@ -1155,13 +1133,7 @@ describe('backgroundJobs reattach + notifications', () => {
             primeBackgroundJobUpdate,
             backgroundJobTrackers,
         } = await import('~/utils/chat/useAi-internal/backgroundJobs');
-        const tracker = ensureBackgroundJobTracker({
-            jobId: 'job-1',
-            userId: 'user-1',
-            threadId: 'thread-1',
-            messageId: 'msg-1',
-            useSse: true,
-        });
+        const tracker = ensureBackgroundJobTracker(trackerParams());
         stopBackgroundJobTracking(tracker);
         const throwing = vi.fn(() => {
             throw new Error('subscriber failed');
@@ -1222,13 +1194,7 @@ describe('backgroundJobs reattach + notifications', () => {
             stopBackgroundJobTracking,
             backgroundJobTrackers
         } = await import('~/utils/chat/useAi-internal/backgroundJobs');
-        const tracker = ensureBackgroundJobTracker({
-            jobId: 'job-1',
-            userId: 'user-1',
-            threadId: 'thread-1',
-            messageId: 'msg-1',
-            useSse: true
-        });
+        const tracker = ensureBackgroundJobTracker(trackerParams());
         stopBackgroundJobTracking(tracker);
 
         await primeBackgroundJobUpdate(tracker);
@@ -1258,13 +1224,7 @@ describe('backgroundJobs reattach + notifications', () => {
 
         const { ensureBackgroundJobTracker, subscribeBackgroundJob, stopBackgroundJobTracking, backgroundJobTrackers } =
             await import('~/utils/chat/useAi-internal/backgroundJobs');
-        const tracker = ensureBackgroundJobTracker({
-            jobId: 'job-1',
-            userId: 'user-1',
-            threadId: 'thread-1',
-            messageId: 'msg-1',
-            useSse: true
-        });
+        const tracker = ensureBackgroundJobTracker(trackerParams());
         const onUpdate = vi.fn();
         subscribeBackgroundJob(tracker, { onUpdate });
 
@@ -1289,14 +1249,8 @@ describe('backgroundJobs reattach + notifications', () => {
             ensureBackgroundJobTracker,
             subscribeBackgroundJob,
         } = await import('~/utils/chat/useAi-internal/backgroundJobs');
-        const first = ensureBackgroundJobTracker({
-            jobId: 'job-1', userId: 'user-1', threadId: 'thread-1',
-            messageId: 'msg-1', useSse: true,
-        });
-        const second = ensureBackgroundJobTracker({
-            jobId: 'job-1', userId: 'user-1', threadId: 'thread-1',
-            messageId: 'msg-1', useSse: true,
-        });
+        const first = ensureBackgroundJobTracker(trackerParams());
+        const second = ensureBackgroundJobTracker(trackerParams());
         subscribeBackgroundJob(first, {});
         subscribeBackgroundJob(second, {});
 
@@ -1313,13 +1267,7 @@ describe('backgroundJobs reattach + notifications', () => {
         const mod = await import('~/utils/chat/useAi-internal/backgroundJobs');
         const { ensureBackgroundJobTracker, backgroundJobTrackers } = mod;
 
-        const tracker = ensureBackgroundJobTracker({
-            jobId: 'job-1',
-            userId: 'user-1',
-            threadId: 'thread-1',
-            messageId: 'msg-1',
-            useSse: true,
-        });
+        const tracker = ensureBackgroundJobTracker(trackerParams());
 
         tracker.status = 'complete';
         tracker.active = false;
@@ -1379,13 +1327,7 @@ describe('backgroundJobs reattach + notifications', () => {
         const mod = await import('~/utils/chat/useAi-internal/backgroundJobs');
         const { ensureBackgroundJobTracker, backgroundJobTrackers } = mod;
 
-        const tracker = ensureBackgroundJobTracker({
-            jobId: 'job-1',
-            userId: 'real-user-123',
-            threadId: 'thread-1',
-            messageId: 'msg-1',
-            useSse: false,
-        });
+        const tracker = ensureBackgroundJobTracker(trackerParams({ userId: 'real-user-123', useSse: false }));
 
         await tracker.completion;
 
@@ -1403,8 +1345,10 @@ describe('backgroundJobs reattach + notifications', () => {
         subscribeBackgroundJobStreamMock.mockImplementation(() => () => {});
         sessionValue = { authenticated: true, user: { id: 'origin-user' }, workspace: { id: 'workspace-1' } };
         const mod = await import('~/utils/chat/useAi-internal/backgroundJobs');
-        const tracker = mod.ensureBackgroundJobTracker({ jobId: 'job-1', userId: 'origin-user',
-            workspaceId: 'workspace-1', threadId: 'thread-1', messageId: 'msg-1', useSse: true });
+        const tracker = mod.ensureBackgroundJobTracker(trackerParams({
+            userId: 'origin-user',
+            workspaceId: 'workspace-1',
+        }));
         mod.stopBackgroundJobTracking(tracker);
         const hookDelivery = vi.fn();
         if (delivery === 'hook') {
@@ -1426,17 +1370,22 @@ describe('backgroundJobs reattach + notifications', () => {
             subscribeBackgroundJobStreamMock.mockImplementation(() => () => {});
             sessionValue = { authenticated: true, user: { id: 'origin-user' }, workspace: { id: 'workspace-1' } };
             const mod = await import('~/utils/chat/useAi-internal/backgroundJobs');
-            const tracker = mod.ensureBackgroundJobTracker({ jobId: 'job-1', userId: 'origin-user', workspaceId: 'workspace-1',
-                threadId: 'thread-1', messageId: 'msg-1', useSse: true });
+            const tracker = mod.ensureBackgroundJobTracker(trackerParams({
+                userId: 'origin-user',
+                workspaceId: 'workspace-1',
+            }));
             const hookDelivery = vi.fn();
             if (delivery === 'hook') {
                 (globalThis as typeof globalThis & { __NUXT_HOOKS__: HookEngine }).__NUXT_HOOKS__.addAction('notify:action:push', hookDelivery);
             }
             sessionValue = { authenticated: true, user: { id: 'next-user' }, workspace: { id: 'workspace-2' } };
             try {
-                mod.ensureBackgroundJobTracker({ jobId: 'job-1', userId: 'next-user', workspaceId: 'workspace-2',
+                mod.ensureBackgroundJobTracker(trackerParams({
+                    userId: 'next-user',
+                    workspaceId: 'workspace-2',
                     threadId: conversation === 'matching-conversation' ? 'thread-1' : 'foreign-thread',
-                    messageId: conversation === 'matching-conversation' ? 'msg-1' : 'foreign-message', useSse: true });
+                    messageId: conversation === 'matching-conversation' ? 'msg-1' : 'foreign-message',
+                }));
                 const { emitBackgroundComplete } = await import('~/utils/chat/useAi-internal/backgroundJobNotifications');
                 await emitBackgroundComplete(tracker, makeStatus('error', { error: 'synthetic-origin-account-private-detail' }));
                 expect(hookDelivery).not.toHaveBeenCalled();
@@ -1449,11 +1398,15 @@ describe('backgroundJobs reattach + notifications', () => {
     it.each(['same-account', 'late-account-binding'] as const)('retains admitted tracker account controls for %s', async binding => {
         subscribeBackgroundJobStreamMock.mockImplementation(() => () => {});
         const mod = await import('~/utils/chat/useAi-internal/backgroundJobs');
-        const tracker = mod.ensureBackgroundJobTracker({ jobId: 'job-1', userId: binding === 'same-account' ? 'origin-user' : '',
-            workspaceId: 'workspace-1', threadId: 'thread-1', messageId: 'msg-1', useSse: true });
+        const tracker = mod.ensureBackgroundJobTracker(trackerParams({
+            userId: binding === 'same-account' ? 'origin-user' : '',
+            workspaceId: 'workspace-1',
+        }));
         try {
-            const reused = mod.ensureBackgroundJobTracker({ jobId: 'job-1', userId: 'origin-user', workspaceId: 'workspace-1',
-                threadId: 'thread-1', messageId: 'msg-1', useSse: true });
+            const reused = mod.ensureBackgroundJobTracker(trackerParams({
+                userId: 'origin-user',
+                workspaceId: 'workspace-1',
+            }));
             expect(reused).toBe(tracker);
             expect(tracker.userId).toBe('origin-user');
             expect(subscribeBackgroundJobStreamMock).toHaveBeenCalledTimes(1);
@@ -1463,12 +1416,21 @@ describe('backgroundJobs reattach + notifications', () => {
     it('does not mutate a tracker when reuse names a different conversation', async () => {
         subscribeBackgroundJobStreamMock.mockImplementation(() => () => {});
         const mod = await import('~/utils/chat/useAi-internal/backgroundJobs');
-        const tracker = mod.ensureBackgroundJobTracker({ jobId: 'job-1', userId: '', workspaceId: 'workspace-1',
-            threadId: 'thread-1', messageId: 'msg-1', initialAttempt: 1, initialContent: 'original', useSse: true });
+        const tracker = mod.ensureBackgroundJobTracker(trackerParams({
+            userId: '',
+            workspaceId: 'workspace-1',
+            initialAttempt: 1,
+            initialContent: 'original',
+        }));
         try {
-            mod.ensureBackgroundJobTracker({ jobId: 'job-1', userId: 'other-user', workspaceId: 'workspace-1',
-                threadId: 'other-thread', messageId: 'other-message', initialAttempt: 9,
-                initialContent: 'different content that must not replace the original', useSse: true });
+            mod.ensureBackgroundJobTracker(trackerParams({
+                userId: 'other-user',
+                workspaceId: 'workspace-1',
+                threadId: 'other-thread',
+                messageId: 'other-message',
+                initialAttempt: 9,
+                initialContent: 'different content that must not replace the original',
+            }));
             expect(tracker).toMatchObject({ userId: '', threadId: 'thread-1', messageId: 'msg-1',
                 lastAttempt: 1, lastContent: 'original' });
         } finally { mod.stopBackgroundJobTracking(tracker); mod.backgroundJobTrackers.clear(); }
@@ -1484,14 +1446,11 @@ describe('backgroundJobs reattach + notifications', () => {
         const mod = await import('~/utils/chat/useAi-internal/backgroundJobs');
         const { ensureBackgroundJobTracker, backgroundJobTrackers } = mod;
 
-        const tracker = ensureBackgroundJobTracker({
-            jobId: 'job-1',
+        const tracker = ensureBackgroundJobTracker(trackerParams({
             userId: 'real-user-123',
-            threadId: 'thread-1',
-            messageId: 'msg-1',
             preferServerNotifications: true,
             useSse: false,
-        });
+        }));
 
         await tracker.completion;
 
@@ -1504,8 +1463,11 @@ describe('backgroundJobs reattach + notifications', () => {
             subscribeBackgroundJobStreamMock.mockImplementation(() => () => {});
             sessionValue = { authenticated: true, user: { id: 'origin-user' }, workspace: { id: 'workspace-1' } };
             const mod = await import('~/utils/chat/useAi-internal/backgroundJobs');
-            const tracker = mod.ensureBackgroundJobTracker({ jobId: 'job-1', userId: 'origin-user', originDb: dbMock as never,
-                workspaceId: 'workspace-1', threadId: 'thread-1', messageId: 'msg-1', useSse: true });
+            const tracker = mod.ensureBackgroundJobTracker(trackerParams({
+                userId: 'origin-user',
+                originDb: dbMock as never,
+                workspaceId: 'workspace-1',
+            }));
             mod.stopBackgroundJobTracking(tracker);
             const originLookup = dbMock.kv.get.mockImplementation(async key => key === 'notification_muted_threads:origin-user'
                 ? { value: JSON.stringify(originMuted ? ['thread-1'] : []) } : undefined);
@@ -1533,8 +1495,11 @@ describe('backgroundJobs reattach + notifications', () => {
         subscribeBackgroundJobStreamMock.mockImplementation(() => () => {});
         sessionValue = { authenticated: true, user: { id: 'origin-user' }, workspace: { id: 'workspace-1' } };
         const mod = await import('~/utils/chat/useAi-internal/backgroundJobs');
-        const tracker = mod.ensureBackgroundJobTracker({ jobId: 'job-1', userId: 'origin-user', originDb: dbMock as never,
-            workspaceId: 'workspace-1', threadId: 'thread-1', messageId: 'msg-1', useSse: true });
+        const tracker = mod.ensureBackgroundJobTracker(trackerParams({
+            userId: 'origin-user',
+            originDb: dbMock as never,
+            workspaceId: 'workspace-1',
+        }));
         mod.stopBackgroundJobTracking(tracker);
         dbMock.kv.get.mockRejectedValueOnce(new Error('synthetic-origin-store-unavailable'))
             .mockResolvedValue({ value: JSON.stringify(['thread-1']) });
@@ -1555,8 +1520,11 @@ describe('backgroundJobs reattach + notifications', () => {
         subscribeBackgroundJobStreamMock.mockImplementation(() => () => {});
         sessionValue = { authenticated: true, user: { id: 'origin-user' }, workspace: { id: 'workspace-1' } };
         const mod = await import('~/utils/chat/useAi-internal/backgroundJobs');
-        const tracker = mod.ensureBackgroundJobTracker({ jobId: 'job-1', userId: 'origin-user', originDb: dbMock as never,
-            workspaceId: 'workspace-1', threadId: 'thread-1', messageId: 'msg-1', useSse: true });
+        const tracker = mod.ensureBackgroundJobTracker(trackerParams({
+            userId: 'origin-user',
+            originDb: dbMock as never,
+            workspaceId: 'workspace-1',
+        }));
         mod.stopBackgroundJobTracking(tracker);
         dbMock.kv.get.mockImplementation(async key => key === 'notification_muted_threads'
             ? { value: JSON.stringify(['thread-1']) } : undefined);
@@ -1577,8 +1545,10 @@ describe('backgroundJobs reattach + notifications', () => {
     it('preserves detached completion notifications after the same account switches workspaces', async () => {
         subscribeBackgroundJobStreamMock.mockImplementation(() => () => {});
         const mod = await import('~/utils/chat/useAi-internal/backgroundJobs');
-        const tracker = mod.ensureBackgroundJobTracker({ jobId: 'job-1', userId: 'origin-user',
-            workspaceId: 'workspace-1', threadId: 'thread-1', messageId: 'msg-1', useSse: true });
+        const tracker = mod.ensureBackgroundJobTracker(trackerParams({
+            userId: 'origin-user',
+            workspaceId: 'workspace-1',
+        }));
         mod.stopBackgroundJobTracking(tracker);
         sessionValue = { authenticated: true, user: { id: 'origin-user' }, workspace: { id: 'workspace-2' } };
         const { emitBackgroundComplete } = await import('~/utils/chat/useAi-internal/backgroundJobNotifications');
@@ -1602,13 +1572,7 @@ describe('backgroundJobs reattach + notifications', () => {
             backgroundJobTrackers,
         } = mod;
 
-        const tracker = ensureBackgroundJobTracker({
-            jobId: 'job-1',
-            userId: 'real-user-123',
-            threadId: 'thread-1',
-            messageId: 'msg-1',
-            useSse: true,
-        });
+        const tracker = ensureBackgroundJobTracker(trackerParams({ userId: 'real-user-123' }));
 
         stopBackgroundJobTracking(tracker);
         await primeBackgroundJobUpdate(tracker);
@@ -1630,8 +1594,12 @@ describe('backgroundJobs reattach + notifications', () => {
                 content_length: 0, reasoning_text: '', reasoning_reset: true, reasoning_length: 0 }))
             .mockResolvedValueOnce(makeStatus('complete', { attempt: 2, content: 'done', content_length: 4,
                 reasoning_text: 'fresh', reasoning_length: 5 }));
-        const tracker = mod.ensureBackgroundJobTracker({ jobId: 'job-1', userId: 'user-1', threadId: 'thread-1',
-            messageId: 'msg-1', initialAttempt: 1, initialContent: 'a', initialReasoning: 'think', useSse: false });
+        const tracker = mod.ensureBackgroundJobTracker(trackerParams({
+            initialAttempt: 1,
+            initialContent: 'a',
+            initialReasoning: 'think',
+            useSse: false,
+        }));
         try {
             await vi.advanceTimersByTimeAsync(1);
             expect(tracker.lastReasoning).toBe('thinking');
@@ -1670,13 +1638,7 @@ describe('backgroundJobs reattach + notifications', () => {
                 ensureBackgroundJobTracker,
                 backgroundJobTrackers,
             } = await import('~/utils/chat/useAi-internal/backgroundJobs');
-            const tracker = ensureBackgroundJobTracker({
-                jobId: 'job-1',
-                userId: 'user-1',
-                threadId: 'thread-1',
-                messageId: 'msg-1',
-                useSse: false,
-            });
+            const tracker = ensureBackgroundJobTracker(trackerParams({ useSse: false }));
 
             await vi.advanceTimersByTimeAsync(1_000);
 
@@ -1697,8 +1659,7 @@ describe('backgroundJobs reattach + notifications', () => {
         let resolvePoll!: (value: ReturnType<typeof makeStatus>) => void;
         pollJobStatusMock.mockReturnValue(new Promise(resolve => { resolvePoll = resolve; }));
         const mod = await import('~/utils/chat/useAi-internal/backgroundJobs');
-        const tracker = mod.ensureBackgroundJobTracker({ jobId: 'job-1', userId: 'user-1',
-            threadId: 'thread-1', messageId: 'msg-1', useSse: true });
+        const tracker = mod.ensureBackgroundJobTracker(trackerParams());
         const first = vi.fn(), reattached = vi.fn();
         mod.subscribeBackgroundJob(tracker, { onReconnecting: first });
         const handlers = subscribeBackgroundJobStreamMock.mock.calls[0]![0] as { onError: (error: Error) => void };
@@ -1726,8 +1687,7 @@ describe('backgroundJobs reattach + notifications', () => {
         dbMock.messages.put.mockReturnValueOnce(new Promise<void>(resolve => { releaseWrite = resolve; }));
         const mod = await import('~/utils/chat/useAi-internal/backgroundJobs');
         const listeners = vi.spyOn(window, 'addEventListener');
-        const tracker = mod.ensureBackgroundJobTracker({ jobId: 'job-1', userId: 'user-1',
-            threadId: 'thread-1', messageId: 'msg-1', useSse: true });
+        const tracker = mod.ensureBackgroundJobTracker(trackerParams());
         mod.subscribeBackgroundJob(tracker, {});
         const initial = subscribeBackgroundJobStreamMock.mock.calls[0]![0] as { onStatus: (status: ReturnType<typeof makeStatus>) => void };
         initial.onStatus(makeStatus('streaming', { content: 'first update', content_length: 12 }));
@@ -1777,13 +1737,7 @@ describe('backgroundJobs reattach + notifications', () => {
             ensureBackgroundJobTracker,
             subscribeBackgroundJob,
         } = await import('~/utils/chat/useAi-internal/backgroundJobs');
-        const tracker = ensureBackgroundJobTracker({
-            jobId: 'job-1',
-            userId: 'user-1',
-            threadId: 'thread-1',
-            messageId: 'msg-1',
-            useSse: true,
-        });
+        const tracker = ensureBackgroundJobTracker(trackerParams());
         subscribeBackgroundJob(tracker, {});
         const handlers = subscribeBackgroundJobStreamMock.mock.calls[0]?.[0] as
             | { onStatus?: (status: ReturnType<typeof makeStatus>) => void }
@@ -1816,10 +1770,7 @@ describe('backgroundJobs reattach + notifications', () => {
         subscribeBackgroundJobStreamMock.mockImplementation(() => () => {});
         const mod = await import('~/utils/chat/useAi-internal/backgroundJobs');
         const { ensureBackgroundJobTracker, subscribeBackgroundJob } = mod;
-        const tracker = ensureBackgroundJobTracker({
-            jobId: 'job-1', userId: 'user-1', threadId: 'thread-1',
-            messageId: 'msg-1', useSse: true,
-        });
+        const tracker = ensureBackgroundJobTracker(trackerParams());
         subscribeBackgroundJob(tracker, {});
         const handlers = subscribeBackgroundJobStreamMock.mock.calls[0]?.[0] as
             | { onStatus?: (status: ReturnType<typeof makeStatus>) => void }
@@ -1867,13 +1818,7 @@ describe('backgroundJobs reattach + notifications', () => {
             backgroundJobTrackers,
         } = mod;
 
-        const tracker = ensureBackgroundJobTracker({
-            jobId: 'job-1',
-            userId: 'user-1',
-            threadId: 'thread-1',
-            messageId: 'msg-1',
-            useSse: true,
-        });
+        const tracker = ensureBackgroundJobTracker(trackerParams());
 
         subscribeBackgroundJob(tracker, {});
 
@@ -1966,15 +1911,10 @@ describe('backgroundJobs reattach + notifications', () => {
                 new Error('indexeddb unavailable')
             );
 
-            const tracker = ensureBackgroundJobTracker({
-                jobId: 'job-1',
-                userId: 'user-1',
-                threadId: 'thread-1',
-                messageId: 'msg-1',
+            const tracker = ensureBackgroundJobTracker(trackerParams({
                 initialContent: 'partial',
                 initialReasoning: 'old reasoning',
-                useSse: true,
-            });
+            }));
 
             await primeBackgroundJobUpdate(tracker);
 

@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { relative, resolve } from 'node:path';
-import { verifyPackageTree, type VerifiedPackageTree } from '../package-tree';
+import { verifyPackageTree } from '../package-tree';
 import {
     preflightPluginStateCompatibility,
     type PluginStateCompatibilityPolicy,
@@ -76,114 +76,60 @@ function readManifestAndGraph(root: string): Pick<InspectCommandResult, 'manifes
     return { manifest, moduleGraph: Object.freeze(moduleGraph) };
 }
 
-function assembleResult(args: {
-    readonly root: string;
-    readonly reportedRoot: string;
-    readonly manifest: Record<string, unknown>;
-    readonly moduleGraph: InspectCommandResult['moduleGraph'];
-    readonly verification: VerifiedPackageTree;
-    readonly conformanceStatus: string;
-}): InspectCommandResult {
-    const { manifest } = args;
-    const grants = Array.isArray(manifest.requestedGrants)
-        ? manifest.requestedGrants.filter((entry): entry is string => typeof entry === 'string')
-        : [];
-    const trust = typeof manifest.trust === 'string' ? manifest.trust : null;
-    const stateCompatibility = parseStateCompatibility(manifest.stateCompatibility);
-    return {
-        root: args.reportedRoot,
-        manifest,
-        moduleGraph: args.moduleGraph,
-        digest: args.verification.digest,
-        manifestDigest: args.verification.manifestDigest,
-        grants: Object.freeze(grants),
-        trust,
-        stateCompatibility,
-        statePreflight: stateCompatibility
-            ? preflightPluginStateCompatibility({
-                  operation: 'install',
-                  storedStateVersion: null,
-                  target: stateCompatibility,
-              })
-            : null,
-        conformanceStatus: args.conformanceStatus,
-        importedPluginCode: false,
-    };
-}
-
 /**
- * Inspect a source package root: the shippable tree is materialised first, so
- * both the reported digest and the conformance decision describe exactly what
- * the packer would ship.
- */
-async function inspectPackageDirectory(
-    packageRoot: string,
-    options: { readonly reportedRoot?: string } = {}
-): Promise<InspectCommandResult> {
-    const root = assertPackageRoot(packageRoot);
-    const { manifest, moduleGraph } = readManifestAndGraph(root);
-    const packRoot = mkdtempSync(resolve(tmpdir(), 'or3-inspect-pack-'));
-    try {
-        materializePackTree(root, packRoot);
-        const verification = await verifyPackageTree(packRoot);
-        const conformance = await checkV2PackageConformance(packRoot, { mode: 'artifact' });
-        return assembleResult({
-            root,
-            reportedRoot: options.reportedRoot ?? root,
-            manifest,
-            moduleGraph,
-            verification,
-            conformanceStatus: conformance.status,
-        });
-    } finally {
-        rmSync(packRoot, { recursive: true, force: true });
-    }
-}
-
-/**
- * Inspect an extracted archive artifact directly: no re-materialisation, so the
- * digest, manifest digest and conformance decision all describe the exact
- * bytes the archive verified.
- */
-async function inspectExtractedArtifact(
-    extractedRoot: string,
-    reportedRoot: string
-): Promise<InspectCommandResult> {
-    const root = assertPackageRoot(extractedRoot);
-    const { manifest, moduleGraph } = readManifestAndGraph(root);
-    const verification = await verifyPackageTree(root);
-    const conformance = await checkV2PackageConformance(root, { mode: 'artifact' });
-    return assembleResult({
-        root,
-        reportedRoot,
-        manifest,
-        moduleGraph,
-        verification,
-        conformanceStatus: conformance.status,
-    });
-}
-
-/**
- * Inspect a V2 package from either a package root directory or a deterministic
- * transport archive (`.or3pkg`/`.zip`). A directory is a source tree that is
- * legitimately materialised before hashing; an archive is an already-built
- * artifact and is verified exactly as extracted.
+ * Report the source manifest and module graph, but verify the exact tree the
+ * packer would ship. Archives already contain that tree and must be reviewed
+ * as extracted. The repository CLI supplies its host conformance checker.
  */
 export async function inspectV2Package(
     input: string,
-    _options: { readonly repoRoot?: string } = {}
+    options: { readonly repoRoot?: string } = {},
+    checkConformance = checkV2PackageConformance
 ): Promise<InspectCommandResult> {
-    const resolved = resolve(input);
-    const stats = statSync(resolved);
-    if (stats.isDirectory()) return inspectPackageDirectory(resolved);
-    if (!stats.isFile()) {
+    const root = resolve(input);
+    const stats = statSync(root);
+    const isDirectory = stats.isDirectory();
+    if (!isDirectory && !stats.isFile()) {
         throw new Error(`Package input is neither a directory nor an archive: ${input}`);
     }
-    const extractedRoot = mkdtempSync(resolve(tmpdir(), 'or3-inspect-archive-'));
+
+    const source = isDirectory ? readManifestAndGraph(assertPackageRoot(root)) : null;
+    const artifactRoot = mkdtempSync(
+        resolve(tmpdir(), isDirectory ? 'or3-inspect-pack-' : 'or3-inspect-archive-')
+    );
     try {
-        await readPackageZip(readFileSync(resolved), { extractDirectory: extractedRoot });
-        return await inspectExtractedArtifact(extractedRoot, resolved);
+        if (isDirectory) {
+            materializePackTree(root, artifactRoot);
+        } else {
+            await readPackageZip(readFileSync(root), { extractDirectory: artifactRoot });
+        }
+        const { manifest, moduleGraph } = source ?? readManifestAndGraph(assertPackageRoot(artifactRoot));
+        const verification = await verifyPackageTree(artifactRoot);
+        const conformance = await checkConformance(artifactRoot, { ...options, mode: 'artifact' });
+        const grants = Array.isArray(manifest.requestedGrants)
+            ? manifest.requestedGrants.filter((entry): entry is string => typeof entry === 'string')
+            : [];
+        const stateCompatibility = parseStateCompatibility(manifest.stateCompatibility);
+        return {
+            root,
+            manifest,
+            moduleGraph,
+            digest: verification.digest,
+            manifestDigest: verification.manifestDigest,
+            grants: Object.freeze(grants),
+            trust: typeof manifest.trust === 'string' ? manifest.trust : null,
+            stateCompatibility,
+            statePreflight: stateCompatibility
+                ? preflightPluginStateCompatibility({
+                      operation: 'install',
+                      storedStateVersion: null,
+                      target: stateCompatibility,
+                  })
+                : null,
+            conformanceStatus: conformance.status,
+            importedPluginCode: false,
+        };
     } finally {
-        rmSync(extractedRoot, { recursive: true, force: true });
+        rmSync(artifactRoot, { recursive: true, force: true });
     }
 }

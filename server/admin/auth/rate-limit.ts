@@ -55,73 +55,26 @@ function getRateLimitKey(ip: string, username: string): string {
     return `admin-login:${ip}:${username}`;
 }
 
-/**
- * Check if a login attempt should be rate limited.
- * @param ip - Client IP address
- * @param username - Username being attempted
- * @returns Rate limit status
- */
-export function checkRateLimit(
-    ip: string,
-    username: string
-): {
-    allowed: boolean;
-    remaining: number;
-    resetAt: number;
-} {
-    if (isRateLimitDisabled()) {
-        return {
-            allowed: true,
-            remaining: MAX_ATTEMPTS,
-            resetAt: Date.now() + WINDOW_MS,
-        };
-    }
-
-    const key = getRateLimitKey(ip, username);
+/** Atomically reserve admission before any asynchronous work. */
+function reserveAdminAttempt(key: string, limit: number, windowMs: number) {
     const now = Date.now();
+    if (isRateLimitDisabled()) return { allowed: true, remaining: limit, resetAt: now + windowMs };
     pruneExpired(now);
-    const entry = rateLimitStore.get(key);
-
-    if (!entry) {
-        // Reserve admission before any asynchronous password work.
+    let entry = rateLimitStore.get(key);
+    if (!entry || now - entry.windowStart > windowMs) {
         makeRoomFor(key);
-        rateLimitStore.set(key, { count: 1, windowStart: now });
-        return {
-            allowed: true,
-            remaining: MAX_ATTEMPTS - 1,
-            resetAt: now + WINDOW_MS,
-        };
+        entry = { count: 0, windowStart: now };
+        rateLimitStore.set(key, entry);
     }
 
-    // Check if window has expired
-    if (now - entry.windowStart > WINDOW_MS) {
-        // Reset the window
-        rateLimitStore.set(key, {
-            count: 1,
-            windowStart: now,
-        });
-        return {
-            allowed: true,
-            remaining: MAX_ATTEMPTS - 1,
-            resetAt: now + WINDOW_MS,
-        };
-    }
-
-    // Within window - check count
-    if (entry.count >= MAX_ATTEMPTS) {
-        return {
-            allowed: false,
-            remaining: 0,
-            resetAt: entry.windowStart + WINDOW_MS,
-        };
-    }
-
+    const resetAt = entry.windowStart + windowMs;
+    if (entry.count >= limit) return { allowed: false, remaining: 0, resetAt };
     entry.count++;
-    return {
-        allowed: true,
-        remaining: MAX_ATTEMPTS - entry.count,
-        resetAt: entry.windowStart + WINDOW_MS,
-    };
+    return { allowed: true, remaining: limit - entry.count, resetAt };
+}
+
+export function checkRateLimit(ip: string, username: string) {
+    return reserveAdminAttempt(getRateLimitKey(ip, username), MAX_ATTEMPTS, WINDOW_MS);
 }
 
 /**
@@ -144,84 +97,9 @@ export function getClientIp(event: H3Event): string {
     return getProxyAwareClientIp(event, proxyConfig) ?? 'unknown';
 }
 
-/**
- * Generic rate limiter for admin API endpoints.
- * Uses IP-based rate limiting with 20 requests per minute per IP.
- * 
- * @param ip - Client IP address
- * @param category - Rate limit category (e.g., 'admin-api', 'admin-mutation')
- * @returns Rate limit status
- */
-export function checkGenericRateLimit(
-    ip: string,
-    category: string
-): {
-    allowed: boolean;
-    remaining: number;
-    resetAt: number;
-} {
-    if (isRateLimitDisabled()) {
-        return {
-            allowed: true,
-            remaining: 20,
-            resetAt: Date.now() + 60 * 1000,
-        };
-    }
-
-    const key = `${category}:${ip}`;
-    const now = Date.now();
-    pruneExpired(now);
-    const entry = rateLimitStore.get(key);
-
-    // 20 requests per minute for generic admin API operations
-    const maxRequests = 20;
-    const windowMs = 60 * 1000; // 1 minute
-
-    if (!entry) {
-        // First attempt
-        makeRoomFor(key);
-        rateLimitStore.set(key, {
-            count: 1,
-            windowStart: now,
-        });
-        return {
-            allowed: true,
-            remaining: maxRequests - 1,
-            resetAt: now + windowMs,
-        };
-    }
-
-    // Check if window has expired
-    if (now - entry.windowStart > windowMs) {
-        // Reset the window
-        rateLimitStore.set(key, {
-            count: 1,
-            windowStart: now,
-        });
-        return {
-            allowed: true,
-            remaining: maxRequests - 1,
-            resetAt: now + windowMs,
-        };
-    }
-
-    // Within window - check count
-    if (entry.count >= maxRequests) {
-        return {
-            allowed: false,
-            remaining: 0,
-            resetAt: entry.windowStart + windowMs,
-        };
-    }
-
-    // Increment count
-    entry.count++;
-
-    return {
-        allowed: true,
-        remaining: maxRequests - entry.count,
-        resetAt: entry.windowStart + windowMs,
-    };
+/** Generic admin operations share a per-IP, per-category one-minute budget. */
+export function checkGenericRateLimit(ip: string, category: string) {
+    return reserveAdminAttempt(`${category}:${ip}`, 20, 60_000);
 }
 
 /** Enforce the standard per-IP admin API budget and response shape. */

@@ -1,3 +1,4 @@
+import { parseAdminInput } from '../../../admin/input';
 import { createError, defineEventHandler, readBody } from 'h3';
 import { z } from 'zod';
 import { requireSupportAdmin, requireTargetId } from '../../../admin/customers';
@@ -8,10 +9,9 @@ const inputSchema = z.object({ workspaceId: z.string(), cursor: z.string().optio
 export default defineEventHandler(async event => {
     const actor = await requireSupportAdmin(event, { mutation: true });
     enforceGenericAdminRateLimit(event, 'storage-cleanup');
-    const parsed = inputSchema.safeParse(await readBody(event));
-    if (!parsed.success) throw createError({ statusCode: 400, statusMessage: 'Invalid cleanup request' });
-    if (new Set(parsed.data.generationIds).size !== parsed.data.generationIds.length) throw createError({ statusCode: 400, statusMessage: 'Duplicate generation' });
-    const workspaceId = requireTargetId(parsed.data.workspaceId);
-    const cursor = parsed.data.cursor === undefined ? undefined : requireTargetId(parsed.data.cursor);
-    return runStorageCleanupBatch(actor, { workspaceId, cursor, generationIds: parsed.data.generationIds });
+    const parsed = parseAdminInput(inputSchema, await readBody(event), 'Invalid cleanup request');
+    if (new Set(parsed.generationIds).size !== parsed.generationIds.length) throw createError({ statusCode: 400, statusMessage: 'Duplicate generation' });
+    const workspaceId = requireTargetId(parsed.workspaceId);
+    const cursor = parsed.cursor === undefined ? undefined : requireTargetId(parsed.cursor);
+    return runStorageCleanupBatch(actor, { workspaceId, cursor, generationIds: parsed.generationIds });
 });

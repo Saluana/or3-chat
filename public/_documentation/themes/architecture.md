@@ -22,6 +22,10 @@ names/contexts/identifiers to `types/theme-generated.d.ts`. Do not edit these
 outputs manually. Configuration validation is best-effort and does not validate
 every Vue caller contract or perform a full TypeScript check.
 
+Development, SSR builds, and static builds generate `/themes/<name>.css`
+from each theme's style selectors. Theme source edits refresh this file in
+development. To export a copy under `public/themes`, run `bun run theme:build-css`.
+
 ## Activation
 
 A theme activation loads its definition and required stylesheets before changing

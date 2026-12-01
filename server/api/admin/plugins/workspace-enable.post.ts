@@ -4,6 +4,7 @@
  * Purpose:
  * Toggles a plugin's active state for a specific workspace.
  */
+import { parseAdminInput } from '../../../admin/input';
 import { defineEventHandler, readBody, createError } from 'h3';
 import { z } from 'zod';
 import { requireAdminApiContext } from '../../../admin/api';
@@ -45,40 +46,37 @@ export default defineEventHandler(async (event) => {
         allowWorkspaceAdmin: true,
     });
 
-    const body = BodySchema.safeParse(await readBody(event));
-    if (!body.success) {
-        throw createError({ statusCode: 400, statusMessage: 'Invalid request' });
-    }
+    const body = parseAdminInput(BodySchema, await readBody(event));
 
-    assertExpectedAdminWorkspace(context, body.data.expectedWorkspaceId);
+    assertExpectedAdminWorkspace(context, body.expectedWorkspaceId);
 
     const workspaceId = resolveAdminWorkspaceTarget(
         context,
-        body.data.workspaceId
+        body.workspaceId
     );
 
     const store = getWorkspaceSettingsStore(event);
     const packages = new ImmutablePluginPackageStore();
     const pointers = new PluginPackagePointerStore(undefined, packages);
-    const initialSelection = await pointers.readStartupSelection(body.data.pluginId).catch(() => {
-        if (body.data.enabled) throw createError({ statusCode: 503, statusMessage: 'The plugin selection could not be checked. Retry before enabling it.' });
+    const initialSelection = await pointers.readStartupSelection(body.pluginId).catch(() => {
+        if (body.enabled) throw createError({ statusCode: 503, statusMessage: 'The plugin selection could not be checked. Retry before enabling it.' });
         return null;
     });
     const initialDigest = initialSelection?.selected?.packageDigest;
-    if (body.data.enabled && (initialSelection?.status !== 'ready' || initialSelection.selectedSlot !== 'current' || !initialDigest)) {
+    if (body.enabled && (initialSelection?.status !== 'ready' || initialSelection.selectedSlot !== 'current' || !initialDigest)) {
         const sourceInstalled = initialSelection?.status === 'inactive' && !initialSelection.pointer &&
-            (await listInstalledExtensions()).some((extension) => extension.kind === 'plugin' && extension.id === body.data.pluginId);
+            (await listInstalledExtensions()).some((extension) => extension.kind === 'plugin' && extension.id === body.pluginId);
         if (!sourceInstalled) throw createError({ statusCode: 409, statusMessage: 'Install and verify the selected plugin version before enabling it.' });
     }
     const localAdmission = initialDigest
-        ? await readLocalAdmission(body.data.pluginId, initialDigest) || await readAdminUploadProvenance(body.data.pluginId, initialDigest)
+        ? await readLocalAdmission(body.pluginId, initialDigest) || await readAdminUploadProvenance(body.pluginId, initialDigest)
         : null;
     let reviewedPolicy = null;
-    if (body.data.enabled && initialDigest && !localAdmission) {
+    if (body.enabled && initialDigest && !localAdmission) {
         const manifest = await new PluginPackageRouteCatalog(packages, pointers)
-            .readManifest(body.data.pluginId, initialDigest).catch(() => null);
+            .readManifest(body.pluginId, initialDigest).catch(() => null);
         reviewedPolicy = manifest?.status === 'ready'
-            ? await approvedSiteRelease(body.data.pluginId, manifest.manifest.version).catch(() => {
+            ? await approvedSiteRelease(body.pluginId, manifest.manifest.version).catch(() => {
                 throw createError({ statusCode: 503, statusMessage: 'Site approval could not be verified. Retry after checking the marketplace registry.' });
             })
             : null;
@@ -87,41 +85,41 @@ export default defineEventHandler(async (event) => {
         }
     }
     const apply = async () => {
-        if (body.data.enabled && initialDigest) {
-            const current = await pointers.readStartupSelection(body.data.pluginId);
+        if (body.enabled && initialDigest) {
+            const current = await pointers.readStartupSelection(body.pluginId);
             if (current.selected?.packageDigest !== initialDigest || current.status !== 'ready') {
                 throw createError({ statusCode: 409, statusMessage: 'The selected plugin version changed. Review it again.' });
             }
             if (reviewedPolicy) {
-                const policy = await new SitePluginPolicyStore().read(body.data.pluginId);
+                const policy = await new SitePluginPolicyStore().read(body.pluginId);
                 if (!policy?.catalogVisible || policy.revision !== reviewedPolicy.revision) {
                     throw createError({ statusCode: 409, statusMessage: 'Site approval changed. Review it again.' });
                 }
             }
         }
-        return setPluginEnabled(store, workspaceId, body.data.pluginId, body.data.enabled);
+        return setPluginEnabled(store, workspaceId, body.pluginId, body.enabled);
     };
     const enabledList = initialDigest
-        ? await packages.runPluginOperation(body.data.pluginId, apply)
+        ? await packages.runPluginOperation(body.pluginId, apply)
         : await apply();
 
-    if (!body.data.enabled) {
+    if (!body.enabled) {
         // Disable ends execution immediately: revoke live handles and abort
         // their in-flight capability calls instead of letting them run until
         // the next call lazily notices the disable.
         revokeHostActivationsForPluginWorkspace(
-            body.data.pluginId,
+            body.pluginId,
             workspaceId,
             'plugin-disabled'
         );
     }
 
     await event.context.adminHooks?.doAction(
-        body.data.enabled
+        body.enabled
             ? 'admin.plugin:action:enabled'
             : 'admin.plugin:action:disabled',
         {
-            id: body.data.pluginId,
+            id: body.pluginId,
             workspaceId,
         }
     );

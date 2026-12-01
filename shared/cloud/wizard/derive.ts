@@ -29,7 +29,7 @@
  * @see deriveProviderModules for module ID resolution rules
  */
 import { WIZARD_OWNED_ENV_KEYS } from './catalog';
-import { writeEnvAlias } from '../env-contract';
+import { writeWizardEnvGroup } from './env-fields';
 import {
     providerIdToModuleId,
 } from '../provider-compatibility';
@@ -40,16 +40,6 @@ import {
 } from './convex-self-hosted';
 import { usesConvexProvider, usesSqliteProvider } from './provider-usage';
 import type { WizardAnswers } from './types';
-
-function boolToEnv(value: boolean | undefined): string | undefined {
-    if (value === undefined) return undefined;
-    return value ? 'true' : 'false';
-}
-
-function numberToEnv(value: number | undefined): string | undefined {
-    if (value === undefined || Number.isNaN(value)) return undefined;
-    return String(value);
-}
 
 function csv(value: string[] | undefined): string | undefined {
     if (!value || value.length === 0) return undefined;
@@ -136,9 +126,7 @@ export function deriveEnvFromAnswers(answers: WizardAnswers): {
     const env: Record<string, string> = {};
     const convexEnv: Record<string, string> = {};
 
-    setEnv(env, 'SSR_AUTH_ENABLED', boolToEnv(answers.ssrAuthEnabled));
-    writeEnvAlias(env, 'authProvider', answers.authProvider);
-    setEnv(env, 'OR3_GUEST_ACCESS_ENABLED', boolToEnv(answers.guestAccessEnabled));
+    writeWizardEnvGroup(env, 'auth', answers);
 
     // Managed-style Docker deployments get the same closed defaults as the
     // @or3/cloud operator: invite-only registration and no source-extension
@@ -152,96 +140,17 @@ export function deriveEnvFromAnswers(answers: WizardAnswers): {
         setEnv(env, 'OR3_ADMIN_ALLOW_REBUILD', 'false');
     }
 
-    writeEnvAlias(env, 'syncEnabled', boolToEnv(answers.syncEnabled));
-    setEnv(env, 'OR3_SYNC_PROVIDER', answers.syncProvider);
-
-    setEnv(
-        env,
-        'OR3_CONNECT_ENABLED',
-        boolToEnv(answers.ssrAuthEnabled && answers.connectEnabled)
-    );
+    writeWizardEnvGroup(env, 'sync', answers);
+    writeWizardEnvGroup(env, 'connectEnabled', answers, { connectEnabled: answers.ssrAuthEnabled && answers.connectEnabled });
     if (answers.ssrAuthEnabled && answers.connectEnabled) {
-        setEnv(
-            env,
-            'OR3_CONNECT_PROVIDER',
-            resolveEffectiveConnectProvider(answers)
-        );
-        setEnv(
-            env,
-            'OR3_CONNECT_RELAY_PROVIDER',
-            answers.connectRelayProvider
-        );
-        setEnv(env, 'OR3_CONNECT_PUBLIC_URL', answers.connectPublicUrl);
-        setEnv(
-            env,
-            'OR3_CONNECT_ENCRYPTION_KEY',
-            answers.connectEncryptionKey
-        );
-        setEnv(
-            env,
-            'OR3_CONNECT_MAX_COMPUTERS',
-            numberToEnv(answers.connectMaxComputers)
-        );
-        if (answers.connectRelayProvider === 'cloudflare') {
-            setEnv(
-                env,
-                'OR3_CONNECT_CLOUDFLARE_ACCOUNT_ID',
-                answers.connectCloudflareAccountId
-            );
-            setEnv(
-                env,
-                'OR3_CONNECT_CLOUDFLARE_ZONE_ID',
-                answers.connectCloudflareZoneId
-            );
-            setEnv(
-                env,
-                'OR3_CONNECT_CLOUDFLARE_API_TOKEN',
-                answers.connectCloudflareApiToken
-            );
-            setEnv(
-                env,
-                'OR3_CONNECT_CLOUDFLARE_VALIDATION_ATTESTATION',
-                answers.connectCloudflareValidationAttestation
-            );
-            setEnv(
-                env,
-                'OR3_CONNECT_HOSTNAME_SUFFIX',
-                answers.connectHostnameSuffix
-            );
-        }
+        writeWizardEnvGroup(env, 'connect', answers, { connectProvider: resolveEffectiveConnectProvider(answers) });
+        if (answers.connectRelayProvider === 'cloudflare') writeWizardEnvGroup(env, 'cloudflare', answers);
     }
-
-    writeEnvAlias(env, 'storageEnabled', boolToEnv(answers.storageEnabled));
-    setEnv(env, 'NUXT_PUBLIC_STORAGE_PROVIDER', answers.storageProvider);
-
-    setEnv(env, 'OR3_SITE_NAME', answers.or3SiteName);
-    setEnv(env, 'OR3_DEFAULT_THEME', answers.or3DefaultTheme);
-    setEnv(env, 'OR3_LOGO_URL', answers.or3LogoUrl);
-    setEnv(env, 'OR3_FAVICON_URL', answers.or3FaviconUrl);
-
-    setEnv(env, 'OR3_WORKFLOWS_ENABLED', boolToEnv(answers.workflowsEnabled));
-    setEnv(env, 'OR3_DOCUMENTS_ENABLED', boolToEnv(answers.documentsEnabled));
-    setEnv(env, 'OR3_BACKUP_ENABLED', boolToEnv(answers.backupEnabled));
-    setEnv(env, 'OR3_MENTIONS_ENABLED', boolToEnv(answers.mentionsEnabled));
-    setEnv(env, 'OR3_DASHBOARD_ENABLED', boolToEnv(answers.dashboardEnabled));
-
-    setEnv(env, 'OPENROUTER_API_KEY', answers.openrouterInstanceApiKey);
-    setEnv(
-        env,
-        'OR3_OPENROUTER_ALLOW_USER_OVERRIDE',
-        boolToEnv(answers.openrouterAllowUserOverride)
-    );
-    setEnv(
-        env,
-        'OR3_OPENROUTER_REQUIRE_USER_KEY',
-        boolToEnv(answers.openrouterRequireUserKey)
-    );
-
-    setEnv(env, 'OR3_LIMITS_ENABLED', boolToEnv(answers.limitsEnabled));
-    setEnv(env, 'OR3_REQUESTS_PER_MINUTE', numberToEnv(answers.requestsPerMinute));
-    setEnv(env, 'OR3_MAX_CONVERSATIONS', numberToEnv(answers.maxConversations));
-    setEnv(env, 'OR3_MAX_MESSAGES_PER_DAY', numberToEnv(answers.maxMessagesPerDay));
-    setEnv(env, 'OR3_LIMITS_STORAGE_PROVIDER', answers.limitsStorageProvider);
+    writeWizardEnvGroup(env, 'storage', answers);
+    writeWizardEnvGroup(env, 'branding', answers);
+    writeWizardEnvGroup(env, 'features', answers);
+    writeWizardEnvGroup(env, 'openRouter', answers);
+    writeWizardEnvGroup(env, 'limits', answers);
 
     const publicDockerDomain =
         answers.deploymentTarget === 'docker' &&
@@ -256,112 +165,28 @@ export function deriveEnvFromAnswers(answers: WizardAnswers): {
             ? `https://${publicDockerDomain}`
             : csv(answers.allowedOrigins)
     );
-    setEnv(
-        env,
-        'OR3_FORCE_HTTPS',
-        boolToEnv(publicDockerDomain ? true : answers.forceHttps)
-    );
-    setEnv(
-        env,
-        'OR3_STRICT_CONFIG',
-        boolToEnv(
-            answers.strictConfig ||
-                answers.deploymentTarget === 'prod-build' ||
-                Boolean(publicDockerDomain)
-        )
-    );
-    setEnv(
-        env,
-        'OR3_TRUST_PROXY',
-        boolToEnv(publicDockerDomain ? true : answers.trustProxy)
-    );
+    writeWizardEnvGroup(env, 'security', answers, {
+        forceHttps: publicDockerDomain ? true : answers.forceHttps,
+        strictConfig: answers.strictConfig || answers.deploymentTarget === 'prod-build' || Boolean(publicDockerDomain),
+        trustProxy: publicDockerDomain ? true : answers.trustProxy,
+    });
     setEnv(env, 'OR3_FORWARDED_FOR_HEADER', answers.forwardedForHeader);
 
-    // Admin dashboard credentials
-    if (answers.ssrAuthEnabled) {
-        setEnv(env, 'OR3_ADMIN_USERNAME', answers.adminUsername);
-        setEnv(env, 'OR3_ADMIN_PASSWORD', answers.adminPassword);
-    }
-
+    if (answers.ssrAuthEnabled) writeWizardEnvGroup(env, 'admin', answers);
     if (answers.authProvider === 'basic-auth') {
-        setEnv(env, 'OR3_BASIC_AUTH_JWT_SECRET', answers.basicAuthJwtSecret);
-        setEnv(
-            env, 
-            'OR3_BASIC_AUTH_REFRESH_SECRET', 
-            answers.basicAuthRefreshSecret || answers.basicAuthJwtSecret
-        );
-        setEnv(
-            env,
-            'OR3_BASIC_AUTH_ACCESS_TTL_SECONDS',
-            numberToEnv(answers.basicAuthAccessTtlSeconds)
-        );
-        setEnv(
-            env,
-            'OR3_BASIC_AUTH_REFRESH_TTL_SECONDS',
-            numberToEnv(answers.basicAuthRefreshTtlSeconds)
-        );
-        setEnv(env, 'OR3_BASIC_AUTH_DB_PATH', answers.basicAuthDbPath);
-        setEnv(
-            env,
-            'OR3_BASIC_AUTH_BOOTSTRAP_EMAIL',
-            answers.basicAuthBootstrapEmail
-        );
-        setEnv(
-            env,
-            'OR3_BASIC_AUTH_BOOTSTRAP_PASSWORD',
-            answers.basicAuthBootstrapPassword
-        );
-        setEnv(
-            env,
-            'OR3_AUTH_INVITE_TOKEN_SECRET',
-            answers.basicAuthInviteTokenSecret
-        );
+        writeWizardEnvGroup(env, 'basicAuth', answers, {
+            basicAuthRefreshSecret: answers.basicAuthRefreshSecret || answers.basicAuthJwtSecret,
+        });
+        setEnv(env, 'OR3_AUTH_INVITE_TOKEN_SECRET', answers.basicAuthInviteTokenSecret);
     }
+    if (answers.authProvider === 'clerk') writeWizardEnvGroup(env, 'clerk', answers);
 
-    if (answers.authProvider === 'clerk') {
-        setEnv(
-            env,
-            'NUXT_PUBLIC_CLERK_PUBLISHABLE_KEY',
-            answers.clerkPublishableKey
-        );
-        setEnv(env, 'NUXT_CLERK_SECRET_KEY', answers.clerkSecretKey);
-    }
-
-    const usesSqlite = usesSqliteProvider(answers);
-    if (usesSqlite) {
-        const sqliteDriver = answers.sqliteDriver;
-        setEnv(env, 'OR3_SQLITE_DRIVER', sqliteDriver);
-        if (
-            sqliteDriver === 'better-sqlite3' ||
-            sqliteDriver === 'bun'
-        ) {
-            setEnv(env, 'OR3_SQLITE_DB_PATH', answers.sqliteDbPath);
-            setEnv(
-                env,
-                'OR3_SQLITE_PRAGMA_JOURNAL_MODE',
-                answers.sqlitePragmaJournalMode
-            );
-            setEnv(
-                env,
-                'OR3_SQLITE_PRAGMA_SYNCHRONOUS',
-                answers.sqlitePragmaSynchronous
-            );
-            setEnv(
-                env,
-                'OR3_SQLITE_ALLOW_IN_MEMORY',
-                boolToEnv(answers.sqliteAllowInMemory)
-            );
-            setEnv(env, 'OR3_SQLITE_STRICT', boolToEnv(answers.sqliteStrict));
-        } else if (sqliteDriver === 'turso') {
-            setEnv(env, 'OR3_SQLITE_TURSO_URL', answers.sqliteTursoUrl);
-            setEnv(
-                env,
-                'OR3_SQLITE_TURSO_AUTH_TOKEN',
-                answers.sqliteTursoAuthToken
-            );
-        } else {
-            setEnv(env, 'OR3_SQLITE_D1_BINDING', answers.sqliteD1Binding);
-        }
+    if (usesSqliteProvider(answers)) {
+        writeWizardEnvGroup(env, 'sqliteDriver', answers);
+        const driver = answers.sqliteDriver;
+        if (driver === 'better-sqlite3' || driver === 'bun') writeWizardEnvGroup(env, 'sqliteLocal', answers);
+        else if (driver === 'turso') writeWizardEnvGroup(env, 'sqliteTurso', answers);
+        else writeWizardEnvGroup(env, 'sqliteD1', answers);
     }
 
     const usesConvex = usesConvexProvider(answers);
@@ -386,48 +211,9 @@ export function deriveEnvFromAnswers(answers: WizardAnswers): {
         );
     }
 
-    if (answers.storageProvider === 'fs') {
-        setEnv(env, 'OR3_STORAGE_FS_ROOT', answers.fsRoot);
-        setEnv(env, 'OR3_STORAGE_FS_TOKEN_SECRET', answers.fsTokenSecret);
-        setEnv(
-            env,
-            'OR3_STORAGE_FS_URL_TTL_SECONDS',
-            numberToEnv(answers.fsUrlTtlSeconds)
-        );
-    }
-
-    if (answers.storageProvider === 's3') {
-        setEnv(env, 'OR3_STORAGE_S3_ENDPOINT', answers.s3Endpoint);
-        setEnv(env, 'OR3_STORAGE_S3_REGION', answers.s3Region);
-        setEnv(env, 'OR3_STORAGE_S3_BUCKET', answers.s3Bucket);
-        setEnv(env, 'OR3_STORAGE_S3_ACCESS_KEY_ID', answers.s3AccessKeyId);
-        setEnv(env, 'OR3_STORAGE_S3_SECRET_ACCESS_KEY', answers.s3SecretAccessKey);
-        setEnv(env, 'OR3_STORAGE_S3_SESSION_TOKEN', answers.s3SessionToken);
-        setEnv(
-            env,
-            'OR3_STORAGE_S3_FORCE_PATH_STYLE',
-            boolToEnv(answers.s3ForcePathStyle)
-        );
-        setEnv(env, 'OR3_STORAGE_S3_KEY_PREFIX', answers.s3KeyPrefix);
-        setEnv(
-            env,
-            'OR3_STORAGE_S3_URL_TTL_SECONDS',
-            numberToEnv(answers.s3UrlTtlSeconds)
-        );
-        setEnv(
-            env,
-            'OR3_STORAGE_S3_REQUIRE_CHECKSUM',
-            boolToEnv(answers.s3RequireChecksum)
-        );
-    }
-
-    if (
-        answers.authProvider === 'clerk' &&
-        usesConvex
-    ) {
-        setEnv(convexEnv, 'CLERK_ISSUER_URL', answers.convexClerkIssuerUrl);
-        setEnv(convexEnv, 'OR3_ADMIN_JWT_SECRET', answers.convexAdminJwtSecret);
-    }
+    if (answers.storageProvider === 'fs') writeWizardEnvGroup(env, 'fs', answers);
+    if (answers.storageProvider === 's3') writeWizardEnvGroup(env, 's3', answers);
+    if (answers.authProvider === 'clerk' && usesConvex) writeWizardEnvGroup(convexEnv, 'convexBackend', answers);
 
     const providerModules = deriveProviderModules(answers);
     return { env, convexEnv, providerModules };

@@ -1,9 +1,12 @@
-import { createPortableClient, defineOr3Plugin } from '@or3/plugin-sdk';
 import {
+    createPortableClient,
     createPortablePlugin,
-    listHostModels,
     completeWithHostModel,
+    defineOr3Plugin,
+    listHostModels,
+    ui,
 } from '@or3/plugin-sdk';
+import manifest from './or3.manifest.json' with { type: 'json' };
 import {
     COMPARE_LIMITS,
     abbreviateAnswer,
@@ -26,28 +29,7 @@ import {
  * plugin renders data and asks for approved actions.
  */
 
-export const MODEL_COMPARE_MANIFEST = Object.freeze({
-    manifestVersion: 2,
-    kind: 'plugin',
-    id: 'or3.model-compare',
-    name: 'Model Compare',
-    version: '1.0.0',
-    description: 'Send one prompt to several host models and continue the best answer in chat.',
-    engines: { or3: '^0.3.0', pluginApi: '^2.0.0' },
-    runtime: { client: { entry: 'client.mjs', format: 'esm', isolation: 'worker' } },
-    requestedGrants: [
-        'documents.read',
-        'documents.write',
-        'network.http',
-        'settings.read',
-        'settings.write',
-    ],
-    features: { required: ['or3-portable-client-v1'], optional: [] },
-    dependencies: { required: [], optional: [] },
-    trust: 'isolated-client',
-    settings: { version: 1, schema: 'settings.schema.json' },
-    stateCompatibility: { version: 1, reads: { minimum: 1, maximum: 1 }, rollback: 'safe' },
-});
+export const MODEL_COMPARE_MANIFEST = Object.freeze(manifest);
 
 const ACTIONS = Object.freeze({
     run: 'compare.run',
@@ -61,21 +43,13 @@ const ACTIONS = Object.freeze({
 const UI_EVENT_REQUEST = 'runtime.ui-event';
 
 function resultNode(index, result) {
-    return {
-        type: 'stack',
-        direction: 'column',
-        children: [
-            { type: 'text', text: `${result.label} · $${result.spendUsd.toFixed(4)}` },
-            { type: 'markdown', markdown: abbreviateAnswer(result.text) },
-            {
-                type: 'button',
-                id: `choose-${index}`,
-                label: 'Choose this answer',
-                action: `${ACTIONS.choosePrefix}${index}`,
-                variant: 'secondary',
-            },
-        ],
-    };
+    return ui.column(
+        ui.text(`${result.label} · $${result.spendUsd.toFixed(4)}`),
+        ui.markdown(abbreviateAnswer(result.text)),
+        ui.button(`choose-${index}`, 'Choose this answer', `${ACTIONS.choosePrefix}${index}`, {
+            variant: 'secondary',
+        })
+    );
 }
 
 /**
@@ -120,12 +94,13 @@ export function createModelCompare(options = {}) {
         const children = [];
 
         if (state.catalogError) {
-            children.push({ type: 'text', text: state.catalogError });
+            children.push(ui.text(state.catalogError));
         } else if (state.catalog && !state.catalog.configured) {
-            children.push({
-                type: 'text',
-                text: 'No models are available for this app yet. Ask your administrator to choose models for this app.',
-            });
+            children.push(
+                ui.text(
+                    'No models are available for this app yet. Ask your administrator to choose models for this app.'
+                )
+            );
         } else {
             const options_ = (state.catalog?.models ?? [])
                 .filter((model) => model.priced)
@@ -135,49 +110,32 @@ export function createModelCompare(options = {}) {
                 }));
             const unpriced = (state.catalog?.models ?? []).filter((model) => !model.priced);
             if (unpriced.length > 0) {
-                children.push({
-                    type: 'text',
-                    text: `${unpriced.length} model(s) are unavailable because their pricing could not be confirmed.`,
-                });
+                children.push(
+                    ui.text(
+                        `${unpriced.length} model(s) are unavailable because their pricing could not be confirmed.`
+                    )
+                );
             }
-            children.push({
-                type: 'form',
-                id: 'compare',
-                children: [
-                    {
-                        type: 'field.textarea',
-                        id: 'prompt',
-                        label: 'Prompt',
+            children.push(
+                ui.form('compare', [
+                    ui.textarea('prompt', 'Prompt', {
                         value: state.prompt,
                         rows: 6,
                         required: true,
                         description: 'Sent unchanged to every selected model.',
-                    },
+                    }),
                     ...(options_.length > 0
                         ? [
-                              {
-                                  type: 'field.select',
-                                  id: 'model',
-                                  label: 'Add a model',
-                                  options: options_,
-                              },
-                              {
-                                  type: 'button',
-                                  id: 'add-model',
-                                  label: 'Add model',
-                                  action: ACTIONS.addModel,
-                              },
+                              ui.select('model', 'Add a model', options_),
+                              ui.button('add-model', 'Add model', ACTIONS.addModel),
                           ]
                         : []),
-                ],
-            });
+                ])
+            );
         }
 
         if (state.models.length > 0) {
-            children.push({
-                type: 'list',
-                items: state.models.map((model) => ({ label: model })),
-            });
+            children.push(ui.list(state.models.map((model) => ({ label: model }))));
             children.push({
                 type: 'stack',
                 direction: 'row',
@@ -205,12 +163,12 @@ export function createModelCompare(options = {}) {
         }
 
         if (state.running) {
-            children.push({
-                type: 'progress',
-                value: state.results.length,
-                max: state.models.length,
-                label: `Answers received: ${state.results.length}/${state.models.length}`,
-            });
+            children.push(
+                ui.progress(state.results.length, {
+                    max: state.models.length,
+                    label: `Answers received: ${state.results.length}/${state.models.length}`,
+                })
+            );
         }
 
         for (const [index, result] of state.results.entries()) {
@@ -234,41 +192,28 @@ export function createModelCompare(options = {}) {
         }
 
         for (const failure of state.failures) {
-            children.push({ type: 'text', text: `${failure.model}: ${failure.message}` });
+            children.push(ui.text(`${failure.model}: ${failure.message}`));
         }
 
         if (state.chosenIndex !== null && state.results[state.chosenIndex]) {
             const chosen = state.results[state.chosenIndex];
-            children.push({
-                type: 'box',
-                children: [
-                    { type: 'text', text: `Chosen answer: ${chosen.label}` },
-                    {
-                        type: 'stack',
-                        direction: 'row',
-                        children: [
-                            {
-                                type: 'button',
-                                id: 'continue-chat',
-                                label: 'Continue in chat',
-                                action: 'host.chat.continue',
-                                variant: 'primary',
-                            },
-                            {
-                                type: 'button',
-                                id: 'create-document',
-                                label: 'Create document',
-                                action: 'host.document.create',
-                                variant: 'secondary',
-                            },
-                        ],
-                    },
-                ],
-            });
+            children.push(
+                ui.box(
+                    ui.text(`Chosen answer: ${chosen.label}`),
+                    ui.row(
+                        ui.button('continue-chat', 'Continue in chat', 'host.chat.continue', {
+                            variant: 'primary',
+                        }),
+                        ui.button('create-document', 'Create document', 'host.document.create', {
+                            variant: 'secondary',
+                        })
+                    )
+                )
+            );
         }
 
         if (state.results.length > 0 && !state.running) {
-            children.push({ type: 'button', id: 'reset', label: 'Clear results', action: ACTIONS.reset });
+            children.push(ui.button('reset', 'Clear results', ACTIONS.reset));
         }
 
         contextRender({

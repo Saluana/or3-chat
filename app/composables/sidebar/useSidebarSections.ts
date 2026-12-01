@@ -14,12 +14,10 @@
  */
 import { computed } from 'vue';
 import type { Component, ComputedRef } from 'vue';
-import { createRegistry } from '../_registry';
 import type { RegistryItem } from '../_registry';
 import type { PluginGatePolicy } from '~~/shared/plugins/access-policy';
 import { getPluginGateDecision } from '~/utils/plugins/access-gate';
-import { getContributionSurfaceSelection } from '~/composables/plugins/contribution-surface-selection';
-import { getContributionSurfaceKernel } from '~/composables/plugins/contribution-surface-kernel';
+import { createSelectedRegistry } from '~/utils/plugins/selected-registry';
 
 /**
  * Placement options for sidebar sections relative to built-in sections.
@@ -181,45 +179,16 @@ function isEntryAllowed(
 /**
  * Global registry for sidebar sections using the factory pattern.
  */
-const sectionRegistry = createRegistry<SidebarSection>(
-    '__or3SidebarSectionsRegistry'
+const sectionRegistry = createSelectedRegistry<SidebarSection>(
+    'sidebar-sections', '__or3SidebarSectionsRegistry',
 );
-const sectionV2Kernel = getContributionSurfaceKernel<SidebarSection>(
-    'sidebar-sections',
-    {
-        getId: (section) => section.id,
-        normalize: (section) => Object.freeze({ ...section }),
-        compare: (left, right) =>
-            (left.order ?? DEFAULT_ORDER) -
-                (right.order ?? DEFAULT_ORDER) ||
-            left.id.localeCompare(right.id),
-    }
-);
-
-function useSectionV2Surface(): boolean {
-    return getContributionSurfaceSelection().isSelected('sidebar-sections');
-}
 
 /**
  * Global registry for sidebar footer actions using the factory pattern.
  */
-const footerRegistry = createRegistry<SidebarFooterAction>(
-    '__or3SidebarFooterActionsRegistry'
+const footerRegistry = createSelectedRegistry<SidebarFooterAction>(
+    'sidebar-footer-actions', '__or3SidebarFooterActionsRegistry',
 );
-const footerV2Kernel = getContributionSurfaceKernel<SidebarFooterAction>(
-    'sidebar-footer-actions',
-    {
-        getId: (action) => action.id,
-        normalize: (action) => Object.freeze({ ...action }),
-        compare: (left, right) =>
-            (left.order ?? DEFAULT_ORDER) - (right.order ?? DEFAULT_ORDER) ||
-            left.id.localeCompare(right.id),
-    }
-);
-
-function useFooterV2Surface(): boolean {
-    return getContributionSurfaceSelection().isSelected('sidebar-footer-actions');
-}
 
 /**
  * `SidebarFooterActionEntry`
@@ -259,9 +228,7 @@ export interface SidebarFooterActionEntry {
  * - Does not validate component structure
  */
 export function registerSidebarSection(section: SidebarSection) {
-    return useSectionV2Surface()
-        ? sectionV2Kernel.registry.registerLegacy({ value: section })
-        : sectionRegistry.register(section);
+    return sectionRegistry.register(section);
 }
 
 /**
@@ -280,8 +247,7 @@ export function registerSidebarSection(section: SidebarSection) {
  * - Does not run teardown hooks
  */
 export function unregisterSidebarSection(id: string) {
-    if (useSectionV2Surface()) sectionV2Kernel.registry.unregisterLegacy(id);
-    else sectionRegistry.unregister(id);
+    sectionRegistry.unregister(id);
 }
 
 /**
@@ -300,9 +266,7 @@ export function unregisterSidebarSection(id: string) {
  * - Does not validate action handlers
  */
 export function registerSidebarFooterAction(action: SidebarFooterAction) {
-    return useFooterV2Surface()
-        ? footerV2Kernel.registry.registerLegacy({ value: action })
-        : footerRegistry.register(action);
+    return footerRegistry.register(action);
 }
 
 /**
@@ -321,8 +285,7 @@ export function registerSidebarFooterAction(action: SidebarFooterAction) {
  * - Does not run teardown hooks
  */
 export function unregisterSidebarFooterAction(id: string) {
-    if (useFooterV2Surface()) footerV2Kernel.registry.unregisterLegacy(id);
-    else footerRegistry.unregister(id);
+    footerRegistry.unregister(id);
 }
 
 /**
@@ -341,9 +304,7 @@ export function unregisterSidebarFooterAction(id: string) {
  * - Does not filter by visibility or permissions
  */
 export function useSidebarSections() {
-    const items = useSectionV2Surface()
-        ? computed(() => sectionV2Kernel.items.value)
-        : sectionRegistry.useItems();
+    const items = sectionRegistry.useItems();
     const allowed = computed(() =>
         items.value.filter((entry) => isEntryAllowed(entry.pluginId, entry.access))
     );
@@ -387,7 +348,7 @@ export function useSidebarSections() {
 export function useSidebarFooterActions(
     context: () => SidebarFooterActionContext = () => ({})
 ): ComputedRef<SidebarFooterActionEntry[]> {
-    const items = useFooterV2Surface() ? footerV2Kernel.items : footerRegistry.useItems();
+    const items = footerRegistry.useItems();
     return computed(() => {
         const ctx = context();
         return items.value
@@ -420,9 +381,7 @@ export function useSidebarFooterActions(
  * - Does not reflect visibility or placement
  */
 export function listRegisteredSidebarSectionIds(): string[] {
-    return useSectionV2Surface()
-        ? [...sectionV2Kernel.registry.listLegacyIds()]
-        : sectionRegistry.listIds();
+    return sectionRegistry.listIds();
 }
 
 /**
@@ -441,7 +400,5 @@ export function listRegisteredSidebarSectionIds(): string[] {
  * - Does not reflect visibility or ordering
  */
 export function listRegisteredSidebarFooterActionIds(): string[] {
-    return useFooterV2Surface()
-        ? [...footerV2Kernel.registry.listLegacyIds()]
-        : footerRegistry.listIds();
+    return footerRegistry.listIds();
 }

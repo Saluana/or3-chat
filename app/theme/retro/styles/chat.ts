@@ -1,3 +1,5 @@
+import { selectorStyles } from '../../_shared/selector-styles';
+
 // Shared button config for attach and settings buttons
 const chatInputButtonConfig = {
     variant: 'soft' as const,
@@ -72,159 +74,117 @@ export const chatOverrides = {
     },
 };
 
-export const chatCssSelectors = {
+export const chatCssSelectors = selectorStyles({
     '#btn-reasoning-toggle': {
-        style: {
-            backgroundColor: 'var(--md-surface) !important',
-            border: 'var(--md-border-width) solid var(--md-border-color)',
-            borderRadius: 'var(--md-border-radius-small, var(--md-border-radius))',
-        },
+        backgroundColor: 'var(--md-surface) !important',
+        border: 'var(--md-border-width) solid var(--md-border-color)',
+        borderRadius: 'var(--md-border-radius-small, var(--md-border-radius))',
     },
     '#btn-reasoning-toggle:hover': {
-        style: {
-            backgroundColor: 'var(--md-surface-hover) !important',
-        },
+        backgroundColor: 'var(--md-surface-hover) !important',
     },
     '.reasoning-box': {
-        style: {
-            background: 'var(--md-surface)',
-            border: 'var(--md-border-width) solid var(--md-border-color)',
-            borderRadius: 'var(--md-border-radius-small, var(--md-border-radius))',
-        },
+        background: 'var(--md-surface)',
+        border: 'var(--md-border-width) solid var(--md-border-color)',
+        borderRadius: 'var(--md-border-radius-small, var(--md-border-radius))',
     },
     '.cm-text-user': {
-        style: {
-            fontFamily:
-                '"IBM Plex Sans", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important',
-            fontSize: '16px',
-        },
+        fontFamily:
+            '"IBM Plex Sans", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important',
+        fontSize: '16px',
     },
     '.cm-action-group': {
-        style: {
-            backgroundColor: 'var(--md-surface-container-high)',
-            border: 'var(--md-border-width) solid var(--md-border-color)',
-            boxShadow: '2px 2px 0 var(--md-border-color)',
-            opacity: '0',
-            transition: 'opacity 0.2s ease-in-out',
-        },
+        backgroundColor: 'var(--md-surface-container-high)',
+        border: 'var(--md-border-width) solid var(--md-border-color)',
+        boxShadow: '2px 2px 0 var(--md-border-color)',
+        opacity: '0',
+        transition: 'opacity 0.2s ease-in-out',
     },
     '.group:hover .cm-action-group': {
-        style: {
-            opacity: '1',
-        },
+        opacity: '1',
     },
     '.group:focus-within .cm-action-group': {
-        style: {
-            opacity: '1',
-        },
+        opacity: '1',
     },
     // Chat container vertical dividers: apply a right border to every chat container except the last one
     '.chat-container-root:not(:last-child)': {
-        style: {
-            borderRight: 'var(--md-border-width-subtle, var(--md-border-width)) solid var(--md-border-color)',
-        },
+        borderRight: 'var(--md-border-width-subtle, var(--md-border-width)) solid var(--md-border-color)',
     },
     // Only add a top border when there are multiple panes: apply to any pane that is not the first child
     '.chat-container-root:not(:first-child)': {
-        style: {
-            borderTop:
-                'var(--md-border-width-subtle, var(--md-border-width)) solid var(--md-border-color) !important',
-        },
+        borderTop:
+            'var(--md-border-width-subtle, var(--md-border-width)) solid var(--md-border-color) !important',
     },
     '.chat-settings-switch': {
-        style: {
-            height: '32px',
-        },
+        height: '32px',
     },
     '#btn-collapse-attachments': {
-        style: {
-            backgroundColor: 'transparent !important',
-            color: 'var(--md-on-primary) !important',
-            cursor: 'pointer',
-        },
+        backgroundColor: 'transparent !important',
+        color: 'var(--md-on-primary) !important',
+        cursor: 'pointer',
     },
     // Tool call indicator styling
     '.tool-call-indicator': {
-        style: {
-            backgroundColor: 'transparent',
-            border: 'none',
-            boxShadow: 'none',
-            overflow: 'visible',
-            marginTop: '8px',
-            marginBottom: '8px',
-        },
+        backgroundColor: 'transparent',
+        border: 'none',
+        boxShadow: 'none',
+        overflow: 'visible',
+        marginTop: '8px',
+        marginBottom: '8px',
     },
     '.tool-call-indicator-details': {
-        style: {
-            background: 'transparent !important',
-            border: 'none !important',
-        },
+        background: 'transparent !important',
+        border: 'none !important',
     },
     '.tool-call-indicator-summary': {
-        style: {
-            background: 'transparent !important',
-            padding: '4px 0',
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '10px',
-        },
+        background: 'transparent !important',
+        padding: '4px 0',
+        cursor: 'pointer',
+        display: 'flex',
+        alignItems: 'center',
+        gap: '10px',
     },
     '.tool-call-indicator-summary:hover': {
-        style: {
-            color: 'var(--md-on-surface) !important',
-        },
+        color: 'var(--md-on-surface) !important',
     },
     '.tool-call-expanded-content': {
-        style: {
-            borderTop: 'none',
-            backgroundColor: 'transparent',
-        },
+        borderTop: 'none',
+        backgroundColor: 'transparent',
     },
     '.retro-tool-call-content': {
-        style: {
-            backgroundColor: 'var(--md-surface-container) !important',
-            border: 'none !important',
-            borderRadius: 'var(--md-border-radius-small, var(--md-border-radius)) !important',
-            fontFamily: '"IBM Plex Mono", monospace !important',
-            fontSize: '12px !important',
-            padding: '12px !important',
-            margin: '8px 0 !important',
-            overflowX: 'auto',
-            color: 'var(--md-on-surface)',
-        },
+        backgroundColor: 'var(--md-surface-container) !important',
+        border: 'none !important',
+        borderRadius: 'var(--md-border-radius-small, var(--md-border-radius)) !important',
+        fontFamily: '"IBM Plex Mono", monospace !important',
+        fontSize: '12px !important',
+        padding: '12px !important',
+        margin: '8px 0 !important',
+        overflowX: 'auto',
+        color: 'var(--md-on-surface)',
     },
     '.tool-call-header-text': {
-        style: {
-            color: 'var(--md-on-surface)',
-            fontSize: '14px',
-            fontWeight: '500',
-        },
+        color: 'var(--md-on-surface)',
+        fontSize: '14px',
+        fontWeight: '500',
     },
     // Status text (second span)
     '.tool-call-header-text:nth-of-type(2)': {
-        style: {
-            fontSize: '10px !important',
-            fontWeight: '600',
-            textTransform: 'uppercase',
-            letterSpacing: '0.05em',
-            backgroundColor: 'var(--md-surface-container-high)',
-            color: 'var(--md-on-surface) !important',
-            padding: '2px 8px',
-            borderRadius: 'var(--md-border-radius-small, var(--md-border-radius))',
-            border: 'var(--md-border-width) solid var(--md-outline-variant)',
-        },
+        fontSize: '10px !important',
+        fontWeight: '600',
+        textTransform: 'uppercase',
+        letterSpacing: '0.05em',
+        backgroundColor: 'var(--md-surface-container-high)',
+        color: 'var(--md-on-surface) !important',
+        padding: '2px 8px',
+        borderRadius: 'var(--md-border-radius-small, var(--md-border-radius))',
+        border: 'var(--md-border-width) solid var(--md-outline-variant)',
     },
     '.tool-call-indicator-summary-icon': {
-        style: {
-            color: 'var(--md-primary) !important',
-            display: 'flex',
-            alignItems: 'center',
-        },
+        color: 'var(--md-primary) !important',
+        display: 'flex',
+        alignItems: 'center',
     },
     '.tool-call-indicator-summary-icon .iconify': {
-        style: {
-            color: 'var(--md-primary) !important',
-        },
+        color: 'var(--md-primary) !important',
     },
-};
+});

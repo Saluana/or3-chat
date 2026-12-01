@@ -15,7 +15,8 @@
  */
 import { getDb, type Or3DB } from './client';
 import { dbTry, dbRequired } from './dbTry';
-import { newId, nowSec, nextClock, getWriteTxTableNames } from './util';
+import { newId, nowSec, nextClock } from './util';
+import { withPostWrite } from './post-write';
 import { useHooks } from '../core/hooks/useHooks';
 import type {
     DbCreatePayload,
@@ -106,37 +107,18 @@ async function putDocumentPostRow(
     unchanged?: () => Promise<boolean>,
     assertWritable?: () => void,
 ): Promise<boolean> {
-    const commit = async () => {
+    return withPostWrite(db, includeTombstones, async () => {
         if (unchanged && !(await unchanged())) return false;
         assertWritable?.();
         await db.posts.put(row);
         assertWritable?.();
         return true;
-    };
-    if (typeof (db as { transaction?: unknown }).transaction !== 'function') {
-        return commit();
-    }
-    return db.transaction(
-        'rw',
-        getWriteTxTableNames(db, 'posts', { includeTombstones }),
-        commit
-    );
+    });
 }
 
-async function deleteDocumentPostRow(db: Or3DB, id: string, expected: Post): Promise<boolean> {
-    const commit = async () => {
-        if (JSON.stringify(await db.posts.get(id)) !== JSON.stringify(expected)) return false;
-        await db.posts.delete(id);
-        return true;
-    };
-    if (typeof (db as { transaction?: unknown }).transaction !== 'function') {
-        return commit();
-    }
-    return db.transaction(
-        'rw',
-        getWriteTxTableNames(db, 'posts', { includeTombstones: true }),
-        commit
-    );
+function toDocumentRow(post: Post): DocumentRow {
+    const { id, title, content, postType, created_at, updated_at, deleted, clock, file_hashes } = post;
+    return { id, title, content, postType, created_at, updated_at, deleted, clock, file_hashes };
 }
 
 function toDocumentEntity(row: DocumentRow): DocumentEntity {
@@ -422,17 +404,7 @@ export async function getDocumentInDb(
         action: 'getDocument',
     });
     if (!isDocumentPost(row) || !isVisibleWorkspaceItem(row)) return undefined;
-    const baseRow: DocumentRow = {
-        id: row.id,
-        title: row.title,
-        content: row.content,
-        postType: row.postType,
-        created_at: row.created_at,
-        updated_at: row.updated_at,
-        deleted: row.deleted,
-        clock: row.clock,
-        file_hashes: row.file_hashes,
-    };
+    const baseRow = toDocumentRow(row);
     const filteredEntity = await hooks.applyFilters(
         'db.documents.get:filter:output',
         toDocumentEntity(baseRow)
@@ -634,17 +606,7 @@ export async function prepareDocumentUpdate(existing: Post, patch: UpdateDocumen
 }> {
     const hooks = useHooks();
     if (existing.postType !== 'doc' || !isVisibleWorkspaceItem(existing)) throw new Error('That document is unavailable. Restore it from Trash before editing.');
-    const existingRow: DocumentRow = {
-        id: existing.id,
-        title: existing.title,
-        content: existing.content,
-        postType: existing.postType,
-        created_at: existing.created_at,
-        updated_at: existing.updated_at,
-        deleted: existing.deleted,
-        clock: existing.clock,
-        file_hashes: existing.file_hashes,
-    };
+    const existingRow = toDocumentRow(existing);
     // `null` is "no content change": the stored content is kept, so the file
     // references derived from content must be kept with it. Deriving them from
     // `null` instead would strip the references of content that still has them.
@@ -715,139 +677,57 @@ export async function prepareDocumentUpdate(existing: Post, patch: UpdateDocumen
     } };
 }
 
-/**
- * Purpose:
- * Soft delete a document by marking the row as deleted.
- *
- * Behavior:
- * Updates deletion metadata and emits delete hooks.
- *
- * Constraints:
- * - No-op when the document does not exist.
- *
- * Non-Goals:
- * - Does not permanently remove the row.
- */
 export async function softDeleteDocument(id: string): Promise<void> {
     return softDeleteDocumentInDb(getDb(), id);
 }
 
-/** Soft delete in an explicitly captured workspace database. */
-export async function softDeleteDocumentInDb(db: Or3DB, id: string): Promise<void> {
-    const hooks = useHooks();
-    const existing = await dbRequired(() => db.posts.get(id), {
-        op: 'read',
-        entity: 'posts',
-        action: 'getDocument',
-    });
-    if (!isDocumentPost(existing)) return;
-    if (existing.deleted) return;
-    const snapshot = JSON.stringify(existing);
-    const existingRow: DocumentRow = {
-        id: existing.id,
-        title: existing.title,
-        content: existing.content,
-        postType: existing.postType,
-        created_at: existing.created_at,
-        updated_at: existing.updated_at,
-        deleted: existing.deleted,
-        clock: existing.clock,
-        file_hashes: existing.file_hashes,
-    };
-    const payload: DbDeletePayload<DocumentEntity> = {
-        entity: toDocumentEntity(existingRow),
-        id: existingRow.id,
-        tableName: DOCUMENT_TABLE,
-    };
-    await hooks.doAction('db.documents.delete:action:soft:before', payload);
-    const updatedRow = {
-        ...existingRow,
-        deleted: true,
-        updated_at: nowSec(),
-        clock: nextClock(existingRow.clock),
-    };
-    // The tombstone is the row that was read plus the deletion fields, so
-    // nothing else the row carries (such as `meta`) is rewritten.
-    const postRow: Post = {
-        ...existing,
-        updated_at: updatedRow.updated_at,
-        deleted: updatedRow.deleted,
-        clock: updatedRow.clock,
-    };
-    // The before-delete hooks are asynchronous, so another writer may have edited
-    // or hard-deleted the row since it was read. Writing the stale snapshot would
-    // overwrite the newer edit, or recreate a deleted row as a tombstone. As in
-    // `updateDocumentInDb`, the check runs inside the write transaction and a
-    // conflict is returned rather than thrown so dbTry does not report an
-    // expected race as a database failure.
-    const written = await dbRequired(
-        () => putDocumentPostRow(
-            db,
-            postRow,
-            true,
-            async () => JSON.stringify(await db.posts.get(id)) === snapshot
-        ),
-        { op: 'write', entity: 'posts', action: 'softDeleteDocument' }
-    );
-    if (!written) {
-        throw new DocumentConflictError(
-            'This document changed while it was being deleted. Nothing was deleted; reload it and try again.'
-        );
-    }
-    await hooks.doAction('db.documents.delete:action:soft:after', payload);
+export function softDeleteDocumentInDb(db: Or3DB, id: string): Promise<void> {
+    return deleteDocumentInDb(db, id, 'soft');
 }
 
-/**
- * Purpose:
- * Hard delete a document row from the posts table.
- *
- * Behavior:
- * Removes the row and emits delete hooks.
- *
- * Constraints:
- * - No-op when the document does not exist.
- *
- * Non-Goals:
- * - Does not clean up external resources.
- */
 export async function hardDeleteDocument(id: string): Promise<void> {
     return hardDeleteDocumentInDb(getDb(), id);
 }
 
-/** Hard delete in an explicitly captured workspace database. */
-export async function hardDeleteDocumentInDb(db: Or3DB, id: string): Promise<void> {
+export function hardDeleteDocumentInDb(db: Or3DB, id: string): Promise<void> {
+    return deleteDocumentInDb(db, id, 'hard');
+}
+
+async function deleteDocumentInDb(db: Or3DB, id: string, kind: 'soft' | 'hard'): Promise<void> {
     const hooks = useHooks();
     const existing = await dbRequired(() => db.posts.get(id), {
-        op: 'read',
-        entity: 'posts',
-        action: 'getDocument',
+        op: 'read', entity: 'posts', action: 'getDocument',
     });
-    if (!isDocumentPost(existing)) return;
-    const existingRow: DocumentRow = {
-        id: existing.id,
-        title: existing.title,
-        content: existing.content,
-        postType: existing.postType,
-        created_at: existing.created_at,
-        updated_at: existing.updated_at,
-        deleted: existing.deleted,
-        clock: existing.clock,
-        file_hashes: existing.file_hashes,
-    };
+    if (!isDocumentPost(existing) || (kind === 'soft' && existing.deleted)) return;
+    const snapshot = kind === 'soft' ? JSON.stringify(existing) : undefined;
+    const row = toDocumentRow(existing);
     const payload: DbDeletePayload<DocumentEntity> = {
-        entity: toDocumentEntity(existingRow),
-        id: existingRow.id,
-        tableName: DOCUMENT_TABLE,
+        entity: toDocumentEntity(row), id: row.id, tableName: DOCUMENT_TABLE,
     };
-    await hooks.doAction('db.documents.delete:action:hard:before', payload);
-    const deleted = await dbRequired(
-        () => deleteDocumentPostRow(db, id, existing),
-        { op: 'write', entity: 'posts', action: 'hardDeleteDocument' }
-    );
-    if (!deleted) {
-        throw new DocumentConflictError('This document changed while it was being deleted. Nothing was deleted; reload it and try again.');
+    await hooks.doAction(`db.documents.delete:action:${kind}:before`, payload);
+
+    // Keep the compare-and-write atomic: a before hook may have yielded to an edit or deletion.
+    // Returning false lets dbRequired distinguish a revision conflict from a database failure.
+    let deleted: boolean;
+    if (kind === 'soft') {
+        const post = { ...existing, updated_at: nowSec(), deleted: true, clock: nextClock(row.clock) };
+        deleted = await dbRequired(
+            () => putDocumentPostRow(db, post, true, async () => JSON.stringify(await db.posts.get(id)) === snapshot),
+            { op: 'write', entity: 'posts', action: 'softDeleteDocument' }
+        );
+    } else {
+        deleted = await dbRequired(() => withPostWrite(db, true, async () => {
+            if (JSON.stringify(await db.posts.get(id)) !== JSON.stringify(existing)) return false;
+            await db.posts.delete(id);
+            return true;
+        }), { op: 'write', entity: 'posts', action: 'hardDeleteDocument' });
     }
-    await hooks.doAction('db.documents.delete:action:hard:after', payload);
+    if (!deleted) {
+        throw new DocumentConflictError(
+            'This document changed while it was being deleted. Nothing was deleted; reload it and try again.'
+        );
+    }
+    await hooks.doAction(`db.documents.delete:action:${kind}:after`, payload);
 }
 
 /**

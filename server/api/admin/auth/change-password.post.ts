@@ -20,7 +20,7 @@ import {
     validatePasswordStrength,
 } from '../../../admin/auth/hash';
 import { getAdminFromCookie, setAdminCookie } from '../../../admin/auth/jwt';
-import { isAdminEnabled } from '../../../utils/admin/is-admin-enabled';
+import { requireAdminEnabled } from '../../../utils/admin/is-admin-enabled';
 
 import { readLimitedJsonBody } from '../../../utils/security/limited-json-body';
 
@@ -45,13 +45,7 @@ interface ChangePasswordBody {
  * - Requires active session + knowledge of old password (defense against session hijacking).
  */
 export default defineEventHandler(async (event) => {
-    // Admin must be enabled
-    if (!isAdminEnabled(event)) {
-        throw createError({
-            statusCode: 404,
-            statusMessage: 'Not Found',
-        });
-    }
+    requireAdminEnabled(event);
 
     // Require valid admin session
     const adminClaims = await getAdminFromCookie(event);

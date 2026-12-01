@@ -1,6 +1,6 @@
 import { mount } from '@vue/test-utils';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { ref } from 'vue';
+import { ref, type Component } from 'vue';
 import SideNavContentCollapsed from '../SideNavContentCollapsed.vue';
 import {
     DEFAULT_WORKSPACE_PROFILE_INVENTORY,
@@ -77,6 +77,21 @@ vi.mock('~/composables/sidebar/useSidebarSections', () => ({
     useSidebarFooterActions: () => ref([]),
 }));
 
+function mountRail(overrides: Record<string, Component | boolean> = {}) {
+    return mount(SideNavContentCollapsed, {
+        global: {
+            stubs: {
+                UIcon: true,
+                UButton: { template: '<button><slot /></button>' },
+                UTooltip: { template: '<div><slot /></div>' },
+                SideBottomNav: true,
+                ClientOnly: { template: '<div><slot /></div>' },
+                ...overrides,
+            },
+        },
+    });
+}
+
 describe('SideNavContentCollapsed', () => {
     beforeEach(() => {
         vi.clearAllMocks();
@@ -96,19 +111,12 @@ describe('SideNavContentCollapsed', () => {
     });
 
     it('renders built-in controls', async () => {
-        const wrapper = mount(SideNavContentCollapsed, {
-            global: {
-                stubs: {
-                    UIcon: { template: '<span><slot /></span>' },
-                    UButton: { template: '<button><slot /></button>' },
-                    UTooltip: { template: '<div><slot /></div>' },
-                    UPopover: {
-                        template: '<div><slot /><slot name="content" /></div>',
-                    },
-                    SideBottomNav: { template: '<nav />' },
-                    ClientOnly: { template: '<div><slot /></div>' },
-                },
+        const wrapper = mountRail({
+            UIcon: { template: '<span><slot /></span>' },
+            UPopover: {
+                template: '<div><slot /><slot name="content" /></div>',
             },
+            SideBottomNav: { template: '<nav />' },
         });
 
         // One "+" replaces the separate new chat/search/document/project buttons.
@@ -130,37 +138,21 @@ describe('SideNavContentCollapsed', () => {
     it('highlights active page', () => {
         mockActivePageId.value = 'test-page-1';
 
-        const wrapper = mount(SideNavContentCollapsed, {
-            global: {
-                stubs: {
-                    UIcon: true,
-                    UButton: { template: '<button><slot /></button>' },
-                    UTooltip: { template: '<div><slot /></div>' },
-                    SideBottomNav: true,
-                    ClientOnly: { template: '<div><slot /></div>' },
-                },
-            },
-        });
+        const wrapper = mountRail();
 
         // Should render the active page
         expect(wrapper.html()).toContain('Test Page 1');
     });
 
     it('handles page selection with canActivate success', async () => {
-        const wrapper = mount(SideNavContentCollapsed, {
-            global: {
-                stubs: {
-                    UIcon: { template: '<span><slot /></span>' },
-                    UButton: {
-                        template:
-                            '<button @click="$emit(\'click\')"><slot /></button>',
-                        emits: ['click'],
-                    },
-                    UTooltip: { template: '<div><slot /></div>' },
-                    SideBottomNav: { template: '<nav />' },
-                    ClientOnly: { template: '<div><slot /></div>' },
-                },
+        const wrapper = mountRail({
+            UIcon: { template: '<span><slot /></span>' },
+            UButton: {
+                template:
+                    '<button @click="$emit(\'click\')"><slot /></button>',
+                emits: ['click'],
             },
+            SideBottomNav: { template: '<nav />' },
         });
 
         // Find the test page button by its icon attribute
@@ -174,20 +166,14 @@ describe('SideNavContentCollapsed', () => {
     it('handles page selection with canActivate failure', async () => {
         mockSetActivePage.mockResolvedValue(false);
 
-        const wrapper = mount(SideNavContentCollapsed, {
-            global: {
-                stubs: {
-                    UIcon: { template: '<span><slot /></span>' },
-                    UButton: {
-                        template:
-                            '<button @click="$emit(\'click\')"><slot /></button>',
-                        emits: ['click'],
-                    },
-                    UTooltip: { template: '<div><slot /></div>' },
-                    SideBottomNav: { template: '<nav />' },
-                    ClientOnly: { template: '<div><slot /></div>' },
-                },
+        const wrapper = mountRail({
+            UIcon: { template: '<span><slot /></span>' },
+            UButton: {
+                template:
+                    '<button @click="$emit(\'click\')"><slot /></button>',
+                emits: ['click'],
             },
+            SideBottomNav: { template: '<nav />' },
         });
 
         const testPageButton = wrapper.find('#btn-page-test-page-1');
@@ -203,17 +189,7 @@ describe('SideNavContentCollapsed', () => {
     });
 
     it('maintains keyboard accessibility', () => {
-        const wrapper = mount(SideNavContentCollapsed, {
-            global: {
-                stubs: {
-                    UIcon: true,
-                    UButton: { template: '<button><slot /></button>' },
-                    UTooltip: { template: '<div><slot /></div>' },
-                    SideBottomNav: true,
-                    ClientOnly: { template: '<div><slot /></div>' },
-                },
-            },
-        });
+        const wrapper = mountRail();
 
         // Should render page buttons with accessibility attributes
         const testPageButton = wrapper.find('#btn-page-test-page-1');
@@ -223,17 +199,7 @@ describe('SideNavContentCollapsed', () => {
     });
 
     it('activates a page once when Enter produces a native button click', async () => {
-        const wrapper = mount(SideNavContentCollapsed, {
-            global: {
-                stubs: {
-                    UIcon: true,
-                    UButton: { template: '<button><slot /></button>' },
-                    UTooltip: { template: '<div><slot /></div>' },
-                    SideBottomNav: true,
-                    ClientOnly: { template: '<div><slot /></div>' },
-                },
-            },
-        });
+        const wrapper = mountRail();
         const button = wrapper.find('#btn-page-test-page-1');
         await button.trigger('keydown', { key: 'Enter' });
         await button.trigger('click');
@@ -260,17 +226,7 @@ describe('SideNavContentCollapsed', () => {
             },
         ];
 
-        const wrapper = mount(SideNavContentCollapsed, {
-            global: {
-                stubs: {
-                    UIcon: true,
-                    UButton: { template: '<button><slot /></button>' },
-                    UTooltip: { template: '<div><slot /></div>' },
-                    SideBottomNav: true,
-                    ClientOnly: { template: '<div><slot /></div>' },
-                },
-            },
-        });
+        const wrapper = mountRail();
 
         // Should render the hardcoded Home button (once) and test page
         // The home page should be filtered from the dynamic list to avoid duplication
@@ -300,17 +256,7 @@ describe('SideNavContentCollapsed', () => {
             },
         ];
 
-        const wrapper = mount(SideNavContentCollapsed, {
-            global: {
-                stubs: {
-                    UIcon: true,
-                    UButton: { template: '<button><slot /></button>' },
-                    UTooltip: { template: '<div><slot /></div>' },
-                    SideBottomNav: true,
-                    ClientOnly: { template: '<div><slot /></div>' },
-                },
-            },
-        });
+        const wrapper = mountRail();
 
         // Should render the hardcoded Home button and the test pages
         const homeButtons = wrapper.findAll(
@@ -353,17 +299,7 @@ describe('SideNavContentCollapsed', () => {
             )
         );
 
-        const wrapper = mount(SideNavContentCollapsed, {
-            global: {
-                stubs: {
-                    UIcon: true,
-                    UButton: { template: '<button><slot /></button>' },
-                    UTooltip: { template: '<div><slot /></div>' },
-                    SideBottomNav: true,
-                    ClientOnly: { template: '<div><slot /></div>' },
-                },
-            },
-        });
+        const wrapper = mountRail();
 
         expect(wrapper.find('[aria-label="Home"]').exists()).toBe(false);
         expect(
@@ -409,17 +345,7 @@ describe('SideNavContentCollapsed', () => {
             )
         );
 
-        const wrapper = mount(SideNavContentCollapsed, {
-            global: {
-                stubs: {
-                    UIcon: true,
-                    UButton: { template: '<button><slot /></button>' },
-                    UTooltip: { template: '<div><slot /></div>' },
-                    SideBottomNav: true,
-                    ClientOnly: { template: '<div><slot /></div>' },
-                },
-            },
-        });
+        const wrapper = mountRail();
 
         expect(wrapper.find('[aria-label="Home"]').exists()).toBe(false);
         expect(

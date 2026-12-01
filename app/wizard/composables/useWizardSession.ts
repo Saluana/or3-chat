@@ -1,3 +1,5 @@
+import { getVisibleWizardFields } from '~~/shared/cloud/wizard/fields';
+import { buildConnectionRequest } from '~~/shared/cloud/wizard/connection-request';
 import { computed, ref, watch } from 'vue';
 import {
     applySkippedAdvancedDefaults,
@@ -11,7 +13,6 @@ import type {
     WizardApplyResult,
     WizardConnectionTestResult,
     WizardDeployResult,
-    WizardField,
     WizardSession,
     WizardStep,
     WizardValidationResult,
@@ -35,11 +36,6 @@ type DeployResponse = {
 
 type FieldErrorMap = Partial<Record<keyof WizardAnswers, string>>;
 
-type ConnectionRequest = {
-    providerId: string;
-    credentials: Record<string, string>;
-};
-
 const STEP_STORAGE_KEY = 'or3:wizard:step-id';
 const SESSION_STORAGE_KEY = 'or3:wizard:session-id';
 const WIZARD_TOKEN_KEY = 'or3:wizard:token';
@@ -58,16 +54,10 @@ function normalizeAnswers(input: Partial<WizardAnswers>): WizardAnswers {
     );
 }
 
-function getVisibleFields(step: WizardStep, answers: WizardAnswers): WizardField[] {
-    return step.fields.filter((field) =>
-        typeof field.visibleWhen === 'function' ? field.visibleWhen(answers) : true
-    );
-}
-
 function isStepVisible(step: WizardStep, answers: WizardAnswers): boolean {
     if (step.id === 'review') return true;
     if (step.canSkip?.(answers)) return false;
-    return getVisibleFields(step, answers).length > 0;
+    return getVisibleWizardFields(step, answers).length > 0;
 }
 
 function randomSecret(length = 32): string {
@@ -360,7 +350,7 @@ export function useWizardSession() {
 
     function findStepIdForField(fieldKey: keyof WizardAnswers): string | null {
         for (const step of visibleSteps.value) {
-            const hasField = getVisibleFields(step, answers.value).some(
+            const hasField = getVisibleWizardFields(step, answers.value).some(
                 (field) => field.key === fieldKey
             );
             if (hasField) return step.id;
@@ -445,7 +435,7 @@ export function useWizardSession() {
 
     function buildPatchFromStep(step: WizardStep): Partial<WizardAnswers> {
         const patch: Partial<WizardAnswers> = {};
-        for (const field of getVisibleFields(step, answers.value)) {
+        for (const field of getVisibleWizardFields(step, answers.value)) {
             const value = answers.value[field.key];
             if (value !== undefined) {
                 patch[field.key] = value as never;
@@ -491,7 +481,7 @@ export function useWizardSession() {
 
     function validateStepFields(step: WizardStep): boolean {
         const errors: FieldErrorMap = {};
-        for (const field of getVisibleFields(step, answers.value)) {
+        for (const field of getVisibleWizardFields(step, answers.value)) {
             const error = field.validate?.(answers.value[field.key] as never, answers.value);
             if (error) errors[field.key] = error;
         }
@@ -563,72 +553,6 @@ export function useWizardSession() {
         markStepVisited(previous.id);
         setSessionStorageItem(STEP_STORAGE_KEY, previous.id);
         return true;
-    }
-
-    function buildConnectionRequest(
-        step: WizardStep,
-        values: WizardAnswers
-    ): ConnectionRequest | null {
-        if (step.id === 'provider-auth' && values.authProvider === 'clerk') {
-            return {
-                providerId: 'clerk',
-                credentials: {
-                    clerkPublishableKey: values.clerkPublishableKey ?? '',
-                    clerkSecretKey: values.clerkSecretKey ?? '',
-                },
-            };
-        }
-
-        if (step.id === 'provider-sync' && values.syncProvider === 'convex') {
-            return {
-                providerId: 'convex',
-                credentials: {
-                    convexUrl: values.convexUrl ?? '',
-                    convexSelfHostedAdminKey: values.convexSelfHostedAdminKey ?? '',
-                },
-            };
-        }
-
-        if (step.id === 'provider-storage' && values.storageProvider === 's3') {
-            return {
-                providerId: 's3',
-                credentials: {
-                    s3Endpoint: values.s3Endpoint ?? '',
-                    s3Region: values.s3Region ?? '',
-                    s3Bucket: values.s3Bucket ?? '',
-                    s3AccessKeyId: values.s3AccessKeyId ?? '',
-                    s3SecretAccessKey: values.s3SecretAccessKey ?? '',
-                },
-            };
-        }
-
-        if (step.id === 'provider-storage' && values.storageProvider === 'convex') {
-            return {
-                providerId: 'convex',
-                credentials: {
-                    convexUrl: values.convexUrl ?? '',
-                    convexSelfHostedAdminKey: values.convexSelfHostedAdminKey ?? '',
-                },
-            };
-        }
-
-        if (
-            step.id === 'connect' &&
-            values.connectEnabled &&
-            values.connectRelayProvider === 'cloudflare'
-        ) {
-            return {
-                providerId: 'cloudflare-connect',
-                credentials: {
-                    apiToken: values.connectCloudflareApiToken ?? '',
-                    hostnameSuffix: values.connectHostnameSuffix ?? '',
-                    accountId: values.connectCloudflareAccountId ?? '',
-                    zoneId: values.connectCloudflareZoneId ?? '',
-                },
-            };
-        }
-
-        return null;
     }
 
     const canTestConnection = computed(() => {

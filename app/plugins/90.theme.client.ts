@@ -6,7 +6,7 @@ import {
     useColorMode,
     useRuntimeConfig,
 } from '#imports';
-import { RuntimeResolver } from '~/theme/_shared/runtime-resolver';
+import { createThemeRuntimeRegistry } from '~/theme/_shared/theme-runtime-registry';
 import type { CompiledTheme, ThemePlugin } from '~/theme/_shared/types';
 import {
     applyThemeClasses,
@@ -23,7 +23,6 @@ import {
     unloadThemeStylesheets,
     type ThemeManifestEntry,
 } from '~/theme/_shared/theme-manifest';
-import { prepareThemeEntry } from '~/theme/_shared/prepare-theme';
 import { iconRegistry, type IconRegistryState } from '~/theme/_shared/icon-registry';
 import { useThemeSelection } from '~/composables/useThemeSelection';
 import { pickDefaultTheme } from '~/theme/_shared/default-theme';
@@ -34,11 +33,7 @@ import {
     computeEffectiveAppConfig,
     replaceReactiveObject,
 } from '~/theme/_shared/theme-core';
-import {
-    ensureThemeLoaded as ensureThemeLoadedShared,
-    setActiveThemeSafe,
-    type ThemeLoadState,
-} from '~/theme/_shared/theme-loader';
+import { setActiveThemeSafe } from '~/theme/_shared/theme-loader';
 import {
     CORE_APP_COMPONENT_DEFAULTS,
     createThemeComponentMap,
@@ -119,10 +114,6 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         // Restore from snapshot only on cleanup
         replaceReactiveObject(appConfig, baseAppConfig);
     });
-    const themeAppConfigOverrides = new Map<
-        string,
-        Record<string, any> | null
-    >();
     const effectiveAppConfigCache = new Map<
         string,
         Record<string, unknown>
@@ -342,8 +333,11 @@ export default defineNuxtPlugin(async (nuxtApp) => {
     // Load compiled theme configs and initialize resolvers
 
     // Registry of compiled themes and their resolvers
-    const themeRegistry = new Map<string, CompiledTheme>();
-    const resolverRegistry = new Map<string, RuntimeResolver>();
+    const registry = createThemeRuntimeRegistry(themeManifest, DEFAULT_THEME, iconRegistry);
+    const {
+        themes: themeRegistry, appConfigOverrides: themeAppConfigOverrides,
+        loadTheme, ensureThemeLoaded, getResolver,
+    } = registry;
     registerCleanup(() => {
         if (typeof document === 'undefined') return;
         themeRegistry.forEach((theme, name) => {
@@ -367,9 +361,7 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         revokeBackgroundBlobs();
     });
     registerCleanup(() => {
-        themeRegistry.clear();
-        resolverRegistry.clear();
-        themeAppConfigOverrides.clear();
+        registry.clearCompiledThemes();
         effectiveAppConfigCache.clear();
         appliedThemeConfigKeys.clear();
         resolversVersion.value = 0;
@@ -399,10 +391,6 @@ export default defineNuxtPlugin(async (nuxtApp) => {
     const bumpResolversVersion = () => {
         resolversVersion.value += 1;
     };
-    const loadState: ThemeLoadState = {
-        loadedThemes: new Set<string>(),
-        loadingThemes: new Map<string, Promise<boolean>>(),
-    };
     const activationCoordinator = new ThemeActivationCoordinator();
     let appliedThemeName: string | null = null;
     const syncActiveComponents = () => {
@@ -416,99 +404,6 @@ export default defineNuxtPlugin(async (nuxtApp) => {
                       theme.customComponents
                   )
                 : { ...CORE_APP_COMPONENT_DEFAULTS };
-    };
-
-    /**
-     * Load a theme configuration
-     *
-     * This loads the theme definition and compiles it at runtime.
-     * The theme compiler has already validated the theme at build time.
-     *
-     * Security: themeName is validated against available themes to prevent path traversal
-     */
-    const registerThemeFromEntry = async (manifestEntry: ThemeManifestEntry) => {
-        const themeName = manifestEntry.name;
-        if (themeRegistry.has(themeName)) {
-            if (!resolverRegistry.has(themeName)) {
-                resolverRegistry.set(
-                    themeName,
-                    new RuntimeResolver(themeRegistry.get(themeName)!)
-                );
-            }
-            return;
-        }
-
-        const { compiledTheme, appConfig: themeSpecificConfig } =
-            await prepareThemeEntry(manifestEntry);
-
-        themeRegistry.set(themeName, compiledTheme);
-        if (compiledTheme.icons) {
-            iconRegistry.registerTheme(themeName, compiledTheme.icons);
-        }
-        themeAppConfigOverrides.set(themeName, themeSpecificConfig);
-        resolverRegistry.set(themeName, new RuntimeResolver(compiledTheme));
-    };
-
-    const loadTheme = async (themeName: string): Promise<CompiledTheme | null> => {
-        const loaded = await ensureThemeLoadedShared(themeName, {
-            manifestByName: themeManifest,
-            state: loadState,
-            registerTheme: registerThemeFromEntry,
-        });
-        return loaded ? themeRegistry.get(themeName) ?? null : null;
-    };
-
-    const ensureThemeLoaded = async (themeName: string): Promise<boolean> => {
-        const loaded = await ensureThemeLoadedShared(themeName, {
-            manifestByName: themeManifest,
-            state: loadState,
-            registerTheme: registerThemeFromEntry,
-        });
-        if (loaded && !resolverRegistry.has(themeName) && themeRegistry.has(themeName)) {
-            resolverRegistry.set(themeName, new RuntimeResolver(themeRegistry.get(themeName)!));
-        }
-        return loaded;
-    };
-
-    /**
-     * Get resolver for a specific theme
-     *
-     * This is used by the v-theme directive to resolve overrides.
-     */
-    const getResolver = (themeName: string): RuntimeResolver | null => {
-        // Return cached resolver if available
-        if (resolverRegistry.has(themeName)) {
-            return resolverRegistry.get(themeName)!;
-        }
-
-        // If theme is not loaded, try to load it synchronously
-        // (This should rarely happen as themes are loaded on init)
-        const theme = themeRegistry.get(themeName);
-        if (theme) {
-            const resolver = new RuntimeResolver(theme);
-            resolverRegistry.set(themeName, resolver);
-            return resolver;
-        }
-
-        if (
-            themeName !== DEFAULT_THEME &&
-            resolverRegistry.has(DEFAULT_THEME)
-        ) {
-            if (import.meta.dev) {
-                console.warn(
-                    `[theme] No resolver found for theme "${themeName}". Falling back to "${DEFAULT_THEME}".`
-                );
-            }
-            return resolverRegistry.get(DEFAULT_THEME)!;
-        }
-
-        if (import.meta.dev) {
-            console.warn(
-                `[theme] No resolver found for theme "${themeName}". Theme may not be compiled.`
-            );
-        }
-
-        return null;
     };
 
     /**

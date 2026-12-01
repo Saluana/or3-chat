@@ -153,10 +153,29 @@ import {
 import { retryMessageImpl } from '../retry';
 
 async function continueMessageImpl(
-    ctx: Omit<ContinueMessageContext, 'request'>,
+    overrides: Pick<ContinueMessageContext, 'tailAssistant' | 'rawMessages' | 'messages'> &
+        Partial<Omit<ContinueMessageContext, 'request'>>,
     messageId: string,
     modelOverride?: string
 ) {
+    const ctx: Omit<ContinueMessageContext, 'request'> = {
+        loading: ref(false),
+        aborted: ref(false),
+        abortController: ref(null),
+        threadIdRef: ref('t1'),
+        streamId: ref<string>(),
+        streamAcc: { reset: vi.fn(), append: vi.fn(), finalize: vi.fn(), state: { finalized: false } },
+        streamState: { finalized: false },
+        hooks: { applyFilters: vi.fn(async (_name, value) => value) },
+        effectiveApiKey: ref('k'),
+        hasInstanceKey: ref(false),
+        hasUserKey: ref(false),
+        defaultModelId: 'model-a',
+        getSystemPromptContent: async () => null,
+        useAiSettings: () => ({ settings: ref(undefined) }),
+        resetStream: vi.fn(),
+        ...overrides,
+    };
     const request = createChatRequest({
         requestId: 'continue-test',
         kind: 'continue',
@@ -435,31 +454,16 @@ describe('continue/retry regressions', () => {
 
             continuation = continueMessageImpl(
                 {
-                    loading: ref(false),
-                    aborted: ref(false),
-                    abortController: ref(null),
                     threadIdRef,
                     tailAssistant: tailAssistant as any,
                     rawMessages: rawMessages as any,
                     messages: messages as any,
-                    streamId: ref<string | undefined>(undefined),
                     streamAcc: {
                         reset: vi.fn(),
                         append: streamAccAppend,
                         finalize: vi.fn(),
                         state: { finalized: false },
                     },
-                    streamState: { finalized: false },
-                    hooks: {
-                        applyFilters: vi.fn(async (_name, value) => value),
-                    },
-                    effectiveApiKey: ref('k'),
-                    hasInstanceKey: ref(false),
-                hasUserKey: ref(false),
-                    defaultModelId: 'model-a',
-                    getSystemPromptContent: async () => null,
-                    useAiSettings: () => ({ settings: ref(undefined) }),
-                    resetStream: vi.fn(),
                 },
                 'a1'
             );
@@ -552,10 +556,6 @@ describe('continue/retry regressions', () => {
 
         await continueMessageImpl(
             {
-                loading: ref(false),
-                aborted: ref(false),
-                abortController: ref(null),
-                threadIdRef: ref('t1'),
                 tailAssistant: tailAssistant as any,
                 rawMessages: ref([
                     {
@@ -575,24 +575,8 @@ describe('continue/retry regressions', () => {
                         reasoning_text: null,
                     },
                 ]) as any,
-                streamId: ref<string | undefined>(undefined),
-                streamAcc: {
-                    reset: vi.fn(),
-                    append: vi.fn(),
-                    finalize: vi.fn(),
-                    state: { finalized: false },
-                },
-                streamState: { finalized: false },
-                hooks: {
-                    applyFilters: vi.fn(async (_name, value) => value),
-                },
                 effectiveApiKey: ref(null),
-                hasInstanceKey: ref(false),
                 hasUserKey: ref(true),
-                defaultModelId: 'model-a',
-                getSystemPromptContent: async () => null,
-                useAiSettings: () => ({ settings: ref(undefined) }),
-                resetStream: vi.fn(),
             },
             'a1'
         );
@@ -640,14 +624,12 @@ describe('continue/retry regressions', () => {
         vi.mocked(buildOpenRouterMessagesForSend).mockClear();
 
         await continueMessageImpl({
-            loading: ref(false), aborted: ref(false), abortController: ref(null), threadIdRef: ref('t1'),
-            tailAssistant: ref(null) as any, rawMessages: ref([]) as any, messages: ref([]) as any,
-            streamId: ref<string | undefined>(undefined),
-            streamAcc: { reset: vi.fn(), append: vi.fn(), finalize: vi.fn(), state: { finalized: false } },
-            streamState: { finalized: false }, hooks: { applyFilters: vi.fn(async (_name, value) => value) },
-            effectiveApiKey: ref(null), hasInstanceKey: ref(false), hasUserKey: ref(true),
-            defaultModelId: '@openai/gpt-5.4', getSystemPromptContent: async () => null,
-            useAiSettings: () => ({ settings: ref(undefined) }), resetStream: vi.fn(),
+            tailAssistant: ref(null) as any,
+            rawMessages: ref([]) as any,
+            messages: ref([]) as any,
+            effectiveApiKey: ref(null),
+            hasUserKey: ref(true),
+            defaultModelId: '@openai/gpt-5.4',
         }, 'a1');
 
         const history = vi.mocked(buildOpenRouterMessagesForSend).mock.calls[0]![0].effectiveMessages;
@@ -723,30 +705,10 @@ describe('continue/retry regressions', () => {
         await continueMessageImpl(
             {
                 loading,
-                aborted: ref(false),
                 abortController,
-                threadIdRef: ref('t1'),
                 tailAssistant: tailAssistant as any,
                 rawMessages: rawMessages as any,
                 messages: messages as any,
-                streamId: ref<string | undefined>(undefined),
-                streamAcc: {
-                    reset: vi.fn(),
-                    append: vi.fn(),
-                    finalize: vi.fn(),
-                    state: { finalized: false },
-                },
-                streamState: { finalized: false },
-                hooks: {
-                    applyFilters: vi.fn(async (_name, value) => value),
-                },
-                effectiveApiKey: ref('k'),
-                hasInstanceKey: ref(false),
-                hasUserKey: ref(false),
-                defaultModelId: 'model-a',
-                getSystemPromptContent: async () => null,
-                useAiSettings: () => ({ settings: ref(undefined) }),
-                resetStream: vi.fn(),
             },
             'a-setup'
         );
@@ -810,33 +772,7 @@ describe('continue/retry regressions', () => {
 
         const tailAssistant = ref(null) as any;
         await continueMessageImpl(
-            {
-                loading: ref(false),
-                aborted: ref(false),
-                abortController: ref(null),
-                threadIdRef,
-                tailAssistant,
-                rawMessages: ref([]) as any,
-                messages: ref([]) as any,
-                streamId: ref<string | undefined>(undefined),
-                streamAcc: {
-                    reset: vi.fn(),
-                    append: vi.fn(),
-                    finalize: vi.fn(),
-                    state: { finalized: false },
-                },
-                streamState: { finalized: false },
-                hooks: {
-                    applyFilters: vi.fn(async (_name, value) => value),
-                },
-                effectiveApiKey: ref('k'),
-                hasInstanceKey: ref(false),
-                hasUserKey: ref(false),
-                defaultModelId: 'model-a',
-                getSystemPromptContent: async () => null,
-                useAiSettings: () => ({ settings: ref(undefined) }),
-                resetStream: vi.fn(),
-            },
+            { threadIdRef, tailAssistant, rawMessages: ref([]) as any, messages: ref([]) as any },
             'a1'
         );
 

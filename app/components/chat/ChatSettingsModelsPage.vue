@@ -514,8 +514,8 @@ onMounted(() => {
 });
 </script>
 
+<style scoped src="./ChatSettingsPage.css"></style>
 <style scoped>
-.settings-page,
 .settings-page-view {
     display: flex;
     flex: 1 1 auto;
@@ -527,8 +527,6 @@ onMounted(() => {
     display: flex;
     flex-direction: column;
     gap: 0.625rem;
-    flex-shrink: 0;
-    padding: 0.625rem 0.75rem 0.25rem;
 }
 
 .settings-page-scopes {
@@ -562,15 +560,13 @@ onMounted(() => {
         var(--app-motion-easing-standard, ease);
 }
 
-
 .settings-page-chip[aria-pressed='true'] {
     color: var(--md-primary);
     background: color-mix(in srgb, var(--md-primary) 10%, transparent);
     border-color: var(--md-primary);
 }
 
-.settings-page-chip:focus-visible,
-.settings-page-row-main:focus-visible {
+.settings-page-chip:focus-visible {
     outline: var(--app-focus-ring-width, 2px) solid
         var(--md-focus-ring, var(--md-primary));
     outline-offset: -2px;
@@ -591,152 +587,28 @@ onMounted(() => {
     border-radius: 999px;
 }
 
-.settings-page-body {
-    display: flex;
-    flex: 1 1 auto;
-    flex-direction: column;
-    gap: 0.25rem;
-    min-height: 0;
-    overflow-y: auto;
-    overscroll-behavior-y: contain;
-    padding: 0.25rem 0.5rem 0.75rem;
-}
-
 .settings-page-detail {
     padding: 0.875rem 1rem 1rem;
 }
 
-.settings-page-heading {
-    margin: 0;
-    padding: 0.625rem 0.5rem 0.25rem;
-    color: var(--md-on-surface-variant);
-    font-size: 11px;
-    font-weight: 500;
-    letter-spacing: 0.08em;
-    line-height: 1rem;
-    text-transform: uppercase;
-}
-
-.settings-page-list {
-    margin: 0;
-    padding: 0;
-    list-style: none;
-}
-
 .settings-page-row {
     position: relative;
-    display: flex;
-    align-items: center;
     gap: 0.125rem;
 }
 
 .settings-page-row-main {
-    display: grid;
-    flex: 1;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    align-items: center;
-    column-gap: 0.75rem;
-    min-width: 0;
-    min-height: 3rem;
     padding: 0.375rem 0.5rem;
-    color: var(--md-on-surface);
-    text-align: left;
-    border-radius: var(--md-border-radius);
-}
-
-/* The highlighted row (button plus its actions) is the bar's target. */
-.settings-page-row.is-highlighted {
-    background: var(--md-surface-container-low);
-    border-radius: var(--md-border-radius);
-    box-shadow: inset 0 0 0 var(--md-border-width, 1px)
-        color-mix(in srgb, var(--md-border-color) 80%, transparent);
-}
-
-.settings-page-row-action {
-    flex: none;
-    width: 2.25rem;
-    height: 2.25rem;
-    justify-content: center;
 }
 
 .settings-page-row-action:last-child {
     margin-inline-end: 0.25rem;
 }
 
-@media (pointer: coarse) {
-    .settings-page-row-action {
-        width: 2.75rem;
-        height: 2.75rem;
-    }
-}
-
-.settings-page-row-icon {
-    display: inline-flex;
-    width: 2rem;
-    height: 2rem;
-    align-items: center;
-    justify-content: center;
-    color: var(--md-on-surface-variant);
-    background: var(--md-surface-container-low);
-    border-radius: var(--md-border-radius-small, var(--md-border-radius));
-}
-
-.settings-page-row-copy {
-    display: flex;
-    min-width: 0;
-    flex-direction: column;
-    gap: 0.125rem;
-}
-
-.settings-page-row-title,
-.settings-page-row-description {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.settings-page-row-title {
-    font-size: 0.8125rem;
-    font-weight: 500;
-    line-height: 1.3;
-}
-
-.settings-page-row-description {
-    color: var(--md-on-surface-variant);
-    font-size: 0.6875rem;
-    line-height: 1.35;
-}
-
-.settings-page-row-check {
-    width: 1rem;
-    height: 1rem;
-    color: var(--md-primary);
-}
-
-/* Touch screens keep :hover on the last tapped row, so only hover-capable pointers get it. */
 @media (hover: hover) {
     .settings-page-chip:hover {
         color: var(--md-on-surface);
         background: var(--md-surface-hover);
     }
-
-    .settings-page-row:not(.is-highlighted) .settings-page-row-main:hover {
-        background: var(--md-surface-hover);
-    }
-}
-
-.settings-page-empty {
-    margin: 1.5rem 0.75rem;
-    color: var(--md-on-surface-variant);
-    font-size: 0.8125rem;
-    text-align: center;
-}
-
-.settings-page-footer {
-    flex-shrink: 0;
-    padding: 0.625rem 0.75rem 0.75rem;
-    border-top: var(--md-border-width-subtle, var(--md-border-width)) solid
-        color-mix(in srgb, var(--md-border-color) 40%, transparent);
 }
 
 .settings-page-actions {
@@ -746,26 +618,6 @@ onMounted(() => {
 @media (pointer: coarse) {
     .settings-page-actions {
         --settings-action-size: 3rem;
-    }
-}
-
-.settings-page-use {
-    width: 100%;
-    min-width: 0;
-    height: var(--settings-action-size);
-    justify-content: center;
-}
-
-/* "Using …" is a status, not a faded button. */
-.settings-page-use.is-current:disabled {
-    cursor: default;
-    opacity: 1;
-}
-
-/* Below 16px, iOS Safari zooms the page when the search field takes focus. */
-@media (pointer: coarse) {
-    .settings-page-search :deep(input) {
-        font-size: max(16px, 1em);
     }
 }
 </style>

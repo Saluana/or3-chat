@@ -2,10 +2,9 @@ import { ref, shallowRef, type Ref } from 'vue';
 import { appendResponseHeader } from 'h3';
 import type { NuxtApp } from '#app';
 import { useAppConfig, useHead, useRuntimeConfig } from '#imports';
-import { RuntimeResolver } from '~/theme/_shared/runtime-resolver';
+import { createThemeRuntimeRegistry } from '~/theme/_shared/theme-runtime-registry';
 import type { CompiledTheme, ThemePlugin } from '~/theme/_shared/types';
 import { IconRegistry } from '~/theme/_shared/icon-registry';
-import { prepareThemeEntry } from '~/theme/_shared/prepare-theme';
 import {
     buildThemeHead,
     type ResolvedThemeStylesheet,
@@ -24,11 +23,7 @@ import {
     sanitizeThemeName,
     readCookie,
 } from '~/theme/_shared/theme-core';
-import {
-    ensureThemeLoaded as ensureThemeLoadedShared,
-    setActiveThemeSafe,
-    type ThemeLoadState,
-} from '~/theme/_shared/theme-loader';
+import { setActiveThemeSafe } from '~/theme/_shared/theme-loader';
 import {
     CORE_APP_COMPONENT_DEFAULTS,
     createThemeComponentMap,
@@ -63,10 +58,6 @@ export default defineNuxtPlugin(async (nuxtApp) => {
 
     const appConfig = useAppConfig() as any;
     const baseAppConfig = cloneDeep(appConfig);
-    const themeAppConfigOverrides = new Map<
-        string,
-        Record<string, any> | null
-    >();
 
     const recordInitialAppConfigPatch = (
         patch?: Record<string, any> | null
@@ -159,117 +150,23 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         set(current.value === 'dark' ? 'light' : 'dark');
     };
 
-    const themeRegistry = new Map<string, CompiledTheme>();
-    const resolverRegistry = new Map<string, RuntimeResolver>();
-    const loadState: ThemeLoadState = {
-        loadedThemes: new Set<string>(),
-        loadingThemes: new Map<string, Promise<boolean>>(),
-    };
+    const registry = createThemeRuntimeRegistry(themeManifest, DEFAULT_THEME, iconRegistry, (entry) => {
+        // Preload the same module the client will reapply before hydration.
+        if (nuxtApp.ssrContext) {
+            (nuxtApp.ssrContext.modules ??= new Set()).add(`or3:theme:${entry.dirName}`);
+        }
+    });
+    const {
+        themes: themeRegistry, appConfigOverrides: themeAppConfigOverrides,
+        loadTheme, ensureThemeLoaded, getResolver,
+    } = registry;
 
     // Use imported sanitizeThemeName with availableThemes
     const sanitize = (name: string | null) => sanitizeThemeName(name, availableThemes);
 
-    const registerThemeFromEntry = async (manifestEntry: ThemeManifestEntry) => {
-        const themeName = manifestEntry.name;
-        if (themeRegistry.has(themeName)) {
-            if (!resolverRegistry.has(themeName)) {
-                resolverRegistry.set(
-                    themeName,
-                    new RuntimeResolver(themeRegistry.get(themeName)!)
-                );
-            }
-            return;
-        }
-
-        const { compiledTheme, appConfig: themeSpecificConfig } =
-            await prepareThemeEntry(manifestEntry);
-
-        // The client reapplies this definition before hydration. Let Nuxt emit
-        // its normal modulepreload instead of discovering it after app startup.
-        if (nuxtApp.ssrContext) {
-            (nuxtApp.ssrContext.modules ??= new Set()).add(
-                `or3:theme:${manifestEntry.dirName}`
-            );
-        }
-
-        themeRegistry.set(themeName, compiledTheme);
-        if (compiledTheme.icons) {
-            iconRegistry.registerTheme(themeName, compiledTheme.icons);
-        }
-        themeAppConfigOverrides.set(themeName, themeSpecificConfig);
-        resolverRegistry.set(themeName, new RuntimeResolver(compiledTheme));
-    };
-
-    const loadTheme = async (themeName: string): Promise<CompiledTheme | null> => {
-        const loaded = await ensureThemeLoadedShared(themeName, {
-            manifestByName: themeManifest,
-            state: loadState,
-            registerTheme: registerThemeFromEntry,
-        });
-        return loaded ? themeRegistry.get(themeName) ?? null : null;
-    };
-
-    const ensureThemeLoaded = async (themeName: string): Promise<boolean> => {
-        const loaded = await ensureThemeLoadedShared(themeName, {
-            manifestByName: themeManifest,
-            state: loadState,
-            registerTheme: registerThemeFromEntry,
-        });
-        if (loaded && !resolverRegistry.has(themeName) && themeRegistry.has(themeName)) {
-            resolverRegistry.set(themeName, new RuntimeResolver(themeRegistry.get(themeName)!));
-        }
-        return loaded;
-    };
-
-    const getResolver = (themeName: string): RuntimeResolver | null => {
-        if (resolverRegistry.has(themeName)) {
-            return resolverRegistry.get(themeName)!;
-        }
-
-        if (themeRegistry.has(themeName)) {
-            const resolver = new RuntimeResolver(themeRegistry.get(themeName)!);
-            resolverRegistry.set(themeName, resolver);
-            return resolver;
-        }
-
-        if (
-            themeName !== DEFAULT_THEME &&
-            resolverRegistry.has(DEFAULT_THEME)
-        ) {
-            if (import.meta.dev) {
-                console.warn(
-                    `[theme] No resolver found for theme "${themeName}". Falling back to "${DEFAULT_THEME}".`
-                );
-            }
-            return resolverRegistry.get(DEFAULT_THEME)!;
-        }
-
-        if (import.meta.dev) {
-            console.warn(
-                `[theme] No resolver found for theme "${themeName}". Theme may not be compiled.`
-            );
-        }
-
-        return null;
-    };
-
     const cleanupInactiveThemes = (activeThemeName: string) => {
-        const themesToKeep = new Set([activeThemeName, DEFAULT_THEME]);
-        const themesToDelete: string[] = [];
-
-        for (const [themeName] of themeRegistry) {
-            if (!themesToKeep.has(themeName)) {
-                themesToDelete.push(themeName);
-            }
-        }
-
-        for (const themeName of themesToDelete) {
-            themeRegistry.delete(themeName);
-            resolverRegistry.delete(themeName);
-            themeAppConfigOverrides.delete(themeName);
-            iconRegistry.unregisterTheme(themeName);
-            loadState.loadedThemes.delete(themeName);
-            loadState.loadingThemes.delete(themeName);
+        for (const name of themeRegistry.keys()) {
+            if (name !== activeThemeName && name !== DEFAULT_THEME) registry.removeTheme(name);
         }
     };
 
