@@ -1,15 +1,15 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createError, isError, type H3Event } from 'h3';
 import { classifyConnectorAction } from '~/utils/connectors/action-policy';
 import { connectorToolParameters } from '~/utils/connectors/tool-parameters';
-import { asConnectorRecord, ConnectorRequestError, withMcpSession } from '~/utils/connectors/mcp-client';
+import { asConnectorRecord, CONNECTOR_ACTION_TIMEOUT_MS, ConnectorRequestError, withMcpSession } from '~/utils/connectors/mcp-client';
 import { containsConnectorKey } from '~/utils/connectors/credential-echo';
-import { serializeConnectorResult } from '~/utils/connectors/connector-result';
+import { connectorImages, serializeConnectorResult } from '~/utils/connectors/connector-result';
 import { CONNECTOR_TOOL_PREFIX } from '~~/shared/chat/connector-tool-names';
-import { cloudConnectorChangedText, cloudConnectorDefinition, cloudConnectorRemoteDefinition, connectorPermission, connectorPermissionUpdate,
+import { CONNECTOR_UPLOAD_ACTION, MAX_CLOUD_CONNECTOR_ACTIONS, MAX_CONNECTOR_UPLOAD_BYTES, cloudConnectorChangedText, connectorUploadAction, connectorUploadArgsSchema, connectorUploadHost, cloudConnectorDefinition, cloudConnectorRemoteDefinition, connectorPermission, connectorPermissionUpdate,
     connectorUncertainResult, discoveredConnectorPermissions, isConnectorRead, mustAskConnectorAction, type CloudConnectorAction, type CloudConnectorAdd, type CloudConnectorRegistration,
-    type CloudConnectorBinding, type CloudConnectorRow, type CloudReadBinding, type ConnectorPermission, type ConnectorRequestCard } from '~~/shared/chat/cloud-connectors';
+    type CloudConnectorBinding, type CloudConnectorRow, type CloudConnectorUnavailable, type CloudReadBinding, type ConnectorPermission, type ConnectorRequestCard, type ConnectorJobStatus, type ConnectorJobTarget } from '~~/shared/chat/cloud-connectors';
 import { toolCallFingerprint } from '~~/shared/chat/tool-ledger';
 import { toolDefinitionEquals } from '~~/shared/chat/tool-policy';
 import { validateToolArguments, validateToolDefinition } from '~~/shared/chat/tool-schema';
@@ -17,14 +17,18 @@ import { changed, connectorAccess, connectorFailure, denied, requireConnectorThr
 import { connectorFetch, connectorUrl } from './destination';
 import { assertCalendarReview, authorizeCalendarCard, bookCloudInvitation, calendarAction, calendarPreview,
     findCloudInvitation, saveCalendarReplacementChoices, type CalendarApproval } from './calendar';
-import { actionApprovalReceipt, prepareConnectorApproval, type ActionReview } from './action-approval';
+import { actionApprovalReceipt, prepareConnectorApproval, readConnectorJobReceipt, type ActionReview } from './action-approval';
+import { connectorJobSnapshot, discoverConnectorJob } from './async-jobs';
 import { calendarReceipt, claimCalendarAttempt } from './calendar-receipt';
+import { claimUploadDestination, recordUploadDestinations } from './upload-destinations';
+import { linkedPreviewImages } from './linked-images';
+import { readBoundedBody } from '../utils/plugins/connections/bounded-body';
 import { bearer, isConnectorAccessToken, refreshCredential, revokeCredential } from './oauth';
 import { assertReconnectable, emptyMember, grantsKey, memberKey, openCatalog, openSettings, openVault, pastedKeyMember, readMember, saveMemberCredential, updateCatalog,
     type Credential, type Member, type Service } from './store';
 
 const maxServices = 24;
-const maxActions = 24;
+const maxActionSchemaBytes = 32 * 1024;
 let active = 0;
 type OperationLease = { id: string; expiresAt: number };
 export async function withMemberOperation<T>(event: H3Event, access: ConnectorAccess, id: string,
@@ -131,8 +135,9 @@ export async function listConnectors(event: H3Event, access: ConnectorAccess) {
             anonymous: !!service.anonymous, signIn,
             retired: !!service.retired, disconnectPending, account: member.account, accountId: member.accountId,
             grant: disconnectPending ? null : member.grant, status, actions: service.actions,
-            selectedActions: service.selectedActions, actionModes: service.actionModes,
-            personalAutoActions: personalAutoActions(service, member), lastTestedAt, lastUsedAt: member.lastUsedAt ?? null,
+            selectedActions: service.selectedActions, actionModes: service.actionModes, unavailableActions: service.unavailableActions,
+            personalAutoActions: personalAutoActions(service, member), personalUploadHosts: member.autoUploadHosts,
+            lastTestedAt, lastUsedAt: member.lastUsedAt ?? null,
         };
     }));
     return { connectors: connectors.filter(row => row !== null), canManage: access.canManage };
@@ -212,7 +217,10 @@ export async function removeService(event: H3Event, access: ConnectorAccess, id:
     await updateCatalog(settings, catalog, catalog.value.map(item => item.id === id ? retired : item));
 }
 
-function discoverActions(service: Service, raw: unknown[], secrets: readonly string[]) {
+function discoverActions(service: Service, raw: unknown[], secrets: readonly string[],
+    unavailable?: Map<string, CloudConnectorUnavailable['reason']>) {
+    if (raw.length > MAX_CLOUD_CONNECTOR_ACTIONS)
+        throw createError({ statusCode: 422, statusMessage: `This connector lists more than ${MAX_CLOUD_CONNECTOR_ACTIONS} tools. No partial catalog was saved.` });
     const previous = new Map(service.actions.map(action => [action.name, action]));
     const actions = new Map<string, CloudConnectorAction>();
     const names = new Set<string>();
@@ -220,14 +228,30 @@ function discoverActions(service: Service, raw: unknown[], secrets: readonly str
         const record = asConnectorRecord(item);
         if (typeof record?.name !== 'string' || !/^[A-Za-z0-9_.-]{1,128}$/.test(record.name) || record.name === '__proto__') continue;
         const { name } = record;
-        if (names.has(name)) { actions.delete(name); continue; }
+        const echoesSecret = secrets.some(secret => containsConnectorKey(record, secret));
+        if (names.has(name)) {
+            actions.delete(name);
+            if (!echoesSecret && !secrets.some(secret => containsConnectorKey(name, secret)))
+                unavailable?.set(name, 'duplicate-name');
+            continue;
+        }
         names.add(name);
+        if (echoesSecret) continue;
         const policy = classifyConnectorAction(record);
-        if (!policy || secrets.some(secret => containsConnectorKey(record, secret)) ||
-            !asConnectorRecord(record.inputSchema) ||
-            Buffer.byteLength(JSON.stringify(record.inputSchema)) > 8192 || actions.size >= maxActions) continue;
-        const parameters = connectorToolParameters(record.inputSchema);
-        if (!parameters) continue;
+        if (!policy) {
+            if (asConnectorRecord(record.execution)?.taskSupport === 'required') unavailable?.set(name, 'task-required');
+            continue;
+        }
+        const schema = asConnectorRecord(record.inputSchema);
+        if (schema && Buffer.byteLength(JSON.stringify(schema)) > maxActionSchemaBytes) {
+            unavailable?.set(name, 'schema-too-large');
+            continue;
+        }
+        const parameters = connectorToolParameters(schema);
+        if (!parameters) {
+            unavailable?.set(name, 'unsupported-schema');
+            continue;
+        }
         const { calendar, readOnly, alwaysAsk } = policy;
         if (calendar === 'calendar-invitation' && !(['find_times', 'check_time', 'find_invitation'] as const)
             .every(name => calendarAction(raw, name, secrets))) continue;
@@ -237,6 +261,13 @@ function discoverActions(service: Service, raw: unknown[], secrets: readonly str
             description: typeof record.description === 'string' ? record.description.slice(0, 2000) : label,
             parameters, calendar, readOnly, alwaysAsk };
         if (validateToolDefinition(cloudConnectorRemoteDefinition(action)).valid) actions.set(name, action);
+        else unavailable?.set(name, 'unsupported-schema');
+    }
+    // Offer the app's file upload action only to services whose tools work with uploads.
+    if (actions.size && actions.size < MAX_CLOUD_CONNECTOR_ACTIONS && [...actions.values()]
+        .some(action => /upload/i.test([action.name, action.label, action.description].join(' ')))) {
+        const toolName = previous.get(CONNECTOR_UPLOAD_ACTION)?.toolName ?? CONNECTOR_TOOL_PREFIX + randomUUID();
+        actions.set(CONNECTOR_UPLOAD_ACTION, connectorUploadAction(toolName));
     }
     return [...actions.values()];
 }
@@ -263,7 +294,8 @@ export async function undoAutomaticApproval(event: H3Event, access: ConnectorAcc
         delete autoActions[action.toolName];
         await access.authorize();
         await assertLease();
-        await setMember(current.raw, { ...current.value, autoActions });
+        await setMember(current.raw, { ...current.value, autoActions,
+            autoUploadHosts: action.upload ? undefined : current.value.autoUploadHosts });
     });
 }
 
@@ -506,7 +538,9 @@ export async function disconnectMember(event: H3Event, access: ConnectorAccess, 
 export async function useService(event: H3Event, access: ConnectorAccess, id: string,
     signal: AbortSignal, invocation?: CloudConnectorBinding & { threadId: string; toolName: string; args?: Record<string, unknown>;
         approval?: CalendarApproval; resumeRead?: CloudReadBinding; prepare?: ConnectorRequestCard;
-        review?: ActionReview & { decision: 'once' | 'always' } }) {
+        review?: ActionReview & { decision: 'once' | 'always' };
+        /** A chat file's bytes for the upload action, or its SHA-256 when only preparing approval. */
+        upload?: Uint8Array<ArrayBuffer>; fileHash?: string }) {
     const approval = invocation?.approval;
     const checkingInvitation = approval?.operation === 'find';
     const review = invocation?.review;
@@ -528,10 +562,26 @@ export async function useService(event: H3Event, access: ConnectorAccess, id: st
         if (invocation && !checkingInvitation && invocation.revision !== service.revision) throw staleInvocation();
         const action = invocation && service.actions.find(candidate => candidate.toolName === invocation.toolName
             && service.selectedActions.includes(candidate.name));
-        const mode = action && connectorPermission({ ...service, personalAutoActions: personalAutoActions(service, current.value) }, action);
+        const uploadHost = action?.upload ? connectorUploadHost(review?.args ?? invocation?.args) : undefined;
+        const mode = action && connectorPermission({ ...service, personalAutoActions: personalAutoActions(service, current.value),
+            personalUploadHosts: current.value.autoUploadHosts }, action, uploadHost);
         const genericAsk = mode === 'ask' && action?.calendar !== 'calendar-invitation';
         if (invocation && ((!review && genericAsk !== Boolean(invocation.prepare)) ||
             (review && action?.calendar === 'calendar-invitation'))) throw denied();
+        // File bytes go only to the upload action, and only when it dispatches.
+        if (invocation && (action?.upload
+            ? invocation.prepare ? !invocation.fileHash || invocation.upload : !invocation.upload
+            : invocation.upload || invocation.fileHash)) throw denied();
+        if (invocation?.upload && invocation.upload.byteLength > MAX_CONNECTOR_UPLOAD_BYTES)
+            throw createError({ statusCode: 413, statusMessage: 'This file is too large to send.' });
+        if (action?.upload) {
+            try { connectorUrl(String(connectorUploadArgsSchema.safeParse(review?.args ?? invocation?.args).data?.upload_url), undefined, true); }
+            catch { throw createError({ statusCode: 400, statusMessage: 'Use the public HTTPS upload address this connector returned.' }); }
+        }
+        // An approval covers the exact file the card showed, not just its position in the chat.
+        const fileHash = invocation?.upload
+            ? 'sha256:' + createHash('sha256').update(invocation.upload).digest('hex') : invocation?.fileHash;
+        const approvalArgs = (args: Record<string, unknown>) => action?.upload ? { ...args, '#file': fileHash } : args;
         const resume = invocation?.resumeRead;
         if (resume && (service.anonymous || (!service.clientId && !service.autoRegister) || resume.grant !== grant || resume.revision !== service.revision ||
             resume.accountId !== current.value.accountId || !action || !isConnectorRead(action) || mode !== 'auto')) throw denied();
@@ -567,7 +617,7 @@ export async function useService(event: H3Event, access: ConnectorAccess, id: st
             if (known) return { booking: known };
             await assertCalendarReview(card, approval, settings, access.userId);
         }
-        const genericReceipt = review && await actionApprovalReceipt(settings, access, review);
+        const genericReceipt = review && await actionApprovalReceipt(settings, access, { ...review, args: approvalArgs(review.args) });
         if (genericReceipt) {
             const { record } = genericReceipt;
             if (record.phase === 'settled') return { result: record.result };
@@ -621,12 +671,16 @@ export async function useService(event: H3Event, access: ConnectorAccess, id: st
         }
         if (invocation?.prepare && action && args && grant) {
             if (secrets.some(secret => containsConnectorKey(args, secret))) throw denied();
+            if (action.upload) await claimUploadDestination(settings, access.userId, id, invocation.threadId,
+                String(args.upload_url), false);
             await authorizeCall();
             return { result: await prepareConnectorApproval(settings, access, {
-                threadId: invocation.threadId, card: invocation.prepare, args,
+                threadId: invocation.threadId, card: invocation.prepare, args: approvalArgs(args),
             }, service, action, grant, mustAskConnectorAction(action)) };
         }
         let usedAt: number | undefined;
+        // What the service lists now, so the saved tool list can follow it without a manual check.
+        let live: { actions: CloudConnectorAction[]; unavailableActions: { name: string; reason: CloudConnectorUnavailable['reason'] }[] } | undefined;
         const dispatch = { dispatched: false };
         let successfulAction = false;
         const write = action && action.calendar !== 'calendar-invitation' && !isConnectorRead(action);
@@ -648,14 +702,15 @@ export async function useService(event: H3Event, access: ConnectorAccess, id: st
             if (secrets.some(secret => containsConnectorKey(args ?? approval?.invitation, secret))) return { refused: true };
             if (checkingInvitation && receipt)
                 return { outcome: await receipt.find(requestId => findCloudInvitation(requestId, call, listed, secrets)) };
-            const actions = discoverActions(service, listed, secrets);
+            const unavailable = new Map<string, CloudConnectorUnavailable['reason']>();
+            const actions = discoverActions(service, listed, secrets, unavailable);
             if (!invocation && !actions.length) throw connectorFailure('incompatible');
-            if (!invocation || !action) {
-                const instructions = session.instructions(secrets);
-                return { actions: instructions ? actions.map(item => ({ ...item, instructions })) : actions };
-            }
+            const instructions = session.instructions(secrets);
+            live = { actions: instructions ? actions.map(item => ({ ...item, instructions })) : actions,
+                unavailableActions: [...unavailable].map(([name, reason]) => ({ name, reason })) };
+            if (!invocation || !action) return { actions: live.actions, unavailableActions: live.unavailableActions };
             const fresh = actions.find(candidate => candidate.name === action.name);
-            if (!fresh || !sameAction(fresh, action)) return { refused: true };
+            if (!fresh || !sameAction(fresh, action)) return { refused: true, changed: true };
             if (approval && receipt) {
                 const booking = await bookCloudInvitation(approval, call, listed, secrets, async () => {
                     await assertCalendarReview(await authorizeCalendarCard(access, approval, service, signal),
@@ -684,9 +739,14 @@ export async function useService(event: H3Event, access: ConnectorAccess, id: st
             }
             const reply = await call(action.name, args, beforeAction);
             if (secrets.some(secret => containsConnectorKey(reply, secret))) throw denied();
-            const result = serializeConnectorResult(reply, secrets);
+            const images = await connectorImages({ content: [...Array.isArray(reply.content) ? reply.content as unknown[] : [],
+                ...await linkedPreviewImages(reply, signal)] });
+            const result = serializeConnectorResult(reply, secrets, false, images);
             successfulAction = !reply.isError;
-            return { result };
+            if (!reply.isError && service.actions.some(item => item.upload && service.selectedActions.includes(item.name)))
+                await recordUploadDestinations(settings, access.userId, id, invocation.threadId, reply).catch(() => undefined);
+            const queued = review && write ? discoverConnectorJob(service.url, action.name, args, result) : undefined;
+            return { result, queued, images };
         }, signal, secrets);
         const runWithRefresh = async () => {
             if (!vault || !credential || meta?.state !== 'available') throw denied();
@@ -722,7 +782,31 @@ export async function useService(event: H3Event, access: ConnectorAccess, id: st
                 }
             }
         };
-        const result = await (service.anonymous ? run(undefined) : runWithRefresh()).catch(async (error: unknown): ReturnType<typeof run> => {
+        const sendFile = async (): ReturnType<typeof run> => {
+            const parsed = connectorUploadArgsSchema.safeParse(args);
+            if (!invocation?.upload || !parsed.success) return { refused: true };
+            const destination = connectorUrl(parsed.data.upload_url, undefined, true);
+            await authorizeCall();
+            await claimUploadDestination(settings, access.userId, id, invocation.threadId, parsed.data.upload_url, true);
+            await beforeAction();
+            // Only the file and its declared type leave the app. Never the connector's own credential.
+            const response = await connectorFetch(destination, {
+                method: parsed.data.method ?? 'POST',
+                headers: { 'content-type': parsed.data.content_type ?? 'application/octet-stream', accept: 'application/json, text/plain;q=0.9, */*;q=0.5' },
+                body: invocation.upload, signal: AbortSignal.any([signal, AbortSignal.timeout(CONNECTOR_ACTION_TIMEOUT_MS)]),
+            }, { origin: destination.origin, legacyMessages: true });
+            const body = await readBoundedBody(response, { maxBytes: 16_384 });
+            const reply = body.ok ? body.text.trim() : '';
+            if (secrets.some(secret => containsConnectorKey(reply, secret))) throw denied();
+            successfulAction = response.ok;
+            if (response.ok) usedAt = Date.now();
+            const text = response.ok
+                ? `The upload finished (HTTP ${response.status}).` + (reply ? ' The service replied:\n' + reply.slice(0, 4000) : '')
+                : `The service rejected the upload (HTTP ${response.status}).` + (reply ? ' It replied:\n' + reply.slice(0, 2000) : '')
+                    + '\nUpload addresses usually work once. Ask the connector for a new one before trying again.';
+            return { result: JSON.stringify(response.ok ? { text } : { text, isError: true }) };
+        };
+        const result = await (action?.upload ? sendFile() : service.anonymous ? run(undefined) : runWithRefresh()).catch(async (error: unknown): ReturnType<typeof run> => {
             if (actionMayHaveRun())
                 return { result: connectorUncertainResult() };
             const status = isError<{ status?: unknown }>(error) ? error.data?.status : undefined;
@@ -734,42 +818,106 @@ export async function useService(event: H3Event, access: ConnectorAccess, id: st
             }
             throw error;
         });
-        if (genericReceipt && dispatch.dispatched && result.result)
-            await genericReceipt.conclude(result.result).catch(() => undefined);
-        if (result.refused) throw denied();
+        if (genericReceipt && dispatch.dispatched && result.result) {
+            if (result.queued && action) {
+                const { job, delay } = result.queued;
+                const target = { requestId: review.target.requestId, connectorId: id, threadId: review.target.threadId,
+                    toolName: action.toolName };
+                const pending = JSON.stringify({ kind: 'connector-job', target,
+                    text: 'The connector accepted the action. Its tool card will show the outcome. If you reply, say only that the request was submitted and point to the card; do not describe its current status, claim success, or submit it again.' });
+                const now = Date.now();
+                result.result = await genericReceipt.conclude(pending, { ...job, toolName: action.toolName,
+                    nextCheck: now + delay, deadline: now + 30 * 60_000 }).then(() => pending, () => connectorUncertainResult());
+            } else await genericReceipt.conclude(result.result).catch(() => undefined);
+        }
+        // Anyone who can manage the connector keeps its saved tool list current as they use it. The first
+        // discovery is saved whoever runs it, so a member who signs in before an owner can use the tools.
+        const refreshCatalog = async () => {
+            const firstDiscovery = !service.actions.length;
+            if (!live?.actions.length || !(access.canManage || firstDiscovery)) return false;
+            const { actions, unavailableActions } = live;
+            const definitionsChanged = service.actions.length !== actions.length ||
+                actions.some(action => !service.actions.some(previous => previous.name === action.name &&
+                    previous.instructions === action.instructions && sameAction(previous, action)));
+            if (invocation && !definitionsChanged) return false;
+            await access.authorize(!firstDiscovery);
+            const next = { ...service, revision: definitionsChanged ? randomUUID() : service.revision,
+                ...discoveredConnectorPermissions(service, actions, sameAction), actions,
+                unavailableActions: unavailableActions.length ? unavailableActions : undefined, lastTestedAt: Date.now() };
+            await updateCatalog(settings, catalog, catalog.value.map(item => item.id === id ? next : item));
+            return definitionsChanged;
+        };
+        // A chat refreshes its tools after this, so the model's next try uses the new definition.
+        const catalogChanged = () => invocation ? refreshCatalog().catch(() => false) : Promise.resolve(false);
+        if (result.refused) {
+            if ('changed' in result && await catalogChanged()) throw staleInvocation();
+            throw denied();
+        }
         const lastUsedAt = usedAt === undefined ? undefined : Math.max(current.value.lastUsedAt ?? 0, usedAt);
         const saveLastUse = async () => {
             if (lastUsedAt === undefined) return;
-            const autoActions = successfulAction && action && review?.decision === 'always'
+            const autoUploadHosts = successfulAction && action?.upload && uploadHost && review?.decision === 'always'
+                ? [...new Set([...current.value.autoUploadHosts ?? [], uploadHost])].slice(-10) : current.value.autoUploadHosts;
+            const autoActions = successfulAction && action && !action.upload && review?.decision === 'always'
                 ? { ...Object.fromEntries(Object.entries(current.value.autoActions ?? {})
                     .filter(([name]) => service.actions.some(item => item.toolName === name))),
                     [action.toolName]: actionBinding(action) }
                 : current.value.autoActions;
-            await setMember(current.raw, { ...current.value, lastUsedAt, autoActions });
+            await setMember(current.raw, { ...current.value, lastUsedAt, autoActions, autoUploadHosts });
         };
         if (dispatch.dispatched && write) {
             // Keep disclosure scoped to the originating chat even after the write runs.
             if (!await authorizeOrigin().then(() => true, () => false)) return { result: connectorUncertainResult() };
             // A connection change can suppress bookkeeping while preserving the service's outcome.
             const saved = await authorizeCall().then(saveLastUse).then(() => lastUsedAt, () => undefined);
-            return { result: result.result, booking: result.booking, outcome: result.outcome, lastUsedAt: saved };
+            return { result: result.result, booking: result.booking, outcome: result.outcome, lastUsedAt: saved, images: result.images,
+                ...(await catalogChanged() && { catalogChanged: true as const }) };
         }
         await authorizeCall();
-        if (result.actions && access.canManage && result.actions.length) {
-            await access.authorize(true);
-            const actions = result.actions;
-            const definitionsChanged = service.actions.length !== actions.length ||
-                actions.some(action => !service.actions.some(previous => previous.name === action.name &&
-                    previous.instructions === action.instructions && sameAction(previous, action)));
-            const next = { ...service, revision: definitionsChanged ? randomUUID() : service.revision,
-                ...discoveredConnectorPermissions(service, actions, sameAction), actions, lastTestedAt: Date.now() };
-            await updateCatalog(settings, catalog, catalog.value.map(item => item.id === id ? next : item));
-        }
+        const refreshed = invocation ? await catalogChanged() : await refreshCatalog();
         if (!invocation && service.anonymous)
             await setMember(current.raw, { ...current.value, status: 'connected', grant, lastTestedAt: Date.now(), failedTest: undefined });
         else if (!invocation && current.value.failedTest)
             await setMember(current.raw, { ...current.value, failedTest: undefined });
         await saveLastUse();
-        return { result: result.result, booking: result.booking, outcome: result.outcome, lastUsedAt };
+        return { result: result.result, booking: result.booking, outcome: result.outcome, lastUsedAt, images: result.images,
+            ...(invocation && refreshed && { catalogChanged: true as const }) };
     }, { waitForRead: invocation && !approval && !review ? signal : undefined });
+}
+
+
+export async function checkConnectorJob(event: H3Event, access: ConnectorAccess, target: ConnectorJobTarget,
+    card: ConnectorRequestCard, signal: AbortSignal): Promise<ConnectorJobStatus> {
+    const { service, settings, member } = await getConnector(event, access, target.connectorId);
+    const receipt = await readConnectorJobReceipt(settings, access, target, card);
+    const { record, job } = receipt;
+    await requireConnectorThread(access, target.threadId, signal);
+    const current = (await member()).value;
+    const { value: grants } = await settings.read<Record<string, string>>(grantsKey(target.threadId, access.userId), {});
+    if (service.revision !== record.revision || current.status !== 'connected' || current.grant !== record.grant ||
+        grants[service.id] !== record.grant) throw denied();
+    const observation = service.actions.find(candidate => candidate.name === job.statusAction);
+    if (!observation || !isConnectorRead(observation) || connectorPermission(service, observation) !== 'auto') throw denied();
+    if (job.outcome) return job.outcome;
+    const now = Date.now();
+    if (job.deadline <= now) return { state: 'unknown', url: job.url };
+    if (job.nextCheck > now) return { state: 'working', retryIn: Math.min(30_000, job.nextCheck - now) };
+    // Claim this check across tabs. A disconnected observer can only delay another read, never repeat the write.
+    try { await receipt.save({ ...job, nextCheck: now + 15_000 }); }
+    catch (error) {
+        if (isError(error) && error.statusCode === 409) return { state: 'working', retryIn: 2_000 };
+        throw error;
+    }
+    const live = await readConnectorJobReceipt(settings, access, target, card);
+    const reply = await useService(event, access, service.id, signal, {
+        threadId: target.threadId, toolName: observation.toolName, revision: record.revision,
+        grant: record.grant, args: { task_id: job.id },
+    });
+    const snapshot = connectorJobSnapshot(job, reply.result ?? '');
+    const status: ConnectorJobStatus = snapshot.state === 'working'
+        ? { state: 'working', retryIn: snapshot.delay }
+        : { state: snapshot.state, url: snapshot.url ?? job.url };
+    await live.save({ ...live.job, nextCheck: Date.now() + snapshot.delay,
+        ...(status.state !== 'working' && { outcome: status }) });
+    return status;
 }

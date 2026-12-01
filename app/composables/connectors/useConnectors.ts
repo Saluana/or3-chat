@@ -12,7 +12,8 @@ import { classifyConnectorAction } from '~/utils/connectors/action-policy';
 import { connectorToolParameters } from '~/utils/connectors/tool-parameters';
 import { asConnectorRecord, CONNECTOR_ACTION_TIMEOUT_MS, ConnectorRequestError, withMcpSession, type McpSession } from '~/utils/connectors/mcp-client';
 import { microsoftLearn } from '~/utils/connectors/preset';
-import { CONNECTOR_TOOL_PREFIX, isConnectorToolName, readConnectorResult, serializeConnectorResult } from '~/utils/connectors/connector-result';
+import { CONNECTOR_TOOL_PREFIX, connectorImages, isConnectorToolName, readConnectorResult, serializeConnectorResult } from '~/utils/connectors/connector-result';
+import { saveConnectorImages } from '~/utils/connectors/chat-files';
 import { calendarModelResult, calendarOperation, calendarProposalParameters, checkedCalendarReply, readCalendarResult,
     type CalendarTarget } from '~/utils/connectors/calendar-actions';
 import { bindCalendarCredential, discardLegacyCalendarFingerprint, readCalendarCredentialTag } from '~/utils/connectors/calendar-credential-binding';
@@ -125,7 +126,7 @@ const connectors = computed(() => Array.from(saved.values(), entry => ({
     selectedActions: [...entry.selectedActions],
     actions: entry.actions.map(action => ({
         name: action.name, label: action.label, toolName: action.toolName, description: action.description,
-        write: action.calendar === 'calendar-invitation', mode: connectorPermission(entry, action),
+        write: action.calendar === 'calendar-invitation', readOnly: action.readOnly, mode: connectorPermission(entry, action),
         alwaysAsk: mustAskConnectorAction(action), personalAuto: false, workspaceMode: connectorPermission(entry, action),
     })),
     canEnable: eligible(entry), retired: false,
@@ -373,9 +374,14 @@ function syncRegistrations(id: string, entry?: SavedConnector) {
                         }, signal, () => assertGrant(assertReadPolicy));
                     }
                     if (!action.calendar) {
-                        result = await withAction(async session => serializeConnectorResult(await session.call(action.name, args, beforeDispatch), key,
-                            current.url === microsoftLearn.url &&
-                            (action.name === 'microsoft_docs_search' || action.name === 'microsoft_code_sample_search')));
+                        result = await withAction(async session => {
+                            const reply = await session.call(action.name, args, beforeDispatch);
+                            const images = await connectorImages(reply);
+                            const serialized = serializeConnectorResult(reply, key, current.url === microsoftLearn.url &&
+                                (action.name === 'microsoft_docs_search' || action.name === 'microsoft_code_sample_search'), images);
+                            await saveConnectorImages(images);
+                            return serialized;
+                        });
                     } else {
                         const write = current.actions.find(item => item.calendar === 'calendar-invitation'
                             && current.selectedActions.includes(item.name));

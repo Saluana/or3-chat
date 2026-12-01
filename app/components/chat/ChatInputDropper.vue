@@ -1520,7 +1520,8 @@ const toolPolicyError = computed(() => {
 const toolPolicyPending = computed(() => needsToolCompatibility.value && !toolPolicyError.value
     && (!compatibilityTools.ready.value || (needsProjectToolPolicy.value && projectToolSettings.value === undefined)));
 const toolPolicyBlocksSend = computed(() => toolPolicyPending.value || Boolean(toolPolicyError.value));
-const sendBusy = computed(() => loading.value || toolPolicyPending.value || getPendingAttachmentCount(attachments.value) > 0);
+// Like `loading`, busy states start after mount so the server and client render the same button.
+const sendBusy = computed(() => composerMounted.value && (loading.value || toolPolicyPending.value || getPendingAttachmentCount(attachments.value) > 0));
 const canRunBackgroundTools = computed(() => {
     const config = runtimeConfig.public;
     if (config.ssrAuthEnabled !== true || config.sync?.enabled !== true

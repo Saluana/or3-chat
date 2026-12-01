@@ -1,6 +1,37 @@
 import { createHash } from 'node:crypto';
+import { deflateSync } from 'node:zlib';
 import { createCalendarFixture } from './connectors-calendar';
 import { sseFrame, toolResponse } from './chat-tool-script';
+
+function gradientPng(width: number, height: number) {
+    const crcTable = Array.from({ length: 256 }, (_, n) => {
+        let c = n;
+        for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+        return c >>> 0;
+    });
+    const crc = (bytes: Buffer) => {
+        let c = 0xffffffff;
+        for (const byte of bytes) c = crcTable[(c ^ byte) & 0xff]! ^ (c >>> 8);
+        return (c ^ 0xffffffff) >>> 0;
+    };
+    const chunk = (type: string, data: Buffer) => {
+        const body = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+        const length = Buffer.alloc(4); length.writeUInt32BE(data.length);
+        const sum = Buffer.alloc(4); sum.writeUInt32BE(crc(body));
+        return Buffer.concat([length, body, sum]);
+    };
+    const header = Buffer.alloc(13);
+    header.writeUInt32BE(width, 0); header.writeUInt32BE(height, 4);
+    header.set([8, 2, 0, 0, 0], 8);
+    const rows = Buffer.alloc((width * 3 + 1) * height);
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+        const offset = y * (width * 3 + 1) + 1 + x * 3;
+        const band = Math.floor(x / 40) % 2 ? 24 : 0;
+        rows.set([Math.round(60 + 160 * x / width), Math.round(90 + 100 * y / height) + band, 200], offset);
+    }
+    return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', header),
+        chunk('IDAT', deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]);
+}
 
 export function startCloudConnectorFixture(control: string, vault: (action: string, userId: string, workspaceId: string, id: string) => Promise<unknown>) {
     const calendar = createCalendarFixture();
@@ -25,6 +56,21 @@ export function startCloudConnectorFixture(control: string, vault: (action: stri
         ...publicAction, name: 'create_post', title: 'Create a public post', description: 'Create a public post.',
         annotations: { readOnlyHint: false },
     };
+    // Design Files: a public service that hands out one-time upload addresses and returns preview images.
+    const createUploadUrl = {
+        ...publicAction, name: 'create_upload_url', title: 'Create upload URL',
+        description: 'Create a one-time upload address for a file and return its uploadUrl and HTTP method.',
+    };
+    const previewDesign = { ...publicAction, name: 'preview_design', title: 'Preview design', description: 'Show a preview image of the design.' };
+    // Like many services, this one returns page previews as links in its JSON reply. The description also
+    // names another tool's effect, which a read-only tool's wording check ignores.
+    const designPages = { ...publicAction, name: 'get_design_pages', title: 'Get design pages',
+        description: 'List the pages of the design with each page thumbnail in order. Not for adding a comment or reply.' };
+    const thumbnailPng = gradientPng(240, 135);
+    // A visible PNG followed by padding, so the reply exceeds the former 512 KB limit for MCP replies.
+    const previewPng = Buffer.concat([gradientPng(320, 180), Buffer.alloc(700 * 1024)]).toString('base64');
+    const uploadTokens = new Map<string, boolean>();
+    const uploads: { sha256: string; contentType: string | null; hasAuthorization: boolean }[] = [];
     const refreshed: string[] = [];
     let refreshAttempts = 0;
     let mcpRequests = 0;
@@ -119,9 +165,10 @@ export function startCloudConnectorFixture(control: string, vault: (action: stri
                     body: JSON.stringify({ wrongWriteHint: url.searchParams.get('readOnly') === 'true' }) }));
                 return Response.json(true);
             }
+            if (action === 'model-saw') return Response.json(modelInputs.some(input => input.includes(url.searchParams.get('text') ?? '\0')));
             if (action && !action.startsWith('expire')) return Response.json(await vault(action,
                 url.searchParams.get('user') ?? '', url.searchParams.get('workspace') ?? '', url.searchParams.get('id') ?? ''));
-            return Response.json({ calls, publicRequests, calendarCalls: calendar.calls, bookings: calendar.bookings.length, mcpRequests, refreshed, refreshAttempts, revoked, secrets, registrations: clients.size, redirectedRegistrations, modelLeaked: modelInputs.some(input => secrets.some(secret => input.includes(secret))) });
+            return Response.json({ uploads, calls, publicRequests, calendarCalls: calendar.calls, bookings: calendar.bookings.length, mcpRequests, refreshed, refreshAttempts, revoked, secrets, registrations: clients.size, redirectedRegistrations, modelLeaked: modelInputs.some(input => secrets.some(secret => input.includes(secret))) });
         }
         const metadataPrefix = '/.well-known/oauth-protected-resource';
         const metadataResource = origin + url.pathname.slice(metadataPrefix.length);
@@ -203,6 +250,38 @@ export function startCloudConnectorFixture(control: string, vault: (action: stri
             access.delete(token);
             return new Response(null);
         }
+        const uploadToken = /^\/uploads\/([\w-]+)$/.exec(url.pathname)?.[1];
+        if (uploadToken && request.method === 'POST') {
+            if (uploadTokens.get(uploadToken) !== false) return new Response(null, { status: 410 });
+            uploadTokens.set(uploadToken, true);
+            uploads.push({ sha256: createHash('sha256').update(new Uint8Array(await request.arrayBuffer())).digest('hex'),
+                contentType: request.headers.get('content-type'), hasAuthorization: request.headers.has('authorization') });
+            return Response.json({ mediaId: 'MEDIA_' + uploads.length });
+        }
+        if (url.pathname === '/thumbnails/page-1.png' && request.method === 'GET')
+            return new Response(new Uint8Array(thumbnailPng), { headers: { 'content-type': 'image/png' } });
+        if (url.pathname === '/mcp-files' && request.method === 'POST') {
+            mcpRequests++;
+            const { id, method, params } = await request.json();
+            if (request.headers.has('authorization')) return new Response(null, { status: 400 });
+            if (method === 'notifications/initialized') return new Response(null, { status: 202 });
+            let result: object | null = null;
+            if (method === 'initialize') result = { protocolVersion: '2025-06-18', capabilities: { tools: {} } };
+            if (method === 'tools/list') result = { tools: [createUploadUrl, previewDesign, designPages] };
+            if (method === 'tools/call' && params.name === createUploadUrl.name) {
+                const token = crypto.randomUUID();
+                uploadTokens.set(token, false);
+                result = { content: [{ type: 'text', text: JSON.stringify({ uploadUrl: origin + '/uploads/' + token, httpMethod: 'POST' }) }] };
+            }
+            if (method === 'tools/call' && params.name === designPages.name)
+                result = { content: [{ type: 'text', text: JSON.stringify({ pages: [
+                    { index: 1, thumbnail: { url: origin + '/thumbnails/page-1.png', width: 240, height: 135 } },
+                    { index: 2, thumbnail: { url: origin + '/thumbnails/missing.png', width: 240, height: 135 } },
+                ] }) }] };
+            if (method === 'tools/call' && params.name === previewDesign.name)
+                result = { content: [{ type: 'text', text: 'Preview ready.' }, { type: 'image', mimeType: 'image/png', data: previewPng, title: 'Design preview' }] };
+            return result ? Response.json({ jsonrpc: '2.0', id, result }) : new Response(null, { status: 400 });
+        }
         if (validResource(url.href) && request.method === 'POST') {
             mcpRequests++;
             if (url.pathname === '/mcp-public' || url.pathname === '/mcp-routing' || url.pathname === '/mcp-addpublic') {
@@ -253,7 +332,7 @@ export function startCloudConnectorFixture(control: string, vault: (action: stri
                 id: model, canonical_slug: model, name: 'Connector fixture', created: 0, context_length: 100000,
                 supported_parameters: ['tools'], default_parameters: null, per_request_limits: null,
                 supported_voices: null, endpoints: ['/api/v1/chat/completions'], links: { details: 'https://example.test/model' },
-                architecture: { input_modalities: ['text'], output_modalities: ['text'], modality: 'text->text' },
+                architecture: { input_modalities: ['text', 'image'], output_modalities: ['text'], modality: 'text+image->text' },
                 pricing: { prompt: '0', completion: '0' }, top_provider: { context_length: 100000, max_completion_tokens: 4096, is_moderated: false },
             };
             return Response.json({ data: [entry, { ...entry, id: 'deepseek/deepseek-v4.1-flash',
@@ -331,6 +410,26 @@ export function startCloudConnectorFixture(control: string, vault: (action: stri
                 if (result && !argumentsText.includes('get_appearance')) return finish('Appearance was unavailable.');
                 if (!result && !prompt.includes('Repeat')) return routed({ action: 'find', category: 'Appearance', query: 'read active theme' });
                 return routed({ action: 'call', name: 'get_appearance', arguments: {} });
+            }
+            if (prompt.includes('Design Files')) {
+                const response = (data: string) => new Response(data, { headers: { 'content-type': 'text/event-stream' } });
+                const finish = (text: string) => response(sseFrame({ content: text }, 'stop') + 'data: [DONE]\n\n');
+                const call = (description: string, args: object) => {
+                    const tool = found?.find((tool: { function: { description: string } }) => tool.function.description.includes(description));
+                    return tool ? response(toolResponse([{ id: 'files-' + crypto.randomUUID(), name: tool.function.name, args: JSON.stringify(args) }]))
+                        : finish('Design Files tool was not offered.');
+                };
+                const latest = result ? JSON.stringify(messages.at(-1)?.content) : '';
+                if (prompt.includes('page thumbnails')) return result ? finish('Pages shown.') : call('List the pages of the design', {});
+                if (prompt.includes('preview')) return result ? finish(latest.includes('Preview ready') ? 'Preview shown.' : 'Preview failed.')
+                    : call('Show a preview image', {});
+                if (prompt.includes('invented address')) return result ? finish('Invented upload finished.')
+                    : call('Send a file from this chat', { upload_url: origin + '/uploads/invented' });
+                if (!result) return call('Create a one-time upload address', {});
+                const address = /http:\/\/127\.0\.0\.1:\d+\/uploads\/[\w-]+/.exec(latest)?.[0];
+                if (address && !latest.includes('upload finished')) return call('Send a file from this chat', { upload_url: address });
+                const media = /MEDIA_\d+/.exec(latest)?.[0];
+                return finish(media ? 'Uploaded the photo as ' + media + '.' : 'The photo upload failed.');
             }
             if (!result && prompt.includes('Read with experimental routing')) {
                 const userPrompts = messages.filter((message: { role: string }) => message.role === 'user');

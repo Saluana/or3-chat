@@ -17,10 +17,66 @@ export interface ConnectorSource {
     excerpt: string;
 }
 
+/** An image a connector returned, saved in this chat's files and shown in its tool card. */
+export interface ConnectorImage {
+    hash: string;
+    mime: string;
+    title?: string;
+}
+
 export interface ConnectorResult {
     text: string;
     isError?: true;
     source?: ConnectorSource;
+    images?: ConnectorImage[];
+}
+
+const connectorImageTypes = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+const MAX_CONNECTOR_IMAGES = 4;
+export const MAX_CONNECTOR_IMAGE_BYTES = 5 * 1024 * 1024;
+
+function readImages(value: unknown): ConnectorImage[] {
+    if (!Array.isArray(value)) return [];
+    return value.slice(0, MAX_CONNECTOR_IMAGES).flatMap(item => {
+        const image = asConnectorRecord(item);
+        if (typeof image?.hash !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(image.hash) ||
+            typeof image.mime !== 'string' || !connectorImageTypes.has(image.mime)) return [];
+        const title = typeof image.title === 'string' ? image.title.trim().slice(0, 120) : '';
+        return [{ hash: image.hash, mime: image.mime, ...(title ? { title } : {}) }];
+    });
+}
+
+export function decodeBase64(data: string): Uint8Array<ArrayBuffer> | null {
+    if (data.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(data)) return null;
+    try {
+        const binary = atob(data);
+        const bytes = new Uint8Array(binary.length);
+        for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
+        return bytes;
+    } catch { return null; }
+}
+
+export async function sha256Hash(bytes: Uint8Array<ArrayBuffer>) {
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+    return 'sha256:' + Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+/** Inline images from an MCP reply, hashed the way this app's file store names them.
+ * Invalid, unsupported, oversized and extra images are left out. */
+export async function connectorImages(result: Record<string, unknown>): Promise<(ConnectorImage & { data: string })[]> {
+    const images: (ConnectorImage & { data: string })[] = [];
+    for (const item of Array.isArray(result.content) ? result.content : []) {
+        const block = asConnectorRecord(item);
+        if (images.length === MAX_CONNECTOR_IMAGES) break;
+        if (block?.type !== 'image' || typeof block.data !== 'string' || typeof block.mimeType !== 'string') continue;
+        const mime = block.mimeType.toLowerCase();
+        if (!connectorImageTypes.has(mime) || block.data.length > 4 * Math.ceil(MAX_CONNECTOR_IMAGE_BYTES / 3)) continue;
+        const bytes = decodeBase64(block.data);
+        if (!bytes?.byteLength) continue;
+        const title = typeof block.title === 'string' ? block.title.trim().slice(0, 120) : '';
+        images.push({ hash: await sha256Hash(bytes), mime, data: block.data, ...(title ? { title } : {}) });
+    }
+    return images;
 }
 
 function readSource(value: unknown): ConnectorSource | undefined {
@@ -45,7 +101,8 @@ export function readConnectorResult(value: unknown): ConnectorResult | null {
     if (typeof record?.text !== 'string' || !record.text.trim()) return null;
     if (record.isError === true) return { text: record.text, isError: true };
     const source = readSource(record.source);
-    return source ? { text: record.text, source } : { text: record.text };
+    const images = readImages(record.images);
+    return { text: record.text, ...(source ? { source } : {}), ...(images.length ? { images } : {}) };
 }
 
 export function isStructuredConnectorText(text: string) {
@@ -83,6 +140,7 @@ function microsoftLearnSources(blocks: string[]): ConnectorSource[] {
 
 export function serializeConnectorResult(
     result: Record<string, unknown>, key?: string | readonly string[], microsoftLearnSearch = false,
+    images: readonly ConnectorImage[] = [],
 ): string {
     const keys = typeof key === 'string' ? [key] : key ?? [];
     const assertNoKey = (value: unknown) => {
@@ -123,6 +181,8 @@ export function serializeConnectorResult(
     const main = sources.length
         ? sources.map(({ title, url, excerpt }) => [title, url, excerpt.slice(0, 750)].join('\n')).join('\n\n')
         : structuredText || blocks.join('\n\n').trim();
+    if (images.length) notes.push(images.length === 1 ? 'The image is shown to the user in the tool card.'
+        : `${images.length} images are shown to the user in the tool card.`);
     const text = notes.length ? [main.slice(0, 3500), ...notes].filter(Boolean).join('\n\n') : main;
     if (!text.trim()) throw new Error('This connector returned no readable answer.');
     let source = readSource(structured?.source);
@@ -131,7 +191,9 @@ export function serializeConnectorResult(
         source = { ...first, excerpt: sourcePreview(first.excerpt) || first.excerpt };
     }
     source ??= resourceSource;
-    const projected: ConnectorResult = { text: text.trim().slice(0, 6000), ...(source ? { source } : {}) };
+    const shown = readImages(images);
+    const projected: ConnectorResult = { text: text.trim().slice(0, 6000), ...(source ? { source } : {}),
+        ...(shown.length ? { images: shown } : {}) };
     assertNoKey(projected);
     return JSON.stringify(projected);
 }

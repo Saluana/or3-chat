@@ -8,14 +8,16 @@ import type { CalendarTarget, Invitation } from './calendar-actions';
 import type { CalendarWriteConnection, WriteRecord } from './write-actions';
 import type { CalendarBooking } from './calendar-protocol';
 import { asConnectorRecord, CONNECTOR_ACTION_TIMEOUT_MS } from './mcp-client';
-import { CONNECTOR_APPROVAL_WAIT_MS, connectorApprovalSchema, cloudConnectorDefinition, cloudConnectorMessages, connectorPermission, connectorUncertainResult, isConnectorRead, mustAskConnectorAction,
+import { CONNECTOR_APPROVAL_WAIT_MS, cloudConnectorChangedText, connectorApprovalSchema, connectorUploadArgsSchema, connectorUploadHost, connectorJobStatusSchema, cloudConnectorDefinition, cloudConnectorMessages, connectorPermission, connectorUncertainResult, isConnectorRead, mustAskConnectorAction,
     type CloudConnectorAdd, type CloudConnectorBinding, type CloudConnectorFailure, type CloudConnectorInput, type CloudConnectorRegistration, type CloudConnectorRow,
-    type ConnectorPermission } from '~~/shared/chat/cloud-connectors';
+    type ConnectorPermission, type ConnectorJobTarget, type ConnectorRequestCard } from '~~/shared/chat/cloud-connectors';
 import { CONNECTOR_GRANT_PREFIX } from '~~/shared/chat/connector-tool-names';
 import { claimInterruptedConnectorRead, interruptedConnectorReads, interruptedReadKey, onConnectorReadInterrupted,
     resumeConnectorReadBinding, saveConnectorReadSignIn, type ConnectorReadContext, type PendingConnectorRead } from './read-recovery';
 import { onConnectorWriteDispatched, showConnectorApproval, withConnectorReview, type ConnectorReviewContext } from './action-review';
 import { CLOUD_MUTATION_INTENT } from '~~/shared/sync/types';
+import { readChatFile, saveConnectorImages } from './chat-files';
+import type { ConnectorImage } from './connector-result';
 
 type Owner = { provider: string | undefined; userId: string; workspaceId: string; signal: AbortSignal };
 const ownerKey = (value: Owner) => JSON.stringify([value.provider, value.userId, value.workspaceId]);
@@ -50,10 +52,11 @@ export const lastCloudConnectorFailure = shallowRef<{
 } | null>(null);
 
 class UnconfirmedCloudWrite extends Error {}
+type CloudConnectorReply = { result: string; lastUsedAt?: number; images?: (ConnectorImage & { data: string })[]; catalogChanged?: true };
 
 async function request<T>(body: object, options: { oauth?: boolean; signal?: AbortSignal;
     approval?: 'calendar' | 'action'; write?: boolean; confirm?: (value: unknown) => boolean;
-    onDispatch?: () => void } = {}): Promise<T> {
+    onDispatch?: () => void; upload?: boolean } = {}): Promise<T> {
     const current = owner;
     if (!current) throw new CloudConnectorError('Sign in to use connectors.');
     const signal = options.signal ? AbortSignal.any([current.signal, options.signal]) : current.signal;
@@ -69,6 +72,7 @@ async function request<T>(body: object, options: { oauth?: boolean; signal?: Abo
         method: 'POST', credentials: 'same-origin', redirect: 'error', cache: 'no-store',
         headers: { 'content-type': 'application/json', 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT,
             ...(options.approval ? { 'x-or3-connector-approval': options.approval } : {}),
+            ...(options.upload ? { 'x-or3-connector-upload': 'file' } : {}),
             'x-or3-account': ownerKey(current) },
         body: json, signal,
     }).catch(unconfirmed);
@@ -90,6 +94,11 @@ async function request<T>(body: object, options: { oauth?: boolean; signal?: Abo
     if (confirm && (response.status === 408 || response.status >= 500)) throw new UnconfirmedCloudWrite();
     throw new CloudConnectorError(response.status === 403 ? 'This connector is unavailable here.'
         : payload.statusMessage || 'Couldn’t complete the request. Try again.');
+}
+
+export async function readCloudConnectorJob(target: ConnectorJobTarget, card: ConnectorRequestCard, signal: AbortSignal) {
+    const value = await request<unknown>({ operation: 'job-status', target, card }, { signal });
+    return connectorJobStatusSchema.parse(value);
 }
 
 function synchronizeTools() {
@@ -119,7 +128,11 @@ function synchronizeTools() {
                 throw new CloudConnectorError('This connector is unavailable for this chat.');
             await context.assertToolAuthorized?.();
             const connection = rows.get(row.id);
-            const needsReview = connection && connectorPermission(connection, action) === 'ask' &&
+            // The upload action sends a chat file. Read it once, so approval and dispatch use the same bytes.
+            const file = action.upload ? await readChatFile(threadId, connectorUploadArgsSchema.safeParse(args).data?.file)
+                .catch((failure: unknown) => { throw new CloudConnectorError(failure instanceof Error ? failure.message : 'This file can’t be sent.'); })
+                : undefined;
+            const needsReview = connection && connectorPermission(connection, action, action.upload ? connectorUploadHost(args) : undefined) === 'ask' &&
                 action.calendar !== 'calendar-invitation';
             const readContext = context as ConnectorReadContext;
             const resumeRead = readContext[resumeConnectorReadBinding];
@@ -129,11 +142,13 @@ function synchronizeTools() {
                 const onDispatch = write ? foreground[onConnectorWriteDispatched] : undefined;
                 if (needsReview && (!context.messageId || resumeRead || !foreground[showConnectorApproval]))
                     throw new CloudConnectorError('This action needs a new request.');
-                const { result, lastUsedAt } = await request<{ result: string; lastUsedAt?: number }>({
+                const { result, lastUsedAt, images, catalogChanged } = await request<CloudConnectorReply>({
                     operation: needsReview ? 'prepare-action' : 'call', id: row.id, ...binding, threadId, toolName: name, args, resumeRead,
                     ...(needsReview && { card: { messageId: context.messageId, callId: context.callId } }),
+                    ...(file && (needsReview ? { fileHash: file.sha256 } : { file: { data: file.data } })),
                 },
-                    { signal: context.abortSignal, write: !needsReview && write, onDispatch: needsReview ? undefined : onDispatch });
+                    { signal: context.abortSignal, write: !needsReview && write, onDispatch: needsReview ? undefined : onDispatch,
+                        upload: Boolean(file && !needsReview) });
                 if (needsReview) {
                     const target = connectorApprovalSchema.parse(JSON.parse(result));
                     if (target.connectorId !== row.id || target.toolName !== name || target.threadId !== threadId ||
@@ -144,10 +159,11 @@ function synchronizeTools() {
                     const review = { operation: 'review-action', target, card, args };
                     return await withConnectorReview(foreground, result, signal, async decision => {
                         await context.assertToolAuthorized?.();
-                        const reply = await request<{ result: string; lastUsedAt?: number }>({ ...review, decision },
-                            { approval: 'action', signal, write, onDispatch });
+                        const reply = await request<CloudConnectorReply>({ ...review, decision, ...(file && { file: { data: file.data } }) },
+                            { approval: 'action', signal, write, onDispatch, upload: Boolean(file) });
                         updateLastUse(row.id, reply.lastUsedAt);
-                        if (decision === 'always') await reload();
+                        await saveConnectorImages(reply.images);
+                        if (decision === 'always' || reply.catalogChanged) await reload();
                         return reply.result;
                     }, async () => {
                         // Stop aborts the tool's signal. Use the originating account's signal for cleanup.
@@ -156,10 +172,14 @@ function synchronizeTools() {
                 }
                 if (!write) await context.assertToolAuthorized?.();
                 if (owner === current) updateLastUse(row.id, lastUsedAt);
+                await saveConnectorImages(images);
+                // The service changed its tools and the server saved the new list. Pick it up for the next request.
+                if (catalogChanged && owner === current) void reload();
                 if (lastCloudConnectorFailure.value?.connectorId === row.id) lastCloudConnectorFailure.value = null;
                 return result;
             } catch (failure) {
                 if (failure instanceof UnconfirmedCloudWrite && owner === current) return connectorUncertainResult();
+                if (failure instanceof CloudConnectorError && failure.message === cloudConnectorChangedText && owner === current) void reload();
                 if (owner === current && !context.abortSignal.aborted && failure instanceof CloudConnectorError && failure.status) {
                     lastCloudConnectorFailure.value = { connectorId: row.id, threadId, status: failure.status,
                         account: failure.account ?? rows.get(row.id)?.account ?? null,
@@ -271,16 +291,17 @@ const list = computed(() => [...rows.values()].map(row => ({
     requiresKey: !row.anonymous && !row.signIn, missingKey: row.status === 'needs-key',
     actions: row.actions.map(action => ({ ...action, write: action.calendar === 'calendar-invitation',
         mode: connectorPermission(row, action), workspaceMode: connectorPermission({ ...row, personalAutoActions: undefined }, action),
-        personalAuto: row.personalAutoActions?.includes(action.toolName) ?? false, alwaysAsk: mustAskConnectorAction(action) })), testing: checking.has(row.id), canEnable: row.status === 'ready' && row.selectedActions.length > 0,
+        personalAuto: (action.upload ? !!row.personalUploadHosts?.length : row.personalAutoActions?.includes(action.toolName)) ?? false,
+        personalUploadHosts: action.upload ? row.personalUploadHosts : undefined, alwaysAsk: mustAskConnectorAction(action) })), testing: checking.has(row.id), canEnable: row.status === 'ready' && row.selectedActions.length > 0,
 })));
 
-async function mutation<T>(body: object): Promise<T> {
+async function mutation<T>(body: object, signal?: AbortSignal): Promise<T> {
     const current = owner;
-    try { return await request<T>(body); }
+    try { return await request<T>(body, { signal }); }
     finally { if (owner === current) await reload(); }
 }
 
-async function test(id: string) {
+async function test(id: string, signal?: AbortSignal) {
     const current = owner;
     if (rows.get(id)?.status === 'vault-unavailable' && !rows.get(id)?.grant) {
         await reload();
@@ -288,7 +309,7 @@ async function test(id: string) {
     }
     checking.add(id);
     try {
-        await mutation({ operation: 'test', id });
+        await mutation({ operation: 'test', id }, signal);
         return 'ready' as const;
     } catch (failure) {
         if (owner === current && failure instanceof CloudConnectorError && failure.status) {
@@ -413,13 +434,19 @@ export function addCloudConnectorRegistration(input: CloudConnectorAdd) {
     return mutation<CloudConnectorRegistration>({ operation: 'add', ...input });
 }
 
-export async function confirmConnectorSignIn(id: string, signal: AbortSignal) {
+export async function confirmConnectorSignIn(id: string, signal: AbortSignal, discoverTools: boolean) {
     const current = owner;
     if (!current) return undefined;
     await reload();
     if (signal.aborted || owner !== current || error.value) return undefined;
     const row = rows.get(id);
-    return row?.signIn && row.status === 'ready' ? row.name : undefined;
+    if (!row?.signIn || row.status !== 'ready' || !row.grant) return undefined;
+    // Recovering a paused read must keep the revision captured by that read.
+    if (!discoverTools) return { name: row.name, toolsReady: true };
+    const status = await test(id, signal).catch(() => null);
+    const updated = rows.get(id);
+    if (owner !== current || updated?.grant !== row.grant) return undefined;
+    return { name: row.name, toolsReady: status === 'ready' && !error.value && !!updated.actions.length };
 }
 
 export function finishPendingConnectorSignIn(complete: string, signal: AbortSignal) {
@@ -455,7 +482,7 @@ export const cloudConnectors = {
     disconnect: (id: string) => mutation({ operation: 'disconnect', id }),
     async connect(id: string, key: string, replacement?: CloudConnectorBinding) {
         await mutation({ operation: 'key', id, key, replacement });
-        return 'ready' as const;
+        return test(id);
     },
     async signIn(id: string) {
         const { url } = await request<{ url: string }>({ id, returnPath: location.pathname }, { oauth: true });

@@ -104,15 +104,20 @@ export function signInUrl(authorization: Awaited<ReturnType<typeof discoverSignI
     return url.href;
 }
 
-export const bearer = /^[A-Za-z0-9._~+/-]+=*$/;
-// Some Notion MCP opaque credentials use a colon separator. Keep the
-// compatibility rule on the official resource and issuer, never on pasted keys.
-const notionIssuer = 'https://mcp.notion.com';
-const notionToken = /^[A-Za-z0-9._~+/-]+(?::[A-Za-z0-9._~+/-]+)+=*(?![\s\S])/;
-export function isConnectorAccessToken(value: unknown, service: Pick<Service, 'url'>, oauth?: OAuthEndpoints): value is string {
+export const bearer = /^[A-Za-z0-9._~+/-]+=*(?![\s\S])/;
+export function isConnectorAccessToken(value: unknown, service: Pick<Service, 'url' | 'issuer'>, oauth?: OAuthEndpoints): value is string {
     if (typeof value !== 'string' || !value || value.length > 8192 || /[^\x21-\x7e]/.test(value)) return false;
-    return bearer.test(value) || (oauth?.issuer === notionIssuer && oauth.token === notionIssuer + '/token' &&
-        [notionIssuer + '/mcp', notionIssuer + '/sse', notionIssuer + '/'].includes(service.url) && notionToken.test(value));
+    if (bearer.test(value)) return true;
+    // A verified OAuth exchange can return an opaque value. Accept it unchanged,
+    // but never accept separators that could make it ambiguous as one header credential.
+    // Pasted keys have no OAuth provenance and keep the strict syntax above.
+    if (!oauth || /["\\,]/.test(value)) return false;
+    try {
+        const issuer = service.issuer ?? connectorUrl(service.url).origin;
+        if (oauth.issuer !== issuer) return false;
+        connectorUrl(oauth.token, connectorUrl(issuer).origin);
+        return true;
+    } catch { return false; }
 }
 
 const oauthErrorCodes = new Set([

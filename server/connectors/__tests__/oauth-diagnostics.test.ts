@@ -61,21 +61,34 @@ it('keeps invalid refresh grants on the old expired-sign-in path', async () => {
         async () => {})).resolves.toBeNull();
 });
 
-it('accepts colon-delimited opaque OAuth tokens only for the official Notion MCP endpoint', async () => {
-    const notion = { url: 'https://mcp.notion.com/mcp' } as Service;
-    const endpoints = { issuer: 'https://mcp.notion.com', token: 'https://mcp.notion.com/token', clientId: 'fixture' };
-    const token = 'fixture-id:opaque-token';
-    fetchToken.mockResolvedValue(Response.json({ access_token: token, token_type: 'Bearer' }));
+it.each([
+    ['https://mcp.notion.com', 'fixture-id:opaque-token:signature'],
+    ['https://mcp.canva.com', 'fixture-id:opaque-token:signature'],
+    ['https://new-provider.example.test', 'version@opaque%token|signature=part'],
+])('preserves the opaque OAuth token from %s through sign-in and refresh', async (provider, token) => {
+    const resource = { url: provider + '/mcp' } as Service;
+    const endpoints = { issuer: provider, token: provider + '/token', clientId: 'fixture' };
+    const rotated = token + '-rotated';
+    fetchToken.mockResolvedValueOnce(Response.json({
+        access_token: token, token_type: 'Bearer', refresh_token: 'fixture-refresh',
+    })).mockResolvedValueOnce(Response.json({ access_token: rotated, token_type: 'Bearer' }));
     const diagnostic = vi.fn();
-    const { credential } = await exchangeCode(notion, endpoints, 'fixture-code', 'fixture-verifier',
+    const { credential } = await exchangeCode(resource, endpoints, 'fixture-code', 'fixture-verifier',
         'http://localhost:3000/api/connectors/oauth', async () => {}, diagnostic);
-    expect(isConnectorAccessToken(credential.accessToken, notion, credential.oauth)).toBe(true);
+    expect(credential.accessToken).toBe(token);
+    expect(isConnectorAccessToken(credential.accessToken, resource, credential.oauth)).toBe(true);
+    await expect(refreshCredential(resource, { ...credential, grant: 'fixture-grant' }, async () => {}))
+        .resolves.toMatchObject({ accessToken: rotated, grant: 'fixture-grant' });
     expect(isConnectorAccessToken(token, service, endpoints)).toBe(false);
-    expect(isConnectorAccessToken(token, notion)).toBe(false);
-    expect(isConnectorAccessToken(token, notion, oauth)).toBe(false);
-    for (const suffix of ['\n', '\r\n', ' ', ',second', ':']) {
-        expect(isConnectorAccessToken(token + suffix, notion, endpoints)).toBe(false);
-    }
-    expect(isConnectorAccessToken(token + 'x'.repeat(8192), notion, endpoints)).toBe(false);
+    expect(isConnectorAccessToken(token, resource)).toBe(false);
+    expect(isConnectorAccessToken(token, resource, oauth)).toBe(false);
+    expect(isConnectorAccessToken(token, resource, { ...endpoints, token: issuer + '/token' })).toBe(false);
     expect(diagnostic).not.toHaveBeenCalled();
 });
+
+it.each(['\r\n', ' ', '\t', ',second', '"quoted"', '\\escape', 'é', 'x'.repeat(8192)])(
+    'does not accept an unsafe or oversized OAuth header value (%#)', async suffix => {
+        fetchToken.mockResolvedValue(Response.json({ access_token: 'opaque:credential' + suffix, token_type: 'Bearer' }));
+        await expect(start()).rejects.toMatchObject({ statusCode: 503 });
+    },
+);

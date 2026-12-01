@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { useRuntimeConfig } from '#imports';
 import type { H3Event } from 'h3';
-import type { CloudConnectorAction, ConnectorPermission } from '~~/shared/chat/cloud-connectors';
+import type { CloudConnectorAction, CloudConnectorUnavailable, ConnectorPermission } from '~~/shared/chat/cloud-connectors';
 import { getWorkspaceSettingsStore } from '../admin/stores/registry';
 import { getActiveSecretStore, type SecretMeta } from '../secrets/registry';
 import { changed, connectorFailure, type ConnectorAccess } from './access';
@@ -11,13 +11,15 @@ export type Service = {
     anonymous?: true;
     autoRegister?: true;
     addRequest?: { id: string; userId: string; replaces?: string };
-    actions: CloudConnectorAction[]; selectedActions: string[]; actionModes?: Record<string, ConnectorPermission>; lastTestedAt: number | null; retired?: true;
+    actions: CloudConnectorAction[]; unavailableActions?: CloudConnectorUnavailable[]; selectedActions: string[]; actionModes?: Record<string, ConnectorPermission>; lastTestedAt: number | null; retired?: true;
 };
 export type Member = {
     grant: string | null; status: 'connected' | 'connecting' | 'disconnecting' | 'disconnected' | 'expired';
     account: string | null; accountId: string | null; lastUsedAt?: number;
     lastTestedAt?: number;
     autoActions?: Record<string, string>;
+    /** Hosts this member lets the connector's file upload action send to without asking. */
+    autoUploadHosts?: string[];
     replacementGrant?: string;
     failedTest?: { status: 'temporary-failure' | 'incompatible'; credentialId?: string; credentialRevision?: number };
 };
@@ -83,7 +85,8 @@ export async function readMember(settings: ReturnType<typeof openSettings>, acce
 export function connectedMember(previous: Member, account: string | null, accountId: string | null): Member {
     return { grant: accountId && previous.accountId === accountId && previous.grant ? previous.grant : randomUUID(),
         status: 'connected', account, accountId, lastUsedAt: previous.lastUsedAt,
-        autoActions: accountId && previous.accountId === accountId ? previous.autoActions : undefined };
+        autoActions: accountId && previous.accountId === accountId ? previous.autoActions : undefined,
+        autoUploadHosts: accountId && previous.accountId === accountId ? previous.autoUploadHosts : undefined };
 }
 
 export function pastedKeyMember(previous: Member, grant: string): Member {

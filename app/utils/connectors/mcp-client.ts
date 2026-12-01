@@ -3,6 +3,8 @@ import { containsConnectorKey } from './credential-echo';
 const legacyProtocolVersion = '2024-11-05';
 const protocolVersion = '2025-06-18';
 const maxResponseBytes = 512 * 1024;
+// Tool replies may carry inline images. Discovery and setup replies keep the smaller bound.
+const maxCallResponseBytes = 24 * 1024 * 1024;
 const discoveryTimeoutMs = 8_000;
 export const CONNECTOR_ACTION_TIMEOUT_MS = 60_000;
 
@@ -59,7 +61,7 @@ async function parseReply(
 
 const responseType = (response: Response) => response.headers.get('Content-Type')?.split(';')[0]?.trim().toLowerCase();
 
-async function* readEvents(body: ReadableStream<Uint8Array>) {
+async function* readEvents(body: ReadableStream<Uint8Array>, maxBytes: number) {
     const reader = body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
@@ -71,10 +73,12 @@ async function* readEvents(body: ReadableStream<Uint8Array>) {
         for (let next = await reader.read(); !next.done; next = await reader.read()) {
             const { value } = next;
             bytes += value.byteLength;
-            if (bytes > maxResponseBytes) throw new ConnectorRequestError('temporary-failure');
+            if (bytes > maxBytes) throw new ConnectorRequestError('temporary-failure');
             const chunk = decoder.decode(value, { stream: true });
             buffer += previousChunkEndedInCr && chunk.startsWith('\n') ? chunk.slice(1) : chunk;
             if (chunk) previousChunkEndedInCr = chunk.endsWith('\r');
+            // A long data line (an inline image) arrives over many chunks; rescan only when a line can end.
+            if (!/[\r\n]/.test(chunk)) continue;
             const lines = buffer.split(/\r\n|\r|\n/);
             buffer = lines.pop() ?? '';
             for (const line of lines) {
@@ -104,12 +108,13 @@ async function readEventReply(events: ReturnType<typeof readEvents>, id: number,
     throw new ConnectorRequestError('temporary-failure');
 }
 
-async function readReply(response: Response, id: number, initializing: boolean, answer: (body: object) => Promise<void>) {
+async function readReply(response: Response, id: number, initializing: boolean, answer: (body: object) => Promise<void>,
+    maxBytes: number) {
     if (response.status === 204 || response.status === 205 || !response.body)
         throw new ConnectorRequestError('temporary-failure');
     const contentType = responseType(response);
     if (contentType === 'text/event-stream') {
-        const events = readEvents(response.body);
+        const events = readEvents(response.body, maxBytes);
         try { return await readEventReply(events, id, initializing, answer); }
         finally { void events.return(undefined).catch(() => {}); }
     }
@@ -127,7 +132,7 @@ async function readReply(response: Response, id: number, initializing: boolean, 
         for (let next = await reader.read(); !next.done; next = await reader.read()) {
             const { value } = next;
             bytes += value.byteLength;
-            if (bytes > maxResponseBytes) throw new ConnectorRequestError('temporary-failure');
+            if (bytes > maxBytes) throw new ConnectorRequestError('temporary-failure');
             buffer += decoder.decode(value, { stream: true });
         }
         const reply = await parseReply(buffer + decoder.decode(), id, initializing, answer);
@@ -217,7 +222,8 @@ export async function withMcpSession<T>(
             return readEventReply(legacyEvents, id, initializing, acknowledge);
         }
         if (initializing) sessionId = response.headers.get('Mcp-Session-Id') ?? undefined;
-        return readReply(response, id, initializing, acknowledge);
+        return readReply(response, id, initializing, acknowledge,
+            method === 'tools/call' ? maxCallResponseBytes : maxResponseBytes);
     };
 
     const openLegacyStream = async () => {
@@ -231,7 +237,8 @@ export async function withMcpSession<T>(
                 throw new ConnectorRequestError('temporary-failure');
             throw new ConnectorRequestError('incompatible');
         }
-        legacyEvents = readEvents(response.body);
+        // One legacy stream carries every reply in the session, including tool replies.
+        legacyEvents = readEvents(response.body, maxCallResponseBytes);
         let first = await legacyEvents.next();
         while (!first.done && !first.value.data) first = await legacyEvents.next();
         if (first.done || first.value.event !== 'endpoint' || first.value.data.length > 2048)

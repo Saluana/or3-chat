@@ -75,9 +75,11 @@ export default defineNuxtPlugin(nuxtApp => {
             if (phase !== 'connected') { reportFailure(phase); return; }
             if (typeof id !== 'string' || !uuidPattern.test(id)) { incomplete(); return; }
             await waitForCloudOwner(signal);
-            const name = await confirmConnectorSignIn(id, signal);
+            const connection = await confirmConnectorSignIn(id, signal, !readRecovery);
             if (controller.signal.aborted) return;
-            if (name) toast.add({ title: name + ' connected', color: 'success' });
+            if (connection?.toolsReady) toast.add({ title: connection.name + ' connected', color: 'success' });
+            else if (connection) toast.add({ title: connection.name + ' signed in, but tools aren’t ready',
+                description: 'Open Connectors and retry Test. If you don’t manage this workspace, ask an owner to check the connector.', color: 'warning' });
             else toast.add({ title: 'Couldn’t confirm the connection',
                 description: 'Open Connectors to check its status before signing in again.', color: 'warning' });
         })().catch(() => { if (!controller.signal.aborted) incomplete(); });

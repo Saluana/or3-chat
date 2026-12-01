@@ -5,6 +5,7 @@ import type { ToolCardContext } from '@or3/plugin-sdk/cards';
 import { isStructuredConnectorText, readConnectorResult } from '~/utils/connectors/connector-result';
 import { useToolRegistry } from '~/utils/chat/tool-registry';
 import { useConnectors } from '~/composables/connectors/useConnectors';
+import ConnectorResultImages from './ConnectorResultImages.vue';
 const icons = reactive({
     chevronDown: useIcon('ui.chevron.down'),
     externalLink: useIcon('ui.open-external'),
@@ -19,15 +20,16 @@ const props = defineProps<{ card: ToolCardContext; saved: unknown; unavailable: 
 
 const result = computed(() => readConnectorResult(props.saved));
 const source = computed(() => result.value?.source);
-const actionLabel = computed(() => useToolRegistry().getTool(props.card.tool)?.definition.ui?.label);
-const connectorName = computed(() => useConnectors().connectors.value
-    .find(connector => connector.actions.some(action => action.toolName === props.card.tool))?.name);
+const connector = computed(() => useConnectors().connectors.value
+    .find(connector => connector.actions.some(action => action.toolName === props.card.tool)));
+const actionLabel = computed(() => useToolRegistry().getTool(props.card.tool)?.definition.ui?.label
+    ?? connector.value?.actions.find(action => action.toolName === props.card.tool)?.label);
 const searched = computed(() => /search|find|look/i.test(actionLabel.value ?? ''));
 // Reads like other tool calls: what happened, then the source inside.
 // A removed connector still leaves the action's name, then the source's title.
-const summary = computed(() => connectorName.value
-    ? `${searched.value ? 'Searched' : 'Used'} ${connectorName.value}`
-    : actionLabel.value ?? source.value?.title ?? 'Saved answer');
+const summary = computed(() => connector.value
+    ? `${searched.value ? 'Searched' : 'Used'} ${connector.value.name}`
+    : actionLabel.value ?? source.value?.title ?? 'Used connector');
 const comparable = (text: string) => text.toLowerCase().replace(/[\s\p{P}]+/gu, ' ').trim();
 // An excerpt that only repeats the answer adds nothing; the title and link still identify the source.
 const excerpt = computed(() => {
@@ -52,22 +54,41 @@ function preview(text: string, title?: string) {
     return `${cut.slice(0, Math.max(cut.lastIndexOf(' '), 200)).trimEnd()}…`;
 }
 const shown = computed(() => excerpt.value ? preview(excerpt.value, source.value?.title) : '');
+// Keep explicit result links available even if the model's follow-up is interrupted.
+const links = computed(() => {
+    if (!result.value || result.value.isError) return [];
+    const found = new Map<string, string>();
+    for (const match of result.value.text.matchAll(/\[([^\]\r\n]{1,96})\]\((https:\/\/[^\s<>")]{1,2048})\)/gi)) {
+        const href = URL.parse(match[2]!);
+        const label = match[1]!.trim();
+        if (!href || href.protocol !== 'https:' || href.username || href.password || !label ||
+            /[\p{Cc}\p{Bidi_Control}]/u.test(label) || href.href === source.value?.url || found.has(href.href)) continue;
+        found.set(href.href, label);
+        if (found.size === 3) break;
+    }
+    return [...found].map(([url, label]) => ({ url, label }));
+});
+// A call the app refused before it reached the service has no result, only an error.
+const failed = computed(() => result.value?.isError || (!result.value && !props.unavailable && !!props.card.error));
+const connectorError = computed(() => {
+    const text = result.value?.isError ? result.value.text : result.value ? '' : props.card.error ?? '';
+    return text ? preview(text.replace(/https?:\/\/[^\s)]+/gi, '[link]')) : '';
+});
 const site = computed(() => {
     try { return source.value ? new URL(source.value.url).hostname.replace(/^www\./, '') : ''; } catch { return ''; }
 });
 const linkError = ref('');
 
-async function openSource() {
-    if (!source.value) return;
+async function openSource(url: string) {
     linkError.value = '';
-    const opened = await props.card.openLink(source.value.url);
+    const opened = await props.card.openLink(url);
     if (!opened.ok) linkError.value = 'Couldn’t open this source. Try again.';
 }
 </script>
 
 <template>
-    <p v-if="result?.isError" class="connector-source connector-source-unavailable text-sm text-[var(--md-on-surface-variant)]">
-        This connector couldn’t complete the request.
+    <p v-if="failed" class="connector-source connector-source-unavailable text-sm text-[var(--md-on-surface-variant)]">
+        {{ connectorError || 'This connector couldn’t complete the request.' }}
     </p>
     <details v-else-if="source || excerpt" class="connector-source text-sm text-[var(--md-on-surface-variant)]">
         <summary class="connector-source-summary">
@@ -90,15 +111,26 @@ async function openSource() {
                 rel="noopener noreferrer"
                 class="connector-source-link"
                 :aria-label="`Open ${source.title} in a new tab`"
-                @click.prevent="openSource"
+                @click.prevent="openSource(source.url)"
             >Open in a new tab<UIcon :name="icons.externalLink" class="size-3.5 shrink-0" aria-hidden="true" /></a>
-            <p v-if="linkError" role="alert" class="text-xs text-[var(--md-error)]">{{ linkError }}</p>
         </div>
     </details>
     <p v-else-if="unavailable" class="connector-source connector-source-unavailable text-sm text-[var(--md-on-surface-variant)]">
         <UIcon :name="icons.fileX" class="size-4 shrink-0" aria-hidden="true" />
         <span class="min-w-0 leading-5">This source isn’t available on this device</span>
     </p>
+    <p v-else-if="card.status === 'complete'" class="connector-source connector-source-unavailable text-sm text-[var(--md-on-surface-variant)]">
+        <UIcon :name="searched ? icons.search : icons.plug" class="size-4 shrink-0" aria-hidden="true" />
+        <span class="min-w-0 leading-5">{{ summary }}</span>
+    </p>
+    <ConnectorResultImages v-if="result?.images?.length" :images="result.images" />
+    <div v-if="links.length" class="connector-source flex flex-wrap gap-x-3 gap-y-1">
+        <a v-for="link in links" :key="link.url" :href="link.url" target="_blank" rel="noopener noreferrer"
+            class="connector-source-link" @click.prevent="openSource(link.url)">
+            {{ link.label }}<UIcon :name="icons.externalLink" class="size-3.5 shrink-0" aria-hidden="true" />
+        </a>
+    </div>
+    <p v-if="linkError" role="alert" class="text-xs text-[var(--md-error)]">{{ linkError }}</p>
 </template>
 
 <style scoped>
