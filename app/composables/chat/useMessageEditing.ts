@@ -214,20 +214,21 @@ export function useMessageEditing(message: EditableMessageSource) {
             const existing = await db.messages.get(id);
             assertCurrent();
             if (!existing || existing.deleted) throw notFound('Message not found');
-            let unchanged = false;
+            // The transaction callback can find newer content while the patch waits.
+            const latest = { unchanged: false };
             const saved = await patchMessageInDb(db, id, { data: { content: trimmed, edit_id: newId() } }, undefined,
                 current => {
                     assertCurrent();
                     if (!current || current.deleted || current.thread_id !== existing.thread_id) return false;
-                    unchanged = (current.data as Record<string, unknown> | null)?.content === trimmed;
-                    return !unchanged;
+                    latest.unchanged = (current.data as Record<string, unknown> | null)?.content === trimmed;
+                    return !latest.unchanged;
                 }, undefined, { tables: ['threads'], assertCurrent: async () => {
                     assertCurrent();
                     const thread = await db.threads.get(existing.thread_id);
                     assertCurrent();
                     if (!thread || thread.deleted) throw notFound('Conversation not found');
                 } });
-            if (unchanged) {
+            if (latest.unchanged) {
                 editing.value = false;
                 return 'unchanged';
             }
