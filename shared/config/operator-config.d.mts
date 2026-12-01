@@ -10,7 +10,7 @@ export function readOperatorConfig(
         deadlines?: { startupHealthSeconds?: number; updateSeconds?: number };
     };
 };
-export function assertOperatorConfig(input: string, file: string, env: Env): void;
+export function assertOperatorConfig(input: string, file: string, env?: Env): void;
 export function resolveOperatorConfig(
     directory: string,
     env?: Env,

@@ -658,7 +658,8 @@ export function resolveOperatorConfig(directory, env = process.env) {
 }
 
 export function assertOperatorConfig(input, file, env) {
-    resolveOperatorValues(parseOperatorConfig(input, file), env);
+    const data = parseOperatorConfig(input, file);
+    if (env !== undefined) resolveOperatorValues(data, env);
 }
 
 function resolveOperatorValues(data, env) {

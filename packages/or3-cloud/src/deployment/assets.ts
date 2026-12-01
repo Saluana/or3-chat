@@ -153,7 +153,7 @@ export async function snapshotManagedAssets(directory: string, mode: Mode, backu
   return checksums;
 }
 
-export async function verifiedManagedAssetContents(backupPath: string, manifest: BackupManifest, env: Record<string, string> = {}) {
+export async function verifiedManagedAssetContents(backupPath: string, manifest: BackupManifest, env?: Record<string, string>) {
   const checksums = manifest.managedAssetSha256;
   if (!checksums) return undefined;
   const expected = managedAssetNamesForInventory(manifest.mode, manifest.managedAssetInventoryVersion).sort();

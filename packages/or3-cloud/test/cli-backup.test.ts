@@ -63,6 +63,20 @@ test('restore refuses authenticated but invalid archived operator settings befor
   expect(await fixture.backupIds()).toEqual([id]);
 });
 
+test('restore preserves an operator file made valid by its archived environment override', async () => {
+  const { serializeEnv } = await import('../src/deployment/env');
+  const fixture = await sandbox();
+  const content = JSON.stringify({ schemaVersion: 1, files: { storage: { capacityWarningPercent: 98, capacityCriticalPercent: 90 } } });
+  await writeFile(join(fixture.directory, '.env'), serializeEnv({ ...fixture.env, OR3_STORAGE_CAPACITY_WARNING_PERCENT: '85' }), { mode: 0o600 });
+  await writeFile(join(fixture.directory, 'or3.config.json'), content);
+  const id = await createBackup(fixture);
+  await writeFile(join(fixture.directory, 'or3.config.json'), JSON.stringify({ schemaVersion: 1 }));
+  const resumed = await fixture.cli(['restore', id, '--yes']);
+  expect(resumed.exitCode, resumed.output).toBe(0);
+  expect(await readFile(join(fixture.directory, 'or3.config.json'), 'utf8')).toBe(content);
+  expect((await fixture.readState()).incompleteOperation).toBeUndefined();
+});
+
 // A mixed or contradictory auth profile cannot be certified as the supported
 // Basic/SQLite/filesystem backup merely because its storage selector is fs.
 test('backup refuses an unsupported or inconsistent auth profile before journaling', async () => {
