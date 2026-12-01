@@ -169,9 +169,7 @@ async function loadMessagesInDb(id: string, db: Or3DB): Promise<MultiPaneMessage
     let skippedCount = 0;
 
     for (const msg of msgs) {
-        // Filtering the bulk read here avoids one IndexedDB cursor event per row.
-        if (msg?.deleted) continue;
-        // Fast structural validation
+        // Validate stored rows, then filter tombstones in the same bulk pass.
         if (!isValidMessageRow(msg)) {
             skippedCount++;
             if (import.meta.dev) {
@@ -183,7 +181,7 @@ async function loadMessagesInDb(id: string, db: Or3DB): Promise<MultiPaneMessage
             continue;
         }
 
-        validRows.push(msg);
+        if (!msg.deleted) validRows.push(msg);
     }
 
     validRows.sort((left, right) =>

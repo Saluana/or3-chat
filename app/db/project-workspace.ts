@@ -718,7 +718,7 @@ export async function moveChatProjectRows(scope: WorkspaceOperationScope, thread
     });
     const projects = new Map<string, Project>();
     const threads: Thread[] = [];
-    const placements = (scope.explorerLocal || scope.explorerCloud) && origin && leaving && leaving !== projectId && !origin.parent_thread_id
+    const placements = (scope.explorerLocal || scope.explorerCloud) && leaving && leaving !== projectId && !origin.parent_thread_id
         && (!origin.root_thread_id || origin.root_thread_id === origin.id)
         ? await clearProjectPlacement(scope.db, leaving, { kind: 'chat', item_id: origin.id }) : 0;
     for (const id of moving) {

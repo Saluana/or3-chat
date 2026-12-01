@@ -2836,7 +2836,7 @@
     },
     {
       "source": "app/composables/index.ts",
-      "apiSha256": "8f07a043832d9e15fc31116e53558e3737c4ddd82a92d6f217df4e1b1849e0fd",
+      "apiSha256": "738f7922d18d26de7604e1f403da3e180040d711d59ec4da9ef850c1689d405a",
       "runtime": "client",
       "publicPaths": [
         "~/composables"
@@ -7373,7 +7373,7 @@
               "resolvedReturnType": "UseMultiPaneApi",
               "declaration": {
                 "source": "app/composables/core/useMultiPane.ts",
-                "line": 294,
+                "line": 292,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useMultiPane(\n    options: UseMultiPaneOptions = {}\n): UseMultiPaneApi;"
               }
@@ -7382,7 +7382,7 @@
           "declarations": [
             {
               "source": "app/composables/core/useMultiPane.ts",
-              "line": 294,
+              "line": 292,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useMultiPane(\n    options: UseMultiPaneOptions = {}\n): UseMultiPaneApi;"
             }

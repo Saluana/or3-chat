@@ -187,7 +187,8 @@ export function writeWizardEnvGroup(
     answers: WizardAnswers,
     overrides?: Partial<WizardAnswers>
 ): void {
-    const source = overrides ? { ...answers, ...overrides } : answers;
+    // Saved or imported answers may not have every field in the current catalog.
+    const source: Partial<WizardAnswers> = overrides ? { ...answers, ...overrides } : answers;
     for (const [key, names, kind] of fields[group] as readonly EnvField[]) {
         let value: string | undefined;
         if (kind === 'boolean') {
