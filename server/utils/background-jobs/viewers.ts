@@ -75,14 +75,56 @@ const jobStreams = new Map<string, LiveJobState>();
 const JOB_RECONCILE_LIVE_MS = 1_000;
 const JOB_RECONCILE_FALLBACK_MS = 300;
 
-type JobReconciler = {
+type ReconcileViewer = {
     poll: () => Promise<BackgroundJob | null | undefined>;
-    listeners: Set<(job: BackgroundJob | null, error?: Error) => void>;
+    listener: (job: BackgroundJob | null, error?: Error) => void;
+};
+
+type JobReconciler = {
+    viewers: Set<ReconcileViewer>;
     timer: ReturnType<typeof setTimeout> | null;
     running: boolean;
 };
 
 const jobReconcilers = new Map<string, JobReconciler>();
+
+async function pollJobViewers(jobId: string, current: JobReconciler): Promise<void> {
+    const source = current.viewers.values().next().value;
+    if (!source || current.running) return;
+    current.running = true;
+    let job: BackgroundJob | null | undefined;
+    let failure: Error | undefined;
+    try {
+        job = await source.poll();
+    } catch (error) {
+        job = null;
+        failure = error instanceof Error ? error : new Error(String(error));
+    }
+
+    // Each viewer reads under its own request scope. If that viewer left
+    // during the read, let the next connected viewer supply the snapshot.
+    let terminal = false;
+    if (current.viewers.has(source) && job !== undefined) {
+        terminal = job !== null && job.status !== 'streaming';
+        for (const { listener } of [...current.viewers]) {
+            try {
+                if (failure) listener(null, failure);
+                else listener(job);
+            } catch { /* isolate viewers */ }
+        }
+    }
+    current.running = false;
+    if (jobReconcilers.get(jobId) !== current) return;
+    if (terminal || !current.viewers.size) {
+        jobReconcilers.delete(jobId);
+        return;
+    }
+    const delay = getJobLiveState(jobId)?.status === 'streaming'
+        ? JOB_RECONCILE_LIVE_MS
+        : JOB_RECONCILE_FALLBACK_MS;
+    current.timer = setTimeout(pollJobViewers, delay, jobId, current);
+    if (typeof current.timer.unref === 'function') current.timer.unref();
+}
 
 /** One adaptive provider poller per job, shared by every SSE viewer. */
 export function registerJobReconciler(
@@ -92,53 +134,16 @@ export function registerJobReconciler(
 ): () => void {
     let reconciler = jobReconcilers.get(jobId);
     if (!reconciler) {
-        reconciler = { poll, listeners: new Set(), timer: null, running: false };
+        reconciler = { viewers: new Set(), timer: null, running: false };
         jobReconcilers.set(jobId, reconciler);
     }
-    reconciler.listeners.add(listener);
-
-    const run = async () => {
-        const current = jobReconcilers.get(jobId);
-        if (!current || current.running || current.listeners.size === 0) return;
-        current.running = true;
-        let terminal = false;
-        try {
-            const job = await current.poll();
-            terminal = job != null && job.status !== 'streaming';
-            if (job !== undefined) for (const subscriber of [...current.listeners]) {
-                try { subscriber(job); } catch { /* isolate viewers */ }
-            }
-        } catch (error) {
-            const failure = error instanceof Error ? error : new Error(String(error));
-            for (const subscriber of [...current.listeners]) {
-                try { subscriber(null, failure); } catch { /* isolate viewers */ }
-            }
-        } finally {
-            current.running = false;
-        }
-        if (jobReconcilers.get(jobId) !== current) return;
-        if (terminal || current.listeners.size === 0) {
-            jobReconcilers.delete(jobId);
-            return;
-        }
-        const live = getJobLiveState(jobId);
-        const delay = live?.status === 'streaming'
-            ? JOB_RECONCILE_LIVE_MS
-            : JOB_RECONCILE_FALLBACK_MS;
-        current.timer = setTimeout(() => void run(), delay);
-        if (typeof current.timer.unref === 'function') current.timer.unref();
-    };
-
-    if (!reconciler.running && !reconciler.timer) void run();
-    let disposed = false;
+    const viewer = { poll, listener };
+    reconciler.viewers.add(viewer);
+    if (!reconciler.running && !reconciler.timer) void pollJobViewers(jobId, reconciler);
     return () => {
-        if (disposed) return;
-        disposed = true;
-        const current = jobReconcilers.get(jobId);
-        if (!current) return;
-        current.listeners.delete(listener);
-        if (current.listeners.size === 0) {
-            if (current.timer) clearTimeout(current.timer);
+        if (!reconciler.viewers.delete(viewer)) return;
+        if (reconciler.viewers.size === 0 && jobReconcilers.get(jobId) === reconciler) {
+            if (reconciler.timer) clearTimeout(reconciler.timer);
             jobReconcilers.delete(jobId);
         }
     };
@@ -221,14 +226,14 @@ export function registerJobStream(
 ): () => void {
     const state = ensureJobLiveState(jobId);
     state.listeners.add(listener);
+    updateLiveStateRetention(jobId, state);
 
     let disposed = false;
     return () => {
         if (disposed) return;
         disposed = true;
         state.listeners.delete(listener);
-
-        maybeCleanupJobLiveState(jobId, state);
+        updateLiveStateRetention(jobId, state);
     };
 }
 
@@ -260,18 +265,15 @@ export function initJobLiveState(
     if (options?.reasoningBase !== undefined) {
         state.reasoning = options.reasoningBase;
     }
-    if (state.cleanupTimer) {
-        clearTimeout(state.cleanupTimer);
-        state.cleanupTimer = null;
-    }
-
+    updateLiveStateRetention(jobId, state);
 }
 
-/** A parked worker is no longer producing, but the job is still streaming. */
+/** Release this attempt's producer without changing the durable job status. */
 export function pauseJobLiveState(jobId: string, attempt?: number): void {
     const state = jobStreams.get(jobId);
     if (!state || state.attempt !== attempt) return;
     state.producing = false;
+    updateLiveStateRetention(jobId, state);
 }
 
 /**
@@ -409,9 +411,7 @@ export function emitJobStatus(
     };
 
     broadcastLiveJobEvent(state, event);
-    if (status !== 'streaming') {
-        scheduleCleanup(jobId, state);
-    }
+    updateLiveStateRetention(jobId, state);
 }
 
 function broadcastLiveJobEvent(state: LiveJobState, event: LiveJobEvent): void {
@@ -458,20 +458,21 @@ function ensureJobLiveState(jobId: string): LiveJobState {
     return state;
 }
 
-function scheduleCleanup(jobId: string, state: LiveJobState): void {
+function updateLiveStateRetention(jobId: string, state: LiveJobState): void {
+    if (jobStreams.get(jobId) !== state) return;
+    // A remote or parked job can stay streaming long after this process's
+    // last viewer leaves. Its durable checkpoint owns recovery.
+    if (state.producing || (state.status === 'streaming' && state.listeners.size > 0)) {
+        if (state.cleanupTimer) clearTimeout(state.cleanupTimer);
+        state.cleanupTimer = null;
+        return;
+    }
     if (state.cleanupTimer) return;
     state.cleanupTimer = setTimeout(() => {
         jobStreams.delete(jobId);
-
     }, LIVE_JOB_RETENTION_MS);
 
     if (typeof state.cleanupTimer.unref === 'function') {
         state.cleanupTimer.unref();
     }
-}
-
-function maybeCleanupJobLiveState(jobId: string, state: LiveJobState): void {
-    if (state.listeners.size > 0) return;
-    if (state.status === 'streaming') return;
-    scheduleCleanup(jobId, state);
 }

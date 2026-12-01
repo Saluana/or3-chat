@@ -890,6 +890,9 @@ export async function consumeBackgroundStream(params: {
             /* terminal handling below remains authoritative */
         }
         await terminal.fail(err, normalizedState.iteration);
+    } finally {
+        clearFlushTimer();
+        pauseJobLiveState(params.jobId, attempt);
     }
 }
 
@@ -1044,8 +1047,6 @@ export async function consumeBackgroundStreamWithTools(params: {
         });
     };
 
-    initJobLiveState(params.jobId, { contentBase, reasoningBase, attempt, usage: requestUsage });
-
     const orMessages: unknown[] = Array.isArray(params.body.messages)
         ? params.body.messages.slice()
         : [];
@@ -1193,12 +1194,10 @@ export async function consumeBackgroundStreamWithTools(params: {
                     } catch {
                         // The write may have committed despite a lost acknowledgement.
                         // Yield the worker; recovery will inspect the durable checkpoint.
-                        pauseJobLiveState(params.jobId, attempt);
                         throw createBackgroundJobLeaseLostError();
                     }
                     if (parked) {
                         params.context.execution = checkpoint;
-                        pauseJobLiveState(params.jobId, attempt);
                         return true;
                     }
                     const fresh = await params.provider.getJob(params.jobId, params.context.userId);
@@ -1423,6 +1422,7 @@ export async function consumeBackgroundStreamWithTools(params: {
         requestedTools: tools?.map((tool) => tool.function.name) ?? [],
     });
 
+    initJobLiveState(params.jobId, { contentBase, reasoningBase, attempt, usage: requestUsage });
     try {
         const resumedQueue = params.context.execution?.pendingToolCalls as ToolCall[] | undefined;
         if (resumedQueue?.length) {
@@ -1631,6 +1631,8 @@ export async function consumeBackgroundStreamWithTools(params: {
             /* terminal handling below remains authoritative */
         }
         await terminal.fail(err, normalizedState.iteration);
+    } finally {
+        pauseJobLiveState(params.jobId, attempt);
     }
 }
 

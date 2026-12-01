@@ -5,6 +5,7 @@ import {
     getWorkspaceDb,
     getWorkspaceDbCacheStats,
     setActiveWorkspaceDb,
+    subscribeActiveWorkspaceDb,
 } from '~/db/client';
 import * as cursorManager from '~/core/sync/cursor-manager';
 import * as hookBridge from '~/core/sync/hook-bridge';
@@ -22,6 +23,27 @@ describe('Workspace DB Cache LRU', () => {
             keys.map((key) => Dexie.delete(`or3-db-${key}`))
         );
         vi.restoreAllMocks();
+    });
+
+    it('keeps SSR workspace listeners out of the browser subscription registry', () => {
+        const rendered = vi.fn();
+        vi.stubGlobal('window', undefined);
+        let stop: () => void;
+        try {
+            stop = subscribeActiveWorkspaceDb(rendered);
+        } finally {
+            vi.unstubAllGlobals();
+        }
+        const hydrated = vi.fn();
+        const stopBrowser = subscribeActiveWorkspaceDb(hydrated);
+        try {
+            setActiveWorkspaceDb('ws-hydrated');
+            expect(hydrated).toHaveBeenCalledOnce();
+            expect(rendered).not.toHaveBeenCalled();
+        } finally {
+            stop();
+            stopBrowser();
+        }
     });
 
     it('should retain the previous workspace on switch and cleanup sync singletons', () => {

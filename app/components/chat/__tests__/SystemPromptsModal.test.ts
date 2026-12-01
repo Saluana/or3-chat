@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import { ref } from 'vue';
+import { Editor } from '@tiptap/vue-3';
 import SystemPromptsModal from '../SystemPromptsModal.vue';
+import PromptEditor from '../../prompts/PromptEditor.vue';
 
 const promptState = vi.hoisted(() => ({
     prompts: [
@@ -49,6 +51,7 @@ const updatePrompt = vi.hoisted(() =>
 
 vi.mock('~/db/prompts', () => ({
     listPrompts: vi.fn(async () => structuredClone(promptState.prompts)),
+    getPrompt: vi.fn(async (id: string) => structuredClone(promptState.prompts.find(row => row.id === id))),
     createPrompt: vi.fn(),
     softDeletePrompt: vi.fn(),
     updatePrompt,
@@ -137,6 +140,29 @@ describe('SystemPromptsModal', () => {
     beforeEach(() => {
         updatePrompt.mockClear();
         promptState.prompts[0]!.favorite = false;
+    });
+
+    it('destroys the prompt editor even when the user closes it during mount', async () => {
+        const attached = vi.spyOn(Editor.prototype, 'mount');
+        const open = () => mount(PromptEditor, {
+            props: { promptId: 'prompt-1' },
+            global: { stubs: { ...stubs, UTooltip: true } },
+        });
+        try {
+            const first = open();
+            await flushPromises();
+            expect(first.get('[aria-label="System prompt instructions"]').text()).toBe('Build an adventure');
+            first.unmount();
+            open().unmount();
+            await flushPromises();
+            expect(attached.mock.contexts.length).toBeGreaterThan(0);
+            expect(attached.mock.contexts.every(editor => editor instanceof Editor && editor.isDestroyed)).toBe(true);
+        } finally {
+            for (const editor of attached.mock.contexts) {
+                if (editor instanceof Editor && !editor.isDestroyed) editor.destroy();
+            }
+            attached.mockRestore();
+        }
     });
 
     it('renders the library with tag filters and content previews', async () => {

@@ -1,6 +1,58 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { applyThemeBackgrounds } from '../backgrounds';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import {
+    applyThemeBackgrounds, createThemeBackgroundTokenResolver,
+    invalidateBackgroundToken, revokeBackgroundBlobs,
+} from '../backgrounds';
 import type { ThemeBackgrounds } from '~/theme/_shared/types';
+import { getFileBlob } from '~/db/files';
+
+vi.mock('~/db/files', () => ({ getFileBlob: vi.fn() }));
+
+describe('file-backed theme images', () => {
+    const token = 'internal-file://wallpaper';
+    beforeEach(() => {
+        let next = 0;
+        vi.stubGlobal('URL', {
+            createObjectURL: vi.fn(() => `blob:image-${++next}`),
+            revokeObjectURL: vi.fn(),
+        });
+    });
+    afterEach(() => {
+        revokeBackgroundBlobs();
+        vi.unstubAllGlobals();
+        vi.mocked(getFileBlob).mockReset();
+    });
+
+    it('shares one revocable URL across concurrent layer and preview reads', async () => {
+        vi.mocked(getFileBlob).mockResolvedValue(new Blob(['image']));
+        const [layer, preview] = await Promise.all([
+            createThemeBackgroundTokenResolver()(token),
+            createThemeBackgroundTokenResolver()(token),
+        ]);
+        expect(layer).toMatch(/^blob:/);
+        expect(preview).toBe(layer);
+        expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
+        revokeBackgroundBlobs();
+        expect(URL.revokeObjectURL).toHaveBeenCalledWith(layer);
+    });
+
+    it.each(['image', 'all'])('drops a pending read after invalidating %s without replacing its successor', async (what) => {
+        let finish!: (blob: Blob) => void;
+        vi.mocked(getFileBlob)
+            .mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))
+            .mockResolvedValueOnce(new Blob(['current']));
+        const resolve = createThemeBackgroundTokenResolver();
+        const old = resolve(token);
+        if (what === 'image') invalidateBackgroundToken('wallpaper');
+        else revokeBackgroundBlobs();
+        const current = await resolve(token);
+        expect(current).toMatch(/^blob:/);
+        finish(new Blob(['old']));
+        await expect(old).resolves.toBeNull();
+        await expect(resolve(token)).resolves.toBe(current);
+        expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
+    });
+});
 
 describe('Theme Backgrounds', () => {
     const mockResolveToken = async (token: string) =>

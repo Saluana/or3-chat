@@ -524,10 +524,7 @@ import { useIcon } from '~/composables/useIcon';
 import { useOr3Config } from '~/composables/useOr3Config';
 import { useResponsiveState } from '~/composables/core/useResponsiveState';
 import { usePaneResizeController } from '~/composables/core/usePaneResizeController';
-import {
-    setGlobalSidebarLayoutApi,
-    type SidebarLayoutApi,
-} from '~/utils/sidebarLayoutApi';
+import { setGlobalSidebarLayoutApi } from '~/utils/sidebarLayoutApi';
 import {
     setWorkspaceResourceNavigationApi,
     type WorkspaceResourceNavigationResult,
@@ -2355,6 +2352,7 @@ watch(systemPromptsModalOpen, (open) => {
 let disposePaletteHostContext: (() => void) | null = null;
 let disposeWorkspaceTabPaletteProvider: (() => void) | null = null;
 let disposeWorkspaceResourceNavigation: (() => void) | null = null;
+let disposeSidebarLayout: (() => void) | null = null;
 let disposeCorePaletteCommands: (() => void) | null = null;
 let paletteHostActive = false;
 
@@ -2426,6 +2424,16 @@ async function openNewProjectModal() {
 function activatePaletteHost(consumeDeepLink = true) {
     if (paletteHostActive) return;
     paletteHostActive = true;
+    disposeSidebarLayout = setGlobalSidebarLayoutApi({
+        close: () => layoutRef.value?.close(),
+        open: () => layoutRef.value?.expand(),
+        toggleCollapse: () => layoutRef.value?.toggle(),
+        expand: () => layoutRef.value?.expand(),
+        isMobile: () => isMobile.value,
+        closeSidebarIfMobile: () => {
+            if (isMobile.value) layoutRef.value?.close();
+        },
+    });
     disposeWorkspaceResourceNavigation?.();
     disposeWorkspaceResourceNavigation = setWorkspaceResourceNavigationApi({
         canOpenInNewTab: () => workspaceTabsEnabled.value,
@@ -2512,6 +2520,8 @@ function activatePaletteHost(consumeDeepLink = true) {
 function deactivatePaletteHost() {
     if (!paletteHostActive) return;
     paletteHostActive = false;
+    disposeSidebarLayout?.();
+    disposeSidebarLayout = null;
     disposeCorePaletteCommands?.();
     disposeCorePaletteCommands = null;
     disposePaletteHostContext?.();
@@ -2802,25 +2812,6 @@ onMounted(async () => {
         // Never leave the blank chat hidden if restoring the saved tabs fails.
         document.documentElement.removeAttribute('data-or3-tab-restore');
     }
-
-    // Expose sidebar layout API globally for plugins
-    const sidebarLayoutApi: SidebarLayoutApi = {
-        close: () => (layoutRef.value as any)?.close?.(),
-        // expand() opens on mobile and uncollapses on desktop — safer than open-only.
-        open: () => (layoutRef.value as any)?.expand?.(),
-        toggleCollapse: () => (layoutRef.value as any)?.toggle?.(),
-        expand: () => (layoutRef.value as any)?.expand?.(),
-        isMobile: () => isMobile.value,
-        closeSidebarIfMobile: () => {
-            if (isMobile.value) (layoutRef.value as any)?.close?.();
-        },
-    };
-    setGlobalSidebarLayoutApi(sidebarLayoutApi);
-});
-
-onUnmounted(() => {
-    // Clean up global API on unmount
-    setGlobalSidebarLayoutApi(undefined);
 });
 
 // --------------- Shortcuts ---------------

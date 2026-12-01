@@ -629,7 +629,7 @@
                     "category": "Using Cloud",
                     "categoryOrder": 1,
                     "order": 4,
-                    "summary": "Understand server-side jobs, optional tool round limits, browser and server requirements for delegated chats, retained tool results, incremental text and reasoning polling, output-limit continuation, and recovery after detachment."
+                    "summary": "Understand server-side jobs, optional tool round limits, browser and server requirements for delegated chats, retained tool results, incremental text and reasoning polling, in-memory stream retention, output-limit continuation, and recovery after detachment."
                 },
                 {
                     "name": "notifications.md",
