@@ -327,7 +327,7 @@ import { formatShortcut, isApplePlatform } from '~/utils/keyboard-shortcuts';
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, toRef, watch } from 'vue';
 import { useCachedViewActivity } from '~/composables/core/useCachedViewActivity';
 import { onClickOutside, useDebounceFn } from '@vueuse/core';
-import { getSchema, isTextSelection } from '@tiptap/core';
+import { getSchema, isTextSelection, type ChainedCommands } from '@tiptap/core';
 import type { BubbleMenuPluginProps } from '@tiptap/extension-bubble-menu';
 import { downloadBlob } from '~/utils/download-blob';
 import { MAX_SYNC_PAYLOAD_BYTES, sanitizePayloadForSync } from '~~/shared/sync/sanitize';
@@ -1457,112 +1457,60 @@ function shortcut(key: string, shift = false): string {
     return formatShortcut(key, { shift, apple: appleShortcuts.value });
 }
 
+function editorCommand(apply: (chain: ChainedCommands) => ChainedCommands) {
+    return () => {
+        const current = editor.value;
+        if (current) return apply(current.chain().focus()).run();
+    };
+}
+
+function toggleTool(
+    id: string, label: string, icon: string, activeName: string,
+    apply: (chain: ChainedCommands) => ChainedCommands
+) {
+    return {
+        id, label, icon,
+        active: () => editor.value?.isActive(activeName) ?? false,
+        run: editorCommand(apply),
+    };
+}
+
 const formatButtons = computed<DocumentToolbarItem[]>(() => [
-    {
-        id: 'bold',
-        icon: icons.bold,
-        label: `Bold (${shortcut('b')})`,
-        active: () => editor.value?.isActive('bold') ?? false,
-        run: () => editor.value?.chain().focus().toggleBold().run(),
-    },
-    {
-        id: 'italic',
-        icon: icons.italic,
-        label: `Italic (${shortcut('i')})`,
-        active: () => editor.value?.isActive('italic') ?? false,
-        run: () => editor.value?.chain().focus().toggleItalic().run(),
-    },
-    {
-        id: 'underline',
-        icon: icons.underline,
-        label: `Underline (${shortcut('u')})`,
-        active: () => editor.value?.isActive('underline') ?? false,
-        run: () => editor.value?.chain().focus().toggleUnderline().run(),
-    },
-    {
-        id: 'strike',
-        icon: icons.strike,
-        label: 'Strikethrough',
-        active: () => editor.value?.isActive('strike') ?? false,
-        run: () => editor.value?.chain().focus().toggleStrike().run(),
-    },
-    {
-        id: 'code',
-        icon: icons.code,
-        label: 'Inline code',
-        active: () => editor.value?.isActive('code') ?? false,
-        run: () => editor.value?.chain().focus().toggleCode().run(),
-    },
-    {
-        id: 'link',
-        icon: icons.link,
-        label: 'Link',
-        active: () => editor.value?.isActive('link') ?? false,
-        run: editLink,
-    },
+    toggleTool('bold', `Bold (${shortcut('b')})`, icons.bold, 'bold', chain => chain.toggleBold()),
+    toggleTool('italic', `Italic (${shortcut('i')})`, icons.italic, 'italic', chain => chain.toggleItalic()),
+    toggleTool('underline', `Underline (${shortcut('u')})`, icons.underline, 'underline', chain => chain.toggleUnderline()),
+    toggleTool('strike', 'Strikethrough', icons.strike, 'strike', chain => chain.toggleStrike()),
+    toggleTool('code', 'Inline code', icons.code, 'code', chain => chain.toggleCode()),
+    { id: 'link', label: 'Link', icon: icons.link, active: () => editor.value?.isActive('link') ?? false, run: editLink },
 ]);
 /** Compact panes keep B/I/U in the scroll rail; advanced marks stay in overflow. */
 const visibleFormatButtons = computed(() =>
     isCompactToolbar.value ? formatButtons.value.slice(0, 3) : formatButtons.value
 );
-const insertButtons = computed<DocumentToolbarItem[]>(() => [
-    {
-        id: 'bullet',
-        icon: icons.bulletList,
-        label: 'Bullet list',
-        active: () => editor.value?.isActive('bulletList') ?? false,
-        run: () => editor.value?.chain().focus().toggleBulletList().run(),
-    },
-    {
-        id: 'ordered',
-        icon: icons.orderedList,
-        label: 'Numbered list',
-        active: () => editor.value?.isActive('orderedList') ?? false,
-        run: () => editor.value?.chain().focus().toggleOrderedList().run(),
-    },
-    {
-        id: 'tasks',
-        icon: icons.taskList,
-        label: 'Task list',
-        active: () => editor.value?.isActive('taskList') ?? false,
-        run: () => editor.value?.chain().focus().toggleTaskList().run(),
-    },
-    {
-        id: 'quote',
-        icon: icons.quote,
-        label: 'Quote',
-        active: () => editor.value?.isActive('blockquote') ?? false,
-        run: () => editor.value?.chain().focus().toggleBlockquote().run(),
-    },
-]);
-const imageInsertButton = computed<DocumentToolbarItem>(() => ({
-    id: 'image',
-    icon: icons.image,
-    label: 'Image',
-    run: () => imageInput.value?.click(),
+
+// The toolbar and slash menu invoke the same insert actions in different orders.
+const insertTools = computed(() => ({
+    bullet: toggleTool('bullet', 'Bullet list', icons.bulletList, 'bulletList', chain => chain.toggleBulletList()),
+    ordered: toggleTool('ordered', 'Numbered list', icons.orderedList, 'orderedList', chain => chain.toggleOrderedList()),
+    tasks: toggleTool('tasks', 'Task list', icons.taskList, 'taskList', chain => chain.toggleTaskList()),
+    quote: toggleTool('quote', 'Quote', icons.quote, 'blockquote', chain => chain.toggleBlockquote()),
+    image: { id: 'image', label: 'Image', icon: icons.image, run: () => imageInput.value?.click() },
+    codeBlock: { id: 'codeblock', label: 'Code block', icon: icons.codeBlock, run: editorCommand(chain => chain.toggleCodeBlock()) },
+    divider: { id: 'divider', label: 'Divider', icon: icons.divider, run: editorCommand(chain => chain.setHorizontalRule()) },
+    table: { id: 'table', label: 'Table', icon: icons.table, run: openTableDialog },
 }));
-/** Notion/Docs-style essentials in the horizontally scrollable compact rail. */
-const compactQuickInsertButtons = computed<DocumentToolbarItem[]>(() => [
-    insertButtons.value[0]!,
-    insertButtons.value[1]!,
-    imageInsertButton.value,
-]);
-const overflowButtons = computed<DocumentToolbarItem[]>(() => [
-    {
-        id: 'codeblock',
-        icon: icons.codeBlock,
-        label: 'Code block',
-        run: () => editor.value?.chain().focus().toggleCodeBlock().run(),
-    },
-    {
-        id: 'divider',
-        icon: icons.divider,
-        label: 'Divider',
-        run: () => editor.value?.chain().focus().setHorizontalRule().run(),
-    },
-    { id: 'table', icon: icons.table, label: 'Table', run: openTableDialog },
-    imageInsertButton.value,
-]);
+const insertButtons = computed(() => {
+    const { bullet, ordered, tasks, quote } = insertTools.value;
+    return [bullet, ordered, tasks, quote];
+});
+const compactQuickInsertButtons = computed<DocumentToolbarItem[]>(() => {
+    const { bullet, ordered, image } = insertTools.value;
+    return [bullet, ordered, image];
+});
+const overflowButtons = computed<DocumentToolbarItem[]>(() => {
+    const { codeBlock, divider, table, image } = insertTools.value;
+    return [codeBlock, divider, table, image];
+});
 const mobileHeadingLabel = computed(() => {
     const current = DOCUMENT_BLOCK_TYPE_ITEMS.find(
         (item) => item.value === activeBlock.value
@@ -1727,78 +1675,21 @@ function onImageInput(event: Event) {
     input.value = '';
 }
 
-const slashCommands = computed(() => [
-    {
-        id: 'text',
-        label: 'Text',
-        description: 'Plain paragraph',
-        icon: icons.text,
-        run: () => editor.value?.chain().focus().setParagraph().run(),
-    },
-    {
-        id: 'h1',
-        label: 'Heading 1',
-        description: 'Large section heading',
-        icon: icons.heading1,
-        run: () => editor.value?.chain().focus().setHeading({ level: 1 }).run(),
-    },
-    {
-        id: 'h2',
-        label: 'Heading 2',
-        description: 'Medium section heading',
-        icon: icons.heading2,
-        run: () => editor.value?.chain().focus().setHeading({ level: 2 }).run(),
-    },
-    {
-        id: 'task',
-        label: 'Task list',
-        description: 'Track action items',
-        icon: icons.taskList,
-        run: () => editor.value?.chain().focus().toggleTaskList().run(),
-    },
-    {
-        id: 'bullet',
-        label: 'Bullet list',
-        description: 'Create a simple list',
-        icon: icons.bulletList,
-        run: () => editor.value?.chain().focus().toggleBulletList().run(),
-    },
-    {
-        id: 'quote',
-        label: 'Quote',
-        description: 'Emphasize a passage',
-        icon: icons.quote,
-        run: () => editor.value?.chain().focus().toggleBlockquote().run(),
-    },
-    {
-        id: 'code',
-        label: 'Code block',
-        description: 'Write formatted code',
-        icon: icons.codeBlock,
-        run: () => editor.value?.chain().focus().toggleCodeBlock().run(),
-    },
-    {
-        id: 'table',
-        label: 'Table',
-        description: 'Insert a custom-size table',
-        icon: icons.table,
-        run: openTableDialog,
-    },
-    {
-        id: 'image',
-        label: 'Image',
-        description: 'Upload an offline-first image',
-        icon: icons.image,
-        run: () => imageInput.value?.click(),
-    },
-    {
-        id: 'divider',
-        label: 'Divider',
-        description: 'Separate sections',
-        icon: icons.divider,
-        run: () => editor.value?.chain().focus().setHorizontalRule().run(),
-    },
-]);
+const slashCommands = computed(() => {
+    const tools = insertTools.value;
+    return [
+        { id: 'text', label: 'Text', description: 'Plain paragraph', icon: icons.text, run: editorCommand(chain => chain.setParagraph()) },
+        { id: 'h1', label: 'Heading 1', description: 'Large section heading', icon: icons.heading1, run: editorCommand(chain => chain.setHeading({ level: 1 })) },
+        { id: 'h2', label: 'Heading 2', description: 'Medium section heading', icon: icons.heading2, run: editorCommand(chain => chain.setHeading({ level: 2 })) },
+        { ...tools.tasks, id: 'task', description: 'Track action items' },
+        { ...tools.bullet, description: 'Create a simple list' },
+        { ...tools.quote, description: 'Emphasize a passage' },
+        { ...tools.codeBlock, id: 'code', description: 'Write formatted code' },
+        { ...tools.table, description: 'Insert a custom-size table' },
+        { ...tools.image, description: 'Upload an offline-first image' },
+        { ...tools.divider, description: 'Separate sections' },
+    ];
+});
 const filteredSlashCommands = computed(() => slashCommands.value.filter((command) => `${command.label} ${command.description}`.toLowerCase().includes(slashQuery.value)).slice(0, 8));
 
 function runSlashCommand(command: (typeof slashCommands.value)[number]) {

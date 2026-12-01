@@ -8,9 +8,9 @@
  * - Checks for valid admin JWT cookie
  * - Returns the admin "kind" (e.g. super_admin, workspace_admin)
  */
-import { defineEventHandler, createError } from 'h3';
+import { defineEventHandler } from 'h3';
 import { requireAdminApiContext } from '../../../admin/api';
-import { isAdminEnabled } from '../../../utils/admin/is-admin-enabled';
+import { requireAdminEnabled } from '../../../utils/admin/is-admin-enabled';
 
 /**
  * GET /api/admin/auth/session
@@ -27,12 +27,7 @@ import { isAdminEnabled } from '../../../utils/admin/is-admin-enabled';
  * - Initial app hydration
  */
 export default defineEventHandler(async (event) => {
-    if (!isAdminEnabled(event)) {
-        throw createError({
-            statusCode: 404,
-            statusMessage: 'Not Found',
-        });
-    }
+    requireAdminEnabled(event);
 
     const context = await requireAdminApiContext(event, {
         ownerOnly: true,

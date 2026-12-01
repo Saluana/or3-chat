@@ -1,7 +1,7 @@
 import { checkExplorerPage } from '../../utils/sync/explorer-capability';
-import { requireHistoryCapability, checkHistory, assertHistoryResponse } from '../../utils/sync/history-incarnation';
+import { checkHistory, assertHistoryResponse } from '../../utils/sync/history-incarnation';
 import { classifyPullPage } from '../../utils/sync/unavailable-records';
-import { observeSyncRequest } from '../../sync/observations';
+import { defineSyncDataHandler } from '../../sync/gateway/data-handler';
 import { hasWorkspaceItemSemantics } from "~~/shared/posts/workspace-item-capability";
 import { requireWorkspaceItemCapability } from "../../utils/sync/workspace-item-capability";
 /**
@@ -16,25 +16,14 @@ import { requireWorkspaceItemCapability } from "../../utils/sync/workspace-item-
  * - Dispatches to registered SyncGatewayAdapter.
  * - Returns changes + new global cursor (server version).
  */
-import { defineEventHandler, createError, setResponseHeader } from 'h3';
+import { createError } from 'h3';
 import {
     PullRequestSchema,
     PullResponseSchema,
     getPullResponseContractError,
 } from '~~/shared/sync/schemas';
-import { resolveSessionContext } from '../../auth/session';
-import { requireCan } from '../../auth/can';
-import { isSsrAuthEnabled } from '../../utils/auth/is-ssr-auth-enabled';
-import { isSyncEnabled } from '../../utils/sync/is-sync-enabled';
 import { getActiveSyncGatewayAdapter } from '../../sync/gateway/registry';
-import {
-    checkSyncRateLimit,
-    recordSyncRequest,
-    getSyncRateLimitStats,
-} from '../../utils/sync/rate-limiter';
-import { enforceRateLimit } from '../../utils/rate-limit/enforce';
-import { setNoCacheHeaders } from '../../utils/headers';
-import { readLimitedJsonBody } from '../../utils/security/limited-json-body';
+import { recordSyncRequest } from '../../utils/sync/rate-limiter';
 import {
     isGenericFileMetaPayload,
     requireFileKindCapability,
@@ -56,91 +45,52 @@ const MAX_SYNC_PULL_REQUEST_BYTES = 8 * 1024;
  * Security:
  * - Leaking change logs leaks data; strictly gated by `workspace.read`.
  */
-export default defineEventHandler(async (event) => {
-    if (!isSsrAuthEnabled(event) || !isSyncEnabled(event)) {
-        throw createError({ statusCode: 404, statusMessage: 'Not Found' });
+export default defineSyncDataHandler('pull', PullRequestSchema, MAX_SYNC_PULL_REQUEST_BYTES, async (event, request, userId) => {
+    recordSyncRequest(userId, 'sync:pull');
+
+    const adapter = getActiveSyncGatewayAdapter();
+    if (!adapter) {
+        throw createError({ statusCode: 500, statusMessage: 'Sync adapter not configured' });
     }
 
-    // Prevent caching of sensitive sync data
-    setNoCacheHeaders(event);
-
-    const body: unknown = await readLimitedJsonBody(
-        event,
-        MAX_SYNC_PULL_REQUEST_BYTES
+    const history = await checkHistory(event, adapter, request, true);
+    const page = await adapter.pull(event, request);
+    assertHistoryResponse(page.historyIncarnation, history);
+    if (request.historyIncarnation !== history &&
+        (!page.requiresSnapshot || page.changes.length || page.unavailable?.length || page.hasMore || page.nextCursor !== request.cursor)) {
+        throw createError({ statusCode: 502, statusMessage: 'Invalid history discovery envelope' });
+    }
+    const result = PullResponseSchema.safeParse(
+        await classifyPullPage(event, adapter, request, page)
     );
-    requireHistoryCapability(body);
-    const parsed = PullRequestSchema.safeParse(body);
-    if (!parsed.success) {
-        throw createError({ statusCode: 400, statusMessage: 'Invalid pull request' });
+    if (!result.success) {
+        throw createError({
+            statusCode: 502,
+            statusMessage: 'Invalid pull response',
+        });
     }
 
-    const session = await resolveSessionContext(event);
-    if (!session.authenticated || !session.user || !session.workspace) {
-        throw createError({ statusCode: 401, statusMessage: 'Unauthorized' });
+    if (getPullResponseContractError(request, result.data)) {
+        throw createError({
+            statusCode: 502,
+            statusMessage: 'Invalid pull response',
+        });
     }
 
-    requireCan(session, 'workspace.read', {
-        kind: 'workspace',
-        id: parsed.data.scope.workspaceId,
-    });
+    // Validate the complete page before returning it. An older reader must
+    // receive an explicit update boundary instead of a partially applicable
+    // change list containing the new generic file kind.
+    if (result.data.changes.some((change) =>
+        change.op === 'put' &&
+        isGenericFileMetaPayload(change.tableName, change.payload)
+    )) {
+        requireFileKindCapability(request.fileKindCapability);
+    }
 
-    const userId = session.user.id;
-    return await observeSyncRequest(event, userId, parsed.data.scope.workspaceId, 'pull', async () => {
-        const rateLimitResult = checkSyncRateLimit(userId, 'sync:pull');
-        enforceRateLimit(event, rateLimitResult);
+    if (result.data.changes.some(change =>
+        hasWorkspaceItemSemantics(change.tableName, change.payload)
+    )) requireWorkspaceItemCapability(request.workspaceItemCapability);
 
-        const stats = getSyncRateLimitStats(userId, 'sync:pull');
-        if (stats) {
-            setResponseHeader(event, 'X-RateLimit-Limit', String(stats.limit));
-            setResponseHeader(event, 'X-RateLimit-Remaining', String(stats.remaining));
-        }
-
-        recordSyncRequest(userId, 'sync:pull');
-
-        const adapter = getActiveSyncGatewayAdapter();
-        if (!adapter) {
-            throw createError({ statusCode: 500, statusMessage: 'Sync adapter not configured' });
-        }
-
-        const history = await checkHistory(event, adapter, parsed.data, true);
-        const page = await adapter.pull(event, parsed.data);
-        assertHistoryResponse(page.historyIncarnation, history);
-        if (parsed.data.historyIncarnation !== history &&
-            (!page.requiresSnapshot || page.changes.length || page.unavailable?.length || page.hasMore || page.nextCursor !== parsed.data.cursor)) {
-            throw createError({ statusCode: 502, statusMessage: 'Invalid history discovery envelope' });
-        }
-        const result = PullResponseSchema.safeParse(
-            await classifyPullPage(event, adapter, parsed.data, page)
-        );
-        if (!result.success) {
-            throw createError({
-                statusCode: 502,
-                statusMessage: 'Invalid pull response',
-            });
-        }
-
-        if (getPullResponseContractError(parsed.data, result.data)) {
-            throw createError({
-                statusCode: 502,
-                statusMessage: 'Invalid pull response',
-            });
-        }
-
-        // Validate the complete page before returning it. An older reader must
-        // receive an explicit update boundary instead of a partially applicable
-        // change list containing the new generic file kind.
-        if (result.data.changes.some((change) =>
-            change.op === 'put' &&
-            isGenericFileMetaPayload(change.tableName, change.payload)
-        )) {
-            requireFileKindCapability(parsed.data.fileKindCapability);
-        }
-
-        if (result.data.changes.some(change =>
-            hasWorkspaceItemSemantics(change.tableName, change.payload)
-        )) requireWorkspaceItemCapability(parsed.data.workspaceItemCapability);
-
-        checkExplorerPage(parsed.data.explorerCapability, result.data.changes, result.data.unavailable ?? []);
-        return result.data;
-    });
+    checkExplorerPage(request.explorerCapability, result.data.changes, result.data.unavailable ?? []);
+    return result.data;
 });

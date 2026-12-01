@@ -121,6 +121,7 @@ import { ref, computed, watch, defineAsyncComponent } from 'vue';
 import { useProjectsCrud } from '~/composables/projects/useProjectsCrud';
 import { useCommandPalette } from '~/composables/search/useCommandPalette';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
+import { useSidebarThemeProps } from '~/composables/sidebar/useSidebarThemeProps';
 import { createSidebarModalProps } from '~/components/sidebar/modalProps';
 import { useIcon } from '~/composables/useIcon';
 import { formatShortcut } from '~/utils/keyboard-shortcuts';
@@ -240,31 +241,7 @@ const searchClearButtonProps = computed(() => {
     };
 });
 
-const sidebarProjectSelectOverrides = useThemeOverrides({
-    component: 'selectmenu',
-    context: 'sidebar',
-    identifier: 'sidebar.project-select',
-    isNuxtUI: true,
-});
-
-const sidebarProjectSelectProps = computed(() => {
-    const overrideValue =
-        (sidebarProjectSelectOverrides.value as Record<string, any>) || {};
-    const mergedClass = ['w-full', overrideValue.class || '']
-        .filter(Boolean)
-        .join(' ');
-
-    return {
-        ...overrideValue,
-        class: mergedClass,
-    };
-});
-
-const sidebarFormFieldProps = useThemeOverrides({
-    component: 'formField',
-    context: 'sidebar',
-    isNuxtUI: true,
-});
+const { projectSelect: sidebarProjectSelectProps, formField: sidebarFormFieldProps } = useSidebarThemeProps();
 
 // Direct focus support for external callers
 const searchInputWrapper = ref<any | null>(null);

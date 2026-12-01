@@ -108,10 +108,7 @@ export async function verifyPublicApplication(baseUrl: URL, credentials: { email
     body: JSON.stringify({ email, password }),
   });
   if (signIn.status !== 200) throw new Error(`Public Basic Auth sign-in returned HTTP ${signIn.status}.`);
-  const responseHeaders = signIn.headers as { getSetCookie?: () => string[] };
-  const setCookies = responseHeaders.getSetCookie?.() ?? [signIn.headers.get('set-cookie')].filter((value): value is string => Boolean(value));
-  const cookie = setCookies.map((value) => value.split(';', 1)[0]).join('; ');
-  if (!cookie) throw new Error('Public Basic Auth sign-in did not set a session cookie.');
+  const cookie = responseCookie(signIn, 'Public Basic Auth sign-in');
 
   try {
     const session = await verificationJson(baseUrl, '/api/auth/session', { cookie });
@@ -138,6 +135,31 @@ export async function verifyPublicApplication(baseUrl: URL, credentials: { email
       randomBytes(8),
     ]);
     const hash = `sha256:${createHash('sha256').update(probeBytes).digest('hex')}`;
+    async function syncFileMetadata(operation: 'put' | 'delete', storageId: string) {
+      const clock = Date.now();
+      const opId = randomUUID();
+      const deviceId = 'or3-cloud-verification';
+      const result = await verificationJson(baseUrl, '/api/sync/push', {
+        cookie,
+        body: {
+          scope: { workspaceId }, ...syncIdentity,
+          ops: [{
+            id: `or3-verification-${opId}`, tableName: 'file_meta', operation, pk: hash,
+            payload: operation === 'delete' ? { hash } : {
+              hash, kind: 'image', mime_type: 'image/png', size_bytes: probeBytes.length,
+              storage_id: storageId, name: 'or3-production-verification.png', deleted: false,
+              created_at: clock, updated_at: clock, clock,
+            },
+            stamp: { deviceId, opId, hlc: `${String(clock).padStart(13, '0')}:0000:${deviceId}`, clock },
+            createdAt: clock, attempts: 0, status: 'pending',
+          }],
+        },
+      });
+      if (result.historyIncarnation !== historyIncarnation || result.results?.[0]?.success !== true) {
+        const action = operation === 'delete' ? 'cleanup' : 'sync';
+        throw new Error(`Filesystem verification metadata ${action} failed: ${JSON.stringify(result)}`);
+      }
+    }
     let storageId: string | undefined;
     let metadataAttempted = false;
     let physicalCleanupDeferred = false;
@@ -177,44 +199,7 @@ export async function verifyPublicApplication(baseUrl: URL, credentials: { email
           kind: 'image',
         },
       });
-      const metadataCreatedAt = Date.now();
-      const metadataOpId = randomUUID();
-      const pushed = await verificationJson(baseUrl, '/api/sync/push', {
-        cookie,
-        body: {
-          scope: { workspaceId }, ...syncIdentity,
-          ops: [{
-            id: `or3-verification-${metadataOpId}`,
-            tableName: 'file_meta',
-            operation: 'put',
-            pk: hash,
-            payload: {
-              hash,
-              kind: 'image',
-              mime_type: 'image/png',
-              size_bytes: probeBytes.length,
-              storage_id: storageId,
-              name: 'or3-production-verification.png',
-              deleted: false,
-              created_at: metadataCreatedAt,
-              updated_at: metadataCreatedAt,
-              clock: metadataCreatedAt,
-            },
-            stamp: {
-              deviceId: 'or3-cloud-verification',
-              opId: metadataOpId,
-              hlc: `${String(metadataCreatedAt).padStart(13, '0')}:0000:or3-cloud-verification`,
-              clock: metadataCreatedAt,
-            },
-            createdAt: metadataCreatedAt,
-            attempts: 0,
-            status: 'pending',
-          }],
-        },
-      });
-      if (pushed.historyIncarnation !== historyIncarnation || pushed.results?.[0]?.success !== true) {
-        throw new Error(`Filesystem verification metadata sync failed: ${JSON.stringify(pushed)}`);
-      }
+      await syncFileMetadata('put', storageId);
       const downloadGrant = await verificationJson(baseUrl, '/api/storage/presign-download', {
         cookie,
         body: { workspace_id: workspaceId, hash, storage_id: storageId, disposition: 'attachment' },
@@ -227,35 +212,7 @@ export async function verifyPublicApplication(baseUrl: URL, credentials: { email
     } finally {
       if (storageId) {
         // Canonical tombstoning must succeed before requesting any physical deletion.
-        if (metadataAttempted) {
-          const metadataDeleteAt = Date.now();
-          const metadataDeleteOpId = randomUUID();
-          const deleted = await verificationJson(baseUrl, '/api/sync/push', {
-            cookie,
-            body: {
-              scope: { workspaceId }, ...syncIdentity,
-              ops: [{
-                id: `or3-verification-${metadataDeleteOpId}`,
-                tableName: 'file_meta',
-                operation: 'delete',
-                pk: hash,
-                payload: { hash },
-                stamp: {
-                  deviceId: 'or3-cloud-verification',
-                  opId: metadataDeleteOpId,
-                  hlc: `${String(metadataDeleteAt).padStart(13, '0')}:0000:or3-cloud-verification`,
-                  clock: metadataDeleteAt,
-                },
-                createdAt: metadataDeleteAt,
-                attempts: 0,
-                status: 'pending',
-              }],
-            },
-          });
-          if (deleted.historyIncarnation !== historyIncarnation || deleted.results?.[0]?.success !== true) {
-            throw new Error(`Filesystem verification metadata cleanup failed: ${JSON.stringify(deleted)}`);
-          }
-        }
+        if (metadataAttempted) await syncFileMetadata('delete', storageId);
         const deletion = await verificationJson(baseUrl, '/api/storage/delete', {
           cookie,
           body: { workspace_id: workspaceId, hash, storage_id: storageId },

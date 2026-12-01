@@ -46,6 +46,7 @@ import {
     parseReleaseMetadata,
     recordedQuarantineRefusal,
     type RegistryTrustRoot,
+    type ScopedQuarantine,
     type ReleaseMetadataDocument,
     type ReleaseMetadataExpectation,
     type ReleaseMetadataRefusal,
@@ -60,6 +61,8 @@ import {
     verifyReleaseMetadataSignature,
 } from './release-verify';
 import type { AcceptedAdvisoryCheckpoint } from './registry-state';
+
+type QuarantineLedger = Readonly<Record<string, Omit<ScopedQuarantine, 'releaseId'>>>;
 
 export interface RegistryClientOptions {
     readonly registryOrigin: string;
@@ -88,41 +91,9 @@ export interface RegistryClientOptions {
      * so a decision made by another resolve is visible here immediately, and
      * consulted independently of the advisory cursor.
      */
-    readonly quarantinedReleases?: () =>
-        | Readonly<
-              Record<
-                  string,
-                  {
-                      readonly pluginId: string;
-                      readonly version: string;
-                      readonly sequence: number;
-                      readonly reason: string;
-                  }
-              >
-          >
-        | Promise<
-              Readonly<
-                  Record<
-                      string,
-                      {
-                          readonly pluginId: string;
-                          readonly version: string;
-                          readonly sequence: number;
-                          readonly reason: string;
-                      }
-                  >
-              >
-          >;
+    readonly quarantinedReleases?: () => QuarantineLedger | Promise<QuarantineLedger>;
     /** Persist verified quarantine decisions for individual releases. */
-    readonly recordQuarantines?: (
-        entries: readonly {
-            readonly releaseId: string;
-            readonly pluginId: string;
-            readonly version: string;
-            readonly sequence: number;
-            readonly reason: string;
-        }[]
-    ) => Promise<void> | void;
+    readonly recordQuarantines?: (entries: readonly ScopedQuarantine[]) => Promise<void> | void;
     readonly now?: () => number;
     /** Maximum age accepted for the signed complete advisory checkpoint. */
     readonly advisoryCheckpointMaxAgeMs?: number;
@@ -457,13 +428,7 @@ export class RegistryClient {
     ): Promise<
         RegistryResult<{
             readonly sequence: number;
-            readonly checkpoint: {
-                readonly revision: number;
-                readonly sequence: number;
-                readonly snapshotSha256: Sha256;
-                readonly issuedAt: string;
-                readonly expiresAt: string;
-            };
+            readonly checkpoint: VerifiedAdvisoryCheckpoint;
             readonly revokedKeyIds: readonly string[];
             readonly trustedKeyIds: readonly string[];
         }>

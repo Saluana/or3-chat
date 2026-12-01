@@ -1,9 +1,12 @@
-import { createPortableClient, defineOr3Plugin } from '@or3/plugin-sdk';
 import {
+    createPortableClient,
     createPortablePlugin,
     completeWithHostModel,
+    defineOr3Plugin,
     listHostModels,
+    ui,
 } from '@or3/plugin-sdk';
+import manifest from './or3.manifest.json' with { type: 'json' };
 import {
     PROMPT_LIMITS,
     buildPreview,
@@ -26,30 +29,7 @@ import {
  * with a version so an update can migrate them instead of losing them.
  */
 
-export const PROMPT_WORKBENCH_MANIFEST = Object.freeze({
-    manifestVersion: 2,
-    kind: 'plugin',
-    id: 'or3.prompt-workbench',
-    name: 'Prompt Workbench',
-    version: '1.0.0',
-    description: 'Build reusable prompts with variables, preview them, and save versioned presets.',
-    engines: { or3: '^0.3.0', pluginApi: '^2.0.0' },
-    runtime: { client: { entry: 'client.mjs', format: 'esm', isolation: 'worker' } },
-    requestedGrants: [
-        'documents.read',
-        'documents.write',
-        'network.http',
-        'settings.read',
-        'settings.write',
-        'storage.read',
-        'storage.write',
-    ],
-    features: { required: ['or3-portable-client-v1'], optional: [] },
-    dependencies: { required: [], optional: [] },
-    trust: 'isolated-client',
-    settings: { version: 1, schema: 'settings.schema.json' },
-    stateCompatibility: { version: 1, reads: { minimum: 1, maximum: 1 }, rollback: 'safe' },
-});
+export const PROMPT_WORKBENCH_MANIFEST = Object.freeze(manifest);
 
 const UI_EVENT_REQUEST = 'runtime.ui-event';
 const PRESET_STORAGE_KEY = 'presets';
@@ -140,142 +120,121 @@ export function createPromptWorkbench(options = {}) {
     function render() {
         const children = [];
         if (!state.catalogConfigured) {
-            children.push({
-                type: 'text',
-                text: 'You can preview prompts now. Ask an administrator to choose a model before running them.',
-            });
+            children.push(
+                ui.text(
+                    'You can preview prompts now. Ask an administrator to choose a model before running them.'
+                )
+            );
         }
 
-        children.push({
-            type: 'form',
-            id: 'workbench',
-            children: [
-                {
-                    type: 'field.textarea',
-                    id: 'template',
-                    label: 'Prompt template',
+        children.push(
+            ui.form('workbench', [
+                ui.textarea('template', 'Prompt template', {
                     value: state.template,
                     rows: 8,
                     required: true,
                     description: 'Write variables as {{name}}; they are substituted literally.',
-                },
-            ],
-        });
+                }),
+            ])
+        );
 
         if (state.variableFields.length > 0) {
-            children.push({
-                type: 'form',
-                id: 'variables',
-                children: state.variableFields.map((name) => ({
-                    type: 'field.text',
-                    id: variableFieldId(name),
-                    label: name,
-                    value: state.values[name] ?? '',
-                })),
-            });
+            children.push(
+                ui.form(
+                    'variables',
+                    state.variableFields.map((name) =>
+                        ui.textField(variableFieldId(name), name, { value: state.values[name] ?? '' })
+                    )
+                )
+            );
         }
 
         // The model selector sits in its own form; the run button deliberately
         // stays outside every form so the host submits the whole field store
         // (template, variables and model) with it.
         if (state.models.length > 0) {
-            children.push({
-                type: 'form',
-                id: 'model',
-                children: [
-                    {
-                        type: 'field.select',
-                        id: 'model',
-                        label: 'Model',
-                        value: state.model,
-                        options: state.models.map((id) => ({
+            children.push(
+                ui.form('model', [
+                    ui.select(
+                        'model',
+                        'Model',
+                        state.models.map((id) => ({
                             value: id,
                             label: state.modelPrices[id] ? `${id} · ${state.modelPrices[id]}` : id,
                         })),
-                        description:
-                            state.hostSpendLimitUsd === null
-                                ? 'Model calls are billed by the provider and attributed to this plugin.'
-                                : `Calls are billed by the provider and attributed to this plugin; this session's host limit is $${state.hostSpendLimitUsd}.`,
-                    },
-                ],
-            });
+                        {
+                            value: state.model,
+                            description:
+                                state.hostSpendLimitUsd === null
+                                    ? 'Model calls are billed by the provider and attributed to this plugin.'
+                                    : `Calls are billed by the provider and attributed to this plugin; this session's host limit is $${state.hostSpendLimitUsd}.`,
+                        }
+                    ),
+                ])
+            );
         }
 
-        children.push({
-            type: 'stack',
-            direction: 'row',
-            children: [
-                { type: 'button', id: 'preview', label: 'Update preview', action: ACTIONS.preview },
+        children.push(
+            ui.row(
+                ui.button('preview', 'Update preview', ACTIONS.preview),
                 ...(state.models.length > 0
                     ? [
-                          {
-                              type: 'button',
-                              id: 'run',
-                              label: state.running ? 'Running…' : 'Run with AI',
-                              action: ACTIONS.run,
+                          ui.button('run', state.running ? 'Running…' : 'Run with AI', ACTIONS.run, {
                               variant: 'primary',
                               disabled: state.running,
-                          },
+                          }),
                       ]
-                    : []),
-            ],
-        });
+                    : [])
+            )
+        );
 
         if (state.preview) {
-            children.push({ type: 'text', text: 'Preview (exactly what runs):' });
-            children.push({ type: 'result', label: 'Prompt', text: state.preview });
+            children.push(ui.text('Preview (exactly what runs):'));
+            children.push(ui.result('Prompt', state.preview));
         }
         if (state.previewMissing.length > 0) {
-            children.push({
-                type: 'text',
-                text: `Missing values: ${state.previewMissing.join(', ')}`,
-            });
+            children.push(ui.text(`Missing values: ${state.previewMissing.join(', ')}`));
         }
 
         if (state.output) {
-            children.push({ type: 'text', text: `Answer · ${state.output.model} · $${state.output.spendUsd.toFixed(4)}` });
-            children.push({ type: 'markdown', markdown: state.output.text });
-            children.push({
-                type: 'stack',
-                direction: 'row',
-                children: [
-                    { type: 'button', id: 'continue-chat', label: 'Continue in chat', action: 'host.chat.continue', variant: 'primary' },
-                    { type: 'button', id: 'create-document', label: 'Create document', action: 'host.document.create' },
-                ],
-            });
+            children.push(ui.text(`Answer · ${state.output.model} · $${state.output.spendUsd.toFixed(4)}`));
+            children.push(ui.markdown(state.output.text));
+            children.push(
+                ui.row(
+                    ui.button('continue-chat', 'Continue in chat', 'host.chat.continue', { variant: 'primary' }),
+                    ui.button('create-document', 'Create document', 'host.document.create')
+                )
+            );
         }
         for (const failure of state.failures) {
-            children.push({ type: 'text', text: failure.message });
+            children.push(ui.text(failure.message));
         }
 
-        children.push({
-            type: 'form',
-            id: 'preset',
-            children: [
-                { type: 'field.text', id: 'presetName', label: 'Preset name', value: '' },
-            ],
-        });
+        children.push(ui.form('preset', [ui.textField('presetName', 'Preset name', { value: '' })]));
         // Outside the form: the host submits the whole field store with it, so
         // Save preset sees the template currently in the editor instead of only
         // the preset-name form's fields.
-        children.push({
-            type: 'stack',
-            direction: 'row',
-            children: [
-                { type: 'button', id: 'save-preset', label: 'Save preset', action: ACTIONS.savePreset },
-            ],
-        });
+        children.push(ui.row(ui.button('save-preset', 'Save preset', ACTIONS.savePreset)));
         if (state.migrated) {
-            children.push({ type: 'text', text: 'Stored presets from an older version were reset.' });
+            children.push(ui.text('Stored presets from an older version were reset.'));
         }
         if (state.presets.length > 0) {
-            children.push({ type: 'list', items: state.presets.map((preset) => ({ label: preset.name })) });
+            children.push(ui.list(state.presets.map((preset) => ({ label: preset.name }))));
             children.push({
                 type: 'stack',
                 direction: 'column',
                 children: state.presets.flatMap((preset) => [
-                    { type: 'button', id: `load-${preset.slug}`, label: `Load ${preset.name}`, action: `${ACTIONS.loadPrefix}${preset.slug}` },
-                    { type: 'button', id: `delete-${preset.slug}`, label: `Delete ${preset.name}`, action: `${ACTIONS.deletePrefix}${preset.slug}`, variant: 'secondary' },
+                    ui.button(
+                        `load-${preset.slug}`,
+                        `Load ${preset.name}`,
+                        `${ACTIONS.loadPrefix}${preset.slug}`
+                    ),
+                    ui.button(
+                        `delete-${preset.slug}`,
+                        `Delete ${preset.name}`,
+                        `${ACTIONS.deletePrefix}${preset.slug}`,
+                        { variant: 'secondary' }
+                    ),
                 ]),
             });
         }

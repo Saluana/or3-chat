@@ -61,24 +61,13 @@ vi.mock('../client', () => {
 });
 
 // Mock util functions
-vi.mock('../util', () => ({
+vi.mock('../util', async (importOriginal) => ({
     newId: vi.fn(
         () => `doc-${Date.now()}-${Math.random().toString(36).slice(2)}`
     ),
     nowSec: vi.fn(() => Math.floor(Date.now() / 1000)),
     nextClock: vi.fn((clock?: number) => (clock ?? 0) + 1),
-    getWriteTxTableNames: vi.fn(
-        (
-            db: { tables?: Array<{ name: string }> },
-            primary: string | string[]
-        ) => {
-            const names = Array.isArray(primary) ? primary : [primary];
-            const hasPendingOps = (db.tables ?? []).some(
-                (table) => table.name === 'pending_ops'
-            );
-            return hasPendingOps ? [...names, 'pending_ops'] : names;
-        }
-    ),
+    getWriteTxTableNames: vi.fn((await importOriginal<typeof import('../util')>()).getWriteTxTableNames),
 }));
 
 import { createDocument, updateDocument } from '../documents';

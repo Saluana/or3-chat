@@ -1,5 +1,4 @@
 // https://nuxt.com/docs/api/configuration/nuxt-config
-import { themeCompilerPlugin } from './plugins/vite-theme-compiler';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, join, resolve } from 'path';
 import { or3CloudConfig } from './config.or3cloud';
@@ -832,10 +831,6 @@ export default defineNuxtConfig({
             stripBrokenOpenRouterSourcemapsPlugin(),
             compactGeneratedDataPlugin(),
             compactClientChunksPlugin(),
-            themeCompilerPlugin({
-                failOnError: true,
-                showWarnings: true,
-            }),
         ],
         worker: {
             format: 'es',

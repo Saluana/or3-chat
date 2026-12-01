@@ -133,8 +133,8 @@ describe('document editor theme contract', () => {
         expect(retroCss).toContain('.inspector-tabs');
         expect(retroCss).toContain("html[data-theme='retro'].dark");
         expect(retroCss).toContain('--doc-tb-ink: var(--md-on-surface)');
-        expect(retroCss).toContain(
-            '.document-content\n\t:is(h1, h2, h3, h4)'
+        expect(retroCss).toMatch(
+            /\.document-content\s+:is\(h1, h2, h3, h4\)\s*\{\s*color:\s*var\(--md-primary-tint\) !important;/
         );
 
         expect(blankCss).not.toContain('Document formatting toolbar — retro polish only');

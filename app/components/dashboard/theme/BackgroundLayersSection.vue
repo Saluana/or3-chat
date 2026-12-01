@@ -79,15 +79,15 @@
                 :bg-enabled="bgEnabled"
                 :empty-label="activeLayer.emptyLabel"
                 :copy-button-props="copyButtonProps"
-                @update:opacity="(v: number) => onLayerOpacity(activeLayer.key, v)"
-                @update:size-px="(v: number) => onLayerSize(activeLayer.key, v)"
-                @update:repeat="(v: 'repeat' | 'no-repeat') => activeLayer.onRepeat(v)"
-                @update:fit="(v: boolean) => activeLayer.onFit(v)"
-                @update:color="(c: string) => activeLayer.onColor(c)"
+                @update:opacity="(value: number) => updateSlider(activeLayer.key, 'opacity', value)"
+                @update:size-px="(value: number) => updateSlider(activeLayer.key, 'sizePx', value)"
+                @update:repeat="(repeat: 'repeat' | 'no-repeat') => setLayer(activeLayer.key, { repeat })"
+                @update:fit="(fit: boolean) => setLayer(activeLayer.key, { fit })"
+                @update:color="(color: string) => setLayer(activeLayer.key, { color })"
                 @upload="(file: File) => handleLayerUpload(file, activeLayer.key)"
                 @choose="pickerOpen = true"
-                @remove="removeLayer(activeLayer.key)"
-                @apply-preset="(src: string, opacity: number) => applyPreset(activeLayer.key, src, opacity)"
+                @remove="setLayer(activeLayer.key, { url: null, opacity: 0 })"
+                @apply-preset="(url: string, opacity: number) => setLayer(activeLayer.key, { url, opacity })"
             />
         </div>
 
@@ -149,11 +149,14 @@ import {
     MAX_BACKGROUND_IMAGE_BYTES,
     validateBackgroundImageFile,
 } from './types';
-import type { BackgroundPreset } from './types';
+import type { UserBackgroundLayer } from '~/core/theme/user-overrides-types';
 import ThemeImagePicker from './ThemeImagePicker.vue';
 import { APPEARANCE_SETTING_DESCRIPTIONS } from '~/core/theme/appearance-setting-descriptions';
 import {
+    BACKGROUND_AREAS,
+    BACKGROUND_AREA_LABELS,
     BACKGROUND_AREA_PATTERNS,
+    readBackgroundArea,
     backgroundAreaPatch,
     chosenImageLayer,
     getBackgroundImageMeta,
@@ -168,7 +171,7 @@ const toast = useToast();
 
 // Computed helpers for cleaner bindings
 const bgEnabled = computed(() => overrides.value.backgrounds?.enabled ?? false);
-const activeLayerKey = ref<LayerKey>('contentBg1');
+const activeLayerKey = ref<BackgroundArea>('content');
 const pickerOpen = ref(false);
 const messageButtonOptions = [
     {
@@ -183,33 +186,6 @@ const messageButtonOptions = [
     },
 ] as const;
 const chevronIcon = useIcon('ui.chevron.right').value;
-const contentBg1Url = computed(() => overrides.value.backgrounds?.content?.base?.url || null);
-const contentBg1Repeat = computed(() => overrides.value.backgrounds?.content?.base?.repeat || 'repeat');
-const contentBg1Fit = computed(() => overrides.value.backgrounds?.content?.base?.fit ?? false);
-const contentBg1Color = computed(() => overrides.value.backgrounds?.content?.base?.color || '');
-const contentBg2Url = computed(() => overrides.value.backgrounds?.content?.overlay?.url || null);
-const contentBg2Repeat = computed(() => overrides.value.backgrounds?.content?.overlay?.repeat || 'repeat');
-const contentBg2Fit = computed(() => overrides.value.backgrounds?.content?.overlay?.fit ?? false);
-const contentBg2Color = computed(() => overrides.value.backgrounds?.content?.overlay?.color || '');
-const sidebarBgUrl = computed(() => overrides.value.backgrounds?.sidebar?.url || null);
-const sidebarRepeat = computed(() => overrides.value.backgrounds?.sidebar?.repeat || 'repeat');
-const sidebarBgFit = computed(() => overrides.value.backgrounds?.sidebar?.fit ?? false);
-const sidebarBgColor = computed(() => overrides.value.backgrounds?.sidebar?.color || '');
-
-// Local mutable copy for debounced slider interactions
-const local = reactive({
-    contentBg1Opacity: overrides.value.backgrounds?.content?.base?.opacity || 0,
-    contentBg2Opacity: overrides.value.backgrounds?.content?.overlay?.opacity || 0,
-    sidebarBgOpacity: overrides.value.backgrounds?.sidebar?.opacity || 0,
-    contentBg1SizePx: overrides.value.backgrounds?.content?.base?.sizePx || 240,
-    contentBg2SizePx: overrides.value.backgrounds?.content?.overlay?.sizePx || 240,
-    sidebarBgSizePx: overrides.value.backgrounds?.sidebar?.sizePx || 240,
-});
-
-type LayerKey = 'contentBg1' | 'contentBg2' | 'sidebarBg';
-type OpacityLocalKey = 'contentBg1Opacity' | 'contentBg2Opacity' | 'sidebarBgOpacity';
-type SizeLocalKey = 'contentBg1SizePx' | 'contentBg2SizePx' | 'sidebarBgSizePx';
-
 const copyButtonOverride = useThemeOverrides({
     component: 'button', context: 'dashboard', identifier: 'dashboard.theme.copy-color', isNuxtUI: true,
 });
@@ -224,167 +200,84 @@ const copyButtonProps = computed(() => {
     };
 });
 
-// Debounce helpers for sliders
-const commitOpacity = useDebounceFn(
-    (key: OpacityLocalKey, v: number) => {
-        const updater: Record<OpacityLocalKey, () => void> = {
-            contentBg1Opacity: () =>
-                set({ backgrounds: { content: { base: { opacity: v } } } }),
-            contentBg2Opacity: () =>
-                set({ backgrounds: { content: { overlay: { opacity: v } } } }),
-            sidebarBgOpacity: () =>
-                set({ backgrounds: { sidebar: { opacity: v } } }),
-        };
-        updater[key]();
-    },
-    70
-);
-
-const commitSize = useDebounceFn(
-    (key: SizeLocalKey, v: number) => {
-        const updater: Record<SizeLocalKey, () => void> = {
-            contentBg1SizePx: () =>
-                set({ backgrounds: { content: { base: { sizePx: v } } } }),
-            contentBg2SizePx: () =>
-                set({ backgrounds: { content: { overlay: { sizePx: v } } } }),
-            sidebarBgSizePx: () =>
-                set({ backgrounds: { sidebar: { sizePx: v } } }),
-        };
-        updater[key]();
-    },
-    70
-);
-
-function removeLayer(which: LayerKey) {
-    if (which === 'contentBg1') {
-        set({ backgrounds: { content: { base: { url: null, opacity: 0 } } } });
-    } else if (which === 'contentBg2') {
-        set({ backgrounds: { content: { overlay: { url: null, opacity: 0 } } } });
-    } else if (which === 'sidebarBg') {
-        set({ backgrounds: { sidebar: { url: null, opacity: 0 } } });
-    }
+function setLayer(area: BackgroundArea, change: Partial<UserBackgroundLayer>) {
+    set(backgroundAreaPatch(area, change));
 }
 
-const presetsContent1: BackgroundPreset[] = [
-    { label: 'Default', ...BACKGROUND_AREA_PATTERNS.content },
-];
-const presetsContent2: BackgroundPreset[] = [
-    { label: 'Default', ...BACKGROUND_AREA_PATTERNS.overlay },
-];
-const presetsSidebar: BackgroundPreset[] = [
-    { label: 'Default', ...BACKGROUND_AREA_PATTERNS.sidebar },
-];
-
-function applyPreset(which: LayerKey, src: string, opacity: number) {
-    if (which === 'contentBg1')
-        set({ backgrounds: { content: { base: { url: src, opacity } } } });
-    else if (which === 'contentBg2')
-        set({ backgrounds: { content: { overlay: { url: src, opacity } } } });
-    else if (which === 'sidebarBg')
-        set({ backgrounds: { sidebar: { url: src, opacity } } });
+function sliderValues(area: BackgroundArea) {
+    const layer = readBackgroundArea(overrides.value, area);
+    return { opacity: layer?.opacity || 0, sizePx: layer?.sizePx || 240 };
 }
 
-const layerLocalKeys: Record<
-    LayerKey,
-    { opacity: OpacityLocalKey; size: SizeLocalKey }
-> = {
-    contentBg1: { opacity: 'contentBg1Opacity', size: 'contentBg1SizePx' },
-    contentBg2: { opacity: 'contentBg2Opacity', size: 'contentBg2SizePx' },
-    sidebarBg: { opacity: 'sidebarBgOpacity', size: 'sidebarBgSizePx' },
+const local = reactive({
+    content: sliderValues('content'),
+    overlay: sliderValues('overlay'),
+    sidebar: sliderValues('sidebar'),
+});
+watch(
+    () => BACKGROUND_AREAS.map(sliderValues),
+    (values) => BACKGROUND_AREAS.forEach((area, index) => Object.assign(local[area], values[index]))
+);
+
+// Opacity and size each have their own debounce window across the editor.
+const commitSlider = {
+    opacity: useDebounceFn((area: BackgroundArea, opacity: number) => setLayer(area, { opacity }), 70),
+    sizePx: useDebounceFn((area: BackgroundArea, sizePx: number) => setLayer(area, { sizePx }), 70),
 };
 
-function onLayerOpacity(layer: LayerKey, value: number) {
-    const localKey = layerLocalKeys[layer].opacity;
-    local[localKey] = value;
-    commitOpacity(localKey, value);
+function updateSlider(area: BackgroundArea, key: keyof typeof commitSlider, value: number) {
+    local[area][key] = value;
+    commitSlider[key](area, value);
 }
 
-function onLayerSize(layer: LayerKey, value: number) {
-    const localKey = layerLocalKeys[layer].size;
-    local[localKey] = value;
-    commitSize(localKey, value);
-}
+const presentation = {
+    content: {
+        description: 'The main workspace background.', sectionId: 'content-layer1',
+        cssVariable: '--app-content-bg-1', emptyLabel: 'Theme pattern',
+    },
+    overlay: {
+        description: 'A second layer for subtle texture or depth.', sectionId: 'content-layer2',
+        cssVariable: '--app-content-bg-2', emptyLabel: 'Optional overlay',
+    },
+    sidebar: {
+        description: 'The navigation and project sidebar background.', sectionId: 'sidebar',
+        cssVariable: '--app-sidebar-bg-1', emptyLabel: 'Theme pattern',
+    },
+};
 
-const layerEditors = computed(() => [
-    {
-        key: 'contentBg1' as const,
-        title: 'Content Layer 1',
-        description: 'The main workspace background.',
-        sectionId: 'content-layer1',
-        url: contentBg1Url.value,
-        opacity: local.contentBg1Opacity,
-        sizePx: local.contentBg1SizePx,
-        repeat: contentBg1Repeat.value,
-        fit: contentBg1Fit.value,
-        color: contentBg1Color.value,
-        previewStyle: contentBg1PreviewStyle.value,
-        presets: presetsContent1,
-        emptyLabel: 'Theme pattern',
-        sourceLabel: layerSourceLabel(
-            contentBg1Url.value,
-            presetsContent1,
-            'Theme pattern'
-        ),
-        onRepeat: (value: 'repeat' | 'no-repeat') =>
-            set({ backgrounds: { content: { base: { repeat: value } } } }),
-        onFit: (value: boolean) =>
-            set({ backgrounds: { content: { base: { fit: value } } } }),
-        onColor: (value: string) =>
-            set({ backgrounds: { content: { base: { color: value } } } }),
-    },
-    {
-        key: 'contentBg2' as const,
-        title: 'Content Layer 2',
-        description: 'A second layer for subtle texture or depth.',
-        sectionId: 'content-layer2',
-        url: contentBg2Url.value,
-        opacity: local.contentBg2Opacity,
-        sizePx: local.contentBg2SizePx,
-        repeat: contentBg2Repeat.value,
-        fit: contentBg2Fit.value,
-        color: contentBg2Color.value,
-        previewStyle: contentBg2PreviewStyle.value,
-        presets: presetsContent2,
-        emptyLabel: 'Optional overlay',
-        sourceLabel: layerSourceLabel(
-            contentBg2Url.value,
-            presetsContent2,
-            'Optional overlay'
-        ),
-        onRepeat: (value: 'repeat' | 'no-repeat') =>
-            set({ backgrounds: { content: { overlay: { repeat: value } } } }),
-        onFit: (value: boolean) =>
-            set({ backgrounds: { content: { overlay: { fit: value } } } }),
-        onColor: (value: string) =>
-            set({ backgrounds: { content: { overlay: { color: value } } } }),
-    },
-    {
-        key: 'sidebarBg' as const,
-        title: 'Sidebar Background',
-        description: 'The navigation and project sidebar background.',
-        sectionId: 'sidebar',
-        url: sidebarBgUrl.value,
-        opacity: local.sidebarBgOpacity,
-        sizePx: local.sidebarBgSizePx,
-        repeat: sidebarRepeat.value,
-        fit: sidebarBgFit.value,
-        color: sidebarBgColor.value,
-        previewStyle: sidebarBgPreviewStyle.value,
-        presets: presetsSidebar,
-        emptyLabel: 'Theme pattern',
-        sourceLabel: layerSourceLabel(
-            sidebarBgUrl.value,
-            presetsSidebar,
-            'Theme pattern'
-        ),
-        onRepeat: (value: 'repeat' | 'no-repeat') =>
-            set({ backgrounds: { sidebar: { repeat: value } } }),
-        onFit: (value: boolean) =>
-            set({ backgrounds: { sidebar: { fit: value } } }),
-        onColor: (value: string) =>
-            set({ backgrounds: { sidebar: { color: value } } }),
-    },
-]);
+const editors = BACKGROUND_AREAS.map((area) => {
+    const details = presentation[area];
+    const layer = computed(() => readBackgroundArea(overrides.value, area));
+    const url = computed(() => layer.value?.url || null);
+    const resolved = useResolvedThemeAsset(url);
+    const preset = { label: 'Default', ...BACKGROUND_AREA_PATTERNS[area] };
+    const presets = [preset];
+    const previewStyle = computed(() => {
+        const fit = !!layer.value?.fit;
+        const repeat = layer.value?.repeat === 'repeat' && !fit;
+        return {
+            backgroundImage: `url(${resolved.value || getCssVarUrl(details.cssVariable) || ''})`,
+            backgroundRepeat: repeat ? 'repeat' : 'no-repeat',
+            backgroundSize: fit ? 'cover' : repeat ? `${local[area].sizePx}px` : 'contain',
+            backgroundPosition: 'center',
+        } as const;
+    });
+
+    return computed(() => ({
+        key: area,
+        title: BACKGROUND_AREA_LABELS[area],
+        ...details,
+        ...local[area],
+        url: url.value,
+        repeat: layer.value?.repeat || 'repeat',
+        fit: layer.value?.fit ?? false,
+        color: layer.value?.color || '',
+        previewStyle: previewStyle.value,
+        presets,
+        sourceLabel: !url.value ? details.emptyLabel : url.value === preset.src ? 'Theme pattern' : 'Custom image',
+    }));
+});
+const layerEditors = computed(() => editors.map((editor) => editor.value));
 
 const activeLayer = computed(
     () =>
@@ -413,57 +306,6 @@ function getCssVarUrl(cssVar: string): string | null {
     }
 }
 
-const resolvedContentBg1 = useResolvedThemeAsset(contentBg1Url);
-const resolvedContentBg2 = useResolvedThemeAsset(contentBg2Url);
-const resolvedSidebarBg = useResolvedThemeAsset(sidebarBgUrl);
-
-// Preview styles
-const contentBg1PreviewStyle = computed(() => {
-    const fit = !!overrides.value.backgrounds?.content?.base?.fit;
-    const repeatEnabled = overrides.value.backgrounds?.content?.base?.repeat === 'repeat' && !fit;
-    
-    return {
-        backgroundImage: resolvedContentBg1.value ? `url(${resolvedContentBg1.value})` : `url(${getCssVarUrl('--app-content-bg-1') || ''})`,
-        backgroundRepeat: repeatEnabled ? 'repeat' : 'no-repeat',
-        backgroundSize: fit ? 'cover' : repeatEnabled ? `${local.contentBg1SizePx}px` : 'contain',
-        backgroundPosition: 'center',
-    } as const;
-});
-
-const contentBg2PreviewStyle = computed(() => {
-    const fit = !!overrides.value.backgrounds?.content?.overlay?.fit;
-    const repeatEnabled = overrides.value.backgrounds?.content?.overlay?.repeat === 'repeat' && !fit;
-    
-    return {
-        backgroundImage: resolvedContentBg2.value ? `url(${resolvedContentBg2.value})` : `url(${getCssVarUrl('--app-content-bg-2') || ''})`,
-        backgroundRepeat: repeatEnabled ? 'repeat' : 'no-repeat',
-        backgroundSize: fit ? 'cover' : repeatEnabled ? `${local.contentBg2SizePx}px` : 'contain',
-        backgroundPosition: 'center',
-    } as const;
-});
-
-const sidebarBgPreviewStyle = computed(() => {
-    const fit = !!overrides.value.backgrounds?.sidebar?.fit;
-    const repeatEnabled = overrides.value.backgrounds?.sidebar?.repeat === 'repeat' && !fit;
-    
-    return {
-        backgroundImage: resolvedSidebarBg.value ? `url(${resolvedSidebarBg.value})` : `url(${getCssVarUrl('--app-sidebar-bg-1') || ''})`,
-        backgroundRepeat: repeatEnabled ? 'repeat' : 'no-repeat',
-        backgroundSize: fit ? 'cover' : repeatEnabled ? `${local.sidebarBgSizePx}px` : 'contain',
-        backgroundPosition: 'center',
-    } as const;
-});
-
-function layerSourceLabel(
-    url: string | null,
-    presets: BackgroundPreset[],
-    emptyLabel: string
-): string {
-    if (!url) return emptyLabel;
-    if (presets.some((preset) => preset.src === url)) return 'Theme pattern';
-    return 'Custom image';
-}
-
 function showUploadError(description: string) {
     toast.add({
         title: 'Background image not applied',
@@ -472,20 +314,14 @@ function showUploadError(description: string) {
     });
 }
 
-const layerAreas: Record<LayerKey, BackgroundArea> = {
-    contentBg1: 'content',
-    contentBg2: 'overlay',
-    sidebarBg: 'sidebar',
-};
-
-function applyStoredImage(which: LayerKey, hash: string) {
+function applyStoredImage(which: BackgroundArea, hash: string) {
     // Photos are usually meant as a single cover image, not a tiny tiled pattern.
-    const layer = chosenImageLayer(hash, local[layerLocalKeys[which].opacity]);
-    set(backgroundAreaPatch(layerAreas[which], layer));
-    local[layerLocalKeys[which].opacity] = layer.opacity!;
+    const layer = chosenImageLayer(hash, local[which].opacity);
+    setLayer(which, layer);
+    local[which].opacity = layer.opacity!;
 }
 
-async function applyChosenImage(which: LayerKey, hash: string) {
+async function applyChosenImage(which: BackgroundArea, hash: string) {
     // The picker lists only images, but the row may be deleted before the click lands.
     if (!(await getBackgroundImageMeta(hash))) {
         showUploadError('That image is no longer in this workspace.');
@@ -500,7 +336,7 @@ async function applyChosenImage(which: LayerKey, hash: string) {
 }
 
 // File upload handler with security validation
-async function handleLayerUpload(file: File, which: LayerKey) {
+async function handleLayerUpload(file: File, which: BackgroundArea) {
     try {
         const header = new Uint8Array(await file.slice(0, 12).arrayBuffer());
         const validation = validateBackgroundImageFile({
@@ -555,29 +391,6 @@ async function handleLayerUpload(file: File, which: LayerKey) {
     }
 }
 
-// Sync local sliders when overrides change (targeted updates only)
-// Note: We rely on the existing specific watchers (L351-360) for URL changes.
-// This provides a fallback sync for slider values when the data structure changes.
-watch(
-    () => [
-        overrides.value.backgrounds?.content?.base?.opacity,
-        overrides.value.backgrounds?.content?.overlay?.opacity,
-        overrides.value.backgrounds?.sidebar?.opacity,
-        overrides.value.backgrounds?.content?.base?.sizePx,
-        overrides.value.backgrounds?.content?.overlay?.sizePx,
-        overrides.value.backgrounds?.sidebar?.sizePx,
-    ],
-    () => {
-        const o = overrides.value;
-        if (!o) return;
-        local.contentBg1Opacity = o.backgrounds?.content?.base?.opacity || 0;
-        local.contentBg2Opacity = o.backgrounds?.content?.overlay?.opacity || 0;
-        local.sidebarBgOpacity = o.backgrounds?.sidebar?.opacity || 0;
-        local.contentBg1SizePx = o.backgrounds?.content?.base?.sizePx || 240;
-        local.contentBg2SizePx = o.backgrounds?.content?.overlay?.sizePx || 240;
-        local.sidebarBgSizePx = o.backgrounds?.sidebar?.sizePx || 240;
-    }
-);
 </script>
 
 <style scoped>

@@ -40,74 +40,8 @@
         </div>
 
         <div class="flex flex-wrap gap-2 text-xs">
-            <UBadge
-                :color="shadowObserverEnabled ? 'neutral' : 'warning'"
-                variant="subtle"
-            >
-                Manager:
-                {{
-                    shadowObserverEnabled
-                        ? 'shadow observer'
-                        : 'V1 only (observer disabled)'
-                }}
-            </UBadge>
-            <UBadge
-                :color="moduleLoaderV2Status.packagesSupported ? 'success' : 'neutral'"
-                variant="subtle"
-            >
-                Module loader:
-                {{
-                    moduleLoaderV2Status.packagesSupported
-                        ? 'module-v2'
-                        : moduleLoaderV2Status.reason === 'static-build-unsupported'
-                          ? 'static unsupported'
-                          : 'bundled-v1'
-                }}
-            </UBadge>
-            <UBadge
-                v-if="pluginModuleLoaderV2Enabled"
-                color="neutral"
-                variant="subtle"
-            >
-                V2 package canaries: {{ moduleLoaderV2WorkspaceLabel }}
-            </UBadge>
-            <UBadge
-                :color="hookEngineVersion === 'v2' ? 'success' : 'neutral'"
-                variant="subtle"
-            >
-                Hook engine: {{ hookEngineVersion.toUpperCase() }} (this client)
-            </UBadge>
-            <UBadge
-                :color="safeModeEnabled ? 'warning' : 'neutral'"
-                variant="subtle"
-            >
-                Safe mode: {{ safeModeEnabled ? 'enabled' : 'disabled' }}
-            </UBadge>
-            <UBadge
-                :color="ssrAuthEnabled ? 'success' : 'neutral'"
-                variant="subtle"
-            >
-                SSR auth: {{ ssrAuthEnabled ? 'enabled' : 'disabled' }}
-            </UBadge>
-            <UBadge
-                :color="runtimeLoaderEnabled ? 'success' : 'neutral'"
-                variant="subtle"
-            >
-                Workspace loader:
-                {{ runtimeLoaderEnabled ? 'enabled' : 'disabled' }}
-            </UBadge>
-            <UBadge
-                :color="managerV2Enabled ? 'success' : 'neutral'"
-                variant="subtle"
-            >
-                V1 manager selector:
-                {{ managerV2Enabled ? 'enabled' : 'disabled' }}
-            </UBadge>
-            <UBadge v-if="managerV2Enabled" color="neutral" variant="subtle">
-                V1 manager canaries: {{ managerV2WorkspaceLabel }}
-            </UBadge>
-            <UBadge color="neutral" variant="subtle">
-                V2 contribution surfaces: {{ contributionSurfaceLabel }}
+            <UBadge v-for="badge in badges" :key="badge.label" :color="badge.color" variant="subtle">
+                {{ badge.label }}: {{ badge.value }}
             </UBadge>
         </div>
 
@@ -335,71 +269,58 @@ import {
 import type { Sha256 } from '~~/shared/plugins/runtime-descriptor';
 
 const runtimeConfig = useRuntimeConfig();
-const shadowObserverEnabled =
-    (
-        runtimeConfig.public as {
-            admin?: { pluginRuntimeShadowEnabled?: boolean };
-        }
-    ).admin?.pluginRuntimeShadowEnabled !== false;
+const adminConfig = runtimeConfig.public.admin;
+const shadowObserverEnabled = adminConfig?.pluginRuntimeShadowEnabled !== false;
 const manager = shadowObserverEnabled ? getShadowPluginManager() : null;
 const records = shallowRef(manager?.listRecords() ?? []);
 const divergences = shallowRef(manager?.listDivergences() ?? []);
 const ssrAuthEnabled = runtimeConfig.public.ssrAuthEnabled === true;
-const safeModeEnabled =
-    (runtimeConfig.public as { admin?: { disableNonCorePlugins?: boolean } })
-        .admin?.disableNonCorePlugins === true;
-const runtimeLoaderEnabled =
-    (
-        runtimeConfig.public as {
-            admin?: { pluginRuntimeLoaderEnabled?: boolean };
-        }
-    ).admin?.pluginRuntimeLoaderEnabled !== false;
-const managerV2Enabled =
-    (runtimeConfig.public as { admin?: { pluginRuntimeV2Enabled?: boolean } })
-        .admin?.pluginRuntimeV2Enabled === true;
-const hookEngineV2Enabled =
-    (runtimeConfig.public as { admin?: { hookEngineV2Enabled?: boolean } })
-        .admin?.hookEngineV2Enabled === true;
-const pluginModuleLoaderV2Enabled =
-    (
-        runtimeConfig.public as {
-            admin?: { pluginModuleLoaderV2Enabled?: boolean };
-        }
-    ).admin?.pluginModuleLoaderV2Enabled === true;
+const safeModeEnabled = adminConfig?.disableNonCorePlugins === true;
+const runtimeLoaderEnabled = adminConfig?.pluginRuntimeLoaderEnabled !== false;
+const managerV2Enabled = adminConfig?.pluginRuntimeV2Enabled === true;
+const hookEngineV2Enabled = adminConfig?.hookEngineV2Enabled === true;
+const pluginModuleLoaderV2Enabled = adminConfig?.pluginModuleLoaderV2Enabled === true;
 const moduleLoaderV2Status = resolveModuleLoaderV2Status({
     enabled: pluginModuleLoaderV2Enabled,
     mode: ssrAuthEnabled ? 'ssr' : 'static',
     safeMode: safeModeEnabled,
 });
-const moduleLoaderV2WorkspaceIds = [
-    ...((
-        runtimeConfig.public as {
-            admin?: { pluginModuleLoaderV2WorkspaceIds?: string[] };
-        }
-    ).admin?.pluginModuleLoaderV2WorkspaceIds ?? []),
-];
-const moduleLoaderV2WorkspaceLabel = moduleLoaderV2WorkspaceIds.length
-    ? moduleLoaderV2WorkspaceIds.join(', ')
-    : 'all workspaces when enabled';
+function workspaceLabel(ids: readonly string[] | undefined, fallback: string) {
+    return ids?.length ? ids.join(', ') : fallback;
+}
+const moduleLoaderV2WorkspaceLabel = workspaceLabel(adminConfig?.pluginModuleLoaderV2WorkspaceIds, 'all workspaces when enabled');
 const hookEngineVersion =
     (globalThis as { __NUXT_HOOKS_VERSION__?: 'v1' | 'v2' })
         .__NUXT_HOOKS_VERSION__ ?? (hookEngineV2Enabled ? 'v2' : 'v1');
-const managerV2WorkspaceIds = [
-    ...((
-        runtimeConfig.public as {
-            admin?: { pluginRuntimeV2WorkspaceIds?: string[] };
-        }
-    ).admin?.pluginRuntimeV2WorkspaceIds ?? []),
-];
-const managerV2WorkspaceLabel = managerV2WorkspaceIds.length
-    ? managerV2WorkspaceIds.join(', ')
-    : 'all';
+const managerV2WorkspaceLabel = workspaceLabel(adminConfig?.pluginRuntimeV2WorkspaceIds, 'all');
 const managerV2 = managerV2Enabled ? getBundledV1WorkspaceManager() : null;
 const managerV2Records = shallowRef(managerV2?.listRecords() ?? []);
 const contributionSurfaces = getContributionSurfaceSelection().listSelected();
 const contributionSurfaceLabel = contributionSurfaces.length
     ? contributionSurfaces.join(', ')
     : 'V1 only';
+type BadgeColor = 'neutral' | 'warning' | 'success';
+function badge(label: string, value: string, color: BadgeColor = 'neutral') {
+    return { label, value, color };
+}
+function flagBadge(label: string, enabled: boolean, color: BadgeColor = 'success') {
+    return badge(label, enabled ? 'enabled' : 'disabled', enabled ? color : 'neutral');
+}
+
+const moduleLoaderName = moduleLoaderV2Status.packagesSupported ? 'module-v2'
+    : moduleLoaderV2Status.reason === 'static-build-unsupported' ? 'static unsupported' : 'bundled-v1';
+const badges = [
+    badge('Manager', shadowObserverEnabled ? 'shadow observer' : 'V1 only (observer disabled)', shadowObserverEnabled ? 'neutral' : 'warning'),
+    badge('Module loader', moduleLoaderName, moduleLoaderV2Status.packagesSupported ? 'success' : 'neutral'),
+    ...(pluginModuleLoaderV2Enabled ? [badge('V2 package canaries', moduleLoaderV2WorkspaceLabel)] : []),
+    badge('Hook engine', `${hookEngineVersion.toUpperCase()} (this client)`, hookEngineVersion === 'v2' ? 'success' : 'neutral'),
+    flagBadge('Safe mode', safeModeEnabled, 'warning'),
+    flagBadge('SSR auth', ssrAuthEnabled),
+    flagBadge('Workspace loader', runtimeLoaderEnabled),
+    flagBadge('V1 manager selector', managerV2Enabled),
+    ...(managerV2Enabled ? [badge('V1 manager canaries', managerV2WorkspaceLabel)] : []),
+    badge('V2 contribution surfaces', contributionSurfaceLabel),
+];
 const selectedDescriptorKey = shallowRef<Sha256 | undefined>(undefined);
 const controlMessage = shallowRef<RuntimeControlResult | null>(null);
 const controlBusy = shallowRef<RuntimeControlId | null>(null);

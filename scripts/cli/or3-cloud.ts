@@ -20,6 +20,8 @@ import {
     WIZARD_OWNED_ENV_KEYS,
 } from '../../shared/cloud/wizard/catalog';
 import { getWizardSteps } from '../../shared/cloud/wizard/steps';
+import { getVisibleWizardFields } from '../../shared/cloud/wizard/fields';
+import { getConnectionTestTarget } from '../../shared/cloud/wizard/connection-request';
 import { buildCheatSheetLines } from '../../shared/cloud/wizard/next-steps';
 import { readEnvFile } from '../../server/admin/config/env-file';
 import {
@@ -215,12 +217,6 @@ function normalizeAnswers(sessionAnswers: Partial<WizardAnswers>): WizardAnswers
     return applySkippedAdvancedDefaults(normalizeAdvancedToggles(merged));
 }
 
-function getVisibleFields(step: WizardStep, answers: WizardAnswers): WizardField[] {
-    return step.fields.filter((field) =>
-        typeof field.visibleWhen === 'function' ? field.visibleWhen(answers) : true
-    );
-}
-
 function isStepVisible(step: WizardStep, answers: WizardAnswers): boolean {
     if (step.canSkip?.(answers)) {
         return false;
@@ -228,7 +224,7 @@ function isStepVisible(step: WizardStep, answers: WizardAnswers): boolean {
     if (step.id === 'review') {
         return true;
     }
-    return getVisibleFields(step, answers).length > 0;
+    return getVisibleWizardFields(step, answers).length > 0;
 }
 
 function getVisibleSteps(steps: WizardStep[], answers: WizardAnswers): WizardStep[] {
@@ -633,87 +629,6 @@ async function validatePathFieldIfNeeded(
 
     console.log(`Created "${pathToCheck}".`);
     return true;
-}
-
-type ConnectionTestTarget = {
-    providerId: 'clerk' | 'convex' | 's3' | 'cloudflare-connect';
-    label: string;
-    credentials: Record<string, string>;
-};
-
-function getConnectionTestTarget(
-    step: WizardStep,
-    answers: WizardAnswers
-): ConnectionTestTarget | null {
-    if (step.id === 'provider-auth' && answers.authProvider === 'clerk') {
-        const clerkSecretKey = answers.clerkSecretKey?.trim() ?? '';
-        if (!clerkSecretKey) return null;
-        return {
-            providerId: 'clerk',
-            label: 'Clerk',
-            credentials: {
-                clerkSecretKey,
-                clerkPublishableKey: answers.clerkPublishableKey?.trim() ?? '',
-            },
-        };
-    }
-
-    if (step.id === 'provider-sync' && answers.syncProvider === 'convex') {
-        const convexUrl = answers.convexUrl?.trim() ?? '';
-        if (!convexUrl) return null;
-        return {
-            providerId: 'convex',
-            label: 'Convex',
-            credentials: {
-                convexUrl,
-                convexSelfHostedAdminKey:
-                    answers.convexSelfHostedAdminKey?.trim() ?? '',
-            },
-        };
-    }
-
-    if (step.id === 'provider-storage' && answers.storageProvider === 's3') {
-        const s3Bucket = answers.s3Bucket?.trim() ?? '';
-        const s3AccessKeyId = answers.s3AccessKeyId?.trim() ?? '';
-        const s3SecretAccessKey = answers.s3SecretAccessKey?.trim() ?? '';
-        if (!s3Bucket || !s3AccessKeyId || !s3SecretAccessKey) {
-            return null;
-        }
-        return {
-            providerId: 's3',
-            label: 'S3',
-            credentials: {
-                s3Endpoint: answers.s3Endpoint?.trim() ?? '',
-                s3Region: answers.s3Region?.trim() ?? 'us-east-1',
-                s3Bucket,
-                s3AccessKeyId,
-                s3SecretAccessKey,
-                s3SessionToken: answers.s3SessionToken?.trim() ?? '',
-            },
-        };
-    }
-
-    if (
-        step.id === 'connect' &&
-        answers.connectEnabled &&
-        answers.connectRelayProvider === 'cloudflare'
-    ) {
-        const apiToken = answers.connectCloudflareApiToken?.trim() ?? '';
-        const hostnameSuffix = answers.connectHostnameSuffix?.trim() ?? '';
-        if (!apiToken || !hostnameSuffix) return null;
-        return {
-            providerId: 'cloudflare-connect',
-            label: 'Cloudflare',
-            credentials: {
-                apiToken,
-                hostnameSuffix,
-                accountId: answers.connectCloudflareAccountId?.trim() ?? '',
-                zoneId: answers.connectCloudflareZoneId?.trim() ?? '',
-            },
-        };
-    }
-
-    return null;
 }
 
 function findValidationFailureStepId(
@@ -1251,7 +1166,7 @@ async function runInit(flags: CliFlags): Promise<void> {
                     continue;
                 }
 
-                const initialVisibleFields = getVisibleFields(step, answers);
+                const initialVisibleFields = getVisibleWizardFields(step, answers);
                 if (initialVisibleFields.length === 0) {
                     stepIndex += 1;
                     continue;
@@ -1275,7 +1190,7 @@ async function runInit(flags: CliFlags): Promise<void> {
                 let moveToPreviousStep = false;
                 const draftAnswers: WizardAnswers = { ...answers };
                 while (true) {
-                    const visibleFields = getVisibleFields(step, draftAnswers);
+                    const visibleFields = getVisibleWizardFields(step, draftAnswers);
                     if (fieldIndex >= visibleFields.length) {
                         break;
                     }

@@ -1,16 +1,6 @@
 <template>
     <div class="space-y-6">
-        <header class="space-y-2">
-            <h2 class="font-heading text-lg text-[var(--md-on-surface)]">
-                {{ step.title }}
-            </h2>
-            <p
-                v-if="step.description"
-                class="text-sm leading-relaxed whitespace-pre-line text-[var(--md-on-surface)]/60"
-            >
-                {{ step.description }}
-            </p>
-        </header>
+        <WizardStepHeading :step="step" />
 
         <fieldset
             v-if="wizardModeField"
@@ -131,13 +121,14 @@
 </template>
 
 <script setup lang="ts">
+import WizardStepHeading from './WizardStepHeading.vue';
 import { computed } from 'vue';
 import type {
     WizardAnswers,
-    WizardField,
     WizardFieldOption,
     WizardStep,
 } from '~~/shared/cloud/wizard/types';
+import { getVisibleWizardFields } from '~~/shared/cloud/wizard/fields';
 import WizardFieldRenderer from './WizardFieldRenderer.vue';
 
 const props = defineProps<{
@@ -151,13 +142,7 @@ const emit = defineEmits<{
     (event: 'generate-secret', key: keyof WizardAnswers): void;
 }>();
 
-const visibleFields = computed<WizardField[]>(() =>
-    props.step.fields.filter((field) =>
-        typeof field.visibleWhen === 'function'
-            ? field.visibleWhen(props.answers)
-            : true
-    )
-);
+const visibleFields = computed(() => getVisibleWizardFields(props.step, props.answers));
 
 const wizardModeField = computed(() =>
     visibleFields.value.find((field) => field.key === 'wizardMode')

@@ -1,8 +1,9 @@
-import { createError, defineEventHandler, getQuery, setResponseHeader } from 'h3';
+import { parseAdminInput } from '../../../../admin/input';
+import { defineEventHandler, getQuery, setResponseHeader } from 'h3';
 import { z } from 'zod';
 import { requireAdminApiContext } from '../../../../admin/api';
-import { getAuthWorkspaceStore } from '../../../../auth/store/registry';
-import { isAdminEnabled } from '../../../../utils/admin/is-admin-enabled';
+import { INVITES_UNAVAILABLE, isMissingInviteFunction, requireInviteStore } from '../../../../admin/workspace-invites';
+import { requireAdminEnabled } from '../../../../utils/admin/is-admin-enabled';
 import { resolveAdminWorkspaceTarget } from '../../../../admin/workspace-target';
 
 const QuerySchema = z.object({
@@ -11,18 +12,8 @@ const QuerySchema = z.object({
     workspaceId: z.string().min(1).optional(),
 });
 
-function isMissingConvexFunctionError(error: unknown, functionName: string): boolean {
-    if (!(error instanceof Error)) return false;
-    return error.message.includes(`Could not find public function for '${functionName}'`);
-}
-
 export default defineEventHandler(async (event) => {
-    if (!isAdminEnabled(event)) {
-        throw createError({
-            statusCode: 404,
-            statusMessage: 'Not Found',
-        });
-    }
+    requireAdminEnabled(event);
 
     const adminCtx = await requireAdminApiContext(event, {
         ownerOnly: true,
@@ -30,41 +21,31 @@ export default defineEventHandler(async (event) => {
     });
     setResponseHeader(event, 'Cache-Control', 'no-store');
 
-    const query = QuerySchema.safeParse(getQuery(event));
-    if (!query.success) {
-        throw createError({ statusCode: 400, statusMessage: 'Invalid query' });
-    }
+    const query = parseAdminInput(QuerySchema, getQuery(event), 'Invalid query');
     const workspaceId = resolveAdminWorkspaceTarget(
         adminCtx,
-        query.data.workspaceId
+        query.workspaceId
     );
 
     const config = useRuntimeConfig();
-    const storeId = config.public.sync.provider;
-    const store = getAuthWorkspaceStore(storeId);
-    if (!store || typeof store.listInvites !== 'function') {
-        throw createError({
-            statusCode: 503,
-            statusMessage: 'Selected auth store does not support invites',
-        });
-    }
+    const store = requireInviteStore(config.public.sync.provider, 'listInvites');
 
     let invites;
     try {
         invites = await store.listInvites({
             workspaceId,
-            status: query.data.status,
-            limit: query.data.limit,
+            status: query.status,
+            limit: query.limit,
         });
     } catch (error) {
         if (
-            isMissingConvexFunctionError(error, 'workspaces:listInvitesInternal') ||
-            isMissingConvexFunctionError(error, 'workspaces:listInvites')
+            isMissingInviteFunction(error, 'listInvitesInternal') ||
+            isMissingInviteFunction(error, 'listInvites')
         ) {
             return {
                 invites: [],
                 unavailable: true,
-                message: 'Invites are unavailable because Convex invite functions are not deployed.',
+                message: INVITES_UNAVAILABLE,
             };
         }
         throw error;

@@ -9,11 +9,13 @@ import type { Plugin } from 'vite';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { ThemeCompiler } from '../scripts/theme-compiler';
+import { buildThemeCSSFiles } from '../scripts/build-theme-css';
 import type { CompilationResult } from '../app/theme/_shared/types';
 
 const execFileAsync = promisify(execFile);
 
 export interface ThemePluginOptions {
+    cssOutputDir?: string;
     /** Whether to fail the build on compilation errors (default: true) */
     failOnError?: boolean;
 
@@ -51,7 +53,12 @@ export function themeCompilerPlugin(options: ThemePluginOptions = {}): Plugin {
         console.log('\n[theme-compiler] Compiling themes...');
 
         try {
-            compilation ??= compiler.compileAll();
+            compilation ??= compiler.compileAll().then(async (result) => {
+                if (options.cssOutputDir && result.success) {
+                    await buildThemeCSSFiles(result.themes.map(({ theme }) => theme), options.cssOutputDir);
+                }
+                return result;
+            });
             const result = await compilation;
 
             // Log summary
@@ -154,8 +161,10 @@ export function themeCompilerPlugin(options: ThemePluginOptions = {}): Plugin {
                 }
 
                 // Rebuild CSS via subprocess (fresh process = no ESM cache)
-                const runtime = process.versions.bun ? process.execPath : 'bun';
-                await execFileAsync(runtime, ['run', 'theme:build-css'], {
+                const args = process.versions.bun ? [] : ['--import', 'tsx'];
+                args.push('scripts/build-theme-css.ts');
+                if (options.cssOutputDir) args.push(options.cssOutputDir);
+                await execFileAsync(process.execPath, args, {
                     cwd: process.cwd(),
                 });
 

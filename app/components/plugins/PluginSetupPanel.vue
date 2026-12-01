@@ -13,44 +13,15 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 
-type SetupFieldPlan = {
-    key: string;
-    label: string;
-    kind: 'text' | 'select' | 'toggle' | 'number';
-    order: number;
-    required: boolean;
-    /** Secret fields are never rendered, hydrated or saved by this form. */
-    secret: boolean;
-    deferred: boolean;
-    choices?: readonly string[];
-    defaultValue?: string | number | boolean;
-    missing: boolean;
-};
+import PluginSetupField from './PluginSetupField.vue';
+import type {
+    SetupConnectionPlan,
+    SetupFieldPlan as HostSetupField,
+    SetupPlan as HostSetupPlan,
+} from '~~/shared/plugins/setup/plan';
 
-type SetupConnectionPlan = {
-    id: string;
-    label: string;
-    provider: string;
-    mechanism: 'browser' | 'server';
-    required: boolean;
-    scopes: readonly string[];
-    operationIds: readonly string[];
-    externalCost?: string;
-    connectionRef?: string;
-    satisfied: boolean;
-    usable: boolean;
-    unsupported: boolean;
-    blockedReason?: string;
-};
-
-type SetupPlan = {
-    status: 'ready' | 'needs-setup' | 'blocked';
-    fields: readonly SetupFieldPlan[];
-    connections: readonly SetupConnectionPlan[];
-    testAction?: { operationId: string; deadlineMs: number };
-    firstAction: { operationId: string; label: string; usesSampleContext: boolean };
-    blockers: readonly string[];
-};
+type SetupFieldPlan = Omit<HostSetupField, 'scope'>;
+type SetupPlan = Omit<HostSetupPlan, 'fields' | 'settingsSchemaPath'> & { fields: readonly SetupFieldPlan[] };
 
 const props = defineProps<{
     readonly pluginId: string;
@@ -256,40 +227,14 @@ function canConnect(connection: SetupConnectionPlan): boolean {
             class="flex flex-col gap-3"
             @submit.prevent="save"
         >
-            <div v-for="field in requiredFields" :key="field.key" class="flex flex-col gap-1">
-                <label class="text-xs font-medium" :for="`setup-${field.key}`">
-                    {{ field.label }}
-                </label>
-                <USelectMenu
-                    v-if="field.kind === 'select'"
-                    :id="`setup-${field.key}`"
-                    :model-value="values[field.key] as string"
-                    :items="(field.choices ?? []).map((choice) => ({ label: choice, value: choice }))"
-                    value-key="value"
-                    label-key="label"
-                    class="w-full"
-                    :aria-label="field.label"
-                    @update:model-value="(value) => onEdit(field, value)"
-                />
-                <UCheckbox
-                    v-else-if="field.kind === 'toggle'"
-                    :id="`setup-${field.key}`"
-                    :model-value="Boolean(values[field.key])"
-                    :label="field.label"
-                    @update:model-value="(value) => onEdit(field, value)"
-                />
-                <UInput
-                    v-else
-                    :id="`setup-${field.key}`"
-                    :model-value="String(values[field.key] ?? '')"
-                    :type="field.kind === 'number' ? 'number' : 'text'"
-                    class="w-full"
-                    @update:model-value="(value) => onEdit(field, value)"
-                />
-                <p v-if="errorFor(field)" class="text-xs text-[var(--ui-error)]" role="alert">
-                    {{ errorFor(field) }}
-                </p>
-            </div>
+            <PluginSetupField
+                v-for="field in requiredFields"
+                :key="field.key"
+                :field="field"
+                :value="values[field.key]"
+                :error="errorFor(field)"
+                @edit="value => onEdit(field, value)"
+            />
 
             <details v-if="deferredFields.length > 0" class="text-sm">
                 <summary>Optional settings</summary>
@@ -297,53 +242,14 @@ function canConnect(connection: SetupConnectionPlan): boolean {
                     Not required to use the plugin; saving them is optional.
                 </p>
                 <div class="mt-2 flex flex-col gap-3">
-                    <div
+                    <PluginSetupField
                         v-for="field in deferredFields"
                         :key="field.key"
-                        class="flex flex-col gap-1"
-                    >
-                        <label class="text-xs font-medium" :for="`setup-${field.key}`">
-                            {{ field.label }}
-                        </label>
-                        <USelectMenu
-                            v-if="field.kind === 'select'"
-                            :id="`setup-${field.key}`"
-                            :model-value="values[field.key] as string"
-                            :items="
-                                (field.choices ?? []).map((choice) => ({
-                                    label: choice,
-                                    value: choice,
-                                }))
-                            "
-                            value-key="value"
-                            label-key="label"
-                            class="w-full"
-                            :aria-label="field.label"
-                            @update:model-value="(value) => onEdit(field, value)"
-                        />
-                        <UCheckbox
-                            v-else-if="field.kind === 'toggle'"
-                            :id="`setup-${field.key}`"
-                            :model-value="Boolean(values[field.key])"
-                            :label="field.label"
-                            @update:model-value="(value) => onEdit(field, value)"
-                        />
-                        <UInput
-                            v-else
-                            :id="`setup-${field.key}`"
-                            :model-value="String(values[field.key] ?? '')"
-                            :type="field.kind === 'number' ? 'number' : 'text'"
-                            class="w-full"
-                            @update:model-value="(value) => onEdit(field, value)"
-                        />
-                        <p
-                            v-if="errorFor(field)"
-                            class="text-xs text-[var(--ui-error)]"
-                            role="alert"
-                        >
-                            {{ errorFor(field) }}
-                        </p>
-                    </div>
+                        :field="field"
+                        :value="values[field.key]"
+                        :error="errorFor(field)"
+                        @edit="value => onEdit(field, value)"
+                    />
                 </div>
             </details>
 

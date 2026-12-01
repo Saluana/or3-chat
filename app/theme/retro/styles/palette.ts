@@ -1,3 +1,5 @@
+import { selectorStyles } from '../../_shared/selector-styles';
+
 /** Command palette overrides: hard borders, offset shadow, pixel type. */
 const paletteActionButton = {
     color: 'on-surface' as const,
@@ -31,24 +33,18 @@ export const paletteOverrides = {
     'button#command-palette.secondary-action': paletteActionButton,
 };
 
-export const paletteCssSelectors = {
+export const paletteCssSelectors = selectorStyles({
     // Category chips read as pixel tabs rather than pills.
     '.or3-palette-chip': {
-        style: {
-            borderRadius: 'var(--md-border-radius)',
-            borderWidth: 'var(--md-border-width)',
-            textTransform: 'uppercase',
-            letterSpacing: '0.04em',
-        },
+        borderRadius: 'var(--md-border-radius)',
+        borderWidth: 'var(--md-border-width)',
+        textTransform: 'uppercase',
+        letterSpacing: '0.04em',
     },
     '.or3-palette-option-icon': {
-        style: {
-            borderWidth: 'var(--md-border-width)',
-        },
+        borderWidth: 'var(--md-border-width)',
     },
     '.or3-palette-query': {
-        style: {
-            borderBottom: 'var(--md-border-width) solid var(--md-border-color)',
-        },
+        borderBottom: 'var(--md-border-width) solid var(--md-border-color)',
     },
-};
+});

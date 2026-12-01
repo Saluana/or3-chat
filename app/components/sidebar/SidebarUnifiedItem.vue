@@ -215,56 +215,24 @@ const iconPin = useIcon('ui.pin');
 const threadActions = useThreadHistoryActions();
 const documentActions = useDocumentHistoryActions();
 
-const triggerOverrides = useThemeOverrides({
-    component: 'button',
-    context: 'sidebar',
-    identifier: 'sidebar.unified-item.trigger',
-    isNuxtUI: true,
-});
+function buttonOverrides(action: string) {
+    return useThemeOverrides({
+        component: 'button',
+        context: 'sidebar',
+        identifier: `sidebar.unified-item.${action}`,
+        isNuxtUI: true,
+    });
+}
 
-const actionButtonOverridesMap = {
-    rename: useThemeOverrides({
-        component: 'button',
-        context: 'sidebar',
-        identifier: 'sidebar.unified-item.rename',
-        isNuxtUI: true,
-    }),
-    delete: useThemeOverrides({
-        component: 'button',
-        context: 'sidebar',
-        identifier: 'sidebar.unified-item.delete',
-        isNuxtUI: true,
-    }),
-    'add-to-project': useThemeOverrides({
-        component: 'button',
-        context: 'sidebar',
-        identifier: 'sidebar.unified-item.add-to-project',
-        isNuxtUI: true,
-    }),
-    'open-tab': useThemeOverrides({
-        component: 'button',
-        context: 'sidebar',
-        identifier: 'sidebar.unified-item.open-tab',
-        isNuxtUI: true,
-    }),
-    'open-pane': useThemeOverrides({
-        component: 'button',
-        context: 'sidebar',
-        identifier: 'sidebar.unified-item.open-pane',
-        isNuxtUI: true,
-    }),
-    pin: useThemeOverrides({
-        component: 'button',
-        context: 'sidebar',
-        identifier: 'sidebar.unified-item.pin',
-        isNuxtUI: true,
-    }),
-    extra: useThemeOverrides({
-        component: 'button',
-        context: 'sidebar',
-        identifier: 'sidebar.unified-item.extra',
-        isNuxtUI: true,
-    }),
+const triggerOverrides = buttonOverrides('trigger');
+const actionButtons = {
+    rename: { icon: iconEdit, overrides: buttonOverrides('rename') },
+    delete: { icon: iconTrash, overrides: buttonOverrides('delete') },
+    'add-to-project': { icon: iconFolder, overrides: buttonOverrides('add-to-project') },
+    'open-tab': { icon: iconOpenTab, overrides: buttonOverrides('open-tab') },
+    'open-pane': { icon: iconOpenPane, overrides: buttonOverrides('open-pane') },
+    pin: { icon: iconPin, overrides: buttonOverrides('pin') },
+    extra: { icon: iconMore, overrides: buttonOverrides('extra') },
 };
 
 // Theme overrides for the popover trigger button
@@ -280,25 +248,14 @@ const actionTriggerProps = computed(() => ({
 }));
 
 // Theme overrides function for action buttons
-type ActionButtonId = keyof typeof actionButtonOverridesMap;
-
-const actionButtonProps = (id: ActionButtonId) => {
-    const overrides = actionButtonOverridesMap[id].value;
-
-    let icon = iconMore;
-    if (id === 'rename') icon = iconEdit;
-    if (id === 'delete') icon = iconTrash;
-    if (id === 'add-to-project') icon = iconFolder;
-    if (id === 'open-tab') icon = iconOpenTab;
-    if (id === 'open-pane') icon = iconOpenPane;
-    if (id === 'pin') icon = iconPin;
-
+const actionButtonProps = (id: keyof typeof actionButtons) => {
+    const { icon, overrides } = actionButtons[id];
     return {
         color: 'neutral' as const,
         variant: 'popover' as const,
         size: 'sm' as const,
         icon: icon.value,
-        ...overrides,
+        ...overrides.value,
     };
 };
 

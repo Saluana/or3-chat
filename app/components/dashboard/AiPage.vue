@@ -153,6 +153,7 @@
                     <div class="dashboard-list-body">
                         <UInput
                             id="dashboard-model-search-input"
+                            type="text"
                             v-bind="modelSearchInputProps"
                             class="w-full"
                             aria-label="Search models"
@@ -342,6 +343,7 @@ import { MODEL_VARIANT_OPTIONS, sanitizeModelVariant } from '~~/shared/openroute
 import { useModelStore } from '~/composables/chat/useModelStore';
 import { useModelSearch } from '~/core/search/useModelSearch';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
+import { useButtonOverrides } from '~/composables/useTypedThemeOverrides';
 import { DASHBOARD_SUBPAGE_KEY } from '~/core/dashboard/dashboard-navigation-types';
 import AiSaveStatus from './AiSaveStatus.vue';
 import DashboardListRow from './DashboardListRow.vue';
@@ -656,64 +658,28 @@ async function onReset() {
     }
 }
 
-// Theme overrides for buttons
-const contextInputProps = computed(() => ({
-    ...useThemeOverrides({
-        component: 'input', context: 'dashboard', identifier: 'dashboard.ai.max-context', isNuxtUI: true,
-    }).value,
-}));
-
-const modelSearchInputProps = computed(() => {
-    const overrides = useThemeOverrides({
-        component: 'input',
-        context: 'dashboard',
-        identifier: 'dashboard.ai.model-search',
-        isNuxtUI: true,
-    });
-    return {
-        type: 'text' as const,
-        ...(overrides.value as any),
-    };
+const contextInputProps = useThemeOverrides({
+    component: 'input', context: 'dashboard', identifier: 'dashboard.ai.max-context', isNuxtUI: true,
 });
-
-const modelItemButtonProps = computed(() => {
-    const overrides = useThemeOverrides({
-        component: 'button',
-        context: 'dashboard',
-        identifier: 'dashboard.ai.model-item',
-        isNuxtUI: true,
-    });
-    return {
-        size: 'md' as const,
-        variant: 'ghost' as const,
+const modelSearchInputProps = useThemeOverrides({
+    component: 'input', context: 'dashboard', identifier: 'dashboard.ai.model-search', isNuxtUI: true,
+});
+const modelItemButtonProps = useButtonOverrides(
+    { component: 'button', context: 'dashboard', identifier: 'dashboard.ai.model-item' },
+    {
+        size: 'md', variant: 'ghost',
         class: 'model-result-item theme-btn px-2 py-0.5 hover:bg-primary/5 cursor-pointer w-full flex items-center justify-between! max-sm:flex-col max-sm:items-start! max-sm:justify-center! max-sm:gap-0',
-        ...(overrides.value as any),
-    };
+    }
+);
+const clearModelButtonProps = useButtonOverrides(
+    { component: 'button', context: 'dashboard', identifier: 'dashboard.ai.clear-model' },
+    { size: 'sm', variant: 'outline', color: 'primary' }
+);
+const masterPromptOverrides = useThemeOverrides({
+    component: 'textarea', context: 'dashboard', identifier: 'dashboard.ai.master-prompt', isNuxtUI: true,
 });
-
-const clearModelButtonProps = computed(() => {
-    const overrides = useThemeOverrides({
-        component: 'button',
-        context: 'dashboard',
-        identifier: 'dashboard.ai.clear-model',
-        isNuxtUI: true,
-    });
-    return {
-        size: 'sm' as const,
-        variant: 'outline' as const,
-        color: 'primary' as const,
-        ...(overrides.value as any),
-    };
-});
-
 const masterPromptTextareaProps = computed(() => {
-    const overrides = useThemeOverrides({
-        component: 'textarea',
-        context: 'dashboard',
-        identifier: 'dashboard.ai.master-prompt',
-        isNuxtUI: true,
-    });
-    const overridesValue = (overrides.value as Record<string, any>) || {};
+    const overridesValue = (masterPromptOverrides.value as Record<string, any>) || {};
     const overrideUi = (overridesValue.ui as Record<string, any>) || {};
     const textareaClasses = [
         'theme-input',

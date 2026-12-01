@@ -563,7 +563,7 @@
                     "category": "Advanced",
                     "categoryOrder": 3,
                     "order": 1,
-                    "summary": "Understand discovery, compilation, activation, icon hydration, early public empty-chat artwork, and persistence."
+                    "summary": "Understand discovery, generated selector stylesheets, compilation, activation, icon hydration, early public empty-chat artwork, and persistence."
                 }
             ]
         },

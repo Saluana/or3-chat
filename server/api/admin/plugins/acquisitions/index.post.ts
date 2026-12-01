@@ -20,6 +20,7 @@
  * - Never accepts a package URL: the request names a plugin (and optionally a
  *   version) and the registry client resolves it.
  */
+import { parseAdminInput } from '../../../../admin/input';
 import { createError, defineEventHandler, readBody, setResponseStatus } from 'h3';
 import { z } from 'zod';
 import { requireAdminApiContext } from '../../../../admin/api';
@@ -56,23 +57,20 @@ export default defineEventHandler(async (event) => {
         mutation: true,
         superAdminOnly: true,
     });
-    const body = BodySchema.safeParse(await readBody(event));
-    if (!body.success) {
-        throw createError({ statusCode: 400, statusMessage: 'Invalid request' });
-    }
-    assertExpectedAdminWorkspace(context, body.data.expectedWorkspaceId);
-    const workspaceId = resolveAdminWorkspaceTarget(context, body.data.workspaceId);
-    const policy = await approvedSiteRelease(body.data.pluginId, body.data.version).catch(() => {
+    const body = parseAdminInput(BodySchema, await readBody(event));
+    assertExpectedAdminWorkspace(context, body.expectedWorkspaceId);
+    const workspaceId = resolveAdminWorkspaceTarget(context, body.workspaceId);
+    const policy = await approvedSiteRelease(body.pluginId, body.version).catch(() => {
         throw createError({ statusCode: 503, statusMessage: 'Site approval could not be verified. Retry after checking the marketplace registry.' });
     });
     if (!policy) throw createError({ statusCode: 409, statusMessage: 'Approve this exact release in Admin > Plugins before installing it.', data: { code: 'site-approval-required' } });
     const requester = requesterIdentity(context);
-    const request = body.data.installRequestId
-        ? await new LibraryInstallRequestStore().read(body.data.installRequestId)
+    const request = body.installRequestId
+        ? await new LibraryInstallRequestStore().read(body.installRequestId)
         : null;
-    if (body.data.installRequestId) {
-        if (!request || request.expiresAt <= Date.now() || request.pluginId !== body.data.pluginId ||
-            request.version !== body.data.version || request.workspaceId !== workspaceId ||
+    if (body.installRequestId) {
+        if (!request || request.expiresAt <= Date.now() || request.pluginId !== body.pluginId ||
+            request.version !== body.version || request.workspaceId !== workspaceId ||
             context.session?.workspace?.id !== request.workspaceId) {
             throw createError({ statusCode: 409, statusMessage: 'The buyer request is expired or does not match this release and workspace.' });
         }
@@ -120,7 +118,7 @@ export default defineEventHandler(async (event) => {
         request?.buyerUserId ?? context.session?.user?.id ?? '', libraryGrant,
         context.session?.user?.id ?? '');
     const started = await service.start({
-        pluginId: body.data.pluginId,
+        pluginId: body.pluginId,
         version: policy.approvedRelease.version,
         workspaceId,
         requesterUserId: requester,

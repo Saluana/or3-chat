@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
-import { execFile as execFileCallback, spawn } from 'node:child_process';
+import { execFile as execFileCallback, spawn, type ChildProcessByStdio } from 'node:child_process';
+import type { Readable, Writable } from 'node:stream';
 import { createReadStream, createWriteStream, readFileSync } from 'node:fs';
 import { chmod, mkdir, rm } from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
@@ -128,6 +129,39 @@ function terminateChildProcess(child: ReturnType<typeof spawn>) {
   child.kill('SIGKILL');
 }
 
+function monitorArchiveCommand(
+  child: ChildProcessByStdio<Writable | null, Readable | null, Readable>,
+  command: string, args: string[], secrets: string[], timeoutMs: number,
+) {
+  let stderr = '';
+  let timedOut = false;
+  const timeout = setTimeout(() => {
+    timedOut = true;
+    terminateChildProcess(child);
+  }, timeoutMs);
+  child.stderr.setEncoding('utf8');
+  child.stderr.on('data', (chunk: string) => {
+    stderr = `${stderr}${chunk}`.slice(-64 * 1024);
+  });
+  const exit = new Promise<number | null>((resolvePromise, reject) => {
+    child.once('error', reject);
+    child.once('close', resolvePromise);
+  });
+  return {
+    exit,
+    close: () => clearTimeout(timeout),
+    async waitForTransfer(transfer: Promise<void>) {
+      const [exitCode] = await Promise.all([exit, transfer]);
+      if (timedOut) throw new Error(`${command} exceeded the ${timeoutMs / 1000}-second archive deadline.`);
+      if (exitCode !== 0) throw new Error(`${command} ${args.join(' ')} exited with ${exitCode}. ${redact(stderr, secrets)}`.trim());
+    },
+    errorMessage(error: unknown) {
+      const detail = redact(error instanceof Error ? error.message : String(error), secrets);
+      return `${detail}${stderr && !detail.includes(stderr) ? `\n${redact(stderr, secrets)}` : ''}`;
+    },
+  };
+}
+
 /** Streams a container archive to a host-owned file without a root bind mount. */
 export async function streamCommandToFile(
   command: string,
@@ -150,31 +184,10 @@ export async function streamCommandToFile(
     detached: process.platform !== 'win32',
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  let stderr = '';
-  let timedOut = false;
-  const hasTimedOut = (): boolean => timedOut;
-  const timeout = setTimeout(() => {
-    timedOut = true;
-    terminateChildProcess(child);
-  }, timeoutMs);
-  child.stderr.setEncoding('utf8');
-  child.stderr.on('data', (chunk: string) => {
-    stderr = `${stderr}${chunk}`.slice(-64 * 1024);
-  });
-  const exit = new Promise<number | null>((resolvePromise, reject) => {
-    child.once('error', reject);
-    child.once('close', resolvePromise);
-  });
+  const monitor = monitorArchiveCommand(child, command, args, secrets, timeoutMs);
   const transfer = pipeline(child.stdout, createWriteStream(temporary, { flags: 'wx', mode: 0o600 }));
   try {
-    const [exitCode] = await Promise.all([
-      exit,
-      transfer,
-    ]);
-    if (hasTimedOut()) throw new Error(`${command} exceeded the ${timeoutMs / 1000}-second archive deadline.`);
-    if (exitCode !== 0) {
-      throw new Error(`${command} ${args.join(' ')} exited with ${exitCode}. ${redact(stderr, secrets)}`.trim());
-    }
+    await monitor.waitForTransfer(transfer);
     await chmod(temporary, 0o600);
     await durableRename(temporary, destination);
   } catch (error) {
@@ -182,9 +195,8 @@ export async function streamCommandToFile(
     // Wait for both producer and destination handles before deleting. In
     // particular, Windows cannot unlink an output still held by the pipeline.
     // The existing archive deadline remains active until settlement completes.
-    await Promise.allSettled([exit, transfer]);
-    const detail = redact(error instanceof Error ? error.message : String(error), secrets);
-    const message = `${detail}${stderr && !detail.includes(stderr) ? `\n${redact(stderr, secrets)}` : ''}`;
+    await Promise.allSettled([monitor.exit, transfer]);
+    const message = monitor.errorMessage(error);
     try {
       await lifecycleFaults.beforeTemporaryArchiveDelete?.();
       await rm(temporary, { force: true });
@@ -196,7 +208,7 @@ export async function streamCommandToFile(
     }
     throw new Error(message, { cause: error });
   } finally {
-    clearTimeout(timeout);
+    monitor.close();
   }
 }
 
@@ -217,35 +229,13 @@ export async function streamFileToCommand(
     detached: process.platform !== 'win32',
     stdio: ['pipe', 'ignore', 'pipe'],
   });
-  let stderr = '';
-  let timedOut = false;
-  const hasTimedOut = (): boolean => timedOut;
-  const timeout = setTimeout(() => {
-    timedOut = true;
-    terminateChildProcess(child);
-  }, timeoutMs);
-  child.stderr.setEncoding('utf8');
-  child.stderr.on('data', (chunk: string) => {
-    stderr = `${stderr}${chunk}`.slice(-64 * 1024);
-  });
-  const exit = new Promise<number | null>((resolvePromise, reject) => {
-    child.once('error', reject);
-    child.once('close', resolvePromise);
-  });
+  const monitor = monitorArchiveCommand(child, command, args, secrets, timeoutMs);
   try {
-    const [exitCode] = await Promise.all([
-      exit,
-      pipeline(createReadStream(source), child.stdin),
-    ]);
-    if (hasTimedOut()) throw new Error(`${command} exceeded the ${timeoutMs / 1000}-second archive deadline.`);
-    if (exitCode !== 0) {
-      throw new Error(`${command} ${args.join(' ')} exited with ${exitCode}. ${redact(stderr, secrets)}`.trim());
-    }
+    await monitor.waitForTransfer(pipeline(createReadStream(source), child.stdin));
   } catch (error) {
     terminateChildProcess(child);
-    const detail = redact(error instanceof Error ? error.message : String(error), secrets);
-    throw new Error(`${detail}${stderr && !detail.includes(stderr) ? `\n${redact(stderr, secrets)}` : ''}`);
+    throw new Error(monitor.errorMessage(error));
   } finally {
-    clearTimeout(timeout);
+    monitor.close();
   }
 }

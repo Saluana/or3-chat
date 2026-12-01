@@ -7,7 +7,7 @@
 
 import { writeFile, mkdir, readdir, rm } from 'fs/promises';
 import { join } from 'path';
-import type { ThemeDefinition } from '~/theme/_shared/types';
+import type { ThemeDefinition } from '../app/theme/_shared/types';
 import {
     discoverThemeSourceFiles,
     importThemeSourceModule,
@@ -47,7 +47,9 @@ function splitSelectorList(selector: string): string[] {
 /**
  * Generate CSS from theme cssSelectors
  */
-export function buildThemeCSS(theme: ThemeDefinition): string {
+type SelectorTheme = Pick<ThemeDefinition, 'name' | 'cssSelectors'>;
+
+export function buildThemeCSS(theme: SelectorTheme): string {
     const blocks: string[] = [];
 
     if (!theme.cssSelectors) {
@@ -75,50 +77,42 @@ export function buildThemeCSS(theme: ThemeDefinition): string {
  * Build and write theme CSS files
  */
 export async function buildThemeCSSFiles(
-    themes: ThemeDefinition[],
+    themes: SelectorTheme[],
     outputDir: string
 ) {
-    // Ensure output directory exists
-    await mkdir(outputDir, { recursive: true });
-
-    const expectedFiles = new Set(
-        themes
-            .filter((theme) => buildThemeCSS(theme).length > 0)
-            .map((theme) => `${theme.name}.css`)
-    );
-    for (const entry of await readdir(outputDir, { withFileTypes: true })) {
-        if (
-            entry.isFile() &&
-            entry.name.endsWith('.css') &&
-            !expectedFiles.has(entry.name)
-        ) {
-            await rm(join(outputDir, entry.name));
+    const styles = themes.map((theme) => {
+        if (!/^[a-z][a-z0-9-]*$/.test(theme.name)) {
+            throw new Error(`Invalid theme name: ${theme.name}`);
         }
-    }
-
+        return { name: theme.name, css: buildThemeCSS(theme) };
+    });
+    await mkdir(outputDir, { recursive: true });
     const results: { theme: string; file: string; size: number }[] = [];
 
-    for (const theme of themes) {
-        const css = buildThemeCSS(theme);
-
+    for (const { name, css } of styles) {
         if (css) {
-            const filename = `${theme.name}.css`;
+            const filename = `${name}.css`;
             const filepath = join(outputDir, filename);
 
             await writeFile(filepath, css, 'utf-8');
 
             results.push({
-                theme: theme.name,
+                theme: name,
                 file: filename,
                 size: css.length,
             });
 
             console.log(`✓ Generated ${filename} (${css.length} bytes)`);
         } else {
-            console.log(`⊘ Skipped ${theme.name} (no CSS selectors)`);
+            console.log(`⊘ Skipped ${name} (no CSS selectors)`);
         }
     }
-
+    const expected = new Set(results.map(({ file }) => file));
+    for (const entry of await readdir(outputDir, { withFileTypes: true })) {
+        if (entry.isFile() && entry.name.endsWith('.css') && !expected.has(entry.name)) {
+            await rm(join(outputDir, entry.name));
+        }
+    }
     return results;
 }
 
@@ -157,7 +151,7 @@ if (import.meta.main) {
     if (themes.length === 0) {
         console.log('⊘ No themes found. Nothing to build.');
     } else {
-        const outputDir = join(process.cwd(), 'public', 'themes');
+        const outputDir = process.argv[2] ?? join(process.cwd(), 'public', 'themes');
 
         const results = await buildThemeCSSFiles(themes, outputDir);
 

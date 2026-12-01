@@ -128,84 +128,23 @@ describe('buildOr3CloudConfigFromEnv', () => {
     });
 
     describe('envBool parsing', () => {
-        it('accepts "true" as truthy', () => {
+        it.each([
+            ['true', true],
+            ['1', true],
+            ['yes', true],
+            ['on', true],
+            ['TRUE', true],
+            ['Yes', true],
+            ['false', false],
+            ['0', false],
+            ['', false],
+            ['random', false],
+        ] as const)('parses OR3_FORCE_HTTPS %j as %s', (input, expected) => {
             const config = buildOr3CloudConfigFromEnv({
-                OR3_FORCE_HTTPS: 'true',
+                OR3_FORCE_HTTPS: input,
                 NODE_ENV: 'development',
             });
-            expect(config.security?.forceHttps).toBe(true);
-        });
-
-        it('accepts "1" as truthy', () => {
-            const config = buildOr3CloudConfigFromEnv({
-                OR3_FORCE_HTTPS: '1',
-                NODE_ENV: 'development',
-            });
-            expect(config.security?.forceHttps).toBe(true);
-        });
-
-        it('accepts "yes" as truthy', () => {
-            const config = buildOr3CloudConfigFromEnv({
-                OR3_FORCE_HTTPS: 'yes',
-                NODE_ENV: 'development',
-            });
-            expect(config.security?.forceHttps).toBe(true);
-        });
-
-        it('accepts "on" as truthy', () => {
-            const config = buildOr3CloudConfigFromEnv({
-                OR3_FORCE_HTTPS: 'on',
-                NODE_ENV: 'development',
-            });
-            expect(config.security?.forceHttps).toBe(true);
-        });
-
-        it('accepts "TRUE" (uppercase) as truthy', () => {
-            const config = buildOr3CloudConfigFromEnv({
-                OR3_FORCE_HTTPS: 'TRUE',
-                NODE_ENV: 'development',
-            });
-            expect(config.security?.forceHttps).toBe(true);
-        });
-
-        it('accepts "Yes" (mixed case) as truthy', () => {
-            const config = buildOr3CloudConfigFromEnv({
-                OR3_FORCE_HTTPS: 'Yes',
-                NODE_ENV: 'development',
-            });
-            expect(config.security?.forceHttps).toBe(true);
-        });
-
-        it('treats "false" as falsy', () => {
-            const config = buildOr3CloudConfigFromEnv({
-                OR3_FORCE_HTTPS: 'false',
-                NODE_ENV: 'development',
-            });
-            expect(config.security?.forceHttps).toBe(false);
-        });
-
-        it('treats "0" as falsy', () => {
-            const config = buildOr3CloudConfigFromEnv({
-                OR3_FORCE_HTTPS: '0',
-                NODE_ENV: 'development',
-            });
-            expect(config.security?.forceHttps).toBe(false);
-        });
-
-        it('treats empty string as falsy', () => {
-            const config = buildOr3CloudConfigFromEnv({
-                OR3_FORCE_HTTPS: '',
-                NODE_ENV: 'development',
-            });
-            expect(config.security?.forceHttps).toBe(false);
-        });
-
-        it('treats random string as falsy', () => {
-            const config = buildOr3CloudConfigFromEnv({
-                OR3_FORCE_HTTPS: 'random',
-                NODE_ENV: 'development',
-            });
-            expect(config.security?.forceHttps).toBe(false);
+            expect(config.security?.forceHttps).toBe(expected);
         });
     });
 

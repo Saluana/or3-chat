@@ -1,3 +1,4 @@
+import { parseAdminInput } from '../../../../admin/input';
 import { createError, defineEventHandler, readBody } from 'h3';
 import { z } from 'zod';
 import { requireAdminApiContext } from '../../../../admin/api';
@@ -15,16 +16,15 @@ const Body = z.object({
 export default defineEventHandler(async (event) => {
     await requireAdminApiContext(event, { ownerOnly: true, mutation: true, superAdminOnly: true });
     const profile = await requireWatchedProfile(event);
-    const body = Body.safeParse(await readBody(event));
-    if (!body.success) throw createError({ statusCode: 400, statusMessage: 'Invalid cleanup target.' });
+    const body = parseAdminInput(Body, await readBody(event), 'Invalid cleanup target.');
     const status = await readWatchStatus(profile);
     const watchedPluginId = status.candidate?.pluginId ?? status.lastGood?.pluginId;
-    if (!watchedPluginId || watchedPluginId !== body.data.pluginId) {
+    if (!watchedPluginId || watchedPluginId !== body.pluginId) {
         throw createError({ statusCode: 409, statusMessage: 'The watched plugin changed. Refresh development status.' });
     }
     const services = pluginPackageServices(getWorkspaceSettingsStore(event));
     const pointer = await services.pointers.readPointer(watchedPluginId);
-    if (pointer?.current?.packageDigest !== body.data.selectedDigest) {
+    if (pointer?.current?.packageDigest !== body.selectedDigest) {
         throw createError({ statusCode: 409, statusMessage: 'The selected package changed. Refresh development status.' });
     }
     const result = await new PluginPackageLifecycleService(
