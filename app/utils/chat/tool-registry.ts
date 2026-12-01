@@ -17,7 +17,7 @@
 
 import { markRaw, shallowReactive, ref, watch, computed, type Ref } from 'vue';
 import type { ToolDefinition, ToolExecutionAdmission, ToolExecutionContext, ToolRuntime } from './types';
-import { toolDefinitionEquals } from '~~/shared/chat/tool-policy';
+import { isReadOnlyTool, toolDefinitionEquals } from '~~/shared/chat/tool-policy';
 import { validateToolArguments, validateToolDefinition } from '~~/shared/chat/tool-schema';
 import {
     executeWithAbortTimeout,
@@ -30,6 +30,9 @@ import {
     MAX_TOOL_DURABLE_RESULT_BYTES,
 } from '~~/shared/chat/tool-limits';
 import type { ChatToolPreferences } from './tool-preferences';
+import { cloudConnectorBindingEquals, cloudConnectorChangedText, connectorUncertainResult } from '~~/shared/chat/cloud-connectors';
+import { onConnectorWriteDispatched } from '~/utils/connectors/action-review';
+import { isConnectorToolName } from '~/utils/connectors/connector-result';
 import type { WorkflowToolRegistrationPolicy } from '~~/shared/chat/workflow-tool-policy';
 import { getContributionSurfaceSelection } from '~/composables/plugins/contribution-surface-selection';
 import { getContributionSurfaceKernel } from '~/composables/plugins/contribution-surface-kernel';
@@ -83,6 +86,7 @@ export interface RegisteredTool {
     runtime: ToolRuntime;
     available?: (context: ToolAvailabilityContext) => boolean;
     ownerPluginId?: string;
+    chatOptInKey?: string;
     workflowPolicy?: WorkflowToolRegistrationPolicy;
     timeoutMs?: number;
     /** Removes this exact registration; returns false after replacement/disposal. */
@@ -99,6 +103,8 @@ export interface RegisterOptions {
     runtime?: ToolRuntime;
     /** Optional origin gate, checked both before advertising and before execution. */
     available?: (context: ToolAvailabilityContext) => boolean;
+    /** Host-owned tools that require a positive chat grant independent of the master switch. */
+    chatOptInKey?: string;
     workflowPolicy?: WorkflowToolRegistrationPolicy;
     /** Host-owned long-running tools may opt into a longer bounded timeout. */
     timeoutMs?: number;
@@ -133,7 +139,8 @@ if (!g.__or3ToolRegistry) {
 }
 
 const registryState = g.__or3ToolRegistry;
-
+const connectorHandlers = new WeakMap<RegisteredTool, ContextualToolHandler>();
+const readOnlyRegistrations = new WeakSet<RegisteredTool>();
 const toolV2Kernel = getContributionSurfaceKernel<RegisteredTool>(
     'client-tools',
     {
@@ -192,7 +199,9 @@ function persistEnabledStates() {
     // Capture before unregistering, and retain preferences for tools that are
     // temporarily absent. A replacement can hydrate before this debounce fires.
     const states = { ...loadEnabledStates(), ...registryState.pendingEnabledStates };
-    for (const [name, tool] of registryState.tools) states[name] = tool.enabled.value;
+    for (const [name, tool] of registryState.tools) {
+        if (!tool.chatOptInKey) states[name] = tool.enabled.value;
+    }
     registryState.pendingEnabledStates = states;
     registryState.persistDebounceTimer = setTimeout(() => {
         try {
@@ -311,20 +320,31 @@ export function useToolRegistry() {
         const runtime = opts.runtime ?? definition.runtime ?? 'hybrid';
         const normalizedHandler: ContextualToolHandler = (args, context) =>
             handler(args as TArgs, context);
+        const isConnector = isConnectorToolName(name);
         const previous = registryState.tools.get(name);
         previous?._stopWatcher();
         const owner = Symbol(name);
+        const readOnly = opts.workflowPolicy?.sideEffect === 'none' ? true : undefined;
+        const ui = definition.ui || readOnly ? { ...definition.ui, readOnly } : undefined;
         const tool: RegisteredTool = {
             definition: {
                 ...definition,
                 runtime,
+                ui,
             },
-            handler: markRaw(normalizedHandler), // Prevent Vue from proxying the handler
+            handler: markRaw<ContextualToolHandler>(isConnector ? async (args, context) => {
+                if (getTool(name) !== tool) throw new Error('This connector is unavailable for this chat.');
+                const execution = await executeTool(name, JSON.stringify(args), context);
+                if (execution.error || execution.result === null)
+                    throw new Error(execution.error ?? 'This connector is unavailable for this chat.');
+                return execution.result;
+            } : normalizedHandler),
             enabled: ref(initialEnabled),
             lastError: ref(null),
             runtime,
             available: opts.available,
             ownerPluginId: opts.ownerPluginId,
+            chatOptInKey: opts.ownerPluginId ? undefined : opts.chatOptInKey,
             workflowPolicy: opts.workflowPolicy,
             timeoutMs: opts.ownerPluginId ? DEFAULT_TIMEOUT_MS : (opts.timeoutMs ?? DEFAULT_TIMEOUT_MS),
             _owner: owner,
@@ -332,19 +352,20 @@ export function useToolRegistry() {
             dispose: () => {
                 const current = registryState.tools.get(name);
                 if (!current || current._owner !== owner) return false;
-                persistEnabledStates();
+                if (!current.chatOptInKey) persistEnabledStates();
                 current._stopWatcher();
                 registryState.tools.delete(name);
                 if (useV2Surface()) toolV2Kernel.registry.removeOwner(owner);
-                persistEnabledStates();
+                if (!current.chatOptInKey) persistEnabledStates();
                 return true;
             },
         };
-        tool._stopWatcher = watch(
-            () => tool.enabled.value,
-            () => persistEnabledStates(),
-            { immediate: false }
-        );
+        if (readOnly) readOnlyRegistrations.add(tool);
+        // Only registry execution can reach a connector's underlying handler.
+        if (isConnector) connectorHandlers.set(tool, normalizedHandler);
+        if (!tool.chatOptInKey) {
+            tool._stopWatcher = watch(() => tool.enabled.value, () => persistEnabledStates());
+        }
 
         registryState.tools.set(name, tool);
         if (useV2Surface()) {
@@ -382,7 +403,7 @@ export function useToolRegistry() {
      */
     function setEnabled(name: string, enabled: boolean): void {
         const tool = registryState.tools.get(name);
-        if (!tool) return;
+        if (!tool || tool.chatOptInKey) return;
         tool.enabled.value = enabled;
         persistEnabledStates();
     }
@@ -394,7 +415,7 @@ export function useToolRegistry() {
         ensureHydrated();
         for (const [name, enabled] of Object.entries(states)) {
             const tool = registryState.tools.get(name);
-            if (tool) {
+            if (tool && !tool.chatOptInKey) {
                 tool.enabled.value = enabled;
             }
         }
@@ -405,8 +426,17 @@ export function useToolRegistry() {
      */
     function getEnabledDefinitions(context: ToolAvailabilityContext = { workspaceId: null, threadId: null }, preferences?: ChatToolPreferences): ToolDefinition[] {
         return Array.from(registryState.tools.values())
-            .filter((tool) => (preferences ? preferences.enabled && preferences.tools[tool.definition.function.name] !== false : tool.enabled.value) && isToolAvailable(tool, context))
-            .map((tool) => tool.definition);
+            .filter(tool => {
+                const selected = tool.chatOptInKey
+                    ? preferences?.tools[tool.chatOptInKey] === true
+                    : preferences ? preferences.enabled && preferences.tools[tool.definition.function.name] !== false : tool.enabled.value;
+                return selected && isToolAvailable(tool, context);
+            })
+            .map((tool) => {
+                const readOnly = readOnlyRegistrations.has(tool) ? true : undefined;
+                const { ui } = tool.definition;
+                return { ...tool.definition, ui: ui || readOnly ? { ...ui, readOnly } : undefined };
+            });
     }
 
     /**
@@ -430,18 +460,19 @@ export function useToolRegistry() {
             return { result: null, toolName, error: (error as Error).message, timedOut: false };
         }
         const tool = getTool(toolName);
+        const connectorError = isConnectorToolName(toolName) ? 'This connector is unavailable for this chat.' : undefined;
 
         if (!tool) {
             return {
                 result: null,
                 toolName,
-                error: `Tool "${toolName}" is not registered.`,
+                error: connectorError ?? `Tool "${toolName}" is not registered.`,
                 timedOut: false,
             };
         }
 
         if (!isToolAvailable(tool, context ?? { workspaceId: null, threadId: null })) {
-            return { result: null, toolName, error: `Tool "${toolName}" is unavailable for this conversation context.`, timedOut: false };
+            return { result: null, toolName, error: connectorError ?? `Tool "${toolName}" is unavailable for this conversation context.`, timedOut: false };
         }
 
         const chatDb = getDb();
@@ -449,6 +480,11 @@ export function useToolRegistry() {
         // Loaded before any handler transaction: awaiting import() inside one loses Dexie's zone.
         const { readChatToolPreferences } = await import('./tool-preferences');
         const isEnabled = async () => {
+            if (tool.chatOptInKey) {
+                if (!context?.threadId || admission?.ignoreGlobalEnabled) return false;
+                const preferences = await readChatToolPreferences(chatDb, context.threadId);
+                return preferences.tools[tool.chatOptInKey] === true;
+            }
             if (admission?.ignoreGlobalEnabled) return true;
             if (!context?.threadId) return tool.enabled.value;
             const preferences = await readChatToolPreferences(chatDb, context.threadId);
@@ -456,7 +492,7 @@ export function useToolRegistry() {
         };
         try {
             if (!await isEnabled()) {
-                return { result: null, toolName, error: `Tool "${toolName}" is disabled.`, timedOut: false };
+                return { result: null, toolName, error: connectorError ?? `Tool "${toolName}" is disabled.`, timedOut: false };
             }
         } catch {
             return { result: null, toolName, error: 'Tool settings could not be read. Retry after reopening chat settings.', timedOut: false };
@@ -465,7 +501,11 @@ export function useToolRegistry() {
             if (tool.runtime === 'server') {
                 return { result: null, toolName, error: `Tool "${toolName}" is server-only.`, timedOut: false };
             }
-            if (!toolDefinitionEquals(tool.definition, admission.definition)) {
+            if (!cloudConnectorBindingEquals(tool.definition.ui?.cloudConnector, admission.definition.ui?.cloudConnector)) {
+                return { result: null, toolName, error: cloudConnectorChangedText, timedOut: false };
+            }
+            if (!toolDefinitionEquals(tool.definition, admission.definition) ||
+                (isReadOnlyTool(admission.definition) && !readOnlyRegistrations.has(tool))) {
                 return { result: null, toolName, error: `Tool "${toolName}" no longer matches its admitted definition.`, timedOut: false };
             }
         }
@@ -525,12 +565,16 @@ export function useToolRegistry() {
             context?.abortSignal.throwIfAborted();
             if (context?.threadId && (getDb() !== chatDb || getWorkspaceGeneration() !== chatGeneration))
                 throw new Error('The originating workspace is no longer available.');
-            if (getTool(toolName) !== tool
+            const liveTool = getTool(toolName);
+            if (!cloudConnectorBindingEquals(liveTool?.definition.ui?.cloudConnector, capturedDefinition.ui?.cloudConnector))
+                throw new Error(cloudConnectorChangedText);
+            if (liveTool !== tool
                 || !toolDefinitionEquals(tool.definition, capturedDefinition)
+                || (admission && isReadOnlyTool(capturedDefinition) && !readOnlyRegistrations.has(tool))
                 || !isToolAvailable(tool, context ?? { workspaceId: null, threadId: null })
                 || !await isEnabled()
                 || (admission && tool.runtime === 'server')) {
-                throw new Error('Tool availability or its admitted definition changed before execution.');
+                throw new Error(connectorError ?? 'Tool availability or its admitted definition changed before execution.');
             }
             if (!context?.threadId) return;
             projectScope?.assertCurrent();
@@ -567,10 +611,13 @@ export function useToolRegistry() {
         };
         // Registrations created before a hot reload may not have a timeout.
         const timeoutMs = tool.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+        const connectorHandler = connectorHandlers.get(tool);
+        const dispatch = { connectorWriteDispatched: false };
         const execution = await withTimeout(
-            (abortSignal) => tool.handler(
+            (abortSignal) => (connectorHandler ?? tool.handler)(
                 parsed.value,
                 { ...baseContext, ...(context?.threadId ? { projectId: projectOwner } : {}), abortSignal,
+                    ...(connectorHandler && { [onConnectorWriteDispatched]: () => { dispatch.connectorWriteDispatched = true; } }),
                     assertToolAuthorized: async () => {
                         // The timeout cancels this child signal, not the caller's.
                         abortSignal.throwIfAborted();
@@ -583,6 +630,10 @@ export function useToolRegistry() {
             timeoutMs
         );
 
+        // The abort race stops waiting for the handler, so it may never deliver this result itself.
+        const uncertain = () => ({ result: connectorUncertainResult(), toolName, timedOut: false });
+        if (dispatch.connectorWriteDispatched && (baseContext.abortSignal.aborted || execution.timedOut)) return uncertain();
+
         if (!execution.error && context?.threadId) {
             try {
                 await assertToolAuthorized();
@@ -591,6 +642,7 @@ export function useToolRegistry() {
                     execution.result = await filterProjectToolResult(projectScope, context.threadId, projectOwner, toolName, execution.result);
                 }
             } catch (error) {
+                if (dispatch.connectorWriteDispatched) return uncertain();
                 return { result: null, toolName, error: toolExecutionErrorMessage(error), timedOut: false };
             }
         }

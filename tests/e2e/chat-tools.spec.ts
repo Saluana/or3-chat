@@ -298,9 +298,11 @@ for (const reload of [false, true]) test(`uncertain write refuses native Retry${
         await page.reload();
         await expect(page.getByRole('textbox', { name: 'Message input' })).toBeVisible();
         await expect.poll(async () => (await snapshot(page)).calls[0]?.outcome).toBe('unresolved');
-        await expect(page.getByRole('button', { name: 'Retry message', exact: true })).toHaveCount(2);
     }
-    await page.getByRole('button', { name: 'Retry message', exact: true }).last().click({ force: true });
+    const retry = page.getByRole('button', { name: 'Retry message', exact: true });
+    await expect(retry).toHaveCount(1);
+    const affectedReply = page.locator('[data-msg-id]').filter({ has: page.locator('.tool-call-indicator') });
+    await affectedReply.getByRole('button', { name: 'Retry message', exact: true }).click({ force: true });
     await expect(page.getByText('Retry did not start', { exact: true })).toBeVisible();
     await expect(page.getByRole('region', { name: 'Notifications (F8)' })
         .getByText(/Retry is blocked to avoid repeating an operation/)).toBeVisible();
@@ -308,6 +310,29 @@ for (const reload of [false, true]) test(`uncertain write refuses native Retry${
     expect(requests.get(page)).toHaveLength(1);
     await expect(page.locator('[data-msg-id]').filter({ hasText: 'Run fixture' })).toBeVisible();
     await recovered(page);
+});
+
+test('native Retry after an uncertain lookup only offers read-only tools after reload', async ({ page }) => {
+    await open(page, [[fixtureCall('unsaved-read')], [fixtureCall('new-read'), fixtureCall('unexpected-write', 'test_write_once')]],
+        'lookup-persistence-failure');
+    await send(page);
+    await expect.poll(async () => (await snapshot(page)).calls[0]?.outcome).toBe('unresolved');
+    await expect(page.getByRole('button', { name: 'Stop generation' })).toHaveCount(0);
+    await page.reload();
+    await expect.poll(async () => (await snapshot(page)).calls.find(call => call.id === 'unsaved-read'))
+        .toMatchObject({ status: 'loading', outcome: 'unresolved' });
+
+    const reply = page.locator('[data-msg-id]').filter({ has: page.locator('.tool-call-indicator') });
+    await expect(reply.getByRole('alert', { name: 'Response failed', exact: true })).toBeVisible();
+    await expect(reply.locator('.tool-call-indicator .animate-spin')).toHaveCount(0);
+    await reply.getByRole('button', { name: 'Retry message', exact: true }).click({ force: true });
+    await expect(page.getByText('Retry did not start', { exact: true })).toHaveCount(0);
+    await expect.poll(() => requests.get(page)?.length, { timeout: 10_000 }).toBeGreaterThanOrEqual(2);
+    const retried = requests.get(page)![1]!;
+    expect((retried.tools as { function: { name: string } }[]).map(tool => tool.function.name)).toEqual(['test_echo']);
+    await expect(page.getByText('Fixture completed.', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Stop generation' })).toHaveCount(0);
+    expect((await snapshot(page)).executions.map(entry => entry.callId)).toEqual(['unsaved-read', 'new-read']);
 });
 
 test('15 reload restores success and failure without executing again', async ({ page }) => {

@@ -143,6 +143,11 @@ the paired contract only when the host advertises full support. Source tests
 and a private package build do not qualify installed artifact rollout or
 graph-wide workflow budgets.
 
+A retry of an interrupted read-only tool call skips
+`ai.chat.messages:filter:before_send` and runs through native chat with the
+read-only tool catalog. Preparation filters can still transform messages.
+The host rejects delegation intents for these retries.
+
 ## Construct an engine and inspect diagnostics
 
 For a standalone source utility or isolated verification:

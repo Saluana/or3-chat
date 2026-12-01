@@ -430,6 +430,7 @@ interface ChatMessageLike {
     tool_calls?: unknown[];
     tool_call_id?: string;
     name?: string;
+    toolRoutingHint?: string;
 }
 
 /** Incoming message content part (from Vercel AI SDK / DB format) */
@@ -811,6 +812,8 @@ export async function buildOpenRouterMessages(
                 });
             }
         }
+
+        if (m.toolRoutingHint) parts.push({ type: 'text', text: m.toolRoutingHint });
 
         // A failed or stopped-empty reply is not replayed, so its question can
         // be followed directly by the next one. Send them as one user turn;

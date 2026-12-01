@@ -3,15 +3,16 @@ import type { SessionContext } from '~/core/hooks/hook-types';
 import type { CloudAccess } from '~~/shared/cloud/access';
 import { cloudAccessAllowed } from '~~/shared/cloud/access';
 
+type DeviceConnectorPolicy = (event: H3Event, session: SessionContext) => boolean | Promise<boolean>;
 type Resolver = (event: H3Event, session: SessionContext) => CloudAccess | Promise<CloudAccess>;
 /** Returns a refusal message when this account may not start new background work. */
 type BackgroundAdmission = (event: H3Event, session: SessionContext) => string | null | Promise<string | null>;
-let policy: { resolve: Resolver; requirePersonalAiCredentials: boolean; backgroundAdmission?: BackgroundAdmission } | undefined;
+let policy: { resolve: Resolver; requirePersonalAiCredentials: boolean; backgroundAdmission?: BackgroundAdmission; deviceConnectors?: DeviceConnectorPolicy } | undefined;
 
 /** Trusted host policy; ordinary deployments retain their existing provider behavior. */
-export function registerCloudAccessPolicy(resolve: Resolver, options?: { requirePersonalAiCredentials?: boolean; backgroundAdmission?: BackgroundAdmission }): () => void {
+export function registerCloudAccessPolicy(resolve: Resolver, options?: { requirePersonalAiCredentials?: boolean; backgroundAdmission?: BackgroundAdmission; deviceConnectors?: DeviceConnectorPolicy }): () => void {
     if (policy) throw new Error('A Cloud access policy is already registered.');
-    const entry = { resolve, requirePersonalAiCredentials: options?.requirePersonalAiCredentials === true, backgroundAdmission: options?.backgroundAdmission };
+    const entry = { resolve, requirePersonalAiCredentials: options?.requirePersonalAiCredentials === true, backgroundAdmission: options?.backgroundAdmission, deviceConnectors: options?.deviceConnectors };
     policy = entry;
     return () => { if (policy === entry) policy = undefined; };
 }
@@ -25,8 +26,13 @@ export function resolveCloudAccess(event: H3Event, session: SessionContext): Clo
     return policy?.resolve(event, session);
 }
 
-export async function requireCloudAccess(event: H3Event, session: SessionContext): Promise<void> {
-    if (!cloudAccessAllowed(await resolveCloudAccess(event, session))) {
+export async function canUseDeviceConnectors(event: H3Event, session: SessionContext | null): Promise<boolean> {
+    return !!session?.authenticated && (await policy?.deviceConnectors?.(event, session)) === true;
+}
+
+export async function requireCloudAccess(event: H3Event, session: SessionContext, use?: 'background'): Promise<void> {
+    const access = await resolveCloudAccess(event, session);
+    if (!cloudAccessAllowed(access) || (use === 'background' && access?.backgroundAllowed === false)) {
         throw createError({ statusCode: 402, statusMessage: 'Cloud plan required', data: { code: 'cloud_plan_required', billingUrl: '/billing' } });
     }
 }

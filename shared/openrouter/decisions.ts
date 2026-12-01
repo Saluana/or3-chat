@@ -9,7 +9,7 @@ export async function createOpenRouterDecisions(options: {
 }) {
     const { HTTPClient } = await import('@openrouter/sdk/lib/http.js');
     const { createOpenRouterClient } = await import('./client');
-    const httpClient = new HTTPClient();
+    const httpClient = new HTTPClient({ fetcher: (input, init) => fetch(input, { ...init, redirect: 'error' }) });
     if (options.beforeDispatch) httpClient.addHook('beforeRequest', async () => {
         await options.beforeDispatch!();
         options.signal.throwIfAborted();
@@ -17,6 +17,6 @@ export async function createOpenRouterDecisions(options: {
     const client = createOpenRouterClient({ apiKey: options.apiKey, serverURL: options.origin, httpClient });
     return (request: DecisionsRequest, timeoutMs: number) => client.alpha.decisions.create(
         { decisionsRequest: request },
-        { retries: { strategy: 'none' }, timeoutMs, fetchOptions: { signal: options.signal } }
+        { serverURL: options.origin, retries: { strategy: 'none' }, timeoutMs, fetchOptions: { signal: options.signal } }
     );
 }

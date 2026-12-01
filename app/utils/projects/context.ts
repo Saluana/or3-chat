@@ -12,7 +12,7 @@ import { tiptapToPlainText } from '~/core/search/command-palette/normalize';
 import { projectToolSourceAccess } from './tool-sources';
 import type { WorkspaceOperationScope } from '~/utils/chat/workspace-access';
 import { parseFileHashes } from '~/db/files-util';
-import { PROJECT_MEMORY_HEADING } from '~~/shared/projects/workspace';
+import { PROJECT_MEMORY_HEADING, projectToolEnabled } from '~~/shared/projects/workspace';
 import { asAppError } from '~/utils/errors';
 import { workspaceRevision, type WorkspaceItemKind } from '~/utils/chat/workspace-items';
 import { workspaceSourceReceipts } from '~/utils/chat/workspace-source-receipts';
@@ -24,6 +24,7 @@ import type {
 } from '~~/shared/projects/workspace';
 
 export { captureProjectOperation } from './operation';
+export { projectToolEnabled } from '~~/shared/projects/workspace';
 
 import type { ProjectContextSnapshot } from './types';
 export type { ProjectContextSnapshot } from './types';
@@ -695,14 +696,6 @@ export function finalizeProjectReceipt(
         preview.set(text); budget -= encode.encode(JSON.stringify(text)).byteLength - 2;
     }
     return receipt;
-}
-
-/** Project chats use the chat-settings tool toggles; a project can only switch a tool off. */
-export function projectToolEnabled(
-    settings: ProjectSettings,
-    name: string,
-): boolean {
-    return settings.tools[name]?.mode !== 'disabled';
 }
 
 /** Tool names that read as send/publish/delete actions always need approval. */

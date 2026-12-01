@@ -4,10 +4,13 @@ import { resolveToolCard, toolCardBindingKey } from '~/composables/chat/tool-car
 import type { ToolCallInfo } from '~/utils/chat/uiMessages';
 import type { ToolCardMessage } from '~/utils/chat/tool-card-context';
 import ToolCardSlot from './ToolCardSlot.vue';
+import { toolCallForDisplay } from '~/utils/chat/tool-routing';
 const props = defineProps<{ message: ToolCardMessage; toolCalls?: ToolCallInfo[] }>();
 const emit = defineEmits<{ resize: [] }>();
 const cards = computed(() =>
-    (props.toolCalls ?? []).flatMap((call) => {
+    (props.toolCalls ?? []).flatMap((rawCall) => {
+        const call = toolCallForDisplay(rawCall);
+        if (!call) return [];
         const binding = resolveToolCard(call.name);
         return binding?.placement === 'end' &&
             (binding.renderWhile === 'always' || call.status === 'complete')

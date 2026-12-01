@@ -1,3 +1,4 @@
+import { effectiveToolRoundLimit } from '~~/shared/chat/chat-limits';
 import type { Ref } from 'vue';
 import type { TypedHookEngine } from '~/core/hooks/typed-hooks';
 import type { PaneContext } from '~~/types/chat-internal';
@@ -11,6 +12,7 @@ import { newId } from '~/db/util';
 import { serializeFileHashes } from '~/db/files-util';
 import { asAppError, reportError } from '~/utils/errors';
 import { errorDiagnostics } from '~~/shared/errors';
+import { readAiCompletionNotice } from '~~/shared/ai/events';
 import { ToolIterationLimitError } from '~~/shared/chat/stream-errors';
 import { contextAdmissionFailureReason } from '~~/shared/chat/context-budget';
 import { startBackgroundStream, prepareOpenRouterRequest } from '~/utils/chat/openrouterStream';
@@ -24,6 +26,8 @@ import type { createChatViewProjection } from './viewProjection';
 import type { createBackgroundAttachmentCoordinator } from './backgroundAttachment';
 import type { createNativeRecoveryCandidates } from './nativeRecovery';
 import type { NativeExecutionInput, StoredMessage } from './nativeExecutionTypes';
+import { prepareToolRouting } from '~/utils/chat/tool-routing';
+import { toolsWithToolRouting } from '~~/shared/chat/tool-routing';
 
 /** Runs one already-admitted native request. The request controller remains the lifecycle authority. */
 export function createNativeExecution(ports: {
@@ -84,19 +88,33 @@ export function createNativeExecution(ports: {
                 throw Object.assign(new Error('A final request filter changed the reviewed lossy candidate. Inspect the omissions again.'),
                     { code: 'context_full' });
             }
-            const { retryReplacement: _replacement, onUserPersisted: _persisted, historyOverride: _history, lossyConfirmation: _confirmation, inspectLossyRequest: _inspect, ...savedInput } = recoveryInput;
+            const { retryReplacement: _replacement, retryRecoveryRequestId: _recovery, onUserPersisted: _persisted, historyOverride: _history, lossyConfirmation: _confirmation, inspectLossyRequest: _inspect, ...savedInput } = recoveryInput;
+            const preference = input.capturedPreference;
+            const executionTools = allowBackgroundStreaming ? enabledToolDefs : foregroundToolDefs;
+            const providerTools = preference?.experimentalToolRouting
+                ? toolsWithToolRouting(executionTools) : executionTools;
+            const prepareRequest = (messages: typeof orMessages, directTools?: typeof executionTools) => prepareOpenRouterRequest({
+                projectContext: requestScope.projectContext, model: modelId, orMessages: messages, modalities, reasoning,
+                tools: directTools?.length ? [...providerTools, ...directTools] : providerTools.length ? providerTools : undefined,
+                contextPolicy, signal: preparationSignal,
+            });
+            const toolRouting = preference && providerTools !== executionTools
+                ? await prepareToolRouting({
+                    db: requestScope.originDb, threadId: requestThreadId, user: userDbMsg,
+                    workspaceId: requestScope.workspaceId, messages: orMessages, decisionRequest: input.decisionRequest,
+                    tools: executionTools, apiKey: effectiveApiKey.value, signal: preparationSignal, background: allowBackgroundStreaming,
+                    preference, registry: toolRegistry, admit: prepareRequest, discoveryOnly: reviewedLossyMessages !== undefined,
+                }) : undefined;
+            const providerMessages = toolRouting?.messages ?? orMessages;
             // Durable before inference: rejection or crash cannot append another user turn.
             const checkpoint = await saveNativeRecoveryCheckpoint({ db: requestScope.originDb,
-                requestId, threadId: requestThreadId, userMessageId: userDbMsg.id, assistantMessageId: assistantDbMsg.id,
+                requestId, threadId: requestThreadId, user: userDbMsg, assistantMessageId: assistantDbMsg.id,
                 savedInput, messages: orMessages, tools: advertisedToolDefs, delegationDefaults,
                 projectContext: () => requestScope.projectContext, projectQuery,
                 masterPrompt: () => useAiSettings().settings.value.masterSystemPrompt, taskPrompt: ports.taskPrompt,
                 cancelled: () => isRequestCancelled(requestScope) });
             nativeRecoveryCandidates.prepared(requestScope, checkpoint);
-            await prepareOpenRouterRequest({ projectContext: requestScope.projectContext, model: modelId, orMessages, modalities, reasoning,
-                tools: (allowBackgroundStreaming ? enabledToolDefs : foregroundToolDefs).length
-                    ? (allowBackgroundStreaming ? enabledToolDefs : foregroundToolDefs) : undefined,
-                contextPolicy, signal: preparationSignal });
+            if (providerMessages === orMessages && !toolRouting?.directTools.length) await prepareRequest(providerMessages);
             if (isRequestCancelled(requestScope)) {
                 reportFinalization(await finalizeRequest(requestScope, {
                     outcome: 'aborted', messageError: 'stopped', deleteEmpty: true,
@@ -181,15 +199,16 @@ export function createNativeExecution(ports: {
                             },
                         }
                     );
-                    const [historyThread, historyAssistant] = await Promise.all(
+                    const [historyThread, historyAssistant, historyUser] = await Promise.all(
                         [
                             requestScope.originDb.threads.get(requestThreadId),
                             requestScope.originDb.messages.get(
                                 assistantDbMsg.id
                             ),
+                            toolRouting ? requestScope.originDb.messages.get(userDbMsg.id) : userDbMsg,
                         ]
                     );
-                    if (!historyThread || !historyAssistant) {
+                    if (!historyThread || !historyAssistant || !historyUser) {
                         throw new Error(
                             'Unable to capture canonical background history'
                         );
@@ -210,7 +229,7 @@ export function createNativeExecution(ports: {
                         expectedProjectId: requestScope.expectedProjectId,
                         apiKey: effectiveApiKey.value,
                         model: modelId,
-                        orMessages: orMessages as Parameters<
+                        orMessages: providerMessages as Parameters<
                             typeof startBackgroundStream
                         >[0]['orMessages'],
                         modalities,
@@ -229,7 +248,7 @@ export function createNativeExecution(ports: {
                             threadId: requestThreadId,
                             messageId: assistantDbMsg.id,
                             thread: historyThread,
-                            userMessage: userDbMsg,
+                            userMessage: historyUser,
                             assistantMessage: historyAssistant,
                         },
                         reasoning,
@@ -238,9 +257,12 @@ export function createNativeExecution(ports: {
                                 ? enabledToolDefs
                                 : undefined,
                         toolRuntime,
+                        toolRouting: toolRouting?.admission,
+                        maxToolRounds: preference?.maxToolRounds,
                         signal: requestScope.abortController.signal,
                     });
                     requestScope.jobId = result.jobId;
+                    requestScope.diagnosticCheckpoint = 'receive_reply';
                     if (ownsCurrentView(requestScope) && !isRequestCancelled(requestScope)) publishRequest(requestScope, {
                         status: 'streaming', requestId, userMessageId: userDbMsg.id,
                         assistantMessageId: assistantDbMsg.id, providerAccepted: true });
@@ -355,7 +377,7 @@ export function createNativeExecution(ports: {
                             ),
                             messageError:
                                 completion.status === 'complete'
-                                    ? null
+                                    ? readAiCompletionNotice(completion.error)
                                     : completion.status === 'aborted'
                                       ? 'stopped'
                                       : (completion.error ??
@@ -478,19 +500,19 @@ export function createNativeExecution(ports: {
                 return { status: 'detached', requestId, reason: 'detached',
                     userMessageId: userDbMsg.id, assistantMessageId: assistantDbMsg.id };
             }
-            await runForegroundStreamLoop({
-                chatLimits,
+            const completionNotice = await runForegroundStreamLoop({
+                chatLimits: { ...chatLimits, toolIterations: effectiveToolRoundLimit(chatLimits.toolIterations, preference?.maxToolRounds ?? null) },
                 apiKey: streamApiKey,
                 modelId,
-                orMessages,
+                orMessages: providerMessages,
                 modalities,
                 reasoning,
                 contextPolicy,
-                tools:
-                    foregroundToolDefs.length > 0
-                        ? foregroundToolDefs
-                        : undefined,
+                tools: toolRouting?.directTools.length ? [...providerTools, ...toolRouting.directTools]
+                    : providerTools.length ? providerTools : undefined,
+                toolRouting,
                 onProviderAccepted: () => {
+                    requestScope.diagnosticCheckpoint = 'receive_reply';
                     nativeRecoveryCandidates.accepted(requestScope);
                     if (ownsCurrentView(requestScope) && !isRequestCancelled(requestScope)) publishRequest(requestScope, {
                         status: 'streaming', requestId, userMessageId: userDbMsg.id,
@@ -537,6 +559,7 @@ export function createNativeExecution(ports: {
             requestScope.message = current;
             const finalization = await finalizeRequest(requestScope, {
                 outcome: 'completed',
+                messageError: completionNotice,
                 content: incoming,
                 reasoning: current.reasoning_text ?? null,
                 toolCalls: current.toolCalls ?? null,
@@ -668,15 +691,13 @@ export function createNativeExecution(ports: {
                     assistantMessageId: requestScope.assistantMessageId,
                 };
             }
-            const rawError = isStaleDevModuleError(err)
-                ? new Error(
-                      'The development server reloaded while this message was starting. Reload OR3, then resend the message.'
-                  )
-                : err instanceof Error
-                  ? err
-                  : new Error(String(err));
-            const visibleError = asAppError(rawError, { code: 'ERR_STREAM_FAILURE',
-                ...(isStaleDevModuleError(err) ? { fallbackMessage: 'The development server reloaded. Reload OR3, then resend your message.' } : {}),
+            const rawError = err instanceof Error ? err : new Error(String(err));
+            const visibleError = asAppError(rawError, {
+                code: 'ERR_STREAM_FAILURE',
+                operation: 'chat_reply',
+                ...(isStaleDevModuleError(err) ? {
+                    fallbackMessage: 'The development server reloaded. Reload OR3, then retry the saved message from the conversation.',
+                } : {}),
             });
             if (stopped) {
                 terminalResult = {
@@ -714,6 +735,7 @@ export function createNativeExecution(ports: {
                 };
                 reportError(visibleError, {
                     code: 'ERR_STREAM_FAILURE',
+                    diagnostic: { checkpoint: requestScope.diagnosticCheckpoint, localRequestId: requestId },
                     tags: {
                         domain: 'chat',
                         threadId: requestThreadId,

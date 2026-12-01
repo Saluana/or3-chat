@@ -1,4 +1,5 @@
 import { backgroundClientToolDigest, backgroundClientToolTokenDigest } from '~~/shared/chat/background-client-tool-claim';
+import { parseToolRoutingCall, TOOL_ROUTING_TOOL } from '~~/shared/chat/tool-routing';
 import { DELEGATE_CHAT_TOOL } from '~~/shared/chat/delegation';
 /**
  * @module app/utils/chat/useAi-internal/backgroundJobs.ts
@@ -218,7 +219,8 @@ async function executePendingClientTool(
     tracker: BackgroundJobTracker,
     callId: string,
     toolName: string,
-    status: BackgroundJobStatus
+    status: BackgroundJobStatus,
+    args?: string,
 ): Promise<void> {
     const dispatchKey = `${tracker.jobId}:${callId}`;
     if (clientToolDispatches.has(dispatchKey)) return;
@@ -232,7 +234,9 @@ async function executePendingClientTool(
     // Portable tools register after their sandbox activates. Leave the server
     // call unclaimed until its exact browser handler exists so startup order
     // cannot turn a recoverable reconnect into a false tool failure.
-    if (!useToolRegistry().getTool(toolName)) return;
+    const route = toolName === TOOL_ROUTING_TOOL ? parseToolRoutingCall(args) : undefined;
+    const dispatchName = route?.action === 'call' ? route.name : toolName;
+    if (!useToolRegistry().getTool(dispatchName)) return;
     const abortController = new AbortController();
     const canDispatch = (): boolean =>
         tracker.active && !tracker.terminalStatus && !abortController.signal.aborted;
@@ -284,6 +288,12 @@ async function executePendingClientTool(
             Object.freeze(value);
         };
         freeze(claim);
+        const claimedRoute = claim.call.name === TOOL_ROUTING_TOOL ? parseToolRoutingCall(claim.call.arguments) : undefined;
+        if (claim.call.name === TOOL_ROUTING_TOOL &&
+            (claimedRoute?.action !== 'call' || claimedRoute.name !== dispatchName ||
+                claim.call.definition?.function.name !== dispatchName)) {
+            throw new Error('Tool selection does not match its claimed definition.');
+        }
         const assertLocalClaim = () => {
             if (!canDispatch() || Date.now() >= claim.claimExpiresAt ||
                 (getActiveWorkspaceId() ?? 'local') !== tracker.workspaceId ||
@@ -345,8 +355,8 @@ async function executePendingClientTool(
                 let execution: Awaited<ReturnType<typeof registry.executeTool>>;
                 try {
                     execution = await registry.executeTool(
-                    claim.call.name,
-                    claim.call.arguments,
+                    dispatchName,
+                    claimedRoute?.action === 'call' ? JSON.stringify(claimedRoute.arguments) : claim.call.arguments,
                     {
                         subject: tracker.userId || null,
                         workspaceId: claim.context.workspaceId,
@@ -457,7 +467,7 @@ function dispatchPendingClientTools(
                 }, Math.min(30_000, 3_000 * 2 ** Math.min(attempts, 4)));
                 clientToolRetryTimers.set(dispatchKey, timer);
             }
-            void executePendingClientTool(tracker, call.id, call.name, status).catch((error) => {
+            void executePendingClientTool(tracker, call.id, call.name, status, call.args).catch((error) => {
                 bgStreamWarn('client-tool-dispatch-failed', {
                     jobId: tracker.jobId,
                     callId: call.id,

@@ -3,8 +3,9 @@ import { normalizeOpenRouterBaseUrl } from '../openrouter/url';
 import { DEFAULT_OPENROUTER_BASE_URL } from '../config/constants';
 import { parseRetryAfter } from '../errors';
 import { createOpenRouterDecisions } from '../openrouter/decisions';
-import { createOpenAiDecisions, OPENAI_DECISIONS_MODEL } from '../openai/decisions';
+import { createOpenAiDecisions } from '../openai/decisions';
 import { isOpenAiModel } from '../openai/models';
+import { decisionModelFor, matchesDecisionModel } from '../ai/decision-model';
 
 /** A failed inference response, keeping the status and Retry-After for error reporting. */
 export function inferenceHttpError(message: string, response: Response): Error {
@@ -25,19 +26,10 @@ export interface MemoryInference {
     fastModel: string;
     apiKey: string;
     baseUrl?: unknown;
+    decisionModel?: string;
 }
 
-// Qualified on labeled cases using the real Decisions APIs; see the evaluation script.
-export const MEMORY_CLASSIFIER_MODEL = 'perplexity/pplx-decider-v1.2';
-
-/** Each router's Decisions model; the fast model chooses the router. */
-export function memoryClassifierModel(fastModel: string): string {
-    return isOpenAiModel(fastModel) ? OPENAI_DECISIONS_MODEL : MEMORY_CLASSIFIER_MODEL;
-}
-
-export function isMemoryClassifierModel(model: unknown): boolean {
-    return model === MEMORY_CLASSIFIER_MODEL || model === OPENAI_DECISIONS_MODEL;
-}
+export { DEFAULT_OPENROUTER_DECISION_MODEL as MEMORY_CLASSIFIER_MODEL, decisionModelFor as memoryClassifierModel } from '../ai/decision-model';
 export const MEMORY_CLASSIFIER_TIMEOUT_MS = 10000;
 export const MEMORY_DECISION_THRESHOLD = 0.9;
 // Roughly 60K tokens of ordinary English, not an exact tokenizer limit.
@@ -110,7 +102,7 @@ export async function classifyMemoryReference(
     inference: MemoryInference,
     signal: AbortSignal,
     beforeDispatch?: () => Promise<void>,
-    model = memoryClassifierModel(inference.fastModel),
+    model = decisionModelFor(inference.fastModel, inference.decisionModel),
 ): Promise<MemoryClassificationResult> {
     const start = Date.now();
     const result: MemoryClassificationResult = {
@@ -165,12 +157,7 @@ export async function classifyMemoryReference(
                 probabilities: ProbabilitiesSchema,
             })
             .safeParse(answer);
-        // OpenRouter resolves model slugs to dated builds in the response.
-        // Accept that same model's date suffix; reject other models/variants.
-        const resolvedSnapshot =
-            response.model.startsWith(`${model}-`) &&
-            /^\d{8}$/.test(response.model.slice(model.length + 1));
-        if (!parsed.success || (response.model !== model && !resolvedSnapshot))
+        if (!parsed.success || !matchesDecisionModel(response.model, model))
             return result;
         const probabilities = parsed.data.probabilities;
         result.probabilities = probabilities;

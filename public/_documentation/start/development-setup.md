@@ -151,7 +151,7 @@ unprotected server that accepts forwarding headers directly from clients.
 | `bun run dev:offline` | Local-first development with Cloud features disabled. |
 | `bun run dev:ssr` | Force SSR auth on for one run, whatever `.env` says; requires a working provider configuration. |
 | `bun run build` | Build application output. |
-| `bun run generate:static` | Build the explicitly static, Cloud-disabled output. |
+| `bun run generate:static` | Build the browser-only site. Chat sends requests directly to OpenRouter with the user’s key. |
 | `bun run preview` | Preview built application output. |
 
 For provider configuration, use the [source setup wizard](/documentation/cloud/or3-cloud-wizard). Restart after configuration changes. An environment file is an advanced integration tool, not a prerequisite for the ordinary local-first app.
@@ -314,6 +314,14 @@ Run `bun run test:e2e:ui-audit` for the focused UI audit browser regressions.
 It starts an isolated local server on port 3131, blocks AI generation, and saves
 repeatable model-selection, touch-control, prompt-editor, and draft-restoration screenshots across
 Blank, Retro, and Cyberpunk in `test-results/ui-audit`.
+
+Run `bun run test:e2e:connectors` with Node 24.22.1 and installed Playwright
+Chromium (`bunx playwright install chromium`) to qualify
+[chat connectors](/documentation/plugins/chat-connectors). It generates the static
+site, serves only the generated files, and uses disposable local MCP services
+and scripted OpenRouter replies. Find the build and journey receipt, first-run
+trace and video, and expanded-source screenshots in `test-results/connectors-e2e`.
+
 Browser suites normally start their own server and fail if their port is
 occupied, so they cannot silently test another checkout. To target a server you
 deliberately manage, set `PW_SKIP_WEB_SERVER=true` and verify that server's

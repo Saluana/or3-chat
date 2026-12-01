@@ -17,7 +17,9 @@ import {
 import {
     ambiguousChatProjects,
     resolveChatProject,
+    readProjectPolicy,
 } from '~/db/project-workspace';
+import type { ProjectSettings } from '~~/shared/projects/workspace';
 import type { Or3DB } from '~/db/client';
 
 type Owner = {
@@ -101,4 +103,16 @@ export function useChatProjectOwner(threadId: Owner['threadId']) {
     return computed(() =>
         owner.threadId() === threadId() ? owner.projectId.value : null,
     );
+}
+
+/** Observe the same project tool policy used to admit a send. Undefined while it loads. */
+export function useChatProjectToolSettings(threadId: Owner['threadId']) {
+    return observeChat<ProjectSettings | null | 'unavailable' | undefined>(threadId, undefined, async (db, id) => {
+        try {
+            const projectId = await resolveChatProject(db, id);
+            return projectId ? (await readProjectPolicy(db, projectId)).settings : null;
+        } catch {
+            return 'unavailable';
+        }
+    });
 }

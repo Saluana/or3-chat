@@ -14,7 +14,7 @@ const SERVER_ROUTE_AVAILABLE_TTL_MS = 15 * 60 * 1000; // 15 minutes
  * Includes a TTL so transient failures are periodically retried.
  */
 export function isServerRouteAvailable(): boolean {
-    if (typeof localStorage === 'undefined') return false;
+    if (import.meta.env.OR3_STATIC_BUILD || typeof localStorage === 'undefined') return false;
 
     const cached = localStorage.getItem(SERVER_ROUTE_AVAILABLE_CACHE_KEY);
     if (cached === null) {

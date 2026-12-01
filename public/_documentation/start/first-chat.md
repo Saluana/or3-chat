@@ -14,7 +14,7 @@ On a Cloud instance, sign in if requested. The operator may supply instance cred
 
 ## 2. Choose a model and send a message
 
-Open a chat and choose a model in **Settings → Model catalog**. In a narrow chat pane, select the current model in **Settings** to switch between favorites. If you have no favorites, that control opens the catalog. Type a short prompt such as “Give me three ideas for a weekend project.” Send it using the chat input's send control. The assistant response appears incrementally while it streams.
+Open a chat and choose a model in **Settings → Model catalog**. The choice is saved for that chat; other open chats keep their own choices. In a narrow chat pane, select the current model in **Settings** to switch between favorites. If you have no favorites, that control opens the catalog. Type a short prompt such as “Give me three ideas for a weekend project.” Send it using the chat input's send control. The assistant response appears incrementally while it streams.
 
 The input clears once your message is saved, without waiting for the model to respond. If sending is blocked before the message is saved, your draft and attachments stay in the input. If the model fails after saving, retry from the saved conversation.
 
@@ -22,12 +22,13 @@ Choose the system prompt for this chat in **Settings**. For an unsent chat, the 
 
 You can open **Settings** while a response streams to inspect the current setup and chat memory. Controls that cannot change during generation remain disabled until it finishes.
 
-Tools start off. Turn on the switch beside **Settings → Tools** to enable them,
-and select the **Tools** row to choose individual tools. The switch remembers
-your selection when you turn it off and back on. Each chat keeps its own setup.
-Change the starting default using **Dashboard → AI → Tools**.
+Plugins start off. Open **Settings → Plugins & Connectors** and turn on **Use
+plugins in this chat**, then select a category to choose individual plugins. The
+switch keeps your choices when you turn it off and back on; it does not affect
+connectors, which each have their own switch on the same page. Each chat keeps its
+own setup. Change the starting default using **Dashboard → AI → Tools**.
 
-Choose a model with the capabilities your request needs. For an image or file, use the attachment control and select a compatible model. A text-only model cannot be assumed to understand an image. If an attachment cannot be prepared, remove it or reattach the original file and try again. Sent attachments keep their selected filenames, even when two selections share the same file contents.
+Choose a model with the capabilities your request needs. For an image or file, use the attachment control and select a compatible model. Wait for **Send message** to become available while OR3 prepares your attachments. A text-only model cannot be assumed to understand an image. If an attachment cannot be prepared, remove it or reattach the original file and try again. Sent attachments keep their selected filenames, even when two selections share the same file contents.
 
 ## 3. Check that your work is saved
 

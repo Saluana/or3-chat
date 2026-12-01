@@ -1,9 +1,11 @@
 import { addUsageTotals, readMeasuredRequestUsage } from '~~/shared/chat/request-usage';
 import { readRequestUsage, type RequestUsage } from '~~/shared/chat/compaction';
 import { resolveThreadProjection } from '~/utils/chat/compaction/history';
+import { answerRevisionOf, selectedAnswerVersionRows } from '~/utils/chat/answer-revisions';
 import { ChatContextAdmissionError, contextAdmissionFailureReason, type ContextRequestPolicy } from '~~/shared/chat/context-budget';
 import { BackgroundTrackerConflict } from './background-tracker-conflict';
 import { resolveOpenRouterLegacySelection } from '~~/shared/openrouter/selection';
+import { readAiCompletionNotice } from '~~/shared/ai/events';
 import { isOpenAiModel } from '~~/shared/openai/models';
 import { DEFAULT_CHAT_LIMITS, type ChatLimits } from '~~/shared/chat/chat-limits';
 import { resolveReasoningConfig } from '~~/shared/openrouter/reasoning';
@@ -37,7 +39,6 @@ import { acceptsImageInput } from '~/utils/modelCatalog';
  */
 
 import type { Ref } from 'vue';
-import type { Message } from '~/db';
 import { compareMessageOrder, patchMessageInDb } from '~/db/messages';
 import { projectTranscriptForOpenRouter, storedMessagesToCanonicalTranscript } from '~/utils/chat/transcript';
 import type { ChatMessage, ContentPart } from '~/utils/chat/types';
@@ -272,6 +273,9 @@ export async function continueMessageImpl(
             return;
         }
 
+        const priorNotice = readAiCompletionNotice(target.error);
+        if (priorNotice && priorNotice !== 'output_limit') return;
+
         const inMemoryText =
             ctx.tailAssistant.value?.id === target.id ? ctx.tailAssistant.value.text : '';
         const normalizedTarget = normalizeStreamingMessage({
@@ -282,30 +286,36 @@ export async function continueMessageImpl(
             }).content,
         });
         const existingText = normalizedTarget.text;
-        if (!existingText) return;
+        if (!existingText.trim()) return;
 
         const DexieMod = (await import('dexie')).default;
         const admissionThread = await originDb.threads.get(originThreadId);
         if (!ownsThread()) return;
-        const all = admissionThread?.branch_mode === 'compacted' || admissionThread?.branch_mode === 'reference'
-            ? (await resolveThreadProjection(originThreadId, originDb, target.id)).messages
-            : await originDb.messages
-                .where('[thread_id+index]')
-                .between([originThreadId, DexieMod.minKey], [originThreadId, target.index])
-                .filter((m: Message) => !m.deleted)
-                .toArray();
-        // Canonical branch projection already orders each lineage segment. Sorting
-        // the flattened result by local index would interleave child and ancestors.
-        if (admissionThread?.branch_mode !== 'compacted' && admissionThread?.branch_mode !== 'reference') all.sort(compareMessageOrder);
+        const readSelectedLocalRows = async () => selectedAnswerVersionRows((await originDb.messages
+            .where('[thread_id+index]')
+            .between([originThreadId, DexieMod.minKey], [originThreadId, DexieMod.maxKey])
+            .toArray()).sort(compareMessageOrder));
+        const selected = admissionThread?.branch_mode === 'compacted' || admissionThread?.branch_mode === 'reference'
+            ? (await resolveThreadProjection(originThreadId, originDb)).messages
+            : await readSelectedLocalRows();
+        const anchor = selected.findIndex(row => row.id === target.id);
+        if (anchor < 0) return;
+        const all = selected.filter((row, index) => index <= anchor
+            || (row.role === 'tool' && (row.data as Record<string, unknown> | undefined)?.parent_assistant_id === target.id));
         if (!ownsThread()) return;
 
         // Project history exactly as send does: wire-format tool calls, each
         // closed by its result (or an "outcome unresolved" result for a call
         // the stopped turn never finished). Strict providers such as OpenAI
         // reject a tool result without its call, or a call without a result.
+        // The recovery instruction below supplies the selected answer's text
+        // tail. Keep the anchor's tools and media, not a second copy of its text.
         const baseMessages: ChatMessage[] = projectTranscriptForOpenRouter(
             storedMessagesToCanonicalTranscript(all)
-        ).map((m) => (m.id === target.id ? { ...m, content: existingText } : m));
+        ).map((message) => message.id === target.id ? {
+            ...message,
+            content: Array.isArray(message.content) ? message.content.filter(part => part.type !== 'text') : '',
+        } : message);
 
         const tailSnippet = existingText.slice(-CONTINUE_TAIL_CHARS);
         const continuationText = buildContinuationText(tailSnippet);
@@ -352,15 +362,14 @@ export async function continueMessageImpl(
         ).filter((message): message is ChatMessage => {
             if (!message || typeof message !== 'object') return false;
             const candidate = message as Partial<ChatMessage>;
-            return (
-                typeof candidate.role === 'string' &&
-                shouldKeepAssistantMessage({
-                    role: candidate.role,
-                    content: candidate.content,
-                    tool_calls: candidate.tool_calls,
-                    data: candidate.data,
-                })
-            );
+            if (typeof candidate.role !== 'string') return false;
+            if (candidate.id === target.id && candidate.file_hashes) return true;
+            return shouldKeepAssistantMessage({
+                role: candidate.role,
+                content: candidate.content,
+                tool_calls: candidate.tool_calls,
+                data: candidate.data,
+            });
         });
 
         const selection = resolveOpenRouterLegacySelection({ model: modelOverride || ctx.defaultModelId });
@@ -451,6 +460,8 @@ export async function continueMessageImpl(
             error: null,
             data: {
                 error: null,
+                // A synced selection can choose an answer whose raw archive flag lost its own row merge.
+                ...(typeof target.data?.superseded_by === 'string' ? { superseded_by: null } : {}),
                 generation_state: 'streaming',
                 generation_id: newStreamId,
                 request_id: backgroundAdmissionId ?? newStreamId,
@@ -465,14 +476,15 @@ export async function continueMessageImpl(
         }, null, latest => Boolean(latest && !latest.deleted && !latest.pending
             && latest.thread_id === originThreadId && latest.role === 'assistant'
             && latest.clock === target.clock && latest.hlc === target.hlc
-            && (latest.data as Record<string, unknown> | null)?.generation_state !== 'superseded'
-            && typeof (latest.data as Record<string, unknown> | null)?.superseded_by !== 'string'), undefined, {
+            && (latest.data as Record<string, unknown> | null)?.generation_state !== 'superseded'), undefined, {
                 tables: ['threads'],
                 async assertCurrent() {
                     imageOwner.assertCurrent();
                     if (!ownsThread()) throw new ContinuationOwnershipLost();
                     const parent = await originDb.threads.get(originThreadId);
                     if (!parent || parent.deleted) throw new ContinuationOwnershipLost();
+                    if (answerRevisionOf(target) && !(await readSelectedLocalRows()).some(row => row.id === target.id))
+                        throw new ContinuationOwnershipLost();
                 },
             });
         if (!claimed) throw new ContinuationOwnershipLost();
@@ -627,7 +639,7 @@ export async function continueMessageImpl(
                     })),
                     messageError:
                         completion.status === 'complete'
-                            ? null
+                            ? readAiCompletionNotice(completion.error)
                             : completion.status === 'aborted'
                               ? 'stopped'
                               : (completion.error ??
@@ -718,7 +730,10 @@ export async function continueMessageImpl(
         try {
             for await (const ev of stream) {
                 if (!ownsThread()) throw new ContinuationOwnershipLost();
-                if (ev.type === 'done') continue;
+                if (ev.type === 'done') {
+                    outputBudget = reduceNormalizedStreamEvent(outputBudget, ev);
+                    continue;
+                }
                 if (ev.type === 'usage') {
                     const measured = readMeasuredRequestUsage(ev.usage, ev.requestUsage);
                     if (measured) { requestUsage = { ...measured, iteration: 1, totals: addUsageTotals(priorUsageTotals, ev.usage) }; writeCoalescer.markDirty(); }
@@ -774,7 +789,7 @@ export async function continueMessageImpl(
                 content: current.text,
                 reasoning: current.reasoning_text ?? null,
                 toolCalls: current.toolCalls ?? null,
-                messageError: stopped ? 'stopped' : null,
+                messageError: stopped ? 'stopped' : outputBudget.completionNotice,
             });
             if (finalization.persistenceError || finalization.effectError)
                 reportError(

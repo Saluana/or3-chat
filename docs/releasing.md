@@ -187,8 +187,15 @@ a rerun, any reused receipt must identify the same run as the retained files.
 It publishes only source-qualified candidate evidence; it cannot
 publish npm or the public version images.
 
-The application and operator images currently replace the stable bases' zlib
-with Debian `1:1.3.dfsg+really1.3.2-4`, pinned by architecture and SHA-256 in
+The Basic application uses Distroless Debian 13 `base-nossl` with the upstream
+Node 24 binary and its Debian native runtime libraries. Node provides HTTPS
+through its bundled OpenSSL, and the vault uses Bun's TLS implementation.
+Native additions that dynamically link system `libssl.so.3` or
+`libcrypto.so.3` require a separately qualified image. Keep the Node and base
+image pins aligned when updating Debian, and verify both runtime architectures.
+
+The application and operator images ship Debian zlib
+`1:1.3.dfsg+really1.3.2-4`, pinned by architecture and SHA-256 in
 `Dockerfile`. This contains the upstream fix for
 [CVE-2026-76844](https://security-tracker.debian.org/tracker/CVE-2026-76844) and
 [CVE-2026-85091](https://security-tracker.debian.org/tracker/CVE-2026-85091).
@@ -201,6 +208,14 @@ on amd64/arm64. Older versions and other findings remain blocking. The scan
 artifact retains the full vulnerability report (including modified findings),
 the VEX document, and SBOM even if the gate fails. Remove the package overlay
 and its VEX together once a refreshed base supplies a qualified fixed package.
+
+The Distroless application runtime ships Debian 13's `libzstd1`
+`1.5.7+dfsg-1+deb13u1` for amd64 and arm64. The packages in
+`scripts/docker/vendor/libzstd/` match the signed Debian security package
+index. The Docker build verifies both SHA-256 digests and copies the selected
+package's library, license, and package inventory into the application image.
+Remove this overlay once the pinned Distroless Node image supplies the fixed
+package. [Debian security advisory](https://security-tracker.debian.org/tracker/DSA-6657-1)
 
 The scan utility also has an opt-in `--qualification-out` for the unfinished
 two-profile receipt path. It requires `--profile`, `--source-sha`, `--run-id`,

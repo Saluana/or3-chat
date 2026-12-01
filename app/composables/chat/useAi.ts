@@ -3,18 +3,19 @@ import { ref, shallowRef, shallowReactive, computed, watch, onScopeDispose, getC
 import { useToast, useAppConfig, useRuntimeConfig, useUserApiKey, useActivePrompt, useHooks } from '#imports';
 import { newId } from '~/db/util';
 import { getDb, getActiveWorkspaceId, getWorkspaceGeneration } from '~/db/client';
-import { getKvRecordByName, setKvByName } from '~/db/kv';
 import { parseHashes } from '~/utils/files/attachments';
 import type { ContentPart, ChatMessage, SendMessageParams, SendResult, ChatRequestState } from '~/utils/chat/types';
 import { ensureUiMessage, type UiChatMessage } from '~/utils/chat/uiMessages';
 import { deriveMessageContent } from '~/utils/chat/messages';
 import { associateUiToolResultMessages } from '~/utils/chat/transcript';
+import { latestRetryUser } from '~/db/messages';
 import { discardStaleRecovery } from '~/utils/chat/native-recovery';
-import { chatToolPreferenceKey } from '~/utils/chat/tool-preferences';
+import { cloudMode } from '~/utils/connectors/cloud-client';
+import { isConnectorToolName } from '~/utils/connectors/connector-result';
 import { reportError, err } from '~/utils/errors';
 import { errorDiagnostics } from '~~/shared/errors';
 import { ToolIterationLimitError } from '~~/shared/chat/stream-errors';
-import { DEFAULT_CHAT_LIMITS } from '~~/shared/chat/chat-limits';
+import { DEFAULT_CHAT_LIMITS, configuredToolRoundLimit } from '~~/shared/chat/chat-limits';
 import { resolveWorkspaceChatLimits } from '~/utils/chat/workspace-chat-limits';
 import { MAX_CANONICAL_MESSAGE_OUTPUT_BYTES } from '~~/shared/chat/tool-limits';
 import { ChatContextAdmissionError, contextAdmissionFailureReason } from '~~/shared/chat/context-budget';
@@ -24,6 +25,7 @@ import { CONVEX_PROVIDER_ID } from '~~/shared/cloud/provider-ids';
 import { abortBackgroundJob, abortBackgroundAdmission, pollJobStatus, isBackgroundStreamingEnabled } from '../../utils/chat/openrouterStream';
 import { createStreamAccumulator } from '~/composables/chat/useStreamAccumulator';
 import { useOpenRouterAuth } from '~/core/auth/useOpenrouter';
+import { resolveOpenRouterKeyAvailability } from '~/core/auth/openRouterKeyAvailability';
 import { useAiSettings } from '~/composables/chat/useAiSettings';
 import { useModelStore } from '~/composables/chat/useModelStore';
 import { resolveNotificationUserId } from '~/core/notifications/notification-user';
@@ -115,7 +117,7 @@ export function useChat(
         ? await resolveWorkspaceChatLimits(workspaceId,
             // An explicit result type keeps Nitro's typed-route inference shallow.
             loadSignal => $fetch<unknown>('/api/chat/limits', { query: { workspaceId }, signal: loadSignal }), signal)
-        : { toolIterations: publicChatConfig.chatToolIterations ?? DEFAULT_CHAT_LIMITS.toolIterations,
+        : { toolIterations: configuredToolRoundLimit(publicChatConfig.chatToolIterations),
             generatedImages: publicChatConfig.chatGeneratedImages ?? DEFAULT_CHAT_LIMITS.generatedImages };
     // Nuxt UI resolves its toast service through Vue injection. Capture it
     // while useChat is still running inside setup; calling useToast() later
@@ -153,20 +155,9 @@ export function useChat(
     const notificationUserId = computed(() =>
         offlineWorkspace.value?.userId ?? resolveNotificationUserId(sessionContext?.data.value?.session)
     );
-    const openRouterConfig = computed(() => runtimeConfig.public.openRouter);
-    const requireUserKey = computed(
-        () => openRouterConfig.value.requireUserKey === true
-    );
-    const allowUserOverride = computed(
-        () =>
-            openRouterConfig.value.allowUserOverride !== false ||
-            requireUserKey.value
-    );
-    const hasInstanceKey = computed(
-        () =>
-            openRouterConfig.value.hasInstanceKey === true &&
-            !requireUserKey.value
-    );
+    const openRouterAvailability = computed(() => resolveOpenRouterKeyAvailability(runtimeConfig.public.openRouter));
+    const allowUserOverride = computed(() => openRouterAvailability.value.allowUserOverride);
+    const hasInstanceKey = computed(() => openRouterAvailability.value.hasInstanceKey);
     const effectiveApiKey = computed(() =>
         allowUserOverride.value ? apiKey.value : null
     );
@@ -738,9 +729,6 @@ export function useChat(
         log: logBgStream,
     });
 
-    let lastSuppressedAssistantId: string | null = null;
-
-
     /**
      * Purpose:
      * Sends a user message, performs validation, and streams an assistant response.
@@ -804,6 +792,8 @@ export function useChat(
             if (!stopped && !contextAdmissionFailureReason(error)) reportError(error, {
                 severity: 'error',
                 tags: { domain: 'chat', stage: 'send' },
+                operation: requestScope.userMessageId ? 'chat_reply' : 'chat_send',
+                diagnostic: { checkpoint: requestScope.diagnosticCheckpoint, localRequestId: requestId },
                 toast: true,
             });
         } finally {
@@ -870,28 +860,33 @@ export function useChat(
                 && getDb() === requestScope.originDb
                 && getWorkspaceGeneration() === admittedWorkspaceGeneration;
         }
-        const { content, sendMessagesParams, workspaceGeneration, toolDraftId, preparationSignal,
+        const { content, sendMessagesParams, workspaceGeneration, toolDraftId, reviewedToolRevision, preparationSignal,
             newPromptSelection, outgoing, admissionThreadId, files, file_hashes, parts,
             persistedUserText, contextOmission } = preparation.turn;
         const { resolveChatProject, initialProjectId, projectAttachmentScope, projectExtractionScope } = preparation.project;
         const { chatToolPreferences } = preparation.model;
-        const toolPreferenceKey = chatToolPreferenceKey(admissionThreadId);
-        const { row: savedTools } = await getKvRecordByName(toolPreferenceKey, requestScope.originDb);
-        if (!savedTools?.value) await setKvByName(toolPreferenceKey, JSON.stringify(chatToolPreferences), requestScope.originDb, {
-            isValid: () => getDb() === requestScope.originDb && getWorkspaceGeneration() === workspaceGeneration && !isRequestCancelled(requestScope),
-            ifClock: savedTools?.clock ?? null,
-        });
+        const cloud = cloudMode.value;
+        requestScope.diagnosticCheckpoint = 'save_message';
         const accepted = await acceptUserTurn({ requestScope, content, outgoing, sendMessagesParams,
-            admissionThreadId, newPromptSelection, toolDraftId, workspaceGeneration, preparationSignal,
+            admissionThreadId, newPromptSelection, toolDraftId, reviewedToolRevision, chatToolPreferences, workspaceGeneration, preparationSignal,
+            cloud,
             persistedUserText, parts, files, file_hashes, contextOmission, initialProjectId,
             projectAttachmentScope, projectExtractionScope, resolveChatProject }, {
             view: { messages, rawMessages }, threadIdRef, hooks, limits: runtimeConfig.public.limits,
             getActivePaneContext, paneBindingOwnedByView: options.paneBindingOwnedByView,
         });
         if ('result' in accepted) return accepted.result;
+        if (accepted.connectorDraftTransferred === false) {
+            for (const key of ['advertisedToolDefs', 'enabledToolDefs', 'foregroundToolDefs'] as const) {
+                preparation.model[key] = preparation.model[key].filter(tool => !isConnectorToolName(tool.function.name));
+            }
+        }
         const { userDbMsg, assistantDbMsg, requestThreadId, stopAcceptanceHeartbeat } = accepted;
-        try { return await dispatchTurn(requestScope, preparation, userDbMsg, assistantDbMsg, requestThreadId, stopAcceptanceHeartbeat); }
-        finally { stopAcceptanceHeartbeat(); }
+        requestScope.diagnosticCheckpoint = 'start_reply';
+        try {
+            return await dispatchTurn(requestScope, preparation, userDbMsg, assistantDbMsg, requestThreadId,
+                stopAcceptanceHeartbeat, cloud && accepted.connectorDraftTransferred === true);
+        } finally { stopAcceptanceHeartbeat(); }
     }
 
     const prepareTurn = createTurnPreparation({
@@ -900,14 +895,7 @@ export function useChat(
         guestAccessEnabled, backgroundStreamingAllowed, ssrAuthEnabled: () => runtimeConfig.public.ssrAuthEnabled === true,
         startLogin: () => { void openRouterAuth.startLogin(); }, taskPrompt: () => activePromptContent.value,
         enforceClientLimits, recoverNativeTurn: (...args) => recoverNativeTurn(...args),
-        flushForSend: () => {
-            if (tailAssistant.value && lastSuppressedAssistantId && tailAssistant.value.id === lastSuppressedAssistantId) {
-                tailAssistant.value = null;
-            } else {
-                flushTailAssistant();
-            }
-            lastSuppressedAssistantId = null;
-        },
+        flushForSend: flushTailAssistant,
     });
     const nativeRecoveryCandidates = createNativeRecoveryCandidates();
     const runPreparedNative = createNativeExecution({
@@ -945,67 +933,44 @@ export function useChat(
 
     // END sendMessage
 
-    /**
-     * Purpose:
-     * Retries a prior turn by moving its user/assistant pair to the bottom.
-     *
-     * Behavior:
-     * - Rebuilds message context from local state
-     * - Reuses the current settings unless a model override is supplied
-     * - `afterEdit`: the user prompt was just edited, which changes the turn's
-     *   conversation fingerprint. A saved attempt for it can no longer be
-     *   recovered, so it is discarded and a fresh request is built from the
-     *   edited row instead.
-     *
-     * Constraints:
-     * - No-op if message or thread context is missing
-     */
-    async function retryMessage(messageId: string, modelOverride?: string, options: { afterEdit?: boolean } = {}) {
-        if (disposed) return { status: 'rejected' as const, reason: 'unavailable' as const };
+    /** Retry the latest turn, reusing a valid saved provider request when available. */
+    async function retryMessage(messageId: string, modelOverride?: string) {
+        if (disposed || loading.value || activeRequestId.value)
+            return { status: 'rejected' as const, reason: disposed ? 'unavailable' as const : 'busy' as const };
+        const threadId = threadIdRef.value;
+        if (!threadId) return;
         const retryRevision = navigationRevision;
-        const retryDb = getDb(); const retryGeneration = getWorkspaceGeneration();
-        const ownsRetry = () => !disposed && retryRevision === navigationRevision
-            && getDb() === retryDb && getWorkspaceGeneration() === retryGeneration;
-        if (threadIdRef.value) {
-            const db = retryDb; const threadId = threadIdRef.value;
-            const checkpoint = await db.chat_request_recoveries.get(threadId);
-            if (!ownsRetry() || threadIdRef.value !== threadId)
-                return { status: 'rejected' as const, reason: 'unavailable' as const };
-            if (options.afterEdit) {
-                if (checkpoint?.user_message_id === messageId) {
-                    await db.transaction('rw', db.chat_request_recoveries, async () => {
-                        const saved = await db.chat_request_recoveries.get(threadId);
-                        if (saved?.user_message_id === messageId) await db.chat_request_recoveries.delete(threadId);
-                    });
-                }
-            } else if (checkpoint && [checkpoint.user_message_id, checkpoint.assistant_message_id].includes(messageId)) {
+        const db = getDb();
+        const generation = getWorkspaceGeneration();
+        const ownsRetry = () => !disposed && retryRevision === navigationRevision && threadIdRef.value === threadId
+            && getDb() === db && getWorkspaceGeneration() === generation;
+        const checkpoint = await db.chat_request_recoveries.get(threadId);
+        const unavailable = { status: 'rejected', reason: 'unavailable' } as const;
+        if (!ownsRetry()) return unavailable;
+        if (checkpoint && [checkpoint.user_message_id, checkpoint.assistant_message_id].includes(messageId)) {
+            const latest = await latestRetryUser(db, threadId);
+            if (!ownsRetry() || latest?.id !== checkpoint.user_message_id) return unavailable;
+            const discarded = await discardStaleRecovery(db, checkpoint);
+            if (!ownsRetry()) return unavailable;
+            if (!discarded) {
                 // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- A durable checkpoint can be written by a newer client.
                 if (checkpoint.version !== 1)
                     return { status: 'rejected' as const, reason: 'unavailable' as const,
                         error: 'This saved attempt uses an unsupported recovery version. Update the app or edit the draft to prepare a new request.' };
-                const discarded = await discardStaleRecovery(db, checkpoint);
-                if (!ownsRetry())
-                    return { status: 'rejected' as const, reason: 'unavailable' as const };
-                if (!discarded) return sendMessage({ ...checkpoint.input, model: modelOverride || checkpoint.input.model });
+                return sendMessage({ ...checkpoint.input, model: modelOverride || checkpoint.input.model, retryRecoveryRequestId: checkpoint.request_id });
             }
         }
         const { retryMessageImpl } = await import('~/utils/chat/useAi-internal/retry');
-        if (!ownsRetry())
-            return { status: 'rejected' as const, reason: 'unavailable' as const };
-        return await retryMessageImpl(
+        if (!ownsRetry()) return unavailable;
+        return retryMessageImpl(
             {
-                ownsView: () => !disposed && navigationRevision === retryRevision,
+                ownsView: ownsRetry,
                 loading,
                 threadIdRef,
-                tailAssistant,
-                rawMessages,
-                messages,
                 hooks,
                 sendMessage,
+                replaceCanonicalHistory,
                 defaultModelId: DEFAULT_AI_MODEL,
-                suppressNextTailFlush: (assistantId: string) => {
-                    lastSuppressedAssistantId = assistantId;
-                },
             },
             messageId,
             modelOverride

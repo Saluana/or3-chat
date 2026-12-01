@@ -2,13 +2,20 @@ import type { TypedHookEngine } from '~/core/hooks/typed-hooks';
 import type { ChatRequest as ChatRequestScope } from './requestController';
 import type { NativeExecutionInput, StoredMessage } from './nativeExecutionTypes';
 import type { NativeRecoveryCheckpoint } from '~/utils/chat/native-recovery';
-import { recoverySourceFingerprint, recoveryProjectFingerprint } from '~/utils/chat/native-recovery';
+import { recoverySourceFingerprint, recoveryProjectFingerprint, recoveryUserEditId } from '~/utils/chat/native-recovery';
 import type { SendMessageParams, SendResult } from '~/utils/chat/types';
 import { getDb, getWorkspaceGeneration } from '~/db/client';
+import { latestRetryUser } from '~/db/messages';
 import { newId, getWriteTxTableNames } from '~/db/util';
 import { useAiSettings } from '~/composables/chat/useAiSettings';
 import { useModelStore } from '~/composables/chat/useModelStore';
+import { filterTurnTools } from '~/utils/chat/turn-model';
 import { useToolRegistry } from '~/utils/chat/tool-registry';
+import { cloudMode } from '~/utils/connectors/cloud-client';
+import { isDeviceConnectorToolName } from '~~/shared/chat/connector-tool-names';
+import { isConnectorToolName } from '~/utils/connectors/connector-result';
+import { removeSavedRoutingHint } from '~/utils/chat/tool-routing';
+import { readToolRouting, toolsWithToolRouting } from '~~/shared/chat/tool-routing';
 import { readChatToolPreferences } from '~/utils/chat/tool-preferences';
 import { placeHistoryTools } from '~/utils/chat/history-placement';
 import { getBackgroundClientToolCapability, prepareOpenRouterRequest } from '~/utils/chat/openrouterStream';
@@ -18,11 +25,12 @@ import { assistantTranscriptData } from '~/utils/chat/transcript';
 import { createForegroundGenerationLease } from '~/utils/chat/generation-lease';
 import { resolveOpenRouterLegacySelection, openRouterToolCapability } from '~~/shared/openrouter/selection';
 import { resolveReasoningConfig } from '~~/shared/openrouter/reasoning';
-import { toolDefinitionEquals } from '~~/shared/chat/tool-policy';
+import { isReadOnlyTool, toolDefinitionEquals } from '~~/shared/chat/tool-policy';
+import { cloudConnectorBindingEquals } from '~~/shared/chat/cloud-connectors';
 import { ChatContextAdmissionError, contextAdmissionFailureReason, type ContextRequestPolicy } from '~~/shared/chat/context-budget';
 import { DELEGATE_CHAT_TOOL } from '~~/shared/chat/delegation';
 import { DelegationDefaultsSchema } from '~~/shared/chat/delegation-checkpoint';
-import { delegationPreparationFilters, hasUnsafeDelegationFilter, canUseDurableDelegation, placeServerModelSearch, withoutOpenRouterOnlyTools } from './delegationPolicy';
+import { delegationPreparationFilters, hasUnsafeDelegationFilter, canUseDurableDelegation, placeServerModelSearch } from './delegationPolicy';
 
 /** Tracks only recovery eligibility; request finalization remains with requestController. */
 export function createNativeRecoveryCandidates() {
@@ -77,7 +85,7 @@ export function createNativeRecovery(ports: {
             userMessageId: checkpoint.user_message_id, assistantMessageId: checkpoint.assistant_message_id });
         const [userDbMsg, savedAssistant] = await Promise.all([db.messages.get(checkpoint.user_message_id), db.messages.get(checkpoint.assistant_message_id)]);
         if (!owns()) return { status: 'aborted', requestId, reason: 'aborted' };
-        if (!userDbMsg || userDbMsg.deleted || userDbMsg.role !== 'user' || userDbMsg.thread_id !== checkpoint.thread_id
+        if (!userDbMsg || recoveryUserEditId(userDbMsg) !== checkpoint.user_edit_id || userDbMsg.deleted || userDbMsg.role !== 'user' || userDbMsg.thread_id !== checkpoint.thread_id
             || !savedAssistant || savedAssistant.deleted || savedAssistant.pending || savedAssistant.role !== 'assistant'
             || savedAssistant.thread_id !== checkpoint.thread_id || typeof (savedAssistant.data as Record<string, unknown> | null)?.background_job_id === 'string'
             || typeof (savedAssistant.data as Record<string, unknown> | null)?.superseded_by === 'string')
@@ -95,7 +103,6 @@ export function createNativeRecovery(ports: {
         const { resolveChatProject } = await import('~/db/project-workspace');
         const projectId = await resolveChatProject(db, checkpoint.thread_id);
         requestScope.expectedProjectId = projectId;
-        const { projectToolEnabled } = await import('~/utils/projects/context');
         const store = useModelStore(); const preference = await useAiSettings().captureContextPreference();
         const selection = resolveOpenRouterLegacySelection({ ...params, model: params.model || ports.defaultModel });
         const modelId = selection.requestModel;
@@ -116,24 +123,34 @@ export function createNativeRecovery(ports: {
                 return unavailable('Project context changed. Edit the draft to prepare a fresh request.');
             requestScope.projectContext = snapshot;
         } else if (checkpoint.project_fingerprint) return unavailable('The saved chat changed projects. Prepare a fresh request.');
-        const filterProjectTools = (tools: import('~/utils/chat/types').ToolDefinition[]) => withoutOpenRouterOnlyTools(requestScope.projectContext
-            ? tools.filter(tool => projectToolEnabled(requestScope.projectContext!.settings, tool.function.name)) : tools, modelId);
-        const advertisedToolDefs = openRouterToolCapability(metadata) === 'unsupported' ? []
+        const filterProjectTools = (tools: import('~/utils/chat/types').ToolDefinition[]) =>
+            filterTurnTools(tools, modelId, { project: requestScope.projectContext?.settings, cloud: cloudMode.value });
+        const readOnlyRetry = checkpoint.input.retryReadOnly === true;
+        const getAdvertisedTools = async () => openRouterToolCapability(metadata) === 'unsupported' ? []
             : filterProjectTools(useToolRegistry().getEnabledDefinitions({ workspaceId: requestScope.workspaceId, threadId: checkpoint.thread_id }, await readChatToolPreferences(db, checkpoint.thread_id))
-                .filter(tool => !ports.excludedTools?.includes(tool.function.name)));
-        if (advertisedToolDefs.length !== checkpoint.tools.length || advertisedToolDefs.some((tool, index) => !toolDefinitionEquals(tool, checkpoint.tools[index]!)))
+                .filter(tool => (!readOnlyRetry || isReadOnlyTool(tool)) && !ports.excludedTools?.includes(tool.function.name)));
+        const advertisedToolDefs = await getAdvertisedTools();
+        if (advertisedToolDefs.length !== checkpoint.tools.length || advertisedToolDefs.some((tool, index) => {
+            const saved = checkpoint.tools[index]!;
+            return !toolDefinitionEquals(tool, saved) || !cloudConnectorBindingEquals(tool.ui?.cloudConnector, saved.ui?.cloudConnector);
+        }))
             return unavailable('The saved attempt’s tools changed or this model cannot use them. Restore its tools or edit the draft for a new request.');
-        let enabledToolDefs = await placeHistoryTools(structuredClone(advertisedToolDefs), { background: !ports.forceForeground && !projectId && ports.backgroundAllowed(), threadId: checkpoint.thread_id, signal });
+        const connectorForeground = advertisedToolDefs.some(tool => isDeviceConnectorToolName(tool.function.name) ||
+            ((cloudMode.value || preference.experimentalToolRouting) && isConnectorToolName(tool.function.name)));
+        const forceForeground = readOnlyRetry || connectorForeground || ports.forceForeground;
+        let enabledToolDefs = await placeHistoryTools(structuredClone(advertisedToolDefs), { background: !forceForeground && !projectId && ports.backgroundAllowed(), threadId: checkpoint.thread_id, signal });
         const hasBrowserTools = enabledToolDefs.some((tool) => tool.runtime === 'client');
-        const browserToolCapability = ports.forceForeground || !hasBrowserTools || !ports.backgroundAllowed()
+        const browserToolCapability = forceForeground || !hasBrowserTools || !ports.backgroundAllowed()
             ? undefined : await getBackgroundClientToolCapability(signal);
         const bridgeReady = !browserToolCapability || browserToolCapability.available;
-        const modalities = getChatModalities(readiness.metadata); const allowBackgroundStreaming = !ports.forceForeground && !projectId && ports.backgroundAllowed() && bridgeReady && modalities.length === 1 && modalities[0] === 'text';
+        const modalities = getChatModalities(readiness.metadata); const allowBackgroundStreaming = !forceForeground && !projectId && ports.backgroundAllowed() && bridgeReady && modalities.length === 1 && modalities[0] === 'text';
         enabledToolDefs = placeServerModelSearch(enabledToolDefs, allowBackgroundStreaming && browserToolCapability?.serverModelSearch === true);
         const foregroundToolDefs = enabledToolDefs.filter((tool) => tool.runtime !== 'server');
         const contextPolicy: ContextRequestPolicy = { model: readiness.metadata, source: readiness.source,
             userMaxContextTokens: preference.maxContextTokens, requestedCompletionTokens: params.maxCompletionTokens };
-        const orMessages = structuredClone(checkpoint.messages);
+        const orMessages = removeSavedRoutingHint(structuredClone(checkpoint.messages), readToolRouting(userDbMsg.data)?.hint);
+        const executionTools = allowBackgroundStreaming ? enabledToolDefs : foregroundToolDefs;
+        const providerTools = preference.experimentalToolRouting ? toolsWithToolRouting(executionTools) : executionTools;
         const savedDelegationDefaults = DelegationDefaultsSchema.safeParse(checkpoint.delegation_defaults);
         const delegationDefaults = allowBackgroundStreaming && browserToolCapability?.defaultsCapture
             && enabledToolDefs.some(tool => tool.function.name === DELEGATE_CHAT_TOOL) && savedDelegationDefaults.success
@@ -143,21 +160,24 @@ export function createNativeRecovery(ports: {
             allowBackgroundStreaming && browserToolCapability?.durableDelegation === true);
         try {
             await prepareOpenRouterRequest({ projectContext: requestScope.projectContext, model: modelId, orMessages, modalities, reasoning, contextPolicy, signal,
-                tools: (allowBackgroundStreaming ? enabledToolDefs : foregroundToolDefs).length ? (allowBackgroundStreaming ? enabledToolDefs : foregroundToolDefs) : undefined });
+                tools: providerTools.length ? providerTools : undefined });
         } catch (error) {
             if (!(error instanceof ChatContextAdmissionError)) throw error;
             return { status: 'failed', requestId, reason: contextAdmissionFailureReason(error) ?? 'context_full',
                 error: error.message, userMessageId: userDbMsg.id, assistantMessageId: savedAssistant.id };
         }
         if (!owns()) return { status: 'aborted', requestId, reason: 'aborted' };
-        if (JSON.stringify(advertisedToolDefs) !== JSON.stringify(openRouterToolCapability(metadata) === 'unsupported' ? []
-            : filterProjectTools(useToolRegistry().getEnabledDefinitions({ workspaceId: requestScope.workspaceId, threadId: checkpoint.thread_id }, await readChatToolPreferences(db, checkpoint.thread_id))
-                .filter(tool => !ports.excludedTools?.includes(tool.function.name)))))
+        if (JSON.stringify(advertisedToolDefs) !== JSON.stringify(await getAdvertisedTools()))
             return unavailable('Tool selection changed during recovery. Retry the saved attempt again.');
         const newStreamId = newId();
         const reset = await db.transaction('rw', [...new Set([...getWriteTxTableNames(db, 'messages', { includeTombstones: true }), 'threads', 'projects', 'posts', 'chat_request_recoveries'])], async () => {
             if (!owns() || useAiSettings().settings.value.masterSystemPrompt !== masterPrompt || ports.taskPrompt() !== taskPrompt
                 || checkpoint.source_fingerprint !== await recoverySourceFingerprint(db, checkpoint.thread_id, savedAssistant.id, masterPrompt, taskPrompt)) return false;
+            if (params.retryRecoveryRequestId) {
+                const latest = await latestRetryUser(db, checkpoint.thread_id);
+                const currentCheckpoint = await db.chat_request_recoveries.get(checkpoint.thread_id);
+                if (latest?.id !== userDbMsg.id || currentCheckpoint?.request_id !== checkpoint.request_id) return false;
+            }
             const current = await db.messages.get(savedAssistant.id);
             if (!current || current.clock !== savedAssistant.clock || current.pending || current.deleted) return false;
             await updateMessageRecord(db, savedAssistant.id, { pending: true, error: null, stream_id: newStreamId,
@@ -174,7 +194,9 @@ export function createNativeRecovery(ports: {
         ports.onAdmitted(requestScope, userDbMsg.id, assistantDbMsg.id, newStreamId);
         return await ports.execute({ requestScope, userDbMsg, assistantDbMsg, newStreamId, modelId, orMessages, modalities, reasoning, contextPolicy,
             enabledToolDefs, foregroundToolDefs, allowBackgroundStreaming, delegationDefaults, durableDelegation, startedAt: Date.now(),
-            recoveryInput: { ...checkpoint.input, ...params, content: checkpoint.input.content }, projectQuery: checkpoint.project_query, advertisedToolDefs });
+            recoveryInput: { ...checkpoint.input, ...params, content: checkpoint.input.content, retryReadOnly: checkpoint.input.retryReadOnly },
+            projectQuery: checkpoint.project_query, advertisedToolDefs,
+            capturedPreference: preference });
     }
 
 }

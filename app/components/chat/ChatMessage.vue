@@ -75,7 +75,7 @@
                         v-for="(hash, idx) in displayedHashes"
                         :key="`${hash}-${idx}`"
                         type="button"
-                        class="attachment-item flex items-center gap-2.5 pl-1.5 pr-3 py-1.5 rounded-[var(--md-border-radius-small,var(--md-border-radius))] bg-white/10 hover:bg-white/15 active:bg-white/20 transition-all cursor-pointer shadow-sm"
+                        class="attachment-item flex items-center gap-2.5 pl-1.5 pr-3 py-1.5 rounded-[var(--md-border-radius-small,var(--md-border-radius))] bg-white/10 hover:bg-white/15 active:bg-white/20 transition-colors cursor-pointer shadow-sm"
                         @click="toggleExpanded"
                         :aria-label="'View attachment ' + (idx + 1)"
                     >
@@ -177,7 +177,7 @@
                     <button
                         v-if="hashList.length > maxDisplayedThumbs"
                         type="button"
-                        class="attachment-more flex items-center justify-center px-4 py-1.5 rounded-[var(--md-border-radius-small,var(--md-border-radius))] bg-white/10 hover:bg-white/15 active:bg-white/20 transition-all cursor-pointer text-[13px] font-medium shadow-sm"
+                        class="attachment-more flex items-center justify-center px-4 py-1.5 rounded-[var(--md-border-radius-small,var(--md-border-radius))] bg-white/10 hover:bg-white/15 active:bg-white/20 transition-colors cursor-pointer text-[13px] font-medium shadow-sm"
                         @click="toggleExpanded"
                     >
                         +{{ hashList.length - maxDisplayedThumbs }} more
@@ -210,13 +210,13 @@
                     </p>
                 </div>
                 <p
-                    v-else-if="responseStopped"
+                    v-else-if="responseNotice && completionNotice !== 'output_limit'"
                     role="status"
                     class="mb-3 text-sm opacity-70"
                 >
-                    Response stopped. You can retry or continue the
-                    conversation.
+                    {{ responseNotice }}
                 </p>
+                <span v-if="props.message.edited" class="block text-xs opacity-60">Edited</span>
                 <!-- Retro loader extracted to component -->
                 <LoadingGenerating
                     v-if="
@@ -257,10 +257,9 @@
                     v-if="
                         props.message.role === 'assistant' &&
                         !hasOrderedAssistantParts &&
-                        Array.isArray(props.message.toolCalls) &&
-                        props.message.toolCalls.length > 0
+                        messageToolCalls?.length
                     "
-                    :tool-calls="props.message.toolCalls"
+                    :tool-calls="messageToolCalls"
                     :message="toolCardMessage"
                     @resize="emit('content-resize')"
                 />
@@ -349,11 +348,18 @@
                     <!-- legacy rendered html path removed -->
                 </div>
                 <ChatToolCardsEnd
-                    v-if="props.message.role === 'assistant' && props.message.toolCalls?.length"
+                    v-if="props.message.role === 'assistant' && messageToolCalls?.length"
                     :message="toolCardMessage"
-                    :tool-calls="props.message.toolCalls"
+                    :tool-calls="messageToolCalls"
                     @resize="emit('content-resize')"
                 />
+                <p
+                    v-if="responseNotice && completionNotice === 'output_limit'"
+                    role="status"
+                    class="mt-2 text-sm opacity-70"
+                >
+                    {{ responseNotice }}
+                </p>
             </div>
             <!-- Editing surface -->
             <div
@@ -404,6 +410,7 @@
                 :class="[
                     'cm-actions flex z-10',
                     `cm-actions-${roleVariant}`,
+                    props.message.answerVersions && 'cm-actions-versioned',
                     // A streaming reply keeps the row's space but not its buttons, so
                     // nothing flickers or becomes focusable until the reply is done.
                     props.message.pending && 'invisible',
@@ -424,6 +431,7 @@
                         ></UButton>
                     </UTooltip>
                     <UTooltip
+                        v-if="props.canRetry"
                         :delay-duration="500"
                         text="Retry"
                         :popper="{ strategy: 'fixed' }"
@@ -582,6 +590,27 @@
                         </div>
                     </template>
                 </UTooltip>
+                <div v-if="props.message.answerVersions" class="cm-answer-versions" role="group" aria-label="Answer versions">
+                    <UButton
+                        v-bind="pluginActionButtonProps"
+                        class="cm-version-arrow"
+                        icon="i-lucide-chevron-left"
+                        aria-label="Previous answer version"
+                        :disabled="props.revisionDisabled || !props.message.answerVersions.previousId"
+                        @click="selectAnswerVersion(props.message.answerVersions.previousId)"
+                    />
+                    <span class="cm-version-count" aria-live="polite">
+                        {{ props.message.answerVersions.position }} / {{ props.message.answerVersions.total }}
+                    </span>
+                    <UButton
+                        v-bind="pluginActionButtonProps"
+                        class="cm-version-arrow"
+                        icon="i-lucide-chevron-right"
+                        aria-label="Next answer version"
+                        :disabled="props.revisionDisabled || !props.message.answerVersions.nextId"
+                        @click="selectAnswerVersion(props.message.answerVersions.nextId)"
+                    />
+                </div>
             </div>
         </template>
         <ProjectMessageContext ref="projectMessageContext" :thread-id="props.threadId" :message-id="props.message.id" :text="props.message.text" />
@@ -635,6 +664,7 @@ import { useMessageEditing } from '~/composables/chat/useMessageEditing';
 import ProjectMessageContext from '~/components/projects/ProjectMessageContext.vue';
 import { useMessageActions } from '~/composables/chat/useMessageActions';
 import { resolveMessageRenderer } from '~/composables/chat/message-renderers';
+import { readAiCompletionNotice } from '~~/shared/ai/events';
 import { buildUsageLabel } from '~/utils/chat/usage-label';
 import type { ToolCardMessage } from '~/utils/chat/tool-card-context';
 
@@ -646,17 +676,28 @@ const props = withDefaults(
         message: MessageWithUiState;
         threadId?: string;
         interactive?: boolean;
+        canRetry?: boolean;
         retryDisabled?: boolean;
+        revisionDisabled?: boolean;
         compactionAction?: { start: (anchorMessageId?: string) => Promise<void>; blockedReason?: string };
         historyRetrievalAvailable?: boolean;
     }>(),
     { interactive: true },
 );
 const toast = useToast();
-const responseStopped = computed(() => props.message.role === 'assistant' && !props.message.pending &&
-    ['stopped', 'Background response aborted', 'aborted'].includes(props.message.error ?? ''));
+const completionNotice = computed(() => readAiCompletionNotice(props.message.error));
+const responseNotice = computed(() => {
+    if (props.message.role !== 'assistant' || props.message.pending) return null;
+    switch (completionNotice.value) {
+        case 'output_limit': return 'Output limit reached.';
+        case 'provider_refused': return 'The provider refused or filtered this response.';
+        case 'provider_incomplete': return 'The provider ended this response early.';
+        default: return ['stopped', 'Background response aborted', 'aborted'].includes(props.message.error ?? '')
+            ? 'Response stopped. You can retry or continue the conversation.' : null;
+    }
+});
 const responseError = computed(() => props.message.role === 'assistant' && !props.message.pending &&
-    props.message.error && !responseStopped.value
+    props.message.error && !responseNotice.value
     ? presentError(props.message.errorEnvelope ?? props.message.error, { code: 'ERR_STREAM_FAILURE' }).message : null);
 const projectMessageContext = ref<InstanceType<typeof ProjectMessageContext>>();
 const customMessageRenderer = computed(
@@ -668,6 +709,7 @@ const workflowFallbackError = computed(() =>
 );
 const emit = defineEmits<{
     (e: 'retry', id: string): void;
+    (e: 'select-answer-version', currentId: string, targetId: string): void;
     (e: 'continue', id: string): void;
     (e: 'branch', id: string, source?: { originThreadId: string; anchorMessageId: string; generation: number }): void;
     (e: 'edited', payload: { id: string; content: string }): void;
@@ -822,8 +864,9 @@ const roleVariant = computed<'user' | 'assistant'>(() =>
 const showContinueButton = computed(
     () =>
         props.message.role === 'assistant' &&
-        Boolean(props.message.error) &&
-        (props.message.text?.length ?? 0) > 0
+        !props.message.pending &&
+        Boolean(props.message.text?.trim()) &&
+        (completionNotice.value ? completionNotice.value === 'output_limit' : Boolean(props.message.error))
 );
 
 // The usage tooltip is a themed card (surface, border, elevation) rather than the
@@ -887,6 +930,15 @@ const innerClass = computed(() => ({
 
 // Detect if assistant message currently has any textual content yet
 const hasContent = computed(() => (props.message.text || '').trim().length > 0);
+const terminalToolIndicators = computed(() => props.message.role === 'assistant' &&
+    !props.message.pending && !!props.message.error);
+function presentToolCall(call: ToolCallInfo): ToolCallInfo {
+    if (!terminalToolIndicators.value || (call.status !== 'loading' && call.status !== 'pending')) return call;
+    return { ...call, status: 'error', error: call.error ?? 'The response ended before this tool finished.' };
+}
+const messageToolCalls = computed(() => terminalToolIndicators.value
+    ? props.message.toolCalls?.map(presentToolCall)
+    : props.message.toolCalls);
 const toolCardMessage = computed<ToolCardMessage>((previous) => {
     const { id, sourceThreadId, toolCards } = props.message;
     if (
@@ -918,13 +970,13 @@ const orderedAssistantBlocks = computed<OrderedAssistantBlock[]>(() => {
         }
         const previous = blocks.at(-1);
         if (previous?.type === 'tools') {
-            previous.toolCalls.push(part.toolCall);
+            previous.toolCalls.push(presentToolCall(part.toolCall));
             continue;
         }
         blocks.push({
             id: `${part.id}:group`,
             type: 'tools',
-            toolCalls: [part.toolCall],
+            toolCalls: [presentToolCall(part.toolCall)],
         });
     }
     return blocks;
@@ -1037,6 +1089,7 @@ async function wrappedCancelEdit() {
     if (button instanceof HTMLButtonElement) button.focus();
 }
 async function saveEdit() {
+    const id = props.message.id;
     let outcome: Awaited<ReturnType<typeof internalSaveEdit>>;
     try {
         outcome = await internalSaveEdit();
@@ -1050,8 +1103,7 @@ async function saveEdit() {
         });
         return;
     }
-    const id = props.message.id;
-    if (!id || outcome === 'ignored') return;
+    if (!id || props.message.id !== id || outcome === 'ignored') return;
     // Only a persisted change counts as an edit; empty and unchanged drafts just leave edit mode.
     if (outcome === 'saved') emit('edited', { id, content: draft.value });
     if (outcome === 'cancelled') emit('cancel-edit', id);
@@ -1205,8 +1257,13 @@ function copyMessage() {
         });
 }
 
+function selectAnswerVersion(targetId: string | undefined) {
+    const currentId = props.message.answerVersions?.versionId;
+    if (!props.revisionDisabled && currentId && targetId) emit('select-answer-version', currentId, targetId);
+}
+
 function onRetry() {
-    if (props.retryDisabled) return;
+    if (!props.canRetry || props.retryDisabled) return;
     const id = props.message.id;
     if (!id) return;
     emit('retry', id);
@@ -1235,7 +1292,6 @@ async function onBranch() {
     if (!messageId) { branching.value = false; return; }
     try {
         // For assistant messages we now allow direct anchoring (captures assistant content in branch).
-        // If "retry" semantics desired, a separate Retry action still uses retryBranch.
         const res = await forkThread({
             sourceThreadId: originThreadId,
             anchorMessageId: messageId,
@@ -1366,13 +1422,7 @@ const streamMdClasses = [
     min-height: 44px;
 }
 
-.attachment-item:hover .attachment-thumb {
-    transform: scale(1.02);
-}
-
 .attachment-thumb {
-    transition: transform var(--app-motion-duration-fast, 0.15s)
-        var(--app-motion-easing-standard, ease);
     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
 }
 
@@ -1417,6 +1467,36 @@ const streamMdClasses = [
     flex-wrap: nowrap;
 }
 
+.cm-actions-versioned {
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.375rem 0.5rem;
+}
+
+.cm-answer-versions {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 0.125rem;
+    margin-inline-start: auto;
+    color: var(--md-on-surface-variant);
+}
+
+.cm-version-count {
+    min-inline-size: 3.5ch;
+    text-align: center;
+    white-space: nowrap;
+    font-size: 0.8125rem;
+    line-height: 1.25rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.cm-version-arrow {
+    inline-size: 2rem;
+    block-size: 2rem;
+    justify-content: center;
+}
+
 /* Per-reply usage is hidden unless the active theme opts in. */
 .cm-usage {
     display: none;
@@ -1446,19 +1526,24 @@ const streamMdClasses = [
     /* Match the layer of theme size utilities; the 44px floor is provided by
        the hit region rather than the painted strip. */
     @layer utilities {
-        .cm-action-group :deep(button) {
+        .cm-action-group :deep(button),
+        .cm-version-arrow {
             position: relative;
-            width: 44px;
-            min-width: 44px;
             height: 32px !important;
             min-height: 32px !important;
             padding: 0 !important;
             flex-shrink: 0;
             margin-inline: 0 !important;
         }
+
+        .cm-action-group :deep(button) {
+            width: 44px;
+            min-width: 44px;
+        }
     }
 
-    .cm-action-group :deep(button::before) {
+    .cm-action-group :deep(button::before),
+    .cm-version-arrow::before {
         content: '';
         position: absolute;
         top: 50%;

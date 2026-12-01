@@ -61,9 +61,11 @@ export function useChatInputAttachments(
 
     let disposed = false;
     let intakeController = new AbortController();
+    const pendingTextImports = ref(0);
     const attachmentControllers = new WeakMap<UploadedImage, AbortController>();
     function invalidateIntake() {
         intakeController.abort();
+        pendingTextImports.value = 0;
         intakeController = new AbortController();
     }
     function dispose() {
@@ -122,6 +124,7 @@ export function useChatInputAttachments(
             mime !== 'application/pdf' &&
             /\.(txt|md|csv)$/iu.test(file.name)
         ) {
+            pendingTextImports.value++;
             try {
                 if (file.size > getMaxFileBytes())
                     throw new Error(
@@ -134,6 +137,8 @@ export function useChatInputAttachments(
                     toast: true,
                     tags: { domain: 'files', stage: 'text-upload' },
                 });
+            } finally {
+                if (!owner.signal.aborted) pendingTextImports.value--;
             }
             return;
         }
@@ -357,6 +362,7 @@ export function useChatInputAttachments(
     );
 
     return {
+        pendingTextImports,
         attachments,
         uploadedImages,
         largeTextBlocks,

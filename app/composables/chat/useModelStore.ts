@@ -64,7 +64,8 @@ import modelsService, {
 import { isOpenAiModel } from '~~/shared/openai/models';
 import { openRouterModelListSchema } from '~~/shared/openrouter/types';
 import { openRouterCatalogLookupId } from '~~/shared/openrouter/selection';
-import { admitChatContext, type ContextModelMetadata } from '~~/shared/chat/context-budget';
+import type { ContextModelMetadata } from '~~/shared/chat/context-budget';
+import { canAdmitTurnModel } from '~/utils/chat/turn-model';
 
 // Module-level in-flight promise for deduping parallel fetches across composable instances
 let inFlight: Promise<OpenRouterModel[]> | null = null;
@@ -90,7 +91,7 @@ function oldestFetch(list: OpenRouterModel[], origins: CatalogOrigins): number |
 export type ContextModelReadiness =
     | { ok: false; code: 'model_metadata_unavailable' }
     | { ok: true; selectedModelId: string; modelId: string; source: ModelCatalogResult['source'];
-        fetchedAt: number | null; metadata: ContextModelMetadata };
+        fetchedAt: number | null; metadata: ContextModelMetadata; model: OpenRouterModel };
 
 /** Decode the existing cache key; legacy lists retain unknown fetch provenance. */
 function decodeCatalog(raw: string): (Pick<ModelCatalogResult, 'data' | 'fetchedAt'> & { origins: CatalogOrigins }) | null {
@@ -458,6 +459,18 @@ export function useModelStore() {
         return pending;
     }
 
+    function resolveKnownModel(selectedModelId: string) {
+        const id = openRouterCatalogLookupId(selectedModelId);
+        const find = (field: 'id' | 'canonical_slug') => [
+            { model: catalog.value.find((entry) => entry[field] === id), fromCatalog: true },
+            { model: favoriteModels.value.find((entry) => entry[field] === id), fromCatalog: false },
+        ];
+        const exact = find('id');
+        const candidates = exact.some((candidate) => candidate.model) ? exact : find('canonical_slug');
+        const admitted = candidates.find((candidate) => canAdmitTurnModel(candidate.model));
+        return { model: (admitted ?? candidates.find((candidate) => candidate.model))?.model, admitted };
+    }
+
     /** Capture validated catalog facts. This prepares metadata only, never a chat turn. */
     async function resolveContextModel(selectedModelId: string, opts?: { signal?: AbortSignal }): Promise<ContextModelReadiness> {
         const signal = opts?.signal;
@@ -468,30 +481,20 @@ export function useModelStore() {
                 throw new DOMException('Model preparation canceled.', 'AbortError');
         };
         checkCanceled();
-        const lookupId = openRouterCatalogLookupId(selectedModelId);
         const lookup = (): Extract<ContextModelReadiness, { ok: true }> | undefined => {
-            const exact = [
-                { model: catalog.value.find((model) => model.id === lookupId), fromCatalog: true },
-                { model: favoriteModels.value.find((model) => model.id === lookupId), fromCatalog: false },
-            ];
-            const candidates = exact.some((candidate) => candidate.model) ? exact : [
-                { model: catalog.value.find((model) => model.canonical_slug === lookupId), fromCatalog: true },
-                { model: favoriteModels.value.find((model) => model.canonical_slug === lookupId), fromCatalog: false },
-            ];
-            for (const candidate of candidates) {
-                if (!candidate.model || !admitChatContext({ model: candidate.model, inputTokens: 0 }).ok) continue;
-                const model = candidate.model;
-                const metadata = Object.freeze({ context_length: model.context_length,
-                    architecture: model.architecture ? Object.freeze({
-                        input_modalities: Object.freeze([...(model.architecture.input_modalities ?? [])]),
-                        output_modalities: Object.freeze([...(model.architecture.output_modalities ?? [])]),
-                        tokenizer: model.architecture.tokenizer,
-                    }) : undefined,
-                    top_provider: model.top_provider ? Object.freeze({ context_length: model.top_provider.context_length,
-                        max_completion_tokens: model.top_provider.max_completion_tokens }) : undefined });
-                return Object.freeze({ ok: true, selectedModelId, modelId: model.id,
-                    ...(candidate.fromCatalog ? catalogOrigins[modelPlatform(model.id)] ?? cachedOrigin(model.id, null) : cachedOrigin(model.id, null)), metadata });
-            }
+            const candidate = resolveKnownModel(selectedModelId).admitted;
+            if (!candidate?.model) return;
+            const model = candidate.model;
+            const metadata = Object.freeze({ context_length: model.context_length,
+                architecture: model.architecture ? Object.freeze({
+                    input_modalities: Object.freeze([...(model.architecture.input_modalities ?? [])]),
+                    output_modalities: Object.freeze([...(model.architecture.output_modalities ?? [])]),
+                    tokenizer: model.architecture.tokenizer,
+                }) : undefined,
+                top_provider: model.top_provider ? Object.freeze({ context_length: model.top_provider.context_length,
+                    max_completion_tokens: model.top_provider.max_completion_tokens }) : undefined });
+            return Object.freeze({ ok: true, selectedModelId, modelId: model.id, model,
+                ...(candidate.fromCatalog ? catalogOrigins[modelPlatform(model.id)] ?? cachedOrigin(model.id, null) : cachedOrigin(model.id, null)), metadata });
         };
         let known = lookup();
         if (known) return known;
@@ -620,6 +623,7 @@ export function useModelStore() {
         fetchModels,
         loadCachedModels: () => loadFromDexie(MODELS_TTL_MS),
         resolveContextModel,
+        resolveKnownModel,
         refreshModels,
         ensureCompleteCatalog,
         invalidate,

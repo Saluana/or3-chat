@@ -4,7 +4,7 @@ import Dexie from 'dexie';
 import { File as NativeFile } from 'node:buffer';
 import { getDb, setActiveWorkspaceDb, evictWorkspaceDb } from '~/db/client';
 import { persistAttachment } from '../file-upload-utils';
-import { mount, enableAutoUnmount, flushPromises } from '@vue/test-utils';
+import { mount, enableAutoUnmount, flushPromises, type VueWrapper } from '@vue/test-utils';
 enableAutoUnmount(afterEach);
 import ChatInputDropper from '../ChatInputDropper.vue';
 import { ref } from 'vue';
@@ -57,10 +57,13 @@ vi.mock('@vueuse/core', async () => {
 });
 
 const sessionRevision = ref(0);
+const mockToastAdd = vi.fn();
+const mockApiKey = ref('test-key');
+const mockProviderConnected = ref(true);
 const cloudIntake = vi.hoisted(() => ({ enabled: false, session: null as null | { authenticated: boolean; user: { id: string }; workspace: { id: string }; role: string; authorizationRevision: string; expiresAt: string }, refresh: vi.fn() }));
 // Mock other dependencies
 vi.mock('#imports', () => ({
-    useToast: () => ({ add: vi.fn(), remove: vi.fn() }),
+    useToast: () => ({ add: mockToastAdd, remove: vi.fn() }),
     useRuntimeConfig: () => ({
         public: {
             ssrAuthEnabled: cloudIntake.enabled,
@@ -68,7 +71,7 @@ vi.mock('#imports', () => ({
             limits: {},
         },
     }),
-    useUserApiKey: () => ({ apiKey: ref('test-key'), connected: ref(true) }),
+    useUserApiKey: () => ({ apiKey: mockApiKey, connected: mockProviderConnected }),
     useOpenRouterAuth: () => ({ startLogin: vi.fn() }),
     useComposerActions: () => ref([]),
     useModelStore: () => ({ 
@@ -158,6 +161,13 @@ function deferred<T>() {
         reject = rejectPromise;
     });
     return { promise, resolve, reject };
+}
+
+async function waitForSendEnabled(wrapper: VueWrapper): Promise<void> {
+    // Tool preferences load from IndexedDB independently of Vue ticks and draft settings.
+    await vi.waitFor(() => {
+        expect(wrapper.get<HTMLButtonElement>('[aria-label="Send message"]').element.disabled).toBe(false);
+    });
 }
 
 async function clearDraftFixtures(): Promise<void> {
@@ -263,6 +273,8 @@ describe('ChatInputDropper', () => {
         vi.clearAllMocks();
         cloudIntake.enabled = false;
         cloudIntake.session = null;
+        mockApiKey.value = 'test-key';
+        mockProviderConnected.value = true;
         attachmentFilter.apply = undefined;
         beforeSendAction.apply = undefined;
         editorExtensionsAction.apply = undefined;
@@ -309,9 +321,12 @@ describe('ChatInputDropper', () => {
             const draft = useWorkspaceTabDrafts().read('plugin-draft-tab');
             expect(draft?.attachments).toHaveLength(1);
             expect(draft?.largeTextBlocks).toHaveLength(1);
+            await waitForSendEnabled(wrapper);
             if (outcome === 'busy') await wrapper.setProps({ loading: true });
             const result = await programmaticSend('plugin-draft-pane', '<b>Plugin request</b>');
-            expect(result.status).toBe(outcome === 'accepted' ? 'complete' : 'rejected');
+            expect(result).toMatchObject(outcome === 'accepted'
+                ? { status: 'complete' }
+                : { status: 'rejected', reason: outcome === 'busy' ? 'busy' : 'filtered' });
             if (outcome !== 'busy') expect(wrapper.emitted('send')?.at(-1)?.[0]).toMatchObject({
                 text: '<b>Plugin request</b>', attachments: [], images: [], largeTexts: [],
                 editorDoc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: '<b>Plugin request</b>' }] }] },
@@ -374,6 +389,7 @@ describe('ChatInputDropper', () => {
             await flushPromises();
             const vm = wrapper.vm as unknown as { setText: (text: string) => void; triggerSend: () => Promise<SendResult> };
             vm.setText('Source-only draft');
+            await waitForSendEnabled(wrapper);
             const send = vm.triggerSend(); await entered.promise;
             if (transition === 'tab') await wrapper.setProps({ tabId: 'destination-tab', threadId: 'destination' });
             else if (transition === 'workspace') setActiveWorkspaceDb(`composer-destination-${crypto.randomUUID()}`);
@@ -391,7 +407,9 @@ describe('ChatInputDropper', () => {
         try {
             await flushPromises();
             const vm = wrapper.vm as unknown as { setText: (text: string) => void; triggerSend: () => Promise<SendResult> };
-            vm.setText('Clicked draft'); const send = vm.triggerSend(); await entered.promise;
+            vm.setText('Clicked draft');
+            await waitForSendEnabled(wrapper);
+            const send = vm.triggerSend(); await entered.promise;
             vm.setText('Next unsent draft'); gate.resolve(); await send;
             expect(wrapper.emitted('send')?.[0]?.[0]).toMatchObject({ text: 'Clicked draft' });
             beforeSendAction.apply = undefined;
@@ -466,7 +484,7 @@ describe('ChatInputDropper', () => {
             expect(useWorkspaceTabDrafts().read('source-tab')?.text).toBe('Fresh source draft');
             settings.resolve();
             await wrapper.setProps({ tabId: 'source-tab', threadId: 'source' });
-            await wrapper.vm.$nextTick();
+            await waitForSendEnabled(wrapper);
             await (wrapper.vm as unknown as { triggerSend: () => Promise<SendResult> }).triggerSend();
             expect(wrapper.emitted('send')?.[0]?.[0]).toMatchObject({ text: 'Fresh source draft' });
         } finally {
@@ -504,7 +522,7 @@ describe('ChatInputDropper', () => {
             await wrapper.setProps({ tabId: 'child-tab', threadId: undefined });
             settings.resolve();
             await settings.promise;
-            await wrapper.vm.$nextTick();
+            await waitForSendEnabled(wrapper);
             await (wrapper.vm as unknown as { triggerSend: () => Promise<SendResult> }).triggerSend();
             expect(wrapper.emitted('send')?.[0]?.[0]).toMatchObject({
                 text: 'Child draft',
@@ -640,6 +658,50 @@ describe('ChatInputDropper', () => {
         expect(root.classes()).not.toContain('border-blue-500');
     });
 
+    it('asks to reconnect before asking for a provider key and preserves the draft', async () => {
+        const client = process.client; process.client = true;
+        const online = vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(false);
+        mockApiKey.value = '';
+        mockProviderConnected.value = false;
+        const wrapper = mount(ChatInputDropper, {
+            props: { loading: false },
+            global: { mocks: { $theme: createThemeMock() } },
+        });
+        try {
+            await vi.waitFor(() => expect(wrapper.findComponent(EditorContent).exists()).toBe(true));
+            const editor = wrapper.getComponent(EditorContent).props('editor')!;
+            const draft = 'Keep these notes while the connection is down.';
+            (wrapper.vm as unknown as { setText: (value: string) => void }).setText(draft);
+            await flushPromises();
+            const send = wrapper.get<HTMLButtonElement>('[aria-label="Send message"]');
+            expect(send.element.disabled).toBe(false);
+            await send.trigger('click');
+            await flushPromises();
+
+            expect(mockToastAdd).toHaveBeenCalledWith(expect.objectContaining({
+                title: 'Message not sent',
+                description: 'Reconnect to send your message. Your draft is still here.',
+            }));
+            expect(mockToastAdd).not.toHaveBeenCalledWith(expect.objectContaining({ title: 'Connect to OpenRouter' }));
+            expect(wrapper.emitted('send')).toBeUndefined();
+            expect(editor.getText()).toBe(draft);
+
+            online.mockReturnValue(true);
+            window.dispatchEvent(new Event('online'));
+            await flushPromises();
+            await send.trigger('click');
+            await flushPromises();
+
+            expect(mockToastAdd).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'Connect to OpenRouter' }));
+            expect(wrapper.emitted('send')).toBeUndefined();
+            expect(editor.getText()).toBe(draft);
+        } finally {
+            wrapper.unmount();
+            online.mockRestore();
+            process.client = client;
+        }
+    });
+
     it('keeps text typed while an older send was being prepared, even if it is retyped to the submitted text', async () => {
         const accepted = deferred<SendResult>();
         const wrapper = mount(ChatInputDropper, {
@@ -653,6 +715,7 @@ describe('ChatInputDropper', () => {
         try {
             await flushPromises();
             vm.setText('Same words');
+            await waitForSendEnabled(wrapper);
             const send = vm.triggerSend();
             await vi.waitFor(() => expect(wrapper.emitted('send')).toHaveLength(1));
             // The user keeps writing while the first request is still being admitted,
@@ -1060,6 +1123,7 @@ describe('ChatInputDropper', () => {
             triggerSend: () => Promise<SendResult>;
         };
         vm.setText('Bro');
+        await waitForSendEnabled(wrapper);
 
         let terminalSettled = false;
         const send = vm.triggerSend().then((result) => {

@@ -1,9 +1,9 @@
 import { test, expect } from '@playwright/test';
 import { isAbsolute, resolve, sep } from 'node:path';
 import { tmpdir } from 'node:os';
+import { readFile } from 'node:fs/promises';
 import { randomUUID, createHash } from 'node:crypto';
 import { defaultProjectSettings, PROJECT_POST_TYPES } from '../../shared/projects/workspace';
-import { completeWelcomeOnboarding } from '../../scripts/release/browser-onboarding.mjs';
 
 const adminCredentials = {
     username: process.env.OR3_ADMIN_E2E_USERNAME ?? '',
@@ -115,6 +115,8 @@ test.describe('OR3 Cloud Auth Integration', () => {
     });
 });
 
+// This profile intentionally has no personal credential vault. Use the
+// workspace controls, not the OpenRouter onboarding dialog, as readiness.
 if (process.env.OR3_WORKSPACE_CLOUD_E2E === 'true') {
     test('workspace cloud profile explains rejected webhook destinations safely', async ({ page }, info) => {
         const origin = new URL(info.project.use.baseURL!).origin;
@@ -124,7 +126,6 @@ if (process.env.OR3_WORKSPACE_CLOUD_E2E === 'true') {
         });
         expect(registered.ok()).toBe(true);
         await page.goto('/chat');
-        await completeWelcomeOnboarding(page);
         await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
         await page.locator('#dashboard-sidebar, #dashboard-plugin-grid').getByRole('button', { name: 'Webhooks', exact: true }).click();
         await page.getByRole('dialog').getByRole('button', { name: 'Create webhook' }).click();
@@ -175,9 +176,8 @@ if (process.env.OR3_WORKSPACE_CLOUD_E2E === 'true') {
             expect(switched.ok(), await switched.text()).toBe(true);
             const viewer = await member.newPage();
             await viewer.goto('/chat');
-            await completeWelcomeOnboarding(viewer);
-            await expect(viewer.getByRole('button', { name: 'Create a document', exact: true })).toHaveCount(0);
             await expect(viewer.getByText('This workspace is view-only.', { exact: true })).toBeVisible();
+            await expect(viewer.getByRole('button', { name: 'Create a document', exact: true })).toHaveCount(0);
             await viewer.getByRole('button', { name: 'New', exact: true }).click();
             await expect(viewer.getByText('New document', { exact: true })).toHaveCount(0);
             await expect(viewer.getByText('New project', { exact: true })).toHaveCount(0);
@@ -283,7 +283,6 @@ if (process.env.OR3_WORKSPACE_CLOUD_E2E === 'true') {
         });
         expect(active.ok(), await active.text()).toBe(true);
         await page.goto('/');
-        await completeWelcomeOnboarding(page);
         await page.getByRole('button', { name: 'Files', exact: true }).click();
         await expect(page.getByRole('region', { name: 'Workspace Files', exact: true })).toBeVisible();
         // Warm production intake and preview chunks before cutting the network.
@@ -304,7 +303,27 @@ if (process.env.OR3_WORKSPACE_CLOUD_E2E === 'true') {
             await expect(preview).toContainText('Saved locally · Waiting to sync');
             await info.attach('queued-original', { body: await page.screenshot(), contentType: 'image/png' });
         } finally { await page.context().setOffline(false); }
-        await expect(page.getByRole('complementary', { name: 'File preview', exact: true })).toContainText('Synced', { timeout: 60_000 });
+        // Reconnect may close the transient preview when the workspace refreshes.
+        // Wait for the browser's original to be readable from remote storage,
+        // not for the old inspector to stay mounted or for a local text preview.
+        const hash = `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
+        await expect(async () => {
+            const response = await page.request.post('/api/storage/presign-download', {
+                headers: { origin, 'x-or3-cloud-intent': 'mutation' },
+                data: { workspace_id: workspaceId, hash, file_kind_capability: 'v1' },
+            });
+            expect(response.status(), 'remote original is registered after reconnect').toBe(200);
+            const { url } = await response.json();
+            const original = await page.request.get(url);
+            expect(original.ok(), 'storage provider serves the original').toBe(true);
+            expect(await original.body()).toEqual(bytes);
+        }).toPass({ timeout: 60_000, intervals: [500, 1_000, 2_000, 5_000] });
+
+        const syncedPreview = page.getByRole('complementary', { name: 'File preview', exact: true });
+        if (!await syncedPreview.isVisible()) {
+            await page.getByRole('button', { name: 'Open ' + name, exact: true }).click();
+        }
+        await expect(syncedPreview).toContainText('Synced');
         await info.attach('synced-original', { body: await page.screenshot(), contentType: 'image/png' });
     });
 
@@ -451,10 +470,7 @@ if (process.env.OR3_WORKSPACE_CLOUD_E2E === 'true') {
             newDevice.on('requestfailed', request => moduleFailures.push(`${request.url()} ${request.failure()?.errorText}`));
             // Exercise the actual sync plugin and palette, not a test importer.
             await newDevice.goto('/');
-            await expect(async () => {
-                await newDevice.reload();
-                await expect(newDevice.getByRole('button', { name: 'Open command palette' }).first()).toBeVisible({ timeout: 5_000 });
-            }).toPass({ timeout: 45_000 });
+            await expect(newDevice.getByRole('button', { name: 'Open command palette' }).first()).toBeVisible({ timeout: 45_000 });
             await info.attach('cloud-browser-module-loads', { body: JSON.stringify(moduleFailures), contentType: 'application/json' });
             const openPalette = async () => {
                 await expect(async () => {
@@ -497,7 +513,9 @@ if (process.env.OR3_WORKSPACE_CLOUD_E2E === 'true') {
                     email: 'member@example.test', password: 'DisposableMember!123', confirmPassword: 'DisposableMember!123',
                 } });
                 expect(registered.ok(), await registered.text()).toBe(true);
-                const memberSession = await (await member.request.get('/api/auth/session')).json();
+                const memberResponse = await member.request.get('/api/auth/session');
+                expect(memberResponse.status()).toBe(200);
+                const memberSession = await memberResponse.json();
                 const adminHeaders = { origin, 'x-or3-admin-intent': 'admin' };
                 const adminLogin = await page.request.post('/api/admin/auth/login', { headers: adminHeaders, data: {
                     username: 'workspace-e2e-admin', password: 'DisposableAdminE2e!123',
@@ -507,7 +525,27 @@ if (process.env.OR3_WORKSPACE_CLOUD_E2E === 'true') {
                     workspaceId, provider: 'basic-auth', emailOrProviderId: memberSession.session.providerUserId, role: 'viewer',
                 } });
                 expect(admitted.ok(), await admitted.text()).toBe(true);
+                const viewerPage = await member.newPage();
+                await viewerPage.setViewportSize({ width: 1440, height: 1000 });
+                await viewerPage.goto('/chat');
+                const viewerFilesButton = viewerPage.getByRole('complementary', { name: 'Navigation' })
+                    .getByRole('button', { name: 'Files', exact: true });
+                await expect(viewerFilesButton).toBeVisible({ timeout: 45_000 });
                 expect((await member.request.post('/api/workspaces/active', { headers, data: { id: workspaceId } })).ok()).toBe(true);
+                await viewerPage.reload();
+                await expect(viewerFilesButton).toBeVisible({ timeout: 45_000 });
+                await viewerFilesButton.click();
+                const viewerFiles = viewerPage.getByRole('region', { name: 'Workspace Files' });
+                const rowAction = viewerFiles.getByRole('button', { name: 'More actions for Authenticated cloud proof', exact: true });
+                await expect(rowAction).toBeVisible({ timeout: 45_000 });
+                await expect(viewerFiles.getByLabel('Upload files', { exact: true })).toBeDisabled();
+                await expect(viewerFiles.getByRole('complementary', { name: 'File preview' })).toHaveCount(0);
+                await rowAction.click();
+                const downloadPromise = viewerPage.waitForEvent('download');
+                await viewerPage.getByRole('menuitem', { name: 'Download original', exact: true }).click();
+                const saved = await downloadPromise;
+                expect(await readFile((await saved.path())!)).toEqual(bytes);
+                await expect(viewerFiles.getByRole('complementary', { name: 'File preview' })).toHaveCount(0);
                 const view = await member.request.post('/api/sync/snapshot', { headers,
                     data: { ...syncHistory, scope: { workspaceId }, pageSize: 100, fileKindCapability: 'v1', workspaceItemCapability: 'v1' } });
                 expect(view.ok(), await view.text()).toBe(true);

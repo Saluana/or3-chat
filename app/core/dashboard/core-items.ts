@@ -33,6 +33,12 @@ export function createCoreDashboardItems(ssrAuthEnabled: boolean): DashboardPlug
                     component: () => import('~/components/dashboard/AiPage.vue'),
                 },
                 {
+                    id: 'experimental-settings',
+                    title: 'Experimental',
+                    iconToken: 'ui.sparkles',
+                    component: () => import('~/components/dashboard/ExperimentalPage.vue'),
+                },
+                {
                     id: 'workspace-profile-settings',
                     title: 'Workspace Profile',
                     description: 'Navigation and layout',

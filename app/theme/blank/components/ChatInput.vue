@@ -146,8 +146,9 @@ function forwardResize(payload: ResizePayload) {
     gap: 0 !important;
 }
 
-/* Notices above the editor keep clear of the pill's rounded edge. */
-:deep(.blank2-chat-dropper .chat-input-inner-container > :is([role='status'], [role='alert'])) {
+/* Notices above the editor keep clear of the pill's rounded edge.
+   `section` is the interrupted connector read, whose status lives inside it. */
+:deep(.blank2-chat-dropper .chat-input-inner-container > :is([role='status'], [role='alert'], section)) {
     padding: 0.25rem 1.25rem 0.5rem;
 }
 
@@ -238,8 +239,6 @@ function forwardResize(payload: ResizePayload) {
 }
 
 :deep(.blank2-chat-dropper .ProseMirror p.is-editor-empty:first-child::before) {
-    color: color-mix(in srgb, var(--md-on-surface-variant) 78%, transparent);
-    opacity: 1;
     font-weight: 400;
     font: inherit;
     letter-spacing: inherit;

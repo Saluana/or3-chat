@@ -34,6 +34,7 @@ export type ErrorCode =
     | 'ERR_UNKNOWN'
     | 'ERR_UNSUPPORTED_MODEL'
     | 'ERR_HOOK_FAILURE'
+    | 'ERR_TOOL_ROUND_LIMIT'
     | 'ERR_TOOL_OUTCOME_UNKNOWN'
     | 'ERR_MODEL_OUTCOME_UNKNOWN'
     | 'ERR_SYNC_PAYLOAD_TOO_LARGE'
@@ -52,7 +53,7 @@ export type ErrorSource =
     | 'network'
     | 'unknown';
 export type CredentialSource = 'personal' | 'server' | 'session';
-export type RecoveryAction = 'update_key' | 'sign_in' | 'add_credits';
+export type RecoveryAction = 'update_key' | 'sign_in' | 'add_credits' | 'ai_settings';
 export interface ErrorContext {
     code?: ErrorCode;
     source?: ErrorSource;
@@ -61,7 +62,7 @@ export interface ErrorContext {
     router?: 'openai';
     /** App-owned operation fallback, never an exception/response message. */
     fallbackMessage?: string;
-    operation?: 'login';
+    operation?: 'login' | 'chat_send' | 'chat_reply';
 }
 export interface ErrorMetadata {
     code: ErrorCode;
@@ -94,8 +95,9 @@ const record = (v: unknown): Record<string, unknown> =>
     v && typeof v === 'object' ? (v as Record<string, unknown>) : {};
 const finite = (v: unknown): number | undefined =>
     typeof v === 'number' && Number.isFinite(v) ? v : undefined;
-const knownCode = (v: unknown): v is ErrorCode =>
+export const isKnownErrorCode = (v: unknown): v is ErrorCode =>
     typeof v === 'string' && Object.hasOwn(copy, v);
+const knownCode = isKnownErrorCode;
 
 /** Redacts embedded credentials before bounding any app-owned text/tag. */
 export function redactErrorText(text: string, maxLength = 400): string {
@@ -229,7 +231,10 @@ export function normalizeError(
         )
             code = source === 'provider' ? 'ERR_PROVIDER' : 'ERR_SERVER';
         else if (e.name === 'QuotaExceededError') code = 'ERR_DB_QUOTA_EXCEEDED';
-        else if (e.name === 'AbortError') code = 'ERR_ABORTED';
+        else if (e.name === 'AbortError' ||
+            (context.operation?.startsWith('chat_') &&
+                (classificationStatus === undefined || classificationStatus === 0) &&
+                record(e.cause).name === 'AbortError')) code = 'ERR_ABORTED';
         else if (
             e.name === 'TypeError' &&
             /fetch|network|load failed/i.test(String(e.message))
@@ -245,6 +250,7 @@ export function normalizeError(
     if (e.name === 'SyncPayloadTooLargeError')
         code = 'ERR_SYNC_PAYLOAD_TOO_LARGE';
     const domainCodes: Record<string, ErrorCode> = {
+        tool_iteration_limit: 'ERR_TOOL_ROUND_LIMIT',
         ATTACHMENT_HYDRATION_FAILED: 'ERR_ATTACHMENT_HYDRATION_FAILED',
         context_full: 'ERR_CONTEXT_FULL', model_metadata_unavailable: 'ERR_MODEL_METADATA_UNAVAILABLE',
         invalid_context_limit: 'ERR_CONTEXT_LIMIT_INVALID', invalid_output_limit: 'ERR_OUTPUT_LIMIT_INVALID',
@@ -281,7 +287,7 @@ export function normalizeError(
             'ERR_TOOL_OUTCOME_UNKNOWN',
             'ERR_MODEL_OUTCOME_UNKNOWN',
             'ERR_SYNC_PAYLOAD_TOO_LARGE',
-            'ERR_CONTEXT_FULL', 'ERR_MODEL_METADATA_UNAVAILABLE', 'ERR_CONTEXT_LIMIT_INVALID', 'ERR_OUTPUT_LIMIT_INVALID',
+            'ERR_CONTEXT_FULL', 'ERR_MODEL_METADATA_UNAVAILABLE', 'ERR_CONTEXT_LIMIT_INVALID', 'ERR_OUTPUT_LIMIT_INVALID', 'ERR_TOOL_ROUND_LIMIT',
         ].includes(code) ||
         (status !== undefined &&
             status >= 400 &&
@@ -334,6 +340,7 @@ const copy: Record<ErrorCode, [string, string]> = {
     ERR_MODEL_METADATA_UNAVAILABLE: ['Model capacity unavailable', 'Model capacity is unavailable. Refresh models or choose a model with known capacity.'],
     ERR_CONTEXT_LIMIT_INVALID: ['Invalid context maximum', 'Choose a positive maximum context value or use the model limit.'],
     ERR_OUTPUT_LIMIT_INVALID: ['Invalid reply allowance', 'The requested reply allowance exceeds this model’s output limit or is invalid.'],
+    ERR_TOOL_ROUND_LIMIT: ['Tool round limit reached', 'This reply reached its tool round limit. Check AI Settings or your workspace limits.'],
     ERR_TOOL_OUTCOME_UNKNOWN: [
         'Tool outcome unknown',
         'A tool may have already run. Check its result before retrying to avoid repeating a side effect.',
@@ -471,9 +478,33 @@ export function presentError(
     const e = normalizeError(input, context);
     let [title, message] = copy[e.code];
     let action: RecoveryAction | undefined;
+    if (e.code === 'ERR_INTERNAL' || e.code === 'ERR_UNKNOWN') {
+        if (context.operation === 'chat_send') {
+            title = 'Could not send message';
+            message = 'OR3 couldn’t confirm this message was saved. Check your draft and chat before trying again. If this started after a model change, switch back to the previous model.';
+        }
+    }
+    if (context.operation === 'chat_send' && (e.code === 'ERR_INTERNAL' || e.code === 'ERR_UNKNOWN')) {
+        message += ' In AI settings, you can check your OpenRouter or OpenAI connection.';
+        action = 'ai_settings';
+    }
+    if (context.operation === 'chat_send' && e.code === 'ERR_ABORTED') {
+        title = 'Message did not finish sending';
+        message = 'OR3 couldn’t confirm the message was saved. Check your draft and chat before trying again.';
+    } else if (context.operation === 'chat_reply' && e.code === 'ERR_ABORTED') {
+        title = 'Reply stopped';
+        message = 'Your message is saved. Check the conversation before deciding whether to retry.';
+    }
+    const genericChatReply = context.operation === 'chat_reply'
+        && (e.code === 'ERR_INTERNAL' || e.code === 'ERR_UNKNOWN' || e.code === 'ERR_STREAM_FAILURE');
+    if (genericChatReply) {
+        title = 'Could not get a reply';
+        message = 'Your message was saved to the chat. Retry from the conversation instead of sending it again.';
+    }
     if (e.router === 'openai' && e.source === 'provider' && (e.code === 'ERR_AUTH' || e.code === 'ERR_CREDITS')) {
         // OpenAI keys are managed in AI settings; OpenRouter's key and credit actions do not apply.
         title = e.code === 'ERR_AUTH' ? 'OpenAI key needed' : 'OpenAI quota exhausted';
+        action = 'ai_settings';
         message = e.code === 'ERR_CREDITS' ? 'The OpenAI account has no remaining quota. Check its billing, then try again.'
             : e.credentialSource === 'personal' ? 'Your OpenAI API key was rejected. Update it in AI settings, then try again.'
             : 'No working OpenAI key is available. Add your key in AI settings, or contact your administrator.';
@@ -507,6 +538,7 @@ export function presentError(
     }
     if (
         context.fallbackMessage &&
+        !(e.code === 'ERR_ABORTED' && (context.operation === 'chat_send' || context.operation === 'chat_reply')) &&
         ![
             'ERR_AUTH',
             'ERR_CREDITS',
@@ -519,7 +551,7 @@ export function presentError(
             'ERR_OVERLOADED',
             'ERR_PLUGIN_LOADER_DISABLED',
             'ERR_ATTACHMENT_HYDRATION_FAILED',
-            'ERR_CONTEXT_FULL', 'ERR_MODEL_METADATA_UNAVAILABLE', 'ERR_CONTEXT_LIMIT_INVALID', 'ERR_OUTPUT_LIMIT_INVALID',
+            'ERR_CONTEXT_FULL', 'ERR_MODEL_METADATA_UNAVAILABLE', 'ERR_CONTEXT_LIMIT_INVALID', 'ERR_OUTPUT_LIMIT_INVALID', 'ERR_TOOL_ROUND_LIMIT',
         ].includes(e.code)
     ) {
         message = redactErrorText(context.fallbackMessage);

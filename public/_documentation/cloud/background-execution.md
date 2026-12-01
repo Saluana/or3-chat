@@ -52,11 +52,9 @@ pending response becomes retryable after its foreground lease expires (up to
 
 ## Chat limits
 
-In **Admin → Workspace → Chat limits**, instance administrators can set the
-default and maximum tool iterations (1–100, default 10) and generated images
-saved per response (0–24, default 6). An owner of the active workspace with a
-deployment administrator grant can set lower limits for that workspace or
-choose **Use instance limits** when the sync provider supports those grants.
+Tool rounds are unlimited by default. Users can set a limit in **Dashboard → Settings → AI Settings → Tool round limit**. In **Admin → Workspace → Chat limits**, instance administrators can set a ceiling of 1–100 rounds and configure how many generated images OR3 saves per response (0–24, default 6). Leave the instance tool field blank for unlimited. The stored instance setting `OR3_CHAT_TOOL_ITERATIONS` uses `0` for unlimited.
+
+An owner of the active workspace with a deployment administrator grant can set lower limits when the sync provider supports those grants. A blank workspace tool field inherits the instance limit, while **Use instance limits** clears both workspace overrides. The lowest configured limit applies.
 If an instance
 limit is lowered below a saved workspace override, the lower instance limit
 applies. Changes apply to new responses; a background job keeps the limits it
@@ -221,6 +219,10 @@ deployed backend has this method.
      moves the job's durable `history_phase` to `finalization_pending`
 6. Viewers receive live updates through SSE (`/api/jobs/:id/stream`) and/or polling (`/api/jobs/:id/status?offset=N`).
 7. On terminal state (`complete|error|aborted`), status is persisted and notifications are emitted when no viewers are attached.
+
+An answer stopped by a model output limit keeps its partial text and the cutoff
+notice in canonical history. Continue can append to a nonempty answer after
+reconnecting or reloading.
 
 Native context metadata remains in the existing durable execution body through
 tool checkpoints and worker recovery. Every native tool-loop provider request

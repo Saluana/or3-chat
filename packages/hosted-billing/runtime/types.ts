@@ -22,6 +22,7 @@ export interface BillingStatus {
     source?: AccessSource;
     allowed: boolean;
     trialEndsAt: number;
+    automaticTrialsEnabled?: boolean;
     paidUntil: number;
     accessExpiresAt?: number;
     cancelAtPeriodEnd: boolean;
@@ -30,6 +31,12 @@ export interface BillingStatus {
     storageLimitBytes: number;
     paidStorageLimitBytes: number;
     offer?: { amountCents: number; currency: string; interval: string; trialDays: number; paidStorageGb: number };
+}
+
+export interface FreeConnectorPolicy {
+    override: boolean | null;
+    deploymentDefault: boolean;
+    enabled: boolean;
 }
 
 export interface BillingSettings {

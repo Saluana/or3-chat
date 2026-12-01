@@ -25,6 +25,7 @@ export function listDocumentAiRegistryCandidates(
     return tools.filter((tool) => (
         !isDocumentAiNativeTool(tool.definition.function.name)
         && tool.runtime !== 'server'
+        && !tool.chatOptInKey
     ));
 }
 

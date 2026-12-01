@@ -24,7 +24,10 @@ test('Cyberpunk theme images remain available offline', async ({ page, context }
     return requests.map(request => request.url);
   });
   const assets = ['cyberpunk.', 'cybersb2.', 'lightmode-cyberpunk-bg.'].map(name => {
-    const url = urls.find(candidate => new URL(candidate).pathname.includes(`/${name}`));
+    const url = urls.find(candidate => {
+      const path = new URL(candidate).pathname;
+      return path.includes(`/${name}`) && path.endsWith('.webp');
+    });
     expect(url, `${name} must be precached`).toBeTruthy();
     return url!;
   });
@@ -81,6 +84,7 @@ test('mobile workspace cold-starts and saves local work offline', async ({ page,
   await launch.goto('/');
   await expect(launch.getByRole('textbox', { name: 'Message input' })).toBeVisible({ timeout: 15_000 });
   expect(await launch.evaluate(() => navigator.onLine)).toBe(false);
+  await expect(launch.getByText('Offline. Keep drafting here and reconnect for AI replies.', { exact: true })).toBeVisible();
   const welcome = launch.getByRole('button', { name: 'Dismiss welcome', exact: true });
   await launch.addLocatorHandler(welcome, () => welcome.click());
   const chat = launch.getByRole('textbox', { name: 'Message input' });

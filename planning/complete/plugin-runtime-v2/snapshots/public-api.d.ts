@@ -4249,6 +4249,7 @@ export interface RegisteredTool {
     runtime: ToolRuntime;
     available?: (context: ToolAvailabilityContext) => boolean;
     ownerPluginId?: string;
+    chatOptInKey?: string;
     workflowPolicy?: WorkflowToolRegistrationPolicy;
     timeoutMs?: number;
     /** Removes this exact registration; returns false after replacement/disposal. */
@@ -4267,6 +4268,8 @@ export interface RegisterOptions {
     runtime?: ToolRuntime;
     /** Optional origin gate, checked both before advertising and before execution. */
     available?: (context: ToolAvailabilityContext) => boolean;
+    /** Host-owned tools that require a positive chat grant independent of the master switch. */
+    chatOptInKey?: string;
     workflowPolicy?: WorkflowToolRegistrationPolicy;
     /** Host-owned long-running tools may opt into a longer bounded timeout. */
     timeoutMs?: number;
@@ -4503,8 +4506,12 @@ export declare function registerServerTool<TArgs extends Record<string, unknown>
 export declare function unregisterServerTool(name: string): void;
 export declare function getServerTool(name: string): RegisteredServerTool | undefined;
 export declare function listServerTools(): RegisteredServerTool[];
+export declare const CONNECTOR_TOOLS_UNAVAILABLE = "Connectors need an open chat. Start this reply in the foreground.";
+export declare function hasReservedConnectorTools(tools: unknown): boolean;
+/** Device connectors are client tool descriptions; never a server runtime binding. */
+export declare function hasDeviceConnectorTools(tools: unknown): boolean;
 /** Validate provider-visible definitions and bind server/hybrid tools to handlers. */
-export declare function validateServerToolRequest(tools: unknown, runtimeHints: unknown, requireServerMatches: boolean): {
+export declare function validateServerToolRequest(tools: unknown, runtimeHints: unknown, requireServerMatches: boolean, rejectBrowserConnectors?: boolean): {
     valid: true;
 } | {
     valid: false;

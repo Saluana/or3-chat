@@ -6,6 +6,8 @@ import { admitProviderRequest, ChatContextAdmissionError, type ContextRequestPol
     type CountableChatMessage } from '~~/shared/chat/context-budget';
 import { countTokensApprox } from '~/utils/chat/tokens';
 import { estimateMeasuredChatRequest } from '~~/shared/chat/request-usage';
+import { toolsWithToolRouting } from '~~/shared/chat/tool-routing';
+import type { ToolDefinitionShape } from '~~/shared/chat/tool-schema';
 import { encodeProviderRequest } from '~~/shared/ai/provider-body';
 import { fetchOpenAiCatalog, isOpenAiModel } from '~~/shared/openai/models';
 import { useRuntimeConfig } from '#imports';
@@ -127,6 +129,16 @@ export function contextAdmissionResponse(error: ChatContextAdmissionError) {
 export function withoutOr3RequestMetadata(body: Record<string, unknown>): Record<string, unknown> {
     const providerBody = { ...body };
     for (const key of ['_background', '_threadId', '_messageId', '_backgroundAdmissionId', '_backgroundMode',
-        '_toolRuntime', '_clientDeviceId', '_streamedFieldMode', '_history', '_context', '_delegationDefaults', '_durableDelegation']) delete providerBody[key];
+        '_toolRuntime', '_toolRouting', '_clientDeviceId', '_streamedFieldMode', '_history', '_context', '_delegationDefaults', '_durableDelegation']) delete providerBody[key];
     return providerBody;
+}
+
+/** Measure the inference request while retaining the host's execution definitions. */
+export async function admitBackgroundProviderBody(body: Record<string, unknown>, policy: ContextRequestPolicy | undefined) {
+    const input = withoutOr3RequestMetadata(body);
+    const original = input.tools;
+    if (body._toolRouting && Array.isArray(original))
+        input.tools = toolsWithToolRouting(original as ToolDefinitionShape[]);
+    const { hostBody } = await admitServerProviderBody(input, policy);
+    return { ...body, ...hostBody, ...(original === undefined ? {} : { tools: original }) };
 }

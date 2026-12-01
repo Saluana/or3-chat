@@ -82,6 +82,17 @@
                         description="Titles, autocomplete and project memory"
                         @click="openView('fast')"
                     />
+                    <DashboardListRow id="dashboard-ai-decision-row" icon-token="ui.sparkles"
+                        label="Decision model" description="Project memory and smart tool selection"
+                        @click="openView('decision')" />
+                    <DashboardListRow
+                        id="dashboard-ai-tool-rounds-row"
+                        icon-token="catalog.tools"
+                        label="Tool round limit"
+                        description="How many rounds of tool calls a reply can use"
+                        :value="settings.maxToolRounds?.toString() ?? 'Unlimited'"
+                        @click="openView('tool-rounds')"
+                    />
                     <DashboardListRow
                         id="dashboard-ai-context-row"
                         icon-token="catalog.context"
@@ -260,8 +271,28 @@
         </section>
 
         <FastModelSetting v-else-if="view === 'fast'" />
+        <DecisionModelSetting v-else-if="view === 'decision'" />
 
         <OpenAiConnectionSetting v-else-if="view === 'openai'" />
+
+        <form v-else-if="view === 'tool-rounds'" class="dashboard-list-group" @submit.prevent="saveToolRoundLimit">
+            <div class="dashboard-list p-4 sm:p-5">
+                <label for="ai-tool-round-limit" class="dashboard-list-label">Tool round limit per reply</label>
+                <p id="ai-tool-round-help" class="dashboard-list-description mt-1">
+                    A round can include several tool calls. Enter 1–{{ MAX_CONFIGURED_TOOL_ROUNDS }} or leave blank to use your workspace or instance limit.
+                </p>
+                <div class="mt-4 flex flex-wrap items-center gap-3">
+                    <UInput id="ai-tool-round-limit" v-model="toolRoundInput" class="w-32 max-w-full" type="text" inputmode="numeric"
+                        placeholder="Unlimited" :disabled="toolRoundStatus === 'saving'"
+                        @input.capture="validateToolRoundEdit"
+                        :aria-invalid="toolRoundError ? 'true' : undefined"
+                        :aria-describedby="toolRoundError ? 'ai-tool-round-help ai-tool-round-error' : 'ai-tool-round-help'" />
+                    <UButton type="submit" :disabled="!parsedToolRoundLimit.success" :loading="toolRoundStatus === 'saving'">Save limit</UButton>
+                </div>
+                <p v-if="toolRoundError" id="ai-tool-round-error" class="dashboard-list-description mt-2 text-error" role="alert">{{ toolRoundError }}</p>
+                <AiSaveStatus v-else id="ai-tool-round-status" :status="toolRoundStatus" />
+            </div>
+        </form>
 
         <!-- Native generations capture this workspace preference at admission. -->
         <section
@@ -315,7 +346,9 @@ import { DASHBOARD_SUBPAGE_KEY } from '~/core/dashboard/dashboard-navigation-typ
 import AiSaveStatus from './AiSaveStatus.vue';
 import DashboardListRow from './DashboardListRow.vue';
 import FastModelSetting from './FastModelSetting.vue';
+import DecisionModelSetting from './DecisionModelSetting.vue';
 import OpenAiConnectionSetting from './OpenAiConnectionSetting.vue';
+import { ToolRoundLimitSchema, MAX_CONFIGURED_TOOL_ROUNDS } from '~~/shared/chat/chat-limits';
 import { getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
 
 const liveStatus = ref<HTMLElement | null>(null);
@@ -327,18 +360,21 @@ const announce = (message: string) => {
 
 // Each setting opens in its own view; the dashboard header shows its title and
 // a back link. Edits live in this component, so leaving a view keeps them.
-type AiView = 'root' | 'model' | 'prompt' | 'variant' | 'fast' | 'openai' | 'context';
+type AiView = 'root' | 'model' | 'prompt' | 'variant' | 'fast' | 'decision' | 'openai' | 'context' | 'tool-rounds';
 const VIEW_TITLES: Record<Exclude<AiView, 'root'>, string> = {
     model: 'Starting model',
     prompt: 'Master system prompt',
     variant: 'Model variant',
     fast: 'Fast model',
+    decision: 'Decision model',
     openai: 'OpenAI key',
     context: 'Context limit',
+    'tool-rounds': 'Tool round limit',
 };
 const view = ref<AiView>('root');
 const subpage = inject(DASHBOARD_SUBPAGE_KEY, null);
 function openView(next: Exclude<AiView, 'root'>) {
+    if (next === 'tool-rounds') resetToolRoundForm();
     view.value = next;
 }
 function closeView() {
@@ -351,6 +387,45 @@ watch(view, (current) => {
 }, { immediate: true });
 
 type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
+const toolRoundInput = ref('');
+const parsedToolRoundLimit = computed(() =>
+    ToolRoundLimitSchema.safeParse(toolRoundInput.value === '' ? null : Number(toolRoundInput.value))
+);
+const toolRoundStatus = ref<SaveStatus>('idle');
+const toolRoundError = computed(() => {
+    if (!parsedToolRoundLimit.value.success) return `Enter a whole number from 1 to ${MAX_CONFIGURED_TOOL_ROUNDS}, or leave blank.`;
+    return toolRoundStatus.value === 'error' ? 'Could not save the tool round limit. Try again.' : '';
+});
+
+function validateToolRoundEdit(event: Event) {
+    const input = event.target as HTMLInputElement;
+    // Reject the entire edit so pasting “1.5” cannot silently turn it into 15.
+    if (/\D/.test(input.value)) input.value = toolRoundInput.value;
+    else toolRoundStatus.value = 'idle';
+}
+
+function resetToolRoundForm() {
+    toolRoundInput.value = settings.value.maxToolRounds?.toString() ?? '';
+    toolRoundStatus.value = 'idle';
+}
+
+async function saveToolRoundLimit() {
+    if (toolRoundStatus.value === 'saving') return;
+    const limit = parsedToolRoundLimit.value;
+    if (!limit.success) return;
+    const generation = getWorkspaceGeneration();
+    toolRoundStatus.value = 'saving';
+    try {
+        await set({ maxToolRounds: limit.data });
+        if (generation !== getWorkspaceGeneration()) return;
+        toolRoundInput.value = limit.data?.toString() ?? '';
+        toolRoundStatus.value = 'saved';
+    } catch {
+        if (generation !== getWorkspaceGeneration()) return;
+        toolRoundStatus.value = 'error';
+    }
+}
+
 const PROMPT_SAVE_DELAY_MS = 800;
 
 /**
@@ -473,6 +548,7 @@ const stopWorkspace = subscribeActiveWorkspaceDb(() => {
     resetting.value = false;
     void ensureLoaded().then(() => {
         local.value.masterPrompt = settings.value.masterSystemPrompt;
+        resetToolRoundForm();
     });
 });
 // Closing the dashboard (or leaving this page) saves any edit still waiting.
@@ -570,6 +646,7 @@ async function onReset() {
         await reset();
         if (generation !== getWorkspaceGeneration()) return;
         contextInput.value = '';
+        resetToolRoundForm();
         local.value.masterPrompt = '';
         announce('AI settings reset to defaults');
     } catch {

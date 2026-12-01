@@ -43,6 +43,40 @@ test('disconnected welcome keeps editor history and loads settings on first open
     await expect(catalog.getByRole('listitem').filter({ hasText: 'GPT-4o mini' })).toBeVisible();
 });
 
+test('tool round limit accepts only whole numbers in range or a blank default', async ({ page }, info) => {
+    await page.goto(`${chatPage}?workspace=1`);
+    const openLimit = async () => {
+        await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
+        const dashboard = page.getByRole('dialog').filter({ has: page.getByRole('button', { name: 'Close dashboard' }) });
+        await dashboard.getByRole('button', { name: 'Settings', exact: true }).click();
+        await dashboard.getByRole('button', { name: /^AI Settings/ }).click();
+        await dashboard.getByRole('button', { name: /Tool round limit/ }).click();
+    };
+    await openLimit();
+    const limit = page.getByLabel('Tool round limit per reply', { exact: true });
+    const save = page.getByRole('button', { name: 'Save limit' });
+    await limit.fill('12');
+    await limit.pressSequentially('e+-.abc');
+    await expect(limit).toHaveValue('12');
+    await limit.press('ControlOrMeta+a');
+    await page.keyboard.insertText('1.5');
+    await expect(limit).toHaveValue('12');
+    for (const value of ['0', '101']) {
+        await limit.fill(value);
+        await expect(limit).toHaveAttribute('aria-invalid', 'true');
+        await expect(save).toBeDisabled();
+    }
+    for (const value of ['1', '100', '']) {
+        await limit.fill(value);
+        await save.click();
+        await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+        await page.reload();
+        await openLimit();
+        await expect(limit).toHaveValue(value);
+    }
+    await info.attach('verified-round-limit', { body: await limit.inputValue() || 'Workspace default', contentType: 'text/plain' });
+});
+
 test('release onboarding waits for a late welcome before using the account menu', async ({ page }) => {
     await page.setContent(`<button aria-label="Account menu" onclick="this.textContent='Opened'">Account</button>`);
     await page.evaluate(() => {
@@ -878,15 +912,45 @@ for (const mode of ['native', 'reader-fails', 'both-reads-fail'] as const) {
         await page.context().route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1'
             ? route.continue() : route.abort('blockedbyclient'));
         const dbModule = page.waitForRequest(request => /\/db\/client\.ts(?:\?|$)/.test(request.url()));
-        await page.goto(`${chatPage}?attachment=1`);
-        const input = page.getByRole('textbox', { name: 'Message input' });
+        const hookModule = mode === 'native'
+            ? page.waitForRequest(request => /\/core\/hooks\/useHooks\.ts(?:\?|$)/.test(request.url()))
+            : undefined;
+        await page.goto(`${chatPage}?attachment=1&workspace=1`);
+        const pane = page.locator('.chat-container-root:visible').first();
+        const input = pane.getByRole('textbox', { name: 'Message input' });
         const prompt = 'Describe this synthetic PNG.';
         await expect(input).toBeVisible({ timeout: 45_000 });
+        const send = pane.getByRole('button', { name: 'Send message', exact: true });
+        let releaseCatalog: (() => void) | undefined;
+        if (hookModule) {
+            await input.fill('Start the conversation.');
+            await input.press('Enter');
+            await expect(page.getByText('Hello from deterministic stream.', { exact: true })).toBeVisible();
+            await page.getByRole('button', { name: 'New split', exact: true }).click();
+            await expect(page.locator('.chat-container-root:visible')).toHaveCount(2);
+            // Keep cataloging pending after the PNG bytes have been saved.
+            const catalogGate = new Promise<void>(resolve => { releaseCatalog = resolve; });
+            await page.exposeFunction('holdPngCatalog', () => catalogGate);
+            await page.evaluate(async ({ url, name }) => {
+                const { useHooks } = await import(url) as typeof import('~/core/hooks/useHooks');
+                useHooks().addAction('workspace.files:action:before', event => {
+                    if (event.after?.file?.name === name)
+                        return (window as unknown as { holdPngCatalog: () => Promise<void> }).holdPngCatalog();
+                });
+            }, { url: (await hookModule).url(), name: fixturePng.name });
+            await input.focus();
+            await input.evaluate((element, bytes) => {
+                const clipboardData = new DataTransfer();
+                clipboardData.items.add(new File([Uint8Array.from(bytes)], 'composer.png', { type: 'image/png' }));
+                element.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+            }, [...fixturePng.buffer]);
+        } else {
+            const chooser = page.waitForEvent('filechooser');
+            await page.getByRole('button', { name: 'Add attachments', exact: true }).click();
+            await (await chooser).setFiles(fixturePng);
+        }
         await input.fill(prompt);
-        const chooser = page.waitForEvent('filechooser');
-        await page.getByRole('button', { name: 'Add attachments', exact: true }).click();
-        await (await chooser).setFiles(fixturePng);
-        const attachment = page.getByRole('button', { name: 'Remove image', exact: true });
+        const attachment = pane.getByRole('button', { name: 'Remove image', exact: true });
         await expect(attachment).toBeVisible();
         const dbUrl = (await dbModule).url();
         await expect.poll(() => page.evaluate(async ({ url, name }) => {
@@ -895,11 +959,24 @@ for (const mode of ['native', 'reader-fails', 'both-reads-fail'] as const) {
             const meta = await db.file_meta.filter(row => row.name === name && !row.deleted).first();
             return meta ? Boolean(await db.file_blobs.get(meta.hash)) : false;
         }, { url: dbUrl, name: fixturePng.name })).toBe(true);
+        if (releaseCatalog) {
+            try {
+                await expect(send).toBeDisabled();
+                await expect(send).toHaveAttribute('aria-busy', 'true');
+            } finally {
+                releaseCatalog();
+            }
+        }
 
         // Fault only the send-time read of the selected PNG. Intake, the blob
         // store, and the deterministic provider still run their usual paths.
         const requests: unknown[] = [];
-        await page.exposeFunction('recordPngSend', (body: unknown) => { requests.push(body); });
+        let releaseReply!: () => void;
+        const replyGate = new Promise<void>(resolve => { releaseReply = resolve; });
+        await page.exposeFunction('recordPngSend', async (body: unknown) => {
+            requests.push(body);
+            await replyGate;
+        });
         await page.evaluate(({ mode, size }) => {
             const isFixture = (blob: Blob) => blob.type === 'image/png' && blob.size === size;
             const fetch = window.fetch.bind(window);
@@ -929,7 +1006,9 @@ for (const mode of ['native', 'reader-fails', 'both-reads-fail'] as const) {
             }
         }, { mode, size: fixturePng.buffer.length });
 
-        await page.getByRole('button', { name: 'Send message', exact: true }).click();
+        await expect(send).toBeEnabled();
+        if (mode === 'native') await input.press('Enter');
+        else await send.click();
         if (mode === 'both-reads-fail') {
             await expect(page.getByText('Attachment could not be read', { exact: true }).first()).toBeVisible();
             await expect(input).toHaveText(prompt);
@@ -937,7 +1016,14 @@ for (const mode of ['native', 'reader-fails', 'both-reads-fail'] as const) {
             await expect(page.locator('.cm-text-user').getByText(prompt, { exact: true })).toHaveCount(0);
             expect(requests).toHaveLength(0);
         } else {
-            await expect(page.getByText('Hello from deterministic stream.', { exact: true })).toBeVisible();
+            try {
+                await expect.poll(() => requests.length).toBe(1);
+                await expect(input).toHaveText('');
+                await expect(attachment).toHaveCount(0);
+            } finally {
+                releaseReply();
+            }
+            await expect(page.getByText('Hello from deterministic stream.', { exact: true })).toHaveCount(mode === 'native' ? 2 : 1);
             expect(requests).toHaveLength(1);
             expect(requests[0]).toMatchObject({
                 messages: expect.arrayContaining([{
@@ -948,6 +1034,13 @@ for (const mode of ['native', 'reader-fails', 'both-reads-fail'] as const) {
                     ]),
                 }]),
             });
+        }
+        if (mode === 'native') {
+            const card = pane.getByRole('button', { name: 'View attachment 1' });
+            await card.hover();
+            await page.screenshot({ path: info.outputPath('split-pane-thumbnail-hover.png') });
+            await card.click();
+            await expect(card).toHaveCount(0);
         }
         await info.attach('png-send', { contentType: 'application/json', body: JSON.stringify({ mode, requests }) });
     });
@@ -1533,6 +1626,7 @@ test('compaction media meter estimates inherited historical image cost without a
 });
 test('PageShell compaction families retain keyboard expansion and child-only search across sidebar consumers', async ({ page }, info) => {
     test.setTimeout(120_000);
+    await page.addInitScript(() => localStorage.setItem('openrouter_model_catalog_v1', JSON.stringify({ data: [{ id: 'scripted-no-tools', name: 'Scripted model without tools', context_length: 32768, supported_parameters: [], architecture: { input_modalities: ['text'], output_modalities: ['text'] } }], fetchedAt: Date.now() })));
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.route('**openrouter.ai/**', (route) => route.abort());
     await page.goto(`${chatPage}?compaction=1&presentation=1&native=1`);
@@ -1645,7 +1739,9 @@ test('PageShell compaction families retain keyboard expansion and child-only sea
     await expect(page.locator(`[data-msg-id="${root}-anchor"]`)).toHaveCount(0);
     await expect.poll(() => compactionSummaryId(page), { timeout: COMPACTION_NAVIGATION_TIMEOUT }).toBe(historySummaryId);
     const requestsBeforeManualNavigation = await page.evaluate(() => localStorage.getItem('or3:e2e:compaction-requests'));
-    await page.evaluate(() => window.dispatchEvent(new CustomEvent('or3:model-selected', { detail: { modelId: 'scripted-no-tools' } })));
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByRole('button', { name: /^Model catalog/ }).click();
+    await page.getByRole('dialog', { name: 'Model catalog', exact: true }).locator('[data-model-id="scripted-no-tools"]').getByRole('button', { name: 'Use model', exact: true }).click();
     const noToolsCard = page.locator('[data-compaction-card]');
     await noToolsCard.locator('summary').click();
     await expect(noToolsCard.getByText(/The AI cannot look up earlier messages with the current settings/)).toBeVisible();
@@ -1828,6 +1924,7 @@ test.afterEach(async ({ page }, info) => {
 
 test('native context recovery retains saved identities after reload', async ({ page }, info) => {
     test.setTimeout(120_000);
+    await page.addInitScript(() => localStorage.setItem('openrouter_model_catalog_v1', JSON.stringify({ data: [{ id: 'context-fixture-large', name: 'context-fixture-large', context_length: 1000000, supported_parameters: ['tools'], architecture: { input_modalities: ['text'], output_modalities: ['text'] } }], fetchedAt: Date.now() })));
     await page.route('**openrouter.ai/**', (route) => route.abort());
     await page.goto(`${chatPage}?context=1`);
     const input = page.getByRole('textbox', { name: 'Message input' });
@@ -1864,7 +1961,9 @@ test('native context recovery retains saved identities after reload', async ({ p
     expect(assistant.pending).toBe(false); expect(assistant.data.turn_id).toBe(savedUser.id);
     expect(failed.checkpoints[0]).toMatchObject({ user_message_id: savedUser.id, assistant_message_id: assistant.id });
     await page.reload(); await expect(input).toBeVisible();
-    await page.evaluate(() => window.dispatchEvent(new CustomEvent('or3:model-selected', { detail: { modelId: 'context-fixture-large' } })));
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByRole('button', { name: /^Model catalog/ }).click();
+    await page.getByRole('dialog', { name: 'Model catalog', exact: true }).locator('[data-model-id="context-fixture-large"]').getByRole('button', { name: 'Use model', exact: true }).click();
     const retry = page.getByRole('button', { name: 'Retry message', exact: true }).last(); await expect(retry).toBeVisible(); await retry.click();
     await expect.poll(async () => (await readAttempt()).rows.find((row) => row.id === assistant.id)?.data.content).toBe('Hello from deterministic stream.');
     const recovered = await readAttempt(); expect(recovered.checkpoints).toHaveLength(0);
@@ -1975,9 +2074,9 @@ for (const prompt of ['journey:workspace-find', 'journey:workspace-create', 'jou
         await expect(page.getByRole('textbox', { name: 'Message input' })).toBeVisible({ timeout: 45_000 });
         await page.getByRole('button', { name: 'Settings', exact: true }).click();
         const settings = page.locator('.chat-settings-popover');
-        await settings.getByRole('button', { name: 'Tools', exact: true }).click();
-        await settings.getByRole('button', { name: /^Workspace tools/ }).click();
-        const workspaceTools = settings.getByRole('switch', { name: 'All tools', exact: true });
+        await settings.getByRole('button', { name: 'Plugins & Connectors', exact: true }).click();
+        await settings.getByRole('button', { name: /^Workspace/ }).click();
+        const workspaceTools = settings.getByRole('switch', { name: 'Select all', exact: true });
         await expect(workspaceTools).toBeChecked();
         await workspaceTools.click();
         await expect(workspaceTools).not.toBeChecked();
@@ -2236,7 +2335,7 @@ test('Files stores active content as download-only bytes without rendering it', 
     }
 });
 
-async function openChat(page: Page): Promise<void> {
+async function openChat(page: Page, query = ''): Promise<void> {
     await page.context().route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1'
         ? route.continue() : route.abort('blockedbyclient'));
     // Catalog loading can start before the fixture component mounts and
@@ -2244,7 +2343,7 @@ async function openChat(page: Page): Promise<void> {
     await page.route('**/api/__or3-e2e/models*', (route) =>
         route.fulfill({ json: { data: [], links: { next: null }, total_count: 0 } })
     );
-    await page.goto(chatPage);
+    await page.goto(chatPage + query);
     await expect(page.getByTestId('production-chat-journey')).toBeVisible({
         timeout: 30_000,
     });
@@ -2297,7 +2396,220 @@ async function waitForDurableReply(page: Page, content: string): Promise<void> {
     }, { threadId, content }), { timeout: 5_000 }).toBe(true);
 }
 
+function turnRow(page: Page, text: string) {
+    return page.locator('[data-msg-id]').filter({ has: page.getByText(text, { exact: true }) });
+}
+
+function turnRequests(page: Page): Promise<Array<Array<{ role: string; text: string }>>> {
+    return page.evaluate(() => JSON.parse(localStorage.getItem('or3:e2e:turn-requests') ?? '[]'));
+}
+
+async function editTurn(page: Page, oldText: string, newText: string, action = 'Save') {
+    const row = turnRow(page, oldText);
+    await row.getByRole('button', { name: 'Edit message', exact: true }).click();
+    // The original text leaves the DOM while editing.
+    const editor = page.locator('.cm-editor-actions').locator('..');
+    await editor.locator('[contenteditable="true"]').fill(newText);
+    await editor.getByRole('button', { name: action, exact: true }).click();
+}
+
 test.describe('production chat journey', () => {
+    test('latest-turn actions preserve three turns and send edited history on the next send', async ({ page }, info) => {
+        test.setTimeout(120_000);
+        await page.setViewportSize({ width: 1280, height: 1200 });
+        await openChat(page, '?turns=1');
+        const prompts = ['First turn', 'Second turn', 'Third turn'];
+        for (const prompt of prompts) {
+            await send(page, prompt);
+            await expect(turnRow(page, 'Reply to ' + prompt)).toBeVisible();
+        }
+        const retry = { name: 'Retry message', exact: true };
+        await expect(page.getByRole('button', retry)).toHaveCount(1);
+        await expect(turnRow(page, 'Reply to Third turn').getByRole('button', retry)).toBeVisible();
+        await expect(turnRow(page, 'Reply to First turn').getByRole('button', { name: 'Branch conversation' })).toBeVisible();
+
+        const edited = page.getByText('Edited', { exact: true });
+        await editTurn(page, prompts[0]!, 'Discarded correction', 'Cancel');
+        await editTurn(page, prompts[0]!, prompts[0]!);
+        await expect(edited).toHaveCount(0);
+        expect(await turnRequests(page)).toHaveLength(3);
+        const corrected = 'First turn corrected';
+        await editTurn(page, prompts[0]!, corrected);
+        await expect(turnRow(page, corrected).getByText('Edited', { exact: true })).toBeVisible();
+        await editTurn(page, 'Reply to First turn', 'Corrected first reply');
+        await expect(turnRow(page, 'Corrected first reply').getByText('Edited', { exact: true })).toBeVisible();
+        await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeVisible();
+        expect(await turnRequests(page)).toHaveLength(3);
+
+        await page.reload();
+        await expect(edited).toHaveCount(2);
+        const expected = [corrected, 'Corrected first reply', 'Second turn', 'Reply to Second turn', 'Third turn', 'Reply to Third turn'];
+        const rows = page.locator('[data-msg-id]');
+        await expect(rows).toHaveCount(expected.length);
+        for (const [index, text] of expected.entries()) await expect(rows.nth(index).getByText(text, { exact: true })).toBeVisible();
+        await send(page, 'Fourth turn');
+        await expect(turnRow(page, 'Reply to Fourth turn')).toBeVisible();
+        const requests = await turnRequests(page);
+        expect(requests).toHaveLength(4);
+        expect(requests.at(-1)?.filter(message => message.role !== 'system').map(message => message.text)).toEqual([...expected, 'Fourth turn']);
+        await info.attach('edited-history-request', { contentType: 'application/json', body: JSON.stringify(requests.at(-1)) });
+    });
+
+    test('answer revisions keep the selected reply and all versions after reload', async ({ page }, info) => {
+        test.setTimeout(120_000);
+        await page.setViewportSize({ width: 1280, height: 1100 });
+        await page.context().addCookies([{ name: 'or3_active_theme', value: 'blank', domain: '127.0.0.1', path: '/' }]);
+        await page.addInitScript(() => localStorage.setItem('activeTheme', 'blank'));
+        await openChat(page, '?turns=1&revisions=1');
+        await expect(page.locator('html')).toHaveAttribute('data-theme', 'blank');
+        await send(page, 'Earlier prompt');
+        const prompt = 'Compare answer versions';
+        const reply = (version: number) => 'Reply to ' + prompt + ' — version ' + version;
+        const retry = page.getByRole('button', { name: 'Retry message', exact: true });
+        const previous = page.getByRole('button', { name: 'Previous answer version', exact: true });
+        const next = page.getByRole('button', { name: 'Next answer version', exact: true });
+        await send(page, prompt);
+        await expect(turnRow(page, reply(1))).toBeVisible();
+        await retry.click();
+        await expect(turnRow(page, reply(2))).toBeVisible();
+        await expect(next).toBeDisabled();
+        await previous.click();
+        await expect(turnRow(page, reply(1))).toBeVisible();
+        await expect(previous).toBeDisabled();
+        expect(await turnRequests(page)).toHaveLength(3);
+
+        // Retrying from an older selection appends a third version.
+        await retry.click();
+        await expect(turnRow(page, reply(3))).toBeVisible();
+        await previous.click();
+        await expect(turnRow(page, reply(2))).toBeVisible();
+        await page.reload();
+        await expect(turnRow(page, reply(2))).toBeVisible();
+        await expect(turnRow(page, prompt)).toHaveCount(1);
+        await expect(turnRow(page, 'Reply to Earlier prompt — version 1')).toBeVisible();
+        await previous.click();
+        await expect(turnRow(page, reply(1))).toBeVisible();
+        await next.click();
+        await next.click();
+        await expect(turnRow(page, reply(3))).toBeVisible();
+        await previous.click();
+        await expect(turnRow(page, reply(2))).toBeVisible();
+        expect(await turnRequests(page)).toHaveLength(4);
+
+        const pager = page.getByRole('group', { name: 'Answer versions', exact: true });
+        const count = pager.getByText('2 / 3', { exact: true });
+        const answerRow = turnRow(page, reply(2));
+        const branchButton = answerRow.getByRole('button', { name: 'Branch conversation' });
+        for (const width of [390, 1280]) {
+            await page.setViewportSize({ width, height: 1100 });
+            await expect(count).toBeVisible();
+            await expect.poll(() => count.evaluate(label => {
+                const range = document.createRange();
+                range.selectNodeContents(label);
+                return range.getClientRects().length;
+            })).toBe(1);
+            const bounds = (await pager.boundingBox())!;
+            const left = (await previous.boundingBox())!;
+            const right = (await next.boundingBox())!;
+            const label = (await count.boundingBox())!;
+            const branch = (await branchButton.boundingBox())!;
+            expect(left.x + left.width).toBeLessThanOrEqual(label.x);
+            expect(label.x + label.width).toBeLessThanOrEqual(right.x);
+            expect(bounds.x + bounds.width).toBeLessThanOrEqual(width);
+            expect(branch.x + branch.width <= bounds.x || branch.y + branch.height <= bounds.y).toBe(true);
+            const branchBackground = () => branchButton.evaluate(async button => {
+                await Promise.allSettled(button.getAnimations().map(animation => animation.finished));
+                return getComputedStyle(button).backgroundColor;
+            });
+            await page.mouse.move(0, 0);
+            const idleBackground = await branchBackground();
+            await branchButton.hover();
+            await expect.poll(branchBackground).not.toBe(idleBackground);
+            const actionHover = await branchBackground();
+            await previous.hover();
+            await expect(previous).toHaveCSS('background-color', actionHover);
+            expect({ width: left.width, height: left.height }).toEqual({ width: branch.width, height: branch.height });
+            await info.attach(`revision-controls-${width}`, { body: await answerRow.screenshot(), contentType: 'image/png' });
+        }
+
+        await send(page, 'Follow up on the selected answer');
+        await expect(turnRow(page, 'Reply to Follow up on the selected answer — version 1')).toBeVisible();
+        const requests = await turnRequests(page);
+        expect(requests).toHaveLength(5);
+        expect(requests.at(-1)?.filter(message => message.role === 'assistant').map(message => message.text))
+            .toEqual(['Reply to Earlier prompt — version 1', reply(2)]);
+        await page.reload();
+        await expect(turnRow(page, reply(2))).toBeVisible();
+        await expect(next).toBeEnabled();
+        await expect(retry).toHaveCount(1);
+        await info.attach('selected-answer-context', { contentType: 'application/json', body: JSON.stringify(requests.at(-1)) });
+    });
+
+    test('editing a failed prompt replaces only its obsolete saved request on explicit Retry', async ({ page }, info) => {
+        test.setTimeout(120_000);
+        await openChat(page, '?turns=1&context=1&holdEdit=1');
+        const initial = 'journey:context-reject before correction';
+        const corrected = 'Corrected failed prompt';
+        await send(page, initial);
+        const failed = page.getByRole('alert', { name: 'Response failed', exact: true });
+        await expect(failed).toBeVisible();
+        await editTurn(page, initial, corrected);
+        await expect(page.getByTestId('production-chat-journey')).toHaveAttribute('data-edit-held', 'true');
+        const dialogs: string[] = [];
+        page.on('dialog', async dialog => { dialogs.push(dialog.type()); await dialog.dismiss(); });
+        await page.evaluate(() => setTimeout(() => location.reload(), 0));
+        await expect.poll(() => dialogs).toEqual(['beforeunload']);
+        await expect(page.locator('.cm-editor-actions').locator('..').locator('[contenteditable="true"]')).toHaveText(corrected);
+        await page.evaluate(() => window.dispatchEvent(new Event('or3:e2e:release-edit')));
+        // The editor itself also displays the corrected text before the write commits.
+        await expect(turnRow(page, corrected).getByText('Edited', { exact: true })).toBeVisible();
+        await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeVisible();
+        expect(await turnRequests(page)).toHaveLength(1);
+
+        await page.reload();
+        await expect(turnRow(page, corrected).getByText('Edited', { exact: true })).toBeVisible();
+        const retry = page.getByRole('button', { name: 'Retry message', exact: true });
+        await expect(retry).toHaveCount(1);
+        await retry.click();
+        await expect(turnRow(page, 'Reply to ' + corrected)).toBeVisible();
+        const requests = await turnRequests(page);
+        expect(requests).toHaveLength(2);
+        expect(requests[1]?.filter(message => message.role === 'user').map(message => message.text)).toEqual([corrected]);
+        await expect(turnRow(page, initial)).toHaveCount(0);
+        await expect(failed).toHaveCount(0);
+        expect(dialogs).toEqual(['beforeunload']);
+        await info.attach('corrected-retry-request', { contentType: 'application/json', body: JSON.stringify(requests[1]) });
+    });
+
+    test('a retry waiting in one pane expires when another pane sends a newer turn', async ({ page, context }, info) => {
+        test.setTimeout(120_000);
+        await openChat(page, '?turns=1&holdRetry=1');
+        await send(page, 'Previously latest turn');
+        await expect(turnRow(page, 'Reply to Previously latest turn')).toBeVisible();
+        const peer = await context.newPage();
+        try {
+            await openChat(peer, '?turns=1');
+            await expect(turnRow(peer, 'Reply to Previously latest turn')).toBeVisible();
+            const retry = { name: 'Retry message', exact: true };
+            await turnRow(page, 'Reply to Previously latest turn').getByRole('button', retry).click();
+            await expect(page.getByTestId('production-chat-journey')).toHaveAttribute('data-retry-held', 'true');
+            await send(peer, 'New turn from another pane');
+            await expect(turnRow(peer, 'Reply to New turn from another pane')).toBeVisible();
+            await waitForDurableReply(peer, 'Reply to New turn from another pane');
+            await page.evaluate(() => window.dispatchEvent(new Event('or3:e2e:release-retry')));
+            await expect(page.getByText('Retry did not start', { exact: true })).toBeVisible();
+            await expect(turnRow(page, 'Reply to Previously latest turn')).toBeVisible();
+            const requests = await turnRequests(page);
+            expect(requests).toHaveLength(2);
+            await page.reload();
+            await expect(turnRow(page, 'Reply to Previously latest turn')).toBeVisible();
+            await expect(turnRow(page, 'Reply to New turn from another pane').getByRole('button', retry)).toBeVisible();
+            await info.attach('stale-retry-requests', { contentType: 'application/json', body: JSON.stringify(requests) });
+        } finally {
+            await peer.close();
+        }
+    });
+
     test('chat keeps literal LaTeX in code while rendering prose math after reload', async ({ page }, info) => {
         test.setTimeout(120_000);
         await openChat(page);
@@ -2841,6 +3153,56 @@ test.describe('production chat journey', () => {
         await page.reload();
         await expect(page.getByText('Partial response before stop.')).toBeVisible();
     });
+    test('continues a provider-capped reply in place after reload', async ({ page }, info) => {
+        test.setTimeout(120_000);
+        await openChat(page, '?turns=1');
+        await send(page, 'journey:output-cap');
+        const cutoff = page.getByRole('status').filter({ hasText: 'Output limit reached' });
+        const continueButton = page.getByRole('button', { name: 'Continue generation', exact: true });
+        const firstReply = turnRow(page, 'The trip started');
+        await expect(firstReply).toBeVisible();
+        const firstNotice = firstReply.getByRole('status').filter({ hasText: 'Output limit reached' });
+        await expect(firstNotice).toBeVisible();
+        const textBox = (await firstReply.getByText('The trip started', { exact: true }).boundingBox())!;
+        const noticeBox = (await firstNotice.boundingBox())!;
+        const continueBox = (await continueButton.boundingBox())!;
+        expect(noticeBox.y).toBeGreaterThanOrEqual(textBox.y + textBox.height);
+        expect(continueBox.y).toBeGreaterThanOrEqual(noticeBox.y + noticeBox.height);
+        const replyId = await firstReply.getAttribute('data-msg-id');
+        expect(replyId).toBeTruthy();
+
+        await page.reload();
+        await expect(firstReply).toHaveAttribute('data-msg-id', replyId!);
+        await continueButton.click();
+        const extendedReply = turnRow(page, 'The trip started by train and ordered');
+        await expect(extendedReply.getByRole('status').filter({ hasText: 'Output limit reached' })).toBeVisible();
+        await expect(extendedReply).toHaveAttribute('data-msg-id', replyId!);
+
+        await page.reload();
+        await continueButton.click();
+        const finishedReply = turnRow(page, 'The trip started by train and ordered dinner.');
+        await expect(finishedReply).toHaveAttribute('data-msg-id', replyId!);
+        await expect(page.getByRole('button', { name: 'Send message' })).toBeVisible();
+        await expect(continueButton).toHaveCount(0);
+        await expect(cutoff).toHaveCount(0);
+        await page.reload();
+        await expect(finishedReply).toHaveAttribute('data-msg-id', replyId!);
+        await expect(cutoff).toHaveCount(0);
+
+        await send(page, 'journey:output-cap empty');
+        await expect(cutoff).toHaveCount(1);
+        await expect(continueButton).toHaveCount(0);
+        await send(page, 'journey:output-cap filtered');
+        const filteredReply = turnRow(page, 'The provider filtered this reply.');
+        await expect(filteredReply.getByRole('status').filter({ hasText: 'provider refused or filtered' })).toBeVisible();
+        await expect(continueButton).toHaveCount(0);
+        await page.reload();
+        await expect(filteredReply.getByRole('status').filter({ hasText: 'provider refused or filtered' })).toBeVisible();
+        await expect(continueButton).toHaveCount(0);
+        await info.attach('output-limit-requests', { contentType: 'application/json',
+            body: JSON.stringify((await turnRequests(page)).map(request => request.filter(message => message.role === 'assistant'))) });
+    });
+
     test('recovers a partial foreground response after refresh during streaming', async ({ page }) => {
         test.setTimeout(120_000);
         await openChat(page);
@@ -3176,8 +3538,9 @@ test.describe('production chat journey', () => {
         await info.attach('failed-response', { path: shot, contentType: 'image/png' });
         await page.reload();
         await expect(failedResponse).toBeVisible();
-        const retry = page.getByRole('button', { name: 'Retry message', exact: true }).last();
-        await expect(retry).toBeVisible();
+        const retry = page.getByRole('button', { name: 'Retry message', exact: true });
+        await expect(retry).toHaveCount(1);
+        await expect(page.locator('[data-msg-id]').filter({ has: failedResponse }).getByRole('button', { name: 'Retry message', exact: true })).toBeVisible();
         await retry.click();
 
         await expect(page.getByText('Recovered after retry.')).toBeVisible();
@@ -3417,6 +3780,47 @@ test('Files review regressions preserve preview identity, native images, project
 });
 
 
+test('catalog selection stays with its chat across split panes and reload', async ({ page }, info) => {
+    const models = ['pane-first', 'pane-second'].map(id => ({ id, name: id, created: 1, context_length: 32000,
+        supported_parameters: ['tools'], architecture: { input_modalities: ['text'], output_modalities: ['text'] }, pricing: { prompt: '0', completion: '0' } }));
+    await page.addInitScript(models => localStorage.setItem('openrouter_model_catalog_v1', JSON.stringify({ data: models, fetchedAt: Date.now() })), models);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${chatPage}?workspace=1`);
+    const panes = page.locator('.chat-container-root:visible');
+    const choose = async (index: number, id: string) => {
+        await panes.nth(index).getByRole('button', { name: 'Settings', exact: true }).click();
+        await page.getByRole('button', { name: /^Model catalog/ }).click();
+        const catalog = page.getByRole('dialog', { name: 'Model catalog', exact: true });
+        await catalog.locator(`[data-model-id="${id}"]`).getByRole('button', { name: 'Use model', exact: true }).click();
+    };
+    const send = async (index: number, text: string) => {
+        await panes.nth(index).getByRole('textbox', { name: 'Message input' }).fill(text);
+        await panes.nth(index).getByRole('button', { name: 'Send message', exact: true }).click();
+        await expect(panes.nth(index).getByText(text, { exact: true })).toBeVisible();
+    };
+    await expect(panes).toHaveCount(1);
+    await choose(0, 'pane-first');
+    await send(0, 'First pane message');
+    await page.getByRole('button', { name: 'New split', exact: true }).click();
+    await expect(panes).toHaveCount(2);
+    await send(1, 'Second pane message');
+    await choose(1, 'pane-second');
+    const savedChoices = () => page.evaluate(async () => {
+        const name = (await indexedDB.databases()).find(entry => entry.name?.startsWith('or3-db'))?.name;
+        if (!name) return [];
+        const db = await new Promise<IDBDatabase>((resolve, reject) => { const request = indexedDB.open(name); request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
+        const rows = await new Promise<Array<{ name: string; value: string }>>((resolve, reject) => { const request = db.transaction('current_kv').objectStore('current_kv').getAll(); request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
+        db.close();
+        return rows.filter(row => row.name.startsWith('chat-model:')).map(row => JSON.parse(row.value).model).sort();
+    });
+    await expect.poll(savedChoices).toEqual(['pane-first', 'pane-second']);
+    await page.reload();
+    await expect(panes).toHaveCount(2);
+    await expect.poll(savedChoices).toEqual(['pane-first', 'pane-second']);
+    await page.screenshot({ path: info.outputPath('independent-chat-models.png'), animations: 'disabled' });
+    await info.attach('independent-chat-models', { path: info.outputPath('independent-chat-models.png'), contentType: 'image/png' });
+});
+
 test('catalog keeps platform identity, honest prices, recent choices and mobile selection', async ({ page }, info) => {
     const models = [
         { id: 'openai/catalog-old', name: 'Catalog old', created: 10, supported_parameters: [], architecture: { input_modalities: ['text'], output_modalities: ['text'] }, pricing: { prompt: '0', completion: '0' } },
@@ -3469,14 +3873,16 @@ test('catalog keeps platform identity, honest prices, recent choices and mobile 
     await expect(input).toHaveText('Keep my draft');
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
-    const tools = page.getByRole('switch', { name: 'Enable tools for this chat' });
+    await page.getByRole('button', { name: 'Plugins & Connectors', exact: true }).click();
+    const tools = page.getByRole('switch', { name: 'Use plugins in this chat' });
     if (await tools.getAttribute('aria-checked') !== 'true') await tools.click();
+    await page.getByRole('button', { name: 'Back to chat settings' }).click();
     await page.getByRole('button', { name: /^Model catalog/ }).click();
     await catalog.getByRole('button', { name: /^All models/ }).click();
     await catalog.locator('[data-model-id="openai/catalog-old"]').getByRole('button', { name: 'Use model', exact: true }).click();
-    await expect(page.getByText('This model cannot use tools. Choose another model or continue without tools.')).toBeVisible();
-    await page.getByRole('button', { name: 'Continue without tools' }).click();
-    await expect(page.getByText('This model cannot use tools. Choose another model or continue without tools.')).toHaveCount(0);
+    await expect(page.getByText(/^Catalog old can’t use plugins\./)).toBeVisible();
+    await page.getByRole('button', { name: 'Continue without plugins', exact: true }).click();
+    await expect(page.getByText(/^Catalog old can’t use plugins\./)).toHaveCount(0);
     const chooser = page.waitForEvent('filechooser');
     await page.getByRole('button', { name: 'Add attachments' }).click();
     await (await chooser).setFiles(fixturePng);
