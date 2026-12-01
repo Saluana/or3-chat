@@ -45,7 +45,10 @@ try {
     assert.equal(await readFile(join(root, '.env'), 'utf8'), original);
     passed.push('unattended missing configuration stops before launch without modifying .env');
     let transcript = '', answered = false;
-    const interactive = Bun.spawn(['bun', '--no-env-file', cli], { cwd: root, env: base,
+    // The host project's Bun configuration must never enter a custody subprocess.
+    const projectConfig = join(root, 'bunfig.toml');
+    await writeFile(projectConfig, 'preload = ["./missing-custody-preload-fixture.ts"]\n');
+    const interactive = Bun.spawn(['bun', '--config=/dev/null', '--no-env-file', cli], { cwd: root, env: base,
         terminal: { data(terminal, data) {
             transcript = (transcript + new TextDecoder().decode(data)).slice(-64 * 1024);
             if (!answered && transcript.includes('Choose 1, 2 or 3')) {
@@ -58,7 +61,7 @@ try {
     try {
         assert.equal(await interactive.exited, 0, transcript);
         assert.equal(answered, true, transcript);
-    } finally { clearTimeout(timeout); interactive.terminal?.close(); }
+    } finally { clearTimeout(timeout); interactive.terminal?.close(); await rm(projectConfig); }
     passed.push('interactive terminal launch offers automatic setup, manual attachment and explicit opt-out');
     const configured: NodeJS.ProcessEnv = { ...base, ...parse(await readFile(join(root, '.env'))) };
     assert.equal(configured.NUXT_SECRETS_PROVIDER, 'or3-secrets');
@@ -102,6 +105,15 @@ try {
     const attached = setup(manual, ['--manual'], configured);
     assert.equal(attached.status, 0, attached.stderr);
     const before = await readFile(join(manual, '.env'), 'utf8');
+    const production = { ...configured, NODE_ENV: 'production' };
+    // Both paths have already connected with this valid token in development.
+    // A production launch must refuse the shared identity before attaching.
+    await assert.rejects(prepareSourceSecrets(root, production), /separate.*UID/i);
+    const sameUser = setup(manual, ['--manual'], production);
+    assert.notEqual(sameUser.status, 0);
+    assert.match(sameUser.stderr, /separate.*UID/i);
+    assert.equal(await readFile(join(manual, '.env'), 'utf8'), before);
+    passed.push('production startup and manual setup refuse the running same-user development vault');
     const invalid = setup(manual, ['--manual'], { ...configured, NUXT_SECRETS_VAULT_ID: '0'.repeat(32) });
     assert.notEqual(invalid.status, 0);
     assert.equal(await readFile(join(manual, '.env'), 'utf8'), before);
@@ -113,10 +125,44 @@ try {
     await owner.close(); owner = undefined;
     owner = await prepareSourceSecrets(root, configured, { custodyRoot: profile });
     assert.equal((await client.resolve({ scope, selector: { name: 'fixture' } })).value, 'synthetic-source-startup-fixture');
+    const operator = createClient({ socketPath: configured.NUXT_SECRETS_SOCKET_PATH!, tokenFile: join(root, '.or3/secrets/operator.token'),
+        vaultId: configured.NUXT_SECRETS_VAULT_ID!, serviceUid: Number(configured.NUXT_SECRETS_SERVICE_UID) });
+    const staging = join(root, '.or3/secrets');
+    const pendingFiles = ['service-renewal.token', `service-${crypto.randomUUID()}.tmp`].map(name => join(staging, name));
+    const pendingIds: string[] = [];
+    for (const path of pendingFiles) {
+        const issued = await operator.issueToken({ kind: 'service', namespace: 'or3', capabilities: ['metadata'], expiresInSeconds: 600 });
+        await writeFile(path, issued.token + '\n', { mode: 0o600, flag: 'wx' });
+        pendingIds.push(issued.meta.id);
+    }
+    // An interrupted writer can leave an empty reservation or an already revoked bearer.
+    const empty = join(staging, `service-${crypto.randomUUID()}.tmp`);
+    await writeFile(empty, '', { mode: 0o600, flag: 'wx' });
+    const retiredIssue = await operator.issueToken({ kind: 'service', namespace: 'or3', capabilities: ['metadata'], expiresInSeconds: 600 });
+    const alreadyRetired = join(staging, `service-${crypto.randomUUID()}.tmp`);
+    await writeFile(alreadyRetired, retiredIssue.token + '\n', { mode: 0o600, flag: 'wx' });
+    await operator.revokeToken(retiredIssue.meta.id);
+    const unrelated = join(staging, 'service-operator-note.tmp');
+    await writeFile(unrelated, 'preserve', { mode: 0o600, flag: 'wx' });
     await owner.close(); owner = undefined;
+    const malformed = join(staging, `service-${crypto.randomUUID()}.tmp`);
+    await writeFile(malformed, 'incomplete', { mode: 0o600, flag: 'wx' });
+    await assert.rejects(prepareSourceSecrets(root, configured), /invalid local service token/i);
+    assert.equal(await readFile(malformed, 'utf8'), 'incomplete');
+    for (const path of pendingFiles) assert((await lstat(path)).isFile());
+    await rm(malformed);
     owner = await prepareSourceSecrets(root, configured);
     const persisted = await client.resolve({ scope, selector: { name: 'fixture' } });
     assert.equal(persisted.value, 'synthetic-source-startup-fixture');
+    const services = (await operator.listTokens()).items.filter(token => token.kind === 'service');
+    const active = services.filter(token => token.revokedAt === null);
+    assert.equal(active.length, 1);
+    const retired = services.filter(token => token.revokedAt !== null);
+    assert(pendingIds.every(id => retired.some(token => token.id === id)));
+    assert(retired.every(token => token.revokedAt! <= active[0]!.createdAt));
+    for (const path of [...pendingFiles, empty, alreadyRetired]) await assert.rejects(lstat(path), { code: 'ENOENT' });
+    assert.equal(await readFile(unrelated, 'utf8'), 'preserve');
+    passed.push('source restart retires published and staged bearers before issuing their replacement');
     assert.equal(await hash(), initialHash);
     const again = setup(root, ['--auto']);
     assert.equal(again.status, 0, again.stderr);

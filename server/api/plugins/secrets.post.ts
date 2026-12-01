@@ -3,6 +3,7 @@ import { createError, defineEventHandler, setResponseHeader } from 'h3';
 import { useRuntimeConfig } from '#imports';
 import { requireCan, requireSession } from '../../auth/can';
 import { getAuthorizationRevision, resolveSessionContext } from '../../auth/session';
+import { getAuthWorkspaceStore } from '../../auth/store/registry';
 import { EXTENSIONS_BASE_DIR } from '../../admin/extensions/paths';
 import { getWorkspaceSettingsStore } from '../../admin/stores/registry';
 import { ImmutablePluginPackageStore } from '../../admin/plugins/package-store';
@@ -40,16 +41,29 @@ export default defineEventHandler(async event => {
     const body = await readLimitedJsonBody<unknown>(event, 256 * 1024);
     if (!body || Array.isArray(body) || typeof body !== 'object' || Object.keys(body).some(key => !['operation', 'pluginId', 'activationId', 'key', 'value'].includes(key))) refuse(400);
     const { operation, pluginId, activationId, key, value } = body as Record<string, unknown>;
-    if (!identifier(pluginId) || !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(pluginId) || pluginId.includes('..') || typeof activationId !== 'string' || !activationId || activationId.length > 512 || typeof operation !== 'string' || !['get', 'set', 'delete', 'ref', 'status', 'unlock'].includes(operation)) refuse(400);
+    if (!identifier(pluginId) || !/^[a-z0-9][a-z0-9._-]*$/.test(pluginId) || pluginId.includes('..') || typeof activationId !== 'string' || !activationId || activationId.length > 512 || typeof operation !== 'string' || !['get', 'set', 'delete', 'ref', 'status', 'unlock'].includes(operation)) refuse(400);
     if (operation !== 'unlock' && (operation !== 'status' || key !== undefined) && !identifier(key)) refuse(400);
     if (operation === 'unlock' && key !== undefined) refuse(400);
     if (operation === 'set' ? typeof value !== 'string' || Buffer.byteLength(value) > 32 * 1024 || Buffer.from(value).toString('utf8') !== value : value !== undefined) refuse(400);
     if (!identifier(secrets.namespace)) refuse(503);
+    const activation = checkHostActivationLive(activationId, { userId, workspaceId, pluginId });
+    if (!activation.ok) refuse(activation.statusCode);
     // Slow uploads cannot hold a vault slot. Reserve before joining a package's
     // operation queue; all concurrent requests share the same process budget.
     if (inFlight >= 16) { setResponseHeader(event, 'Retry-After', 1); refuse(429); }
     inFlight++;
     try {
+        const workspaceStore = getAuthWorkspaceStore(storeId);
+        if (!workspaceStore) refuse(503);
+        const requireCurrentAuthority = async () => {
+            live(activationId);
+            const memberships = await workspaceStore.listUserWorkspaces(userId).catch(() => refuse(503));
+            const current = memberships.find(row => row.isActive) ?? memberships[0];
+            // The plugin gate also evaluated the cached role. Even a change
+            // between two writable roles can remove permission to use a plugin.
+            if (!current || current.id !== workspaceId || current.role !== session.role) refuse(403);
+            live(activationId);
+        };
         const packages = new ImmutablePluginPackageStore(EXTENSIONS_BASE_DIR);
         return await packages.runPluginOperation(pluginId, async () => {
             const selected = await resolvePluginPackage(pluginId, EXTENSIONS_BASE_DIR, 'current');
@@ -60,7 +74,7 @@ export default defineEventHandler(async event => {
             if (!authorized.ok) refuse(authorized.statusCode);
             const grant = operation === 'set' || operation === 'delete' ? 'secrets.write' : operation === 'ref' || operation === 'unlock' ? 'secrets.use' : 'secrets.read';
             if (!authorized.record.grants.approvedGrants.includes(grant)) refuse(403);
-            live(activationId);
+            await requireCurrentAuthority();
             const context = { requestId: randomUUID(), actorId: userId, activationId: createHash('sha256').update(activationId).digest('hex') };
             const scope = { namespace: secrets.namespace, ownerUserId: userId, workspaceId, consumerId: pluginId };
             // Fixed fields only; the corresponding vault event records this same request/actor/activation.
@@ -73,7 +87,7 @@ export default defineEventHandler(async event => {
                     catch (error) { if ((error as { code?: string }).code === 'not_found') result = null; else throw error; }
                 } else if (operation === 'set' || operation === 'delete') {
                     const meta = await store.inspect({ scope, name: key as string }, context);
-                    live(activationId);
+                    await requireCurrentAuthority();
                     if (operation === 'set') await store.put({ scope, name: key as string, value: value as string, expectedRevision: meta?.ref.revision ?? 0 }, context);
                     else if (meta && meta.state !== 'deleted') await store.delete({ scope, name: key as string, expectedRevision: meta.ref.revision }, context);
                 } else if (operation === 'ref' || operation === 'status' && key !== undefined) {
@@ -81,7 +95,7 @@ export default defineEventHandler(async event => {
                     const state = meta?.state === 'available' ? 'available' : 'missing';
                     result = operation === 'ref' ? { id: meta?.ref.id ?? key, revision: meta?.ref.revision ?? 0, state, persistence: 'persistent', owner: 'plugin' } : state;
                 } else { await store.available(context); result = operation === 'status' ? 'available' : undefined; }
-                live(activationId);
+                await requireCurrentAuthority();
                 return { value: result };
             } catch (error) {
                 live(activationId);

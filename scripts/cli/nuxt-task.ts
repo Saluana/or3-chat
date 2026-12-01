@@ -75,6 +75,8 @@ export async function runNuxtTask(
         loadDotenv({ processEnv: fileEnv, quiet: true });
     }
     const taskEnv = { ...fileEnv, ...env };
+    // Apply Nuxt preview's runtime default before the custody preflight.
+    if (task === 'preview') taskEnv.NODE_ENV ||= 'production';
     // Prerender has no account credentials. Keep custody out of the build
     // process; application-plan still emits the concrete runtime selection.
     if (task === 'build') taskEnv.NUXT_SECRETS_PROVIDER = '';

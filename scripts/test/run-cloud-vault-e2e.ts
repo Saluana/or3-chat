@@ -26,11 +26,6 @@ async function ready(name: string) {
     }
     throw new Error(`Vault did not become ready: ${docker(['logs', name], true).out.slice(-1500)}`);
 }
-function start(name: string, offset = 0) {
-    docker(['run', '-d', '--name', name, '--network', 'none', '--read-only', '--tmpfs', '/tmp:size=16m', '--cap-drop', 'ALL',
-        ...['CHOWN', 'FOWNER', 'DAC_OVERRIDE', 'SETUID', 'SETGID'].flatMap(cap => ['--cap-add', cap]),
-        '--security-opt', 'no-new-privileges:true', '--user', '0:0', ...mounts(offset), image]);
-}
 function client(operation: string, offset = 0, allowFailure = false) {
     return docker(['run', '--rm', '--network', 'none', '--read-only', '--cap-drop', 'ALL', '--user', '65532:65532',
         '-v', `${volumes[offset + 2]}:/run/or3-secrets:ro`, '-v', `${volumes[offset + 3]}:/run/or3-secrets-client:ro`,
@@ -38,6 +33,14 @@ function client(operation: string, offset = 0, allowFailure = false) {
 }
 const record = (label: string) => { checks.push(label); process.stdout.write(`${label}\n`); };
 try {
+    const compose = Bun.YAML.parse(await Bun.file('packages/or3-cloud/assets/compose.yaml').text()) as {
+        services: { 'or3-vault': { cap_add: string[] } };
+    };
+    function start(name: string, offset = 0) {
+        docker(['run', '-d', '--name', name, '--network', 'none', '--read-only', '--tmpfs', '/tmp:size=16m', '--cap-drop', 'ALL',
+            ...compose.services['or3-vault'].cap_add.flatMap(cap => ['--cap-add', cap]),
+            '--security-opt', 'no-new-privileges:true', '--user', '0:0', ...mounts(offset), image]);
+    }
     await copyFile('scripts/docker/vault-entrypoint.mjs', join(dir, 'entrypoint.mjs'));
     await copyFile('node_modules/@or3/secrets/dist/cli.js', join(dir, 'cli.js'));
     const built = Bun.spawnSync(['bun', 'build', 'node_modules/@or3/secrets/dist/client.js', '--target=node', `--outfile=${join(dir, 'client.mjs')}`]);
@@ -79,10 +82,27 @@ ENTRYPOINT ["/nodejs/bin/node","/app/vault/entrypoint.mjs"]
     start(id); await ready(id);
     const original = JSON.parse(client('save').out);
     record('Fresh initialization, private application mounts, scoped records and operator denial');
+    const tokenCommand = (subcommand: string, ...args: string[]) => JSON.parse(docker(['exec', '--user', '1000:65532', id,
+        '/usr/local/bin/bun', '--no-env-file', '/app/vault/cli.js', 'token', subcommand, '--socket', '/run/or3-secrets/api.sock',
+        '--vault-id', original.vaultId, '--service-uid', '1000', '--token-file', '/vault-key/operator.token', ...args]).out);
+    // Restart must recover interrupted issuances from both supervisor versions.
+    const pendingIds = ['service-renewal.token', `service-${crypto.randomUUID()}.token`].map(name =>
+        tokenCommand('issue', '--kind', 'service', '--namespace', 'or3', '--capabilities', 'metadata',
+            '--expires-in', '7d', '--out-file', `/vault-key/${name}`).id);
     docker(['kill', '--signal', 'KILL', id]); docker(['start', id]); await ready(id);
     assert.equal(JSON.parse(client('read').out).vaultId, original.vaultId);
-    record('Crash restart preserves vault identity and records; rotates service token');
+    const inventory: Array<{ kind: string; id: string; revokedAt: number | null; createdAt: number }> = tokenCommand('list').items;
+    const services = inventory.filter(token => token.kind === 'service');
+    const retired = services.filter(token => token.revokedAt !== null);
+    const active = services.filter(token => token.revokedAt === null);
+    assert.equal(retired.length, 3);
+    assert(pendingIds.every(id => retired.some(token => token.id === id)));
+    assert.equal(active.length, 1);
+    assert(retired.every(token => token.revokedAt! <= active[0]!.createdAt));
+    record('Crash restart preserves records and revokes both published and staged bearers before issuing their replacement');
     docker(['stop', id]);
+    assert.equal(docker(['inspect', '--format', '{{.State.ExitCode}}', id]).out.trim(), '0',
+        'The supervisor must be able to stop its vault process cleanly across UIDs.');
     assert.notEqual(client('read', 0, true).code, 0);
     record('Vault outage fails closed');
     const encrypted = execFileSync('docker', ['run', '--rm', '--network', 'none', '--user', '0:0', ...mounts(), image, 'backup'], { maxBuffer: 16 * 1024 * 1024 });

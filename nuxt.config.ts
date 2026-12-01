@@ -1,6 +1,7 @@
 // https://nuxt.com/docs/api/configuration/nuxt-config
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { basename, join, resolve } from 'path';
+import { useRuntimeConfig as useBuildRuntimeConfig } from '@nuxt/kit';
+import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { basename, dirname, join, resolve, sep } from 'path';
 import { or3CloudConfig } from './config.or3cloud';
 import { or3Config } from './config.or3';
 import { printStartupBanner as printOr3StartupBanner } from './shared/dev/startup-banner';
@@ -24,6 +25,25 @@ import cyberpunkIcons from './app/theme/cyberpunk/icons.config';
 import blankIcons from './app/theme/blank/icons.config';
 
 const env = { ...process.env };
+
+// The build user may lack search access to custody. Resolve the closest
+// searchable ancestor, keeping the rest of a private or future path literal.
+function canonicalAssetPath(path: string): string {
+    try { return realpathSync.native(path); }
+    catch (error) {
+        const { code } = error as NodeJS.ErrnoException;
+        const parent = dirname(path);
+        if (parent === path || (code !== 'ENOENT' && code !== 'EACCES' && code !== 'EPERM')) throw error;
+        return join(canonicalAssetPath(parent), basename(path));
+    }
+}
+
+function configuredBearerPaths(): string[] {
+    const token: unknown = useBuildRuntimeConfig().secrets?.tokenFile;
+    if (typeof token !== 'string' || !token) return [];
+    const path = resolve(token);
+    return [...new Set([path, canonicalAssetPath(path)])];
+}
 
 // SSR auth is gated by environment variable to preserve static builds
 const isSsrAuthEnabled = or3CloudConfig.auth.enabled;
@@ -823,7 +843,7 @@ export default defineNuxtConfig({
                 deny: [
                     '.env', '.env.*', '*.{crt,pem,key,p12,pfx,cer,der}',
                     '.npmrc', '.yarnrc.yml', '**/.git/**',
-                    '**/.or3-plugin-dev/**',
+                    '.or3-initial-credentials', '**/.or3/**', '**/.or3-plugin-dev/**',
                 ],
             },
         },
@@ -869,7 +889,25 @@ export default defineNuxtConfig({
         // at runtime via isAdminEnabled() check in server/middleware/admin-gate.ts.
     ].filter(Boolean) as string[],
     hooks: {
+        'nitro:init'(nitro) {
+            const paths = configuredBearerPaths();
+            if (!paths.length) return;
+            // Public assets are copied and served independently of Vite's fs.deny.
+            const roots = [resolve(__dirname, 'public'), nitro.options.output.publicDir, ...nitro.options.publicAssets.map(asset => asset.dir)];
+            for (const root of roots) {
+                for (const dir of [resolve(root), canonicalAssetPath(resolve(root))]) {
+                    if (paths.some(path => path === dir || path.startsWith(dir.endsWith(sep) ? dir : dir + sep)))
+                        throw new Error('[or3-config] Keep the vault token file outside public assets and their output directory.');
+                }
+            }
+        },
         'vite:extendConfig'(config, { isClient }) {
+            const paths = configuredBearerPaths();
+            if (paths.length) {
+                const fs = config.server?.fs;
+                const deny = [...(fs?.deny ?? []), ...paths.map(path => path.replace(/[\\*?[\]{}()|]/g, '\\$&'))];
+                Object.assign(config, { server: { ...config.server, fs: { ...fs, deny } } });
+            }
             if (!isClient) return;
             clientAssetsDir = resolve(config.root ?? __dirname, config.build?.outDir ?? '', config.build?.assetsDir ?? '');
             // Nuxt UI requests server transpilation for Reka. Nuxt also turns

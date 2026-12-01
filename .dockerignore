@@ -22,10 +22,11 @@ tests
 **/__tests__
 **/*.test.*
 **/*.spec.*
-.env
-.env.*
-!.env.example
-.or3-initial-credentials
-.or3/
+**/.env
+**/.env.*
+!**/.env.example
+**/.or3-initial-credentials
+**/.or3/
+.or3-plugin-dev/
 npm-debug.log*
 bun-error.log*
