@@ -6,9 +6,6 @@ import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 
-const compose = Bun.YAML.parse(await Bun.file('packages/or3-cloud/assets/compose.yaml').text()) as {
-    services: { 'or3-vault': { cap_add: string[] } };
-};
 const dir = await mkdtemp('/tmp/or3-vault-e2e-');
 const id = `or3-vault-e2e-${crypto.randomUUID().slice(0, 8)}`;
 const image = `${id}:local`;
@@ -29,11 +26,6 @@ async function ready(name: string) {
     }
     throw new Error(`Vault did not become ready: ${docker(['logs', name], true).out.slice(-1500)}`);
 }
-function start(name: string, offset = 0) {
-    docker(['run', '-d', '--name', name, '--network', 'none', '--read-only', '--tmpfs', '/tmp:size=16m', '--cap-drop', 'ALL',
-        ...compose.services['or3-vault'].cap_add.flatMap(cap => ['--cap-add', cap]),
-        '--security-opt', 'no-new-privileges:true', '--user', '0:0', ...mounts(offset), image]);
-}
 function client(operation: string, offset = 0, allowFailure = false) {
     return docker(['run', '--rm', '--network', 'none', '--read-only', '--cap-drop', 'ALL', '--user', '65532:65532',
         '-v', `${volumes[offset + 2]}:/run/or3-secrets:ro`, '-v', `${volumes[offset + 3]}:/run/or3-secrets-client:ro`,
@@ -41,6 +33,14 @@ function client(operation: string, offset = 0, allowFailure = false) {
 }
 const record = (label: string) => { checks.push(label); process.stdout.write(`${label}\n`); };
 try {
+    const compose = Bun.YAML.parse(await Bun.file('packages/or3-cloud/assets/compose.yaml').text()) as {
+        services: { 'or3-vault': { cap_add: string[] } };
+    };
+    function start(name: string, offset = 0) {
+        docker(['run', '-d', '--name', name, '--network', 'none', '--read-only', '--tmpfs', '/tmp:size=16m', '--cap-drop', 'ALL',
+            ...compose.services['or3-vault'].cap_add.flatMap(cap => ['--cap-add', cap]),
+            '--security-opt', 'no-new-privileges:true', '--user', '0:0', ...mounts(offset), image]);
+    }
     await copyFile('scripts/docker/vault-entrypoint.mjs', join(dir, 'entrypoint.mjs'));
     await copyFile('node_modules/@or3/secrets/dist/cli.js', join(dir, 'cli.js'));
     const built = Bun.spawnSync(['bun', 'build', 'node_modules/@or3/secrets/dist/client.js', '--target=node', `--outfile=${join(dir, 'client.mjs')}`]);
