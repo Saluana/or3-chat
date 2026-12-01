@@ -826,7 +826,7 @@
                     "title": "Cloud credentials and secret store",
                     "category": "Providers",
                     "order": 10,
-                    "summary": "Configure the local vault, account and chat connector custody, and recovery."
+                    "summary": "Configure development and production vault identities, credential rotation, account and plugin access, and recovery."
                 },
                 {
                     "name": "admin-customer-operations.md",

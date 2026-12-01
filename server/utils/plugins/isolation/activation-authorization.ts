@@ -126,7 +126,10 @@ export type HostActivationLiveness =
  * write that re-checks immediately before its compare-and-set cannot land after
  * the handle died. Full authority checks stay in `authorizeHostActivation`.
  */
-export function checkHostActivationLive(activationId: string): HostActivationLiveness {
+export function checkHostActivationLive(
+    activationId: string,
+    expected?: Pick<ActivationAuthorizationInput, 'userId' | 'workspaceId' | 'pluginId'>,
+): HostActivationLiveness {
     const resolution = resolveHostActivation(activationId);
     if (!resolution.ok) {
         return {
@@ -136,23 +139,24 @@ export function checkHostActivationLive(activationId: string): HostActivationLiv
             message: resolution.message,
         };
     }
-    return { ok: true, record: resolution.record };
+    const { record } = resolution;
+    if (expected && (record.workspaceId !== expected.workspaceId || record.userId !== expected.userId)) {
+        revokeHostActivation(activationId, 'session-changed');
+        return refusal(403, 'activation-session-mismatch', 'This activation belongs to another session');
+    }
+    if (expected && record.pluginId !== expected.pluginId) {
+        revokeHostActivation(activationId, 'plugin-mismatch');
+        return refusal(403, 'activation-session-mismatch', 'This activation belongs to another plugin');
+    }
+    return { ok: true, record };
 }
 
 export async function authorizeHostActivation(
     input: ActivationAuthorizationInput
 ): Promise<ActivationAuthorizationResult> {
-    const liveness = checkHostActivationLive(input.activationId);
+    const liveness = checkHostActivationLive(input.activationId, input);
     if (!liveness.ok) return liveness;
     const record = liveness.record;
-    if (record.workspaceId !== input.workspaceId || record.userId !== input.userId) {
-        revokeHostActivation(input.activationId, 'session-changed');
-        return refusal(403, 'activation-session-mismatch', 'This activation belongs to another session');
-    }
-    if (record.pluginId !== input.pluginId) {
-        revokeHostActivation(input.activationId, 'plugin-mismatch');
-        return refusal(403, 'activation-session-mismatch', 'This activation belongs to another plugin');
-    }
 
     const enabled = await getEnabledPlugins(input.settingsStore, input.workspaceId);
     if (!enabled.includes(input.pluginId)) {

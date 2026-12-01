@@ -15,7 +15,7 @@ vi.mock('../registry', () => ({ getActiveSecretStore: () => fixture.config.secre
 import { resolveOpenRouterCredential, openRouterCredentialOperation } from '../openrouter';
 import { openAiCredentialOperation, resolveOpenAiCredential } from '../openai';
 import { registerCloudAccessPolicy } from '../../cloud/access';
-const event = { context: {}, method: 'POST', node: { req: { headers: { host: 'chat.test', origin: 'http://chat.test', 'content-type': 'application/json', 'x-or3-cloud-intent': 'mutation', 'x-or3-openrouter-key': 'browser-key' } }, res: {} } } as unknown as H3Event;
+const event = { context: {}, method: 'POST', node: { req: { headers: { host: 'chat.test', origin: 'http://chat.test', 'content-type': 'application/json', 'x-or3-cloud-intent': 'mutation', 'x-or3-openrouter-key': 'browser-key' } }, res: { setHeader: vi.fn() } } } as unknown as H3Event;
 beforeEach(() => {
     vi.clearAllMocks(); fixture.cloud = true;
     fixture.session = { authenticated: true, user: { id: 'account-a' }, workspace: { id: 'workspace-a' } };
@@ -76,6 +76,26 @@ describe('OpenRouter credential policy', () => {
         fixture.config.openrouterRequireUserKey = false;
         expect(await resolveOpenRouterCredential(event)).toEqual({ apiKey: 'instance-key', source: 'server' });
     });
+    it('bounds personal vault lookups per account across routers, including missing keys', async () => {
+        fixture.session.user.id = 'lookup-budget-owner';
+        fixture.resolve.mockRejectedValue({ code: 'not_found' });
+        for (let count = 0; count < 120; count++) {
+            await resolveOpenRouterCredential(event);
+            await resolveOpenAiCredential(event);
+        }
+        fixture.session.workspace.id = 'another-workspace';
+        await expect(resolveOpenRouterCredential(event)).rejects.toMatchObject({ statusCode: 429 });
+        await expect(resolveOpenAiCredential(event)).rejects.toMatchObject({ statusCode: 429 });
+        expect(fixture.resolve).toHaveBeenCalledTimes(240);
+        expect(event.node.res.setHeader).toHaveBeenCalledWith('Retry-After', 60);
+
+        fixture.config.openrouterAllowUserOverride = false;
+        expect(await resolveOpenRouterCredential(event)).toEqual({ apiKey: 'instance-key', source: 'server' });
+        expect(fixture.resolve).toHaveBeenCalledTimes(240);
+        fixture.session.user.id = 'separate-lookup-owner';
+        await resolveOpenAiCredential(event);
+        expect(fixture.resolve).toHaveBeenCalledTimes(241);
+    });
     it('reports disabled personal storage without error while refusing mutations and preserving outage failures', async () => {
         fixture.config.secrets.provider = '';
         await expect(openRouterCredentialOperation(fixture.session as any, { operation: 'status' })).resolves.toEqual({ connected: false, persisted: false, available: false });
@@ -105,8 +125,9 @@ describe('OpenRouter credential policy', () => {
         expect(fixture.put).toHaveBeenCalledTimes(1);
     });
     it('rejects secret-operation authority injection and invalid keys before store access', async () => {
-        for (const body of [{ operation: 'save', key: 'bad-key' }, { operation: 'status', ownerUserId: 'foreign' }, { operation: 'get' }, { operation: 'save', key: 'sk-or-v1-fixture-key', scope: {} }]) {
+        for (const body of [{ operation: 'save', key: 'bad-key' }, { operation: 'status', ownerUserId: 'foreign' }, { operation: 'get' }, { operation: ['status'] }, { operation: { toString: null } }, { operation: 'save', key: 'sk-or-v1-fixture-key', scope: {} }]) {
             await expect(openRouterCredentialOperation(fixture.session as any, body)).rejects.toMatchObject({ statusCode: 400 });
+            await expect(openAiCredentialOperation(fixture.session as any, body)).rejects.toMatchObject({ statusCode: 400 });
         }
         expect(fixture.inspect).not.toHaveBeenCalled(); expect(fixture.resolve).not.toHaveBeenCalled();
     });

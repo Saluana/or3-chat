@@ -5,6 +5,7 @@
  * Strict-mode validation for provider registrations.
  */
 import { isAbsolute } from 'node:path';
+import { env } from 'node:process';
 import { listSecretStoreIds } from '../secrets/registry';
 import { listProviderIds } from '../auth/registry';
 import { listAuthWorkspaceStoreIds } from '../auth/store/registry';
@@ -29,6 +30,14 @@ export default defineNitroPlugin(() => {
     const completeConfig = useRuntimeConfig();
     if (import.meta.prerender) return;
     const secrets = completeConfig.secrets as typeof completeConfig.secrets | undefined;
+    if (secrets?.provider === 'or3-secrets') {
+        const rawUid: unknown = secrets.serviceUid;
+        const uid = typeof rawUid === 'number' || (typeof rawUid === 'string' && /^\d+$/.test(rawUid)) ? Number(rawUid) : NaN;
+        const callerUid = process.geteuid?.();
+        if (!Number.isSafeInteger(uid) || uid < 0 || uid > 4294967295
+            || (env.NODE_ENV !== 'development' && (callerUid === undefined || callerUid === 0 || uid === callerUid)))
+            throw new Error('[or3-cloud-config] Pin NUXT_SECRETS_SERVICE_UID to the numeric vault service UID. Run OR3 as a non-root user with a different UID in production.');
+    }
     if (secrets?.provider === 'or3-secrets' && process.env.NITRO_PRESET && !['node-server', 'node', 'node-cluster'].includes(process.env.NITRO_PRESET)) throw new Error('[or3-cloud-config] The Unix secret vault requires a stateful single host. Configure a suitable replacement provider or explicitly disable secrets for server-managed-only billing.');
     if (secrets?.provider === 'or3-secrets' && (!listSecretStoreIds().includes(secrets.provider) || !secrets.namespace || !isAbsolute(secrets.socketPath) || !isAbsolute(secrets.tokenFile) || !/^[a-f0-9]{32}$/.test(secrets.vaultId))) {
         throw new Error('[or3-cloud-config] Selected secret provider is missing or invalid. Provision the single-host vault and configure NUXT_SECRETS_SOCKET_PATH, TOKEN_FILE, NAMESPACE, VAULT_ID and SERVICE_UID; or explicitly set NUXT_SECRETS_PROVIDER to an empty value for server-managed-only billing.');

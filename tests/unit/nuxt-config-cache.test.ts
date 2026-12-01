@@ -1,5 +1,11 @@
 // @vitest-environment node
 import { describe, it, expect, vi } from 'vitest';
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { resolve } from 'node:path';
+import { runWithNuxtContext } from '@nuxt/kit';
+import type { Nuxt, NuxtHooks } from '@nuxt/schema';
+import { isFileLoadingAllowed, resolveConfig, type UserConfig } from 'vite';
 
 // Mock defineNuxtConfig to avoid Nuxt runtime dependency
 vi.mock('#app', () => ({
@@ -9,6 +15,87 @@ vi.mock('#app', () => ({
 // Import after mocking
 const defineNuxtConfig = (config: Record<string, unknown>) => config;
 (globalThis as Record<string, unknown>).defineNuxtConfig = defineNuxtConfig;
+
+function withRuntimeConfig<T>(tokenFile: string, run: () => T): T {
+    return runWithNuxtContext({ options: { nitro: { runtimeConfig: { secrets: { tokenFile } } } } } as Nuxt, run);
+}
+
+it('keeps source custody and the effective Nitro bearer private inside the development file allowlist', async () => {
+    const root = resolve(import.meta.dirname, '../..');
+    const fixture = realpathSync.native(mkdtempSync(resolve(tmpdir(), 'or3-vite-custody-')));
+    try {
+        const privateDir = resolve(fixture, 'private[one]');
+        const aliasDir = resolve(fixture, 'linked');
+        mkdirSync(privateDir);
+        symlinkSync(privateDir, aliasDir, 'dir');
+        vi.stubEnv('NUXT_SECRETS_TOKEN_FILE', resolve(fixture, 'other-bearer'));
+        vi.stubEnv('NITRO_SECRETS_TOKEN_FILE', resolve(aliasDir, 'machine-credential'));
+        const { default: nuxtConfig } = await import('../../nuxt.config');
+        const vite: UserConfig = { root, configFile: false, envFile: false,
+            server: { fs: { ...nuxtConfig.vite?.server?.fs, allow: [fixture, root] } } };
+        const extend = nuxtConfig.hooks?.['vite:extendConfig'] as NuxtHooks['vite:extendConfig'];
+        await withRuntimeConfig('', () => extend(vite, { isClient: true, isServer: false }));
+        const config = await resolveConfig(vite, 'serve');
+        expect(isFileLoadingAllowed(config, resolve(fixture, 'public-control'))).toBe(true);
+        expect(isFileLoadingAllowed(config, resolve(aliasDir, 'machine-credential'))).toBe(false);
+        expect(isFileLoadingAllowed(config, resolve(privateDir, 'machine-credential'))).toBe(false);
+        expect(isFileLoadingAllowed(config, resolve(root, 'app/app.vue'))).toBe(true);
+        expect(isFileLoadingAllowed(config, resolve(root, '.or3-initial-credentials'))).toBe(false);
+        for (const directory of ['.or3/secrets', '.or3-plugin-dev/projects/demo/.or3/secrets']) {
+            expect(isFileLoadingAllowed(config, resolve(root, directory, 'service.token'))).toBe(false);
+            expect(isFileLoadingAllowed(config, resolve(root, directory, 'vault/vault.sqlite'))).toBe(false);
+        }
+    } finally {
+        vi.unstubAllEnvs();
+        rmSync(fixture, { recursive: true, force: true });
+    }
+});
+
+it('refuses a configured bearer inside Nitro public sources or output before serving or copying assets', async () => {
+    const root = mkdtempSync(resolve(tmpdir(), 'or3-asset-roots-'));
+    try {
+        const source = resolve(root, 'public');
+        const output = resolve(root, '.output/public');
+        const outside = resolve(root, 'public-private');
+        mkdirSync(source);
+        symlinkSync(source, resolve(root, 'alias'), 'dir');
+        const { default: config } = await import('../../nuxt.config');
+        const init = config.hooks?.['nitro:init'] as NuxtHooks['nitro:init'];
+        const start = (token: string) => withRuntimeConfig(token, () =>
+            init({ options: { publicAssets: [{ dir: source }], output: { publicDir: output } } } as Parameters<NuxtHooks['nitro:init']>[0]));
+        vi.stubEnv('NUXT_SECRETS_TOKEN_FILE', undefined);
+        vi.stubEnv('NITRO_SECRETS_TOKEN_FILE', undefined);
+        for (const dir of [source, output, resolve(root, 'alias')]) {
+            expect(() => start(resolve(dir, 'nested/machine.token'))).toThrow(/token file.*public assets/i);
+        }
+        expect(() => start(resolve(outside, 'machine.token'))).not.toThrow();
+        vi.stubEnv('NITRO_SECRETS_TOKEN_FILE', resolve(source, 'override.token'));
+        expect(() => start(resolve(outside, 'machine.token'))).toThrow(/token file.*public assets/i);
+    } finally {
+        vi.unstubAllEnvs();
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
+it.skipIf(process.getuid?.() === 0)('allows a separate build user to lack search access to private custody', async () => {
+    const root = mkdtempSync(resolve(tmpdir(), 'or3-asset-access-'));
+    const custody = resolve(root, 'custody');
+    mkdirSync(custody, { mode: 0o000 });
+    try {
+        const { default: config } = await import('../../nuxt.config');
+        const init = config.hooks?.['nitro:init'] as NuxtHooks['nitro:init'];
+        const token = resolve(custody, 'machine.token');
+        vi.stubEnv('NUXT_SECRETS_TOKEN_FILE', token);
+        const start = (publicDir: string) => withRuntimeConfig(token, () =>
+            init({ options: { publicAssets: [], output: { publicDir } } } as unknown as Parameters<NuxtHooks['nitro:init']>[0]));
+        expect(() => start(resolve(root, 'public'))).not.toThrow();
+        expect(() => start(custody)).toThrow(/token file.*public assets/i);
+    } finally {
+        chmodSync(custody, 0o700);
+        vi.unstubAllEnvs();
+        rmSync(root, { recursive: true, force: true });
+    }
+});
 
 describe('Nuxt config cache headers', () => {
     it('should set immutable cache for /_nuxt/** assets', async () => {

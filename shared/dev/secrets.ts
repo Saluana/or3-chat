@@ -1,6 +1,6 @@
 import { spawn, execFile } from 'node:child_process';
-import { createHash, randomUUID } from 'node:crypto';
-import { lstat, mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { lstat, mkdir, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
@@ -95,6 +95,11 @@ async function custodyRoot(projectRoot: string, env: NodeJS.ProcessEnv, options:
     return realpath(options.custodyRoot);
 }
 
+function launcherLock(socketDirectory: string) {
+    const lock = new AdvisoryPluginOperationLock(socketDirectory, undefined, true);
+    return (signal?: AbortSignal) => lock.acquire('launcher', { requireDeadOwner: true, signal });
+}
+
 /** Source launch boundary. Never runs during Nuxt builds or from a web request. */
 export async function prepareSourceSecrets(
     projectRoot: string,
@@ -104,7 +109,7 @@ export async function prepareSourceSecrets(
     try {
         options.signal?.throwIfAborted();
         const selected = environment.NUXT_SECRETS_PROVIDER ?? (environment.SSR_AUTH_ENABLED === 'true' ? 'or3-secrets' : '');
-        if ((!options.mode && selected !== 'or3-secrets') || options.mode === 'manual' || options.mode === 'disable'
+        if (environment.NODE_ENV === 'production' || (!options.mode && selected !== 'or3-secrets') || options.mode === 'manual' || options.mode === 'disable'
             || (!options.mode && fields.some(field => !environment[prefix + field]))
             || process.getuid?.() === undefined) return await prepareSourceSecretsLocked(projectRoot, environment, options);
         const root = await custodyRoot(projectRoot, environment, options);
@@ -112,8 +117,7 @@ export async function prepareSourceSecrets(
         await privateDirectory(socketDirectory);
         // Reuse the process-owned repository lock: a live owner is never displaced
         // by age, and a dead launcher's lease can be recovered on the next launch.
-        const lock = new AdvisoryPluginOperationLock(socketDirectory, undefined, true);
-        const acquire = (signal?: AbortSignal) => lock.acquire('launcher', { requireDeadOwner: true, signal });
+        const acquire = launcherLock(socketDirectory);
         const lease = await acquire(options.signal);
         try {
             const owner = await prepareSourceSecretsLocked(projectRoot, environment, options);
@@ -187,11 +191,16 @@ async function prepareSourceSecretsLocked(
         } finally { prompt.close(); }
     }
 
+    const production = env.NODE_ENV === 'production';
+    const callerUid = process.geteuid?.();
+    if (production && (mode === 'auto' || callerUid === undefined || callerUid === 0 || Number(config.SERVICE_UID) === callerUid)) {
+        throw new Error('Production requires a non-root application user and a separately provisioned vault with a different service UID. Use bun run setup:secrets --manual.');
+    }
     const vaultRoot = await custodyRoot(root, environment, options);
     const directory = join(vaultRoot, '.or3/secrets');
     const stateFile = join(directory, 'launch.json');
     let state: Settings | undefined;
-    const existingState = mode === 'auto' || (!mode && config.TOKEN_FILE === join(directory, 'service.token'))
+    const existingState = !production && (mode === 'auto' || (!mode && config.TOKEN_FILE === join(directory, 'service.token')))
         ? await optionalRead(stateFile) : undefined;
     if (existingState !== undefined) {
         await privateDirectory(directory);
@@ -200,7 +209,6 @@ async function prepareSourceSecretsLocked(
     }
     if (mode === 'auto') {
         if (process.platform === 'win32' || process.getuid?.() === undefined) throw new Error('Local vault setup requires macOS or Linux. Use the managed Docker installation.');
-        if (env.NODE_ENV === 'production') throw new Error('Automatic same-user vault setup is for source development. Attach a separately provisioned vault with bun run setup:secrets --manual for production.');
         // Partial external settings must never be replaced by a fresh local vault.
         if (state
             ? fields.some(field => config[field] && config[field] !== state![field])
@@ -209,7 +217,7 @@ async function prepareSourceSecretsLocked(
         }
         if (!state) {
             // Check the provider's qualified runtime before creating the custody lock directory.
-            await execute('bun', ['--no-env-file', join(dirname(clientEntry), 'cli.js'), 'init', '--help'],
+            await execute('bun', ['--config=/dev/null', '--no-env-file', join(dirname(clientEntry), 'cli.js'), 'init', '--help'],
                 { env: { PATH: env.PATH, HOME: env.HOME }, timeout: 10_000, maxBuffer: 64 * 1024 });
             await mkdir(join(vaultRoot, '.or3'), { mode: 0o700 }).catch(error => { if (error.code !== 'EEXIST') throw error; });
             // Exclusive creation is the initialization lock. An incomplete directory is never reset.
@@ -220,7 +228,7 @@ async function prepareSourceSecretsLocked(
             }
             const socketDir = join(await realpath(tmpdir()), `or3-vault-${process.getuid!()}-${createHash('sha256').update(vaultRoot).digest('hex').slice(0, 16)}`);
             await privateDirectory(socketDir);
-            const result = await execute('bun', ['--no-env-file', join(dirname(clientEntry), 'cli.js'), 'init',
+            const result = await execute('bun', ['--config=/dev/null', '--no-env-file', join(dirname(clientEntry), 'cli.js'), 'init',
                 '--vault-dir', join(directory, 'vault'), '--key-file', join(directory, 'master.key'), '--operator-file', join(directory, 'operator.token')],
             { env: { PATH: env.PATH, HOME: env.HOME }, timeout: 30_000, maxBuffer: 64 * 1024 });
             state = { PROVIDER: 'or3-secrets', SOCKET_PATH: join(socketDir, 'api.sock'), TOKEN_FILE: join(directory, 'service.token'),
@@ -247,7 +255,7 @@ async function prepareSourceSecretsLocked(
         return { env: { ...env, ...environmentSettings(config) }, close: noop };
     } catch { /* A token/identity failure alone never authorizes removing a socket. */ }
     await recoverStaleSocket(config.SOCKET_PATH);
-    const child = spawn('bun', ['--no-env-file', join(dirname(clientEntry), 'cli.js'), 'serve', '--vault-dir', join(directory, 'vault'),
+    const child = spawn('bun', ['--config=/dev/null', '--no-env-file', join(dirname(clientEntry), 'cli.js'), 'serve', '--vault-dir', join(directory, 'vault'),
         '--key-file', join(directory, 'master.key'), '--socket', config.SOCKET_PATH],
     { env: { PATH: env.PATH, HOME: env.HOME }, stdio: ['ignore', 'pipe', 'pipe'] });
     let stderr = '';
@@ -284,28 +292,60 @@ async function prepareSourceSecretsLocked(
         });
         const operator = clientFor(createClient, config, join(directory, 'operator.token'));
         const renew = async () => {
-            const current = await optionalRead(config.TOKEN_FILE);
-            if (current !== undefined) {
-                const stat = await lstat(config.TOKEN_FILE);
-                if (!stat.isFile() || stat.uid !== process.getuid!() || (stat.mode & 0o777) !== 0o600 || stat.nlink !== 1) throw new Error('Unsafe local service token file.');
+            const temporary = join(directory, 'service-renewal.token');
+            // Older launchers staged each issuance under a fresh UUID.
+            const staged = (await readdir(directory))
+                .filter(name => name === 'service-renewal.token' || /^service-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.tmp$/.test(name))
+                .map(name => join(directory, name));
+            const priorIds = new Set<string>();
+            for (const path of [config.TOKEN_FILE, ...staged]) {
+                const stat = await lstat(path).catch(error => {
+                    if (path === config.TOKEN_FILE && error.code === 'ENOENT') return undefined;
+                    throw error;
+                });
+                if (!stat) continue;
+                if (!stat.isFile() || stat.uid !== process.getuid!() || (stat.mode & 0o777) !== 0o600 || stat.nlink !== 1 || stat.size > 256) throw new Error('Unsafe local service token file.');
+                const current = await readFile(path, 'utf8');
+                if (path !== config.TOKEN_FILE && current === '') continue;
+                const id = /^ors1\.([a-f0-9]{32})\.[A-Za-z0-9_-]{43}$/.exec(current.trim())?.[1];
+                if (!id) throw new Error('Invalid local service token file.');
+                priorIds.add(id);
             }
+            for (const id of priorIds) await operator.revokeToken(id);
+            for (const path of staged) await rm(path);
             const issued = await operator.issueToken({ kind: 'service', namespace: config.NAMESPACE, capabilities: ['metadata', 'read', 'write', 'delete'], expiresInSeconds: 7 * 86400 });
-            const temporary = join(directory, `service-${randomUUID()}.tmp`);
             try {
                 await writeFile(temporary, issued.token + '\n', { mode: 0o600, flag: 'wx' });
                 await clientFor(createClient, { ...config, TOKEN_FILE: temporary }).status();
                 await rename(temporary, config.TOKEN_FILE);
-            } finally { await rm(temporary, { force: true }); }
-            const previousId = current?.trim().match(/^ors1\.([a-f0-9]{32})\./)?.[1];
-            if (previousId) await operator.revokeToken(previousId);
+            } catch (error) {
+                await operator.revokeToken(issued.meta.id);
+                throw error;
+            }
         };
         await renew();
         await verify(createClient, config);
         if (mode) await persist(config);
         Object.assign(env, environmentSettings(config));
-        renewal = setInterval(() => { void renew().catch(() => console.error('Local vault token renewal failed. Restart the source launcher to recheck custody.')); }, 86400_000);
+        if (child.exitCode !== null || child.signalCode !== null) throw new Error('Local vault exited during startup.');
+        const acquire = launcherLock(dirname(config.SOCKET_PATH));
+        const renewWhileRunning = async () => {
+            // Fence renewal against another launch or shutdown, including a successor after a crash.
+            const lease = await acquire();
+            try {
+                if (!closing && child.exitCode === null && child.signalCode === null) await renew();
+            } finally { await lease.release(); }
+        };
+        renewal = setInterval(() => { void renewWhileRunning().catch(() => {
+            clearInterval(renewal);
+            console.error('Local vault token renewal failed. Stopping the vault; restart the source launcher to recheck custody.');
+            child.kill('SIGTERM');
+        }); }, 86400_000);
         renewal.unref();
-        child.once('exit', () => { if (!closing) console.error('Local secret vault stopped unexpectedly. Personal secret operations fail closed; restart the source launcher.'); });
+        child.once('exit', () => {
+            clearInterval(renewal);
+            if (!closing) console.error('Local secret vault stopped unexpectedly. Personal secret operations fail closed; restart the source launcher.');
+        });
         console.log('Local development vault ready. Keep .or3/secrets backed up; do not delete its master key.');
         return { env, close };
     } catch (error) { await close(); throw error; }
