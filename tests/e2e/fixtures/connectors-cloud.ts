@@ -258,7 +258,7 @@ export function startCloudConnectorFixture(control: string, vault: (action: stri
                 contentType: request.headers.get('content-type'), hasAuthorization: request.headers.has('authorization') });
             return Response.json({ mediaId: 'MEDIA_' + uploads.length });
         }
-        if (url.pathname === '/thumbnails/page-1.png' && request.method === 'GET')
+        if (url.pathname === '/thumbnails/page-1.png' && url.searchParams.get('signature') === 'fixture-preview' && request.method === 'GET')
             return new Response(new Uint8Array(thumbnailPng), { headers: { 'content-type': 'image/png' } });
         if (url.pathname === '/mcp-files' && request.method === 'POST') {
             mcpRequests++;
@@ -275,7 +275,7 @@ export function startCloudConnectorFixture(control: string, vault: (action: stri
             }
             if (method === 'tools/call' && params.name === designPages.name)
                 result = { content: [{ type: 'text', text: JSON.stringify({ pages: [
-                    { index: 1, thumbnail: { url: origin + '/thumbnails/page-1.png', width: 240, height: 135 } },
+                    { index: 1, thumbnail: { url: origin + '/thumbnails/page-1.png?signature=fixture-preview', width: 240, height: 135 } },
                     { index: 2, thumbnail: { url: origin + '/thumbnails/missing.png', width: 240, height: 135 } },
                 ] }) }] };
             if (method === 'tools/call' && params.name === previewDesign.name)
