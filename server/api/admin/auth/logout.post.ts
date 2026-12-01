@@ -6,7 +6,7 @@
  */
 import { defineEventHandler, createError, getCookie } from 'h3';
 import { clearAdminCookie } from '../../../admin/auth/jwt';
-import { isAdminEnabled } from '../../../utils/admin/is-admin-enabled';
+import { requireAdminEnabled } from '../../../utils/admin/is-admin-enabled';
 
 /**
  * POST /api/admin/auth/logout
@@ -22,13 +22,7 @@ import { isAdminEnabled } from '../../../utils/admin/is-admin-enabled';
  * - Logs cookie presence before clearing for audit/diagnostic purposes.
  */
 export default defineEventHandler(async (event) => {
-    // Admin must be enabled
-    if (!isAdminEnabled(event)) {
-        throw createError({
-            statusCode: 404,
-            statusMessage: 'Not Found',
-        });
-    }
+    requireAdminEnabled(event);
 
     // Only POST allowed
     if (event.method !== 'POST') {

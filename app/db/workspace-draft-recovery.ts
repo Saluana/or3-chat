@@ -46,22 +46,27 @@ export async function commitDraftVersion(db: Or3DB, input: {
         const conflict = input.baseline !== undefined
             ? !equal(input.baseline, { canonical, state })
             : canonical !== null;
-        const versions = (await db.workspace_draft_versions.where('account_key').equals(input.account).toArray())
-            .filter(row => row.kind === 'version');
         const additions: WorkspaceDraftVersionRow[] = [];
         // An old application may write canonical without a writer head. Never drop it.
-        if (canonical && !versions.some(row => row.tab_id === input.tab && equal(row.draft, canonical.draft))) {
-            additions.push({ id: draftVersionId(input.account, input.tab, archiveWriter), account_key: input.account,
-                tab_id: input.tab, writer_id: archiveWriter, sequence: 0, kind: 'version',
-                updated_at: canonical.updated_at, draft: canonical.draft });
+        if (canonical) {
+            const matchesCanonical = (row: WorkspaceDraftVersionRow) => row.kind === 'version'
+                && row.account_key === input.account && row.tab_id === input.tab && equal(row.draft, canonical.draft);
+            const archived = (own && matchesCanonical(own)) || await db.workspace_draft_versions
+                .where('[account_key+tab_id]').equals([input.account, input.tab]).and(matchesCanonical).first();
+            if (!archived) {
+                additions.push({ id: draftVersionId(input.account, input.tab, archiveWriter), account_key: input.account,
+                    tab_id: input.tab, writer_id: archiveWriter, sequence: 0, kind: 'version',
+                    updated_at: canonical.updated_at, draft: canonical.draft });
+            }
         }
         // Empty composers persist null sequence floors. They protect against stale
         // retries, but must not consume the capacity reserved for unsent content.
-        const contentVersions = versions.filter(row => row.draft !== null).length;
         const addedContent = additions.length + (input.draft ? 1 : 0)
             - (own?.kind === 'version' && own.draft !== null ? 1 : 0);
-        if (addedContent > 0 && contentVersions + addedContent > MAX_VERSIONS) {
-            throw new DraftVersionCapacityError();
+        if (addedContent > 0) {
+            const versions = await db.workspace_draft_versions.where('account_key').equals(input.account).toArray();
+            const contentVersions = versions.filter(row => row.kind === 'version' && row.draft !== null).length;
+            if (contentVersions + addedContent > MAX_VERSIONS) throw new DraftVersionCapacityError();
         }
         // Sharing file_meta with deletion serializes publication of attachment refs.
         // Missing bytes remain hash/name evidence and are reported by the loader.

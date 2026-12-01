@@ -81,56 +81,16 @@ export const OR3_PLUGIN_V2_GRANT_REGISTRY: readonly Or3PluginV2GrantQualificatio
                 TRUSTED_PLUGIN_GRANT_DESCRIPTIONS['chat.tool.card.embed'],
         },
         { grant: 'tools.register.client', status: 'qualified', registration: {kind: 'test', id: 'portable-tools.workspace-grant-and-teardown'} },
-        {
-            grant: 'ui.dashboard.register',
-            status: 'qualified',
-            registration: {
-                kind: 'event',
-                event: UI_CONTRIBUTE_EVENT,
-                slot: 'dashboard',
-            },
-        },
-        {
-            grant: 'ui.command-palette.register',
-            status: 'qualified',
-            registration: {
-                kind: 'event',
-                event: UI_CONTRIBUTE_EVENT,
-                slot: 'command-palette',
-            },
-        },
-        {
-            grant: 'settings.read',
-            status: 'qualified',
-            registration: {
-                kind: 'rpc',
-                methods: sdkMethodsForGrant('settings.read'),
-            },
-        },
-        {
-            grant: 'settings.write',
-            status: 'qualified',
-            registration: {
-                kind: 'rpc',
-                methods: sdkMethodsForGrant('settings.write'),
-            },
-        },
-        {
-            grant: 'storage.read',
-            status: 'qualified',
-            registration: {
-                kind: 'rpc',
-                methods: sdkMethodsForGrant('storage.read'),
-            },
-        },
-        {
-            grant: 'storage.write',
-            status: 'qualified',
-            registration: {
-                kind: 'rpc',
-                methods: sdkMethodsForGrant('storage.write'),
-            },
-        },
+        ...(['dashboard', 'command-palette'] as const).map((slot) => ({
+            grant: `ui.${slot}.register`,
+            status: 'qualified' as const,
+            registration: { kind: 'event' as const, event: UI_CONTRIBUTE_EVENT, slot },
+        })),
+        ...['settings.read', 'settings.write', 'storage.read', 'storage.write'].map((grant) => ({
+            grant,
+            status: 'qualified' as const,
+            registration: { kind: 'rpc' as const, methods: sdkMethodsForGrant(grant) },
+        })),
         {
             grant: 'network.http',
             status: 'qualified',

@@ -163,14 +163,13 @@ async function loadMessagesInDb(id: string, db: Or3DB): Promise<MultiPaneMessage
     const msgs = await db.messages
         .where('[thread_id+index]')
         .between([id, Dexie.minKey], [id, Dexie.maxKey])
-        .filter((m) => !m.deleted)
         .toArray();
 
     const validRows: DbMessageRow[] = [];
     let skippedCount = 0;
 
     for (const msg of msgs) {
-        // Fast structural validation
+        // Validate stored rows, then filter tombstones in the same bulk pass.
         if (!isValidMessageRow(msg)) {
             skippedCount++;
             if (import.meta.dev) {
@@ -182,7 +181,7 @@ async function loadMessagesInDb(id: string, db: Or3DB): Promise<MultiPaneMessage
             continue;
         }
 
-        validRows.push(msg);
+        if (!msg.deleted) validRows.push(msg);
     }
 
     validRows.sort((left, right) =>
@@ -194,31 +193,33 @@ async function loadMessagesInDb(id: string, db: Or3DB): Promise<MultiPaneMessage
     const visibleRows = projectAnswerVersionRows(validRows);
     // Pane seeds skip the controller's history reload. Reconcile their
     // separate tool rows through the same canonical projection first.
-    const canonicalById = new Map(
+    const hasToolCalls = visibleRows.some(row => Array.isArray(row.data?.tool_calls) && row.data.tool_calls.length > 0);
+    const canonicalById = hasToolCalls ? new Map(
         projectTranscriptForOpenRouter(
             storedMessagesToCanonicalTranscript(visibleRows)
         ).map((message) => [message.id, message])
-    );
+    ) : undefined;
     const result: MultiPaneMessage[] = [];
     for (const row of visibleRows) {
-        const canonicalCalls = canonicalById.get(row.id)?.data?.tool_calls;
-        const storedCalls = new Map<string, Record<string, unknown>>();
-        const rawCalls: unknown = row.data?.tool_calls;
-        if (Array.isArray(rawCalls)) {
-            for (const rawCall of rawCalls as unknown[]) {
-                if (!rawCall || typeof rawCall !== 'object' || Array.isArray(rawCall)) continue;
-                const call = rawCall as Record<string, unknown>;
-                if (typeof call.id === 'string' && call.id) storedCalls.set(call.id, call);
+        const canonicalCalls = canonicalById?.get(row.id)?.data?.tool_calls;
+        let data = row.data;
+        if (Array.isArray(canonicalCalls) && canonicalCalls.length) {
+            const storedCalls = new Map<string, Record<string, unknown>>();
+            const rawCalls: unknown = data?.tool_calls;
+            if (Array.isArray(rawCalls)) {
+                for (const rawCall of rawCalls as unknown[]) {
+                    if (!rawCall || typeof rawCall !== 'object' || Array.isArray(rawCall)) continue;
+                    const call = rawCall as Record<string, unknown>;
+                    if (typeof call.id === 'string' && call.id) storedCalls.set(call.id, call);
+                }
             }
-        }
-        // Keep presentation/plugin metadata by stable ID. Canonical result,
-        // error and status must override stale embedded execution fields.
-        const data = Array.isArray(canonicalCalls) && canonicalCalls.length
-            ? { ...row.data, tool_calls: canonicalCalls.map((call) => ({
+            // Keep presentation/plugin metadata by stable ID. Canonical result,
+            // error and status must override stale embedded execution fields.
+            data = { ...data, tool_calls: canonicalCalls.map((call) => ({
                 ...(call.id ? storedCalls.get(call.id) : undefined),
                 ...call,
-            })) }
-            : row.data;
+            })) };
+        }
         const content = deriveMessageContent({
             content: row.content,
             data,

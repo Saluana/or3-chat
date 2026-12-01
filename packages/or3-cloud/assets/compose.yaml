@@ -100,9 +100,9 @@ services:
     read_only: true
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
-    # The confined supervisor provisions identities and atomically renews the
-    # app-owned token. Actual vault CLI/service processes run as UID 1000.
-    cap_add: [CHOWN, FOWNER, DAC_OVERRIDE, SETUID, SETGID]
+    # The supervisor provisions credentials and signals its UID 1000 child
+    # during shutdown or a failed renewal.
+    cap_add: [CHOWN, FOWNER, DAC_OVERRIDE, SETUID, SETGID, KILL]
     tmpfs: [/tmp:size=16m]
     volumes:
       - or3-vault-data:/vault-data

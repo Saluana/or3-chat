@@ -1,3 +1,5 @@
+import { selectorStyles } from '../../_shared/selector-styles';
+
 // ChatGPT-style button config: minimal, borderless, round
 const chatInputButtonConfig = {
     variant: 'ghost' as const,
@@ -79,151 +81,109 @@ export const chatOverrides = {
     },
 };
 
-export const chatCssSelectors = {
+export const chatCssSelectors = selectorStyles({
     '#btn-reasoning-toggle': {
-        style: {
-            backgroundColor: 'var(--md-surface-hover)',
-            border: 'none',
-            borderRadius: 'var(--md-border-radius-small, var(--md-border-radius))',
-        },
+        backgroundColor: 'var(--md-surface-hover)',
+        border: 'none',
+        borderRadius: 'var(--md-border-radius-small, var(--md-border-radius))',
     },
     '#btn-reasoning-toggle:hover': {
-        style: {
-            backgroundColor: 'var(--md-surface-active)',
-        },
+        backgroundColor: 'var(--md-surface-active)',
     },
     '.reasoning-box': {
-        style: {
-            background: 'var(--md-surface-hover)',
-            border: 'none',
-            borderRadius: 'var(--md-border-radius-small, var(--md-border-radius))',
-        },
+        background: 'var(--md-surface-hover)',
+        border: 'none',
+        borderRadius: 'var(--md-border-radius-small, var(--md-border-radius))',
     },
     '.cm-text-user': {
-        style: {
-            color: 'var(--md-on-surface)',
-        },
+        color: 'var(--md-on-surface)',
     },
     '.cm-action-group': {
-        style: {
-            backgroundColor: 'transparent',
-            border: '0',
-            boxShadow: 'none',
-        },
+        backgroundColor: 'transparent',
+        border: '0',
+        boxShadow: 'none',
     },
     '.chat-container-root:not(:last-child)': {
-        style: {
-            borderRight: 'var(--md-border-width-subtle, var(--md-border-width)) solid var(--md-border-color)',
-        },
+        borderRight: 'var(--md-border-width-subtle, var(--md-border-width)) solid var(--md-border-color)',
     },
     '.chat-container-root:not(:first-child)': {
-        style: {
-            borderTop: 'var(--md-border-width-subtle, var(--md-border-width)) solid var(--md-border-color) !important',
-        },
+        borderTop: 'var(--md-border-width-subtle, var(--md-border-width)) solid var(--md-border-color) !important',
     },
     '.cm-assistant': {
-        style: {
-            backgroundColor: 'transparent',
-        },
+        backgroundColor: 'transparent',
     },
     '.chat-settings-switch': {
-        style: {
-            height: '32px',
-        },
+        height: '32px',
     },
     '#btn-collapse-attachments': {
-        style: {
-            backgroundColor: 'transparent !important',
-            color: 'var(--md-on-surface-variant) !important',
-            cursor: 'pointer',
-        },
+        backgroundColor: 'transparent !important',
+        color: 'var(--md-on-surface-variant) !important',
+        cursor: 'pointer',
     },
     '.tool-call-indicator': {
-        style: {
-            backgroundColor: 'transparent',
-            border: 'none',
-            overflow: 'visible',
-            boxShadow: 'none',
-            marginTop: '8px',
-            marginBottom: '8px',
-        },
+        backgroundColor: 'transparent',
+        border: 'none',
+        overflow: 'visible',
+        boxShadow: 'none',
+        marginTop: '8px',
+        marginBottom: '8px',
     },
     '.tool-call-indicator-details': {
-        style: {
-            background: 'transparent !important',
-            border: 'none !important',
-        },
+        background: 'transparent !important',
+        border: 'none !important',
     },
     '.tool-call-indicator-summary': {
-        style: {
-            background: 'transparent !important',
-            padding: '4px 0',
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-        },
+        background: 'transparent !important',
+        padding: '4px 0',
+        cursor: 'pointer',
+        display: 'flex',
+        alignItems: 'center',
+        gap: '8px',
     },
     '.tool-call-indicator-summary:hover': {
-        style: {
-            color: 'var(--md-on-surface) !important',
-        },
+        color: 'var(--md-on-surface) !important',
     },
     '.tool-call-expanded-content': {
-        style: {
-            borderTop: 'none',
-            backgroundColor: 'transparent',
-        },
+        borderTop: 'none',
+        backgroundColor: 'transparent',
     },
     '.retro-tool-call-content': {
-        style: {
-            backgroundColor: 'var(--md-surface-hover) !important',
-            border: 'none !important',
-            borderRadius: 'var(--md-border-radius-small, var(--md-border-radius)) !important',
-            fontFamily: 'var(--font-mono) !important',
-            fontSize: '12px !important',
-            padding: '12px !important',
-            margin: '8px 0 !important',
-            overflowX: 'auto',
-            color: 'var(--md-on-surface)',
-        },
+        backgroundColor: 'var(--md-surface-hover) !important',
+        border: 'none !important',
+        borderRadius: 'var(--md-border-radius-small, var(--md-border-radius)) !important',
+        fontFamily: 'var(--font-mono) !important',
+        fontSize: '12px !important',
+        padding: '12px !important',
+        margin: '8px 0 !important',
+        overflowX: 'auto',
+        color: 'var(--md-on-surface)',
     },
     '.tool-call-header-text': {
-        style: {
-            color: 'var(--md-on-surface)',
-            fontSize: '14px',
-            fontWeight: '500',
-        },
+        color: 'var(--md-on-surface)',
+        fontSize: '14px',
+        fontWeight: '500',
     },
     '.tool-call-header-text:nth-of-type(2)': {
-        style: {
-            fontSize: '12px !important',
-            fontWeight: '500',
-            textTransform: 'none',
-            letterSpacing: 'normal',
-            backgroundColor: 'var(--md-surface-active)',
-            color: 'var(--md-on-surface) !important',
-            padding: '2px 8px',
-            borderRadius: '999px',
-            border: 'none',
-        },
+        fontSize: '12px !important',
+        fontWeight: '500',
+        textTransform: 'none',
+        letterSpacing: 'normal',
+        backgroundColor: 'var(--md-surface-active)',
+        color: 'var(--md-on-surface) !important',
+        padding: '2px 8px',
+        borderRadius: '999px',
+        border: 'none',
     },
     '.tool-call-indicator-summary-icon': {
-        style: {
-            color: 'var(--md-on-surface-variant) !important',
-            display: 'flex',
-            alignItems: 'center',
-        },
+        color: 'var(--md-on-surface-variant) !important',
+        display: 'flex',
+        alignItems: 'center',
     },
     '.tool-call-indicator-summary-icon .iconify': {
-        style: {
-            color: 'var(--md-on-surface-variant) !important',
-        },
+        color: 'var(--md-on-surface-variant) !important',
     },
     // Expanded tool output sits on the caption step like the other detail text.
     '.tool-call-detail-value': {
-        style: {
-            fontSize: '12px',
-        },
+        fontSize: '12px',
     },
-};
+});

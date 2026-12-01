@@ -64,13 +64,13 @@ FROM --platform=$BUILDPLATFORM node:24-bookworm-slim@sha256:55fb5f5a527ea2c5c4a9
 WORKDIR /app
 ARG OR3_DOCKER_PROFILE=basic-sqlite-fs
 ENV OR3_DOCKER_PROFILE=$OR3_DOCKER_PROFILE
-COPY package.json package-lock.json package-lock.clerk-sqlite-s3.json ./
+COPY package.json package-lock.json package-lock.clerk-sqlite-s3.overlay.json ./
 COPY packages/create-or3-chat/first-party-versions.json ./packages/create-or3-chat/first-party-versions.json
-COPY scripts/docker/prepare-manifest.mjs ./scripts/docker/prepare-manifest.mjs
+COPY scripts/docker/prepare-manifest.mjs scripts/docker/profile-lock.mjs ./scripts/docker/
 COPY scripts/release/check-lock-drift.mjs ./scripts/release/check-lock-drift.mjs
 RUN node scripts/docker/prepare-manifest.mjs package.json && \
-    node scripts/release/check-lock-drift.mjs && \
-    if [ "$OR3_DOCKER_PROFILE" = clerk-sqlite-s3 ]; then cp package-lock.clerk-sqlite-s3.json package-lock.json; fi && \
+    node scripts/release/check-lock-drift.mjs --emit-lock > /tmp/qualified-package-lock.json && \
+    mv /tmp/qualified-package-lock.json package-lock.json && \
     npm pkg set version=0.0.0-docker-dependencies && \
     node -e 'const fs=require("node:fs");const p="package-lock.json";const lock=JSON.parse(fs.readFileSync(p,"utf8"));lock.version="0.0.0-docker-dependencies";lock.packages[""].version=lock.version;fs.writeFileSync(p,JSON.stringify(lock,null,2)+"\n")'
 

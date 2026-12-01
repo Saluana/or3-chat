@@ -1,8 +1,6 @@
 import { computed, type Ref } from 'vue';
 import type { Editor } from '@tiptap/vue-3';
-import { createRegistry } from '../_registry';
-import { getContributionSurfaceSelection } from '~/composables/plugins/contribution-surface-selection';
-import { getContributionSurfaceKernel } from '~/composables/plugins/contribution-surface-kernel';
+import { createSelectedRegistry } from '~/utils/plugins/selected-registry';
 import { getPluginGateDecision } from '~/utils/plugins/access-gate';
 import type { PluginGatePolicy } from '~~/shared/plugins/access-policy';
 
@@ -66,19 +64,9 @@ export interface EditorToolbarButton {
     visible?: (editor: Editor) => boolean;
 }
 
-const registry = createRegistry<EditorToolbarButton>(
-    '__or3EditorToolbarRegistry'
+const registry = createSelectedRegistry<EditorToolbarButton>(
+    'editor-toolbar', '__or3EditorToolbarRegistry',
 );
-const v2Kernel = getContributionSurfaceKernel<EditorToolbarButton>('editor-toolbar', {
-    getId: (button) => button.id,
-    normalize: (button) => Object.freeze({ ...button }),
-    compare: (left, right) =>
-        (left.order ?? 200) - (right.order ?? 200) || left.id.localeCompare(right.id),
-});
-
-function useV2Surface(): boolean {
-    return getContributionSurfaceSelection().isSelected('editor-toolbar');
-}
 
 /**
  * Register or replace an editor toolbar button.
@@ -96,9 +84,7 @@ function useV2Surface(): boolean {
  * - Preventing id collisions across plugins
  */
 export function registerEditorToolbarButton(button: EditorToolbarButton) {
-    return useV2Surface()
-        ? v2Kernel.registry.registerLegacy({ value: button })
-        : registry.register(button);
+    return registry.register(button);
 }
 
 /**
@@ -117,8 +103,7 @@ export function registerEditorToolbarButton(button: EditorToolbarButton) {
  * - Cleaning up editor UI that already rendered the button
  */
 export function unregisterEditorToolbarButton(id: string) {
-    if (useV2Surface()) v2Kernel.registry.unregisterLegacy(id);
-    else registry.unregister(id);
+    registry.unregister(id);
 }
 
 /**
@@ -139,7 +124,7 @@ export function unregisterEditorToolbarButton(id: string) {
  * - Handling editor initialization timing
  */
 export function useEditorToolbarButtons(editorRef: Ref<Editor | null>) {
-    const allButtons = useV2Surface() ? v2Kernel.items : registry.useItems();
+    const allButtons = registry.useItems();
     return computed(() => {
         const editor = editorRef.value;
         if (!editor) return [];
@@ -180,7 +165,7 @@ export function useEditorToolbarButtons(editorRef: Ref<Editor | null>) {
  * - Providing reactive updates
  */
 export function listRegisteredEditorToolbarButtonIds(): string[] {
-    return useV2Surface() ? [...v2Kernel.registry.listLegacyIds()] : registry.listIds();
+    return registry.listIds();
 }
 
 // Note: Core (built-in) toolbar buttons remain hard-coded in DocumentEditor.vue;

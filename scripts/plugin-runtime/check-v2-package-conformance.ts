@@ -1,18 +1,12 @@
-import { existsSync, readFileSync } from 'node:fs';
-import { basename, relative, resolve } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { basename, resolve } from 'node:path';
 import ts from 'typescript';
 import { CORE_NUXT_AUTO_IMPORTS } from '../../packages/plugin-sdk/src/conformance-rules';
 import {
-    composeV2Conformance,
-    evaluateV2Conformance,
-    readPortableJson,
-    type V2ConformanceIssue,
-    type V2ConformanceIssueCode,
-    type V2ConformanceModule,
+    checkV2PackageConformance as reviewPackage,
+    type ConformanceReviewMode,
     type V2ConformanceResult,
-} from '../../packages/plugin-sdk/src/conformance-engine';
-import { PACKAGE_POLICY_FILE, PACKAGE_SETUP_FILE } from '../../packages/plugin-sdk/src/profile';
-import { listArtifactFiles, listPackageFiles, posix } from './cli/shared';
+} from '../../packages/plugin-sdk/src/cli/conformance';
 
 /**
  * OR3 host reviewer for Plugin Runtime V2 packages.
@@ -29,19 +23,9 @@ import { listArtifactFiles, listPackageFiles, posix } from './cli/shared';
  * exclusions cannot hide shipped code from the gate.
  */
 
-export type { V2ConformanceIssue, V2ConformanceIssueCode, V2ConformanceResult };
-
-export type ConformanceReviewMode = 'source' | 'artifact';
-
-const CODE_FILE = /\.[cm]?[jt]sx?$/;
-
-function readJsonOrNull(path: string): unknown | null {
-    try {
-        return JSON.parse(readFileSync(path, 'utf8')) as unknown;
-    } catch {
-        return null;
-    }
-}
+export type {
+    ConformanceReviewMode, V2ConformanceIssue, V2ConformanceIssueCode, V2ConformanceResult,
+} from '../../packages/plugin-sdk/src/cli/conformance';
 
 function autoImportNames(repoRoot: string): ReadonlySet<string> {
     const names = new Set(CORE_NUXT_AUTO_IMPORTS);
@@ -168,60 +152,20 @@ function autoImportUses(
     return [...found];
 }
 
-/**
- * Derives per-module facts with the TypeScript parser. `source` mode applies the
- * packer's exclusions (the directory is about to be packaged); `artifact` mode
- * scans every code file present.
- */
-function collectV2ModuleGraph(
-    root: string,
-    mode: ConformanceReviewMode,
-    banned: ReadonlySet<string>
-): V2ConformanceModule[] {
-    let files: string[];
-    try {
-        files =
-            mode === 'artifact'
-                ? listArtifactFiles(root)
-                : listPackageFiles(root, { shippableOnly: true });
-    } catch {
-        return [];
-    }
-    return files
-        .filter((file) => CODE_FILE.test(file) || file.endsWith('.css'))
-        .map((file) => {
-            const source = readFileSync(file, 'utf8');
-            const sourceFile = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
-            return {
-                path: posix(relative(root, file)),
-                source,
-                specifiers: moduleSpecifiers(sourceFile),
-                autoImportUses: autoImportUses(sourceFile, banned),
-            };
-        });
-}
-
 export async function checkV2PackageConformance(
     packageRoot: string,
     options: { repoRoot?: string; mode?: ConformanceReviewMode } = {}
 ): Promise<V2ConformanceResult> {
-    const root = resolve(packageRoot);
     const repoRoot = options.repoRoot ?? resolve(import.meta.dirname, '../..');
-    const policyPath = resolve(root, PACKAGE_POLICY_FILE);
-    const setupPath = resolve(root, PACKAGE_SETUP_FILE);
     const banned = autoImportNames(repoRoot);
-    const decision = evaluateV2Conformance({
-        manifest: readJsonOrNull(resolve(root, 'or3.manifest.json')),
-        packageJson: readJsonOrNull(resolve(root, 'package.json')),
-        moduleGraph: collectV2ModuleGraph(root, options.mode ?? 'source', banned),
+    return reviewPackage(packageRoot, options, {
         bannedAutoImports: banned,
-        sdkVersion: sdkVersion(repoRoot),
-        policy: readPortableJson(policyPath),
-        setup: readPortableJson(setupPath),
-        shipsPolicy: existsSync(policyPath),
-        shipsSetup: existsSync(setupPath),
+        sdkVersion: () => sdkVersion(repoRoot),
+        analyze(file, source) {
+            const parsed = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+            return { specifiers: moduleSpecifiers(parsed), autoImportUses: autoImportUses(parsed, banned) };
+        },
     });
-    return composeV2Conformance(root, decision);
 }
 
 if (import.meta.main) {

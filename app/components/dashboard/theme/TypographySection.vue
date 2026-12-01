@@ -19,13 +19,13 @@
         </div>
 
         <div class="typography-grid">
-            <label class="typography-field">
-                <span id="theme-body-font-label">Body font</span>
+            <label v-for="field in fontFields" :key="field.key" class="typography-field">
+                <span :id="`${field.id}-label`">{{ field.label }}</span>
                 <select
-                    :value="bodyFontChoice"
-                    aria-labelledby="theme-body-font-label"
-                    aria-describedby="theme-body-font-help"
-                    @change="setFontChoice('bodyFont', $event)"
+                    :value="overrides.typography?.[field.key] ?? legacyFontChoice"
+                    :aria-labelledby="`${field.id}-label`"
+                    :aria-describedby="`${field.id}-help`"
+                    @change="setFontChoice(field.key, $event)"
                 >
                     <option
                         v-for="option in USER_FONT_OPTIONS"
@@ -35,26 +35,7 @@
                         {{ option.label }}
                     </option>
                 </select>
-                <small id="theme-body-font-help">{{ descriptions.bodyFont }}</small>
-            </label>
-
-            <label class="typography-field">
-                <span id="theme-heading-font-label">Heading font</span>
-                <select
-                    :value="headingFontChoice"
-                    aria-labelledby="theme-heading-font-label"
-                    aria-describedby="theme-heading-font-help"
-                    @change="setFontChoice('headingFont', $event)"
-                >
-                    <option
-                        v-for="option in USER_FONT_OPTIONS"
-                        :key="option.value"
-                        :value="option.value"
-                    >
-                        {{ option.label }}
-                    </option>
-                </select>
-                <small id="theme-heading-font-help">{{ descriptions.headingFont }}</small>
+                <small :id="`${field.id}-help`">{{ descriptions[field.key] }}</small>
             </label>
 
             <label class="typography-field">
@@ -111,9 +92,7 @@ import type {
 } from '~/core/theme/user-overrides-types';
 import { useUserThemeOverrides } from '~/core/theme/useUserThemeOverrides';
 
-const themeApi = useUserThemeOverrides();
-const overrides = themeApi.overrides;
-const set = themeApi.set;
+const { overrides, set } = useUserThemeOverrides();
 const descriptions = APPEARANCE_SETTING_DESCRIPTIONS.typography;
 
 // Without an override, show the size the active theme actually renders.
@@ -133,12 +112,10 @@ const localBaseFontPx = ref(
 const legacyFontChoice = computed<UserFontChoice>(() =>
     overrides.value.typography?.useSystemFont ? 'system' : 'theme'
 );
-const bodyFontChoice = computed(
-    () => overrides.value.typography?.bodyFont ?? legacyFontChoice.value
-);
-const headingFontChoice = computed(
-    () => overrides.value.typography?.headingFont ?? legacyFontChoice.value
-);
+const fontFields = [
+    { key: 'bodyFont', id: 'theme-body-font', label: 'Body font' },
+    { key: 'headingFont', id: 'theme-heading-font', label: 'Heading font' },
+] as const;
 
 const uiScaleChoice = computed(
     () => overrides.value.typography?.uiScale ?? 'theme'

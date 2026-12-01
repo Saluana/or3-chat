@@ -8,6 +8,7 @@
  * are mapped to the small set of states the service and UI act on. No secret
  * ever appears in a URL.
  */
+import { z } from 'zod';
 import type { LibraryLinkConfig } from './config';
 import { canonicalJson } from '~~/shared/plugins/descriptor-key';
 import type { PluginAcquisitionReceipt } from '~~/shared/plugins/acquisition/contracts';
@@ -164,68 +165,36 @@ function parseRemoteAcquisition(value: unknown): RemoteAcquisition | null {
     };
 }
 
+const nonemptyText = z.string().min(1);
+const receiptTimestamp = z.string().refine(value => !Number.isNaN(Date.parse(value)));
+const receiptHash = z.string().regex(SHA256_PATTERN);
+const coverageKind = z.enum(['update-pass', 'plus']);
+
+const acquisitionReceiptSchema = z.object({
+    algorithm: z.literal('ed25519'),
+    keyId: z.string().regex(RECEIPT_KEY_ID_PATTERN),
+    signature: z.string().regex(BASE64URL_PATTERN),
+    payload: z.object({
+        schemaVersion: z.literal(1),
+        receiptId: z.string().regex(RECEIPT_ID_PATTERN),
+        marketplaceUserId: nonemptyText.max(80),
+        issuedAt: receiptTimestamp,
+        release: z.object({
+            releaseId: z.string().regex(RELEASE_ID_PATTERN),
+            pluginId: nonemptyText,
+            version: nonemptyText,
+            archiveSha256: receiptHash,
+            packageTreeSha256: receiptHash.nullable(),
+            manifestSha256: receiptHash.nullable(),
+            authoritySha256: receiptHash.nullable(),
+        }),
+        coverage: z.object({ kind: coverageKind, grantId: nonemptyText.max(80), until: receiptTimestamp }),
+    }),
+});
+
 function parseAcquisitionReceipt(value: unknown): PluginAcquisitionReceipt | null {
-    if (!isRecord(value) || value.algorithm !== 'ed25519') return null;
-    if (
-        typeof value.keyId !== 'string' ||
-        !RECEIPT_KEY_ID_PATTERN.test(value.keyId) ||
-        typeof value.signature !== 'string' ||
-        !BASE64URL_PATTERN.test(value.signature)
-    ) {
-        return null;
-    }
-    const payload = value.payload;
-    if (!isRecord(payload) || payload.schemaVersion !== 1) return null;
-    if (
-        typeof payload.receiptId !== 'string' ||
-        !RECEIPT_ID_PATTERN.test(payload.receiptId) ||
-        typeof payload.marketplaceUserId !== 'string' ||
-        payload.marketplaceUserId.length === 0 ||
-        payload.marketplaceUserId.length > 80 ||
-        !validTimestamp(payload.issuedAt)
-    ) {
-        return null;
-    }
-    const release = payload.release;
-    if (
-        !isRecord(release) ||
-        typeof release.releaseId !== 'string' ||
-        !RELEASE_ID_PATTERN.test(release.releaseId) ||
-        typeof release.pluginId !== 'string' ||
-        release.pluginId.length === 0 ||
-        typeof release.version !== 'string' ||
-        release.version.length === 0 ||
-        !validHash(release.archiveSha256) ||
-        !nullableHash(release.packageTreeSha256) ||
-        !nullableHash(release.manifestSha256) ||
-        !nullableHash(release.authoritySha256)
-    ) {
-        return null;
-    }
-    const coverage = payload.coverage;
-    if (
-        !isRecord(coverage) ||
-        (coverage.kind !== 'update-pass' && coverage.kind !== 'plus') ||
-        typeof coverage.grantId !== 'string' ||
-        coverage.grantId.length === 0 ||
-        coverage.grantId.length > 80 ||
-        !validTimestamp(coverage.until)
-    ) {
-        return null;
-    }
-    return value as unknown as PluginAcquisitionReceipt;
-}
-
-function validTimestamp(value: unknown): value is string {
-    return typeof value === 'string' && !Number.isNaN(Date.parse(value));
-}
-
-function validHash(value: unknown): value is `sha256-${string}` {
-    return typeof value === 'string' && SHA256_PATTERN.test(value);
-}
-
-function nullableHash(value: unknown): value is `sha256-${string}` | null {
-    return value === null || validHash(value);
+    // The signature covers the original payload, including fields added by a newer marketplace.
+    return acquisitionReceiptSchema.safeParse(value).success ? value as PluginAcquisitionReceipt : null;
 }
 
 function parseReceiptKeys(value: unknown): readonly RemoteReceiptKey[] | null {
@@ -526,78 +495,44 @@ async function readBoundedText(response: Response, limit: number): Promise<strin
     }
 }
 
-/**
- * Validate the entitlements response before it reaches a view. A structurally
- * wrong payload is refused rather than rendered as an empty Library.
- */
+const entitlementsSchema = z.object({
+    plus: z.object({
+        status: z.enum(['active', 'none', 'ended']),
+        until: z.string().nullable(),
+    }),
+    pluginCoverage: z.array(z.object({
+        pluginId: nonemptyText,
+        until: nonemptyText,
+        status: z.enum(['valid', 'refunded', 'withdrawn']),
+    })),
+    acquired: z.array(z.object({
+        releaseId: nonemptyText,
+        pluginId: nonemptyText,
+        version: nonemptyText,
+        archiveSha256: nonemptyText,
+        coverageKind,
+        coverageUntil: nonemptyText,
+        acquiredAt: nonemptyText,
+    })),
+    acquiredCursor: nonemptyText.max(200).nullable().default(null),
+    pluginCoverageCursor: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,127}$/).nullable().default(null),
+});
+
+/** Reject malformed listings and expose only the Library view fields. */
 export function parseLibraryEntitlements(value: unknown): RemoteLibraryEntitlements | null {
-    if (!isRecord(value)) return null;
-    const plus = value.plus;
-    if (!isRecord(plus) || typeof plus.status !== 'string') return null;
-    if (!['active', 'none', 'ended'].includes(plus.status)) return null;
-    if (plus.until !== null && typeof plus.until !== 'string') return null;
-
-    const coverage: { pluginId: string; until: string; status: 'valid' | 'refunded' | 'withdrawn' }[] = [];
-    if (!Array.isArray(value.pluginCoverage)) return null;
-    for (const entry of value.pluginCoverage) {
-        if (!isRecord(entry)) return null;
-        const pluginId = stringField(entry, 'pluginId');
-        const until = stringField(entry, 'until');
-        const status = entry.status;
-        if (!pluginId || !until) return null;
-        if (status !== 'valid' && status !== 'refunded' && status !== 'withdrawn') return null;
-        coverage.push({ pluginId, until, status });
-    }
-
-    const acquired: RemoteAcquiredRelease[] = [];
-    if (!Array.isArray(value.acquired)) return null;
-    for (const entry of value.acquired) {
-        if (!isRecord(entry)) return null;
-        const releaseId = stringField(entry, 'releaseId');
-        const pluginId = stringField(entry, 'pluginId');
-        const version = stringField(entry, 'version');
-        const archiveSha256 = stringField(entry, 'archiveSha256');
-        const coverageUntil = stringField(entry, 'coverageUntil');
-        const acquiredAt = stringField(entry, 'acquiredAt');
-        const coverageKind = entry.coverageKind;
-        if (!releaseId || !pluginId || !version || !archiveSha256 || !coverageUntil || !acquiredAt) {
-            return null;
-        }
-        if (coverageKind !== 'update-pass' && coverageKind !== 'plus') return null;
-        acquired.push({
-            releaseId,
-            pluginId,
-            version,
-            archiveSha256,
-            coverageKind,
-            coverageUntil,
-            acquiredAt,
-        });
-    }
-
-    const coverageCursor = value.pluginCoverageCursor;
-    if (coverageCursor !== null && coverageCursor !== undefined &&
-        (typeof coverageCursor !== 'string' || !/^[a-z0-9][a-z0-9._-]{0,127}$/.test(coverageCursor))) return null;
-    const cursor = value.acquiredCursor;
-    if (cursor !== null && cursor !== undefined &&
-        (typeof cursor !== 'string' || !cursor || cursor.length > 200)) return null;
-
-    return {
-        plus: { status: plus.status as 'active' | 'none' | 'ended', until: plus.until as string | null },
-        pluginCoverage: coverage,
-        acquired,
-        acquiredCursor: typeof cursor === 'string' ? cursor : null,
-        pluginCoverageCursor: typeof coverageCursor === 'string' ? coverageCursor : null,
-    };
+    const result = entitlementsSchema.safeParse(value);
+    return result.success ? result.data : null;
 }
 
 export function createHttpLibraryLinkTransport(
     config: Pick<LibraryLinkConfig, 'registryOrigin' | 'requestTimeoutMs'>
 ): LibraryLinkTransport {
-    async function request(
+    async function request<T>(
         path: string,
-        init: { method: 'GET' | 'POST'; body?: unknown; headers?: Record<string, string> }
-    ): Promise<TransportResult<unknown>> {
+        init: { method: 'GET' | 'POST'; body?: unknown; headers?: Record<string, string> },
+        parse: (value: unknown) => T | null,
+        invalidMessage: string
+    ): Promise<TransportResult<T>> {
         let response: Response;
         try {
             response = await fetch(`${config.registryOrigin}${path}`, {
@@ -642,47 +577,23 @@ export function createHttpLibraryLinkTransport(
                 failure: failure('invalid-response', 'The marketplace response was not valid JSON.'),
             };
         }
-        return { ok: true, value: parsed };
-    }
-
-    async function receiptKeys(): Promise<TransportResult<readonly RemoteReceiptKey[]>> {
-        const result = await request('/api/v1/catalog/trust/receipt-keys', { method: 'GET' });
-        if (!result.ok) return result;
-        const parsed = parseReceiptKeys(result.value);
-        if (!parsed) {
-            return {
-                ok: false,
-                failure: failure(
-                    'invalid-response',
-                    'The marketplace sent an unexpected receipt-key response.'
-                ),
-            };
-        }
-        return { ok: true, value: parsed };
+        const value = parse(parsed);
+        return value === null
+            ? { ok: false, failure: failure('invalid-response', invalidMessage) }
+            : { ok: true, value };
     }
 
     return {
         async start(input) {
-            const result = await request('/api/v1/connect/pairings', {
+            return request('/api/v1/connect/pairings', {
                 method: 'POST',
                 body: {
                     label: input.label,
                     origin: input.origin,
                     ...(input.replace ? { replace: input.replace } : {}),
                 },
-            });
-            if (!result.ok) return result;
-            const parsed = parseStartedPairing(result.value, config.registryOrigin);
-            if (!parsed) {
-                return {
-                    ok: false,
-                    failure: failure(
-                        'invalid-response',
-                        'The marketplace sent an unexpected pairing response.'
-                    ),
-                };
-            }
-            return { ok: true, value: parsed };
+            }, (value) => parseStartedPairing(value, config.registryOrigin),
+                'The marketplace sent an unexpected pairing response.');
         },
 
         async poll(pairingId, secret) {
@@ -692,41 +603,19 @@ export function createHttpLibraryLinkTransport(
                     failure: failure('pairing-not-found', 'This pairing is unknown or was replaced.'),
                 };
             }
-            const result = await request(`/api/v1/connect/pairings/${pairingId}/poll`, {
+            return request(`/api/v1/connect/pairings/${pairingId}/poll`, {
                 method: 'POST',
                 headers: { 'x-or3-pairing-secret': secret },
-            });
-            if (!result.ok) return result;
-            const parsed = parsePolledPairing(result.value);
-            if (!parsed) {
-                return {
-                    ok: false,
-                    failure: failure(
-                        'invalid-response',
-                        'The marketplace sent an unexpected pairing state.'
-                    ),
-                };
-            }
-            return { ok: true, value: parsed };
+            }, parsePolledPairing,
+                'The marketplace sent an unexpected pairing state.');
         },
 
         async verify(token) {
-            const result = await request('/api/v1/library/session', {
+            return request('/api/v1/library/session', {
                 method: 'GET',
                 headers: { 'x-or3-library-token': token },
-            });
-            if (!result.ok) return result;
-            const parsed = parseLinkedSession(result.value);
-            if (!parsed) {
-                return {
-                    ok: false,
-                    failure: failure(
-                        'invalid-response',
-                        'The marketplace sent an unexpected session response.'
-                    ),
-                };
-            }
-            return { ok: true, value: parsed };
+            }, parseLinkedSession,
+                'The marketplace sent an unexpected session response.');
         },
 
         async entitlements(token, options = {}) {
@@ -734,22 +623,11 @@ export function createHttpLibraryLinkTransport(
             for (const name of ['acquiredCursor', 'pluginCoverageCursor', 'releaseId'] as const) {
                 if (options[name]) query.set(name, options[name]);
             }
-            const result = await request(`/api/v1/library/entitlements${query.size ? `?${query}` : ''}`, {
+            return request(`/api/v1/library/entitlements${query.size ? `?${query}` : ''}`, {
                 method: 'GET',
                 headers: { 'x-or3-library-token': token },
-            });
-            if (!result.ok) return result;
-            const parsed = parseLibraryEntitlements(result.value);
-            if (!parsed) {
-                return {
-                    ok: false,
-                    failure: failure(
-                        'invalid-response',
-                        'The marketplace sent an unexpected Library response.'
-                    ),
-                };
-            }
-            return { ok: true, value: parsed };
+            }, parseLibraryEntitlements,
+                'The marketplace sent an unexpected Library response.');
         },
 
         async acquire(token, releaseId) {
@@ -757,18 +635,10 @@ export function createHttpLibraryLinkTransport(
                 method: 'POST',
                 headers: { 'x-or3-library-token': token },
                 body: { releaseId },
-            });
+            }, parseRemoteAcquisition,
+                'The marketplace sent an unexpected acquisition response.');
             if (!result.ok) return result;
-            const parsed = parseRemoteAcquisition(result.value);
-            if (!parsed) {
-                return {
-                    ok: false,
-                    failure: failure(
-                        'invalid-response',
-                        'The marketplace sent an unexpected acquisition response.'
-                    ),
-                };
-            }
+            const parsed = result.value;
             if (parsed.releaseId !== releaseId) {
                 return {
                     ok: false,
@@ -780,7 +650,10 @@ export function createHttpLibraryLinkTransport(
             }
             // Key status is security-sensitive and the public endpoint has no
             // signed freshness envelope. Re-fetch it for every acquisition.
-            const keys = await receiptKeys();
+            const keys = await request(
+                '/api/v1/catalog/trust/receipt-keys', { method: 'GET' }, parseReceiptKeys,
+                'The marketplace sent an unexpected receipt-key response.'
+            );
             if (!keys.ok) return keys;
             const key = keys.value.find((candidate) => candidate.keyId === parsed.receipt.keyId);
             if (!key || key.status === 'compromised' || !(await verifyAcquisitionReceipt(parsed.receipt, key))) {
@@ -796,21 +669,11 @@ export function createHttpLibraryLinkTransport(
         },
 
         async revoke(token) {
-            const result = await request('/api/v1/library/session/revoke', {
+            return request('/api/v1/library/session/revoke', {
                 method: 'POST',
                 headers: { 'x-or3-library-token': token },
-            });
-            if (!result.ok) return result;
-            if (!isRecord(result.value) || result.value.revoked !== true) {
-                return {
-                    ok: false,
-                    failure: failure(
-                        'invalid-response',
-                        'The marketplace did not confirm the revocation.'
-                    ),
-                };
-            }
-            return { ok: true, value: { revoked: true } };
+            }, value => isRecord(value) && value.revoked === true ? { revoked: true as const } : null,
+                'The marketplace did not confirm the revocation.');
         },
     };
 }

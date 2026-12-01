@@ -367,7 +367,8 @@ classes. For example:
 }
 ```
 
-Run `bun run theme:build-css` from the host checkout when using style selectors.
+Development and production builds generate the selector stylesheet automatically.
+Use `bun run theme:build-css` for a local export.
 The host loads `/themes/<name>.css?v=<build id>`; production serves `/themes/**`
 as immutable, so the build ID query is what refreshes it after a deploy. Runtime class sessions observe newly added
 nodes and remove their owned classes on theme changes. They do not promise to

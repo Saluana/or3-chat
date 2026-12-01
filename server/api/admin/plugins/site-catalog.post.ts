@@ -1,3 +1,4 @@
+import { parseAdminInput } from '../../../admin/input';
 import { createError, defineEventHandler, readBody, setResponseHeader } from 'h3';
 import { z } from 'zod';
 import { requireAdminApiContext } from '../../../admin/api';
@@ -18,9 +19,8 @@ const BodySchema = z.object({
 export default defineEventHandler(async (event) => {
     const context = await requireAdminApiContext(event, { ownerOnly: true, superAdminOnly: true, mutation: true });
     setResponseHeader(event, 'Cache-Control', 'no-store');
-    const parsed = BodySchema.safeParse(await readBody(event));
-    if (!parsed.success) throw createError({ statusCode: 400, statusMessage: 'Invalid approval request' });
-    const body = parsed.data;
+    const parsed = parseAdminInput(BodySchema, await readBody(event), 'Invalid approval request');
+    const body = parsed;
     const store = new SitePluginPolicyStore();
     await ensureSitePolicyMigrated(store);
     const current = await store.read(body.pluginId);

@@ -4,7 +4,8 @@
  * Purpose:
  * Retrieves configuration values for a plugin in the current workspace.
  */
-import { defineEventHandler, getQuery, createError } from 'h3';
+import { parseAdminInput } from '../../../admin/input';
+import { defineEventHandler, getQuery } from 'h3';
 import { z } from 'zod';
 import { requireAdminApiContext } from '../../../admin/api';
 import { getWorkspaceSettingsStore } from '../../../admin/stores/registry';
@@ -35,27 +36,24 @@ export default defineEventHandler(async (event) => {
         allowWorkspaceAdmin: true,
     });
 
-    const query = QuerySchema.safeParse(getQuery(event));
-    if (!query.success) {
-        throw createError({ statusCode: 400, statusMessage: 'Invalid request' });
-    }
+    const query = parseAdminInput(QuerySchema, getQuery(event));
 
     const workspaceId = resolveAdminWorkspaceTarget(
         context,
-        query.data.workspaceId
+        query.workspaceId
     );
 
     const store = getWorkspaceSettingsStore(event);
     const settings = await getPluginSettings(
         store,
         workspaceId,
-        query.data.pluginId
+        query.pluginId
     );
 
     const effectiveAccessPolicy = await getPluginAccessPolicy(
         store,
         workspaceId,
-        query.data.pluginId
+        query.pluginId
     );
 
     return { settings, effectiveAccessPolicy };

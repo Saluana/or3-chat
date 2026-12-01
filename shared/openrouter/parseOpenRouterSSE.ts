@@ -82,6 +82,8 @@ interface AccumulatedToolCall {
     function: { name: string; arguments: string };
     yielded: boolean;
     argumentsExceeded: boolean;
+    argumentBytes: number;
+    endsWithHighSurrogate: boolean;
 }
 
 const ERROR_FINISH_REASONS = new Set([
@@ -131,7 +133,10 @@ export async function* parseOpenRouterSSE(
     const textStreamedByChoice = new Map<number, boolean>();
     const toolCallMap = new Map<string, AccumulatedToolCall>();
     let buffer = '';
+    let bufferBytes = 0;
+    let trailingCR = false;
     let dataLines: string[] = [];
+    let dataBytes = 0;
     let sourceDone = false;
     /**
      * Verified termination: `[DONE]` or a recognized finish reason. EOF
@@ -272,6 +277,8 @@ export async function* parseOpenRouterSSE(
                             function: { name: '', arguments: '' },
                             yielded: false,
                             argumentsExceeded: false,
+                            argumentBytes: 0,
+                            endsWithHighSurrogate: false,
                         };
                         toolCallMap.set(mapKey, accumulated);
                     }
@@ -289,19 +296,21 @@ export async function* parseOpenRouterSSE(
                             streamedFieldMode
                         );
                     }
-                    if (typeof fn?.arguments === 'string' && !accumulated.argumentsExceeded) {
-                        const merged = mergeStreamedField(
-                            accumulated.function.arguments,
-                            fn.arguments,
-                            streamedFieldMode
-                        );
-                        if (utf8Bytes(merged) > MAX_TOOL_ARGUMENT_BYTES) {
+                    const args = fn?.arguments;
+                    if (typeof args === 'string' && args.length && !accumulated.argumentsExceeded) {
+                        const append = streamedFieldMode === 'delta';
+                        // A surrogate pair split across JSON strings encodes
+                        // as four UTF-8 bytes, versus two three-byte replacements.
+                        const joinedPair = append && accumulated.endsWithHighSurrogate && /^[\uDC00-\uDFFF]/.test(args);
+                        accumulated.argumentBytes = (append ? accumulated.argumentBytes : 0) + utf8Bytes(args) - (joinedPair ? 2 : 0);
+                        accumulated.endsWithHighSurrogate = /[\uD800-\uDBFF]$/.test(args);
+                        if (accumulated.argumentBytes > MAX_TOOL_ARGUMENT_BYTES) {
                             accumulated.function.arguments = JSON.stringify({
                                 _or3_error: `Tool arguments exceed ${MAX_TOOL_ARGUMENT_BYTES} UTF-8 bytes`,
                             });
                             accumulated.argumentsExceeded = true;
                         } else {
-                            accumulated.function.arguments = merged;
+                            accumulated.function.arguments = mergeStreamedField(accumulated.function.arguments, args, streamedFieldMode);
                         }
                     }
                 }
@@ -373,6 +382,7 @@ export async function* parseOpenRouterSSE(
             if (dataLines.length === 0) return null;
             const data = dataLines.join('\n');
             dataLines = [];
+            dataBytes = 0;
             return data;
         }
         if (line.startsWith(':')) return null;
@@ -381,20 +391,21 @@ export async function* parseOpenRouterSSE(
         let value = colon === -1 ? '' : line.slice(colon + 1);
         if (value.startsWith(' ')) value = value.slice(1);
         if (field === 'data') {
-            dataLines.push(value);
-            if (utf8Bytes(dataLines.join('\n')) > MAX_SSE_EVENT_BYTES) {
+            dataBytes += utf8Bytes(value) + (dataLines.length ? 1 : 0);
+            if (dataBytes > MAX_SSE_EVENT_BYTES) {
                 throw new OpenRouterProtocolError(
                     `SSE event exceeds ${MAX_SSE_EVENT_BYTES} UTF-8 bytes`
                 );
             }
+            dataLines.push(value);
         }
         return null;
     };
 
     const pullLine = (atEof: boolean): string | null => {
-        for (let index = 0; index < buffer.length; index += 1) {
+        const index = buffer.search(/[\r\n]/);
+        if (index >= 0) {
             const char = buffer[index];
-            if (char !== '\n' && char !== '\r') continue;
             if (char === '\r' && index === buffer.length - 1 && !atEof) return null;
             const line = buffer.slice(0, index);
             const width = char === '\r' && buffer[index + 1] === '\n' ? 2 : 1;
@@ -413,12 +424,18 @@ export async function* parseOpenRouterSSE(
         for (;;) {
             const { done, value } = await reader.read();
             sourceDone = done;
-            buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
-            if (utf8Bytes(buffer) > MAX_SSE_EVENT_BYTES) {
+            const chunk = done ? decoder.decode() : decoder.decode(value, { stream: true });
+            if (!done && !chunk) continue;
+            buffer += chunk;
+            bufferBytes += utf8Bytes(chunk);
+            if (bufferBytes > MAX_SSE_EVENT_BYTES) {
                 throw new OpenRouterProtocolError(
                     `SSE line exceeds ${MAX_SSE_EVENT_BYTES} UTF-8 bytes`
                 );
             }
+            // A large image can span many network reads. Only inspect the
+            // assembled line when a delimiter arrives or a split CRLF resolves.
+            if (!done && !trailingCR && !/[\r\n]/.test(chunk)) continue;
 
             for (;;) {
                 const line = pullLine(done);
@@ -432,6 +449,8 @@ export async function* parseOpenRouterSSE(
                 }
                 for (const event of result) yield event;
             }
+            bufferBytes = buffer ? utf8Bytes(buffer) : 0;
+            trailingCR = buffer.endsWith('\r');
 
             if (done) {
                 if (dataLines.length > 0) {

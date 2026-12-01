@@ -1,3 +1,5 @@
+import { selectorStyles } from '../../_shared/selector-styles';
+
 const galleryButtons =
     'bg-black/10! backdrop-blur-md! hover:bg-black/20! active:bg-black/30! flex items-center justify-center border-0 rounded-full';
 const destructiveOutlineButton = {
@@ -27,47 +29,35 @@ export const dashboardOverrides = {
     'button#images.delete': destructiveOutlineButton,
     'button#images.delete-selection': destructiveOutlineButton,
 };
-export const dashboardStyles = {
+export const dashboardStyles = selectorStyles({
     // Same surface as the app's icon rail (see styles/sidebar.ts).
     '#dashboard-sidebar': {
-        style: {
-            backgroundColor: 'var(--blank-rail-bg)',
-            borderRight: '1px solid color-mix(in srgb, var(--md-border-color) 70%, transparent)',
-        },
+        backgroundColor: 'var(--blank-rail-bg)',
+        borderRight: '1px solid color-mix(in srgb, var(--md-border-color) 70%, transparent)',
     },
     '.dashboard-page-scroll': {
-        style: {
-            backgroundColor: 'var(--md-surface) !important',
-        },
+        backgroundColor: 'var(--md-surface) !important',
     },
     '.dashboard-plugin-icon-button': {
-        style: {
-            border: 'var(--md-border-width) solid var(--md-border-color)',
-            borderRadius: 'var(--md-border-radius-large, var(--md-border-radius)) !important',
-            backgroundColor: 'var(--md-surface)',
-            color: 'var(--md-on-surface)',
-        },
+        border: 'var(--md-border-width) solid var(--md-border-color)',
+        borderRadius: 'var(--md-border-radius-large, var(--md-border-radius)) !important',
+        backgroundColor: 'var(--md-surface)',
+        color: 'var(--md-on-surface)',
     },
     '.dashboard-plugin-icon-button:hover': {
-        style: {
-            backgroundColor: 'var(--md-surface-hover)',
-        },
+        backgroundColor: 'var(--md-surface-hover)',
     },
     '.dashboard-plugin-icon-button:active': {
-        style: {
-            backgroundColor: 'var(--md-surface-active)',
-        },
+        backgroundColor: 'var(--md-surface-active)',
     },
     '.section-card': {
-        style: {
-            backgroundColor: 'var(--md-surface)',
-            border: 'var(--md-border-width) solid var(--md-border-color) !important',
-            borderRadius: 'var(--md-border-radius-large, var(--md-border-radius)) !important',
-            padding: '16px',
-            boxShadow: 'var(--app-elevation-low)',
-            minWidth: '0',
-            maxWidth: '100%',
-            boxSizing: 'border-box',
-        },
+        backgroundColor: 'var(--md-surface)',
+        border: 'var(--md-border-width) solid var(--md-border-color) !important',
+        borderRadius: 'var(--md-border-radius-large, var(--md-border-radius)) !important',
+        padding: '16px',
+        boxShadow: 'var(--app-elevation-low)',
+        minWidth: '0',
+        maxWidth: '100%',
+        boxSizing: 'border-box',
     },
-};
+});

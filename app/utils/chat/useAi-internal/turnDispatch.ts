@@ -1,20 +1,18 @@
 import type { Ref } from 'vue';
 import type { useToast } from '#imports';
-import type { TypedHookEngine } from '~/core/hooks/typed-hooks';
+import { finalizeTurnFailure, releaseTurnView, type TurnLifecyclePorts } from './turnFailure';
 import type { ChatMessage, SendResult } from '~/utils/chat/types';
 import { appendMessageToDb } from '~/db/messages';
 import { ensureUiMessage } from '~/utils/chat/uiMessages';
 import { makeAssistantPersister } from './persistence';
 import { getBuiltinMentionFilter } from '~/utils/chat/mention-filter-identity';
 import { consumeChatSendHandled } from '~/utils/chat/send-interception';
-import { asAppError, err, reportError } from '~/utils/errors';
-import { ToolIterationLimitError } from '~~/shared/chat/stream-errors';
-import { contextAdmissionFailureReason } from '~~/shared/chat/context-budget';
+import { err, reportError } from '~/utils/errors';
 import { DELEGATE_CHAT_TOOL } from '~~/shared/chat/delegation';
 import { DelegationDefaultsSchema, type DelegationDefaults } from '~~/shared/chat/delegation-checkpoint';
 import type { ChatSendCommit } from '~~/shared/hooks/hook-domain-types';
 import { hasUnsafeDelegationFilter, canUseDurableDelegation } from './delegationPolicy';
-import { finalizeRequest, publishRequest, type ChatRequest, type RequestFinalization } from './requestController';
+import { finalizeRequest, publishRequest, type ChatRequest } from './requestController';
 import type { createChatViewProjection } from './viewProjection';
 import type { createNativeExecution } from './nativeExecution';
 import type { createTurnPreparation } from './turnPreparation';
@@ -24,32 +22,22 @@ type PreparedTurn = Extract<Awaited<ReturnType<ReturnType<typeof createTurnPrepa
 type WorkflowMessageScope = Pick<ChatRequest, 'originDb' | 'workspaceId' | 'threadId'>;
 
 /** Creates the assistant and hands a persisted turn to a workflow or native execution. */
-export function createTurnDispatch(ports: {
-    view: Pick<ReturnType<typeof createChatViewProjection>, 'messages' | 'rawMessages' | 'tailAssistant' | 'resolveUiMessage'> & {
-        visibleRequest: Ref<ChatRequest | null>;
-        abortController: Ref<AbortController | null>;
-        loading: Readonly<Ref<boolean>>;
+export function createTurnDispatch(ports: TurnLifecyclePorts & {
+    view: Pick<ReturnType<typeof createChatViewProjection>, 'messages' | 'rawMessages' | 'resolveUiMessage'> & {
         streamId: Ref<string | undefined>;
         aborted: Ref<boolean>;
         detached: Ref<boolean>;
-        activeRequest: () => ChatRequest | null;
-        isDetached: () => boolean;
-        resetStream: () => void;
     };
     backgroundJobId: Ref<string | null>;
     backgroundJobMode: Ref<'none' | 'background'>;
     backgroundJobInfo: Ref<{ jobId: string; threadId: string; messageId: string } | null>;
     workflowMessageScopes: Map<string, WorkflowMessageScope>;
-    hooks: TypedHookEngine;
     toast: ReturnType<typeof useToast>;
     executeNative: ReturnType<typeof createNativeExecution>;
-    reportFinalization: (result: RequestFinalization) => void;
-    isStaleDevModuleError: (error: unknown) => boolean;
 }) {
-    const { messages, rawMessages, tailAssistant, resolveUiMessage, visibleRequest, abortController,
-        loading, streamId, aborted, detached, isDetached, resetStream } = ports.view;
+    const { messages, rawMessages, resolveUiMessage, abortController, streamId, aborted, detached } = ports.view;
     const { backgroundJobId, backgroundJobMode, backgroundJobInfo, workflowMessageScopes, hooks, toast,
-        reportFinalization, isStaleDevModuleError } = ports;
+        reportFinalization } = ports;
     const isRequestCancelled = (scope: ChatRequest): boolean => scope.cancelled;
     const runPreparedNative = ports.executeNative;
     return async function dispatchTurn(requestScope: ChatRequest, preparation: PreparedTurn,
@@ -71,11 +59,8 @@ export function createTurnDispatch(ports: {
             detached.value = false;
         }
 
-        let currentModelId: string | undefined;
-        let terminalResult: SendResult | undefined;
         let cloudGrantNotice: string | undefined;
         try {
-            currentModelId = modelId;
             if (grantCloudDraft) {
                 const { grantCloudDraftConnectors } = await import('~/utils/connectors/cloud-client');
                 try {
@@ -285,138 +270,17 @@ export function createTurnDispatch(ports: {
             const decisionRequest = routingSource?.message && JSON.stringify(routingSource.message) ===
                 JSON.stringify(orMessages.findLast(message => message.role === 'user')) ? routingSource.excerpt : undefined;
             return await runPreparedNative({ decisionRequest, requestScope, userDbMsg, assistantDbMsg, newStreamId, modelId, orMessages, modalities, reasoning, contextPolicy, enabledToolDefs, foregroundToolDefs, allowBackgroundStreaming, startedAt, reviewedLossyMessages, delegationDefaults, durableDelegation, recoveryInput: { ...sendMessagesParams, content }, projectQuery: persistedUserText, advertisedToolDefs, stopAcceptanceHeartbeat, capturedPreference: preparation.model.capturedPreference });
-        } catch (err) {
-            if (err instanceof Error && err.name === 'AbortError') {
-                if (isDetached()) {
-                    return {
-                        status: 'detached',
-                        requestId,
-                        reason: 'detached',
-                        userMessageId: userDbMsg.id,
-                    };
-                }
-            }
-            if (
-                visibleRequest.value === requestScope &&
-                tailAssistant.value?.id === requestScope.assistantMessageId
-            )
-                requestScope.message = tailAssistant.value;
-            const stopped =
-                isRequestCancelled(requestScope) ||
-                requestScope.abortController?.signal.aborted === true;
-            if (
-                stopped &&
-                requestScope.stopConfirmation &&
-                !(await requestScope.stopConfirmation)
-            ) {
-                requestScope.attached.value = false;
-                return {
-                    status: 'detached',
-                    requestId,
-                    reason: 'detached',
-                    userMessageId: userDbMsg.id,
-                    assistantMessageId: requestScope.assistantMessageId,
-                };
-            }
-            const rawError = err instanceof Error ? err : new Error(String(err));
-            const visibleError = asAppError(rawError, {
-                code: 'ERR_STREAM_FAILURE',
-                operation: 'chat_reply',
-                ...(cloudGrantNotice ? { fallbackMessage: cloudGrantNotice } : isStaleDevModuleError(err) ? {
-                    fallbackMessage: 'The development server reloaded. Reload OR3, then retry the saved message from the conversation.',
-                } : {}),
+        } catch (error) {
+            const warning = cloudGrantNotice;
+            return await finalizeTurnFailure(ports, requestScope, error, {
+                phase: 'dispatch', requestId, threadId: requestThreadId, userMessageId: userDbMsg.id, modelId,
+                grantWarning: warning ? {
+                    message: warning,
+                    show: () => toast.add({ title: warning, color: 'warning' }),
+                } : undefined,
             });
-            if (stopped) {
-                terminalResult = {
-                    status: 'aborted',
-                    requestId,
-                    reason: 'aborted',
-                    userMessageId: userDbMsg.id,
-                    assistantMessageId: requestScope.assistantMessageId,
-                };
-                reportFinalization(
-                    await finalizeRequest(requestScope, {
-                        outcome: 'aborted',
-                        messageError: 'stopped',
-                        deleteEmpty: true,
-                        persistence: requestScope.backgroundAdmissionId
-                            ? 'tracker'
-                            : 'request',
-                        beforePersist: async () => {
-                            await hooks.doAction('ai.chat.send:action:after', {
-                                threadId: requestThreadId,
-                                aborted: true,
-                            });
-                        },
-                    })
-                );
-            } else {
-                terminalResult = {
-                    status: 'failed',
-                    requestId,
-                    reason:
-                        contextAdmissionFailureReason(rawError) ?? contextAdmissionFailureReason(visibleError) ?? (err instanceof ToolIterationLimitError ? 'tool_iteration_limit' : 'stream_error'),
-                    error: visibleError.message,
-                    userMessageId: userDbMsg.id,
-                    assistantMessageId: requestScope.assistantMessageId,
-                };
-                if (cloudGrantNotice && requestScope.ownsView()) toast.add({ title: cloudGrantNotice, color: 'warning' });
-                reportError(visibleError, {
-                    code: 'ERR_STREAM_FAILURE',
-                    diagnostic: { checkpoint: requestScope.diagnosticCheckpoint, localRequestId: requestId },
-                    tags: {
-                        domain: 'chat',
-                        threadId: requestThreadId,
-                        streamId: requestScope.streamId || '',
-                        modelId: currentModelId || '',
-                        stage: 'stream',
-                    },
-                    toast: !cloudGrantNotice,
-                });
-                reportFinalization(
-                    await finalizeRequest(requestScope, {
-                        outcome: 'failed',
-                        error: visibleError,
-                        messageError: 'stream_interrupted',
-                        generationState: 'interrupted',
-                        // Keep the failed turn visible and retryable after
-                        // the transient toast disappears or the page reloads.
-                        deleteEmpty: false,
-                        beforePersist: async () => {
-                            if (requestScope.ownsView())
-                                requestScope.accumulator.finalize({
-                                    error: visibleError,
-                                });
-                            await hooks.doAction(
-                                'ai.chat.stream:action:error',
-                                {
-                                    threadId: requestThreadId,
-                                    streamId: requestScope.streamId,
-                                    error: visibleError,
-                                    aborted: false,
-                                }
-                            );
-                        },
-                    })
-                );
-            }
         } finally {
-            // CRITICAL: Ensure abort controller is cleaned up to prevent memory leak
-            if (ports.view.activeRequest() === requestScope) {
-                if (abortController.value) {
-                    abortController.value = null;
-                }
-            }
-            setTimeout(() => {
-                if (
-                    ports.view.activeRequest() === null &&
-                    !loading.value &&
-                    requestScope.accumulator.state.finalized
-                ) {
-                    resetStream();
-                }
-            }, 0);
+            releaseTurnView(ports.view, requestScope);
         }
-        return terminalResult;
     };
 }

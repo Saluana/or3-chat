@@ -9,7 +9,7 @@ digest-pinned dashboard-operator image, and the operator package. The release
 version must match in:
 
 - `package.json` at the repository root;
-- root version metadata in `package-lock.json` and `package-lock.clerk-sqlite-s3.json`;
+- root version metadata in `package-lock.json` (both Docker profiles inherit it);
 - `packages/or3-cloud/package.json`;
 - `packages/or3-cloud/src/package-info.ts` (`PACKAGE_VERSION`);
 - `ghcr.io/saluana/or3-chat:<version>` and
@@ -129,6 +129,28 @@ but they do not certify managed backup or restore until the lifecycle and
 recovery paths are fully integrated and qualified. Do
 not publish or deploy this profile based on a successful build alone. Candidate
 promotion and the managed CLI still need profile-specific qualification.
+
+The Basic profile uses `package-lock.json`. The Clerk profile inherits shared
+records from it and pins the other npm records in
+`package-lock.clerk-sqlite-s3.overlay.json`. Its SHA-256 covers the entire
+reconstructed lock, including order, URLs and integrity hashes. Only the two
+app release version fields are excluded. Docker uses this verified lock for
+`npm ci`.
+
+To update dependencies, keep a complete Clerk lock in a separate npm working
+directory. Export it **before editing the Basic lock**, then update that full
+lock against the Clerk manifest projected by `prepare-manifest.mjs` using the
+Docker npm version. Once both profiles contain the intended pins, regenerate
+and verify the overlay from the repository root.
+
+```sh
+OR3_DOCKER_PROFILE=clerk-sqlite-s3 bun scripts/release/check-lock-drift.mjs --emit-lock > /path/to/clerk/package-lock.json
+# After updating the full Clerk and Basic npm locks:
+bun scripts/docker/profile-lock.mjs record /path/to/clerk/package-lock.json
+bun scripts/release/check-lock-drift.mjs
+OR3_DOCKER_PROFILE=clerk-sqlite-s3 bun scripts/release/check-lock-drift.mjs
+```
+
 
 Use `--full` only for a local deep-validation run. The scheduled **Extended
 validation** workflow owns full tests, browser suites, production asset

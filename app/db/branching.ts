@@ -15,12 +15,13 @@
  * - Server-side branching operations
  */
 import Dexie from 'dexie';
-import { getDb } from './client';
+import { getDb, type Or3DB } from './client';
 import { newId, nowSec, nextClock, getWriteTxTableNames } from './util';
 import type { Thread, Message } from './schema';
 import { useHooks } from '../core/hooks/useHooks';
 import { resolveRootThreadId, resolveThreadProjection } from '../utils/chat/compaction/history';
-import { selectedAnswerVersionRows } from '../utils/chat/answer-revisions';
+import { answerRevisionOf, answerRevisionParentId, selectedAnswerVersionRows } from '../utils/chat/answer-revisions';
+import { isSupersededMessage } from '../utils/chat/transcript';
 import { compareMessageOrder } from './messages';
 import type {
     BranchMode,
@@ -132,6 +133,21 @@ function toThreadEntity(thread: Thread): ThreadEntity {
     };
 }
 
+async function isSelectedAnchor(db: Or3DB, anchor: Message): Promise<boolean> {
+    // An unversioned prompt or its reply needs no selection history. Deeper
+    // links and actual revisions use the canonical projection under this lock.
+    if (!answerRevisionOf(anchor)) {
+        const parentId = answerRevisionParentId(anchor);
+        const parent = parentId === undefined ? undefined : await db.messages.get(parentId);
+        if (!parent || parent.deleted || parent.thread_id !== anchor.thread_id
+            || (!answerRevisionOf(parent) && answerRevisionParentId(parent) === undefined)) {
+            return !isSupersededMessage(anchor);
+        }
+    }
+    const rows = await db.messages.where('thread_id').equals(anchor.thread_id).toArray();
+    return selectedAnswerVersionRows(rows.sort(compareMessageOrder)).some(row => row.id === anchor.id);
+}
+
 /**
  * Create a new thread branching off an existing thread at a specific user message.
  * - reference mode: no ancestor messages copied; context builder will stitch.
@@ -236,9 +252,7 @@ export async function forkThread({
         if (await db.threads.get(fork.id)) throw new Error('The fork identity already exists.');
         if (JSON.stringify(await db.messages.get(anchor.id)) !== JSON.stringify(anchor))
             throw new Error('The anchor changed while preparing its fork. Try again.');
-        const sourceRows = (await db.messages.where('thread_id').equals(sourceThreadId).toArray()).sort(compareMessageOrder);
-        if (!selectedAnswerVersionRows(sourceRows).some(row => row.id === anchor.id))
-            throw new Error('Invalid anchor message');
+        if (!await isSelectedAnchor(db, anchor)) throw new Error('Invalid anchor message');
 
         await db.threads.put(fork);
         membership = scope ? await moveChatProjectRows(scope, fork.id, projectId) : { projects: [], threads: [], placements: 0 };

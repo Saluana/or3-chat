@@ -11,10 +11,10 @@
  * Security:
  * - Gated by `requireAdminApiContext`
  */
-import { defineEventHandler, getQuery, createError } from 'h3';
+import { defineEventHandler, getQuery } from 'h3';
 import { requireAdminApiContext } from '../../admin/api';
 import { getAdminUserStore } from '../../admin/stores/registry';
-import { isAdminEnabled } from '../../utils/admin/is-admin-enabled';
+import { requireAdminEnabled } from '../../utils/admin/is-admin-enabled';
 
 // Search pagination limits
 const DEFAULT_SEARCH_LIMIT = 20;
@@ -37,13 +37,7 @@ const MIN_SEARCH_LIMIT = 1;
  * - `limit`: Max results (default 20, max 50)
  */
 export default defineEventHandler(async (event) => {
-    // Admin must be enabled
-    if (!isAdminEnabled(event)) {
-        throw createError({
-            statusCode: 404,
-            statusMessage: 'Not Found',
-        });
-    }
+    requireAdminEnabled(event);
 
     // Require admin context
     await requireAdminApiContext(event);

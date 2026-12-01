@@ -14,7 +14,10 @@ const attemptKey = (key: string, id: string) => key + '.not-sent.' + id;
 
 export async function readCalendarReceipt(settings: ReturnType<typeof openSettings>, userId: string,
     target: CalendarTarget, card: string) {
-    const { value } = await settings.read<Receipt | null>(receiptKey(userId, target.id, target.threadId, card), null);
+    // Stored JSON can contain an unrecognized state; never assume it means sent.
+    const { value } = await settings.read<(Omit<Receipt, 'state'> & { state: unknown }) | null>(
+        receiptKey(userId, target.id, target.threadId, card), null,
+    );
     if (!value) return null;
     const phase = value.state === 'dispatching' ? 'uncertain' : value.state === 'not_sent' ? 'failed'
         : value.state === 'sent' ? 'sent' : undefined;

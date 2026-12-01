@@ -1,3 +1,4 @@
+import { parseAdminInput } from '../../admin/input';
 import { createError, defineEventHandler, readBody, setResponseHeader } from 'h3';
 import { useRuntimeConfig } from '#imports';
 import { z } from 'zod';
@@ -12,17 +13,16 @@ export default defineEventHandler(async event => {
     await requireAdminApiContext(event, { superAdminOnly: true, mutation: true });
     setResponseHeader(event, 'Cache-Control', 'no-store');
     enforceGenericAdminRateLimit(event, 'registration-write');
-    const parsed = Body.safeParse(await readBody(event));
-    if (!parsed.success) throw createError({ statusCode: 400, statusMessage: 'Choose a valid registration mode.' });
+    const parsed = parseAdminInput(Body, await readBody(event), 'Choose a valid registration mode.');
     const config = useRuntimeConfig(event);
     const currentMode = resolveRegistrationMode(config);
     const inviteSigningConfigured = Boolean(config.auth.invite.tokenSecret.trim());
-    if (parsed.data.mode === 'invite_only' && !inviteSigningConfigured) {
+    if (parsed.mode === 'invite_only' && !inviteSigningConfigured) {
         throw createError({ statusCode: 400, statusMessage: 'Set up invitations before choosing Invite only.' });
     }
     if (!hasRestartController()) return restartControlError('configuration_unsupported', 501);
-    const lifecycle = await saveRestartConfiguration({ OR3_AUTH_REGISTRATION_MODE: parsed.data.mode }, parsed.data.expectedRevision);
-    const savedMode = lifecycle.savedSettings?.registrationMode ?? parsed.data.mode;
+    const lifecycle = await saveRestartConfiguration({ OR3_AUTH_REGISTRATION_MODE: parsed.mode }, parsed.expectedRevision);
+    const savedMode = lifecycle.savedSettings?.registrationMode ?? parsed.mode;
     return { currentMode, savedMode, restartRequired: savedMode !== currentMode, inviteSigningConfigured,
         savedRevision: lifecycle.savedRevision, application: lifecycle.capability.applySaved ? 'restart' : 'unsupported' };
 });

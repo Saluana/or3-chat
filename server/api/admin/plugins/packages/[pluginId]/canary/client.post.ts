@@ -1,4 +1,5 @@
-import { createError, defineEventHandler, getRouterParam, readBody } from 'h3';
+import { readPluginPackageMutation } from '../../../../../../admin/input';
+import { createError, defineEventHandler } from 'h3';
 import { z } from 'zod';
 import { requireAdminApiContext } from '../../../../../../admin/api';
 import { getWorkspaceSettingsStore } from '../../../../../../admin/stores/registry';
@@ -31,19 +32,15 @@ export default defineEventHandler(async (event) => {
         mutation: true,
         superAdminOnly: true,
     });
-    const pluginId = getRouterParam(event, 'pluginId');
-    const body = BodySchema.safeParse(await readBody(event));
-    if (!pluginId || !body.success) {
-        throw createError({ statusCode: 400, statusMessage: 'Invalid canary report' });
-    }
+    const { pluginId, body } = await readPluginPackageMutation(event, BodySchema, 'Invalid canary report');
     const services = pluginPackageServices(getWorkspaceSettingsStore(event));
     const ticket = await services.clientCanary.redeemTicket({
-        ticketId: body.data.ticketId,
-        nonce: body.data.nonce,
-        browser: body.data.browser,
-        abiVersion: body.data.abiVersion,
-        status: body.data.status,
-        ...(body.data.code === undefined ? {} : { code: body.data.code }),
+        ticketId: body.ticketId,
+        nonce: body.nonce,
+        browser: body.browser,
+        abiVersion: body.abiVersion,
+        status: body.status,
+        ...(body.code === undefined ? {} : { code: body.code }),
     });
     if (!ticket) {
         throw createError({
@@ -62,15 +59,15 @@ export default defineEventHandler(async (event) => {
         workspaceId: ticket.workspaceId,
         clientId: ticket.clientId,
         profile: ticket.profile,
-        browser: body.data.browser,
-        abiVersion: body.data.abiVersion,
-        status: body.data.status,
-        ...(body.data.code === undefined ? {} : { code: body.data.code }),
-        ...(body.data.diagnostics === undefined
+        browser: body.browser,
+        abiVersion: body.abiVersion,
+        status: body.status,
+        ...(body.code === undefined ? {} : { code: body.code }),
+        ...(body.diagnostics === undefined
             ? {}
             : {
                   diagnostics:
-                      services.clientCanary.normalizeDiagnostics(body.data.diagnostics) ?? {},
+                      services.clientCanary.normalizeDiagnostics(body.diagnostics) ?? {},
               }),
         recordedAt: Date.now(),
     });

@@ -1,4 +1,5 @@
-import { createError, defineEventHandler, getRouterParam, readBody } from 'h3';
+import { readPluginPackageMutation } from '../../../../../admin/input';
+import { createError, defineEventHandler } from 'h3';
 import { z } from 'zod';
 import { requireAdminApiContext } from '../../../../../admin/api';
 import { resolveAdminWorkspaceTarget } from '../../../../../admin/workspace-target';
@@ -20,12 +21,8 @@ export default defineEventHandler(async (event) => {
         mutation: true,
         allowWorkspaceAdmin: true,
     });
-    const pluginId = getRouterParam(event, 'pluginId');
-    const body = BodySchema.safeParse(await readBody(event));
-    if (!pluginId || !body.success) {
-        throw createError({ statusCode: 400, statusMessage: 'Invalid request' });
-    }
-    const workspaceId = resolveAdminWorkspaceTarget(context, body.data.workspaceId);
+    const { pluginId, body } = await readPluginPackageMutation(event, BodySchema);
+    const workspaceId = resolveAdminWorkspaceTarget(context, body.workspaceId);
     const packages = new ImmutablePluginPackageStore();
     const pointers = new PluginPackagePointerStore(undefined, packages);
     const lifecycle = new PluginPackageLifecycleService(
@@ -37,7 +34,7 @@ export default defineEventHandler(async (event) => {
         const result = await lifecycle.deletePluginData({
             workspaceId,
             pluginId,
-            confirmPluginId: body.data.confirmPluginId,
+            confirmPluginId: body.confirmPluginId,
         });
         await event.context.adminHooks?.doAction('admin.plugin:action:data-deleted-v2', {
             id: pluginId,

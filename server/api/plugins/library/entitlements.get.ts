@@ -6,10 +6,9 @@
  * the browser never sees the Library token, and an unlinked user gets an empty
  * listing without a marketplace request.
  */
-import { createError, defineEventHandler, getQuery, setResponseHeader } from 'h3';
+import { createError, defineEventHandler, getQuery } from 'h3';
 import { z } from 'zod';
-import { requireCan, requireSession } from '../../../auth/can';
-import { resolveSessionContext } from '../../../auth/session';
+import { requireLibraryAccess } from '../../../admin/library/access';
 import { libraryLinkServiceFor } from '../../../admin/library/route-support';
 
 const Query = z.object({
@@ -25,15 +24,7 @@ const Query = z.object({
 });
 
 export default defineEventHandler(async (event) => {
-    const session = await resolveSessionContext(event);
-    requireSession(session);
-    const userId = session.user?.id;
-    const workspaceId = session.workspace?.id;
-    if (!userId || !workspaceId) {
-        throw createError({ statusCode: 401, statusMessage: 'Unauthorized' });
-    }
-    requireCan(session, 'workspace.read', { kind: 'workspace', id: workspaceId });
-    setResponseHeader(event, 'Cache-Control', 'no-store');
+    const { userId } = await requireLibraryAccess(event);
 
     const query = Query.safeParse(getQuery(event));
     if (!query.success)

@@ -29,6 +29,9 @@ export { moduleSpecifiers };
 
 const CODE_FILE = /\.[cm]?[jt]sx?$/;
 
+type AnalyzeModule = (file: string, source: string) =>
+    Pick<V2ConformanceModule, 'specifiers' | 'autoImportUses'>;
+
 export interface CheckV2PackageConformanceOptions {
     /** Reserved for host callers that need the same signature as the host checker. */
     readonly repoRoot?: string;
@@ -69,7 +72,8 @@ function sdkVersion(): string {
  */
 export function collectV2ModuleGraph(
     root: string,
-    mode: ConformanceReviewMode = 'source'
+    mode: ConformanceReviewMode = 'source',
+    analyze?: AnalyzeModule
 ): V2ConformanceModule[] {
     let files: string[];
     try {
@@ -82,15 +86,20 @@ export function collectV2ModuleGraph(
     }
     return files
         .filter((file) => CODE_FILE.test(file) || /\.css$/.test(file))
-        .map((file) => ({
-            path: posix(relative(root, file)),
-            source: readFileSync(file, 'utf8'),
-        }));
+        .map((file) => {
+            const source = readFileSync(file, 'utf8');
+            return { path: posix(relative(root, file)), source, ...analyze?.(file, source) };
+        });
 }
 
 export async function checkV2PackageConformance(
     packageRoot: string,
-    options: CheckV2PackageConformanceOptions = {}
+    options: CheckV2PackageConformanceOptions = {},
+    reviewer?: {
+        bannedAutoImports: ReadonlySet<string>;
+        sdkVersion: () => string;
+        analyze: AnalyzeModule;
+    }
 ): Promise<V2ConformanceResult> {
     const root = resolve(packageRoot);
     const policyPath = resolve(root, PACKAGE_POLICY_FILE);
@@ -98,9 +107,9 @@ export async function checkV2PackageConformance(
     const decision = evaluateV2Conformance({
         manifest: readJsonOrNull(resolve(root, 'or3.manifest.json')),
         packageJson: readJsonOrNull(resolve(root, 'package.json')),
-        moduleGraph: collectV2ModuleGraph(root, options.mode ?? 'source'),
-        bannedAutoImports: CORE_NUXT_AUTO_IMPORTS,
-        sdkVersion: sdkVersion(),
+        moduleGraph: collectV2ModuleGraph(root, options.mode ?? 'source', reviewer?.analyze),
+        bannedAutoImports: reviewer?.bannedAutoImports ?? CORE_NUXT_AUTO_IMPORTS,
+        sdkVersion: (reviewer?.sdkVersion ?? sdkVersion)(),
         policy: readPortableJson(policyPath),
         setup: readPortableJson(setupPath),
         shipsPolicy: existsSync(policyPath),

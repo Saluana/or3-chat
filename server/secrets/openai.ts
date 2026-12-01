@@ -5,7 +5,7 @@ import { requireCan } from '../auth/can';
 import { resolveSessionContext } from '../auth/session';
 import { isSsrAuthEnabled } from '../utils/auth/is-ssr-auth-enabled';
 import { requireCloudMutation } from '../utils/security/cloud-mutation';
-import { accountStore, requireAccount } from './openrouter';
+import { accountStore, admitAccountKeyLookup, requireAccount } from './openrouter';
 import { requiresPersonalAiCredentials } from '../cloud/access';
 
 const KEY_NAME = 'api-key';
@@ -24,6 +24,7 @@ export async function resolveOpenAiCredential(event: H3Event, knownSession?: Ses
         // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- Partial runtime configs can omit secrets.
         if (config.secrets?.provider) {
             const { store, scope, context } = accountStore(session, CONSUMER, unavailable);
+            await admitAccountKeyLookup(event, scope.ownerUserId);
             try { personal = (await store.resolve({ scope, selector: { name: KEY_NAME } }, context)).value; }
             catch (error) { if ((error as { code?: string }).code !== 'not_found') throw unavailable(); }
         }
@@ -43,7 +44,7 @@ export async function openAiCredentialOperation(session: SessionContext, body: u
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw createError({ statusCode: 400 });
     const input = body as Record<string, unknown>;
     if (Object.keys(input).some(key => !['operation', 'key'].includes(key))
-        || !['status', 'save', 'delete'].includes(String(input.operation))
+        || typeof input.operation !== 'string' || !['status', 'save', 'delete'].includes(input.operation)
         || (input.operation === 'save'
             ? typeof input.key !== 'string' || !/^sk-[A-Za-z0-9_-]{20,512}$/.test(input.key.trim())
             : input.key !== undefined)) throw createError({ statusCode: 400, statusMessage: 'Invalid OpenAI connection request.' });

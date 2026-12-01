@@ -36,6 +36,16 @@ export interface ValidationResult {
     warnings: ValidationError[];
 }
 
+function diagnosticReporter(entries: ValidationError[], severity: ValidationError['severity']) {
+    return (code: string, message: string, suggestion?: string) => {
+        const entry: ValidationError = { severity, code, message, file: 'theme.ts' };
+        if (suggestion !== undefined) entry.suggestion = suggestion;
+        entries.push(entry);
+    };
+}
+
+type ReportDiagnostic = ReturnType<typeof diagnosticReporter>;
+
 /**
  * `validateThemeDefinition`
  *
@@ -47,83 +57,60 @@ export function validateThemeDefinition(
 ): ValidationResult {
     const errors: ValidationError[] = [];
     const warnings: ValidationError[] = [];
+    const error = diagnosticReporter(errors, 'error');
+    const warn = diagnosticReporter(warnings, 'warning');
 
     // Cast to partial for validation checks (runtime may have missing fields)
     const partialConfig = config as Partial<ThemeDefinition>;
 
     // Check required fields
     if (!partialConfig.name) {
-        errors.push({
-            severity: 'error',
-            code: 'THEME_001',
-            message: 'Theme name is required',
-            file: 'theme.ts',
-            suggestion:
-                'Add a "name" field with a kebab-case identifier (e.g., "nature", "cyberpunk")',
-        });
+        error(
+            'THEME_001',
+            'Theme name is required',
+            'Add a "name" field with a kebab-case identifier (e.g., "nature", "cyberpunk")'
+        );
     } else if (!/^[a-z][a-z0-9-]*$/.test(partialConfig.name)) {
-        errors.push({
-            severity: 'error',
-            code: 'THEME_002',
-            message: `Theme name "${partialConfig.name}" must be kebab-case (lowercase letters, numbers, and hyphens only)`,
-            file: 'theme.ts',
-            suggestion: 'Use kebab-case format: "my-theme-name"',
-        });
+        error(
+            'THEME_002',
+            `Theme name "${partialConfig.name}" must be kebab-case (lowercase letters, numbers, and hyphens only)`,
+            'Use kebab-case format: "my-theme-name"'
+        );
     }
 
     // Check colors object
     if (!partialConfig.colors || typeof partialConfig.colors !== 'object') {
-        errors.push({
-            severity: 'error',
-            code: 'THEME_003',
-            message: 'Colors palette is required',
-            file: 'theme.ts',
-            suggestion:
-                'Add a "colors" object with at least primary, secondary, and surface colors',
-        });
+        error(
+            'THEME_003',
+            'Colors palette is required',
+            'Add a "colors" object with at least primary, secondary, and surface colors'
+        );
     } else {
         // Validate required colors
         const requiredColors = ['primary', 'secondary', 'surface'];
         for (const color of requiredColors) {
             if (!config.colors[color as keyof typeof config.colors]) {
-                errors.push({
-                    severity: 'error',
-                    code: 'THEME_004',
-                    message: `Required color "${color}" is missing`,
-                    file: 'theme.ts',
-                    suggestion: `Add ${color}: "#hexcolor" to the colors object`,
-                });
+                error(
+                    'THEME_004',
+                    `Required color "${color}" is missing`,
+                    `Add ${color}: "#hexcolor" to the colors object`
+                );
             }
         }
 
-        // Validate color formats
-        for (const [key, value] of Object.entries(config.colors)) {
-            if (key === 'dark') continue; // Skip dark mode object
-
-            if (typeof value === 'string' && !isValidColor(value)) {
-                errors.push({
-                    severity: 'error',
-                    code: 'THEME_005',
-                    message: `Color "${key}" has invalid format: "${value}"`,
-                    file: 'theme.ts',
-                    suggestion:
-                        'Use hex format (#rgb, #rrggbb, #rrggbbaa), rgb(), rgba(), hsl(), or hsla()',
-                });
-            }
-        }
-
-        // Validate dark mode colors if present
-        if (config.colors.dark) {
-            for (const [key, value] of Object.entries(config.colors.dark)) {
+        for (const [palette, code, label] of [
+            [config.colors, 'THEME_005', 'Color'],
+            [config.colors.dark, 'THEME_006', 'Dark mode color'],
+        ] as const) {
+            if (!palette) continue;
+            for (const [key, value] of Object.entries(palette)) {
+                if (code === 'THEME_005' && key === 'dark') continue;
                 if (typeof value === 'string' && !isValidColor(value)) {
-                    errors.push({
-                        severity: 'error',
-                        code: 'THEME_006',
-                        message: `Dark mode color "${key}" has invalid format: "${value}"`,
-                        file: 'theme.ts',
-                        suggestion:
-                            'Use hex format (#rgb, #rrggbb, #rrggbbaa), rgb(), rgba(), hsl(), or hsla()',
-                    });
+                    error(
+                        code,
+                        `${label} "${key}" has invalid format: "${value}"`,
+                        'Use hex format (#rgb, #rrggbb, #rrggbbaa), rgb(), rgba(), hsl(), or hsla()'
+                    );
                 }
             }
         }
@@ -134,38 +121,31 @@ export function validateThemeDefinition(
         for (const [selector, props] of Object.entries(config.overrides)) {
             // Basic selector validation
             if (!selector || selector.trim() === '') {
-                errors.push({
-                    severity: 'error',
-                    code: 'THEME_007',
-                    message: 'Empty selector found in overrides',
-                    file: 'theme.ts',
-                    suggestion:
-                        'Remove empty selectors or provide a valid CSS selector',
-                });
+                error(
+                    'THEME_007',
+                    'Empty selector found in overrides',
+                    'Remove empty selectors or provide a valid CSS selector'
+                );
                 continue;
             }
 
             // Check for invalid characters that might cause issues
-            if (selector.includes('>>') || selector.includes('>>>')) {
-                warnings.push({
-                    severity: 'warning',
-                    code: 'THEME_008',
-                    message: `Selector "${selector}" uses Vue-specific combinators which are not supported`,
-                    file: 'theme.ts',
-                    suggestion: 'Use standard CSS selectors instead',
-                });
+            if (selector.includes('>>')) {
+                warn(
+                    'THEME_008',
+                    `Selector "${selector}" uses Vue-specific combinators which are not supported`,
+                    'Use standard CSS selectors instead'
+                );
             }
             if (props.style) {
-                validateStyleMap(props.style, `overrides["${selector}"].style`, errors);
+                validateStyleMap(props.style, `overrides["${selector}"].style`, error);
             }
             for (const [propName, propValue] of Object.entries(props)) {
                 if (/^on[A-Z]/.test(propName) || typeof propValue === 'function') {
-                    errors.push({
-                        severity: 'error',
-                        code: 'THEME_022',
-                        message: `Theme overrides cannot provide event handlers (${selector}.${propName})`,
-                        file: 'theme.ts',
-                    });
+                    error(
+                        'THEME_022',
+                        `Theme overrides cannot provide event handlers (${selector}.${propName})`
+                    );
                 }
             }
         }
@@ -174,7 +154,7 @@ export function validateThemeDefinition(
     if (config.cssSelectors) {
         for (const [selector, value] of Object.entries(config.cssSelectors)) {
             if (value.style) {
-                validateStyleMap(value.style, `cssSelectors["${selector}"].style`, errors);
+                validateStyleMap(value.style, `cssSelectors["${selector}"].style`, error);
             }
         }
     }
@@ -187,17 +167,12 @@ export function validateThemeDefinition(
         ['borderRadius', config.borderRadius],
         ['borderRadiusLarge', config.borderRadiusLarge],
     ] as const) {
-        if (value !== undefined && !/^(?:0|\d*\.?\d+(?:px|rem|em|%))$/.test(value.trim())) {
-            errors.push({
-                severity: 'error',
-                code: 'THEME_018',
-                message: `${field} must be a safe CSS length`,
-                file: 'theme.ts',
-            });
+        if (value !== undefined && !isSafeLength(value)) {
+            error('THEME_018', `${field} must be a safe CSS length`);
         }
     }
 
-    validateAppearanceTokens(config, errors);
+    validateAppearanceTokens(config, error);
     const emptyState = ThemeChatEmptyStateSchema.safeParse(config.chatEmptyState);
     if (!emptyState.success) for (const issue of emptyState.error.issues) {
         errors.push({ severity: 'error', code: 'THEME_EMPTY_CHAT', file: 'theme.ts',
@@ -219,124 +194,80 @@ export function validateThemeDefinition(
             if (!layer) return;
             if (layer.opacity !== undefined) {
                 if (layer.opacity < 0 || layer.opacity > 1) {
-                    warnings.push({
-                        severity: 'warning',
-                        code: 'THEME_011',
-                        message: `Background layer "${location}" uses opacity ${layer.opacity}, which should be between 0 and 1`,
-                        file: 'theme.ts',
-                        suggestion: 'Use a value between 0 and 1 (e.g., 0.25)',
-                    });
+                    warn(
+                        'THEME_011',
+                        `Background layer "${location}" uses opacity ${layer.opacity}, which should be between 0 and 1`,
+                        'Use a value between 0 and 1 (e.g., 0.25)'
+                    );
                 }
             }
             if (layer.repeat && !repeatOptions.has(layer.repeat)) {
-                warnings.push({
-                    severity: 'warning',
-                    code: 'THEME_012',
-                    message: `Background layer "${location}" uses an unsupported repeat value "${layer.repeat}"`,
-                    file: 'theme.ts',
-                    suggestion: `Use one of: ${[...repeatOptions].join(', ')}`,
-                });
+                warn(
+                    'THEME_012',
+                    `Background layer "${location}" uses an unsupported repeat value "${layer.repeat}"`,
+                    `Use one of: ${[...repeatOptions].join(', ')}`
+                );
             }
             const fitValue = layer.fit as string | undefined;
             if (fitValue && fitValue !== 'cover' && fitValue !== 'contain') {
-                warnings.push({
-                    severity: 'warning',
-                    code: 'THEME_013',
-                    message: `Background layer "${location}" uses an unsupported fit value "${fitValue}"`,
-                    file: 'theme.ts',
-                    suggestion: 'Use either "cover" or "contain"',
-                });
+                warn(
+                    'THEME_013',
+                    `Background layer "${location}" uses an unsupported fit value "${fitValue}"`,
+                    'Use either "cover" or "contain"'
+                );
             }
         };
 
-        validateLayer(
-            config.backgrounds.content?.base,
-            'backgrounds.content.base'
-        );
-        validateLayer(
-            config.backgrounds.content?.overlay,
-            'backgrounds.content.overlay'
-        );
-        validateLayer(config.backgrounds.sidebar, 'backgrounds.sidebar');
-        validateLayer(
-            config.backgrounds.headerGradient,
-            'backgrounds.headerGradient'
-        );
-        validateLayer(
-            config.backgrounds.bottomNavGradient,
-            'backgrounds.bottomNavGradient'
-        );
-
-        validateLayer(
-            config.backgrounds.dark?.content?.base,
-            'backgrounds.dark.content.base'
-        );
-        validateLayer(
-            config.backgrounds.dark?.content?.overlay,
-            'backgrounds.dark.content.overlay'
-        );
-        validateLayer(
-            config.backgrounds.dark?.sidebar,
-            'backgrounds.dark.sidebar'
-        );
-        validateLayer(
-            config.backgrounds.dark?.headerGradient,
-            'backgrounds.dark.headerGradient'
-        );
-        validateLayer(
-            config.backgrounds.dark?.bottomNavGradient,
-            'backgrounds.dark.bottomNavGradient'
-        );
+        for (const [path, slots] of [
+            ['backgrounds', config.backgrounds],
+            ['backgrounds.dark', config.backgrounds.dark],
+        ] as const) {
+            if (!slots) continue;
+            validateLayer(slots.content?.base, `${path}.content.base`);
+            validateLayer(slots.content?.overlay, `${path}.content.overlay`);
+            validateLayer(slots.sidebar, `${path}.sidebar`);
+            validateLayer(slots.headerGradient, `${path}.headerGradient`);
+            validateLayer(slots.bottomNavGradient, `${path}.bottomNavGradient`);
+        }
     }
 
     // Validate propMaps if present
     if (config.propMaps) {
         for (const [propType, mappings] of Object.entries(config.propMaps)) {
             if (typeof mappings !== 'object' || mappings === null) {
-                warnings.push({
-                    severity: 'warning',
-                    code: 'THEME_010',
-                    message: `Invalid propMaps for "${propType}"`,
-                    file: 'theme.ts',
-                    suggestion: 'PropMaps must be objects with key-value pairs',
-                });
+                warn(
+                    'THEME_010',
+                    `Invalid propMaps for "${propType}"`,
+                    'PropMaps must be objects with key-value pairs'
+                );
             }
         }
     }
 
     if (config.stylesheets !== undefined) {
         if (!Array.isArray(config.stylesheets)) {
-            errors.push({
-                severity: 'error',
-                code: 'THEME_014',
-                message: 'stylesheets must be an array of paths',
-                file: 'theme.ts',
-                suggestion:
-                    'Provide stylesheets as an array, e.g. stylesheets: ["~/theme/my-theme/styles.css"]',
-            });
+            error(
+                'THEME_014',
+                'stylesheets must be an array of paths',
+                'Provide stylesheets as an array, e.g. stylesheets: ["~/theme/my-theme/styles.css"]'
+            );
         } else {
             for (const sheet of config.stylesheets) {
                 if (typeof sheet !== 'string' || sheet.trim().length === 0) {
-                    warnings.push({
-                        severity: 'warning',
-                        code: 'THEME_015',
-                        message:
-                            'stylesheets entries should be non-empty strings',
-                        file: 'theme.ts',
-                        suggestion:
-                            'Remove empty entries or provide a valid path string',
-                    });
+                    warn(
+                        'THEME_015',
+                        'stylesheets entries should be non-empty strings',
+                        'Remove empty entries or provide a valid path string'
+                    );
                 } else if (
                     /^(?:[a-z]+:)?\/\//i.test(sheet.trim()) ||
                     /^(?:data|blob):/i.test(sheet.trim())
                 ) {
-                    errors.push({
-                        severity: 'error',
-                        code: 'THEME_017',
-                        message: `External stylesheet URLs are not allowed: "${sheet}"`,
-                        file: 'theme.ts',
-                        suggestion: 'Package CSS as a local theme asset.',
-                    });
+                    error(
+                        'THEME_017',
+                        `External stylesheet URLs are not allowed: "${sheet}"`,
+                        'Package CSS as a local theme asset.'
+                    );
                 }
             }
         }
@@ -346,43 +277,32 @@ export function validateThemeDefinition(
         config.isDefault !== undefined &&
         typeof config.isDefault !== 'boolean'
     ) {
-        warnings.push({
-            severity: 'warning',
-            code: 'THEME_016',
-            message: 'isDefault should be a boolean',
-            file: 'theme.ts',
-            suggestion: 'Set isDefault to true or false, or omit the property',
-        });
+        warn(
+            'THEME_016',
+            'isDefault should be a boolean',
+            'Set isDefault to true or false, or omit the property'
+        );
     }
 
     const bundledProfileIds = new Set<string>();
     if (config.workspaceProfiles !== undefined) {
         if (!Array.isArray(config.workspaceProfiles)) {
-            errors.push({
-                severity: 'error',
-                code: 'THEME_023',
-                message: 'workspaceProfiles must be an array',
-                file: 'theme.ts',
-            });
+            error('THEME_023', 'workspaceProfiles must be an array');
         } else {
             for (const [index, profile] of config.workspaceProfiles.entries()) {
                 const parsed = WorkspaceProfileV1Schema.safeParse(profile);
                 if (!parsed.success) {
-                    errors.push({
-                        severity: 'error',
-                        code: 'THEME_023',
-                        message: `Invalid workspace profile at index ${index}: ${parsed.error.issues[0]?.message ?? 'invalid profile'}`,
-                        file: 'theme.ts',
-                    });
+                    error(
+                        'THEME_023',
+                        `Invalid workspace profile at index ${index}: ${parsed.error.issues[0]?.message ?? 'invalid profile'}`
+                    );
                     continue;
                 }
                 if (bundledProfileIds.has(parsed.data.id)) {
-                    errors.push({
-                        severity: 'error',
-                        code: 'THEME_023',
-                        message: `Duplicate bundled workspace profile id "${parsed.data.id}"`,
-                        file: 'theme.ts',
-                    });
+                    error(
+                        'THEME_023',
+                        `Duplicate bundled workspace profile id "${parsed.data.id}"`
+                    );
                 }
                 bundledProfileIds.add(parsed.data.id);
             }
@@ -392,31 +312,24 @@ export function validateThemeDefinition(
         config.recommendedWorkspaceProfileId !== undefined &&
         !bundledProfileIds.has(config.recommendedWorkspaceProfileId)
     ) {
-        errors.push({
-            severity: 'error',
-            code: 'THEME_024',
-            message:
-                'recommendedWorkspaceProfileId must reference a bundled workspace profile',
-            file: 'theme.ts',
-        });
+        error(
+            'THEME_024',
+            'recommendedWorkspaceProfileId must reference a bundled workspace profile'
+        );
     }
 
     if (config.customComponents && Object.keys(config.customComponents).length > 0) {
         if (config.componentContractVersion === undefined) {
-            warnings.push({
-                severity: 'warning',
-                code: 'THEME_020',
-                message: 'Trusted custom components should declare componentContractVersion',
-                file: 'theme.ts',
-                suggestion: `Set componentContractVersion: ${THEME_COMPONENT_CONTRACT_VERSION} after running the component conformance tests.`,
-            });
+            warn(
+                'THEME_020',
+                'Trusted custom components should declare componentContractVersion',
+                `Set componentContractVersion: ${THEME_COMPONENT_CONTRACT_VERSION} after running the component conformance tests.`
+            );
         } else if ((config.componentContractVersion as unknown) !== THEME_COMPONENT_CONTRACT_VERSION) {
-            errors.push({
-                severity: 'error',
-                code: 'THEME_021',
-                message: `Unsupported component contract version ${config.componentContractVersion}; runtime requires ${THEME_COMPONENT_CONTRACT_VERSION}`,
-                file: 'theme.ts',
-            });
+            error(
+                'THEME_021',
+                `Unsupported component contract version ${config.componentContractVersion}; runtime requires ${THEME_COMPONENT_CONTRACT_VERSION}`
+            );
         }
     }
 
@@ -429,7 +342,7 @@ export function validateThemeDefinition(
 
 function validateAppearanceTokens(
     config: ThemeDefinition,
-    errors: ValidationError[]
+    error: ReportDiagnostic
 ): void {
     for (const [field, value] of [
         ['density.controlHeightSmall', config.density?.controlHeightSmall],
@@ -440,12 +353,7 @@ function validateAppearanceTokens(
         ['focus.ringOffset', config.focus?.ringOffset],
     ] as const) {
         if (value !== undefined && !isSafeLength(value)) {
-            errors.push({
-                severity: 'error',
-                code: 'THEME_025',
-                message: `${field} must be a safe CSS length`,
-                file: 'theme.ts',
-            });
+            error('THEME_025', `${field} must be a safe CSS length`);
         }
     }
 
@@ -455,12 +363,7 @@ function validateAppearanceTokens(
         !isValidColor(focusColor) &&
         !isSafeCssReference(focusColor)
     ) {
-        errors.push({
-            severity: 'error',
-            code: 'THEME_026',
-            message: 'focus.ringColor must be a safe CSS color or token reference',
-            file: 'theme.ts',
-        });
+        error('THEME_026', 'focus.ringColor must be a safe CSS color or token reference');
     }
 
     for (const [field, value] of [
@@ -469,23 +372,13 @@ function validateAppearanceTokens(
         ['motion.durationSlow', config.motion?.durationSlow],
     ] as const) {
         if (value !== undefined && !/^(?:0|\d*\.?\d+(?:ms|s))$/.test(value.trim())) {
-            errors.push({
-                severity: 'error',
-                code: 'THEME_027',
-                message: `${field} must be a safe CSS duration`,
-                file: 'theme.ts',
-            });
+            error('THEME_027', `${field} must be a safe CSS duration`);
         }
     }
 
     const easing = config.motion?.easingStandard;
     if (easing !== undefined && !isSafeCssValue(easing)) {
-        errors.push({
-            severity: 'error',
-            code: 'THEME_028',
-            message: 'motion.easingStandard must be a safe CSS timing function',
-            file: 'theme.ts',
-        });
+        error('THEME_028', 'motion.easingStandard must be a safe CSS timing function');
     }
 
     for (const [field, value] of [
@@ -494,12 +387,7 @@ function validateAppearanceTokens(
         ['elevation.high', config.elevation?.high],
     ] as const) {
         if (value !== undefined && !isSafeCssValue(value)) {
-            errors.push({
-                severity: 'error',
-                code: 'THEME_029',
-                message: `${field} must be a safe CSS shadow stack`,
-                file: 'theme.ts',
-            });
+            error('THEME_029', `${field} must be a safe CSS shadow stack`);
         }
     }
 }
@@ -522,20 +410,18 @@ function isSafeCssValue(value: string): boolean {
 function validateStyleMap(
     style: Record<string, string>,
     location: string,
-    errors: ValidationError[]
+    error: ReportDiagnostic
 ): void {
     for (const [property, value] of Object.entries(style)) {
         if (
             !/^(?:--[a-z0-9-]+|[a-z][a-zA-Z0-9-]*)$/.test(property) ||
             /[;{}]|@import|expression\s*\(|javascript:|url\s*\(\s*['"]?(?:https?:|\/\/|data:|blob:)/i.test(value)
         ) {
-            errors.push({
-                severity: 'error',
-                code: 'THEME_019',
-                message: `Unsafe CSS declaration at ${location}.${property}`,
-                file: 'theme.ts',
-                suggestion: 'Use a single local, declaration-only CSS value.',
-            });
+            error(
+                'THEME_019',
+                `Unsafe CSS declaration at ${location}.${property}`,
+                'Use a single local, declaration-only CSS value.'
+            );
         }
     }
 }
@@ -617,11 +503,5 @@ function isValidColor(color: string): boolean {
         'pink',
         'brown',
     ];
-    if (keywords.includes(trimmed.toLowerCase())) {
-        return true;
-    }
-
-    // If none match, it might still be valid (e.g., newer CSS color functions)
-    // Return false to trigger a warning, but allow compilation to continue
-    return false;
+    return keywords.includes(trimmed.toLowerCase());
 }

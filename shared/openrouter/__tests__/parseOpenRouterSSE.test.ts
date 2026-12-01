@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseOpenRouterSSE } from '../parseOpenRouterSSE';
-import { MAX_TOOL_ARGUMENT_BYTES, utf8Bytes } from '../../chat/tool-limits';
+import { MAX_SSE_EVENT_BYTES, MAX_TOOL_ARGUMENT_BYTES, utf8Bytes } from '../../chat/tool-limits';
 import {
     OpenRouterProtocolError,
     OpenRouterProviderError,
@@ -310,6 +310,18 @@ describe('parseOpenRouterSSE', () => {
         expect(args).not.toContain(oversized.slice(0, 100));
     });
 
+    it.each([0, 1])('measures a surrogate pair split between tool deltas at the byte limit (+%i)', async extra => {
+        const prefix = 'a'.repeat(MAX_TOOL_ARGUMENT_BYTES - 4 + extra);
+        const deltas = [prefix + '\uD83D', '\uDE00'].map((args, index) =>
+            `data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [
+                { index: 0, id: 'call', function: { ...(index === 0 ? { name: 'write' } : {}), arguments: args } },
+            ] }, finish_reason: index === 1 ? 'tool_calls' : null }] })}\n\n`);
+        const events = await collect(streamFromSSE(deltas.join('')));
+        const result = events[0].tool_call.function.arguments;
+        if (extra) expect(result).toContain('_or3_error');
+        else expect(result).toBe(prefix + '😀');
+    });
+
     it('supports optional data whitespace, comments, CRLF, and final unterminated events', async () => {
         const sse = [
             ': keepalive\r\n',
@@ -346,6 +358,12 @@ describe('parseOpenRouterSSE', () => {
             { type: 'text', text: 'café' },
             { type: 'done' },
         ]);
+    });
+
+    it('counts the newline between individually bounded data fields toward the event limit', async () => {
+        const encoder = new TextEncoder();
+        const line = encoder.encode('data: ' + 'é'.repeat(MAX_SSE_EVENT_BYTES / 4) + '\n');
+        await expect(collect(streamFromChunks([line, line]))).rejects.toThrow('SSE event exceeds');
     });
 
     it('throws a typed protocol failure for malformed JSON instead of completing', async () => {

@@ -4,6 +4,7 @@
  * Purpose:
  * Removes a user from the workspace membership list.
  */
+import { parseAdminInput } from '../../../../admin/input';
 import { defineEventHandler, readBody, createError } from 'h3';
 import { z } from 'zod';
 import { requireAdminApiContext } from '../../../../admin/api';
@@ -35,21 +36,18 @@ export default defineEventHandler(async (event) => {
         allowWorkspaceAdmin: true,
     });
 
-    const body = BodySchema.safeParse(await readBody(event));
-    if (!body.success) {
-        throw createError({ statusCode: 400, statusMessage: 'Invalid request' });
-    }
+    const body = parseAdminInput(BodySchema, await readBody(event));
 
     const workspaceId = resolveAdminWorkspaceTarget(
         context,
-        body.data.workspaceId
+        body.workspaceId
     );
 
     const store = getWorkspaceAccessStore(event);
     try {
         await store.removeMember({
             workspaceId,
-            userId: body.data.userId,
+            userId: body.userId,
         });
     } catch (error) {
         if (
@@ -73,8 +71,8 @@ export default defineEventHandler(async (event) => {
 
     const webhookStore = resolveConfiguredWebhookStore(useRuntimeConfig(event));
     if (webhookStore) {
-        await webhookStore.disableAllWebhooks(body.data.userId, workspaceId);
-        const hooks = await webhookStore.listWebhooks(body.data.userId, workspaceId);
+        await webhookStore.disableAllWebhooks(body.userId, workspaceId);
+        const hooks = await webhookStore.listWebhooks(body.userId, workspaceId);
         await Promise.all(hooks.map(hook => webhookStore.cancelDeliveriesByWebhook(hook.id)));
     }
 

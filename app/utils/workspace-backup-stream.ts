@@ -885,29 +885,39 @@ async function* iterateLinesFromBlob(blob: Blob): AsyncGenerator<string> {
         .stream()
         .pipeThrough(new TextDecoderStream())
         .getReader();
-    let buffer = '';
-    let done = false;
+    // A single record can contain a whole base64 file. Scan each decoded
+    // chunk once and assemble the record only when its delimiter arrives.
+    const fragments: string[] = [];
+    let pendingLength = 0;
     try {
-        do {
-            const result = await reader.read();
-            done = result.done;
-            if (!done && result.value) {
-                buffer += result.value;
-                let newlineIndex = buffer.indexOf('\n');
-                while (newlineIndex !== -1) {
-                    if (newlineIndex > MAX_IMPORT_LINE_CHARS) throw new Error('Backup record exceeds the supported line size.');
-                    const line = buffer
-                        .slice(0, newlineIndex)
-                        .replace(/\r$/, '');
-                    buffer = buffer.slice(newlineIndex + 1);
-                    yield line;
-                    newlineIndex = buffer.indexOf('\n');
+        for (;;) {
+            const { value: chunk, done } = await reader.read();
+            if (done) break;
+            let start = 0;
+            while (start < chunk.length) {
+                const newline = chunk.indexOf('\n', start);
+                const end = newline < 0 ? chunk.length : newline;
+                pendingLength += end - start;
+                if (pendingLength > MAX_IMPORT_LINE_CHARS) {
+                    throw new Error('Backup record exceeds the supported line size.');
                 }
-                if (buffer.length > MAX_IMPORT_LINE_CHARS) throw new Error('Backup record exceeds the supported line size.');
+                let line = chunk.slice(start, end);
+                if (newline < 0) {
+                    fragments.push(line);
+                    break;
+                }
+                if (fragments.length) {
+                    fragments.push(line);
+                    line = fragments.join('');
+                    fragments.length = 0;
+                }
+                pendingLength = 0;
+                yield line.replace(/\r$/, '');
+                start = newline + 1;
             }
-        } while (!done);
-        if (buffer.length > 0) {
-            yield buffer.replace(/\r$/, '');
+        }
+        if (pendingLength) {
+            yield fragments.join('').replace(/\r$/, '');
         }
     } finally {
         reader.releaseLock();

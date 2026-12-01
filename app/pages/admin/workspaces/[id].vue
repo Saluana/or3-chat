@@ -38,7 +38,7 @@
                     </UButton>
                     <UButton
                         v-else
-                        @click="handleRestore"
+                        @click="changeVisibility(false)"
                         color="success"
                         variant="soft"
                         icon="i-heroicons-arrow-uturn-left"
@@ -248,6 +248,7 @@
 </template>
 
 <script setup lang="ts">
+import type { Ref } from 'vue';
 import { formatDate } from '~/utils/date';
 import FileCacheSettings from '~/components/admin/FileCacheSettings.vue';
 import WorkspaceModelsSettings from '~/components/admin/WorkspaceModelsSettings.vue';
@@ -324,6 +325,33 @@ const showSkeleton = computed(() =>
     !workspace.value && !error.value
 );
 
+const adminPost = { method: 'POST', credentials: 'include', headers: ADMIN_HEADERS } as const;
+
+function reportChangeError(action: string, error: unknown, fallback = action) {
+    toast.add({ title: `Failed to ${action}`, description: getMessage(error, `Unable to ${fallback}`), color: 'error' });
+}
+
+async function runChange(busy: Ref<boolean>, action: string, apply: () => Promise<void>) {
+    busy.value = true;
+    try {
+        await apply();
+    } catch (error) {
+        reportChangeError(action, error);
+    } finally {
+        busy.value = false;
+    }
+}
+
+async function changeVisibility(deleting: boolean) {
+    const busy = deleting ? isDeleting : isRestoring;
+    await runChange(busy, deleting ? 'delete workspace' : 'restore workspace', async () => {
+        const action = deleting ? 'soft-delete' : 'restore';
+        await $fetch(`/api/admin/workspaces/${workspaceId.value}/${action}`, adminPost);
+        toast.add({ title: deleting ? 'Workspace deleted' : 'Workspace restored', color: 'success' });
+        await refreshWorkspace();
+    });
+}
+
 async function handleSoftDelete() {
     // Issue 26: Use accessible ConfirmDialog instead of native confirm()
     const confirmed = await confirm({
@@ -333,64 +361,15 @@ async function handleSoftDelete() {
         danger: true,
     });
     
-    if (!confirmed) return;
-
-    isDeleting.value = true;
-    try {
-        await $fetch(`/api/admin/workspaces/${workspaceId.value}/soft-delete`, {
-            method: 'POST',
-            credentials: 'include',
-            headers: ADMIN_HEADERS,
-        });
-        toast.add({
-            title: 'Workspace deleted',
-            color: 'success',
-        });
-        await refreshWorkspace();
-    } catch (err: unknown) {
-        toast.add({
-            title: 'Failed to delete workspace',
-            description: getMessage(err, 'Unable to delete workspace'),
-            color: 'error',
-        });
-    } finally {
-        isDeleting.value = false;
-    }
-}
-
-async function handleRestore() {
-    isRestoring.value = true;
-    try {
-        await $fetch(`/api/admin/workspaces/${workspaceId.value}/restore`, {
-            method: 'POST',
-            credentials: 'include',
-            headers: ADMIN_HEADERS,
-        });
-        toast.add({
-            title: 'Workspace restored',
-            color: 'success',
-        });
-        await refreshWorkspace();
-    } catch (err: unknown) {
-        toast.add({
-            title: 'Failed to restore workspace',
-            description: getMessage(err, 'Unable to restore workspace'),
-            color: 'error',
-        });
-    } finally {
-        isRestoring.value = false;
-    }
+    if (confirmed) await changeVisibility(true);
 }
 
 async function addMember() {
     const identifier = newMemberIdentifier.value.trim();
     if (!identifier || isAddingMember.value || workspace.value?.deleted) return;
-    isAddingMember.value = true;
-    try {
+    await runChange(isAddingMember, 'add member', async () => {
         await $fetch('/api/admin/workspace/members/upsert', {
-            method: 'POST',
-            credentials: 'include',
-            headers: ADMIN_HEADERS,
+            ...adminPost,
             body: {
                 workspaceId: workspaceId.value,
                 emailOrProviderId: identifier,
@@ -400,24 +379,13 @@ async function addMember() {
         newMemberIdentifier.value = '';
         toast.add({ title: 'Member added', color: 'success' });
         await refreshWorkspace();
-    } catch (err: unknown) {
-        toast.add({
-            title: 'Failed to add member',
-            description: getMessage(err, 'Unable to add member'),
-            color: 'error',
-        });
-    } finally {
-        isAddingMember.value = false;
-    }
+    });
 }
 
 async function setGuestAccess(enabled: boolean) {
-    isUpdatingGuestAccess.value = true;
-    try {
+    await runChange(isUpdatingGuestAccess, 'update guest access', async () => {
         await $fetch('/api/admin/workspace/guest-access/set', {
-            method: 'POST',
-            credentials: 'include',
-            headers: ADMIN_HEADERS,
+            ...adminPost,
             body: {
                 workspaceId: workspaceId.value,
                 enabled,
@@ -431,15 +399,7 @@ async function setGuestAccess(enabled: boolean) {
             description: `${workspace.value?.name || 'Workspace'} was updated.`,
             color: 'success',
         });
-    } catch (err: unknown) {
-        toast.add({
-            title: 'Failed to update guest access',
-            description: getMessage(err, 'Unable to update guest access'),
-            color: 'error',
-        });
-    } finally {
-        isUpdatingGuestAccess.value = false;
-    }
+    });
 }
 
 async function updateMemberRole(member: WorkspaceMemberInfo, role: unknown) {
@@ -465,9 +425,7 @@ async function updateMemberRole(member: WorkspaceMemberInfo, role: unknown) {
     memberActionUserId.value = member.userId;
     try {
         await $fetch('/api/admin/workspace/members/set-role', {
-            method: 'POST',
-            credentials: 'include',
-            headers: ADMIN_HEADERS,
+            ...adminPost,
             body: {
                 workspaceId: workspaceId.value,
                 userId: member.userId,
@@ -477,11 +435,7 @@ async function updateMemberRole(member: WorkspaceMemberInfo, role: unknown) {
         toast.add({ title: 'Member role updated', color: 'success' });
         await refreshWorkspace();
     } catch (err: unknown) {
-        toast.add({
-            title: 'Failed to update role',
-            description: getMessage(err, 'Unable to update member role'),
-            color: 'error',
-        });
+        reportChangeError('update role', err, 'update member role');
         await refreshWorkspace();
     } finally {
         memberActionUserId.value = null;
@@ -502,9 +456,7 @@ async function removeMember(member: WorkspaceMemberInfo) {
     memberActionUserId.value = member.userId;
     try {
         await $fetch('/api/admin/workspace/members/remove', {
-            method: 'POST',
-            credentials: 'include',
-            headers: ADMIN_HEADERS,
+            ...adminPost,
             body: {
                 workspaceId: workspaceId.value,
                 userId: member.userId,
@@ -513,11 +465,7 @@ async function removeMember(member: WorkspaceMemberInfo) {
         toast.add({ title: 'Member removed', color: 'success' });
         await refreshWorkspace();
     } catch (err: unknown) {
-        toast.add({
-            title: 'Failed to remove member',
-            description: getMessage(err, 'Unable to remove member'),
-            color: 'error',
-        });
+        reportChangeError('remove member', err);
     } finally {
         memberActionUserId.value = null;
     }
@@ -560,14 +508,11 @@ async function createInvite() {
     });
     if (!confirmed) return;
 
-    isCreatingInvite.value = true;
-    try {
+    await runChange(isCreatingInvite, 'create invite', async () => {
         const response = await $fetch<{ invite: { id: string; email: string; role: 'owner' | 'editor' | 'viewer'; expiresAt: number; inviteUrl: string; }; }>(
             '/api/admin/workspace/invites/create',
             {
-                method: 'POST',
-                credentials: 'include',
-                headers: ADMIN_HEADERS,
+                ...adminPost,
                 body: {
                     email: inviteEmail.value.trim(),
                     role: inviteRole.value,
@@ -592,15 +537,7 @@ async function createInvite() {
             description: 'Copy the link and send it to the recipient.',
             color: 'success',
         });
-    } catch (err: unknown) {
-        toast.add({
-            title: 'Failed to create invite',
-            description: getMessage(err, 'Unable to create invite'),
-            color: 'error',
-        });
-    } finally {
-        isCreatingInvite.value = false;
-    }
+    });
 }
 
 async function revokeInvite(inviteId: string) {
@@ -615,9 +552,7 @@ async function revokeInvite(inviteId: string) {
 
     try {
         await $fetch('/api/admin/workspace/invites/revoke', {
-            method: 'POST',
-            credentials: 'include',
-            headers: ADMIN_HEADERS,
+            ...adminPost,
             body: { inviteId, workspaceId: workspaceId.value },
         });
         invites.value = invites.value.map((invite) =>
@@ -627,11 +562,7 @@ async function revokeInvite(inviteId: string) {
         );
         toast.add({ title: 'Invitation cancelled', color: 'success' });
     } catch (err: unknown) {
-        toast.add({
-            title: 'Failed to revoke invite',
-            description: getMessage(err, 'Unable to revoke invite'),
-            color: 'error',
-        });
+        reportChangeError('revoke invite', err);
     }
 }
 

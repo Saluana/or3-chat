@@ -1,7 +1,6 @@
 import { computed } from 'vue';
-import { createRegistry, type RegistryItem } from '#imports';
-import { getContributionSurfaceSelection } from '~/composables/plugins/contribution-surface-selection';
-import { getContributionSurfaceKernel } from '~/composables/plugins/contribution-surface-kernel';
+import { type RegistryItem } from '#imports';
+import { createSelectedRegistry } from '~/utils/plugins/selected-registry';
 import { getPluginGateDecision } from '~/utils/plugins/access-gate';
 import type { PluginGatePolicy } from '~~/shared/plugins/access-policy';
 
@@ -57,36 +56,23 @@ export interface ProjectTreeAction extends RegistryItem {
 }
 
 // Create registry using factory with default sort behavior
-const registry = createRegistry<ProjectTreeAction>(
-    '__or3ProjectTreeActionsRegistry'
+const registry = createSelectedRegistry<ProjectTreeAction>(
+    'project-tree-actions', '__or3ProjectTreeActionsRegistry',
 );
-const v2Kernel = getContributionSurfaceKernel<ProjectTreeAction>('project-tree-actions', {
-    getId: (action) => action.id,
-    normalize: (action) => Object.freeze({ ...action }),
-    compare: (left, right) =>
-        (left.order ?? 200) - (right.order ?? 200) || left.id.localeCompare(right.id),
-});
-
-function useV2Surface(): boolean {
-    return getContributionSurfaceSelection().isSelected('project-tree-actions');
-}
 
 /** Register (or replace) a Project Explorer action. */
 export function registerProjectTreeAction(action: ProjectTreeAction) {
-    return useV2Surface()
-        ? v2Kernel.registry.registerLegacy({ value: action })
-        : registry.register(action);
+    return registry.register(action);
 }
 
 /** Unregister an action by id (optional utility). */
 export function unregisterProjectTreeAction(id: string) {
-    if (useV2Surface()) v2Kernel.registry.unregisterLegacy(id);
-    else registry.unregister(id);
+    registry.unregister(id);
 }
 
 /** Read registered explorer actions that pass the plugin access gate. */
 export function useProjectTreeActions() {
-    const items = useV2Surface() ? v2Kernel.items : registry.useItems();
+    const items = registry.useItems();
     return computed(() =>
         items.value.filter(
             (action) =>
@@ -97,5 +83,5 @@ export function useProjectTreeActions() {
 
 /** Convenience for plugin authors to check existing action ids. */
 export function listRegisteredProjectTreeActionIds(): string[] {
-    return useV2Surface() ? [...v2Kernel.registry.listLegacyIds()] : registry.listIds();
+    return registry.listIds();
 }

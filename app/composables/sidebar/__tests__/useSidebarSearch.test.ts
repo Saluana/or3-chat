@@ -1,13 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { defineComponent, h, ref } from 'vue';
+import { defineComponent, h, ref, shallowRef, type Ref } from 'vue';
 import { mount, type VueWrapper } from '@vue/test-utils';
 import type { Thread, Project, Post } from '~/db';
+import { subscribeActiveWorkspaceDb } from '~/db/client';
 import { buildIndex, createDb, searchWithIndex } from '~/core/search/orama';
 import { useSidebarSearch } from '../useSidebarSearch';
 
 vi.mock('~/db/client', () => ({
     getWorkspaceGeneration: () => 1,
-    subscribeActiveWorkspaceDb: () => () => {},
+    subscribeActiveWorkspaceDb: vi.fn(() => () => {}),
 }));
 
 // Real Orama indexing and search; these wrappers only count the real calls
@@ -26,11 +27,12 @@ vi.mock('~/core/search/orama', async (importOriginal) => {
 let wrapper: VueWrapper | undefined;
 beforeEach(() => { vi.mocked(createDb).mockClear(); vi.mocked(buildIndex).mockClear(); vi.mocked(searchWithIndex).mockClear(); });
 afterEach(() => { wrapper?.unmount(); wrapper = undefined; vi.restoreAllMocks(); });
-function setup() {
-    const threads = ref<Thread[]>([
+function setup(
+    threads: Ref<Thread[]> = ref<Thread[]>([
         { id: 'newer', title: 'orchid reference', updated_at: 100 } as Thread,
         { id: 'older', title: 'unrelated subject', updated_at: 1 } as Thread,
-    ]);
+    ])
+) {
     let search!: ReturnType<typeof useSidebarSearch>;
     wrapper = mount(defineComponent({
         setup() {
@@ -42,6 +44,24 @@ function setup() {
 }
 
 describe('sidebar search index invalidation', () => {
+    it('hides the old workspace while the sidebar awaits its replacement rows', async () => {
+        const { threads, search } = setup(shallowRef<Thread[]>([
+            { id: 'shared', title: 'old workspace orchid', updated_at: 1 } as Thread,
+        ]));
+        search.query.value = 'orchid';
+        await search.runSearch();
+        expect(search.threadResults.value.map(row => row.title)).toEqual(['old workspace orchid']);
+
+        const changeWorkspace = vi.mocked(subscribeActiveWorkspaceDb).mock.lastCall![0];
+        changeWorkspace({ oldWorkspaceId: 'a', newWorkspaceId: 'b', generation: 2 });
+        expect(search.threadResults.value).toEqual([]);
+        await search.runSearch();
+        expect(search.threadResults.value).toEqual([]);
+        threads.value = [{ id: 'shared', title: 'new workspace orchid', updated_at: 1 } as Thread];
+        await search.runSearch();
+        expect(search.threadResults.value.map(row => row.title)).toEqual(['new workspace orchid']);
+    });
+
     it('retires in-place renamed and deleted matches before a rebuild completes', async () => {
         const { threads, search } = setup();
         search.query.value = 'orchid'; await search.runSearch();

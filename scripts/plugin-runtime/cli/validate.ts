@@ -37,17 +37,5 @@ export async function validateV2Package(
     };
 }
 
-export function formatValidationReport(report: ValidateCommandResult): string {
-    const lines = [
-        `package: ${resolve(report.root)}`,
-        `status: ${report.result.status}`,
-    ];
-    if (report.result.status === 'nonconformant') {
-        for (const issue of report.result.issues) {
-            lines.push(
-                `[${issue.code}] ${issue.file}${issue.subject ? ` (${issue.subject})` : ''}: ${issue.message}`
-            );
-        }
-    }
-    return `${lines.join('\n')}\n`;
-}
+// The checkout reviewer adds host-specific checks; both entry points print the same report.
+export { formatValidationReport } from '../../../packages/plugin-sdk/src/cli/validate';

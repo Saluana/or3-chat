@@ -11,14 +11,16 @@ const state = vi.hoisted(() => ({
     bodyReads: 0,
     inspectHold: undefined as Promise<void> | undefined,
     inspections: 0,
+    memberships: [{ id: 'workspace', role: 'owner', isActive: true }],
+    sealedPlugin: 'fixture',
     grants: ['secrets.read', 'secrets.write', 'secrets.use'],
     authorized: true,
     calls: [] as { input: any; context: any }[],
-    session: { authenticated: true, provider: 'basic-auth', providerUserId: 'synthetic-subject', user: { id: 'internal-user' }, workspace: { id: 'workspace' } },
+    session: { authenticated: true, provider: 'basic-auth', providerUserId: 'synthetic-subject', user: { id: 'internal-user' }, workspace: { id: 'workspace' }, role: 'owner' },
 }));
 vi.mock('#imports', () => ({ useRuntimeConfig: () => ({ auth: { enabled: true }, sync: { provider: 'sqlite' }, secrets: { provider: 'or3-secrets', namespace: 'deployment' } }) }));
 vi.mock('../../../auth/session', async load => ({ ...(await load<Record<string, unknown>>()), resolveSessionContext: async () => state.session }));
-vi.mock('../../../auth/can', () => ({ requireSession: (session: any) => { if (!session.authenticated) throw Object.assign(new Error('unauthorized'), { statusCode: 401 }); }, requireCan: () => {} }));
+vi.mock('../../../auth/store/registry', () => ({ getAuthWorkspaceStore: () => ({ listUserWorkspaces: async () => state.memberships }) }));
 vi.mock('../../../utils/plugins/connections/api-context', () => ({ requirePluginMutation: () => {} }));
 vi.mock('../../../utils/security/limited-json-body', () => ({ readLimitedJsonBody: async () => { state.bodyReads++; await state.bodyHold; return state.body; } }));
 vi.mock('../../../admin/extensions/paths', () => ({ EXTENSIONS_BASE_DIR: '/fixture' }));
@@ -28,7 +30,9 @@ vi.mock('../../../admin/plugins/package-store', () => ({ ImmutablePluginPackageS
 vi.mock('../../../utils/plugins/setup/discovery', () => ({ resolvePluginPackage: async () => ({ status: 'current', source: 'package', path: '/fixture/package', digest: 'sha256-fixture' }) }));
 vi.mock('../../../utils/plugins/isolation/activation-authorization', () => ({
     authorizeHostActivation: async (input: any) => state.authorized && input.userId === 'internal-user' && input.workspaceId === 'workspace' ? { ok: true, record: { activationId: 'sealed', userId: input.userId, workspaceId: input.workspaceId, pluginId: input.pluginId, grants: { approvedGrants: state.grants } } } : { ok: false, statusCode: 403, code: 'activation-session-mismatch' },
-    checkHostActivationLive: () => ({ ok: state.current }),
+    checkHostActivationLive: (id: string, expected?: { pluginId: string }) => id !== 'sealed' || (expected && expected.pluginId !== state.sealedPlugin) ? { ok: false, statusCode: 403 }
+        : state.current ? { ok: true, record: { userId: 'internal-user', workspaceId: 'workspace', pluginId: state.sealedPlugin } }
+        : { ok: false, statusCode: 409 },
 }));
 vi.mock('../../../secrets/registry', () => ({ getActiveSecretStore: () => ({
     async inspect() { state.inspections++; await state.inspectHold; return null; },
@@ -40,7 +44,9 @@ import handler from '../secrets.post';
 import { invalidateSharedSessionCacheForIdentity } from '../../../auth/session';
 const request = () => toWebHandler(createApp().use('/api/plugins/secrets', handler))(new Request('http://localhost/api/plugins/secrets', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }));
 let clock = Date.now();
-beforeEach(() => { clock += 60_001; vi.spyOn(Date, 'now').mockImplementation(() => clock); state.hold = undefined; state.bodyHold = undefined; state.bodyReads = 0; state.inspectHold = undefined; state.inspections = 0; state.body = { operation: 'get', key: 'api', pluginId: 'fixture', activationId: 'sealed' }; state.calls = []; state.current = true; state.authorized = true; state.grants = ['secrets.read', 'secrets.write', 'secrets.use']; state.session.authenticated = true; });
+beforeEach(() => { clock += 60_001; vi.spyOn(Date, 'now').mockImplementation(() => clock); state.hold = undefined; state.bodyHold = undefined; state.bodyReads = 0; state.inspectHold = undefined; state.inspections = 0; state.body = { operation: 'get', key: 'api', pluginId: 'fixture', activationId: 'sealed' }; state.calls = []; state.current = true; state.authorized = true; state.grants = ['secrets.read', 'secrets.write', 'secrets.use']; state.session.authenticated = true;
+    state.memberships = [{ id: 'workspace', role: 'owner', isActive: true }]; state.sealedPlugin = 'fixture';
+});
 afterEach(() => vi.restoreAllMocks());
 describe('plugin secret authority route', () => {
     it('uses internal session scope and correlates opaque acting identity without exporting the activation token', async () => {
@@ -71,6 +77,12 @@ describe('plugin secret authority route', () => {
             overflow = request();
             const status = await Promise.race([overflow.then(response => response.status), new Promise<number>(yes => setTimeout(() => yes(0), 100))]);
             expect(status).toBe(429);
+            state.body.activationId = 'unknown';
+            expect((await request()).status).toBe(403);
+            state.body.activationId = 'sealed';
+            state.body.pluginId = 'another-plugin';
+            expect((await request()).status).toBe(403);
+            state.body.pluginId = 'fixture';
         } finally {
             state.current = false; release();
             const results = await Promise.all(pending);
@@ -81,31 +93,33 @@ describe('plugin secret authority route', () => {
         state.current = true; state.hold = undefined;
         expect((await request()).status).toBe(200);
     });
-    // Membership removal, role changes and workspace deletion invalidate the
-    // session revision without revoking an activation. Existing liveness tests
-    // cannot catch this: the handle deliberately remains live in these cases.
-    it.each(['body', 'inspect', 'resolve'] as const)('fences workspace authorization changed during %s', async phase => {
-        let release!: () => void;
-        const hold = new Promise<void>(yes => { release = yes; });
-        if (phase === 'body') state.bodyHold = hold;
-        else if (phase === 'inspect') {
-            state.body.operation = 'set'; state.body.value = 'synthetic-write'; state.inspectHold = hold;
-        } else state.hold = hold;
-        const pending = request();
-        try {
-            if (phase === 'body') await vi.waitFor(() => expect(state.bodyReads).toBe(1));
-            else await vi.waitFor(() => expect(phase === 'inspect' ? state.inspections : state.calls.length).toBe(1));
-            // The same authoritative invalidation used by membership mutation routes.
-            invalidateSharedSessionCacheForIdentity({ storeId: 'sqlite' });
-        } finally { release(); }
-        const response = await pending;
-        expect(response.status).toBe(409);
-        expect(await response.text()).not.toContain('synthetic-value');
-        if (phase !== 'resolve') expect(state.calls).toEqual([]);
-        expect(state.current).toBe(true);
+    // Other workers modify the canonical membership without changing this worker's
+    // session revision. The same request must also honor local invalidations.
+    describe.each(['shared store', 'local revision'] as const)('%s changes', source => {
+        it.each(['body', 'inspect', 'resolve'] as const)('fences workspace authorization changed during %s', async phase => {
+            let release!: () => void;
+            const hold = new Promise<void>(yes => { release = yes; });
+            if (phase === 'body') state.bodyHold = hold;
+            else if (phase === 'inspect') {
+                state.body.operation = 'set'; state.body.value = 'synthetic-write'; state.inspectHold = hold;
+            } else state.hold = hold;
+            const pending = request();
+            try {
+                await vi.waitFor(() => expect(phase === 'body' ? state.bodyReads : phase === 'inspect' ? state.inspections : state.calls.length).toBe(1));
+                if (source === 'local revision') invalidateSharedSessionCacheForIdentity({ storeId: 'sqlite' });
+                else if (phase === 'body') state.memberships = [];
+                else if (phase === 'inspect') state.memberships[0]!.role = 'editor';
+                else state.memberships = [{ id: 'workspace', role: 'owner', isActive: false }, { id: 'next', role: 'owner', isActive: true }];
+            } finally { release(); }
+            const response = await pending;
+            expect(response.status).toBe(source === 'shared store' ? 403 : 409);
+            expect(await response.text()).not.toContain('synthetic-value');
+            if (phase !== 'resolve') expect(state.calls).toEqual([]);
+            expect(state.current).toBe(true);
+        });
     });
     it('limits repeated requests across plugin IDs before they can grow the vault audit', async () => {
-        for (let n = 0; n < 60; n++) { state.body.pluginId = `fixture-${n}`; expect((await request()).status).toBe(200); }
+        for (let n = 0; n < 60; n++) { state.body.pluginId = state.sealedPlugin = `fixture-${n}`; expect((await request()).status).toBe(200); }
         const denied = await request();
         expect(denied.status).toBe(429); expect(denied.headers.get('retry-after')).toBe('60');
         expect(state.calls).toHaveLength(60);

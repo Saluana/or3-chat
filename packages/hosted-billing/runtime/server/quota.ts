@@ -8,16 +8,21 @@ import { evaluateAccess, pauseActive } from './entitlement';
 
 // A signed PUT may have succeeded even if its owner never committed it. Keep
 // its potential bytes reserved after expiry until the object is accounted for.
-const ACCOUNT_USAGE_CTE = `WITH owned AS (SELECT id FROM workspaces WHERE owner_user_id = @owner),
-    pending AS (
+function pendingUploads({ ownedOnly = false, splitByStatus = false } = {}) {
+    return `pending AS (
         SELECT intent.workspace_id, intent.hash,
-            MAX(0, MAX(intent.size_bytes) - COALESCE(retained.size_bytes, 0)) AS held,
-            MAX(intent.status = 'active') AS has_active
-        FROM upload_intents AS intent JOIN owned ON owned.id = intent.workspace_id
+            MAX(0, MAX(intent.size_bytes) - COALESCE(retained.size_bytes, 0)) AS held
+            ${splitByStatus ? ", MAX(intent.status = 'active') AS has_active" : ''}
+        FROM upload_intents AS intent ${ownedOnly ? 'JOIN owned ON owned.id = intent.workspace_id' : ''}
         LEFT JOIN retained_storage AS retained ON retained.workspace_id = intent.workspace_id AND retained.hash = intent.hash
         WHERE intent.status IN ('active', 'expired')
         GROUP BY intent.workspace_id, intent.hash
     )`;
+}
+const ACCOUNT_USAGE_CTE = `WITH owned AS (SELECT id FROM workspaces WHERE owner_user_id = @owner),
+    ${pendingUploads({ ownedOnly: true, splitByStatus: true })}`;
+const ACCOUNT_CHARGE = `COALESCE((SELECT SUM(used_bytes) FROM storage_usage JOIN owned ON owned.id = storage_usage.workspace_id), 0)
+    + COALESCE((SELECT SUM(held) FROM pending), 0)`;
 
 export type UploadCheck = 'owner_entitlement' | 'account_allowance' | 'workspace_cap';
 export interface CheckResult { check: UploadCheck; status: 'pass' | 'fail' | 'unknown'; code?: string; limitBytes?: number; projectedBytes?: number }
@@ -62,8 +67,7 @@ export class AccountStorageQuota {
     }
     usedBytes(userId: string): number {
         const row = this.db().prepare(`${ACCOUNT_USAGE_CTE}
-            SELECT COALESCE((SELECT SUM(used_bytes) FROM storage_usage JOIN owned ON owned.id = storage_usage.workspace_id), 0)
-                + COALESCE((SELECT SUM(held) FROM pending), 0) AS total`).get({ owner: userId }) as { total: number };
+            SELECT ${ACCOUNT_CHARGE} AS total`).get({ owner: userId }) as { total: number };
         if (!Number.isSafeInteger(row.total) || row.total < 0) throw createError({ statusCode: 503, statusMessage: 'Storage accounting unavailable' });
         return row.total;
     }
@@ -100,10 +104,7 @@ export class AccountStorageQuota {
     /** Deployment-wide logical totals from one snapshot. Physical bytes are measured separately. */
     deploymentSummary() {
         const db = this.db();
-        const row = db.transaction(() => db.prepare(`WITH pending AS (
-                SELECT intent.workspace_id, MAX(0, MAX(intent.size_bytes) - COALESCE(retained.size_bytes, 0)) AS held, MAX(intent.status = 'active') AS has_active
-                FROM upload_intents AS intent LEFT JOIN retained_storage AS retained ON retained.workspace_id = intent.workspace_id AND retained.hash = intent.hash
-                WHERE intent.status IN ('active', 'expired') GROUP BY intent.workspace_id, intent.hash)
+        const row = db.transaction(() => db.prepare(`WITH ${pendingUploads({ splitByStatus: true })}
             SELECT
                 COALESCE((SELECT SUM(used_bytes) FROM storage_usage), 0) AS retainedBytes,
                 COALESCE((SELECT SUM(held) FROM pending), 0) AS reservedBytes,
@@ -130,10 +131,7 @@ export class AccountStorageQuota {
         const rows = db.transaction(() => [
             ...db.prepare(`SELECT workspace.owner_user_id AS owner, SUM(usage.used_bytes) AS bytes FROM storage_usage AS usage
                 JOIN workspaces AS workspace ON workspace.id = usage.workspace_id GROUP BY workspace.owner_user_id`).all(),
-            ...db.prepare(`WITH pending AS (
-                    SELECT intent.workspace_id, MAX(0, MAX(intent.size_bytes) - COALESCE(retained.size_bytes, 0)) AS held
-                    FROM upload_intents AS intent LEFT JOIN retained_storage AS retained ON retained.workspace_id = intent.workspace_id AND retained.hash = intent.hash
-                    WHERE intent.status IN ('active', 'expired') GROUP BY intent.workspace_id, intent.hash)
+            ...db.prepare(`WITH ${pendingUploads()}
                 SELECT workspace.owner_user_id AS owner, SUM(pending.held) AS bytes FROM pending
                 JOIN workspaces AS workspace ON workspace.id = pending.workspace_id GROUP BY workspace.owner_user_id`).all(),
         ] as Array<{ owner: string; bytes: number }>)();
@@ -179,8 +177,7 @@ export class AccountStorageQuota {
     private totals(owner: string, workspaceId: string, hash: string) {
         const totals = this.db().prepare(`${ACCOUNT_USAGE_CTE}
             SELECT
-                COALESCE((SELECT SUM(used_bytes) FROM storage_usage JOIN owned ON owned.id = storage_usage.workspace_id), 0)
-                    + COALESCE((SELECT SUM(held) FROM pending), 0) AS total,
+                ${ACCOUNT_CHARGE} AS total,
                 COALESCE((SELECT used_bytes FROM storage_usage WHERE workspace_id = @workspace), 0)
                     + COALESCE((SELECT SUM(held) FROM pending WHERE workspace_id = @workspace), 0) AS workspace_total,
                 COALESCE((SELECT size_bytes FROM retained_storage WHERE workspace_id = @workspace AND hash = @hash), 0)

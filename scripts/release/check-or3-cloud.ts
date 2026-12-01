@@ -11,7 +11,7 @@ import { resolve } from 'node:path';
 type Gate = {
     label: string;
     cwd: string;
-    command: string[];
+    script: string;
 };
 
 const root = resolve(import.meta.dir, '../..');
@@ -27,118 +27,49 @@ const providers = [
     'or3-provider-convex',
 ];
 
-const gates: Gate[] = [
-    {
-        label: 'Provider version manifest drift',
-        cwd: root,
-        command: ['bun', 'run', 'provider-versions:check'],
-    },
-    {
-        label: 'Generated provider host contracts',
-        cwd: root,
-        command: ['bun', 'run', 'provider-host-contracts:check'],
-    },
-    {
-        label: 'Provider compatibility matrix',
-        cwd: root,
-        command: ['bun', 'run', 'test:cloud:provider-compatibility'],
-    },
-    {
-        label: 'Host type-check',
-        cwd: root,
-        command: ['bun', 'run', 'type-check'],
-    },
-    {
-        label: 'Host tests',
-        cwd: root,
-        command: ['bun', 'run', 'test'],
-    },
-    {
-        label: 'Cloud browser harnesses',
-        cwd: root,
-        command: ['bun', 'run', 'test:e2e:cloud'],
-    },
-    {
-        label: 'Deterministic chat tool lifecycle',
-        cwd: root,
-        command: ['bun', 'run', 'test:e2e:chat-tools'],
-    },
-    {
-        label: 'Authenticated Cloud chat tools',
-        cwd: root,
-        command: ['bun', 'run', 'test:e2e:chat-tools:cloud'],
-    },
-    {
-        label: 'Populated workspace performance',
-        cwd: root,
-        command: ['bun', 'run', 'performance:workspace:check'],
-    },
-    {
-        label: 'OR3 Cloud CLI bundle',
-        cwd: root,
-        command: ['bun', 'run', 'or3-cloud:build'],
-    },
+function gate(label: string, script: string, cwd = root): Gate {
+    return { label, script, cwd };
+}
+
+const gates = [
+    gate('Provider version manifest drift', 'provider-versions:check'),
+    gate('Generated provider host contracts', 'provider-host-contracts:check'),
+    gate('Provider compatibility matrix', 'test:cloud:provider-compatibility'),
+    gate('Host type-check', 'type-check'),
+    gate('Host tests', 'test'),
+    gate('Cloud browser harnesses', 'test:e2e:cloud'),
+    gate('Deterministic chat tool lifecycle', 'test:e2e:chat-tools'),
+    gate('Authenticated Cloud chat tools', 'test:e2e:chat-tools:cloud'),
+    gate('Populated workspace performance', 'performance:workspace:check'),
+    gate('OR3 Cloud CLI bundle', 'or3-cloud:build'),
 ];
 
 for (const provider of providers) {
     const cwd = resolve(workspace, provider);
     gates.push(
-        {
-            label: `${provider} package build`,
-            cwd,
-            command: ['bun', 'run', 'build'],
-        },
-        {
-            label: `${provider} type-check`,
-            cwd,
-            command: ['bun', 'run', 'type-check'],
-        },
-        {
-            label: `${provider} standalone type-check`,
-            cwd,
-            command: ['bun', 'run', 'type-check:standalone'],
-        },
-        {
-            label: `${provider} tests`,
-            cwd,
-            command: ['bun', 'run', 'test'],
-        }
+        gate(`${provider} package build`, 'build', cwd),
+        gate(`${provider} type-check`, 'type-check', cwd),
+        gate(`${provider} standalone type-check`, 'type-check:standalone', cwd),
+        gate(`${provider} tests`, 'test', cwd),
     );
 }
 
 if (!quick) {
     gates.push(
-        {
-            label: 'SSR production build',
-            cwd: root,
-            command: ['bun', 'run', 'build'],
-        },
-        {
-            label: 'SSR production asset budgets',
-            cwd: root,
-            command: ['bun', 'run', 'performance:production-build:check'],
-        },
-        {
-            label: 'Static production build',
-            cwd: root,
-            command: ['bun', 'run', 'generate:static'],
-        },
-        {
-            label: 'Static production asset budgets',
-            cwd: root,
-            command: ['bun', 'run', 'performance:production-build:check'],
-        }
+        gate('SSR production build', 'build'),
+        gate('SSR production asset budgets', 'performance:production-build:check'),
+        gate('Static production build', 'generate:static'),
+        gate('Static production asset budgets', 'performance:production-build:check'),
     );
 }
 
 const startedAt = Date.now();
-const passed: string[] = [];
 
 for (const [index, gate] of gates.entries()) {
     const prefix = `[${index + 1}/${gates.length}]`;
     console.log(`\n${prefix} ${gate.label}`);
 
-    const child = Bun.spawn(gate.command, {
+    const child = Bun.spawn(['bun', 'run', gate.script], {
         cwd: gate.cwd,
         stdin: 'inherit',
         stdout: 'inherit',
@@ -152,12 +83,11 @@ for (const [index, gate] of gates.entries()) {
         );
         process.exit(exitCode || 1);
     }
-    passed.push(gate.label);
 }
 
 const elapsedSeconds = ((Date.now() - startedAt) / 1000).toFixed(1);
 console.log(
-    `\nOR3 Cloud code release gate passed: ${passed.length}/${gates.length} checks in ${elapsedSeconds}s.`
+    `\nOR3 Cloud code release gate passed: ${gates.length}/${gates.length} checks in ${elapsedSeconds}s.`
 );
 if (quick) {
     console.log(

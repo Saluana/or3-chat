@@ -249,6 +249,26 @@ describe('image gallery page queries', () => {
         expect(next.hasMore).toBe(false);
     });
 
+    it('returns a complete small selection in the same order as the gallery', async () => {
+        await seed([
+            meta('a', { created_at: 3, size_bytes: 1 }),
+            meta('B', { created_at: 3, size_bytes: 2 }),
+            meta('c', { created_at: 2, size_bytes: 2 }),
+            meta('other'),
+            meta('trash', { deleted: true }),
+            meta('pdf', { kind: 'pdf', mime_type: 'application/pdf' }),
+        ]);
+        const hashes = new Set(['B', 'a', 'missing', 'trash', 'c', 'pdf']);
+        for (const sort of ['newest', 'oldest', 'largest', 'smallest'] as const) {
+            const full = await listImagePage({ state: 'active', sort, limit: 10 });
+            const selected = await listImagePage({ state: 'active', sort, limit: hashes.size, hashes });
+            expect(selected).toEqual({
+                items: full.items.filter(row => hashes.has(row.hash)),
+                hasMore: false, nextCursor: null, missing: 0,
+            });
+        }
+    });
+
     it('keeps active and trash views separate', async () => {
         await seed([
             meta('active-1'),

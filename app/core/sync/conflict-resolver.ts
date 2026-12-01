@@ -98,6 +98,7 @@ export class ConflictResolver {
         };
 
         const defective: { change: SyncChange; reason: string }[] = [];
+        const normalizedRows = new Map<SyncChange, Record<string, unknown>>();
         changes = changes.filter(change => {
             assertIncomingIdentity(change);
             if (!Number.isSafeInteger(change.serverVersion) || change.serverVersion <= 0) throw new Error('Invalid incoming version');
@@ -105,7 +106,11 @@ export class ConflictResolver {
             if (!reason && change.op === 'put') {
                 if (!change.payload || typeof change.payload !== 'object' || Array.isArray(change.payload)) reason = 'invalid_payload';
                 else if (syncJsonByteLength(change.payload) > MAX_SYNC_PAYLOAD_BYTES) reason = 'oversized_payload';
-                if (!reason && !normalizeSyncPayload(change.tableName, change.pk, change.payload, change.stamp).isValid) reason = 'invalid_local_payload';
+                if (!reason) {
+                    const normalized = normalizeSyncPayload(change.tableName, change.pk, change.payload, change.stamp);
+                    if (normalized.isValid) normalizedRows.set(change, normalized.payload);
+                    else reason = 'invalid_local_payload';
+                }
             }
             if (!reason) return true;
             defective.push({ change, reason });
@@ -147,58 +152,59 @@ export class ConflictResolver {
                 result.skipped++;
             }
 
-            // Batch-fetch existing records by table
-            const existingByTable = new Map<string, Map<string, LocalRecord>>();
-            for (const tableName of tableNames) {
-                const table = tx.table(tableName);
-                const pks = changes.filter(c => c.tableName === tableName).map(c => c.pk);
-                const records = await table.bulkGet(pks);
-                const map = new Map<string, LocalRecord>();
-                records.forEach((rec, idx) => {
-                    if (rec) map.set(pks[idx]!, rec as LocalRecord);
-                });
-                existingByTable.set(tableName, map);
-            }
-
-            // Batch-fetch tombstones
-            const tombstoneIds = changes.map(c => `${c.tableName}:${c.pk}`);
-            const tombstoneRecords = await tx.table('tombstones').bulkGet(tombstoneIds);
-            const tombstonesMap = new Map<string, Tombstone>();
-            tombstoneRecords.forEach((rec, idx) => {
-                if (rec) tombstonesMap.set(tombstoneIds[idx]!, rec as Tombstone);
-            });
-
             const localOnlyKv = getLocalOnlyKvNames();
-            for (const change of changes) {
-                const tableState = existingByTable.get(change.tableName)!;
-                const tombstoneId = `${change.tableName}:${change.pk}`;
-                const local = tableState.get(change.pk);
-                if (isLocalOnlyKvChange(change.tableName, change.pk, change.payload, localOnlyKv) || isLocalOnlyKvChange(change.tableName, change.pk, local, localOnlyKv)) { result.skipped++; continue; }
-                const tombstone = tombstonesMap.get(tombstoneId);
-
-                const changeResult = change.op === 'delete'
-                    ? await this.applyDeleteWithLocal(tx, change, local, tombstone, conflicts)
-                    : await this.applyPutWithLocal(tx, change, local, tombstone, conflicts);
-
-                result.applied += changeResult.applied ? 1 : 0;
-                result.skipped += changeResult.skipped ? 1 : 0;
-                result.conflicts += changeResult.isConflict ? 1 : 0;
-
-                // A page may contain multiple revisions of one logical key.
-                // Resolve the next operation against the state produced by this
-                // operation, not the single pre-transaction bulkGet snapshot.
-                const nextLocal: unknown = await tx.table(change.tableName).get(change.pk);
-                if (nextLocal) {
-                    tableState.set(change.pk, nextLocal as LocalRecord);
-                } else {
-                    tableState.delete(change.pk);
+            const tombstones = tx.table('tombstones');
+            let start = 0;
+            while (start < changes.length) {
+                const { tableName, op } = changes[start]!;
+                const table = tx.table(tableName);
+                // Apply contiguous independent records together. A repeated key
+                // starts a new read after the prior writes and Dexie hooks finish.
+                const keys = new Set<string>();
+                let end = start;
+                while (end < changes.length) {
+                    const change = changes[end]!;
+                    if (change.tableName !== tableName || change.op !== op || keys.has(change.pk)) break;
+                    keys.add(change.pk);
+                    end++;
                 }
-                const nextTombstone: unknown = await tx.table('tombstones').get(tombstoneId);
-                if (nextTombstone) {
-                    tombstonesMap.set(tombstoneId, nextTombstone as Tombstone);
-                } else {
-                    tombstonesMap.delete(tombstoneId);
+                const pks = [...keys];
+                const tombstoneIds = pks.map(pk => `${tableName}:${pk}`);
+                const [localRows, localTombstones] = await Promise.all([
+                    table.bulkGet(pks),
+                    tombstones.bulkGet(tombstoneIds),
+                ]);
+                const puts: Record<string, unknown>[] = [];
+                const revived: string[] = [];
+                for (let index = start; index < end; index++) {
+                    const change = changes[index]!;
+                    const local = localRows[index - start] as LocalRecord | undefined;
+                    const tombstone = localTombstones[index - start] as Tombstone | undefined;
+                    if (isLocalOnlyKvChange(tableName, change.pk, change.payload, localOnlyKv)
+                        || isLocalOnlyKvChange(tableName, change.pk, local, localOnlyKv)) {
+                        result.skipped++;
+                        continue;
+                    }
+                    const outcome = op === 'delete'
+                        ? await this.applyDeleteWithLocal(tx, change, local, tombstone, conflicts)
+                        : this.resolvePut(change, local, tombstone, conflicts);
+                    if (outcome.applied) result.applied++;
+                    if (outcome.skipped) result.skipped++;
+                    if (outcome.isConflict) result.conflicts++;
+                    if (op === 'put' && outcome.applied) {
+                        const row = normalizedRows.get(change)!;
+                        // ref_count is local derived state, never provider authority.
+                        if (tableName === 'file_meta') {
+                            const count = local?.ref_count;
+                            row.ref_count = typeof count === 'number' && Number.isSafeInteger(count) && count >= 0 ? count : 0;
+                        }
+                        puts.push(row);
+                        if (tombstone) revived.push(tombstoneIds[index - start]!);
+                    }
                 }
+                if (puts.length) await table.bulkPut(puts);
+                if (revived.length) await tombstones.bulkDelete(revived);
+                start = end;
             }
         });
 
@@ -223,8 +229,6 @@ export class ConflictResolver {
     ): Promise<ChangeResult> {
         const { tableName, pk, stamp } = change;
         const table = tx.table(tableName);
-        const hookBridge = getHookBridge(this.db);
-        hookBridge.markSyncTransaction(tx);
         const retained = retainedExplorerPost(tableName, pk, change.payload, stamp);
 
         if (!local) {
@@ -314,113 +318,32 @@ export class ConflictResolver {
         return { applied: false, skipped: true, isConflict: false };
     }
 
-    /**
-     * Apply a put (insert/update) operation with pre-fetched local state
-     */
-    private async applyPutWithLocal(
-        tx: Transaction,
+    private resolvePut(
         change: SyncChange,
         local: LocalRecord | undefined,
         tombstone: Tombstone | undefined,
         conflicts: Array<{ tableName: string; pk: string; local: LocalRecord | undefined; remote: unknown; winner: 'local' | 'remote' }>
-    ): Promise<ChangeResult> {
+    ): ChangeResult {
         const { tableName, pk, payload, stamp } = change;
-        const table = tx.table(tableName);
-        const remoteClock = stamp.clock;
-        const hookBridge = getHookBridge(this.db);
-        hookBridge.markSyncTransaction(tx);
-
-        // Use shared normalizer for consistent snake_case/camelCase mapping and validation
-        const normalized = normalizeSyncPayload(tableName, pk, payload, stamp);
-        if (!normalized.isValid) {
-            throw new Error(`Invalid sync payload for ${tableName}:${pk}: ${normalized.errors?.join('; ')}`);
-        }
-
-        // ref_count is a local derived cache. It is deliberately omitted from
-        // outbound sync and must never be accepted as authority from a remote
-        // provider (including a malicious/custom provider). Preserve a valid
-        // local value on updates and seed new remote rows at zero. Canonical
-        // server GC uses materialized reference edges instead of this cache.
-        const remotePayload = tableName === 'file_meta'
-            ? {
-                  ...normalized.payload,
-                  ref_count:
-                      typeof local?.ref_count === 'number' &&
-                      Number.isSafeInteger(local.ref_count) &&
-                      local.ref_count >= 0
-                          ? local.ref_count
-                          : 0,
-              }
-            : normalized.payload;
-        
         if (tombstone && tombstoneBlocks(stamp, tombstone)) {
             return { applied: false, skipped: true, isConflict: false };
         }
-
-        // The normalizer already includes pkField, clock, and hlc in remotePayload
-
-        if (!local) {
-            // New record - just insert
-            await table.put(remotePayload);
-            if (tombstone) {
-                await this.clearTombstone(tx, tableName, pk);
-            }
-            return { applied: true, skipped: false, isConflict: false };
-        }
-
-        const localClock = local.clock ?? 0;
-        const comparison = compareSyncRevision(stamp, rowRevision(local));
-
-        if (remoteClock > localClock) {
-            // Remote wins - update
-            await table.put(remotePayload);
-            if (tombstone) {
-                await this.clearTombstone(tx, tableName, pk);
-            }
-            return { applied: true, skipped: false, isConflict: false };
-        } else if (remoteClock === localClock) {
-            // Tie-break with HLC
-            const localHlc = local.hlc ?? '';
-            if (comparison > 0) {
-                await table.put(remotePayload);
-                if (tombstone) {
-                    await this.clearTombstone(tx, tableName, pk);
-                }
-                if (import.meta.dev) {
-                    console.debug('[sync] conflict put tie -> remote', {
-                        tableName,
-                        pk,
-                        localClock,
-                        remoteClock,
-                        localHlc,
-                        remoteHlc: stamp.hlc,
-                    });
-                }
-                // Queue conflict for hook emission after transaction
-                conflicts.push({ tableName, pk, local, remote: payload, winner: 'remote' });
-                return { applied: true, skipped: false, isConflict: true, winner: 'remote' };
-            }
-            if (comparison === 0) {
-                // Exact duplicate delivery, not a conflict.
-                return { applied: false, skipped: true, isConflict: false };
-            }
-            // Queue conflict for hook emission after transaction
+        if (!local) return { applied: true, skipped: false, isConflict: false };
+        const revision = rowRevision(local);
+        const comparison = compareSyncRevision(stamp, revision);
+        const applied = comparison > 0;
+        if (stamp.clock === revision.clock && comparison !== 0) {
+            const winner = applied ? 'remote' : 'local';
             if (import.meta.dev) {
-                console.debug('[sync] conflict put tie -> local', {
-                    tableName,
-                    pk,
-                    localClock,
-                    remoteClock,
-                    localHlc,
-                    remoteHlc: stamp.hlc,
+                console.debug(`[sync] conflict put tie -> ${winner}`, {
+                    tableName, pk, localClock: revision.clock, remoteClock: stamp.clock,
+                    localHlc: revision.hlc, remoteHlc: stamp.hlc,
                 });
             }
-            conflicts.push({ tableName, pk, local, remote: payload, winner: 'local' });
-            return { applied: false, skipped: true, isConflict: true, winner: 'local' };
+            conflicts.push({ tableName, pk, local, remote: payload, winner });
+            return { applied, skipped: !applied, isConflict: true, winner };
         }
-
-        // Local wins (local clock higher)
-        return { applied: false, skipped: true, isConflict: false };
+        return { applied, skipped: !applied, isConflict: false };
     }
 
     private async writeTombstone(
@@ -449,11 +372,6 @@ export class ConflictResolver {
             syncedAt: nowSec(),
         };
         await tx.table('tombstones').put(tombstone);
-    }
-
-    private async clearTombstone(tx: Transaction, tableName: string, pk: string): Promise<void> {
-        const id = `${tableName}:${pk}`;
-        await tx.table('tombstones').delete(id);
     }
 }
 

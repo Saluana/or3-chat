@@ -1,10 +1,11 @@
-import { createError, getHeader, type H3Event } from 'h3';
+import { createError, getHeader, setResponseHeader, type H3Event } from 'h3';
 import { useRuntimeConfig } from '#imports';
 import type { SessionContext } from '~/core/hooks/hook-types';
 import { requireCan } from '../auth/can';
 import { resolveSessionContext } from '../auth/session';
 import { isSsrAuthEnabled } from '../utils/auth/is-ssr-auth-enabled';
 import { requireCloudMutation } from '../utils/security/cloud-mutation';
+import { checkRateLimit } from '../utils/rate-limit';
 import { getActiveSecretStore } from './registry';
 import { requiresPersonalAiCredentials } from '../cloud/access';
 
@@ -24,6 +25,12 @@ export function accountStore(session: SessionContext, consumerId = '@or3.openrou
     if (!store || !config.secrets?.namespace) throw missing();
     return { store, scope: { namespace: config.secrets.namespace, ownerUserId: session.user!.id,
         workspaceId: '@account', consumerId }, context: { actorId: session.user!.id } };
+}
+/** Every lookup, including a missing key, commits to the shared vault audit. */
+export async function admitAccountKeyLookup(event: H3Event, ownerUserId: string) {
+    if (await checkRateLimit(`personal-ai-key:${ownerUserId}`, { max: 240, window: 60 })) return;
+    setResponseHeader(event, 'Retry-After', 60);
+    throw createError({ statusCode: 429, statusMessage: 'Too many credential lookups. Try again in a minute.' });
 }
 function storageError(error: unknown): never {
     const code = (error as { code?: string }).code;
@@ -46,6 +53,7 @@ export async function resolveOpenRouterCredential(event: H3Event, knownSession?:
             // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- Partial runtime configs can omit secrets.
             if (config.secrets?.provider) {
                 const { store, scope, context } = accountStore(session);
+                await admitAccountKeyLookup(event, scope.ownerUserId);
                 try { personal = (await store.resolve({ scope, selector: { name: KEY_NAME } }, context)).value; }
                 catch (error) { if ((error as { code?: string }).code !== 'not_found') storageError(error); }
             } else if (required) throw unavailable();
@@ -69,7 +77,7 @@ export async function openRouterCredentialOperation(session: SessionContext, bod
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw createError({ statusCode: 400 });
     const input = body as Record<string, unknown>;
     if (Object.keys(input).some(key => !['operation', 'key'].includes(key))
-        || !['status', 'save', 'migrate', 'delete'].includes(String(input.operation))
+        || typeof input.operation !== 'string' || !['status', 'save', 'migrate', 'delete'].includes(input.operation)
         || (input.operation === 'save' || input.operation === 'migrate'
             ? typeof input.key !== 'string' || !/^sk-or-[A-Za-z0-9_-]{9,512}$/.test(input.key.trim())
             : input.key !== undefined)) throw createError({ statusCode: 400, statusMessage: 'Invalid OpenRouter connection request.' });

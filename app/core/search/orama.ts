@@ -44,13 +44,15 @@ async function importOrama(): Promise<OramaModule> {
  * @returns Promise resolving to a new Orama DB instance
  */
 export async function createDb(
-    schema: Record<string, string>
+    schema: Record<string, string>,
+    options?: { sort: { enabled: boolean } }
 ): Promise<OramaInstance> {
     const orama = await importOrama();
     const create = orama.create as (options: {
         schema: Record<string, string>;
+        sort?: { enabled: boolean };
     }) => Promise<OramaInstance>;
-    return create({ schema });
+    return create({ schema, ...options });
 }
 
 /**
@@ -149,6 +151,7 @@ export async function insertDocumentsBatched<T = unknown>(
             ? Math.floor(requestedBatchSize)
             : 500;
     const shouldYield = options?.yieldBetweenBatches !== false;
+    let lastYield = performance.now();
     for (let i = 0; i < docs.length; i += batchSize) {
         if (options?.signal?.aborted) {
             throw new DOMException('Index insert aborted', 'AbortError');
@@ -157,8 +160,12 @@ export async function insertDocumentsBatched<T = unknown>(
         const started = performance.now();
         await buildIndex(db, batch as T[]);
         options?.onBatchComplete?.(performance.now() - started, batch.length);
-        if (shouldYield && i + batchSize < docs.length) {
+        // A zero-delay browser timer is clamped after consecutive yields.
+        // Spend a short task budget across cheap batches while retaining the
+        // per-batch insertion bound and cancellation check.
+        if (shouldYield && i + batchSize < docs.length && performance.now() - lastYield >= 8) {
             await yieldToMain();
+            lastYield = performance.now();
         }
     }
 }

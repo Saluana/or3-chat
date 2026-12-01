@@ -550,7 +550,7 @@ export function presentError(
             'ERR_PROVIDER',
             'ERR_OVERLOADED',
             'ERR_PLUGIN_LOADER_DISABLED',
-            'ERR_ATTACHMENT_HYDRATION_FAILED',
+            'ERR_ATTACHMENT_HYDRATION_FAILED', 'ERR_FILE_TOO_LARGE',
             'ERR_CONTEXT_FULL', 'ERR_MODEL_METADATA_UNAVAILABLE', 'ERR_CONTEXT_LIMIT_INVALID', 'ERR_OUTPUT_LIMIT_INVALID', 'ERR_TOOL_ROUND_LIMIT',
         ].includes(e.code)
     ) {

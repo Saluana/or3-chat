@@ -1,3 +1,5 @@
+import { selectorStyles } from '../../_shared/selector-styles';
+
 /** Command palette overrides: soft, rounded, borderless surfaces. */
 const paletteActionButton = {
     color: 'neutral' as const,
@@ -27,10 +29,8 @@ export const paletteOverrides = {
     'button#command-palette.secondary-action': paletteActionButton,
 };
 
-export const paletteCssSelectors = {
+export const paletteCssSelectors = selectorStyles({
     '.or3-palette-option': {
-        style: {
-            borderRadius: 'var(--md-border-radius-small, var(--md-border-radius))',
-        },
+        borderRadius: 'var(--md-border-radius-small, var(--md-border-radius))',
     },
-};
+});

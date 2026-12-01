@@ -1,5 +1,12 @@
-import { createPortableClient, defineOr3Plugin } from '@or3/plugin-sdk';
-import { createPortablePlugin, completeWithHostModel, listHostModels } from '@or3/plugin-sdk';
+import {
+    createPortableClient,
+    createPortablePlugin,
+    completeWithHostModel,
+    defineOr3Plugin,
+    listHostModels,
+    ui,
+} from '@or3/plugin-sdk';
+import manifest from './or3.manifest.json' with { type: 'json' };
 import {
     DOCUMENT_LIMITS,
     TRANSFORMS,
@@ -23,28 +30,7 @@ import {
  * governed completion, and the host performs every write.
  */
 
-export const DOCUMENT_UTILITIES_MANIFEST = Object.freeze({
-    manifestVersion: 2,
-    kind: 'plugin',
-    id: 'or3.document-utilities',
-    name: 'Document Utilities',
-    version: '1.0.0',
-    description: 'Transform selected content and preview the result before writing anything.',
-    engines: { or3: '^0.3.0', pluginApi: '^2.0.0' },
-    runtime: { client: { entry: 'client.mjs', format: 'esm', isolation: 'worker' } },
-    requestedGrants: [
-        'documents.read',
-        'documents.write',
-        'network.http',
-        'settings.read',
-        'settings.write',
-    ],
-    features: { required: ['or3-portable-client-v1'], optional: [] },
-    dependencies: { required: [], optional: [] },
-    trust: 'isolated-client',
-    settings: { version: 1, schema: 'settings.schema.json' },
-    stateCompatibility: { version: 1, reads: { minimum: 1, maximum: 1 }, rollback: 'safe' },
-});
+export const DOCUMENT_UTILITIES_MANIFEST = Object.freeze(manifest);
 
 const UI_EVENT_REQUEST = 'runtime.ui-event';
 
@@ -79,101 +65,85 @@ export function createDocumentUtilities(options = {}) {
         const active = transformById(state.transform);
         const children = [];
 
-        children.push({
-            type: 'form',
-            id: 'selection',
-            children: [
-                {
-                    type: 'field.textarea',
-                    id: 'content',
-                    label: 'Selected content',
+        children.push(
+            ui.form('selection', [
+                ui.textarea('content', 'Selected content', {
                     value: state.content,
                     rows: 8,
                     description: 'Filled from the document you opened this plugin on; you can paste instead.',
-                },
-                {
-                    type: 'field.select',
-                    id: 'transform',
-                    label: 'Transformation',
-                    value: state.transform,
-                    options: TRANSFORMS.map((entry) => ({
+                }),
+                ui.select(
+                    'transform',
+                    'Transformation',
+                    TRANSFORMS.map((entry) => ({
                         value: entry.id,
                         label: entry.usesModel ? `${entry.label} (host model)` : entry.label,
                     })),
-                },
-            ],
-        });
-        children.push({
-            type: 'text',
-            text: active?.description ?? '',
-        });
+                    { value: state.transform }
+                ),
+            ])
+        );
+        children.push(ui.text(active?.description ?? ''));
 
         if (active?.usesModel && !state.catalogConfigured) {
-            children.push({
-                type: 'text',
-                text: 'AI editing is unavailable until an administrator chooses a model. You can still create an outline on this device.',
-            });
+            children.push(
+                ui.text(
+                    'AI editing is unavailable until an administrator chooses a model. You can still create an outline on this device.'
+                )
+            );
         }
         // Its own form: the transform button stays outside every form, so the
         // host submits the whole field store with it.
         if (active?.usesModel && state.models.length > 0) {
-            children.push({
-                type: 'form',
-                id: 'model',
-                children: [
-                    {
-                        type: 'field.select',
-                        id: 'model',
-                        label: 'Model',
-                        value: state.model,
-                        options: state.models.map((id) => ({
+            children.push(
+                ui.form('model', [
+                    ui.select(
+                        'model',
+                        'Model',
+                        state.models.map((id) => ({
                             value: id,
                             label: state.modelPrices[id] ? `${id} · ${state.modelPrices[id]}` : id,
                         })),
-                    },
-                ],
-            });
+                        { value: state.model }
+                    ),
+                ])
+            );
         }
 
-        children.push({
-            type: 'stack',
-            direction: 'row',
-            children: [
-                {
-                    type: 'button',
-                    id: 'transform',
-                    label: state.running ? 'Transforming…' : 'Transform',
-                    action: ACTIONS.transform,
+        children.push(
+            ui.row(
+                ui.button('transform', state.running ? 'Transforming…' : 'Transform', ACTIONS.transform, {
                     variant: 'primary',
                     disabled: state.running,
-                },
-                { type: 'button', id: 'reset', label: 'Clear', action: ACTIONS.reset, variant: 'secondary' },
-            ],
-        });
+                }),
+                ui.button('reset', 'Clear', ACTIONS.reset, { variant: 'secondary' })
+            )
+        );
 
         if (state.selectionError) {
-            children.push({ type: 'text', text: state.selectionError });
+            children.push(ui.text(state.selectionError));
         }
         for (const failure of state.failures) {
-            children.push({ type: 'text', text: failure.message });
+            children.push(ui.text(failure.message));
         }
 
         if (state.output) {
-            children.push({ type: 'text', text: state.output.provenance });
-            children.push({ type: 'markdown', markdown: abbreviatePreview(state.output.preview) });
-            children.push({
-                type: 'stack',
-                direction: 'row',
-                children: [
-                    { type: 'button', id: 'create-document', label: 'Create new document', action: 'host.document.create', variant: 'primary' },
-                    { type: 'button', id: 'replace-document', label: 'Replace selected document', action: 'host.document.replace' },
-                    { type: 'button', id: 'continue-chat', label: 'Continue in chat', action: 'host.chat.continue' },
-                ],
-            });
-            children.push({
-                type: 'text',
-                text: 'Writing always needs your explicit click; replacing the selection asks for confirmation first.',
-            });
+            children.push(ui.text(state.output.provenance));
+            children.push(ui.markdown(abbreviatePreview(state.output.preview)));
+            children.push(
+                ui.row(
+                    ui.button('create-document', 'Create new document', 'host.document.create', {
+                        variant: 'primary',
+                    }),
+                    ui.button('replace-document', 'Replace selected document', 'host.document.replace'),
+                    ui.button('continue-chat', 'Continue in chat', 'host.chat.continue')
+                )
+            );
+            children.push(
+                ui.text(
+                    'Writing always needs your explicit click; replacing the selection asks for confirmation first.'
+                )
+            );
         }
 
         contextRender({

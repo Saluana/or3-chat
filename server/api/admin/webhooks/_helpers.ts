@@ -13,11 +13,8 @@ import type {
     WebhookStore,
 } from '../../../utils/webhooks/store/types';
 import {
-    createWebhookRouteDispatcher,
     requireWebhookEncryptionKey,
     requireWebhookId,
-    requireWebhookSigningSecret,
-    resolveWebhookLogSince,
     serializeWebhook,
     validateWebhookTargetUrl,
 } from '../../webhooks/_helpers';
@@ -113,11 +110,14 @@ export async function refreshAdminWebhookListeners(): Promise<void> {
 }
 
 export {
-    createWebhookRouteDispatcher,
     requireWebhookEncryptionKey,
     requireWebhookId,
-    requireWebhookSigningSecret,
-    resolveWebhookLogSince,
     serializeWebhook,
     validateWebhookTargetUrl,
+};
+
+export const adminWebhookScope = {
+    resolveContext: requireAdminWebhookApiContext,
+    resolveWebhook: (context: { store: WebhookStore }, id: string) => requireAdminWebhook(context.store, id),
+    afterMutation: refreshAdminWebhookListeners,
 };

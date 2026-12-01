@@ -13,7 +13,7 @@ const data = '/vault-data', custody = '/vault-key', client = '/run/or3-secrets-c
 const vault = `${data}/live`, key = `${custody}/master.key`, operator = `${custody}/operator.token`, socket = `${run}/api.sock`;
 const namespace = process.env.OR3_VAULT_NAMESPACE || 'or3';
 const fail = () => { throw new Error('Vault lifecycle refused. Preserve existing custody; inspect private vault logs and recovery documentation.'); };
-const args = command => ['--no-env-file', '/app/vault/cli.js', ...command];
+const args = command => ['--no-env-file', '--config=/dev/null', '/app/vault/cli.js', ...command];
 function cli(command) {
     const result = spawnSync('/usr/local/bin/bun', args(command), { uid, gid, encoding: 'utf8', timeout: 120000, maxBuffer: 65536, stdio: ['ignore', 'pipe', 'pipe'] });
     if (result.status !== 0) fail();
@@ -26,9 +26,9 @@ function directory(path, owner, mode) {
     if (st.uid === 0 && readdirSync(path).length === 0) { chownSync(path, owner, gid); chmodSync(path, mode); sync(path); }
     else if (st.uid !== owner || (st.mode & 0o777) !== mode) fail();
 }
-function privateFile(path, owner) {
+function privateFile(path, owner, maxBytes = Infinity) {
     const st = lstatSync(path);
-    if (!st.isFile() || st.isSymbolicLink() || st.uid !== owner || (st.mode & 0o777) !== 0o600 || st.nlink !== 1) fail();
+    if (!st.isFile() || st.isSymbolicLink() || st.uid !== owner || (st.mode & 0o777) !== 0o600 || st.nlink !== 1 || st.size > maxBytes) fail();
 }
 function atomicClientFile(name, contents) {
     const temp = `${client}/.${name}-${randomUUID()}`;
@@ -154,15 +154,40 @@ if (process.argv[2] === 'health') {
         });
         const operatorArgs = ['--socket', socket, '--vault-id', vaultId, '--service-uid', String(uid), '--token-file', operator];
         const renew = () => {
-            let previous;
-            if (existsSync(`${client}/config.json`)) { privateFile(`${client}/config.json`, appUid); previous = JSON.parse(readFileSync(`${client}/config.json`, 'utf8')); if (previous.vaultId !== vaultId) fail(); }
-            const output = `${custody}/service-${randomUUID()}.token`;
+            const priorIds = new Set();
+            const configPath = `${client}/config.json`, current = `${client}/service.token`, output = `${custody}/service-renewal.token`;
+            if (existsSync(configPath)) {
+                privateFile(configPath, appUid);
+                const previous = JSON.parse(readFileSync(configPath, 'utf8'));
+                if (previous.vaultId !== vaultId || !/^[a-f0-9]{32}$/.test(previous.tokenId)) fail();
+                priorIds.add(previous.tokenId);
+            }
+            // Older supervisors staged each issuance under a fresh UUID.
+            const staged = readdirSync(custody)
+                .filter(name => name === 'service-renewal.token' || /^service-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.token$/.test(name))
+                .map(name => `${custody}/${name}`);
+            for (const path of [current, ...staged]) {
+                if (path === current && !lstatSync(current, { throwIfNoEntry: false })) continue;
+                privateFile(path, path === current ? appUid : uid, 256);
+                const bearer = readFileSync(path, 'utf8');
+                if (path !== current && bearer === '') continue; // CLI reserves its output before issuing.
+                const id = /^ors1\.([a-f0-9]{32})\.[A-Za-z0-9_-]{43}$/.exec(bearer.trim())?.[1];
+                if (!id) fail();
+                priorIds.add(id);
+            }
+            for (const id of priorIds) cli(['token', 'revoke', ...operatorArgs, '--id', id]);
+            for (const path of staged) unlinkSync(path);
+            if (staged.length) sync(custody);
             const result = cli(['token', 'issue', ...operatorArgs, '--kind', 'service', '--namespace', namespace, '--capabilities', 'metadata,read,write,delete', '--expires-in', '7d', '--out-file', output]);
-            privateFile(output, uid);
-            atomicClientFile('service.token', readFileSync(output));
-            atomicClientFile('config.json', JSON.stringify({ vaultId, namespace, tokenId: result.id, expiresAt: result.expiresAt }));
-            unlinkSync(output); sync(custody);
-            if (previous?.tokenId) cli(['token', 'revoke', ...operatorArgs, '--id', previous.tokenId]);
+            try {
+                privateFile(output, uid);
+                atomicClientFile('config.json', JSON.stringify({ vaultId, namespace, tokenId: result.id, expiresAt: result.expiresAt }));
+                atomicClientFile('service.token', readFileSync(output));
+                unlinkSync(output); sync(custody);
+            } catch (error) {
+                cli(['token', 'revoke', ...operatorArgs, '--id', result.id]);
+                throw error;
+            }
         };
         renew();
         writeFileSync('/tmp/or3-vault-ready', 'ready', { mode: 0o600 });
