@@ -126,7 +126,12 @@ function synchronizeTools() {
             const { threadId } = context;
             if (!threadId || !current || owner !== current || context.workspaceId !== current.workspaceId)
                 throw new CloudConnectorError('This connector is unavailable for this chat.');
+            const assertCurrent = () => {
+                context.abortSignal.throwIfAborted();
+                if (owner !== current) throw new CloudConnectorError('The signed-in account changed. Open the connector again.');
+            };
             await context.assertToolAuthorized?.();
+            assertCurrent();
             const connection = rows.get(row.id);
             // The upload action sends a chat file. Read it once, so approval and dispatch use the same bytes.
             const file = action.upload ? await readChatFile(threadId, connectorUploadArgsSchema.safeParse(args).data?.file)
@@ -140,6 +145,7 @@ function synchronizeTools() {
                 const foreground = context as ConnectorReviewContext;
                 const write = action.calendar !== 'calendar-invitation' && !isConnectorRead(action);
                 const onDispatch = write ? foreground[onConnectorWriteDispatched] : undefined;
+                assertCurrent();
                 if (needsReview && (!context.messageId || resumeRead || !foreground[showConnectorApproval]))
                     throw new CloudConnectorError('This action needs a new request.');
                 const { result, lastUsedAt, images, catalogChanged } = await request<CloudConnectorReply>({
@@ -159,10 +165,11 @@ function synchronizeTools() {
                     const review = { operation: 'review-action', target, card, args };
                     return await withConnectorReview(foreground, result, signal, async decision => {
                         await context.assertToolAuthorized?.();
+                        assertCurrent();
                         const reply = await request<CloudConnectorReply>({ ...review, decision, ...(file && { file: { data: file.data } }) },
                             { approval: 'action', signal, write, onDispatch, upload: Boolean(file) });
                         updateLastUse(row.id, reply.lastUsedAt);
-                        await saveConnectorImages(reply.images);
+                        await saveConnectorImages(reply.images, assertCurrent);
                         if (decision === 'always' || reply.catalogChanged) await reload();
                         return reply.result;
                     }, async () => {
@@ -171,8 +178,9 @@ function synchronizeTools() {
                     });
                 }
                 if (!write) await context.assertToolAuthorized?.();
+                assertCurrent();
                 if (owner === current) updateLastUse(row.id, lastUsedAt);
-                await saveConnectorImages(images);
+                await saveConnectorImages(images, assertCurrent);
                 // The service changed its tools and the server saved the new list. Pick it up for the next request.
                 if (catalogChanged && owner === current) void reload();
                 if (lastCloudConnectorFailure.value?.connectorId === row.id) lastCloudConnectorFailure.value = null;

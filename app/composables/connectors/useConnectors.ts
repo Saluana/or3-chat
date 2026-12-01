@@ -379,7 +379,10 @@ function syncRegistrations(id: string, entry?: SavedConnector) {
                             const images = await connectorImages(reply);
                             const serialized = serializeConnectorResult(reply, key, current.url === microsoftLearn.url &&
                                 (action.name === 'microsoft_docs_search' || action.name === 'microsoft_code_sample_search'), images);
-                            await saveConnectorImages(images);
+                            await saveConnectorImages(images, () => {
+                                if (getDb() !== db || getWorkspaceGeneration() !== generation) throw unavailable();
+                                signal.throwIfAborted();
+                            });
                             return serialized;
                         });
                     } else {

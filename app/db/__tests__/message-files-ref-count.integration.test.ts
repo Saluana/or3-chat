@@ -16,6 +16,7 @@ import {
 import { createOrRefFile } from '../files';
 import { parseFileHashes } from '../files-util';
 import { HookBridge } from '~/core/sync/hook-bridge';
+import { saveConnectorImages } from '~/utils/connectors/chat-files';
 
 const hooks = vi.hoisted(() => {
     const filters = new Map<
@@ -121,6 +122,26 @@ afterEach(async () => {
 });
 
 describe('message file ref_count integrity', () => {
+    it('does not save late connector previews in the workspace switched to during a batch', async () => {
+        const origin = getDb();
+        const otherId = workspaceId + '-other';
+        vi.stubGlobal('Image', undefined);
+        const image = { hash: TEST_HASH, mime: 'image/png' as const, data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN1sAAAAASUVORK5CYII=' };
+        hooks.doAction.mockImplementation(async name => {
+            if (name === 'db.files.create:action:after') setActiveWorkspaceDb(otherId);
+        });
+        try {
+            await saveConnectorImages([image, image], () => {
+                if (getDb() !== origin) throw new Error('Preview owner changed');
+            });
+            expect(await getDb().file_meta.get(TEST_HASH)).toBeUndefined();
+            expect(getDb().name).toBe('or3-db-' + otherId);
+        } finally {
+            setActiveWorkspaceDb(workspaceId);
+            evictWorkspaceDb(otherId);
+            await Dexie.delete('or3-db-' + otherId);
+        }
+    });
     it('reads attachment metadata from the same workspace as the message', async () => {
         const db = getDb();
         await db.messages.put(message('read-owner', [TEST_HASH]));

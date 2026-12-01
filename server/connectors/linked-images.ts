@@ -31,8 +31,10 @@ function previewLinks(value: unknown, found: Set<string>, key = '', depth = 0) {
 
 async function readImage(link: string, signal: AbortSignal) {
     try {
-        const response = await connectorFetch(connectorUrl(link, undefined, true),
-            { headers: { accept: [...imageTypes].join(', ') }, signal });
+        const url = connectorUrl(link, undefined, true);
+        // Signed previews need their query parameters on the actual request, too.
+        const response = await connectorFetch(url,
+            { headers: { accept: [...imageTypes].join(', ') }, signal }, { origin: url.origin, legacyMessages: true });
         const mimeType = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() ?? '';
         const declared = Number(response.headers.get('content-length') ?? 0);
         if (!response.ok || !imageTypes.has(mimeType) || declared > MAX_CONNECTOR_IMAGE_BYTES || !response.body) {
