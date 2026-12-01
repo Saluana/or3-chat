@@ -168,6 +168,49 @@ describe('Activity Center components', () => {
         wrapper.unmount();
     });
 
+    it('does not restore stale actions when a live refresh finishes after an action refresh', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        const running = { ok: true, value: { ...run(), events: [] } };
+        let finishLiveRefresh!: () => void;
+        let liveRefreshStarted!: () => void;
+        const liveRefresh = new Promise<void>(resolve => { liveRefreshStarted = resolve; });
+        mocks.getRun.mockResolvedValueOnce(running)
+            .mockImplementationOnce(() => new Promise(resolve => {
+                finishLiveRefresh = () => resolve(running);
+                liveRefreshStarted();
+            }))
+            .mockResolvedValueOnce({
+                ok: true,
+                value: { ...run({ status: 'cancelled', actions: [] }), events: [] },
+            });
+        const wrapper = mount(ActivityDetailPane, {
+            props: {
+                paneId: 'pane-1',
+                recordId: encodeActivityRunRef({ sourceId: 'or3.workflow', runId: 'run-1' }),
+            },
+            global,
+        });
+        try {
+            await flushPromises();
+            const subscription = mocks.subscribe.mock.calls[0]![0] as { onEvent(event: unknown): void };
+            subscription.onEvent({
+                id: 'live-update', sourceId: 'or3.workflow', runId: 'run-1', type: 'status',
+                occurredAt: '2026-07-27T10:00:00Z', payload: { status: 'running' },
+            });
+            await vi.advanceTimersByTimeAsync(150);
+            await liveRefresh;
+            await wrapper.findAll('button').find(button => button.text() === 'Cancel')!.trigger('click');
+            await flushPromises();
+            expect(wrapper.findAll('button').some(button => button.text() === 'Cancel')).toBe(false);
+            finishLiveRefresh();
+            await flushPromises();
+            expect(wrapper.findAll('button').some(button => button.text() === 'Cancel')).toBe(false);
+        } finally {
+            wrapper.unmount();
+            vi.useRealTimers();
+        }
+    });
+
     it('renders running runs and opens detail inside the dashboard app', async () => {
         const wrapper = mount(ActivityDashboardPage, {
             global: {

@@ -230,6 +230,7 @@ const pendingAction = ref<ActivityRunAction | null>(null);
 const timelineEvents = ref<ActivityEvent[]>([]);
 let timeline = new ActivityTimeline();
 let runRevision = 0;
+let loadRevision = 0;
 let reloadTimer: ReturnType<typeof setTimeout> | undefined;
 
 const sourceLabel = computed(
@@ -241,6 +242,7 @@ const sourceLabel = computed(
 
 async function load() {
   const revision = runRevision;
+  const request = ++loadRevision;
   const refValue = runRef.value;
   if (!refValue) {
     error.value = "Invalid activity reference";
@@ -249,7 +251,7 @@ async function load() {
   }
   loading.value = true;
   const result = await registry.getRun(refValue.sourceId, refValue.runId);
-  if (revision !== runRevision) return;
+  if (revision !== runRevision || request !== loadRevision) return;
   if (!result.ok) {
     error.value = result.error.message;
     loading.value = false;

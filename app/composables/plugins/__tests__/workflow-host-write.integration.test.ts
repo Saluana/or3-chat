@@ -69,7 +69,7 @@ function createSdkPorts() {
     const records = createTrustedRecords({ db, allow() {}, current: () => getDb() === db,
         inBeforeSend: () => false, cleanup() {}, postTypes: new Set(['workflow-entry']),
         messageTypes: new Set(['workflow-execution']) });
-    const services = createTrustedRuntimeServices({ db, pluginId: 'or3-workflows', signal: new AbortController().signal,
+    const services = createTrustedRuntimeServices({ db, pluginId: 'or3-workflows',
         messageTypes: new Set(['workflow-execution']), allow() {}, current: () => getDb() === db, cleanup() {} });
     const provider = async (_key: string, origin?: PluginAiOrigin) => value(await services.ai.provider(origin)) as {
         client: { chat: { send(input: unknown): Promise<unknown> } };
@@ -171,7 +171,7 @@ describe('workflow host write authorization', () => {
         authenticate('editor');
         const fetcher = vi.fn(async (_url: string, _init: RequestInit) => new Response(JSON.stringify({ ok: true, result: { text: 'hello', model: 'fixture/model' } })));
         vi.stubGlobal('fetch', fetcher);
-        const services = createTrustedRuntimeServices({ db, pluginId: 'fixture', activationId: 'activation-fixture', signal: new AbortController().signal,
+        const services = createTrustedRuntimeServices({ db, pluginId: 'fixture', activationId: 'activation-fixture',
             allow() {}, current: () => true, cleanup() {} });
         expect(await services.ai.provider()).toMatchObject({ ok: false, error: { code: 'unsupported' } });
         expect(fetcher).not.toHaveBeenCalled();
@@ -183,11 +183,11 @@ describe('workflow host write authorization', () => {
     });
 
     it('releases completed AI calls during activation and still cancels requests on disposal', async () => {
-        const activation = new AbortController();
+        let active = true;
         const cleanups: Array<() => void> = [];
         const services = createTrustedRuntimeServices({
-            db, pluginId: 'fixture', activationId: 'activation-fixture', signal: activation.signal,
-            allow() {}, current: () => !activation.signal.aborted, cleanup: callback => cleanups.push(callback),
+            db, pluginId: 'fixture', activationId: 'activation-fixture',
+            allow() {}, current: () => active, cleanup: callback => cleanups.push(callback),
         });
         const startupCleanups = cleanups.length;
         for (let i = 0; i < 3; i++) expect((await services.ai.provider()).ok).toBe(true);
@@ -198,16 +198,22 @@ describe('workflow host write authorization', () => {
         for (let i = 0; i < 3; i++) expect((await services.ai.complete({ model: 'fixture/model', prompt: 'hello' })).ok).toBe(true);
         expect(cleanups).toHaveLength(startupCleanups);
 
+        let requestSignal: AbortSignal | null | undefined;
         const pendingFetch = new Promise<void>(started => {
-            fetcher.mockImplementationOnce((_url, init) => new Promise<Response>((_resolve, reject) => {
-                init.signal!.addEventListener('abort', () => reject(init.signal!.reason), { once: true });
-                started();
-            }));
+            fetcher.mockImplementationOnce((_url, init) => {
+                requestSignal = init.signal;
+                return new Promise<Response>((_resolve, reject) => {
+                    requestSignal?.addEventListener('abort', () => reject(requestSignal?.reason), { once: true });
+                    started();
+                });
+            });
         });
         const pendingCall = services.ai.complete({ model: 'fixture/model', prompt: 'pending' });
         await pendingFetch;
-        activation.abort();
+        expect(requestSignal).toBeInstanceOf(AbortSignal);
+        active = false;
         for (const dispose of cleanups) dispose();
+        expect(requestSignal?.aborted).toBe(true);
         expect((await pendingCall).ok).toBe(false);
     });
 
