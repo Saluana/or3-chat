@@ -192,7 +192,7 @@ test('Experimental routing uses the Cloud credential and returns the existing so
     await page.getByRole('switch', { name: 'Use Routed Notes in this chat' }).click();
     await button(page, 'Close chat settings').click();
     const decisions = page.waitForResponse(response => new URL(response.url()).pathname === '/api/openrouter/route-tools');
-    await send(page, 'Read with experimental routing.');
+    await send(page, 'Read Routed Notes with experimental routing.');
     const routed = await decisions;
     expect(routed.ok(), await routed.text()).toBe(true);
     expect(routed.request().headers().authorization).toBeUndefined();
@@ -213,7 +213,7 @@ test('Experimental routing uses the Cloud credential and returns the existing so
     expect(changed.ok(), await changed.text()).toBe(true);
     try {
         const direct = page.waitForResponse(response => new URL(response.url()).pathname === '/api/openrouter/route-tools');
-        await send(page, 'Read with experimental routing again.');
+        await send(page, 'Read Routed Notes with experimental routing again.');
         const result = await direct;
         expect(result.ok(), await result.text()).toBe(true);
         expect(result.request().headers()['x-or3-openai-key']).toBeUndefined();

@@ -214,7 +214,9 @@ export function startCloudConnectorFixture(control: string, vault: (action: stri
                 if (method === 'tools/call' && params.name === saveDraft.name) await heldDraft?.promise;
                 const result = method === 'initialize' ? { protocolVersion: '2025-06-18', capabilities: { tools: {} },
                     instructions: publicNotesGuidance }
-                    : method === 'tools/list' ? { tools: [publicAction, saveDraft, createPost] }
+                    : method === 'tools/list' ? { tools: [url.pathname === '/mcp-routing'
+                        ? { ...publicAction, inputSchema: { ...publicAction.inputSchema, description: 'Notes lookup. '.repeat(140) } }
+                        : publicAction, saveDraft, createPost] }
                     : method === 'tools/call' && params.name === publicAction.name
                         ? { structuredContent: { text: 'Notes published for anyone.' } }
                         : method === 'tools/call' && params.name === saveDraft.name
@@ -329,12 +331,16 @@ export function startCloudConnectorFixture(control: string, vault: (action: stri
                 if (isAppearance) return finish(prompt.includes('Repeat')
                     ? 'Background appearance checked again.' : 'Background appearance checked.');
                 if (result && !argumentsText.includes('get_appearance')) return finish('Appearance was unavailable.');
+                if (result && argumentsText.includes('signature')) return routed({ action: 'describe', name: 'get_appearance' });
+                if (result && !argumentsText.includes('parameters')) return finish('Appearance schema was missing.');
                 if (!result && !prompt.includes('Repeat')) return routed({ action: 'find', category: 'Appearance', query: 'read active theme' });
                 return routed({ action: 'call', name: 'get_appearance', arguments: {} });
             }
-            if (!result && prompt.includes('Read with experimental routing')) {
+            if (!result && prompt.includes('Read Routed Notes with experimental routing')) {
                 const userPrompts = messages.filter((message: { role: string }) => message.role === 'user');
-                const name = /or3_connector_[\w-]+/.exec(JSON.stringify(userPrompts))?.[0];
+                const name = /or3_connector_[\w-]+/.exec(JSON.stringify(userPrompts.at(-1)))?.[0]
+                    ?? messages.flatMap((message: { tool_calls?: { function: { arguments: string } }[] }) => message.tool_calls ?? [])
+                        .map((call: { function: { arguments: string } }) => /or3_connector_[\w-]+/.exec(call.function.arguments)?.[0]).findLast(Boolean);
                 const broker = !found?.length && tools?.some((tool: { function: { name: string } }) => tool.function.name === 'or3_find_or_use');
                 const data = broker && name ? toolResponse([{ id: 'routed-' + crypto.randomUUID(),
                     name: 'or3_find_or_use', args: JSON.stringify({ action: 'call', name, arguments: {} }) }])
