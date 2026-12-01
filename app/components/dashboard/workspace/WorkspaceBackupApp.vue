@@ -193,6 +193,7 @@
             <div class="flex flex-wrap items-center justify-between gap-3">
                 <span class="dashboard-list-footnote tabular-nums">{{ importStatusText }}</span>
                 <UButton
+                    type="button"
                     v-bind="importButtonProps"
                     :disabled="!canImport"
                     :loading="importing"
@@ -215,6 +216,7 @@ import { useIcon } from '~/composables/useIcon';
 import DashboardListRow from '../DashboardListRow.vue';
 import { err, reportError, type AppError } from '~/utils/errors';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
+import { useButtonOverrides } from '~/composables/useTypedThemeOverrides';
 import { isCloudWorkspaceBackupEnabled } from '~/core/storage/file-policy';
 import { useCloudAccess } from '~/core/cloud/access';
 import { useDashboardNavigation } from '~/composables/dashboard/useDashboardPlugins';
@@ -245,59 +247,20 @@ const pendingAction = ref<'export' | 'import' | 'peek' | null>(null);
 const { state, exportWorkspace, peekBackup, importWorkspace, reset } =
     useWorkspaceBackup();
 
-// Theme overrides for buttons
-const exportButtonProps = computed(() => {
-    const overrides = useThemeOverrides({
-        component: 'button',
-        context: 'dashboard',
-        identifier: 'dashboard.workspace.export',
-        isNuxtUI: true,
-    });
-    return {
-        size: 'sm' as const,
-        variant: 'outline' as const,
-        class: 'text-[var(--md-on-surface)]',
-        ...(overrides.value as any),
-    };
-});
-
-const browseButtonProps = computed(() => {
-    const overrides = useThemeOverrides({
-        component: 'button',
-        context: 'dashboard',
-        identifier: 'dashboard.workspace.browse',
-        isNuxtUI: true,
-    });
-    return {
-        size: 'sm' as const,
-        variant: 'outline' as const,
-        ...(overrides.value as any),
-    };
-});
-
-const importButtonProps = computed(() => {
-    const overrides = useThemeOverrides({
-        component: 'button',
-        context: 'dashboard',
-        identifier: 'dashboard.workspace.import',
-        isNuxtUI: true,
-    });
-    return {
-        size: 'sm' as const,
-        color: 'primary' as const,
-        type: 'button' as const,
-        ...(overrides.value as any),
-    };
-});
-
-const progressProps = computed(() => {
-    const overrides = useThemeOverrides({
-        component: 'progress',
-        context: 'dashboard',
-        identifier: 'dashboard.workspace.progress',
-        isNuxtUI: true,
-    });
-    return overrides.value || {};
+const exportButtonProps = useButtonOverrides(
+    { component: 'button', context: 'dashboard', identifier: 'dashboard.workspace.export' },
+    { size: 'sm', variant: 'outline', class: 'text-[var(--md-on-surface)]' }
+);
+const browseButtonProps = useButtonOverrides(
+    { component: 'button', context: 'dashboard', identifier: 'dashboard.workspace.browse' },
+    { size: 'sm', variant: 'outline' }
+);
+const importButtonProps = useButtonOverrides(
+    { component: 'button', context: 'dashboard', identifier: 'dashboard.workspace.import' },
+    { size: 'sm', color: 'primary' }
+);
+const progressProps = useThemeOverrides({
+    component: 'progress', context: 'dashboard', identifier: 'dashboard.workspace.progress', isNuxtUI: true,
 });
 
 const importing = computed(() => state.isImporting.value);

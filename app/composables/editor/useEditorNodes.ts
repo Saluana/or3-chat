@@ -124,88 +124,60 @@ type EditorRegistryGlobals = typeof globalThis & {
 };
 const g = globalThis as EditorRegistryGlobals;
 
-const nodesRegistry: Map<string, EditorNode> =
-    g.__or3EditorNodesRegistry ?? (g.__or3EditorNodesRegistry = new Map<string, EditorNode>());
+type EditorEntry = EditorNode | EditorMark | EditorExtension;
 
-const marksRegistry: Map<string, EditorMark> =
-    g.__or3EditorMarksRegistry ?? (g.__or3EditorMarksRegistry = new Map<string, EditorMark>());
+function compareEditorEntries(left: EditorEntry, right: EditorEntry): number {
+    return (left.order ?? 200) - (right.order ?? 200) || left.id.localeCompare(right.id);
+}
 
-const extensionsRegistry: Map<string, EditorExtension> =
-    g.__or3EditorExtensionsRegistry ??
-    (g.__or3EditorExtensionsRegistry = new Map<string, EditorExtension>());
-
-// Reactive wrapper lists we maintain for computed filtering (Map itself not reactive).
-const nodesReactiveList = reactive<{ items: EditorNode[] }>({ items: [] });
-const marksReactiveList = reactive<{ items: EditorMark[] }>({ items: [] });
-const extensionsReactiveList = reactive<{ items: EditorExtension[] }>({
-    items: [],
-});
-
-const nodeV2Kernel = getContributionSurfaceKernel<EditorNode>(
-    'editor-extensions',
-    {
-        getId: (node) => node.id,
+function createEditorRegistry<T extends EditorEntry>(
+    kind: 'node' | 'mark' | 'extension',
+    legacy: Map<string, T>,
+) {
+    const kernel = getContributionSurfaceKernel<T>('editor-extensions', {
+        getId: (item) => item.id,
         compare: compareEditorEntries,
-    },
-    'nodes'
-);
-const markV2Kernel = getContributionSurfaceKernel<EditorMark>(
-    'editor-extensions',
-    {
-        getId: (mark) => mark.id,
-        compare: compareEditorEntries,
-    },
-    'marks'
-);
-const extensionV2Kernel = getContributionSurfaceKernel<EditorExtension>(
-    'editor-extensions',
-    {
-        getId: (extension) => extension.id,
-        compare: compareEditorEntries,
-    },
-    'extensions'
-);
+    }, kind + 's');
+    const selected = () => getContributionSurfaceSelection().isSelected('editor-extensions');
+    // Vue proxies the list on access. Legacy maps keep the original TipTap instances.
+    const items = reactive<{ value: T[] }>({ value: [] }) as { value: T[] };
+    const sync = () => { items.value = Array.from(legacy.values()); };
 
-function useV2Surface(): boolean {
-    return getContributionSurfaceSelection().isSelected('editor-extensions');
+    return {
+        register(item: T) {
+            if (import.meta.dev && (selected()
+                ? kernel.registry.get(item.id, undefined) !== undefined
+                : legacy.has(item.id))) {
+                console.warn(`[useEditorNodes] Overwriting existing ${kind}: ${item.id}`);
+            }
+            if (selected()) kernel.registry.registerLegacy({ value: item });
+            else {
+                legacy.set(item.id, item);
+                sync();
+            }
+        },
+        unregister(id: string) {
+            if (selected()) kernel.registry.unregisterLegacy(id);
+            else if (legacy.delete(id)) sync();
+        },
+        list(): T[] {
+            const sorted = selected()
+                ? kernel.items.value.map((item) => reactive(item) as T).sort(compareEditorEntries)
+                : [...items.value].sort((a, b) => {
+                    const diff = (a.order ?? 200) - (b.order ?? 200);
+                    return diff !== 0 ? diff : a.id.localeCompare(b.id);
+                });
+            return sorted.filter((item) => getPluginGateDecision(item.pluginId, item.access).allowed);
+        },
+        listIds() {
+            return selected() ? [...kernel.registry.listLegacyIds()] : Array.from(legacy.keys());
+        },
+    };
 }
 
-function compareEditorEntries(
-    left: { id: string; order?: number },
-    right: { id: string; order?: number }
-): number {
-    return (
-        (left.order ?? 200) - (right.order ?? 200) ||
-        left.id.localeCompare(right.id)
-    );
-}
-
-function listV2Entries<T extends { id: string; order?: number }>(
-    items: readonly T[]
-): T[] {
-    return items
-        .map((item) => reactive(item) as T)
-        .sort(compareEditorEntries);
-}
-
-function isEditorEntryAllowed(entry: {
-    pluginId?: string;
-    access?: PluginGatePolicy;
-}): boolean {
-    return getPluginGateDecision(entry.pluginId, entry.access).allowed;
-}
-
-function syncNodesReactiveList() {
-    nodesReactiveList.items = Array.from(nodesRegistry.values());
-}
-
-function syncMarksReactiveList() {
-    marksReactiveList.items = Array.from(marksRegistry.values());
-}
-
-function syncExtensionsReactiveList() {
-    extensionsReactiveList.items = Array.from(extensionsRegistry.values());
-}
+const nodes = createEditorRegistry('node', g.__or3EditorNodesRegistry ??= new Map<string, EditorNode>());
+const marks = createEditorRegistry('mark', g.__or3EditorMarksRegistry ??= new Map<string, EditorMark>());
+const extensions = createEditorRegistry('extension', g.__or3EditorExtensionsRegistry ??= new Map<string, EditorExtension>());
 
 /**
  * Register or replace an editor node extension.
@@ -223,20 +195,7 @@ function syncExtensionsReactiveList() {
  * - Deduplicating nodes across plugin boundaries
  */
 export function registerEditorNode(node: EditorNode) {
-    if (
-        import.meta.dev &&
-        (useV2Surface()
-            ? nodeV2Kernel.registry.get(node.id, undefined) !== undefined
-            : nodesRegistry.has(node.id))
-    ) {
-        console.warn(`[useEditorNodes] Overwriting existing node: ${node.id}`);
-    }
-    if (useV2Surface()) {
-        nodeV2Kernel.registry.registerLegacy({ value: node });
-        return;
-    }
-    nodesRegistry.set(node.id, node);
-    syncNodesReactiveList();
+    nodes.register(node);
 }
 
 /**
@@ -255,8 +214,7 @@ export function registerEditorNode(node: EditorNode) {
  * - Cleaning up related editor state or UI
  */
 export function unregisterEditorNode(id: string) {
-    if (useV2Surface()) nodeV2Kernel.registry.unregisterLegacy(id);
-    else if (nodesRegistry.delete(id)) syncNodesReactiveList();
+    nodes.unregister(id);
 }
 
 /**
@@ -275,20 +233,7 @@ export function unregisterEditorNode(id: string) {
  * - Deduplicating marks across plugin boundaries
  */
 export function registerEditorMark(mark: EditorMark) {
-    if (
-        import.meta.dev &&
-        (useV2Surface()
-            ? markV2Kernel.registry.get(mark.id, undefined) !== undefined
-            : marksRegistry.has(mark.id))
-    ) {
-        console.warn(`[useEditorNodes] Overwriting existing mark: ${mark.id}`);
-    }
-    if (useV2Surface()) {
-        markV2Kernel.registry.registerLegacy({ value: mark });
-        return;
-    }
-    marksRegistry.set(mark.id, mark);
-    syncMarksReactiveList();
+    marks.register(mark);
 }
 
 /**
@@ -307,8 +252,7 @@ export function registerEditorMark(mark: EditorMark) {
  * - Cleaning up related editor state or UI
  */
 export function unregisterEditorMark(id: string) {
-    if (useV2Surface()) markV2Kernel.registry.unregisterLegacy(id);
-    else if (marksRegistry.delete(id)) syncMarksReactiveList();
+    marks.unregister(id);
 }
 
 /**
@@ -327,23 +271,7 @@ export function unregisterEditorMark(id: string) {
  * - Deduplicating extensions across plugin boundaries
  */
 export function registerEditorExtension(extension: EditorExtension) {
-    if (
-        import.meta.dev &&
-        (useV2Surface()
-            ? extensionV2Kernel.registry.get(extension.id, undefined) !==
-              undefined
-            : extensionsRegistry.has(extension.id))
-    ) {
-        console.warn(
-            `[useEditorNodes] Overwriting existing extension: ${extension.id}`
-        );
-    }
-    if (useV2Surface()) {
-        extensionV2Kernel.registry.registerLegacy({ value: extension });
-        return;
-    }
-    extensionsRegistry.set(extension.id, extension);
-    syncExtensionsReactiveList();
+    extensions.register(extension);
 }
 
 /**
@@ -362,8 +290,7 @@ export function registerEditorExtension(extension: EditorExtension) {
  * - Cleaning up related editor state or UI
  */
 export function unregisterEditorExtension(id: string) {
-    if (useV2Surface()) extensionV2Kernel.registry.unregisterLegacy(id);
-    else if (extensionsRegistry.delete(id)) syncExtensionsReactiveList();
+    extensions.unregister(id);
 }
 
 /**
@@ -382,14 +309,7 @@ export function unregisterEditorExtension(id: string) {
  * - Returning a defensive copy
  */
 export function listEditorNodes(): EditorNode[] {
-    const nodes = useV2Surface()
-        ? listV2Entries(nodeV2Kernel.items.value)
-        : [...nodesReactiveList.items].sort((a, b) => {
-              const orderDiff = (a.order ?? 200) - (b.order ?? 200);
-              // Stable sort: tie-break by id
-              return orderDiff !== 0 ? orderDiff : a.id.localeCompare(b.id);
-          });
-    return nodes.filter(isEditorEntryAllowed);
+    return nodes.list();
 }
 
 /**
@@ -408,14 +328,7 @@ export function listEditorNodes(): EditorNode[] {
  * - Returning a defensive copy
  */
 export function listEditorMarks(): EditorMark[] {
-    const marks = useV2Surface()
-        ? listV2Entries(markV2Kernel.items.value)
-        : [...marksReactiveList.items].sort((a, b) => {
-              const orderDiff = (a.order ?? 200) - (b.order ?? 200);
-              // Stable sort: tie-break by id
-              return orderDiff !== 0 ? orderDiff : a.id.localeCompare(b.id);
-          });
-    return marks.filter(isEditorEntryAllowed);
+    return marks.list();
 }
 
 /**
@@ -434,14 +347,7 @@ export function listEditorMarks(): EditorMark[] {
  * - Returning a defensive copy
  */
 export function listEditorExtensions(): EditorExtension[] {
-    const extensions = useV2Surface()
-        ? listV2Entries(extensionV2Kernel.items.value)
-        : [...extensionsReactiveList.items].sort((a, b) => {
-              const orderDiff = (a.order ?? 200) - (b.order ?? 200);
-              // Stable sort: tie-break by id
-              return orderDiff !== 0 ? orderDiff : a.id.localeCompare(b.id);
-          });
-    return extensions.filter(isEditorEntryAllowed);
+    return extensions.list();
 }
 
 /**
@@ -460,9 +366,7 @@ export function listEditorExtensions(): EditorExtension[] {
  * - Providing reactive updates
  */
 export function listRegisteredEditorNodeIds(): string[] {
-    return useV2Surface()
-        ? [...nodeV2Kernel.registry.listLegacyIds()]
-        : Array.from(nodesRegistry.keys());
+    return nodes.listIds();
 }
 
 /**
@@ -481,9 +385,7 @@ export function listRegisteredEditorNodeIds(): string[] {
  * - Providing reactive updates
  */
 export function listRegisteredEditorMarkIds(): string[] {
-    return useV2Surface()
-        ? [...markV2Kernel.registry.listLegacyIds()]
-        : Array.from(marksRegistry.keys());
+    return marks.listIds();
 }
 
 /**
@@ -502,9 +404,7 @@ export function listRegisteredEditorMarkIds(): string[] {
  * - Providing reactive updates
  */
 export function listRegisteredEditorExtensionIds(): string[] {
-    return useV2Surface()
-        ? [...extensionV2Kernel.registry.listLegacyIds()]
-        : Array.from(extensionsRegistry.keys());
+    return extensions.listIds();
 }
 
 // Note: Core (built-in) extensions remain hard-coded in DocumentEditor.vue;

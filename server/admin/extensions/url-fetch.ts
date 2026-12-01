@@ -233,7 +233,7 @@ function fetchPinnedToAddress(
     rawUrl: string,
     address: string,
     signal: AbortSignal
-): Promise<Response> {
+): Promise<Pick<Response, 'status' | 'statusText' | 'headers' | 'ok' | 'body'>> {
     const url = new URL(rawUrl);
     return new Promise((resolve, reject) => {
         const request = httpsRequest(
@@ -243,7 +243,9 @@ function fetchPinnedToAddress(
                 port: url.port || 443,
                 path: `${url.pathname}${url.search}`,
                 method: 'GET',
+                signal,
                 servername: url.hostname,
+                family: 4,
                 headers: {
                     Accept: 'application/zip, application/octet-stream, */*',
                     'User-Agent': 'OR3-Chat-Extension-Installer/1.0',
@@ -260,21 +262,17 @@ function fetchPinnedToAddress(
                         headers.set(name, String(value));
                     }
                 }
-                resolve(
-                    new Response(Readable.toWeb(incoming) as unknown as ReadableStream, {
-                        status: incoming.statusCode ?? 500,
-                        statusText: incoming.statusMessage,
-                        headers,
-                    })
-                );
+                const status = incoming.statusCode ?? 500;
+                resolve({
+                    status,
+                    statusText: incoming.statusMessage ?? '',
+                    headers,
+                    ok: status >= 200 && status < 300,
+                    body: Readable.toWeb(incoming) as NonNullable<Response['body']>,
+                });
             }
         );
         request.on('error', reject);
-        signal.addEventListener(
-            'abort',
-            () => request.destroy(new DOMException('Aborted', 'AbortError')),
-            { once: true }
-        );
         request.end();
     });
 }
@@ -339,6 +337,7 @@ export async function fetchZipFromUrl(
 
             // Handle redirects manually so we can validate each hop
             if (REDIRECT_STATUSES.has(response.status)) {
+                void response.body?.cancel().catch(() => {});
                 const location = response.headers.get('location');
                 if (!location) {
                     throw new Error('Redirect without Location header');
@@ -349,6 +348,7 @@ export async function fetchZipFromUrl(
             }
 
             if (!response.ok) {
+                void response.body?.cancel().catch(() => {});
                 throw new Error(
                     `Remote server returned ${response.status}: ${response.statusText}`
                 );
@@ -359,6 +359,7 @@ export async function fetchZipFromUrl(
             if (contentLength) {
                 const declaredSize = Number(contentLength);
                 if (declaredSize > maxBytes) {
+                    void response.body?.cancel().catch(() => {});
                     throw new Error(
                         `Remote file too large: ${declaredSize} bytes (max ${maxBytes})`
                     );
@@ -374,18 +375,22 @@ export async function fetchZipFromUrl(
             const chunks: Uint8Array[] = [];
             let totalSize = 0;
 
-            for (;;) {
-                const { done, value } = await reader.read();
-                if (done) break;
+            try {
+                for (;;) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
 
-                totalSize += value.byteLength;
-                if (totalSize > maxBytes) {
-                    reader.cancel().catch(() => {});
-                    throw new Error(
-                        `Remote file too large: exceeded ${maxBytes} byte limit`
-                    );
+                    totalSize += value.byteLength;
+                    if (totalSize > maxBytes) {
+                        void reader.cancel().catch(() => {});
+                        throw new Error(
+                            `Remote file too large: exceeded ${maxBytes} byte limit`
+                        );
+                    }
+                    chunks.push(value);
                 }
-                chunks.push(value);
+            } finally {
+                reader.releaseLock();
             }
 
             if (totalSize === 0) {

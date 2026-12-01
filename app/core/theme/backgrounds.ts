@@ -34,14 +34,13 @@ const CACHE_KEY = '__or3ThemeBackgroundTokenCache';
 const DEFAULT_REPEAT = 'repeat';
 const DEFAULT_SIZE = '150px';
 
-function getCache(): Map<string, string> {
+type TokenCache = Map<string, string | Promise<string | null>>;
+
+function getCache(): TokenCache {
     const g = globalThis as typeof globalThis & {
-        [CACHE_KEY]?: Map<string, string>;
+        [CACHE_KEY]?: TokenCache;
     };
-    if (!g[CACHE_KEY]) {
-        g[CACHE_KEY] = new Map<string, string>();
-    }
-    return g[CACHE_KEY];
+    return g[CACHE_KEY] ??= new Map();
 }
 
 /**
@@ -58,7 +57,7 @@ function getCache(): Map<string, string> {
 export function revokeBackgroundBlobs() {
     const cache = getCache();
     for (const url of cache.values()) {
-        if (url.startsWith('blob:')) {
+        if (typeof url === 'string' && url.startsWith('blob:')) {
             URL.revokeObjectURL(url);
         }
     }
@@ -76,7 +75,7 @@ export function revokeBackgroundBlobs() {
 export function invalidateBackgroundToken(hash: string) {
     const cache = getCache();
     const url = cache.get(hash);
-    if (url?.startsWith('blob:')) {
+    if (typeof url === 'string' && url.startsWith('blob:')) {
         URL.revokeObjectURL(url);
     }
     cache.delete(hash);
@@ -101,16 +100,15 @@ export function createThemeBackgroundTokenResolver() {
             return token;
         }
         const hash = token.slice('internal-file://'.length);
-        if (cache.has(hash)) {
-            return cache.get(hash)!;
-        }
-        try {
-            const blob = await getFileBlob(hash);
-            if (!blob) return null;
+        const cached = cache.get(hash);
+        if (cached !== undefined) return cached;
+
+        const pending = getFileBlob(hash).then(blob => {
+            if (!blob || cache.get(hash) !== pending) return null;
             const url = URL.createObjectURL(blob);
             cache.set(hash, url);
             return url;
-        } catch (error) {
+        }).catch((error: unknown) => {
             if (import.meta.dev) {
                 console.warn(
                     '[theme] Failed to resolve internal token',
@@ -119,7 +117,12 @@ export function createThemeBackgroundTokenResolver() {
                 );
             }
             return null;
-        }
+        }).finally(() => {
+            // A miss or failure can retry. Invalidation may already own a newer read.
+            if (cache.get(hash) === pending) cache.delete(hash);
+        });
+        cache.set(hash, pending);
+        return pending;
     };
 }
 

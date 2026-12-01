@@ -15,7 +15,7 @@ export function createDocumentAiActionSuggestion(
 ): Partial<SuggestionOptions<DocumentAiPromptAction>> {
     return {
         char: '/',
-        allowedPrefixes: [null] as unknown as string[],
+        allowedPrefixes: [],
         pluginKey: DocumentAiSlashCommandPluginKey,
         allow: ({ range }) => range.from === 1,
         command: ({ editor, range, props }) => {

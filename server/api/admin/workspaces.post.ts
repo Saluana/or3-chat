@@ -19,7 +19,7 @@
 import { defineEventHandler, readBody, createError } from 'h3';
 import { requireAdminApiContext } from '../../admin/api';
 import { getWorkspaceAccessStore } from '../../admin/stores/registry';
-import { isAdminEnabled } from '../../utils/admin/is-admin-enabled';
+import { requireAdminEnabled } from '../../utils/admin/is-admin-enabled';
 import { enforceGenericAdminRateLimit } from '../../admin/auth/rate-limit';
 import { provisionWorkspaceDefaults } from '../../workspaces/provisioning';
 
@@ -50,13 +50,7 @@ interface CreateWorkspaceBody {
  * - Payload: `{ workspaceId, name, ownerUserId, createdBy }`
  */
 export default defineEventHandler(async (event) => {
-    // Admin must be enabled
-    if (!isAdminEnabled(event)) {
-        throw createError({
-            statusCode: 404,
-            statusMessage: 'Not Found',
-        });
-    }
+    requireAdminEnabled(event);
 
     // Rate limit check
     enforceGenericAdminRateLimit(event);

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { deploymentCredentials, parseEnv, storageProbe } from './smoke-deployment.mjs';
 import { spawn, execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -12,25 +13,6 @@ if (!['write','verify','legacy-fence','validation-failure','operator-handoff'].i
 
 const baseUrl = process.env.OR3_SMOKE_URL ?? 'http://127.0.0.1:3000';
 const statePath = resolve('.or3-smoke-state.json');
-
-function parseEnv(source) {
-    const values = {};
-    for (const rawLine of source.split(/\r?\n/)) {
-        const line = rawLine.trim();
-        if (!line || line.startsWith('#')) continue;
-        const separator = line.indexOf('=');
-        if (separator < 1) continue;
-        const key = line.slice(0, separator).trim();
-        let value = line.slice(separator + 1).trim();
-        if (value.startsWith("'") && value.endsWith("'")) {
-            value = value.slice(1, -1).replaceAll(/\\([\\'])/g, '$1');
-        } else if (value.startsWith('"') && value.endsWith('"')) {
-            value = value.slice(1, -1);
-        }
-        values[key] = value;
-    }
-    return values;
-}
 
 const legacyDigests = new Set([
     'sha256:f7e6c507f2fb944c91f285e976b69b578ff9a24cdb8ceeaf22db7e22c79de692',
@@ -160,17 +142,6 @@ if(args[0]==='compose'&&args.includes('exec')&&args.some(a=>a.includes('OR3_VALI
         await rm(temporary,{recursive:true,force:true});
     }
     process.exit(0);
-}
-
-async function deploymentCredentials() {
-    const env = parseEnv(await readFile(resolve('.env'), 'utf8'));
-    const handoff = parseEnv(await readFile(resolve('.or3-initial-credentials'), 'utf8'));
-    return {
-        ownerEmail: env.OR3_MANAGED_OWNER_EMAIL || handoff.OR3_BASIC_AUTH_BOOTSTRAP_EMAIL,
-        ownerPassword: handoff.OR3_BASIC_AUTH_BOOTSTRAP_PASSWORD,
-        adminUsername: env.OR3_ADMIN_USERNAME || handoff.OR3_ADMIN_USERNAME,
-        adminPassword: handoff.OR3_ADMIN_PASSWORD,
-    };
 }
 
 async function responseError(response) {
@@ -340,15 +311,10 @@ const uploadBytes = Buffer.from(
 async function writeFixture(cookie, workspaceId) {
     const hash = createHash('sha256').update(uploadBytes).digest('hex');
     const qualifiedHash = `sha256:${hash}`;
+    const probe = storageProbe(workspaceId, qualifiedHash, uploadBytes.length, 'or3-docker-smoke.png');
     const presign = await jsonRequest('/api/storage/presign-upload', {
         cookie,
-        body: {
-            workspace_id: workspaceId,
-            hash: qualifiedHash,
-            mime_type: 'image/png',
-            size_bytes: uploadBytes.length,
-            disposition: 'inline',
-        },
+        body: probe.presign,
     });
     const upload = await fetch(new URL(presign.url, baseUrl), {
         method: presign.method ?? 'PUT',
@@ -363,52 +329,11 @@ async function writeFixture(cookie, workspaceId) {
 
     await jsonRequest('/api/storage/commit', {
         cookie,
-        body: {
-            workspace_id: workspaceId,
-            hash: qualifiedHash,
-            storage_id: presign.storageId,
-            intent_id: presign.intentId,
-            storage_provider_id: 'fs',
-            mime_type: 'image/png',
-            size_bytes: uploadBytes.length,
-            name: 'or3-docker-smoke.png',
-            kind: 'image',
-        },
+        body: probe.commit(presign),
     });
-    const now = Date.now();
-    const opId = randomUUID();
     const pushed = await jsonRequest('/api/sync/push', {
         cookie,
-        body: {
-            scope: { workspaceId }, historyIncarnation, historyIncarnationCapability: 'incarnation-v1',
-            ops: [{
-                id: `release-smoke-${opId}`,
-                tableName: 'file_meta',
-                operation: 'put',
-                pk: qualifiedHash,
-                payload: {
-                    hash: qualifiedHash,
-                    kind: 'image',
-                    mime_type: 'image/png',
-                    size_bytes: uploadBytes.length,
-                    storage_id: presign.storageId,
-                    name: 'or3-docker-smoke.png',
-                    deleted: false,
-                    created_at: now,
-                    updated_at: now,
-                    clock: now,
-                },
-                stamp: {
-                    deviceId: 'release-smoke',
-                    opId,
-                    hlc: `${String(now).padStart(13, '0')}:0000:release-smoke`,
-                    clock: now,
-                },
-                createdAt: now,
-                attempts: 0,
-                status: 'pending',
-            }],
-        },
+        body: probe.metadata(presign.storageId, historyIncarnation),
     });
     if (pushed.results?.[0]?.success !== true) {
         throw new Error(`File metadata sync failed: ${JSON.stringify(pushed)}`);

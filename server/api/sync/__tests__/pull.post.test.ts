@@ -3,70 +3,9 @@ vi.mock('../../../utils/sync/history-incarnation', () => ({ requireHistoryCapabi
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { H3Event } from 'h3';
 
-const readBodyMock = vi.fn();
-const setResponseHeaderMock = vi.fn();
-const setHeaderMock = vi.fn();
-
-vi.mock('h3', () => ({
-    defineEventHandler: (handler: unknown) => handler,
-    readBody: readBodyMock,
-    getHeader: (
-        event: { node?: { req?: { headers?: Record<string, string> } } },
-        name: string
-    ) => {
-        const headers = event?.node?.req?.headers ?? {};
-        return headers[name] ?? headers[name.toLowerCase()];
-    },
-    setResponseHeader: setResponseHeaderMock,
-    setHeader: setHeaderMock,
-    createError: (opts: { statusCode: number; statusMessage?: string }) => {
-        const err = new Error(opts.statusMessage ?? 'Error') as Error & {
-            statusCode: number;
-        };
-        err.statusCode = opts.statusCode;
-        return err;
-    },
-}));
-
-const resolveSessionContextMock = vi.fn();
-vi.mock('../../../auth/session', () => ({
-    resolveSessionContext: resolveSessionContextMock as any,
-}));
-
-const requireCanMock = vi.fn();
-vi.mock('../../../auth/can', () => ({
-    requireCan: requireCanMock as any,
-}));
-
-const isSsrAuthEnabledMock = vi.fn(() => true);
-vi.mock('../../../utils/auth/is-ssr-auth-enabled', () => ({
-    isSsrAuthEnabled: isSsrAuthEnabledMock as any,
-}));
-
-const isSyncEnabledMock = vi.fn(() => true);
-vi.mock('../../../utils/sync/is-sync-enabled', () => ({
-    isSyncEnabled: isSyncEnabledMock as any,
-}));
-
-const checkSyncRateLimitMock = vi.fn();
-const recordSyncRequestMock = vi.fn();
-const getSyncRateLimitStatsMock = vi.fn();
-
-vi.mock('../../../utils/sync/rate-limiter', () => ({
-    checkSyncRateLimit: checkSyncRateLimitMock as any,
-    recordSyncRequest: recordSyncRequestMock as any,
-    getSyncRateLimitStats: getSyncRateLimitStatsMock as any,
-}));
+import { gateway, makeEvent, resetGateway } from './gateway-fixture';
 
 const pullMock = vi.fn();
-const getActiveSyncGatewayAdapterMock = vi.fn();
-vi.mock('../../../sync/gateway/registry', () => ({
-    getActiveSyncGatewayAdapter: getActiveSyncGatewayAdapterMock as any,
-}));
-
-function makeEvent(): H3Event {
-    return { context: {}, node: { req: { headers: {} } } } as H3Event;
-}
 
 function makeValidBody() {
     return {
@@ -83,30 +22,21 @@ describe('POST /api/sync/pull', () => {
         const original = await pullMock();
         pullMock.mockResolvedValue({ ...original, changes: original.changes.map((row: object) => ({ ...row, payload: { id: 'm1' } })) });
         const retain = vi.fn().mockResolvedValue({ evidenceRef: 'evidence-5' });
-        getActiveSyncGatewayAdapterMock.mockReturnValue({ pull: pullMock,
+        gateway.getActiveSyncGatewayAdapter.mockReturnValue({ pull: pullMock,
             capabilities: { unavailableRecords: 'v1' }, retainUnavailableRecord: retain });
-        readBodyMock.mockResolvedValue({ ...makeValidBody(), unavailableRecordCapability: 'unavailable-v1' });
+        gateway.readBody.mockResolvedValue({ ...makeValidBody(), unavailableRecordCapability: 'unavailable-v1' });
         const page = await handler(makeEvent());
         expect(page).toMatchObject({ changes: [], nextCursor: 5,
             unavailable: [{ pk: 'm1', serverVersion: 5, originalKind: 'put', evidenceRef: 'evidence-5' }] });
         expect(retain).toHaveBeenCalledOnce();
         retain.mockRejectedValueOnce(new Error('storage failed'));
         await expect(handler(makeEvent())).rejects.toThrow('storage failed');
-        readBodyMock.mockResolvedValue(makeValidBody());
+        gateway.readBody.mockResolvedValue(makeValidBody());
         await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 426 });
     });
 
     beforeEach(() => {
-        readBodyMock.mockReset();
-        setResponseHeaderMock.mockReset();
-        setHeaderMock.mockReset();
-        resolveSessionContextMock.mockReset();
-        requireCanMock.mockReset();
-        isSsrAuthEnabledMock.mockReset().mockReturnValue(true);
-        isSyncEnabledMock.mockReset().mockReturnValue(true);
-        checkSyncRateLimitMock.mockReset().mockReturnValue({ allowed: true, remaining: 10 });
-        recordSyncRequestMock.mockReset();
-        getSyncRateLimitStatsMock.mockReset().mockReturnValue({ limit: 100, remaining: 99 });
+        resetGateway({ limit: 100, remaining: 99 });
         pullMock.mockReset().mockResolvedValue({
             changes: [
                 {
@@ -128,50 +58,45 @@ describe('POST /api/sync/pull', () => {
             oldestRetainedVersion: 0,
             requiresSnapshot: false,
         });
-        getActiveSyncGatewayAdapterMock.mockReset().mockReturnValue({
+        gateway.getActiveSyncGatewayAdapter.mockReturnValue({
             id: 'adapter-1',
             pull: pullMock as any,
-        });
-        resolveSessionContextMock.mockResolvedValue({
-            authenticated: true,
-            user: { id: 'user-1' },
-            workspace: { id: 'ws-1' },
         });
     });
 
     it('returns 404 when SSR auth is disabled', async () => {
         const handler = (await import('../pull.post')).default as (event: H3Event) => Promise<unknown>;
-        isSsrAuthEnabledMock.mockReturnValue(false);
+        gateway.isSsrAuthEnabled.mockReturnValue(false);
 
         await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 404 });
     });
 
     it('returns 404 when sync is disabled', async () => {
         const handler = (await import('../pull.post')).default as (event: H3Event) => Promise<unknown>;
-        isSyncEnabledMock.mockReturnValue(false);
+        gateway.isSyncEnabled.mockReturnValue(false);
 
         await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 404 });
     });
 
     it('returns 400 for malformed pull body', async () => {
         const handler = (await import('../pull.post')).default as (event: H3Event) => Promise<unknown>;
-        readBodyMock.mockResolvedValue({ scope: { workspaceId: '' } });
+        gateway.readBody.mockResolvedValue({ scope: { workspaceId: '' } });
 
         await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 400 });
     });
 
     it('returns 401 when unauthenticated', async () => {
         const handler = (await import('../pull.post')).default as (event: H3Event) => Promise<unknown>;
-        readBodyMock.mockResolvedValue(makeValidBody());
-        resolveSessionContextMock.mockResolvedValue({ authenticated: false });
+        gateway.readBody.mockResolvedValue(makeValidBody());
+        gateway.resolveSessionContext.mockResolvedValue({ authenticated: false });
 
         await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 401 });
     });
 
     it('returns 403 on workspace permission mismatch', async () => {
         const handler = (await import('../pull.post')).default as (event: H3Event) => Promise<unknown>;
-        readBodyMock.mockResolvedValue(makeValidBody());
-        requireCanMock.mockImplementation(() => {
+        gateway.readBody.mockResolvedValue(makeValidBody());
+        gateway.requireCan.mockImplementation(() => {
             const err = new Error('Forbidden') as Error & { statusCode: number };
             err.statusCode = 403;
             throw err;
@@ -182,27 +107,27 @@ describe('POST /api/sync/pull', () => {
 
     it('returns 429 and Retry-After when rate limited', async () => {
         const handler = (await import('../pull.post')).default as (event: H3Event) => Promise<unknown>;
-        readBodyMock.mockResolvedValue(makeValidBody());
-        checkSyncRateLimitMock.mockReturnValue({ allowed: false, retryAfterMs: 2100 });
+        gateway.readBody.mockResolvedValue(makeValidBody());
+        gateway.checkSyncRateLimit.mockReturnValue({ allowed: false, retryAfterMs: 2100 });
 
         await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 429 });
-        expect(setResponseHeaderMock).toHaveBeenCalledWith(expect.anything(), 'Retry-After', 3);
+        expect(gateway.setResponseHeader).toHaveBeenCalledWith(expect.anything(), 'Retry-After', 3);
     });
 
     it('sets X-RateLimit headers on success', async () => {
         const handler = (await import('../pull.post')).default as (event: H3Event) => Promise<unknown>;
-        readBodyMock.mockResolvedValue(makeValidBody());
+        gateway.readBody.mockResolvedValue(makeValidBody());
 
         await handler(makeEvent());
 
-        expect(setResponseHeaderMock).toHaveBeenCalledWith(expect.anything(), 'X-RateLimit-Limit', '100');
-        expect(setResponseHeaderMock).toHaveBeenCalledWith(expect.anything(), 'X-RateLimit-Remaining', '99');
+        expect(gateway.setResponseHeader).toHaveBeenCalledWith(expect.anything(), 'X-RateLimit-Limit', '100');
+        expect(gateway.setResponseHeader).toHaveBeenCalledWith(expect.anything(), 'X-RateLimit-Remaining', '99');
     });
 
     it('returns 500 when adapter is missing', async () => {
         const handler = (await import('../pull.post')).default as (event: H3Event) => Promise<unknown>;
-        readBodyMock.mockResolvedValue(makeValidBody());
-        getActiveSyncGatewayAdapterMock.mockReturnValue(null);
+        gateway.readBody.mockResolvedValue(makeValidBody());
+        gateway.getActiveSyncGatewayAdapter.mockReturnValue(null);
 
         await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 500 });
     });
@@ -210,7 +135,7 @@ describe('POST /api/sync/pull', () => {
     it('passes through adapter response and records sync request', async () => {
         const handler = (await import('../pull.post')).default as (event: H3Event) => Promise<unknown>;
         const body = makeValidBody();
-        readBodyMock.mockResolvedValue(body);
+        gateway.readBody.mockResolvedValue(body);
 
         await expect(handler(makeEvent())).resolves.toEqual({
             changes: [
@@ -235,12 +160,12 @@ describe('POST /api/sync/pull', () => {
         });
 
         expect(pullMock).toHaveBeenCalledWith(expect.anything(), body);
-        expect(recordSyncRequestMock).toHaveBeenCalledWith('user-1', 'sync:pull');
+        expect(gateway.recordSyncRequest).toHaveBeenCalledWith('user-1', 'sync:pull');
     });
 
     it('rejects a generic file change for an older reader before returning the page', async () => {
         const handler = (await import('../pull.post')).default as (event: H3Event) => Promise<unknown>;
-        readBodyMock.mockResolvedValue(makeValidBody());
+        gateway.readBody.mockResolvedValue(makeValidBody());
         pullMock.mockResolvedValue({
             changes: [{
                 tableName: 'file_meta',
@@ -289,16 +214,16 @@ describe('POST /api/sync/pull', () => {
         };
         pullMock.mockResolvedValue(response);
         const body = { ...makeValidBody(), tables: [tableName] };
-        readBodyMock.mockResolvedValue(body);
+        gateway.readBody.mockResolvedValue(body);
         await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 426 });
-        readBodyMock.mockResolvedValue({ ...body, workspaceItemCapability: 'v1' });
+        gateway.readBody.mockResolvedValue({ ...body, workspaceItemCapability: 'v1' });
         await expect(handler(makeEvent())).resolves.toMatchObject({ changes: response.changes, nextCursor: 6 });
     });
 
     it('returns a generic file change to a reader advertising file-kind v1', async () => {
         const handler = (await import('../pull.post')).default as (event: H3Event) => Promise<unknown>;
         const body = { ...makeValidBody(), fileKindCapability: 'v1' as const };
-        readBodyMock.mockResolvedValue(body);
+        gateway.readBody.mockResolvedValue(body);
         pullMock.mockResolvedValue({
             changes: [{
                 tableName: 'file_meta',
@@ -378,7 +303,7 @@ describe('POST /api/sync/pull', () => {
         const handler = (await import('../pull.post')).default as (
             event: H3Event
         ) => Promise<unknown>;
-        readBodyMock.mockResolvedValue({ ...makeValidBody(), cursor });
+        gateway.readBody.mockResolvedValue({ ...makeValidBody(), cursor });
         pullMock.mockResolvedValue({
             ...response,
             oldestRetainedVersion: 0,
@@ -388,14 +313,14 @@ describe('POST /api/sync/pull', () => {
         await expect(handler(makeEvent())).rejects.toMatchObject({
             statusCode: 502,
         });
-        expect(recordSyncRequestMock).toHaveBeenCalledWith('user-1', 'sync:pull');
+        expect(gateway.recordSyncRequest).toHaveBeenCalledWith('user-1', 'sync:pull');
     });
 
     it('returns 502 when hasMore does not advance beyond the requested cursor', async () => {
         const handler = (await import('../pull.post')).default as (
             event: H3Event
         ) => Promise<unknown>;
-        readBodyMock.mockResolvedValue({
+        gateway.readBody.mockResolvedValue({
             ...makeValidBody(),
             cursor: 5,
         });
@@ -410,6 +335,6 @@ describe('POST /api/sync/pull', () => {
         await expect(handler(makeEvent())).rejects.toMatchObject({
             statusCode: 502,
         });
-        expect(recordSyncRequestMock).toHaveBeenCalledWith('user-1', 'sync:pull');
+        expect(gateway.recordSyncRequest).toHaveBeenCalledWith('user-1', 'sync:pull');
     });
 });

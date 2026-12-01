@@ -21,6 +21,7 @@
  *
  * Exits non-zero with a clear message on any failed assertion.
  */
+import { deploymentCredentials, storageProbe } from './smoke-deployment.mjs';
 import { createHash, randomUUID, X509Certificate } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -53,36 +54,6 @@ const localCertificatePin = localTls ? await new Promise((resolvePin, reject) =>
     });
 }) : null;
 const chromiumTlsOptions = localCertificatePin ? { args: [`--ignore-certificate-errors-spki-list=${localCertificatePin}`] } : {};
-
-function parseEnv(source) {
-    const values = {};
-    for (const rawLine of source.split(/\r?\n/)) {
-        const line = rawLine.trim();
-        if (!line || line.startsWith('#')) continue;
-        const separator = line.indexOf('=');
-        if (separator < 1) continue;
-        const key = line.slice(0, separator).trim();
-        let value = line.slice(separator + 1).trim();
-        if (value.startsWith("'") && value.endsWith("'")) {
-            value = value.slice(1, -1).replaceAll(/\\([\\'])/g, '$1');
-        } else if (value.startsWith('"') && value.endsWith('"')) {
-            value = value.slice(1, -1);
-        }
-        values[key] = value;
-    }
-    return values;
-}
-
-async function deploymentCredentials() {
-    const env = parseEnv(await readFile(resolve('.env'), 'utf8'));
-    const handoff = parseEnv(await readFile(resolve('.or3-initial-credentials'), 'utf8'));
-    return {
-        ownerEmail: env.OR3_MANAGED_OWNER_EMAIL || handoff.OR3_BASIC_AUTH_BOOTSTRAP_EMAIL,
-        ownerPassword: handoff.OR3_BASIC_AUTH_BOOTSTRAP_PASSWORD,
-        adminUsername: env.OR3_ADMIN_USERNAME || handoff.OR3_ADMIN_USERNAME,
-        adminPassword: handoff.OR3_ADMIN_PASSWORD,
-    };
-}
 
 function assert(condition, message) {
     if (!condition) {
@@ -252,14 +223,9 @@ async function verifyStorageRoundTrip(page, workspaceId) {
     if (typeof historyIncarnation !== 'string' || !/^[\x00-\x7f]{1,128}$/.test(historyIncarnation)) throw new Error('Unqualified history incarnation runtime');
     const uploadBytes = browserUploadFixture();
     const hash = `sha256:${createHash('sha256').update(uploadBytes).digest('hex')}`;
+    const probe = storageProbe(workspaceId, hash, uploadBytes.length, 'or3-browser-smoke.png');
     const presign = await browserJsonRequest(page, '/api/storage/presign-upload', {
-        body: {
-            workspace_id: workspaceId,
-            hash,
-            mime_type: 'image/png',
-            size_bytes: uploadBytes.length,
-            disposition: 'inline',
-        },
+        body: probe.presign,
     });
     const upload = await browserFetch(
         page,
@@ -276,52 +242,11 @@ async function verifyStorageRoundTrip(page, workspaceId) {
     assert(upload.status >= 200 && upload.status < 300, `storage upload returned ${upload.status}: ${upload.bodyText.slice(0, 300)}`);
 
     await browserJsonRequest(page, '/api/storage/commit', {
-        body: {
-            workspace_id: workspaceId,
-            hash,
-            storage_id: presign.storageId,
-            intent_id: presign.intentId,
-            storage_provider_id: 'fs',
-            mime_type: 'image/png',
-            size_bytes: uploadBytes.length,
-            name: 'or3-browser-smoke.png',
-            kind: 'image',
-        },
+        body: probe.commit(presign),
     });
 
-    const now = Date.now();
-    const opId = randomUUID();
     const pushed = await browserJsonRequest(page, '/api/sync/push', {
-        body: {
-            scope: { workspaceId }, historyIncarnation, historyIncarnationCapability: 'incarnation-v1',
-            ops: [{
-                id: `release-smoke-${opId}`,
-                tableName: 'file_meta',
-                operation: 'put',
-                pk: hash,
-                payload: {
-                    hash,
-                    kind: 'image',
-                    mime_type: 'image/png',
-                    size_bytes: uploadBytes.length,
-                    storage_id: presign.storageId,
-                    name: 'or3-browser-smoke.png',
-                    deleted: false,
-                    created_at: now,
-                    updated_at: now,
-                    clock: now,
-                },
-                stamp: {
-                    deviceId: 'release-smoke',
-                    opId,
-                    hlc: `${String(now).padStart(13, '0')}:0000:release-smoke`,
-                    clock: now,
-                },
-                createdAt: now,
-                attempts: 0,
-                status: 'pending',
-            }],
-        },
+        body: probe.metadata(presign.storageId, historyIncarnation),
     });
     assert(
         pushed.results?.[0]?.success === true,

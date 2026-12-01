@@ -190,25 +190,6 @@ export interface DescriptorShapeResult<T> {
     readonly problems: readonly DescriptorShapeProblem[];
 }
 
-const PORTABLE_HTTP_METHODS = new Set<PortableProfileHttpMethod>([
-    'GET',
-    'POST',
-    'PUT',
-    'PATCH',
-    'DELETE',
-]);
-const PORTABLE_CONNECTION_MECHANISMS = new Set<PortableProfileConnectionMechanism>([
-    'browser',
-    'server',
-]);
-const PORTABLE_FIELD_KINDS = new Set<PortableProfileFieldKind>([
-    'text',
-    'select',
-    'toggle',
-    'number',
-]);
-const SETUP_FIELD_SCOPES = new Set<Or3SetupFieldScope>(['workspace', 'user']);
-
 function isJsonObject(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -221,6 +202,104 @@ function isFieldValue(value: unknown): value is PortableProfileFieldValue {
     return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean';
 }
 
+/** Each entry is rebuilt from declared properties so unknown input never reaches the host. */
+type EntryShape<T> = {
+    [K in keyof T]-?: {
+        accepts: (value: unknown) => value is Exclude<T[K], undefined>;
+        expects: string;
+    } & (undefined extends T[K] ? { optional: true } : { optional?: false });
+};
+
+const stringField = { accepts: (v: unknown): v is string => typeof v === 'string', expects: 'a string' };
+const booleanField = { accepts: (v: unknown): v is boolean => typeof v === 'boolean', expects: 'a boolean' };
+const numberField = { accepts: (v: unknown): v is number => typeof v === 'number', expects: 'a number' };
+const stringList = { accepts: isStringArray, expects: 'an array of strings' };
+
+function choiceField<const T extends string>(choices: readonly T[], expects: string) {
+    return { accepts: (v: unknown): v is T => choices.some((choice) => choice === v), expects };
+}
+
+const httpMethods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
+const destinationShape: EntryShape<Or3PackageDestination> = {
+    id: stringField,
+    methods: {
+        accepts: (v): v is PortableProfileHttpMethod[] =>
+            Array.isArray(v) && v.every((method) => httpMethods.includes(method)),
+        expects: `an array of ${httpMethods.join(', ')}`,
+    },
+    hosts: stringList,
+    scopes: stringList,
+};
+
+const connectionShape: EntryShape<Or3PackageConnection> = {
+    id: stringField,
+    label: stringField,
+    provider: stringField,
+    required: booleanField,
+    mechanism: choiceField(['browser', 'server'], '"browser" or "server"'),
+    scopes: stringList,
+    operations: stringList,
+    externalCost: { ...stringField, optional: true },
+};
+
+const setupFieldShape: EntryShape<Or3SetupField> = {
+    key: stringField,
+    label: stringField,
+    kind: choiceField(['text', 'select', 'toggle', 'number'], '"text", "select", "toggle" or "number"'),
+    required: booleanField,
+    order: numberField,
+    scope: { ...choiceField(['workspace', 'user'], '"workspace" or "user"'), optional: true },
+    secret: { ...booleanField, optional: true },
+    default: { accepts: isFieldValue, expects: 'a string, number or boolean', optional: true },
+    choices: { ...stringList, optional: true },
+};
+
+function parseEntries<T>(
+    raw: unknown,
+    name: 'destination' | 'connection' | 'field',
+    shape: EntryShape<T>,
+    problems: DescriptorShapeProblem[]
+): T[] {
+    const path = `.${name}s`;
+    if (!Array.isArray(raw)) {
+        problems.push({ path, message: `${name}s must be an array.` });
+        return [];
+    }
+    const entries: T[] = [];
+    raw.forEach((entry, index) => {
+        const entryPath = `${path}[${index}]`;
+        if (!isJsonObject(entry)) {
+            problems.push({ path: entryPath, message: `Each ${name} must be an object.` });
+            return;
+        }
+        const record: Record<string, unknown> = {};
+        const start = problems.length;
+        for (const key in shape) {
+            if (!Object.hasOwn(shape, key)) continue;
+            const { accepts, expects, optional } = shape[key];
+            const value = entry[key];
+            if (optional && value === undefined) continue;
+            if (accepts(value)) record[key] = value;
+            else problems.push({
+                path: `${entryPath}.${key}`,
+                message: `${key} must be ${expects}${optional ? ' when present' : ''}.`,
+            });
+        }
+        if (problems.length === start) entries.push(record as T);
+    });
+    return entries;
+}
+
+function expectedDescriptor(file: string) {
+    return {
+        value: null,
+        problems: [{
+            path: '',
+            message: `Replace ${file} with the JSON object produced by defineOr3PortableProfile().`,
+        }],
+    };
+}
+
 /**
  * Validates the complete shape of a parsed `or3.package-policy.json` and rebuilds
  * it, so a malformed or non-object descriptor can never reach the relationship
@@ -231,17 +310,7 @@ export function parsePackagePolicy(input: unknown): DescriptorShapeResult<Or3Pac
     const at = (path: string, message: string): void => {
         problems.push({ path, message });
     };
-    if (!isJsonObject(input)) {
-        return {
-            value: null,
-            problems: [
-                {
-                    path: '',
-                    message: `Replace ${PACKAGE_POLICY_FILE} with the JSON object produced by defineOr3PortableProfile().`,
-                },
-            ],
-        };
-    }
+    if (!isJsonObject(input)) return expectedDescriptor(PACKAGE_POLICY_FILE);
     if (typeof input.policyVersion !== 'number') {
         at('.policyVersion', 'policyVersion must be a number.');
     }
@@ -249,106 +318,8 @@ export function parsePackagePolicy(input: unknown): DescriptorShapeResult<Or3Pac
         at('.profile', `profile must be "${PORTABLE_PROFILE_ID}".`);
     }
 
-    const destinations: Or3PackageDestination[] = [];
-    if (!Array.isArray(input.destinations)) {
-        at('.destinations', 'destinations must be an array.');
-    } else {
-        input.destinations.forEach((entry, index) => {
-            const path = `.destinations[${index}]`;
-            if (!isJsonObject(entry)) {
-                at(path, 'Each destination must be an object.');
-                return;
-            }
-            if (typeof entry.id !== 'string') at(`${path}.id`, 'id must be a string.');
-            const methods = entry.methods;
-            if (
-                !Array.isArray(methods) ||
-                !methods.every(
-                    (method): method is PortableProfileHttpMethod =>
-                        typeof method === 'string' &&
-                        PORTABLE_HTTP_METHODS.has(method as PortableProfileHttpMethod)
-                )
-            ) {
-                at(
-                    `${path}.methods`,
-                    `methods must be an array of ${[...PORTABLE_HTTP_METHODS].join(', ')}.`
-                );
-            }
-            if (!isStringArray(entry.hosts)) at(`${path}.hosts`, 'hosts must be an array of strings.');
-            if (!isStringArray(entry.scopes)) at(`${path}.scopes`, 'scopes must be an array of strings.');
-            if (
-                typeof entry.id === 'string' &&
-                Array.isArray(methods) &&
-                isStringArray(entry.hosts) &&
-                isStringArray(entry.scopes)
-            ) {
-                destinations.push({
-                    id: entry.id,
-                    methods: methods as PortableProfileHttpMethod[],
-                    hosts: entry.hosts,
-                    scopes: entry.scopes,
-                });
-            }
-        });
-    }
-
-    const connections: Or3PackageConnection[] = [];
-    if (!Array.isArray(input.connections)) {
-        at('.connections', 'connections must be an array.');
-    } else {
-        input.connections.forEach((entry, index) => {
-            const path = `.connections[${index}]`;
-            if (!isJsonObject(entry)) {
-                at(path, 'Each connection must be an object.');
-                return;
-            }
-            if (typeof entry.id !== 'string') at(`${path}.id`, 'id must be a string.');
-            if (typeof entry.label !== 'string') at(`${path}.label`, 'label must be a string.');
-            if (typeof entry.provider !== 'string') at(`${path}.provider`, 'provider must be a string.');
-            if (typeof entry.required !== 'boolean') at(`${path}.required`, 'required must be a boolean.');
-            if (
-                typeof entry.mechanism !== 'string' ||
-                !PORTABLE_CONNECTION_MECHANISMS.has(
-                    entry.mechanism as PortableProfileConnectionMechanism
-                )
-            ) {
-                at(`${path}.mechanism`, 'mechanism must be "browser" or "server".');
-            }
-            if (!isStringArray(entry.scopes)) at(`${path}.scopes`, 'scopes must be an array of strings.');
-            if (!isStringArray(entry.operations)) {
-                at(`${path}.operations`, 'operations must be an array of strings.');
-            }
-            if (entry.externalCost !== undefined && typeof entry.externalCost !== 'string') {
-                at(`${path}.externalCost`, 'externalCost must be a string when present.');
-            }
-            if (
-                typeof entry.id === 'string' &&
-                typeof entry.label === 'string' &&
-                typeof entry.provider === 'string' &&
-                typeof entry.required === 'boolean' &&
-                typeof entry.mechanism === 'string' &&
-                PORTABLE_CONNECTION_MECHANISMS.has(
-                    entry.mechanism as PortableProfileConnectionMechanism
-                ) &&
-                isStringArray(entry.scopes) &&
-                isStringArray(entry.operations)
-            ) {
-                connections.push({
-                    id: entry.id,
-                    label: entry.label,
-                    provider: entry.provider,
-                    required: entry.required,
-                    mechanism: entry.mechanism as PortableProfileConnectionMechanism,
-                    scopes: entry.scopes,
-                    operations: entry.operations,
-                    ...(typeof entry.externalCost === 'string'
-                        ? { externalCost: entry.externalCost }
-                        : {}),
-                });
-            }
-        });
-    }
-
+    const destinations = parseEntries(input.destinations, 'destination', destinationShape, problems);
+    const connections = parseEntries(input.connections, 'connection', connectionShape, problems);
     if (!isStringArray(input.dataScopes)) at('.dataScopes', 'dataScopes must be an array of strings.');
     if (!isStringArray(input.writes)) at('.writes', 'writes must be an array of strings.');
     if (!isStringArray(input.requiredFeatures)) {
@@ -379,17 +350,7 @@ export function parseSetupDescriptor(input: unknown): DescriptorShapeResult<Or3S
     const at = (path: string, message: string): void => {
         problems.push({ path, message });
     };
-    if (!isJsonObject(input)) {
-        return {
-            value: null,
-            problems: [
-                {
-                    path: '',
-                    message: `Replace ${PACKAGE_SETUP_FILE} with the JSON object produced by defineOr3PortableProfile().`,
-                },
-            ],
-        };
-    }
+    if (!isJsonObject(input)) return expectedDescriptor(PACKAGE_SETUP_FILE);
     if (typeof input.setupVersion !== 'number') {
         at('.setupVersion', 'setupVersion must be a number.');
     }
@@ -397,68 +358,7 @@ export function parseSetupDescriptor(input: unknown): DescriptorShapeResult<Or3S
         at('.settingsSchemaPath', 'settingsSchemaPath must be a string.');
     }
 
-    const fields: Or3SetupField[] = [];
-    if (!Array.isArray(input.fields)) {
-        at('.fields', 'fields must be an array.');
-    } else {
-        input.fields.forEach((entry, index) => {
-            const path = `.fields[${index}]`;
-            if (!isJsonObject(entry)) {
-                at(path, 'Each field must be an object.');
-                return;
-            }
-            if (typeof entry.key !== 'string') at(`${path}.key`, 'key must be a string.');
-            if (typeof entry.label !== 'string') at(`${path}.label`, 'label must be a string.');
-            if (
-                typeof entry.kind !== 'string' ||
-                !PORTABLE_FIELD_KINDS.has(entry.kind as PortableProfileFieldKind)
-            ) {
-                at(`${path}.kind`, 'kind must be "text", "select", "toggle" or "number".');
-            }
-            if (typeof entry.required !== 'boolean') at(`${path}.required`, 'required must be a boolean.');
-            if (typeof entry.order !== 'number') at(`${path}.order`, 'order must be a number.');
-            if (
-                entry.scope !== undefined &&
-                (typeof entry.scope !== 'string' ||
-                    !SETUP_FIELD_SCOPES.has(entry.scope as Or3SetupFieldScope))
-            ) {
-                at(`${path}.scope`, 'scope must be "workspace" or "user" when present.');
-            }
-            if (entry.secret !== undefined && typeof entry.secret !== 'boolean') {
-                at(`${path}.secret`, 'secret must be a boolean when present.');
-            }
-            if (entry.default !== undefined && !isFieldValue(entry.default)) {
-                at(`${path}.default`, 'default must be a string, number or boolean when present.');
-            }
-            if (entry.choices !== undefined && !isStringArray(entry.choices)) {
-                at(`${path}.choices`, 'choices must be an array of strings when present.');
-            }
-            if (
-                typeof entry.key === 'string' &&
-                typeof entry.label === 'string' &&
-                typeof entry.kind === 'string' &&
-                PORTABLE_FIELD_KINDS.has(entry.kind as PortableProfileFieldKind) &&
-                typeof entry.required === 'boolean' &&
-                typeof entry.order === 'number' &&
-                (entry.scope === undefined ||
-                    (typeof entry.scope === 'string' &&
-                        SETUP_FIELD_SCOPES.has(entry.scope as Or3SetupFieldScope))) &&
-                (entry.secret === undefined || typeof entry.secret === 'boolean')
-            ) {
-                fields.push({
-                    key: entry.key,
-                    label: entry.label,
-                    kind: entry.kind as PortableProfileFieldKind,
-                    required: entry.required,
-                    order: entry.order,
-                    ...(entry.scope === undefined ? {} : { scope: entry.scope as Or3SetupFieldScope }),
-                    ...(entry.secret === undefined ? {} : { secret: entry.secret }),
-                    ...(isFieldValue(entry.default) ? { default: entry.default } : {}),
-                    ...(isStringArray(entry.choices) ? { choices: entry.choices } : {}),
-                });
-            }
-        });
-    }
+    const fields = parseEntries(input.fields, 'field', setupFieldShape, problems);
 
     if (!isStringArray(input.connections)) {
         at('.connections', 'connections must be an array of connection ids.');
@@ -757,252 +657,93 @@ export function validatePortableProfile(
     };
     const { manifest, policy, setup, packageJson } = input;
 
-    const policySupplied = policy !== null && policy !== undefined;
-    const setupSupplied = setup !== null && setup !== undefined;
-    if (!policySupplied) {
-        report(
-            'portable-profile-missing',
-            PACKAGE_POLICY_FILE,
-            `Add ${PACKAGE_POLICY_FILE} at the package root, generated from your authoring profile with defineOr3PortableProfile().`
-        );
-    }
-    if (!setupSupplied) {
-        report(
-            'portable-profile-missing',
-            PACKAGE_SETUP_FILE,
-            `Add ${PACKAGE_SETUP_FILE} at the package root, generated from your authoring profile with defineOr3PortableProfile().`
-        );
-    }
-
-    // Descriptors are untrusted input: validate their complete shape before any
-    // relationship check, so a malformed file can neither bypass validation nor
-    // throw while it is inspected.
-    let policyUsable: Or3PackagePolicyV1 | null = null;
-    if (policySupplied) {
-        const parsed = parsePackagePolicy(policy);
-        for (const problem of parsed.problems) {
+    for (const [file, descriptor] of [[PACKAGE_POLICY_FILE, policy], [PACKAGE_SETUP_FILE, setup]] as const) {
+        if (descriptor == null) {
             report(
-                'portable-profile-invalid',
-                `${PACKAGE_POLICY_FILE}${problem.path}`,
-                problem.message
+                'portable-profile-missing',
+                file,
+                `Add ${file} at the package root, generated from your authoring profile with defineOr3PortableProfile().`
             );
-        }
-        if (parsed.value) {
-            if ((parsed.value.policyVersion as unknown) !== PORTABLE_PROFILE_VERSION) {
-                report(
-                    'portable-profile-version-unsupported',
-                    PACKAGE_POLICY_FILE,
-                    `Set policyVersion to ${PORTABLE_PROFILE_VERSION} in ${PACKAGE_POLICY_FILE}; found ${parsed.value.policyVersion}. Regenerate the file with defineOr3PortableProfile().`
-                );
-            } else {
-                policyUsable = parsed.value;
-            }
-        }
-    }
-    let setupUsable: Or3SetupDescriptorV1 | null = null;
-    if (setupSupplied) {
-        const parsed = parseSetupDescriptor(setup);
-        for (const problem of parsed.problems) {
-            report(
-                'portable-profile-invalid',
-                `${PACKAGE_SETUP_FILE}${problem.path}`,
-                problem.message
-            );
-        }
-        if (parsed.value) {
-            if ((parsed.value.setupVersion as unknown) !== PORTABLE_PROFILE_VERSION) {
-                report(
-                    'portable-profile-version-unsupported',
-                    PACKAGE_SETUP_FILE,
-                    `Set setupVersion to ${PORTABLE_PROFILE_VERSION} in ${PACKAGE_SETUP_FILE}; found ${parsed.value.setupVersion}. Regenerate the file with defineOr3PortableProfile().`
-                );
-            } else {
-                setupUsable = parsed.value;
-            }
         }
     }
 
-    // The manifest is unvalidated JSON at this boundary, so validate every field
-    // this checker consumes before using it, and report instead of throwing or
-    // silently substituting defaults.
-    const manifestFindings: DescriptorShapeProblem[] = [];
-    const manifestAt = (path: string, message: string): void => {
-        manifestFindings.push({ path, message });
-    };
+    // Both shape and version must match before checking descriptor relationships.
+    function readDescriptor<K extends string, T extends Record<K, number>>(
+        raw: unknown, file: string, versionKey: K, parse: (raw: unknown) => DescriptorShapeResult<T>
+    ): T | null {
+        if (raw == null) return null;
+        const { value, problems } = parse(raw);
+        for (const problem of problems) {
+            report('portable-profile-invalid', `${file}${problem.path}`, problem.message);
+        }
+        if (value === null || value[versionKey] === PORTABLE_PROFILE_VERSION) return value;
+        report(
+            'portable-profile-version-unsupported',
+            file,
+            `Set ${versionKey} to ${PORTABLE_PROFILE_VERSION} in ${file}; found ${value[versionKey]}. Regenerate the file with defineOr3PortableProfile().`
+        );
+        return null;
+    }
+
+    const policyUsable = readDescriptor(policy, PACKAGE_POLICY_FILE, 'policyVersion', parsePackagePolicy);
+    const setupUsable = readDescriptor(setup, PACKAGE_SETUP_FILE, 'setupVersion', parseSetupDescriptor);
+
+    // Unvalidated manifests may omit sections. Report wrong types at the first
+    // malformed path and only inspect children of correctly shaped sections.
     const rawManifest = manifest as unknown as Record<string, unknown>;
-
-    let requiredFeatures: readonly string[] = [];
-    const rawFeatures = rawManifest.features;
-    if (rawFeatures !== undefined) {
-        if (!isJsonObject(rawFeatures)) {
-            manifestAt('.features', 'features must be an object.');
-        } else {
-            const required = rawFeatures.required;
-            if (required === undefined) {
-                // Absent is fine; the feature-flag check below reports it.
-            } else if (!isStringArray(required)) {
-                manifestAt(
-                    '.features.required',
-                    'features.required must be an array of strings.'
-                );
-            } else {
-                requiredFeatures = required;
-            }
-            if (rawFeatures.optional !== undefined && !isStringArray(rawFeatures.optional)) {
-                manifestAt(
-                    '.features.optional',
-                    'features.optional must be an array of strings.'
-                );
-            }
-        }
+    const manifestAt = (path: string, message: string) => {
+        report('portable-manifest-invalid', `or3.manifest.json.${path}`, message);
+    };
+    function manifestField<T>(
+        raw: unknown, path: string, rule: { accepts: (v: unknown) => v is T; expects: string }, required = false
+    ): T | undefined {
+        if (raw === undefined && !required) return undefined;
+        if (rule.accepts(raw)) return raw;
+        manifestAt(path, `${path} must be ${rule.expects}.`);
+        return undefined;
     }
 
+    const objectField = { accepts: isJsonObject, expects: 'an object' };
+    const features = manifestField(rawManifest.features, 'features', objectField);
+    const requiredFeatures = manifestField(features?.required, 'features.required', stringList) ?? [];
+    manifestField(features?.optional, 'features.optional', stringList);
     const trust = typeof rawManifest.trust === 'string' ? rawManifest.trust : undefined;
+    const runtime = manifestField(rawManifest.runtime, 'runtime', objectField);
+    const client = manifestField(runtime?.client, 'runtime.client', objectField);
+    const clientIsolation = manifestField(client?.isolation, 'runtime.client.isolation', stringField);
+    const clientEntry = manifestField(client?.entry, 'runtime.client.entry', stringField);
+    const hasServerRuntime = runtime?.server !== undefined;
 
-    let clientIsolation: unknown;
-    let clientEntry: string | undefined;
-    let hasServerRuntime = false;
-    const rawRuntime = rawManifest.runtime;
-    if (rawRuntime !== undefined) {
-        if (!isJsonObject(rawRuntime)) {
-            manifestAt('.runtime', 'runtime must be an object.');
-        } else {
-            const client = rawRuntime.client;
-            if (client !== undefined) {
-                if (!isJsonObject(client)) {
-                    manifestAt('.runtime.client', 'runtime.client must be an object.');
-                } else {
-                    clientIsolation = client.isolation;
-                    if (
-                        clientIsolation !== undefined &&
-                        typeof clientIsolation !== 'string'
-                    ) {
-                        manifestAt(
-                            '.runtime.client.isolation',
-                            'runtime.client.isolation must be a string.'
-                        );
-                    }
-                    if (client.entry !== undefined && typeof client.entry !== 'string') {
-                        manifestAt(
-                            '.runtime.client.entry',
-                            'runtime.client.entry must be a string.'
-                        );
-                    } else if (typeof client.entry === 'string') {
-                        clientEntry = client.entry;
-                    }
-                }
-            }
-            hasServerRuntime = rawRuntime.server !== undefined;
+    const runtimeDependencies = manifestField(rawManifest.dependencies, 'dependencies', objectField);
+    const dependencyIds: Record<'required' | 'optional', string[]> = { required: [], optional: [] };
+    for (const group of ['required', 'optional'] as const) {
+        const list = runtimeDependencies?.[group];
+        if (list === undefined) continue;
+        const path = `dependencies.${group}`;
+        if (!Array.isArray(list)) {
+            manifestAt(path, `${path} must be an array.`);
+            continue;
         }
-    }
-
-    const requiredDependencyIds: string[] = [];
-    const optionalDependencyIds: string[] = [];
-    const rawDependencies = rawManifest.dependencies;
-    if (rawDependencies !== undefined) {
-        if (!isJsonObject(rawDependencies)) {
-            manifestAt('.dependencies', 'dependencies must be an object.');
-        } else {
-            for (const group of ['required', 'optional'] as const) {
-                const target = group === 'required' ? requiredDependencyIds : optionalDependencyIds;
-                const value = rawDependencies[group];
-                if (value === undefined) continue;
-                if (!Array.isArray(value)) {
-                    manifestAt(
-                        `.dependencies.${group}`,
-                        `dependencies.${group} must be an array.`
-                    );
-                    continue;
-                }
-                value.forEach((dependency, index) => {
-                    if (!isJsonObject(dependency) || typeof dependency.id !== 'string') {
-                        manifestAt(
-                            `.dependencies.${group}[${index}]`,
-                            'Each dependency must be an object with a string id.'
-                        );
-                        return;
-                    }
-                    target.push(dependency.id);
-                });
-            }
-        }
-    }
-
-    let requestedGrants: readonly string[] = [];
-    if (rawManifest.requestedGrants !== undefined) {
-        if (!isStringArray(rawManifest.requestedGrants)) {
-            manifestAt('.requestedGrants', 'requestedGrants must be an array of strings.');
-        } else {
-            requestedGrants = rawManifest.requestedGrants;
-        }
-    }
-
-    let settingsSchema: string | undefined;
-    if (rawManifest.settings !== undefined) {
-        if (!isJsonObject(rawManifest.settings)) {
-            manifestAt('.settings', 'settings must be an object.');
-        } else if (
-            rawManifest.settings.schema !== undefined &&
-            typeof rawManifest.settings.schema !== 'string'
-        ) {
-            manifestAt('.settings.schema', 'settings.schema must be a string.');
-        } else if (typeof rawManifest.settings.schema === 'string') {
-            settingsSchema = rawManifest.settings.schema;
-        }
-    }
-
-    let stateRollback: unknown;
-    let stateVersion = 0;
-    let readsMinimum = 0;
-    let readsMaximum = 0;
-    if (rawManifest.stateCompatibility !== undefined) {
-        if (!isJsonObject(rawManifest.stateCompatibility)) {
-            manifestAt('.stateCompatibility', 'stateCompatibility must be an object.');
-        } else {
-            const rawState = rawManifest.stateCompatibility;
-            stateRollback = rawState.rollback;
-            if (typeof rawState.version !== 'number') {
-                manifestAt(
-                    '.stateCompatibility.version',
-                    'stateCompatibility.version must be a number.'
-                );
+        list.forEach((dependency, index) => {
+            if (isJsonObject(dependency) && typeof dependency.id === 'string') {
+                dependencyIds[group].push(dependency.id);
             } else {
-                stateVersion = rawState.version;
+                manifestAt(`${path}[${index}]`, 'Each dependency must be an object with a string id.');
             }
-            if (rawState.reads === undefined) {
-                manifestAt(
-                    '.stateCompatibility.reads',
-                    'stateCompatibility.reads must be an object with numeric minimum and maximum.'
-                );
-            } else if (!isJsonObject(rawState.reads)) {
-                manifestAt('.stateCompatibility.reads', 'stateCompatibility.reads must be an object.');
-            } else {
-                if (typeof rawState.reads.minimum !== 'number') {
-                    manifestAt(
-                        '.stateCompatibility.reads.minimum',
-                        'stateCompatibility.reads.minimum must be a number.'
-                    );
-                } else {
-                    readsMinimum = rawState.reads.minimum;
-                }
-                if (typeof rawState.reads.maximum !== 'number') {
-                    manifestAt(
-                        '.stateCompatibility.reads.maximum',
-                        'stateCompatibility.reads.maximum must be a number.'
-                    );
-                } else {
-                    readsMaximum = rawState.reads.maximum;
-                }
-            }
-        }
+        });
     }
-    for (const problem of manifestFindings) {
-        report(
-            'portable-manifest-invalid',
-            `or3.manifest.json${problem.path}`,
-            problem.message
-        );
+    const requestedGrants = manifestField(rawManifest.requestedGrants, 'requestedGrants', stringList) ?? [];
+    const settings = manifestField(rawManifest.settings, 'settings', objectField);
+    const settingsSchema = manifestField(settings?.schema, 'settings.schema', stringField);
+    const state = manifestField(rawManifest.stateCompatibility, 'stateCompatibility', objectField);
+    const stateRollback = state?.rollback;
+    const stateVersion = manifestField(state?.version, 'stateCompatibility.version', numberField, !!state) ?? 0;
+    if (state && state.reads === undefined) {
+        manifestAt('stateCompatibility.reads', 'stateCompatibility.reads must be an object with numeric minimum and maximum.');
     }
+    const reads = manifestField(state?.reads, 'stateCompatibility.reads', objectField);
+    const readsMinimum = manifestField(reads?.minimum, 'stateCompatibility.reads.minimum', numberField, !!reads) ?? 0;
+    const readsMaximum = manifestField(reads?.maximum, 'stateCompatibility.reads.maximum', numberField, !!reads) ?? 0;
 
     if (!requiredFeatures.includes(PORTABLE_PROFILE_ID)) {
         report(
@@ -1038,11 +779,8 @@ export function validatePortableProfile(
         );
     }
 
-    for (const [group, dependencyIds] of [
-        ['required', requiredDependencyIds],
-        ['optional', optionalDependencyIds],
-    ] as const) {
-        for (const dependencyId of dependencyIds) {
+    for (const group of ['required', 'optional'] as const) {
+        for (const dependencyId of dependencyIds[group]) {
             report(
                 'portable-runtime-dependency-unsupported',
                 dependencyId,
@@ -1173,22 +911,15 @@ export function validatePortableProfile(
 
     if (policyUsable) {
         const granted = new Set<string>(requestedGrants);
-        for (const scope of policyUsable.dataScopes) {
-            if (!granted.has(scope)) {
-                report(
-                    'portable-policy-grant-mismatch',
-                    scope,
-                    `policy.dataScopes lists "${scope}" but manifest.requestedGrants omits it. Add "${scope}" to requestedGrants or remove it from the policy.`
-                );
-            }
-        }
-        for (const write of policyUsable.writes) {
-            if (!granted.has(write)) {
-                report(
-                    'portable-policy-grant-mismatch',
-                    write,
-                    `policy.writes lists "${write}" but manifest.requestedGrants omits it. Add "${write}" to requestedGrants or remove it from the policy.`
-                );
+        for (const group of ['dataScopes', 'writes'] as const) {
+            for (const grant of policyUsable[group]) {
+                if (!granted.has(grant)) {
+                    report(
+                        'portable-policy-grant-mismatch',
+                        grant,
+                        `policy.${group} lists "${grant}" but manifest.requestedGrants omits it. Add "${grant}" to requestedGrants or remove it from the policy.`
+                    );
+                }
             }
         }
         const usesNetwork =

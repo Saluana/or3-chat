@@ -4,7 +4,8 @@
  * Purpose:
  * Configures the "Guest Access" feature flag for a workspace.
  */
-import { defineEventHandler, readBody, createError } from 'h3';
+import { parseAdminInput } from '../../../../admin/input';
+import { defineEventHandler, readBody } from 'h3';
 import { z } from 'zod';
 import { requireAdminApiContext } from '../../../../admin/api';
 import { getWorkspaceSettingsStore } from '../../../../admin/stores/registry';
@@ -34,18 +35,15 @@ export default defineEventHandler(async (event) => {
         allowWorkspaceAdmin: true,
     });
 
-    const body = BodySchema.safeParse(await readBody(event));
-    if (!body.success) {
-        throw createError({ statusCode: 400, statusMessage: 'Invalid request' });
-    }
+    const body = parseAdminInput(BodySchema, await readBody(event));
 
     const workspaceId = resolveAdminWorkspaceTarget(
         context,
-        body.data.workspaceId
+        body.workspaceId
     );
 
     const store = getWorkspaceSettingsStore(event);
-    await store.set(workspaceId, 'admin.guest_access.enabled', body.data.enabled ? 'true' : 'false');
+    await store.set(workspaceId, 'admin.guest_access.enabled', body.enabled ? 'true' : 'false');
 
     return { ok: true };
 });

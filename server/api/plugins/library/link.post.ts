@@ -8,11 +8,9 @@
 import {
     createError,
     defineEventHandler,
-    setResponseHeader,
     setResponseStatus,
 } from 'h3';
-import { requireCan, requireSession } from '../../../auth/can';
-import { resolveSessionContext } from '../../../auth/session';
+import { requireLibraryAccess } from '../../../admin/library/access';
 import { libraryLinkServiceFor } from '../../../admin/library/route-support';
 import { checkRateLimit } from '../../../utils/rate-limit';
 import { requireCloudMutation } from '../../../utils/security/cloud-mutation';
@@ -25,15 +23,7 @@ import { useRuntimeConfig } from '#imports';
 
 export default defineEventHandler(async (event) => {
     requireCloudMutation(event);
-    const session = await resolveSessionContext(event);
-    requireSession(session);
-    const userId = session.user?.id;
-    const workspaceId = session.workspace?.id;
-    if (!userId || !workspaceId) {
-        throw createError({ statusCode: 401, statusMessage: 'Unauthorized' });
-    }
-    requireCan(session, 'workspace.read', { kind: 'workspace', id: workspaceId });
-    setResponseHeader(event, 'Cache-Control', 'no-store');
+    const { userId } = await requireLibraryAccess(event);
 
     const allowed = await checkRateLimit(`library-link:start:${userId}`, {
         window: 600,

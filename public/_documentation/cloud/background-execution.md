@@ -325,6 +325,11 @@ A failing live viewer callback leaves generation and the other viewers running.
 
 ### Terminal retention and transport errors
 
+Viewers attached to the same server share one poller per job. If the viewer
+supplying provider reads disconnects, another connected viewer takes over.
+Once a streaming job has no local producer or viewers, the server releases
+its in-memory snapshot after 30 seconds. A later viewer can recover from the saved job.
+
 Terminal jobs are retained for 24 hours (`completedJobRetentionMs`) as the
 durable buffer the browser uses to persist completed output after navigation or
 disconnect. Deleting them earlier risks losing a completed answer when no client

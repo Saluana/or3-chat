@@ -1,3 +1,5 @@
+import { selectorStyles } from '../../_shared/selector-styles';
+
 export const documentsOverrides = {
     'button.document': {
         variant: 'solid',
@@ -6,21 +8,15 @@ export const documentsOverrides = {
     },
 };
 
-export const documentsStyles = {
+export const documentsStyles = selectorStyles({
     '.document-editor-toolbar': {
-        style: {
-            borderBottom: 'var(--md-border-width) solid var(--md-border-color)',
-        },
+        borderBottom: 'var(--md-border-width) solid var(--md-border-color)',
     },
     '.document-editor-shell:not(:last-child)': {
-        style: {
-            borderRight: 'var(--md-border-width) solid var(--md-border-color)',
-        },
+        borderRight: 'var(--md-border-width) solid var(--md-border-color)',
     },
     '.document-editor-shell:not(:first-child)': {
-        style: {
-            borderTop:
-                'var(--md-border-width) solid var(--md-border-color) !important',
-        },
+        borderTop:
+            'var(--md-border-width) solid var(--md-border-color) !important',
     },
-};
+});

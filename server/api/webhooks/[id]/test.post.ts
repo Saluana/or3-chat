@@ -1,25 +1,4 @@
-import {
-    createWebhookRouteDispatcher,
-    requireOwnedWebhook,
-    requireWebhookApiContext,
-    requireWebhookId,
-    requireWebhookSigningSecret,
-} from '../_helpers';
+import { userWebhookScope } from '../_helpers';
 import { createWebhookTestHandler } from '../route-factories';
 
-export default createWebhookTestHandler({
-    getWebhookId: requireWebhookId,
-    resolveContext(event) {
-        return requireWebhookApiContext(event);
-    },
-    resolveWebhook(context, webhookId) {
-        return requireOwnedWebhook(
-            context.store,
-            webhookId,
-            context.userId,
-            context.workspaceId
-        );
-    },
-    createDispatcher: createWebhookRouteDispatcher,
-    getSigningSecret: requireWebhookSigningSecret,
-});
+export default createWebhookTestHandler(userWebhookScope);

@@ -123,6 +123,29 @@ function createDbStub(metaRows: FileMeta[], blobRows: Array<{ hash: string; blob
     };
 }
 
+function makeProvider(overrides: Partial<ObjectStorageProvider> = {}): ObjectStorageProvider {
+    return {
+        id: 'provider-1',
+        displayName: 'Provider',
+        supports: { presignedUpload: true, presignedDownload: true },
+        getPresignedUploadUrl: vi.fn(async () => ({ url: 'https://upload.example', expiresAt: Date.now() })),
+        getPresignedDownloadUrl: vi.fn(async () => ({ url: 'https://download.example', expiresAt: Date.now() })),
+        ...overrides,
+    };
+}
+
+function makeTransfer(input: Pick<FileTransfer, 'id' | 'hash' | 'direction' | 'state'> & Partial<FileTransfer>): FileTransfer {
+    return {
+        workspace_id: 'ws-1',
+        bytes_total: 0,
+        bytes_done: 0,
+        attempts: 0,
+        created_at: 1,
+        updated_at: 1,
+        ...input,
+    };
+}
+
 function makeMeta(overrides?: Partial<FileMeta>): FileMeta {
     return {
         hash: `sha256:${'2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824'}`,
@@ -162,14 +185,10 @@ describe('FileTransferQueue', () => {
         const meta = makeMeta({ kind: 'image', mime_type: 'image/png', name: 'a.png', size_bytes: 3 });
         const db = createDbStub([meta], [{ hash: meta.hash, blob: new Blob(['abc']) }]);
 
-        const provider: ObjectStorageProvider = {
-            id: 'provider-1',
-            displayName: 'Provider',
-            supports: { presignedUpload: true, presignedDownload: true },
+        const provider = makeProvider({
             getPresignedUploadUrl: vi.fn(async () => ({ url: 'https://upload.example', expiresAt: Date.now(), storageId: 'st_1' })),
-            getPresignedDownloadUrl: vi.fn(async () => ({ url: 'https://download.example', expiresAt: Date.now() })),
             commitUpload: vi.fn(async () => undefined),
-        };
+        });
 
         vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 200 })));
 
@@ -202,21 +221,17 @@ describe('FileTransferQueue', () => {
             hash: `sha256:${'e'.repeat(64)}`,
         });
         const db = createDbStub([meta], [{ hash: meta.hash, blob: new Blob([]) }]);
-        const provider: ObjectStorageProvider = {
-            id: 'provider-1',
-            displayName: 'Provider',
-            supports: { presignedUpload: true, presignedDownload: true },
+        const provider = makeProvider({
             getPresignedUploadUrl: vi.fn(async (input) => {
                 expect(input.sizeBytes).toBe(0);
                 expect(input.mimeType).toBe('application/octet-stream');
                 return { url: 'https://upload.example', expiresAt: Date.now(), storageId: 'st-empty' };
             }),
-            getPresignedDownloadUrl: vi.fn(async () => ({ url: 'https://download.example', expiresAt: Date.now() })),
             commitUpload: vi.fn(async (input) => {
                 expect(input.meta.sizeBytes).toBe(0);
                 expect(input.meta.kind).toBe('file');
             }),
-        };
+        });
 
         vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 200 })));
         const queue = new FileTransferQueue(db as any, provider, { concurrency: 1, maxAttempts: 2 });
@@ -234,35 +249,21 @@ describe('FileTransferQueue', () => {
         const meta = makeMeta({ kind: 'image', mime_type: 'image/png', name: 'a.png', size_bytes: 3 });
         const db = createDbStub([meta], [{ hash: meta.hash, blob: new Blob(['abc']) }]);
 
-        const provider: ObjectStorageProvider = {
+        const provider = makeProvider({
             id: 'provider-fs',
-            displayName: 'Provider',
-            supports: { presignedUpload: true, presignedDownload: true },
             getPresignedUploadUrl: vi.fn(async () => ({
                 url: '/api/storage/fs/upload?token=test-token',
                 expiresAt: Date.now(),
                 storageId: 'st_1',
             })),
-            getPresignedDownloadUrl: vi.fn(async () => ({ url: 'https://download.example', expiresAt: Date.now() })),
-        };
+        });
 
         const fetchMock = vi.fn(async () => new Response('', { status: 200 }));
         vi.stubGlobal('fetch', fetchMock);
 
         const queue = new FileTransferQueue(db as any, provider, { concurrency: 1, maxAttempts: 2 });
         await (queue as any).doUpload(
-            {
-                id: 'upload-1',
-                hash: meta.hash,
-                workspace_id: 'ws-1',
-                direction: 'upload',
-                bytes_total: 0,
-                bytes_done: 0,
-                state: 'running',
-                attempts: 0,
-                created_at: 1,
-                updated_at: 1,
-            } as FileTransfer,
+            makeTransfer({ id: 'upload-1', hash: meta.hash, direction: 'upload', state: 'running' }),
             new AbortController().signal
         );
 
@@ -276,13 +277,7 @@ describe('FileTransferQueue', () => {
         const meta = makeMeta({ storage_id: 'st_1', storage_provider_id: 'provider-1' });
         const db = createDbStub([meta], []);
 
-        const provider: ObjectStorageProvider = {
-            id: 'provider-1',
-            displayName: 'Provider',
-            supports: { presignedUpload: true, presignedDownload: true },
-            getPresignedUploadUrl: vi.fn(async () => ({ url: 'https://upload.example', expiresAt: Date.now() })),
-            getPresignedDownloadUrl: vi.fn(async () => ({ url: 'https://download.example', expiresAt: Date.now() })),
-        };
+        const provider = makeProvider();
 
         vi.stubGlobal('fetch', vi.fn(async () => new Response(new Blob(['hello']), {
             status: 200,
@@ -299,18 +294,7 @@ describe('FileTransferQueue', () => {
             bytesTotal: 5,
         }));
         await (queue as any).doDownload(
-            {
-                id: 'download-1',
-                hash: meta.hash,
-                workspace_id: 'ws-1',
-                direction: 'download',
-                bytes_total: 0,
-                bytes_done: 0,
-                state: 'running',
-                attempts: 0,
-                created_at: 1,
-                updated_at: 1,
-            },
+            makeTransfer({ id: 'download-1', hash: meta.hash, direction: 'download', state: 'running' }),
             new AbortController().signal
         );
 
@@ -323,31 +307,20 @@ describe('FileTransferQueue', () => {
     it('rejects MIME mismatches and aborts streaming downloads over the hard cap', async () => {
         const meta = makeMeta({ storage_id: 'st_1', mime_type: 'text/plain' });
         const db = createDbStub([meta], []);
-        const provider: ObjectStorageProvider = {
-            id: 'provider-1',
-            displayName: 'Provider',
-            supports: { presignedUpload: true, presignedDownload: true },
+        const provider = makeProvider({
             getPresignedUploadUrl: vi.fn(async () => ({ url: 'upload', expiresAt: Date.now() })),
             getPresignedDownloadUrl: vi.fn(async () => ({ url: 'download', expiresAt: Date.now() })),
-        };
+        });
         const queue = new FileTransferQueue(db as any, provider, { maxDownloadBytes: 5 });
         vi.stubGlobal('fetch', vi.fn(async () => new Response('hello', {
             status: 200,
             headers: { 'content-type': 'application/json' },
         })));
 
-        await expect((queue as any).doDownload({
-            id: 'mime-mismatch',
-            hash: meta.hash,
-            workspace_id: 'ws-1',
-            direction: 'download',
-            bytes_total: 0,
-            bytes_done: 0,
-            state: 'running',
-            attempts: 0,
-            created_at: 1,
-            updated_at: 1,
-        }, new AbortController().signal)).rejects.toThrow('content-type mismatch');
+        await expect((queue as any).doDownload(
+            makeTransfer({ id: 'mime-mismatch', hash: meta.hash, direction: 'download', state: 'running' }),
+            new AbortController().signal
+        )).rejects.toThrow('content-type mismatch');
         expect(await db.file_blobs.get(meta.hash)).toBeUndefined();
 
         const oversizedStream = new ReadableStream<Uint8Array>({
@@ -385,13 +358,9 @@ describe('FileTransferQueue', () => {
         });
         const db = createDbStub([meta], []);
 
-        const provider: ObjectStorageProvider = {
-            id: 'provider-1',
-            displayName: 'Provider',
-            supports: { presignedUpload: true, presignedDownload: true },
-            getPresignedUploadUrl: vi.fn(async () => ({ url: 'https://upload.example', expiresAt: Date.now() })),
+        const provider = makeProvider({
             getPresignedDownloadUrl: vi.fn(async () => ({ url: 'https://download.example/missing', expiresAt: Date.now() })),
-        };
+        });
 
         vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 404 })));
 
@@ -400,18 +369,7 @@ describe('FileTransferQueue', () => {
         let missingError: unknown;
         try {
             await (queue as any).doDownload(
-            {
-                id: 'download-404',
-                hash: meta.hash,
-                workspace_id: 'ws-1',
-                direction: 'download',
-                bytes_total: 0,
-                bytes_done: 0,
-                state: 'running',
-                attempts: 0,
-                created_at: 1,
-                updated_at: 1,
-            } as FileTransfer,
+            makeTransfer({ id: 'download-404', hash: meta.hash, direction: 'download', state: 'running' }),
             new AbortController().signal,
             );
         } catch (error) {
@@ -427,27 +385,13 @@ describe('FileTransferQueue', () => {
         const meta = makeMeta({ storage_id: undefined, deleted: false });
         const cached = { hash: meta.hash, blob: new Blob(['cached']) };
         const db = createDbStub([meta], [cached]);
-        const provider: ObjectStorageProvider = {
-            id: 'provider-1',
-            displayName: 'Provider',
-            supports: { presignedUpload: true, presignedDownload: true },
-            getPresignedUploadUrl: vi.fn(async () => ({ url: 'https://upload.example', expiresAt: Date.now() })),
-            getPresignedDownloadUrl: vi.fn(async () => ({ url: 'https://download.example', expiresAt: Date.now() })),
-        };
+        const provider = makeProvider();
         const queue = new FileTransferQueue(db as any, provider);
 
-        await expect((queue as any).doDownload({
-            id: 'pending-upload',
-            hash: meta.hash,
-            workspace_id: 'ws-1',
-            direction: 'download',
-            bytes_total: 0,
-            bytes_done: 0,
-            state: 'running',
-            attempts: 0,
-            created_at: 1,
-            updated_at: 1,
-        }, new AbortController().signal)).rejects.toMatchObject({
+        await expect((queue as any).doDownload(
+            makeTransfer({ id: 'pending-upload', hash: meta.hash, direction: 'download', state: 'running' }),
+            new AbortController().signal
+        )).rejects.toMatchObject({
             transferState: 'pending_upload',
         });
 
@@ -458,27 +402,15 @@ describe('FileTransferQueue', () => {
     it('persists recoverable transfer state and requires an explicit retry', async () => {
         const meta = makeMeta({ storage_id: undefined });
         const db = createDbStub([meta], []);
-        const transfer: FileTransfer = {
+        const transfer = makeTransfer({
             id: 'recoverable-download',
             hash: meta.hash,
-            workspace_id: 'ws-1',
             direction: 'download',
-            bytes_total: 0,
-            bytes_done: 0,
             state: 'queued',
-            attempts: 0,
             consecutive_deferrals: 4,
-            created_at: 1,
-            updated_at: 1,
-        };
+        });
         await db.file_transfers.put(transfer);
-        const provider: ObjectStorageProvider = {
-            id: 'provider-1',
-            displayName: 'Provider',
-            supports: { presignedUpload: true, presignedDownload: true },
-            getPresignedUploadUrl: vi.fn(async () => ({ url: 'https://upload.example', expiresAt: Date.now() })),
-            getPresignedDownloadUrl: vi.fn(async () => ({ url: 'https://download.example', expiresAt: Date.now() })),
-        };
+        const provider = makeProvider();
         const queue = new FileTransferQueue(db as any, provider);
 
         await (queue as any).processTransfer(transfer);
@@ -492,27 +424,16 @@ describe('FileTransferQueue', () => {
     it('re-queues remote_missing downloads on enqueue so later blob availability can succeed', async () => {
         const meta = makeMeta({ storage_id: 'st_1', mime_type: 'image/webp' });
         const db = createDbStub([meta], []);
-        const stuck: FileTransfer = {
+        const stuck = makeTransfer({
             id: 'stuck-remote-missing',
             hash: meta.hash,
-            workspace_id: 'ws-1',
             direction: 'download',
-            bytes_total: 0,
-            bytes_done: 0,
             state: 'remote_missing',
             attempts: 1,
-            created_at: 1,
-            updated_at: 1,
             last_error: 'Remote object is temporarily missing and requires reconciliation',
-        };
+        });
         await db.file_transfers.put(stuck);
-        const provider: ObjectStorageProvider = {
-            id: 'provider-1',
-            displayName: 'Provider',
-            supports: { presignedUpload: true, presignedDownload: true },
-            getPresignedUploadUrl: vi.fn(async () => ({ url: 'https://upload.example', expiresAt: Date.now() })),
-            getPresignedDownloadUrl: vi.fn(async () => ({ url: 'https://download.example', expiresAt: Date.now() })),
-        };
+        const provider = makeProvider();
         const queue = new FileTransferQueue(db as any, provider);
         queue.setWorkspaceId('ws-1');
 
@@ -526,32 +447,18 @@ describe('FileTransferQueue', () => {
         vi.stubGlobal('Blob', NodeBlob);
         const meta = makeMeta({ kind: 'image', storage_id: 'st_1', mime_type: 'image/webp' });
         const db = createDbStub([meta], []);
-        const provider: ObjectStorageProvider = {
-            id: 'provider-1',
-            displayName: 'Provider',
-            supports: { presignedUpload: true, presignedDownload: true },
+        const provider = makeProvider({
             getPresignedUploadUrl: vi.fn(async () => ({ url: 'upload', expiresAt: Date.now() })),
             getPresignedDownloadUrl: vi.fn(async () => ({
                 url: 'download',
                 expiresAt: Date.now(),
             })),
-        };
+        });
         const queue = new FileTransferQueue(db as any, provider);
         vi.stubGlobal('fetch', vi.fn(async () => new Response(new TextEncoder().encode('hello'))));
 
         await (queue as any).doDownload(
-            {
-                id: 'missing-mime',
-                hash: meta.hash,
-                workspace_id: 'ws-1',
-                direction: 'download',
-                bytes_total: 0,
-                bytes_done: 0,
-                state: 'running',
-                attempts: 0,
-                created_at: 1,
-                updated_at: 1,
-            },
+            makeTransfer({ id: 'missing-mime', hash: meta.hash, direction: 'download', state: 'running' }),
             new AbortController().signal
         );
 
@@ -567,29 +474,15 @@ describe('FileTransferQueue', () => {
             storage_id: 'st_1',
         });
         const db = createDbStub([meta], []);
-        const provider: ObjectStorageProvider = {
-            id: 'provider-1',
-            displayName: 'Provider',
-            supports: { presignedUpload: true, presignedDownload: true },
+        const provider = makeProvider({
             getPresignedUploadUrl: vi.fn(async () => ({ url: 'upload', expiresAt: Date.now() })),
             getPresignedDownloadUrl: vi.fn(async () => ({ url: 'download', expiresAt: Date.now() })),
-        };
+        });
         const queue = new FileTransferQueue(db as any, provider);
         vi.stubGlobal('fetch', vi.fn(async () => new Response('hello', { headers: { 'content-type': 'application/octet-stream' } })));
 
         await (queue as any).doDownload(
-            {
-                id: 'generic-download',
-                hash: meta.hash,
-                workspace_id: 'ws-1',
-                direction: 'download',
-                bytes_total: 0,
-                bytes_done: 0,
-                state: 'running',
-                attempts: 0,
-                created_at: 1,
-                updated_at: 1,
-            },
+            makeTransfer({ id: 'generic-download', hash: meta.hash, direction: 'download', state: 'running' }),
             new AbortController().signal,
         );
 
@@ -602,13 +495,9 @@ describe('FileTransferQueue', () => {
         const meta = makeMeta({ kind: 'image', mime_type: 'image/png', name: 'a.png', size_bytes: 3 });
         const db = createDbStub([meta], [{ hash: meta.hash, blob: new Blob(['abc']) }]);
 
-        const provider: ObjectStorageProvider = {
-            id: 'provider-1',
-            displayName: 'Provider',
-            supports: { presignedUpload: true, presignedDownload: true },
+        const provider = makeProvider({
             getPresignedUploadUrl: vi.fn(async () => ({ url: 'https://upload.example', expiresAt: Date.now(), storageId: 'st_1' })),
-            getPresignedDownloadUrl: vi.fn(async () => ({ url: 'https://download.example', expiresAt: Date.now() })),
-        };
+        });
 
         const queue = new FileTransferQueue(db as any, provider, { concurrency: 1, maxAttempts: 2 });
         queue.setWorkspaceId('ws-1');
@@ -628,34 +517,16 @@ describe('FileTransferQueue', () => {
     it('requeues a transfer interrupted by a workspace switch', async () => {
         const meta = makeMeta({ kind: 'image', mime_type: 'image/png', name: 'a.png', size_bytes: 3 });
         const db = createDbStub([meta], [{ hash: meta.hash, blob: new Blob(['abc']) }]);
-        const transfer: FileTransfer = {
-            id: 'workspace-switch-upload',
-            hash: meta.hash,
-            workspace_id: 'ws-1',
-            direction: 'upload',
-            bytes_total: 0,
-            bytes_done: 0,
-            state: 'queued',
-            attempts: 0,
-            created_at: 1,
-            updated_at: 1,
-        };
+        const transfer = makeTransfer({ id: 'workspace-switch-upload', hash: meta.hash, direction: 'upload', state: 'queued' });
         await db.file_transfers.put(transfer);
 
-        const provider: ObjectStorageProvider = {
-            id: 'provider-1',
-            displayName: 'Provider',
-            supports: { presignedUpload: true, presignedDownload: true },
+        const provider = makeProvider({
             getPresignedUploadUrl: vi.fn(async () => ({
                 url: 'https://upload.example',
                 expiresAt: Date.now(),
                 storageId: 'st_1',
             })),
-            getPresignedDownloadUrl: vi.fn(async () => ({
-                url: 'https://download.example',
-                expiresAt: Date.now(),
-            })),
-        };
+        });
         const fetchMock = vi.fn((_url: string | URL | Request, init?: RequestInit) =>
             new Promise<Response>((_resolve, reject) => {
                 const signal = init?.signal;
@@ -694,34 +565,16 @@ describe('FileTransferQueue', () => {
     it('requeues a workspace-switch abort reported as a generic fetch failure', async () => {
         const meta = makeMeta({ kind: 'image', mime_type: 'image/png', name: 'a.png', size_bytes: 3 });
         const db = createDbStub([meta], [{ hash: meta.hash, blob: new Blob(['abc']) }]);
-        const transfer: FileTransfer = {
-            id: 'workspace-switch-type-error',
-            hash: meta.hash,
-            workspace_id: 'ws-1',
-            direction: 'upload',
-            bytes_total: 0,
-            bytes_done: 0,
-            state: 'queued',
-            attempts: 0,
-            created_at: 1,
-            updated_at: 1,
-        };
+        const transfer = makeTransfer({ id: 'workspace-switch-type-error', hash: meta.hash, direction: 'upload', state: 'queued' });
         await db.file_transfers.put(transfer);
 
-        const provider: ObjectStorageProvider = {
-            id: 'provider-1',
-            displayName: 'Provider',
-            supports: { presignedUpload: true, presignedDownload: true },
+        const provider = makeProvider({
             getPresignedUploadUrl: vi.fn(async () => ({
                 url: 'https://upload.example',
                 expiresAt: Date.now(),
                 storageId: 'st_1',
             })),
-            getPresignedDownloadUrl: vi.fn(async () => ({
-                url: 'https://download.example',
-                expiresAt: Date.now(),
-            })),
-        };
+        });
         const fetchMock = vi.fn((_url: string | URL | Request, init?: RequestInit) =>
             new Promise<Response>((_resolve, reject) => {
                 const rejectAbort = () => reject(new TypeError('Failed to fetch'));
@@ -761,30 +614,19 @@ describe('FileTransferQueue', () => {
         const meta = makeMeta();
         const closedDb = createDbStub([meta], []);
         const reopenedDb = createDbStub([meta], []);
-        const transfer: FileTransfer = {
+        const transfer = makeTransfer({
             id: 'evicted-workspace-download',
             hash: meta.hash,
             workspace_id: 'ws-evicted',
             direction: 'download',
-            bytes_total: 0,
-            bytes_done: 0,
             state: 'running',
-            attempts: 0,
             retry_at: 0,
             lease_owner: 'old-worker',
             lease_expires_at: Date.now() + 30_000,
-            created_at: 1,
-            updated_at: 1,
-        };
+        });
         await reopenedDb.file_transfers.put(transfer);
 
-        const provider = {
-            id: 'provider-1',
-            displayName: 'Provider',
-            supports: { presignedUpload: true, presignedDownload: true },
-            getPresignedUploadUrl: vi.fn(),
-            getPresignedDownloadUrl: vi.fn(),
-        } as unknown as ObjectStorageProvider;
+        const provider = makeProvider({ getPresignedUploadUrl: vi.fn(), getPresignedDownloadUrl: vi.fn() });
         const queue = new FileTransferQueue(closedDb as any, provider, {
             workspaceDbResolver: (workspaceId) => {
                 expect(workspaceId).toBe('ws-evicted');
@@ -816,34 +658,19 @@ describe('FileTransferQueue', () => {
         const newMeta = makeMeta({ hash, storage_id: undefined, name: 'new-workspace.png', size_bytes: 3 });
         const oldDb = createDbStub([oldMeta], [{ hash, blob: new Blob(['old']) }]);
         const newDb = createDbStub([newMeta], [{ hash, blob: new Blob(['new']) }]);
-        const transfer: FileTransfer = {
-            id: 'workspace-bound-upload',
-            hash,
-            workspace_id: 'ws-old',
-            direction: 'upload',
-            bytes_total: 0,
-            bytes_done: 0,
-            state: 'queued',
-            attempts: 0,
-            created_at: 1,
-            updated_at: 1,
-        };
+        const transfer = makeTransfer({ id: 'workspace-bound-upload', hash, workspace_id: 'ws-old', direction: 'upload', state: 'queued' });
         await oldDb.file_transfers.put(transfer);
         await newDb.file_transfers.put({ ...transfer, workspace_id: 'ws-new' });
         let activeDb = oldDb;
         const upload = controlledIo<Response>();
         vi.stubGlobal('fetch', upload.request);
-        const provider: ObjectStorageProvider = {
-            id: 'provider-1',
-            displayName: 'Provider',
-            supports: { presignedUpload: true, presignedDownload: true },
+        const provider = makeProvider({
             getPresignedUploadUrl: vi.fn(async () => ({
                 url: 'https://upload.example',
                 expiresAt: Date.now(),
                 storageId: 'old-storage-id',
             })),
-            getPresignedDownloadUrl: vi.fn(async () => ({ url: 'https://download.example', expiresAt: Date.now() })),
-        };
+        });
         const queue = new FileTransferQueue(oldDb as any, provider, {
             dbResolver: () => activeDb as any,
         });
@@ -870,7 +697,13 @@ describe('FileTransferQueue', () => {
             const destinationMeta = { ...meta, name: 'synthetic-destination-file' };
             const destinationBlob = new Blob(['destination-existing']);
             const destinationDb = createDbStub([destinationMeta], [{ hash: meta.hash, blob: destinationBlob }]);
-            const transfer: FileTransfer = { id: 'identical-transfer', hash: meta.hash, workspace_id: 'synthetic-origin', direction: 'download', state: 'queued', bytes_total: 0, bytes_done: 0, attempts: 0, created_at: 1, updated_at: 1 };
+            const transfer = makeTransfer({
+                id: 'identical-transfer',
+                hash: meta.hash,
+                workspace_id: 'synthetic-origin',
+                direction: 'download',
+                state: 'queued',
+            });
             const destinationTransfer = { ...transfer, workspace_id: 'synthetic-destination' };
             await originDb.file_transfers.put(transfer);
             await destinationDb.file_transfers.put(destinationTransfer);
@@ -880,11 +713,12 @@ describe('FileTransferQueue', () => {
             const read = vi.fn();
             const lateResponse = new Response(new ReadableStream<Uint8Array>({ pull: read, cancel }));
             const signed = { url: 'https://synthetic.invalid/origin-download', expiresAt: Date.now() + 60000 };
-            const provider: ObjectStorageProvider = {
-                id: 'synthetic-provider', displayName: 'Synthetic', supports: { presignedUpload: true, presignedDownload: true },
+            const provider = makeProvider({
+                id: 'synthetic-provider',
+                displayName: 'Synthetic',
                 getPresignedUploadUrl: vi.fn(async () => signed),
                 getPresignedDownloadUrl: boundary === 'presign' ? signing.request : vi.fn(async () => signed),
-            };
+            });
             const fetchMock = boundary === 'response' ? response.request : vi.fn(async () => lateResponse);
             vi.stubGlobal('fetch', fetchMock);
             let activeDb = originDb;
@@ -924,14 +758,10 @@ describe('FileTransferQueue', () => {
             ]
         );
 
-        const provider: ObjectStorageProvider = {
-            id: 'provider-1',
-            displayName: 'Provider',
-            supports: { presignedUpload: true, presignedDownload: true },
+        const provider = makeProvider({
             getPresignedUploadUrl: vi.fn(async ({ hash }) => ({ url: `https://upload.example/${hash}`, expiresAt: Date.now(), storageId: `st_${hash}` })),
-            getPresignedDownloadUrl: vi.fn(async () => ({ url: 'https://download.example', expiresAt: Date.now() })),
             commitUpload: vi.fn(async () => undefined),
-        };
+        });
 
         let active = 0;
         let maxActive = 0;
@@ -965,13 +795,9 @@ describe('FileTransferQueue', () => {
         vi.spyOn(Math, 'random').mockReturnValue(sample);
         const meta = makeMeta();
         const db = createDbStub([meta], [{ hash: meta.hash, blob: new Blob(['x']) }]);
-        const provider: ObjectStorageProvider = {
-            id: 'provider-1',
-            displayName: 'Provider',
-            supports: { presignedUpload: true, presignedDownload: true },
+        const provider = makeProvider({
             getPresignedUploadUrl: vi.fn(async () => ({ url: 'https://upload.example', expiresAt: Date.now(), storageId: 'uploaded-original' })),
-            getPresignedDownloadUrl: vi.fn(async () => ({ url: 'https://download.example', expiresAt: Date.now() })),
-        };
+        });
         let available = false;
         const upload = vi.fn(async () => new Response('', { status: available ? 200 : 503 }));
         vi.stubGlobal('fetch', upload);
@@ -1014,32 +840,14 @@ describe('FileTransferQueue', () => {
         vi.spyOn(Math, 'random').mockReturnValue(0.5);
         const meta = makeMeta();
         const db = createDbStub([meta], [{ hash: meta.hash, blob: new Blob(['x']) }]);
-        const provider = {
-            id: 'provider-1',
-            displayName: 'Provider',
-            supports: { presignedUpload: true, presignedDownload: true },
-            getPresignedUploadUrl: vi.fn(),
-            getPresignedDownloadUrl: vi.fn(),
-        } as unknown as ObjectStorageProvider;
+        const provider = makeProvider({ getPresignedUploadUrl: vi.fn(), getPresignedDownloadUrl: vi.fn() });
         const queue = new FileTransferQueue(db as any, provider, {
             backoffBaseMs: 100,
             backoffMaxMs: 100,
             maxAttempts: 3,
         });
         (queue as any).workspaceId = 'ws-1';
-        const transfer: FileTransfer = {
-            id: 'persisted-retry',
-            hash: meta.hash,
-            workspace_id: 'ws-1',
-            direction: 'upload',
-            bytes_total: 0,
-            bytes_done: 0,
-            state: 'queued',
-            attempts: 0,
-            retry_at: 0,
-            created_at: 1,
-            updated_at: 1,
-        };
+        const transfer = makeTransfer({ id: 'persisted-retry', hash: meta.hash, direction: 'upload', state: 'queued', retry_at: 0 });
         await db.file_transfers.put(transfer);
         (queue as any).doUpload = vi.fn()
             .mockRejectedValueOnce(new Error('offline'))
@@ -1068,31 +876,14 @@ describe('FileTransferQueue', () => {
         const meta = makeMeta({ kind: 'image', mime_type: 'image/png', name: 'a.png', size_bytes: 10 * 1024 * 1024 });
         const db = createDbStub([meta], [{ hash: meta.hash, blob: new Blob(['abc']) }]);
 
-        const provider: ObjectStorageProvider = {
-            id: 'provider-1',
-            displayName: 'Provider',
-            supports: { presignedUpload: true, presignedDownload: true },
-            getPresignedUploadUrl: vi.fn(async () => ({ url: 'https://upload.example', expiresAt: Date.now() })),
-            getPresignedDownloadUrl: vi.fn(async () => ({ url: 'https://download.example', expiresAt: Date.now() })),
-        };
+        const provider = makeProvider();
 
         const queue = new FileTransferQueue(db as any, provider, { maxAttempts: 5, backoffBaseMs: 100, backoffMaxMs: 250 });
         queue.setWorkspaceId('ws-1');
         const upload = vi.fn(async () => new Response('upstream token=private-token', { status, headers: { 'Retry-After': '5' } }));
         vi.stubGlobal('fetch', upload);
 
-        const transfer: FileTransfer = {
-            id: 'non-retryable-1',
-            hash: meta.hash,
-            workspace_id: 'ws-1',
-            direction: 'upload',
-            bytes_total: 0,
-            bytes_done: 0,
-            state: 'queued',
-            attempts: 0,
-            created_at: 1,
-            updated_at: 1,
-        };
+        const transfer = makeTransfer({ id: 'non-retryable-1', hash: meta.hash, direction: 'upload', state: 'queued' });
         await db.file_transfers.put(transfer);
         await (queue as any).processTransfer(transfer);
 
@@ -1118,59 +909,34 @@ describe('FileTransferQueue', () => {
         const meta = makeMeta({ storage_id: 'st_1', storage_provider_id: 'provider-1' });
         const db = createDbStub([meta], [{ hash: meta.hash, blob: new Blob(['cached']) }]);
 
-        const provider: ObjectStorageProvider = {
-            id: 'provider-1',
-            displayName: 'Provider',
-            supports: { presignedUpload: true, presignedDownload: true },
+        const provider = makeProvider({
             getPresignedUploadUrl: vi.fn(async () => ({ url: 'u', expiresAt: Date.now() })),
             getPresignedDownloadUrl: vi.fn(async () => ({ url: 'd', expiresAt: Date.now() })),
-        };
+        });
 
         const queue = new FileTransferQueue(db as any, provider, { concurrency: 1 });
 
-        await db.file_transfers.put({
-            id: 'done-1',
-            hash: meta.hash,
-            workspace_id: 'ws-1',
-            direction: 'download',
-            bytes_total: 1,
-            bytes_done: 1,
-            state: 'done',
-            attempts: 0,
-            created_at: 1,
-            updated_at: 1,
-        } as FileTransfer);
+        await db.file_transfers.put(
+            makeTransfer({ id: 'done-1', hash: meta.hash, direction: 'download', bytes_total: 1, bytes_done: 1, state: 'done' })
+        );
         await expect(queue.waitForTransfer('done-1', 100_000)).resolves.toBeUndefined();
 
-        await db.file_transfers.put({
+        await db.file_transfers.put(makeTransfer({
             id: 'failed-1',
             hash: meta.hash,
-            workspace_id: 'ws-1',
             direction: 'download',
             bytes_total: 1,
-            bytes_done: 0,
             state: 'failed',
             attempts: 1,
-            created_at: 1,
-            updated_at: 1,
             last_error: 'failed-x',
-        } as FileTransfer);
+        }));
         await expect(queue.waitForTransfer('failed-1', 100_000)).rejects.toThrow('failed-x');
 
         await expect(queue.waitForTransfer('missing-id', 100_000)).rejects.toThrow('Transfer not found');
 
-        await db.file_transfers.put({
-            id: 'queued-1',
-            hash: meta.hash,
-            workspace_id: 'ws-1',
-            direction: 'download',
-            bytes_total: 0,
-            bytes_done: 0,
-            state: 'queued',
-            attempts: 0,
-            created_at: 1,
-            updated_at: 1,
-        } as FileTransfer);
+        await db.file_transfers.put(
+            makeTransfer({ id: 'queued-1', hash: meta.hash, direction: 'download', state: 'queued' })
+        );
         vi.clearAllTimers();
         const timeoutPromise = expect(queue.waitForTransfer('queued-1', 5)).rejects.toThrow('Transfer timeout');
         await vi.advanceTimersByTimeAsync(10);
@@ -1183,28 +949,16 @@ describe('FileTransferQueue', () => {
     it('waitForTransfer rejects pending_upload as a recoverable error', async () => {
         const meta = makeMeta({ storage_id: undefined });
         const db = createDbStub([meta], []);
-        const provider: ObjectStorageProvider = {
-            id: 'provider-1',
-            displayName: 'Provider',
-            supports: { presignedUpload: true, presignedDownload: true },
-            getPresignedUploadUrl: vi.fn(async () => ({ url: 'https://upload.example', expiresAt: Date.now() })),
-            getPresignedDownloadUrl: vi.fn(async () => ({ url: 'https://download.example', expiresAt: Date.now() })),
-        };
+        const provider = makeProvider();
         const queue = new FileTransferQueue(db as any, provider);
 
-        await db.file_transfers.put({
+        await db.file_transfers.put(makeTransfer({
             id: 'pending-dl',
             hash: meta.hash,
-            workspace_id: 'ws-1',
             direction: 'download',
-            bytes_total: 0,
-            bytes_done: 0,
             state: 'pending_upload',
-            attempts: 0,
-            created_at: 1,
-            updated_at: 1,
             last_error: 'Remote upload has not been committed yet',
-        } as FileTransfer);
+        }));
 
         await expect(queue.waitForTransfer('pending-dl')).rejects.toMatchObject({
             transferState: 'pending_upload',
@@ -1216,13 +970,7 @@ describe('FileTransferQueue', () => {
     it('ensureDownloadedBlob returns undefined when download parks as pending_upload', async () => {
         const meta = makeMeta({ storage_id: undefined });
         const db = createDbStub([meta], []);
-        const provider: ObjectStorageProvider = {
-            id: 'provider-1',
-            displayName: 'Provider',
-            supports: { presignedUpload: true, presignedDownload: true },
-            getPresignedUploadUrl: vi.fn(async () => ({ url: 'https://upload.example', expiresAt: Date.now() })),
-            getPresignedDownloadUrl: vi.fn(async () => ({ url: 'https://download.example', expiresAt: Date.now() })),
-        };
+        const provider = makeProvider();
         const queue = new FileTransferQueue(db as any, provider, {
             concurrency: 1,
             dbResolver: () => db as any,
@@ -1240,13 +988,7 @@ describe('FileTransferQueue', () => {
         const oldDb = createDbStub([makeMeta({ hash, storage_id: 'old-storage' })], []);
         const newDb = createDbStub([makeMeta({ hash, storage_id: 'new-storage' })], []);
         let activeDb = oldDb;
-        const provider: ObjectStorageProvider = {
-            id: 'provider-1',
-            displayName: 'Provider',
-            supports: { presignedUpload: true, presignedDownload: true },
-            getPresignedUploadUrl: vi.fn(),
-            getPresignedDownloadUrl: vi.fn(),
-        };
+        const provider = makeProvider({ getPresignedUploadUrl: vi.fn(), getPresignedDownloadUrl: vi.fn() });
         const queue = new FileTransferQueue(oldDb as any, provider, {
             dbResolver: () => activeDb as any,
         });
@@ -1268,27 +1010,9 @@ describe('FileTransferQueue', () => {
     it('disposes timers, waiters, lease renewals, and running requests idempotently', async () => {
         const meta = makeMeta();
         const db = createDbStub([meta], []);
-        const provider = {
-            id: 'provider-1',
-            displayName: 'Provider',
-            supports: { presignedUpload: true, presignedDownload: true },
-            getPresignedUploadUrl: vi.fn(),
-            getPresignedDownloadUrl: vi.fn(),
-        } as unknown as ObjectStorageProvider;
+        const provider = makeProvider({ getPresignedUploadUrl: vi.fn(), getPresignedDownloadUrl: vi.fn() });
         const queue = new FileTransferQueue(db as any, provider);
-        const transfer: FileTransfer = {
-            id: 'dispose-me',
-            hash: meta.hash,
-            workspace_id: 'ws-1',
-            direction: 'download',
-            bytes_total: 0,
-            bytes_done: 0,
-            state: 'queued',
-            attempts: 0,
-            retry_at: 0,
-            created_at: 1,
-            updated_at: 1,
-        };
+        const transfer = makeTransfer({ id: 'dispose-me', hash: meta.hash, direction: 'download', state: 'queued', retry_at: 0 });
         await db.file_transfers.put(transfer);
         (queue as any).workspaceId = 'ws-1';
         (queue as any).scheduleProcessQueue(1_000);
@@ -1320,13 +1044,10 @@ describe('FileTransferQueue', () => {
             return payload;
         });
 
-        const provider: ObjectStorageProvider = {
-            id: 'provider-1',
-            displayName: 'Provider',
-            supports: { presignedUpload: true, presignedDownload: true },
+        const provider = makeProvider({
             getPresignedUploadUrl: vi.fn(async () => ({ url: 'u', expiresAt: Date.now() })),
             getPresignedDownloadUrl: vi.fn(async () => ({ url: 'd', expiresAt: Date.now() })),
-        };
+        });
 
         const queue = new FileTransferQueue(db as any, provider, { maxAttempts: 1 });
         queue.setWorkspaceId('ws-1');
@@ -1339,30 +1060,26 @@ describe('FileTransferQueue', () => {
         expect(failed?.last_error).toBe('Check the attachment type, size and number of files.');
 
         // Seed old done/failed entries and force cleanup
-        await db.file_transfers.put({
+        await db.file_transfers.put(makeTransfer({
             id: 'old-done',
             hash: 'h1',
-            workspace_id: 'ws-1',
             direction: 'upload',
             bytes_total: 1,
             bytes_done: 1,
             state: 'done',
-            attempts: 0,
             created_at: 0,
             updated_at: 0,
-        } as FileTransfer);
-        await db.file_transfers.put({
+        }));
+        await db.file_transfers.put(makeTransfer({
             id: 'old-failed',
             hash: 'h2',
-            workspace_id: 'ws-1',
             direction: 'upload',
             bytes_total: 1,
-            bytes_done: 0,
             state: 'failed',
             attempts: 1,
             created_at: 0,
             updated_at: 0,
-        } as FileTransfer);
+        }));
 
         ;(queue as any).lastCleanupAt = 0;
         await (queue as any).cleanupOldTransfers();
@@ -1372,13 +1089,10 @@ describe('FileTransferQueue', () => {
     });
 
     it('rebinds to active db when old db is closed during workspace handoff', async () => {
-        const provider: ObjectStorageProvider = {
-            id: 'provider-1',
-            displayName: 'Provider',
-            supports: { presignedUpload: true, presignedDownload: true },
+        const provider = makeProvider({
             getPresignedUploadUrl: vi.fn(async () => ({ url: 'u', expiresAt: Date.now() })),
             getPresignedDownloadUrl: vi.fn(async () => ({ url: 'd', expiresAt: Date.now() })),
-        };
+        });
 
         const closedError = {
             name: 'DatabaseClosedError',

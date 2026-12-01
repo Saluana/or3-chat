@@ -1,3 +1,5 @@
+import { selectorStyles } from '../../_shared/selector-styles';
+
 const SidebarPopoverButtonConfig = {
     class: 'justify-start font-normal !normal-case shadow-none!',
     variant: 'ghost',
@@ -105,129 +107,93 @@ export const sidebarOverrides = {
     },
 };
 
-export const sidebarCssSelectors = {
+export const sidebarCssSelectors = selectorStyles({
     // A quiet surface makes the icons readable over the circuit-board background.
     '#nav-collapsed-container, #sidebar-content-collapsed': {
-        style: {
-            width: '64px !important',
-            minWidth: '64px !important',
-            maxWidth: '64px !important',
-            alignItems: 'center',
-            boxSizing: 'border-box',
-            backgroundColor: 'color-mix(in srgb, var(--md-surface) 86%, transparent)',
-            borderRight: '1px solid color-mix(in srgb, var(--md-primary) 14%, transparent)',
-            backdropFilter: 'none',
-        },
+        width: '64px !important',
+        minWidth: '64px !important',
+        maxWidth: '64px !important',
+        alignItems: 'center',
+        boxSizing: 'border-box',
+        backgroundColor: 'color-mix(in srgb, var(--md-surface) 86%, transparent)',
+        borderRight: '1px solid color-mix(in srgb, var(--md-primary) 14%, transparent)',
+        backdropFilter: 'none',
     },
     '#top-header[data-sidebar-state="collapsed"]': {
-        style: {
-            width: '64px',
-            boxSizing: 'border-box',
-            borderBottom: 'none',
-        },
+        width: '64px',
+        boxSizing: 'border-box',
+        borderBottom: 'none',
     },
     '#nav-top-section, #nav-footer-section': {
-        style: {
-            width: '100%',
-            alignItems: 'center',
-            paddingLeft: '0',
-            paddingRight: '0',
-            scrollbarWidth: 'none',
-        },
+        width: '100%',
+        alignItems: 'center',
+        paddingLeft: '0',
+        paddingRight: '0',
+        scrollbarWidth: 'none',
     },
-    '#nav-top-section .new-chat-wrapper': {
-        style: { paddingRight: '0' },
-    },
-    '#nav-top-section .iconify, #nav-top-section .app-icon:has(> .iconify)': {
-        style: { width: '24px', height: '24px', fontSize: '24px' },
-    },
+    '#nav-top-section .new-chat-wrapper': { paddingRight: '0' },
+    '#nav-top-section .iconify, #nav-top-section .app-icon:has(> .iconify)': { width: '24px', height: '24px', fontSize: '24px' },
     '#nav-pages-section': {
-        style: {
-            position: 'relative',
-            alignItems: 'center',
-            borderTop: 'none',
-            marginTop: '12px',
-            paddingTop: '16px',
-        },
+        position: 'relative',
+        alignItems: 'center',
+        borderTop: 'none',
+        marginTop: '12px',
+        paddingTop: '16px',
     },
     '#nav-pages-section::before': {
-        style: {
-            content: '""',
-            position: 'absolute',
-            top: '0',
-            left: '8px',
-            right: '8px',
-            height: '1px',
-            background: 'color-mix(in srgb, var(--md-primary) 22%, transparent)',
-        },
+        content: '""',
+        position: 'absolute',
+        top: '0',
+        left: '8px',
+        right: '8px',
+        height: '1px',
+        background: 'color-mix(in srgb, var(--md-primary) 22%, transparent)',
     },
     '#nav-pages-section button[aria-pressed="true"]::before': {
-        style: {
-            content: '""',
-            position: 'absolute',
-            left: '0',
-            top: '12px',
-            bottom: '12px',
-            width: '2px',
-            background: 'var(--md-primary)',
-        },
+        content: '""',
+        position: 'absolute',
+        left: '0',
+        top: '12px',
+        bottom: '12px',
+        width: '2px',
+        background: 'var(--md-primary)',
     },
     '.bottomnav-root': {
-        style: {
-            width: '64px !important',
-            gap: '8px',
-            paddingTop: '12px',
-            paddingBottom: 'calc(12px + env(safe-area-inset-bottom))',
-        },
+        width: '64px !important',
+        gap: '8px',
+        paddingTop: '12px',
+        paddingBottom: 'calc(12px + env(safe-area-inset-bottom))',
     },
-    '.bottomnav-root .iconify': {
-        style: { width: '20px', height: '20px', fontSize: '20px' },
-    },
-    '.bottomnav-root .sidebar-rail-caption, .bottomnav-root .sb-bottom-border, .bottomnav-root .sidebar-connection-status-bar': {
-        style: { display: 'none' },
-    },
-    '.bottomnav-root [data-connection-state]': {
-        style: { position: 'relative' },
-    },
+    '.bottomnav-root .iconify': { width: '20px', height: '20px', fontSize: '20px' },
+    '.bottomnav-root .sidebar-rail-caption, .bottomnav-root .sb-bottom-border, .bottomnav-root .sidebar-connection-status-bar': { display: 'none' },
+    '.bottomnav-root [data-connection-state]': { position: 'relative' },
     '.bottomnav-root [data-connection-state="connected"] .sidebar-connection-status-bar': {
-        style: {
-            display: 'block',
-            position: 'absolute',
-            right: '7px',
-            bottom: '7px',
-            width: '5px',
-            height: '5px',
-            borderRadius: '1px',
-            boxShadow: '0 0 0 2px var(--md-surface)',
-        },
+        display: 'block',
+        position: 'absolute',
+        right: '7px',
+        bottom: '7px',
+        width: '5px',
+        height: '5px',
+        borderRadius: '1px',
+        boxShadow: '0 0 0 2px var(--md-surface)',
     },
     // Chat containers vertical dividers
     '.chat-container:not(:last-child)': {
-        style: {
-            borderRight: 'var(--md-border-width) solid var(--md-border-color)',
-        },
+        borderRight: 'var(--md-border-width) solid var(--md-border-color)',
     },
     '.chat-container:not(:first-child)': {
-        style: {
-            borderTop:
-                'var(--md-border-width) solid var(--md-border-color) !important',
-        },
+        borderTop:
+            'var(--md-border-width) solid var(--md-border-color) !important',
     },
     '#app-sidebar': {
-        style: {
-            borderRight: 'var(--md-border-width) solid var(--md-border-color)',
-        },
+        borderRight: 'var(--md-border-width) solid var(--md-border-color)',
     },
     /* Mobile bottom nav bar — neon FAB glow */
     '#mobile-bottom-nav': {
-        style: {
-            backgroundColor: 'var(--md-surface)',
-        },
+        backgroundColor: 'var(--md-surface)',
     },
     '#mobile-bottom-nav .mobile-nav-create-fab': {
-        style: {
-            boxShadow:
-                '0 0 14px color-mix(in srgb, var(--md-primary) 45%, transparent), 0 2px 6px rgb(0 0 0 / 0.25)',
-        },
+        boxShadow:
+            '0 0 14px color-mix(in srgb, var(--md-primary) 45%, transparent), 0 2px 6px rgb(0 0 0 / 0.25)',
     },
-};
+});

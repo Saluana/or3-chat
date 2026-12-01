@@ -39,6 +39,13 @@ function assertPackedIdentity(manifest, version, schema = 1) {
     }
 }
 
+async function readPackedManifest(tarball, version, schema = 1) {
+    const { stdout } = await execFile('tar', ['-xOf', tarball, 'package/package.json'], { encoding: 'utf8' });
+    const manifest = JSON.parse(stdout);
+    assertPackedIdentity(manifest, version, schema);
+    return manifest;
+}
+
 function assertPackedBindings(manifest, image, operator, source, launch) {
     if (manifest.or3Cloud.imageDigest !== image || manifest.or3Cloud.operatorImageDigest !== operator || manifest.or3Cloud.sourceRevision !== source ||
         (launch !== undefined && manifest.or3Cloud.launchImageDigest !== launch)) {
@@ -103,11 +110,13 @@ async function readProfileQualifications(dir, profile, sourceSha, workflowRunId,
     return { profile, sourceSha, workflowRunId, candidateDigest, checks };
 }
 
-async function verifyImageLabels(image, digest, source, version) {
+async function verifyImageLabels(image, digest, source, version, label) {
     await execFile('docker', ['pull', '--platform', 'linux/amd64', `${image}@${digest}`]);
     const { stdout } = await execFile('docker', ['image', 'inspect', '--format', '{{json .Config.Labels}}', `${image}@${digest}`], { encoding: 'utf8' });
     const labels = JSON.parse(stdout);
-    if (labels['org.opencontainers.image.revision'] !== source || labels['org.opencontainers.image.version'] !== version) throw new Error('Candidate image source or version label mismatch.');
+    const mismatch = 'Candidate image source or version label mismatch.';
+    if (labels['org.opencontainers.image.revision'] !== source) throw new Error(label ? `${label} source revision label mismatch.` : mismatch);
+    if (labels['org.opencontainers.image.version'] !== version) throw new Error(label ? `${label} version label mismatch.` : mismatch);
 }
 
 async function twoProfileCommand() {
@@ -117,9 +126,7 @@ async function twoProfileCommand() {
     const operatorImage = value('--operator-image');
     const tarball = resolve(value('--tarball'));
     const evidence = resolve(value('--evidence-dir'));
-    const { stdout: packageSource } = await execFile('tar', ['-xOf', tarball, 'package/package.json'], { encoding: 'utf8' });
-    const manifest = JSON.parse(packageSource);
-    assertPackedIdentity(manifest, version, 2);
+    const manifest = await readPackedManifest(tarball, version, 2);
     const meta = manifest.or3Cloud;
     const images = { 'basic-sqlite-fs': meta.imageDigest, 'clerk-sqlite-s3': meta.launchImageDigest };
     const tarballSha256 = await sha(tarball, 'sha256');
@@ -171,9 +178,7 @@ if (command === 'verify-basic-evidence' && schema === '1') {
     const tarball = resolve(value('--tarball')), evidence = resolve(value('--evidence-dir'));
     const tarballSha256 = await sha(tarball, 'sha256'), tarballIntegrity = `sha512-${await sha(tarball, 'sha512')}`;
     assertCandidateReceipt({ schemaVersion: 1, kind: 'or3-cloud-qualified-candidate', version, sourceSha, candidateImage, candidateDigest, operatorCandidateImage, operatorCandidateDigest, tarballFile: basename(tarball), tarballSha256, tarballIntegrity, workflowRunId, qualifiedAt: new Date().toISOString() });
-    const { stdout } = await execFile('tar', ['-xOf', tarball, 'package/package.json'], { encoding: 'utf8' });
-    const manifest = JSON.parse(stdout);
-    assertPackedIdentity(manifest, version);
+    const manifest = await readPackedManifest(tarball, version);
     assertPackedBindings(manifest, candidateDigest, operatorCandidateDigest, sourceSha);
     await readProfileQualifications(evidence, 'basic-sqlite-fs', sourceSha, workflowRunId, candidateDigest, operatorCandidateDigest, tarballSha256);
     if (args.includes('--receipt')) {
@@ -192,9 +197,7 @@ if (command === 'verify-basic-evidence' && schema === '1') {
     const tarball = resolve(value('--tarball'));
     const output = resolve(value('--output'));
     const workflowRunId = value('--run-id');
-    const { stdout: packageSource } = await execFile('tar', ['-xOf', tarball, 'package/package.json'], { encoding: 'utf8' });
-    const packageManifest = JSON.parse(packageSource);
-    assertPackedIdentity(packageManifest, version);
+    const packageManifest = await readPackedManifest(tarball, version);
     const candidateDigest = await imageDigest(candidateImage);
     const operatorCandidateDigest = await imageDigest(operatorCandidateImage);
     assertPackedBindings(packageManifest, candidateDigest, operatorCandidateDigest, sourceSha);
@@ -226,28 +229,14 @@ if (command === 'verify-basic-evidence' && schema === '1') {
     if (receipt.candidateImage !== expectedImage) throw new Error('Receipt candidate image does not match the source-qualified candidate identity.');
     if (receipt.operatorCandidateImage !== expectedOperatorImage) throw new Error('Receipt operator image does not match the source-qualified candidate identity.');
     if (basename(tarball) !== receipt.tarballFile) throw new Error('Receipt tarball filename does not match the supplied artifact.');
-    const { stdout: packageSource } = await execFile('tar', ['-xOf', tarball, 'package/package.json'], { encoding: 'utf8' });
-    const packageManifest = JSON.parse(packageSource);
-    assertPackedIdentity(packageManifest, receipt.version);
+    const packageManifest = await readPackedManifest(tarball, receipt.version);
     assertPackedBindings(packageManifest, receipt.candidateDigest, receipt.operatorCandidateDigest, receipt.sourceSha);
     if (await sha(tarball, 'sha256') !== receipt.tarballSha256) throw new Error('Qualified tarball SHA-256 mismatch.');
     if (`sha512-${await sha(tarball, 'sha512')}` !== receipt.tarballIntegrity) throw new Error('Qualified tarball integrity mismatch.');
     if (await imageDigest(receipt.candidateImage) !== receipt.candidateDigest) throw new Error('Qualified candidate image digest mismatch.');
     if (await imageDigest(receipt.operatorCandidateImage) !== receipt.operatorCandidateDigest) throw new Error('Qualified operator candidate image digest mismatch.');
-    await execFile('docker', ['pull', '--platform', 'linux/amd64', `${receipt.candidateImage}@${receipt.candidateDigest}`]);
-    const { stdout: labelsSource } = await execFile('docker', [
-        'image', 'inspect', '--format', '{{json .Config.Labels}}', `${receipt.candidateImage}@${receipt.candidateDigest}`,
-    ], { encoding: 'utf8' });
-    const labels = JSON.parse(labelsSource);
-    if (labels['org.opencontainers.image.revision'] !== receipt.sourceSha) throw new Error('Candidate image source revision label mismatch.');
-    if (labels['org.opencontainers.image.version'] !== receipt.version) throw new Error('Candidate image version label mismatch.');
-    await execFile('docker', ['pull', '--platform', 'linux/amd64', `${receipt.operatorCandidateImage}@${receipt.operatorCandidateDigest}`]);
-    const { stdout: operatorLabelsSource } = await execFile('docker', [
-        'image', 'inspect', '--format', '{{json .Config.Labels}}', `${receipt.operatorCandidateImage}@${receipt.operatorCandidateDigest}`,
-    ], { encoding: 'utf8' });
-    const operatorLabels = JSON.parse(operatorLabelsSource);
-    if (operatorLabels['org.opencontainers.image.revision'] !== receipt.sourceSha) throw new Error('Candidate operator source revision label mismatch.');
-    if (operatorLabels['org.opencontainers.image.version'] !== receipt.version) throw new Error('Candidate operator version label mismatch.');
+    await verifyImageLabels(receipt.candidateImage, receipt.candidateDigest, receipt.sourceSha, receipt.version, 'Candidate image');
+    await verifyImageLabels(receipt.operatorCandidateImage, receipt.operatorCandidateDigest, receipt.sourceSha, receipt.version, 'Candidate operator');
     console.log(JSON.stringify(receipt));
 } else {
     throw new Error('Usage: candidate-receipt.mjs create|verify [options]');

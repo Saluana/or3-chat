@@ -1,5 +1,7 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
-import { effectScope, ref } from 'vue';
+import { createSSRApp, effectScope, h, ref } from 'vue';
+import { renderToString } from 'vue/server-renderer';
+import { getGlobalMultiPaneApi, setGlobalMultiPaneApi } from '~/utils/multiPaneApi';
 
 // Store original require/import
 let originalDb: any;
@@ -371,6 +373,25 @@ describe('useMultiPane - newPaneForApp', () => {
 });
 
 describe('useMultiPane - async ownership', () => {
+    it('keeps server-rendered pane controllers local to their request', async () => {
+        const { useMultiPane } = await import('../useMultiPane');
+        setGlobalMultiPaneApi(undefined);
+        vi.stubGlobal('window', undefined);
+        try {
+            const html = await renderToString(createSSRApp({
+                setup() {
+                    const workspace = useMultiPane({ initialThreadId: 'rendered-chat' });
+                    return () => h('div', workspace.panes.value[0]?.threadId);
+                },
+            }));
+            expect(html).toContain('rendered-chat');
+            expect(getGlobalMultiPaneApi()).toBeUndefined();
+        } finally {
+            vi.unstubAllGlobals();
+            setGlobalMultiPaneApi(undefined);
+        }
+    });
+
     // Initializing an app or loading chat history must not replace a newer
     // selection, resurrect a disposed pane, or report failed creation as success.
     it.each(['chat', 'document', 'dispose', 'cancel'] as const)('ignores app initialization superseded by %s', async (operation) => {

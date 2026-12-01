@@ -5,6 +5,7 @@ import type { AuthWorkspaceStore } from '../../../auth/store/types';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DurableBackgroundJobProvider, BackgroundJob, BackgroundJobExecution, JobUpdate } from '../types';
 import {
+    type BackgroundStreamParams,
     consumeBackgroundStream,
     consumeBackgroundStreamWithTools,
     executeBackgroundJob,
@@ -53,6 +54,24 @@ vi.mock('~~/shared/openrouter', async (original) => ({
         }) } };
     },
 }));
+
+function streamContext(overrides: Partial<BackgroundStreamParams> = {}): BackgroundStreamParams {
+    return {
+        body: {}, apiKey: 'key', userId: 'user-1', workspaceId: 'ws-1',
+        threadId: 'thread-1', messageId: 'msg-1', referer: 'http://localhost:3000',
+        ...overrides,
+    };
+}
+
+type ToolStreamParams = Parameters<typeof consumeBackgroundStreamWithTools>[0];
+
+function toolStream(input: Pick<ToolStreamParams, 'body' | 'provider'> & Partial<ToolStreamParams>) {
+    return consumeBackgroundStreamWithTools({
+        jobId: 'job-1', apiKey: 'key', referer: 'http://localhost:3000',
+        context: streamContext(),
+        ...input,
+    });
+}
 
 function makeSseStream(chunks: unknown[]): ReadableStream<Uint8Array> {
     const encoder = new TextEncoder();
@@ -116,7 +135,7 @@ function makeManyTextResponse(count: number): Response {
 }
 
 function createProvider(
-    statusRef: { status: BackgroundJob['status'] },
+    statusRef: { status: BackgroundJob['status'] } = { status: 'streaming' },
     initialToolCalls?: BackgroundJob['tool_calls']
 ) {
     const updateJob = vi.fn(async (_jobId: string, _update: JobUpdate) => {});
@@ -237,18 +256,17 @@ describe('consumeBackgroundStreamWithTools', () => {
         registerServerTool({ ...modelSearchDefinition, runtime: 'server' }, () => {
             throw new Error('No host catalog service');
         }, { runtime: 'server', override: true });
-        const statusRef = { status: 'streaming' as const };
-        const { provider, completeJob } = createProvider(statusRef);
+        const { provider, completeJob } = createProvider();
         const fetchMock = vi.fn()
             .mockResolvedValueOnce(makeToolCallResponse('search_models', '{"query":"test"}'))
             .mockResolvedValueOnce(makeTextResponse('found it'));
         vi.stubGlobal('fetch', fetchMock);
-        await consumeBackgroundStreamWithTools({
-            jobId: 'job-1', body: { model: 'test-model', messages: [], tools: [modelSearchDefinition] },
-            apiKey: 'fixture-key', referer: 'http://localhost:3000', provider,
+        await toolStream({
+            body: { model: 'test-model', messages: [], tools: [modelSearchDefinition] },
+            apiKey: 'fixture-key',
+            provider,
             toolRuntime: { search_models: 'server' },
-            context: { body: {}, apiKey: 'fixture-key', userId: 'user-1', workspaceId: 'ws-1',
-                threadId: 'thread-1', messageId: 'msg-1', referer: 'http://localhost:3000' },
+            context: streamContext({ apiKey: 'fixture-key' }),
         });
         expect(completeJob).toHaveBeenCalledWith('job-1', 'found it');
         expect(contextCatalog.apiKey).toBe('fixture-key');
@@ -261,18 +279,17 @@ describe('consumeBackgroundStreamWithTools', () => {
         registerServerTool({ ...modelSearchDefinition, runtime: 'server' }, () => 'unexpected',
             { runtime: 'server', override: true });
         contextCatalog.unavailable = true;
-        const statusRef = { status: 'streaming' as const };
-        const { provider } = createProvider(statusRef);
+        const { provider } = createProvider();
         const fetchMock = vi.fn()
             .mockResolvedValueOnce(makeToolCallResponse('search_models', '{"query":"test"}'))
             .mockResolvedValueOnce(makeTextResponse('try later'));
         vi.stubGlobal('fetch', fetchMock);
-        await consumeBackgroundStreamWithTools({
-            jobId: 'job-1', body: { model: 'test-model', messages: [], tools: [modelSearchDefinition] },
-            apiKey: 'fixture-key', referer: 'http://localhost:3000', provider,
+        await toolStream({
+            body: { model: 'test-model', messages: [], tools: [modelSearchDefinition] },
+            apiKey: 'fixture-key',
+            provider,
             toolRuntime: { search_models: 'server' },
-            context: { body: {}, apiKey: 'fixture-key', userId: 'user-1', workspaceId: 'ws-1',
-                threadId: 'thread-1', messageId: 'msg-1', referer: 'http://localhost:3000' },
+            context: streamContext({ apiKey: 'fixture-key' }),
         });
         const request = JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body));
         const result = request.messages.find((message: { role: string }) => message.role === 'tool');
@@ -281,18 +298,14 @@ describe('consumeBackgroundStreamWithTools', () => {
     });
 
     it.each([['plain', consumeBackgroundStream], ['tools', consumeBackgroundStreamWithTools]] as const)('coalesces 500 tiny %s updates without losing terminal content', async (_kind, consume) => {
-        const statusRef = { status: 'streaming' as const };
-        const { provider, updateJob, completeJob } = createProvider(statusRef);
+        const { provider, updateJob, completeJob } = createProvider();
         vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(makeManyTextResponse(500)));
 
         await consume({
             jobId: 'job-1', stream: makeManyTextResponse(500).body!,
             body: { model: 'test-model', messages: [], tools: [] },
             apiKey: 'key', referer: 'http://localhost:3000', provider,
-            context: {
-                body: {}, apiKey: 'key', userId: 'user-1', workspaceId: 'ws-1',
-                threadId: 'thread-1', messageId: 'msg-1', referer: 'http://localhost:3000',
-            },
+            context: streamContext(),
         });
 
         expect(updateJob.mock.calls.length).toBeLessThanOrEqual(3);
@@ -304,33 +317,20 @@ describe('consumeBackgroundStreamWithTools', () => {
     });
 
     it('keeps web search enabled while executing registered tools across iterations', async () => {
-        const statusRef = { status: 'streaming' as const };
-        const { provider, updateJob, completeJob } = createProvider(statusRef);
+        const { provider, updateJob, completeJob } = createProvider();
         const fetchMock = vi
             .fn()
             .mockResolvedValueOnce(makeToolCallResponse())
             .mockResolvedValueOnce(makeTextResponse('final answer'));
         vi.stubGlobal('fetch', fetchMock);
 
-        await consumeBackgroundStreamWithTools({
-            jobId: 'job-1',
+        await toolStream({
             body: {
                 model: 'test-model:online',
                 messages: [],
                 tools: [toolDef],
             },
-            apiKey: 'key',
-            referer: 'http://localhost:3000',
             provider,
-            context: {
-                body: {},
-                apiKey: 'key',
-                userId: 'user-1',
-                workspaceId: 'ws-1',
-                threadId: 'thread-1',
-                messageId: 'msg-1',
-                referer: 'http://localhost:3000',
-            },
         });
 
         expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -380,12 +380,7 @@ describe('consumeBackgroundStreamWithTools', () => {
                 .mockResolvedValueOnce(makeToolCallResponse())
                 .mockResolvedValueOnce(makeTextResponse('Recovered after tool failure'));
             vi.stubGlobal('fetch', fetchMock);
-            await consumeBackgroundStreamWithTools({
-                jobId: 'job-1', body: { model: 'test-model', messages: [], tools: [toolDef] },
-                apiKey: 'key', referer: 'http://localhost:3000', provider,
-                context: { body: {}, apiKey: 'key', userId: 'user-1', workspaceId: 'ws-1',
-                    threadId: 'thread-1', messageId: 'msg-1', referer: 'http://localhost:3000' },
-            });
+            await toolStream({ body: { model: 'test-model', messages: [], tools: [toolDef] }, provider });
             expect(failJob).not.toHaveBeenCalled();
             expect(completeJob).toHaveBeenCalledWith('job-1', 'Recovered after tool failure');
             expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -402,9 +397,8 @@ describe('consumeBackgroundStreamWithTools', () => {
     );
 
     it('parks a client tool call with a restart-safe continuation', async () => {
-        const statusRef = { status: 'streaming' as const };
         const { provider, updateJob, updateJobExecution, completeJob } =
-            createProvider(statusRef);
+            createProvider();
         const execution = {
             version: 1 as const,
             body: {
@@ -422,24 +416,12 @@ describe('consumeBackgroundStreamWithTools', () => {
             .mockResolvedValueOnce(makeToolCallResponse('client_echo'));
         vi.stubGlobal('fetch', fetchMock);
 
-        await consumeBackgroundStreamWithTools({
-            jobId: 'job-1',
+        await toolStream({
             body: execution.body,
-            apiKey: 'key',
             referer: execution.referer,
             provider,
             toolRuntime: { client_echo: 'client' },
-            context: {
-                body: execution.body,
-                apiKey: 'key',
-                userId: 'user-1',
-                workspaceId: 'ws-1',
-                threadId: 'thread-1',
-                messageId: 'msg-1',
-                referer: execution.referer,
-                execution,
-                leaseOwner: 'worker-1',
-            },
+            context: streamContext({ body: execution.body, referer: execution.referer, execution, leaseOwner: 'worker-1' }),
         });
 
         expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -481,10 +463,13 @@ describe('consumeBackgroundStreamWithTools', () => {
         const fetchMock = vi.fn().mockResolvedValueOnce(makeToolCallResponse('delegate_chat'))
             .mockResolvedValueOnce(makeTextResponse('Summary of known results'));
         vi.stubGlobal('fetch', fetchMock);
-        await consumeBackgroundStreamWithTools({ jobId: 'job-1', body: execution.body, apiKey: 'key',
-            referer: execution.referer, provider, toolRuntime: { delegate_chat: 'client' },
-            context: { body: execution.body, apiKey: 'key', userId: 'user-1', workspaceId: 'ws-1',
-                threadId: 'thread-1', messageId: 'msg-1', referer: execution.referer, execution, leaseOwner: 'worker-1' } });
+        await toolStream({
+            body: execution.body,
+            referer: execution.referer,
+            provider,
+            toolRuntime: { delegate_chat: 'client' },
+            context: streamContext({ body: execution.body, referer: execution.referer, execution, leaseOwner: 'worker-1' }),
+        });
         expect(fetchMock).toHaveBeenCalledTimes(2);
         expect(completeJob).toHaveBeenCalledWith('job-1', 'Summary of known results', 'worker-1');
         expect(updateJobExecution.mock.calls.every((call) => !call[1].clientToolCall)).toBe(true);
@@ -497,9 +482,8 @@ describe('consumeBackgroundStreamWithTools', () => {
     });
 
     it('drains the remaining batch before resuming the model', async () => {
-        const statusRef = { status: 'streaming' as const };
         const serverArgs = '{"value":"after-client"}';
-        const { provider, completeJob } = createProvider(statusRef, [
+        const { provider, completeJob } = createProvider(undefined, [
             {
                 id: 'client-call',
                 name: 'client_echo',
@@ -568,24 +552,12 @@ describe('consumeBackgroundStreamWithTools', () => {
         const fetchMock = vi.fn().mockResolvedValueOnce(makeTextResponse('done'));
         vi.stubGlobal('fetch', fetchMock);
 
-        await consumeBackgroundStreamWithTools({
-            jobId: 'job-1',
+        await toolStream({
             body: execution.body,
-            apiKey: 'key',
             referer: execution.referer,
             provider,
             toolRuntime: { client_echo: 'client', server_echo: 'server' },
-            context: {
-                body: execution.body,
-                apiKey: 'key',
-                userId: 'user-1',
-                workspaceId: 'ws-1',
-                threadId: 'thread-1',
-                messageId: 'msg-1',
-                referer: execution.referer,
-                execution,
-                leaseOwner: 'worker-2',
-            },
+            context: streamContext({ body: execution.body, referer: execution.referer, execution, leaseOwner: 'worker-2' }),
         });
 
         expect(completeJob).toHaveBeenCalledWith(
@@ -605,8 +577,7 @@ describe('consumeBackgroundStreamWithTools', () => {
     });
 
     it('checkpoints a relaxed tool choice before the follow-up request', async () => {
-        const statusRef = { status: 'streaming' as const };
-        const { provider, updateJobExecution } = createProvider(statusRef);
+        const { provider, updateJobExecution } = createProvider();
         vi.stubGlobal(
             'fetch',
             vi.fn()
@@ -632,14 +603,11 @@ describe('consumeBackgroundStreamWithTools', () => {
             checkpointedToolCallIds: [],
         };
 
-        await consumeBackgroundStreamWithTools({
-            jobId: 'job-1', body: execution.body, apiKey: 'key',
-            referer: execution.referer, provider,
-            context: {
-                body: execution.body, apiKey: 'key', userId: 'user-1',
-                workspaceId: 'ws-1', threadId: 'thread-1', messageId: 'msg-1',
-                referer: execution.referer, execution, leaseOwner: 'worker-1',
-            },
+        await toolStream({
+            body: execution.body,
+            referer: execution.referer,
+            provider,
+            context: streamContext({ body: execution.body, referer: execution.referer, execution, leaseOwner: 'worker-1' }),
         });
 
         expect(updateJobExecution).toHaveBeenCalledWith(
@@ -652,9 +620,8 @@ describe('consumeBackgroundStreamWithTools', () => {
     });
 
     it('treats a fenced progress write as a handoff without an error event', async () => {
-        const statusRef = { status: 'streaming' as const };
         const { provider, updateJob, completeJob, failJob } =
-            createProvider(statusRef);
+            createProvider();
         const leaseError = new Error('Background job lease was superseded');
         leaseError.name = 'BackgroundJobLeaseLostError';
         updateJob.mockRejectedValueOnce(leaseError);
@@ -663,16 +630,10 @@ describe('consumeBackgroundStreamWithTools', () => {
         const dispose = registerJobStream('job-1', (event) => events.push(event));
 
         await expect(
-            consumeBackgroundStreamWithTools({
-                jobId: 'job-1',
+            toolStream({
                 body: { model: 'test-model', messages: [], tools: [toolDef] },
-                apiKey: 'key', referer: 'http://localhost:3000', provider,
-                context: {
-                    body: {}, apiKey: 'key', userId: 'user-1',
-                    workspaceId: 'ws-1', threadId: 'thread-1',
-                    messageId: 'msg-1', referer: 'http://localhost:3000',
-                    leaseOwner: 'worker-old',
-                },
+                provider,
+                context: streamContext({ leaseOwner: 'worker-old' }),
             })
         ).rejects.toMatchObject({ name: 'BackgroundJobLeaseLostError' });
 
@@ -685,9 +646,8 @@ describe('consumeBackgroundStreamWithTools', () => {
     });
 
     it('hands off a fenced plain-text stream without publishing failure', async () => {
-        const statusRef = { status: 'streaming' as const };
         const { provider, updateJob, completeJob, failJob } =
-            createProvider(statusRef);
+            createProvider();
         const leaseError = new Error('Background job lease was superseded');
         leaseError.name = 'BackgroundJobLeaseLostError';
         updateJob.mockRejectedValueOnce(leaseError);
@@ -701,12 +661,7 @@ describe('consumeBackgroundStreamWithTools', () => {
                     choices: [{ delta: { content: 'partial' } }],
                 }]),
                 provider,
-                context: {
-                    body: {}, apiKey: 'key', userId: 'user-1',
-                    workspaceId: 'ws-1', threadId: 'thread-1',
-                    messageId: 'msg-1', referer: 'http://localhost:3000',
-                    leaseOwner: 'worker-old',
-                },
+                context: streamContext({ leaseOwner: 'worker-old' }),
             })
         ).rejects.toMatchObject({ name: 'BackgroundJobLeaseLostError' });
 
@@ -739,8 +694,7 @@ describe('consumeBackgroundStreamWithTools', () => {
                         { choices: [{ delta: { content: 'Complete answer' } }] },
                     ]),
                     provider,
-                    context: { body: {}, apiKey: 'key', userId: 'user-1', workspaceId: 'ws-1',
-                        threadId: 'thread-1', messageId: 'msg-1', referer: 'http://localhost:3000' },
+                    context: streamContext(),
                 });
 
                 expect(completeJob).toHaveBeenCalledWith('job-1', 'Complete answer');
@@ -753,8 +707,7 @@ describe('consumeBackgroundStreamWithTools', () => {
     );
 
     it('completes a plain-text background stream after flushing its final content', async () => {
-        const statusRef = { status: 'streaming' as const };
-        const { provider, updateJob, completeJob, failJob } = createProvider(statusRef);
+        const { provider, updateJob, completeJob, failJob } = createProvider();
 
         await consumeBackgroundStream({
             jobId: 'job-1',
@@ -762,11 +715,7 @@ describe('consumeBackgroundStreamWithTools', () => {
                 choices: [{ delta: { content: 'complete answer' } }],
             }]),
             provider,
-            context: {
-                body: {}, apiKey: 'key', userId: 'user-1',
-                workspaceId: 'ws-1', threadId: 'thread-1',
-                messageId: 'msg-1', referer: 'http://localhost:3000',
-            },
+            context: streamContext(),
         });
 
         expect(updateJob).toHaveBeenCalledWith('job-1', expect.objectContaining({
@@ -784,23 +733,12 @@ describe('consumeBackgroundStreamWithTools', () => {
             runtime: 'server',
         };
         registerServerTool(privilegedDef, privileged, { override: true });
-        const statusRef = { status: 'streaming' as const };
-        const { provider, completeJob } = createProvider(statusRef);
+        const { provider, completeJob } = createProvider();
         vi.stubGlobal('fetch', vi.fn()
             .mockResolvedValueOnce(makeToolCallResponse('privileged_tool'))
             .mockResolvedValueOnce(makeTextResponse('safe')));
 
-        await consumeBackgroundStreamWithTools({
-            jobId: 'job-1',
-            body: { model: 'test-model', messages: [], tools: [toolDef] },
-            apiKey: 'key',
-            referer: 'http://localhost:3000',
-            provider,
-            context: {
-                body: {}, apiKey: 'key', userId: 'user-1', workspaceId: 'ws-1',
-                threadId: 'thread-1', messageId: 'msg-1', referer: 'http://localhost:3000',
-            },
-        });
+        await toolStream({ body: { model: 'test-model', messages: [], tools: [toolDef] }, provider });
 
         expect(privileged).not.toHaveBeenCalled();
         expect(completeJob).toHaveBeenCalledWith('job-1', 'safe');
@@ -813,21 +751,15 @@ describe('consumeBackgroundStreamWithTools', () => {
             received = context;
             return 'ok';
         }, { override: true });
-        const statusRef = { status: 'streaming' as const };
-        const { provider } = createProvider(statusRef);
+        const { provider } = createProvider();
         vi.stubGlobal('fetch', vi.fn()
             .mockResolvedValueOnce(makeToolCallResponse())
             .mockResolvedValueOnce(makeTextResponse('done')));
         const abortController = new AbortController();
 
-        await consumeBackgroundStreamWithTools({
-            jobId: 'job-1',
+        await toolStream({
             body: { model: 'test-model', messages: [], tools: [toolDef] },
-            apiKey: 'key', referer: 'http://localhost:3000', provider,
-            context: {
-                body: {}, apiKey: 'key', userId: 'user-1', workspaceId: 'ws-1',
-                threadId: 'thread-1', messageId: 'msg-1', referer: 'http://localhost:3000',
-            },
+            provider,
             abortSignal: abortController.signal,
         });
 
@@ -844,20 +776,12 @@ describe('consumeBackgroundStreamWithTools', () => {
         const secretResult = 'person@example.com sk-result-secret';
         registerServerTool(toolDef, () => secretResult, { override: true });
         const info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
-        const statusRef = { status: 'streaming' as const };
-        const { provider } = createProvider(statusRef);
+        const { provider } = createProvider();
         vi.stubGlobal('fetch', vi.fn()
             .mockResolvedValueOnce(makeToolCallResponse('server_echo', secretArgs))
             .mockResolvedValueOnce(makeTextResponse('done')));
 
-        await consumeBackgroundStreamWithTools({
-            jobId: 'job-1', body: { model: 'test-model', messages: [], tools: [toolDef] },
-            apiKey: 'key', referer: 'http://localhost:3000', provider,
-            context: {
-                body: {}, apiKey: 'key', userId: 'user-1', workspaceId: 'ws-1',
-                threadId: 'thread-1', messageId: 'msg-1', referer: 'http://localhost:3000',
-            },
-        });
+        await toolStream({ body: { model: 'test-model', messages: [], tools: [toolDef] }, provider });
 
         const logs = info.mock.calls.flat().join('\n');
         expect(logs).not.toContain('hunter2');
@@ -878,13 +802,9 @@ describe('consumeBackgroundStreamWithTools', () => {
             .mockResolvedValueOnce(makeTextResponse('done')));
         for (let index = 0; index < 2; index += 1) {
             const nextStatus = { status: 'streaming' as const };
-            await consumeBackgroundStreamWithTools({
-                jobId: 'job-1', body: { model: 'test-model', messages: [], tools: [toolDef] },
-                apiKey: 'key', referer: 'http://localhost:3000', provider: createProvider(nextStatus).provider,
-                context: {
-                    body: {}, apiKey: 'key', userId: 'user-1', workspaceId: 'ws-1',
-                    threadId: 'thread-1', messageId: 'msg-1', referer: 'http://localhost:3000',
-                },
+            await toolStream({
+                body: { model: 'test-model', messages: [], tools: [toolDef] },
+                provider: createProvider(nextStatus).provider,
             });
         }
         const adversarialLogs = info.mock.calls.flat().join('\n');
@@ -901,8 +821,7 @@ describe('consumeBackgroundStreamWithTools', () => {
             { status: 'complete' as const, result: 'persisted-result' },
             { status: 'loading' as const, result: undefined },
         ]) {
-            const statusRef = { status: 'streaming' as const };
-            const { provider } = createProvider(statusRef, [{
+            const { provider } = createProvider(undefined, [{
                 id: 'call-1', name: 'server_echo', status: persisted.status,
                 args: '{"value":"ok"}', result: persisted.result,
                 argument_fingerprint: fingerprint,
@@ -910,14 +829,7 @@ describe('consumeBackgroundStreamWithTools', () => {
             vi.stubGlobal('fetch', vi.fn()
                 .mockResolvedValueOnce(makeToolCallResponse())
                 .mockResolvedValueOnce(makeTextResponse('done')));
-            await consumeBackgroundStreamWithTools({
-                jobId: 'job-1', body: { model: 'test-model', messages: [], tools: [toolDef] },
-                apiKey: 'key', referer: 'http://localhost:3000', provider,
-                context: {
-                    body: {}, apiKey: 'key', userId: 'user-1', workspaceId: 'ws-1',
-                    threadId: 'thread-1', messageId: 'msg-1', referer: 'http://localhost:3000',
-                },
-            });
+            await toolStream({ body: { model: 'test-model', messages: [], tools: [toolDef] }, provider });
         }
         expect(handler).not.toHaveBeenCalled();
     });
@@ -928,33 +840,20 @@ describe('consumeBackgroundStreamWithTools', () => {
         const fetchMock = vi.fn().mockResolvedValue(makeTextResponse('partial'));
         vi.stubGlobal('fetch', fetchMock);
 
-        await consumeBackgroundStreamWithTools({
-            jobId: 'job-1',
+        await toolStream({
             body: {
                 model: 'test-model',
                 messages: [],
                 tools: [toolDef],
             },
-            apiKey: 'key',
-            referer: 'http://localhost:3000',
             provider,
-            context: {
-                body: {},
-                apiKey: 'key',
-                userId: 'user-1',
-                workspaceId: 'ws-1',
-                threadId: 'thread-1',
-                messageId: 'msg-1',
-                referer: 'http://localhost:3000',
-            },
         });
 
         expect(completeJob).not.toHaveBeenCalled();
     });
 
     it('throws when tool loop exceeds max iterations', async () => {
-        const statusRef = { status: 'streaming' as const };
-        const { provider, completeJob } = createProvider(statusRef);
+        const { provider, completeJob } = createProvider();
         const fetchMock = vi.fn()
             .mockImplementationOnce(() => makeToolCallResponse())
             .mockImplementationOnce(() => makeToolCallResponse())
@@ -962,30 +861,20 @@ describe('consumeBackgroundStreamWithTools', () => {
         vi.stubGlobal('fetch', fetchMock);
 
         await expect(
-            consumeBackgroundStreamWithTools({
-                jobId: 'job-1',
+            toolStream({
                 body: {
                     model: 'test-model',
                     messages: [],
                     tools: [toolDef],
                 },
-                apiKey: 'key',
-                referer: 'http://localhost:3000',
                 provider,
-                context: {
-                    body: {},
-                    apiKey: 'key',
-                    userId: 'user-1',
-                    workspaceId: 'ws-1',
-                    threadId: 'thread-1',
-                    messageId: 'msg-1',
-                    referer: 'http://localhost:3000',
+                context: streamContext({
                     execution: {
                         version: 1, body: {}, workspaceId: 'ws-1', referer: 'http://localhost:3000',
                         apiKeyCiphertext: 'ciphertext', checkpointedToolCallIds: [],
                         chatLimits: { toolIterations: 2, generatedImages: 6 },
                     },
-                },
+                }),
             })
         ).rejects.toThrow('max iterations');
 
@@ -1662,6 +1551,7 @@ describe('background usage through terminal history', () => {
         await expect(executeBackgroundJob(jobId, context, memoryJobProvider))
             .rejects.toMatchObject({ name: 'BackgroundJobLeaseLostError' });
         expect(await memoryJobProvider.getJob(jobId, 'owner')).toMatchObject({ status: 'streaming', attempts: 2, leaseOwner: 'new-worker' });
+        expect(getJobLiveState(jobId)?.producing).toBe(false);
         expect((await memoryJobProvider.getJob(jobId, 'owner'))?.usage).toBeUndefined();
         expect(statuses).not.toContain('complete');
         expect(finalize).not.toHaveBeenCalled();

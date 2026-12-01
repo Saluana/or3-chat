@@ -1,4 +1,5 @@
-import { createError, defineEventHandler } from 'h3';
+import { parseAdminInput } from '../../../admin/input';
+import { defineEventHandler } from 'h3';
 import { z } from 'zod';
 import { requireSupportAdmin } from '../../../admin/customers';
 import { PAUSE_KINDS, saveServicePause } from '../../../admin/pauses';
@@ -19,8 +20,7 @@ const Body = z.object({
 export default defineEventHandler(async (event) => {
     const actor = await requireSupportAdmin(event, { mutation: true });
     enforceRateLimit(event, await getRateLimitProvider().checkAndRecord(`admin-pauses:${actor}`, { windowMs: 60_000, maxRequests: 20 }));
-    const body = Body.safeParse(await readLimitedJsonBody(event));
-    if (!body.success) throw createError({ statusCode: 400, statusMessage: 'Choose a pause, a reason of 1–500 characters and an optional future expiry.' });
-    const { revision } = await saveServicePause({ ...body.data, actor });
+    const body = parseAdminInput(Body, await readLimitedJsonBody(event), 'Choose a pause, a reason of 1–500 characters and an optional future expiry.');
+    const { revision } = await saveServicePause({ ...body, actor });
     return { ok: true, revision };
 });

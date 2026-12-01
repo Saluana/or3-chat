@@ -1,8 +1,7 @@
 /** A signed-in buyer asks a host administrator to install one exact acquired release. */
-import { createError, defineEventHandler, setResponseHeader } from 'h3';
+import { createError, defineEventHandler } from 'h3';
 import { z } from 'zod';
-import { requireCan, requireSession } from '../../../auth/can';
-import { resolveSessionContext } from '../../../auth/session';
+import { requireLibraryAccess } from '../../../admin/library/access';
 import { readLimitedJsonBody } from '../../../utils/security/limited-json-body';
 import { requireCloudMutation } from '../../../utils/security/cloud-mutation';
 import { checkRateLimit } from '../../../utils/rate-limit';
@@ -18,13 +17,7 @@ const Body = z.object({
 
 export default defineEventHandler(async (event) => {
     requireCloudMutation(event);
-    const session = await resolveSessionContext(event);
-    requireSession(session);
-    const userId = session.user?.id;
-    const workspaceId = session.workspace?.id;
-    if (!userId || !workspaceId) throw createError({ statusCode: 401, statusMessage: 'Unauthorized' });
-    requireCan(session, 'workspace.read', { kind: 'workspace', id: workspaceId });
-    setResponseHeader(event, 'Cache-Control', 'no-store');
+    const { userId, workspaceId } = await requireLibraryAccess(event);
     const body = Body.safeParse(await readLimitedJsonBody(event));
     if (!body.success) throw createError({ statusCode: 400, statusMessage: 'Invalid release request' });
     const policy = await approvedSiteRelease(body.data.pluginId, body.data.version).catch(() => {

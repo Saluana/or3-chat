@@ -182,6 +182,41 @@ describe('workflow host write authorization', () => {
         expect(request.apiKey).toBeUndefined();
     });
 
+    it('releases completed AI calls during activation and still cancels requests on disposal', async () => {
+        let active = true;
+        const cleanups: Array<() => void> = [];
+        const services = createTrustedRuntimeServices({
+            db, pluginId: 'fixture', activationId: 'activation-fixture',
+            allow() {}, current: () => active, cleanup: callback => cleanups.push(callback),
+        });
+        const startupCleanups = cleanups.length;
+        for (let i = 0; i < 3; i++) expect((await services.ai.provider()).ok).toBe(true);
+        authenticate('editor');
+        const fetcher = vi.fn(async (_url: string, _init: RequestInit) =>
+            Response.json({ ok: true, result: { text: 'hello', model: 'fixture/model' } }));
+        vi.stubGlobal('fetch', fetcher);
+        for (let i = 0; i < 3; i++) expect((await services.ai.complete({ model: 'fixture/model', prompt: 'hello' })).ok).toBe(true);
+        expect(cleanups).toHaveLength(startupCleanups);
+
+        let requestSignal: AbortSignal | null | undefined;
+        const pendingFetch = new Promise<void>(started => {
+            fetcher.mockImplementationOnce((_url, init) => {
+                requestSignal = init.signal;
+                return new Promise<Response>((_resolve, reject) => {
+                    requestSignal?.addEventListener('abort', () => reject(requestSignal?.reason), { once: true });
+                    started();
+                });
+            });
+        });
+        const pendingCall = services.ai.complete({ model: 'fixture/model', prompt: 'pending' });
+        await pendingFetch;
+        expect(requestSignal).toBeInstanceOf(AbortSignal);
+        active = false;
+        for (const dispose of cleanups) dispose();
+        expect(requestSignal?.aborted).toBe(true);
+        expect((await pendingCall).ok).toBe(false);
+    });
+
     it.each(['missing', 'project', 'deleted', 'ordinary', 'moved', 'revoked'] as const)('fences model and caption dispatch against their originating message (%s)', async kind => {
         const origin = { threadId: kind === 'project' ? 'foreign' : 'ordinary', messageId: 'execution', streamId: 'run' };
         await db.messages.put(message({ thread_id: origin.threadId, deleted: kind === 'deleted' }));

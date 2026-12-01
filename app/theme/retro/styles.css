@@ -1887,604 +1887,431 @@
  * Open tabs switcher — dark mode hierarchy (rebalanced).
  * Muted navy chrome by default; cyan for selected accent + focus + Done hover.
  */
-html[data-theme='retro'].dark .workspace-tab-switcher,
-html[data-theme='retro'].dark .workspace-tab-switcher-header-slot,
-html[data-theme='retro'].dark .workspace-tab-switcher-body,
-html[data-theme='retro'].dark .workspace-tab-switcher-footer,
-.dark html[data-theme='retro'] .workspace-tab-switcher,
-.dark html[data-theme='retro'] .workspace-tab-switcher-header-slot,
-.dark html[data-theme='retro'] .workspace-tab-switcher-body,
-.dark html[data-theme='retro'] .workspace-tab-switcher-footer {
-	--ts-page: #101418;
-	--ts-raised: #222a34; /* clearer step above page */
-	--ts-new: #2a3340; /* New tab slightly above card/page */
-	--ts-selected: color-mix(in srgb, var(--md-primary) 16%, #243040);
-	--ts-footer: #1a222c;
-	--ts-border: #3a4656; /* readable perimeter, not cyan */
-	--ts-border-muted: #2f3a48; /* search idle + sort */
-	--ts-divider: #2a3440; /* quieter header/footer lines */
-	--ts-muted: #c5ccd6;
-	--ts-sort: #d2d8e0; /* one step above muted — not disabled */
-	--ts-shadow: 2px 2px 0 #080a0d;
-	--ts-reopen: color-mix(
-		in srgb,
-		var(--md-primary) 55%,
-		var(--md-on-surface-variant)
-	);
-	/* Idle Done ~10% darker; bright blue reserved for hover/press. */
-	--ts-done: color-mix(in srgb, var(--md-primary) 62%, #0c1822);
-	--ts-done-hover: color-mix(in srgb, var(--md-primary) 88%, #102030);
-}
+html[data-theme='retro'].dark,
+.dark html[data-theme='retro'] {
+	.workspace-tab-switcher,
+	.workspace-tab-switcher-header-slot,
+	.workspace-tab-switcher-body,
+	.workspace-tab-switcher-footer {
+		--ts-page: #101418;
+		--ts-raised: #222a34; /* clearer step above page */
+		--ts-new: #2a3340; /* New tab slightly above card/page */
+		--ts-selected: color-mix(in srgb, var(--md-primary) 16%, #243040);
+		--ts-footer: #1a222c;
+		--ts-border: #3a4656; /* readable perimeter, not cyan */
+		--ts-border-muted: #2f3a48; /* search idle + sort */
+		--ts-divider: #2a3440; /* quieter header/footer lines */
+		--ts-muted: #c5ccd6;
+		--ts-sort: #d2d8e0; /* one step above muted — not disabled */
+		--ts-shadow: 2px 2px 0 #080a0d;
+		--ts-reopen: color-mix(
+			in srgb,
+			var(--md-primary) 55%,
+			var(--md-on-surface-variant)
+		);
+		/* Idle Done ~10% darker; bright blue reserved for hover/press. */
+		--ts-done: color-mix(in srgb, var(--md-primary) 62%, #0c1822);
+		--ts-done-hover: color-mix(in srgb, var(--md-primary) 88%, #102030);
+	}
 
-html[data-theme='retro'].dark .workspace-tab-switcher,
-html[data-theme='retro'].dark .workspace-tab-switcher-header-slot,
-html[data-theme='retro'].dark .workspace-tab-switcher-body,
-.dark html[data-theme='retro'] .workspace-tab-switcher,
-.dark html[data-theme='retro'] .workspace-tab-switcher-header-slot,
-.dark html[data-theme='retro'] .workspace-tab-switcher-body {
-	background: var(--ts-page) !important;
-	color: var(--md-on-surface) !important;
-	border-color: var(--ts-divider) !important;
-	--tw-divide-opacity: 1;
-}
+	.workspace-tab-switcher,
+	.workspace-tab-switcher-header-slot,
+	.workspace-tab-switcher-body {
+		background: var(--ts-page) !important;
+		color: var(--md-on-surface) !important;
+		border-color: var(--ts-divider) !important;
+		--tw-divide-opacity: 1;
+	}
 
-html[data-theme='retro'].dark .workspace-tab-switcher,
-.dark html[data-theme='retro'] .workspace-tab-switcher {
-	--md-border-color: var(--ts-divider);
-}
+	.workspace-tab-switcher {
+		--md-border-color: var(--ts-divider);
+	}
 
-html[data-theme='retro'].dark .workspace-tab-switcher-header-slot,
-.dark html[data-theme='retro'] .workspace-tab-switcher-header-slot {
-	border-bottom-color: var(--ts-divider) !important;
-	border-bottom-width: 1px !important;
-}
+	.workspace-tab-switcher-header-slot {
+		border-bottom-color: var(--ts-divider) !important;
+		border-bottom-width: 1px !important;
+	}
 
-html[data-theme='retro'].dark .workspace-tab-switcher-count,
-.dark html[data-theme='retro'] .workspace-tab-switcher-count {
-	border-color: color-mix(
-		in srgb,
-		var(--md-primary) 42%,
-		var(--ts-border)
-	) !important;
-	background: color-mix(
-		in srgb,
-		var(--md-primary) 10%,
-		var(--ts-raised)
-	) !important;
-	color: var(--ts-muted) !important;
-}
+	.workspace-tab-switcher-count {
+		border-color: color-mix(
+			in srgb,
+			var(--md-primary) 42%,
+			var(--ts-border)
+		) !important;
+		background: color-mix(
+			in srgb,
+			var(--md-primary) 10%,
+			var(--ts-raised)
+		) !important;
+		color: var(--ts-muted) !important;
+	}
 
-/* Header dismiss — readable control, still secondary to the title. */
-html[data-theme='retro'].dark
-	.workspace-tab-switcher-header
-	button[aria-label='Close'],
-.dark
-	html[data-theme='retro']
-	.workspace-tab-switcher-header
-	button[aria-label='Close'] {
-	border-color: var(--ts-border) !important;
-	border-width: 1.5px !important;
-	background: transparent !important;
-	color: var(--ts-muted) !important;
-	box-shadow: none !important;
-	--tw-shadow: none !important;
-	opacity: 0.9;
-}
+	/* Header dismiss — readable control, still secondary to the title. */
+	.workspace-tab-switcher-header button[aria-label='Close'] {
+		border-color: var(--ts-border) !important;
+		border-width: 1.5px !important;
+		background: transparent !important;
+		color: var(--ts-muted) !important;
+		box-shadow: none !important;
+		--tw-shadow: none !important;
+		opacity: 0.9;
+	}
 
-html[data-theme='retro'].dark
-	.workspace-tab-switcher-header
-	button[aria-label='Close']:hover,
-html[data-theme='retro'].dark
-	.workspace-tab-switcher-header
-	button[aria-label='Close']:focus-visible,
-.dark
-	html[data-theme='retro']
-	.workspace-tab-switcher-header
-	button[aria-label='Close']:hover,
-.dark
-	html[data-theme='retro']
-	.workspace-tab-switcher-header
-	button[aria-label='Close']:focus-visible {
-	opacity: 1;
-	border-color: color-mix(
-		in srgb,
-		var(--md-primary) 35%,
-		var(--ts-border)
-	) !important;
-	color: var(--md-on-surface) !important;
-	background: var(--ts-raised) !important;
-}
+	.workspace-tab-switcher-header button[aria-label='Close']:hover,
+	.workspace-tab-switcher-header button[aria-label='Close']:focus-visible {
+		opacity: 1;
+		border-color: color-mix(
+			in srgb,
+			var(--md-primary) 35%,
+			var(--ts-border)
+		) !important;
+		color: var(--md-on-surface) !important;
+		background: var(--ts-raised) !important;
+	}
 
-/* Search idle = sort border; cyan only when focused. */
-html[data-theme='retro'].dark .workspace-tab-switcher-search-input,
-html[data-theme='retro'].dark
-	.workspace-tab-switcher-search
+	/* Search idle = sort border; cyan only when focused. */
 	.workspace-tab-switcher-search-input,
-.dark html[data-theme='retro'] .workspace-tab-switcher-search-input,
-.dark
-	html[data-theme='retro']
-	.workspace-tab-switcher-search
-	.workspace-tab-switcher-search-input {
-	background: color-mix(in srgb, var(--ts-raised) 70%, var(--ts-page)) !important;
-	border-color: var(--ts-border-muted) !important;
-	color: var(--md-on-surface) !important;
-	box-shadow: var(--ts-shadow) !important;
-	--tw-shadow: 2px 2px 0 #080a0d !important;
-	--tw-ring-color: transparent !important;
-	outline-color: transparent !important;
-}
+	.workspace-tab-switcher-search .workspace-tab-switcher-search-input {
+		background: color-mix(in srgb, var(--ts-raised) 70%, var(--ts-page)) !important;
+		border-color: var(--ts-border-muted) !important;
+		color: var(--md-on-surface) !important;
+		box-shadow: var(--ts-shadow) !important;
+		--tw-shadow: 2px 2px 0 #080a0d !important;
+		--tw-ring-color: transparent !important;
+		outline-color: transparent !important;
+	}
 
-html[data-theme='retro'].dark .workspace-tab-switcher-search-input::placeholder,
-.dark html[data-theme='retro'] .workspace-tab-switcher-search-input::placeholder {
-	color: var(--ts-muted) !important;
-	opacity: 1;
-}
+	.workspace-tab-switcher-search-input::placeholder {
+		color: var(--ts-muted) !important;
+		opacity: 1;
+	}
 
-html[data-theme='retro'].dark .workspace-tab-switcher-search-input svg,
-html[data-theme='retro'].dark .workspace-tab-switcher-search-input .iconify,
-.dark html[data-theme='retro'] .workspace-tab-switcher-search-input svg,
-.dark html[data-theme='retro'] .workspace-tab-switcher-search-input .iconify {
-	color: var(--ts-muted) !important;
-}
+	.workspace-tab-switcher-search-input svg,
+	.workspace-tab-switcher-search-input .iconify {
+		color: var(--ts-muted) !important;
+	}
 
-html[data-theme='retro'].dark .workspace-tab-switcher-search-input:focus,
-html[data-theme='retro'].dark .workspace-tab-switcher-search-input:focus-visible,
-html[data-theme='retro'].dark
-	.workspace-tab-switcher-search:focus-within
-	.workspace-tab-switcher-search-input,
-.dark html[data-theme='retro'] .workspace-tab-switcher-search-input:focus,
-.dark html[data-theme='retro'] .workspace-tab-switcher-search-input:focus-visible,
-.dark
-	html[data-theme='retro']
-	.workspace-tab-switcher-search:focus-within
-	.workspace-tab-switcher-search-input {
-	border-color: var(--md-primary) !important;
-}
+	.workspace-tab-switcher-search-input:focus,
+	.workspace-tab-switcher-search-input:focus-visible,
+	.workspace-tab-switcher-search:focus-within .workspace-tab-switcher-search-input {
+		border-color: var(--md-primary) !important;
+	}
 
-html[data-theme='retro'].dark .workspace-tab-switcher-sort [data-slot='base'],
-.dark html[data-theme='retro'] .workspace-tab-switcher-sort [data-slot='base'] {
-	border-width: 1.5px !important;
-	border-style: solid !important;
-	border-color: var(--ts-border-muted) !important;
-	background: transparent !important;
-	color: var(--ts-sort) !important;
-	box-shadow: none !important;
-}
+	.workspace-tab-switcher-sort [data-slot='base'] {
+		border-width: 1.5px !important;
+		border-style: solid !important;
+		border-color: var(--ts-border-muted) !important;
+		background: transparent !important;
+		color: var(--ts-sort) !important;
+		box-shadow: none !important;
+	}
 
-html[data-theme='retro'].dark .workspace-tab-switcher-sort [data-slot='value'],
-.dark html[data-theme='retro'] .workspace-tab-switcher-sort [data-slot='value'] {
-	color: var(--ts-sort) !important;
-}
+	.workspace-tab-switcher-sort [data-slot='value'] {
+		color: var(--ts-sort) !important;
+	}
 
-html[data-theme='retro'].dark .workspace-tab-switcher-sort [data-slot='base'] svg,
-html[data-theme='retro'].dark .workspace-tab-switcher-sort [data-slot='base'] .iconify,
-.dark html[data-theme='retro'] .workspace-tab-switcher-sort [data-slot='base'] svg,
-.dark
-	html[data-theme='retro']
-	.workspace-tab-switcher-sort
-	[data-slot='base']
-	.iconify {
-	color: var(--ts-sort) !important;
-	opacity: 1;
-}
+	.workspace-tab-switcher-sort [data-slot='base'] svg,
+	.workspace-tab-switcher-sort [data-slot='base'] .iconify {
+		color: var(--ts-sort) !important;
+		opacity: 1;
+	}
 
-html[data-theme='retro'].dark .workspace-tab-switcher-reopen,
-.dark html[data-theme='retro'] .workspace-tab-switcher-reopen {
-	color: var(--ts-reopen) !important;
-}
+	.workspace-tab-switcher-reopen {
+		color: var(--ts-reopen) !important;
+	}
 
-html[data-theme='retro'].dark .workspace-tab-switcher-card,
-.dark html[data-theme='retro'] .workspace-tab-switcher-card {
-	background: var(--ts-raised) !important;
-	border-width: 2px !important;
-	border-color: var(--ts-border) !important;
-	box-shadow: 2px 2px 0 #080a0d !important;
-	--tw-shadow: 2px 2px 0 #080a0d !important;
-}
+	.workspace-tab-switcher-card {
+		background: var(--ts-raised) !important;
+		border-width: 2px !important;
+		border-color: var(--ts-border) !important;
+		box-shadow: 2px 2px 0 #080a0d !important;
+		--tw-shadow: 2px 2px 0 #080a0d !important;
+	}
 
-html[data-theme='retro'].dark .workspace-tab-switcher-card:not(.is-active),
-.dark html[data-theme='retro'] .workspace-tab-switcher-card:not(.is-active) {
-	background: var(--ts-raised) !important;
-	border-color: var(--ts-border) !important;
-}
+	.workspace-tab-switcher-card:not(.is-active) {
+		background: var(--ts-raised) !important;
+		border-color: var(--ts-border) !important;
+	}
 
-html[data-theme='retro'].dark .workspace-tab-switcher-card.is-active,
-.dark html[data-theme='retro'] .workspace-tab-switcher-card.is-active {
-	background: var(--ts-selected) !important;
-	border-color: color-mix(
-		in srgb,
-		var(--md-primary) 28%,
-		var(--ts-border)
-	) !important;
-	border-left-color: var(--md-primary) !important;
-	border-left-width: 4px !important;
-	box-shadow: 2px 2px 0 #080a0d !important;
-}
+	.workspace-tab-switcher-card.is-active {
+		background: var(--ts-selected) !important;
+		border-color: color-mix(
+			in srgb,
+			var(--md-primary) 28%,
+			var(--ts-border)
+		) !important;
+		border-left-color: var(--md-primary) !important;
+		border-left-width: 4px !important;
+		box-shadow: 2px 2px 0 #080a0d !important;
+	}
 
-html[data-theme='retro'].dark
-	.workspace-tab-switcher-card.is-active
-	.workspace-tab-switcher-icon-wrap,
-.dark
-	html[data-theme='retro']
-	.workspace-tab-switcher-card.is-active
-	.workspace-tab-switcher-icon-wrap {
-	color: color-mix(
-		in srgb,
-		var(--md-primary) 75%,
-		var(--md-on-surface)
-	) !important;
-}
+	.workspace-tab-switcher-card.is-active .workspace-tab-switcher-icon-wrap {
+		color: color-mix(
+			in srgb,
+			var(--md-primary) 75%,
+			var(--md-on-surface)
+		) !important;
+	}
 
-html[data-theme='retro'].dark .workspace-tab-switcher-option-title,
-.dark html[data-theme='retro'] .workspace-tab-switcher-option-title {
-	color: #eef1f5 !important;
-}
+	.workspace-tab-switcher-option-title {
+		color: #eef1f5 !important;
+	}
 
-html[data-theme='retro'].dark .workspace-tab-switcher-option-kind,
-.dark html[data-theme='retro'] .workspace-tab-switcher-option-kind {
-	color: var(--ts-muted) !important;
-	opacity: 1;
-}
+	.workspace-tab-switcher-option-kind {
+		color: var(--ts-muted) !important;
+		opacity: 1;
+	}
 
-html[data-theme='retro'].dark
-	.workspace-tab-switcher-card
-	.workspace-tab-switcher-close,
-.dark
-	html[data-theme='retro']
-	.workspace-tab-switcher-card
-	.workspace-tab-switcher-close {
-	align-self: center !important;
-	color: #d0d6de !important;
-	opacity: 0.82;
-}
+	.workspace-tab-switcher-card .workspace-tab-switcher-close {
+		align-self: center !important;
+		color: #d0d6de !important;
+		opacity: 0.82;
+	}
 
-html[data-theme='retro'].dark
-	.workspace-tab-switcher-card
-	.workspace-tab-switcher-close:hover,
-html[data-theme='retro'].dark
-	.workspace-tab-switcher-card
-	.workspace-tab-switcher-close:focus-visible,
-.dark
-	html[data-theme='retro']
-	.workspace-tab-switcher-card
-	.workspace-tab-switcher-close:hover,
-.dark
-	html[data-theme='retro']
-	.workspace-tab-switcher-card
-	.workspace-tab-switcher-close:focus-visible {
-	opacity: 1;
-	color: var(--md-on-surface) !important;
-	background: color-mix(in srgb, var(--md-on-surface) 10%, transparent) !important;
-}
+	.workspace-tab-switcher-card .workspace-tab-switcher-close:hover,
+	.workspace-tab-switcher-card .workspace-tab-switcher-close:focus-visible {
+		opacity: 1;
+		color: var(--md-on-surface) !important;
+		background: color-mix(in srgb, var(--md-on-surface) 10%, transparent) !important;
+	}
 
-html[data-theme='retro'].dark .workspace-tab-switcher-footer,
-.dark html[data-theme='retro'] .workspace-tab-switcher-footer {
-	background: var(--ts-footer) !important;
-	border-top-color: var(--ts-divider) !important;
-	border-top-width: 1px !important;
-}
+	.workspace-tab-switcher-footer {
+		background: var(--ts-footer) !important;
+		border-top-color: var(--ts-divider) !important;
+		border-top-width: 1px !important;
+	}
 
-html[data-theme='retro'].dark .workspace-tab-switcher-action,
-.dark html[data-theme='retro'] .workspace-tab-switcher-action {
-	box-shadow: 2px 2px 0 #080a0d !important;
-	--tw-shadow: 2px 2px 0 #080a0d !important;
-}
+	.workspace-tab-switcher-action {
+		box-shadow: 2px 2px 0 #080a0d !important;
+		--tw-shadow: 2px 2px 0 #080a0d !important;
+	}
 
-html[data-theme='retro'].dark .workspace-tab-switcher-action--new,
-.dark html[data-theme='retro'] .workspace-tab-switcher-action--new {
-	background: var(--ts-new) !important;
-	border-color: var(--ts-border) !important;
-	color: var(--md-on-surface) !important;
-}
+	.workspace-tab-switcher-action--new {
+		background: var(--ts-new) !important;
+		border-color: var(--ts-border) !important;
+		color: var(--md-on-surface) !important;
+	}
 
-html[data-theme='retro'].dark .workspace-tab-switcher-action--done,
-.dark html[data-theme='retro'] .workspace-tab-switcher-action--done {
-	background: var(--ts-done) !important;
-	border-color: color-mix(in srgb, var(--ts-done) 65%, #080a0d) !important;
-	color: var(--md-on-primary) !important;
-	box-shadow: 2px 2px 0 #080a0d !important;
-}
+	.workspace-tab-switcher-action--done {
+		background: var(--ts-done) !important;
+		border-color: color-mix(in srgb, var(--ts-done) 65%, #080a0d) !important;
+		color: var(--md-on-primary) !important;
+		box-shadow: 2px 2px 0 #080a0d !important;
+	}
 
-html[data-theme='retro'].dark .workspace-tab-switcher-action--done:hover,
-html[data-theme='retro'].dark .workspace-tab-switcher-action--done:focus-visible,
-.dark html[data-theme='retro'] .workspace-tab-switcher-action--done:hover,
-.dark
-	html[data-theme='retro']
+	.workspace-tab-switcher-action--done:hover,
 	.workspace-tab-switcher-action--done:focus-visible {
-	background: var(--ts-done-hover) !important;
-	border-color: color-mix(
-		in srgb,
-		var(--md-primary) 55%,
-		var(--ts-border)
-	) !important;
-}
+		background: var(--ts-done-hover) !important;
+		border-color: color-mix(
+			in srgb,
+			var(--md-primary) 55%,
+			var(--ts-border)
+		) !important;
+	}
 
-/*
- * Dark mode document chrome — idle toolbar ink used primary-shade on a near-black
- * info face (unreadable). Lift idle ink/face; keep bright active states.
- */
-html[data-theme='retro'].dark .document-editor-root .editor-toolbar,
-.dark html[data-theme='retro'] .document-editor-root .editor-toolbar,
-html[data-theme='retro'].dark .workflow-app .workflow-toolbar,
-.dark html[data-theme='retro'] .workflow-app .workflow-toolbar {
-	--doc-tb-face: color-mix(
-		in srgb,
-		var(--md-surface-variant) 55%,
-		var(--md-surface)
-	);
-	--doc-tb-face-hover: color-mix(
-		in srgb,
-		var(--md-primary) 42%,
-		var(--md-surface)
-	);
-	--doc-tb-face-active: var(--md-primary);
-	--doc-tb-ink: var(--md-on-surface);
-	--doc-tb-ink-active: #ffffff;
-	--doc-tb-border-color: color-mix(
-		in srgb,
-		var(--md-border-color) 88%,
-		transparent
-	);
-	--doc-tb-shadow-idle: 1px 1px 0
-		color-mix(in srgb, var(--md-border-color) 60%, transparent);
-	--doc-tb-shadow-hover: 2px 2px 0 var(--md-border-color);
-}
+	/*
+	 * Dark mode document chrome — idle toolbar ink used primary-shade on a near-black
+	 * info face (unreadable). Lift idle ink/face; keep bright active states.
+	 */
+	.document-editor-root .editor-toolbar,
+	.workflow-app .workflow-toolbar {
+		--doc-tb-face: color-mix(
+			in srgb,
+			var(--md-surface-variant) 55%,
+			var(--md-surface)
+		);
+		--doc-tb-face-hover: color-mix(
+			in srgb,
+			var(--md-primary) 42%,
+			var(--md-surface)
+		);
+		--doc-tb-face-active: var(--md-primary);
+		--doc-tb-ink: var(--md-on-surface);
+		--doc-tb-ink-active: #ffffff;
+		--doc-tb-border-color: color-mix(
+			in srgb,
+			var(--md-border-color) 88%,
+			transparent
+		);
+		--doc-tb-shadow-idle: 1px 1px 0
+			color-mix(in srgb, var(--md-border-color) 60%, transparent);
+		--doc-tb-shadow-hover: 2px 2px 0 var(--md-border-color);
+	}
 
-html[data-theme='retro'].dark .workflow-app .workflow-run-button,
-.dark html[data-theme='retro'] .workflow-app .workflow-run-button {
-	background: color-mix(
-		in srgb,
-		var(--md-success) 55%,
-		var(--md-surface-container-lowest)
-	) !important;
-	color: var(--md-on-primary) !important;
-}
+	.workflow-app .workflow-run-button {
+		background: color-mix(
+			in srgb,
+			var(--md-success) 55%,
+			var(--md-surface-container-lowest)
+		) !important;
+		color: var(--md-on-primary) !important;
+	}
 
-html[data-theme='retro'].dark .workflow-app .workflow-run-button:hover:not(:disabled),
-.dark html[data-theme='retro'] .workflow-app .workflow-run-button:hover:not(:disabled) {
-	background: color-mix(
-		in srgb,
-		var(--md-success) 65%,
-		var(--md-surface-container-lowest)
-	) !important;
-}
+	.workflow-app .workflow-run-button:hover:not(:disabled) {
+		background: color-mix(
+			in srgb,
+			var(--md-success) 65%,
+			var(--md-surface-container-lowest)
+		) !important;
+	}
 
-html[data-theme='retro'].dark
-	.document-editor-root
-	.selection-menu
-	button[aria-label='Edit selection with AI'],
-.dark
-	html[data-theme='retro']
-	.document-editor-root
-	.selection-menu
-	button[aria-label='Edit selection with AI'] {
-	color: var(--md-primary-tint, var(--md-on-surface)) !important;
-}
+	.document-editor-root .selection-menu button[aria-label='Edit selection with AI'] {
+		color: var(--md-primary-tint, var(--md-on-surface)) !important;
+	}
 
-/* Dark: active tab + eyebrows + editor headings need lighter primary ink. */
-html[data-theme='retro'].dark .document-editor-root .inspector-tabs [role='tab'][data-state='active'],
-html[data-theme='retro'].dark .document-editor-root .inspector-tabs [role='tab'][aria-selected='true'],
-.dark html[data-theme='retro'] .document-editor-root .inspector-tabs [role='tab'][data-state='active'],
-.dark html[data-theme='retro'] .document-editor-root .inspector-tabs [role='tab'][aria-selected='true'] {
-	color: var(--md-on-surface) !important;
-}
+	/* Dark: active tab + eyebrows + editor headings need lighter primary ink. */
+	.document-editor-root .inspector-tabs [role='tab'][data-state='active'],
+	.document-editor-root .inspector-tabs [role='tab'][aria-selected='true'] {
+		color: var(--md-on-surface) !important;
+	}
 
-html[data-theme='retro'].dark
-	.document-editor-root
-	:is(.outline-heading, .history-heading, .info-heading)
-	> div
-	> span,
-.dark
-	html[data-theme='retro']
-	.document-editor-root
-	:is(.outline-heading, .history-heading, .info-heading)
-	> div
-	> span {
-	color: var(--md-primary-tint) !important;
-}
+	.document-editor-root :is(.outline-heading, .history-heading, .info-heading) > div > span {
+		color: var(--md-primary-tint) !important;
+	}
 
-html[data-theme='retro'].dark
-	.document-editor-root
-	.document-content
-	:is(h1, h2, h3, h4),
-.dark
-	html[data-theme='retro']
-	.document-editor-root
-	.document-content
-	:is(h1, h2, h3, h4) {
-	color: var(--md-primary-tint) !important;
-}
+	.document-editor-root .document-content :is(h1, h2, h3, h4) {
+		color: var(--md-primary-tint) !important;
+	}
 
-html[data-theme='retro'].dark .document-editor-root .document-content :is(a),
-.dark html[data-theme='retro'] .document-editor-root .document-content :is(a) {
-	color: var(--md-primary-tint) !important;
-}
+	.document-editor-root .document-content :is(a) {
+		color: var(--md-primary-tint) !important;
+	}
 
-/*
- * Document AI settings modal (teleported to body — not under .document-editor-root).
- * Dark-mode contrast pass only; light already reads fine.
- */
-html[data-theme='retro'].dark .settings-overlay,
-.dark html[data-theme='retro'] .settings-overlay {
-	--doc-settings-border: color-mix(
-		in srgb,
-		var(--md-border-color) 100%,
-		var(--md-primary-tint) 18%
-	);
-}
+	/*
+	 * Document AI settings modal (teleported to body — not under .document-editor-root).
+	 * Dark-mode contrast pass only; light already reads fine.
+	 */
+	.settings-overlay {
+		--doc-settings-border: color-mix(
+			in srgb,
+			var(--md-border-color) 100%,
+			var(--md-primary-tint) 18%
+		);
+	}
 
-html[data-theme='retro'].dark .settings-overlay .settings-panel-shell,
-.dark html[data-theme='retro'] .settings-overlay .settings-panel-shell {
-	border-color: var(--doc-settings-border);
-	box-shadow: 3px 3px 0
-		color-mix(in srgb, var(--md-border-color) 70%, transparent);
-}
+	.settings-overlay .settings-panel-shell {
+		border-color: var(--doc-settings-border);
+		box-shadow: 3px 3px 0
+			color-mix(in srgb, var(--md-border-color) 70%, transparent);
+	}
 
-html[data-theme='retro'].dark .settings-overlay .settings-intro button,
-.dark html[data-theme='retro'] .settings-overlay .settings-intro button {
-	border: 1px solid var(--doc-settings-border) !important;
-	border-radius: var(--md-border-radius) !important;
-	background: var(--md-surface-variant) !important;
-	color: var(--md-on-surface) !important;
-	--tw-shadow: 1px 1px 0
-		color-mix(in srgb, var(--md-border-color) 65%, transparent) !important;
-	box-shadow:
-		var(--tw-ring-offset-shadow, 0 0 #0000),
-		var(--tw-ring-shadow, 0 0 #0000),
-		var(--tw-shadow) !important;
-}
+	.settings-overlay .settings-intro button {
+		border: 1px solid var(--doc-settings-border) !important;
+		border-radius: var(--md-border-radius) !important;
+		background: var(--md-surface-variant) !important;
+		color: var(--md-on-surface) !important;
+		--tw-shadow: 1px 1px 0
+			color-mix(in srgb, var(--md-border-color) 65%, transparent) !important;
+		box-shadow:
+			var(--tw-ring-offset-shadow, 0 0 #0000),
+			var(--tw-ring-shadow, 0 0 #0000),
+			var(--tw-shadow) !important;
+	}
 
-html[data-theme='retro'].dark .settings-overlay .quick-action-row,
-html[data-theme='retro'].dark .settings-overlay .setting-card,
-.dark html[data-theme='retro'] .settings-overlay .quick-action-row,
-.dark html[data-theme='retro'] .settings-overlay .setting-card {
-	border-color: var(--doc-settings-border);
-	background: color-mix(
-		in srgb,
-		var(--md-surface-variant) 35%,
-		var(--md-surface)
-	);
-}
+	.settings-overlay .quick-action-row,
+	.settings-overlay .setting-card {
+		border-color: var(--doc-settings-border);
+		background: color-mix(
+			in srgb,
+			var(--md-surface-variant) 35%,
+			var(--md-surface)
+		);
+	}
 
-html[data-theme='retro'].dark .settings-overlay .quick-action-number,
-.dark html[data-theme='retro'] .settings-overlay .quick-action-number {
-	color: var(--md-on-surface) !important;
-	background: var(--md-surface-container-lowest) !important;
-	border: 1px solid var(--doc-settings-border);
-}
+	.settings-overlay .quick-action-number {
+		color: var(--md-on-surface) !important;
+		background: var(--md-surface-container-lowest) !important;
+		border: 1px solid var(--doc-settings-border);
+	}
 
-html[data-theme='retro'].dark .settings-overlay .action-copy span,
-html[data-theme='retro'].dark .settings-overlay .settings-heading span,
-html[data-theme='retro'].dark .settings-overlay .setting-card-copy span,
-html[data-theme='retro'].dark .settings-overlay .settings-note,
-html[data-theme='retro'].dark .settings-overlay .quick-action-edit-footer > span,
-.dark html[data-theme='retro'] .settings-overlay .action-copy span,
-.dark html[data-theme='retro'] .settings-overlay .settings-heading span,
-.dark html[data-theme='retro'] .settings-overlay .setting-card-copy span,
-.dark html[data-theme='retro'] .settings-overlay .settings-note,
-.dark html[data-theme='retro'] .settings-overlay .quick-action-edit-footer > span {
-	color: var(--md-on-surface-variant) !important;
-	opacity: 1 !important;
-}
+	.settings-overlay .action-copy span,
+	.settings-overlay .settings-heading span,
+	.settings-overlay .setting-card-copy span,
+	.settings-overlay .settings-note,
+	.settings-overlay .quick-action-edit-footer > span {
+		color: var(--md-on-surface-variant) !important;
+		opacity: 1 !important;
+	}
 
-html[data-theme='retro'].dark .settings-overlay .action-buttons button,
-.dark html[data-theme='retro'] .settings-overlay .action-buttons button {
-	border: 1px solid var(--doc-settings-border) !important;
-	border-radius: var(--md-border-radius) !important;
-	background: var(--md-surface-container-lowest) !important;
-	color: var(--md-on-surface) !important;
-	--tw-shadow: 1px 1px 0
-		color-mix(in srgb, var(--md-border-color) 55%, transparent) !important;
-	box-shadow:
-		var(--tw-ring-offset-shadow, 0 0 #0000),
-		var(--tw-ring-shadow, 0 0 #0000),
-		var(--tw-shadow) !important;
-}
+	.settings-overlay .action-buttons button {
+		border: 1px solid var(--doc-settings-border) !important;
+		border-radius: var(--md-border-radius) !important;
+		background: var(--md-surface-container-lowest) !important;
+		color: var(--md-on-surface) !important;
+		--tw-shadow: 1px 1px 0
+			color-mix(in srgb, var(--md-border-color) 55%, transparent) !important;
+		box-shadow:
+			var(--tw-ring-offset-shadow, 0 0 #0000),
+			var(--tw-ring-shadow, 0 0 #0000),
+			var(--tw-shadow) !important;
+	}
 
-/* "Use" is the first control in the summary action strip. */
-html[data-theme='retro'].dark
-	.settings-overlay
-	.quick-action-summary
-	.action-buttons
-	> button:first-child,
-.dark
-	html[data-theme='retro']
-	.settings-overlay
-	.quick-action-summary
-	.action-buttons
-	> button:first-child {
-	background: var(--md-primary) !important;
-	border-color: var(--md-border-color) !important;
-	color: #ffffff !important;
-	--tw-shadow: 2px 2px 0 var(--md-border-color) !important;
-}
+	/* "Use" is the first control in the summary action strip. */
+	.settings-overlay .quick-action-summary .action-buttons > button:first-child {
+		background: var(--md-primary) !important;
+		border-color: var(--md-border-color) !important;
+		color: #ffffff !important;
+		--tw-shadow: 2px 2px 0 var(--md-border-color) !important;
+	}
 
-html[data-theme='retro'].dark
-	.settings-overlay
-	.action-buttons
-	button[aria-label^='Remove'],
-.dark
-	html[data-theme='retro']
-	.settings-overlay
-	.action-buttons
-	button[aria-label^='Remove'] {
-	color: var(--md-error) !important;
-	background: color-mix(
-		in srgb,
-		var(--md-error) 14%,
-		var(--md-surface-container-lowest)
-	) !important;
-}
+	.settings-overlay .action-buttons button[aria-label^='Remove'] {
+		color: var(--md-error) !important;
+		background: color-mix(
+			in srgb,
+			var(--md-error) 14%,
+			var(--md-surface-container-lowest)
+		) !important;
+	}
 
-/* End [data-theme="retro"] */
+	/* End [data-theme="retro"] */
 
-/*
- * Agent unlock prompts — retro dark.
- * surface-container-lowest (#111417) reads as a near-black well against
- * page surface (#1A1E23). Lift to the same raised charcoal used by other
- * dark retro chrome (tab switcher cards, etc.).
- */
-html[data-theme='retro'].dark .agent-connection-notice,
-.dark html[data-theme='retro'] .agent-connection-notice {
-	--agent-unlock-raised: #222a34;
-	--agent-unlock-border: #3a4656;
-	border: 1.5px solid var(--agent-unlock-border) !important;
-	border-radius: 3px !important;
-	background: var(--agent-unlock-raised) !important;
-	box-shadow: 2px 2px 0 #080a0d !important;
-	color: #d2d8e0 !important;
-}
+	/*
+	 * Agent unlock prompts — retro dark.
+	 * surface-container-lowest (#111417) reads as a near-black well against
+	 * page surface (#1A1E23). Lift to the same raised charcoal used by other
+	 * dark retro chrome (tab switcher cards, etc.).
+	 */
+	.agent-connection-notice {
+		--agent-unlock-raised: #222a34;
+		--agent-unlock-border: #3a4656;
+		border: 1.5px solid var(--agent-unlock-border) !important;
+		border-radius: 3px !important;
+		background: var(--agent-unlock-raised) !important;
+		box-shadow: 2px 2px 0 #080a0d !important;
+		color: #d2d8e0 !important;
+	}
 
-html[data-theme='retro'].dark .agent-connection-notice-copy,
-.dark html[data-theme='retro'] .agent-connection-notice-copy {
-	color: #c5ccd6 !important;
-}
+	.agent-connection-notice-copy {
+		color: #c5ccd6 !important;
+	}
 
-html[data-theme='retro'].dark [data-testid='external-agent-recovery'],
-html[data-theme='retro'].dark
-	[aria-label='Unlock agent conversation'],
-.dark html[data-theme='retro'] [data-testid='external-agent-recovery'],
-.dark
-	html[data-theme='retro']
+	[data-testid='external-agent-recovery'],
 	[aria-label='Unlock agent conversation'] {
-	--agent-unlock-raised: #222a34;
-	--agent-unlock-border: #3a4656;
-	border: 2px solid var(--agent-unlock-border) !important;
-	border-radius: 3px !important;
-	background: var(--agent-unlock-raised) !important;
-	box-shadow: 3px 3px 0 #080a0d !important;
-	color: #d2d8e0 !important;
-}
+		--agent-unlock-raised: #222a34;
+		--agent-unlock-border: #3a4656;
+		border: 2px solid var(--agent-unlock-border) !important;
+		border-radius: 3px !important;
+		background: var(--agent-unlock-raised) !important;
+		box-shadow: 3px 3px 0 #080a0d !important;
+		color: #d2d8e0 !important;
+	}
 
-html[data-theme='retro'].dark [data-testid='external-agent-recovery'] > span,
-html[data-theme='retro'].dark
-	[aria-label='Unlock agent conversation']
-	> span:first-child,
-.dark html[data-theme='retro'] [data-testid='external-agent-recovery'] > span,
-.dark
-	html[data-theme='retro']
-	[aria-label='Unlock agent conversation']
-	> span:first-child {
-	border-radius: 3px !important;
-	border: 1.5px solid #3a4656 !important;
-	background: color-mix(in srgb, var(--md-primary) 12%, #243040) !important;
-	color: color-mix(
-		in srgb,
-		var(--md-primary) 55%,
-		var(--md-on-surface-variant)
-	) !important;
-}
+	[data-testid='external-agent-recovery'] > span,
+	[aria-label='Unlock agent conversation'] > span:first-child {
+		border-radius: 3px !important;
+		border: 1.5px solid #3a4656 !important;
+		background: color-mix(in srgb, var(--md-primary) 12%, #243040) !important;
+		color: color-mix(
+			in srgb,
+			var(--md-primary) 55%,
+			var(--md-on-surface-variant)
+		) !important;
+	}
 
-html[data-theme='retro'].dark [data-testid='external-agent-recovery'] h2,
-html[data-theme='retro'].dark
-	[aria-label='Unlock agent conversation']
-	h1,
-.dark html[data-theme='retro'] [data-testid='external-agent-recovery'] h2,
-.dark
-	html[data-theme='retro']
-	[aria-label='Unlock agent conversation']
-	h1 {
-	color: #d5dbe3 !important;
+	[data-testid='external-agent-recovery'] h2,
+	[aria-label='Unlock agent conversation'] h1 {
+		color: #d5dbe3 !important;
+	}
 }
 
 /*
@@ -2952,356 +2779,284 @@ html[data-theme='retro']
  * Lifted charcoal surfaces, muted slate borders, deeper header blue.
  * Bright cyan reserved for selection accent / focus / button hover.
  */
-html[data-theme='retro'].dark .agent-connections-dialog,
-.dark html[data-theme='retro'] .agent-connections-dialog {
-	--agent-conn-page: #1d232b;
-	--agent-conn-raised: #202730;
-	--agent-conn-sidebar-bg: #1f262f;
-	--agent-conn-card: #242b35;
-	--agent-conn-selected-bg: color-mix(in srgb, var(--md-primary) 12%, #243040);
-	--agent-conn-unlock-bg: #252c36;
-	--agent-conn-input-bg: #2a3340;
-	--agent-conn-notice-bg: #222933;
-	--agent-conn-border-strong: #3a4656;
-	--agent-conn-border-soft: #2f3a48;
-	--agent-conn-divider-color: #2a3440;
-	--agent-conn-header: #2c638b;
-	--agent-conn-btn: color-mix(in srgb, var(--md-primary) 58%, #0c1822);
-	--agent-conn-btn-hover: color-mix(in srgb, var(--md-primary) 88%, #102030);
-	--agent-conn-shadow: 2px 2px 0 #080a0d;
-	--agent-conn-ink: #d5dbe3;
-	--agent-conn-muted: #a8b0bc;
-	--agent-conn-icon: color-mix(
-		in srgb,
-		var(--md-primary) 52%,
-		var(--md-on-surface-variant)
-	);
-	--agent-conn-accent: var(--md-primary);
-	--agent-conn-border: 1px solid var(--agent-conn-border-soft);
-	--agent-conn-divider: 1px solid var(--agent-conn-divider-color);
-	border: 1px solid var(--agent-conn-border-strong) !important;
-	box-shadow: 3px 3px 0 #080a0d !important;
-	background: var(--agent-conn-page) !important;
-	color: var(--agent-conn-ink) !important;
-}
+html[data-theme='retro'].dark,
+.dark html[data-theme='retro'] {
+	.agent-connections-dialog {
+		--agent-conn-page: #1d232b;
+		--agent-conn-raised: #202730;
+		--agent-conn-sidebar-bg: #1f262f;
+		--agent-conn-card: #242b35;
+		--agent-conn-selected-bg: color-mix(in srgb, var(--md-primary) 12%, #243040);
+		--agent-conn-unlock-bg: #252c36;
+		--agent-conn-input-bg: #2a3340;
+		--agent-conn-notice-bg: #222933;
+		--agent-conn-border-strong: #3a4656;
+		--agent-conn-border-soft: #2f3a48;
+		--agent-conn-divider-color: #2a3440;
+		--agent-conn-header: #2c638b;
+		--agent-conn-btn: color-mix(in srgb, var(--md-primary) 58%, #0c1822);
+		--agent-conn-btn-hover: color-mix(in srgb, var(--md-primary) 88%, #102030);
+		--agent-conn-shadow: 2px 2px 0 #080a0d;
+		--agent-conn-ink: #d5dbe3;
+		--agent-conn-muted: #a8b0bc;
+		--agent-conn-icon: color-mix(
+			in srgb,
+			var(--md-primary) 52%,
+			var(--md-on-surface-variant)
+		);
+		--agent-conn-accent: var(--md-primary);
+		--agent-conn-border: 1px solid var(--agent-conn-border-soft);
+		--agent-conn-divider: 1px solid var(--agent-conn-divider-color);
+		border: 1px solid var(--agent-conn-border-strong) !important;
+		box-shadow: 3px 3px 0 #080a0d !important;
+		background: var(--agent-conn-page) !important;
+		color: var(--agent-conn-ink) !important;
+	}
 
-html[data-theme='retro'].dark .agent-connections-dialog-header,
-.dark html[data-theme='retro'] .agent-connections-dialog-header {
-	background: var(--agent-conn-page) !important;
-	border-bottom: 0 !important;
-	color: var(--agent-conn-ink) !important;
-}
+	.agent-connections-dialog-header {
+		background: var(--agent-conn-page) !important;
+		border-bottom: 0 !important;
+		color: var(--agent-conn-ink) !important;
+	}
 
-html[data-theme='retro'].dark
-	.agent-connections-dialog-header
-	.agent-conn-icon-tile,
-.dark
-	html[data-theme='retro']
-	.agent-connections-dialog-header
+	.agent-connections-dialog-header .agent-conn-icon-tile {
+		background: color-mix(in srgb, #fff 10%, transparent) !important;
+		border-color: color-mix(in srgb, #fff 28%, transparent) !important;
+		color: #e8eef4 !important;
+	}
+
+	.agent-connections-dialog .agent-conn-close {
+		border: 1px solid var(--agent-conn-border-strong) !important;
+		background: var(--agent-conn-raised) !important;
+		color: var(--agent-conn-ink) !important;
+		box-shadow: var(--agent-conn-shadow) !important;
+		--tw-shadow: 2px 2px 0 #080a0d !important;
+	}
+
+	.agent-connections-dialog .agent-conn-close:hover {
+		background: color-mix(
+			in srgb,
+			var(--md-primary) 14%,
+			var(--agent-conn-raised)
+		) !important;
+		border-color: color-mix(
+			in srgb,
+			var(--md-primary) 45%,
+			var(--agent-conn-border-strong)
+		) !important;
+	}
+
+	[data-testid='agent-connections-modal'] {
+		background: var(--agent-conn-page) !important;
+	}
+
+	.agent-conn-sidebar {
+		background: var(--agent-conn-sidebar-bg) !important;
+		border-color: var(--agent-conn-divider-color) !important;
+		border-right-width: 1px !important;
+	}
+
+	.agent-conn-detail {
+		background: var(--agent-conn-page) !important;
+	}
+
+	.agent-conn-sidebar-head h3,
+	.agent-conn-title,
+	.agent-conn-host-name,
+	.agent-conn-remote-title,
+	.agent-conn-advanced-summary {
+		color: var(--agent-conn-ink) !important;
+	}
+
+	.agent-conn-muted {
+		color: var(--agent-conn-muted) !important;
+	}
+
+	.agent-conn-add {
+		border: 1px solid var(--agent-conn-border-strong) !important;
+		background: var(--agent-conn-card) !important;
+		color: var(--agent-conn-ink) !important;
+		box-shadow: var(--agent-conn-shadow) !important;
+		--tw-shadow: 2px 2px 0 #080a0d !important;
+	}
+
+	.agent-conn-badge {
+		border-width: 1px !important;
+		border-color: var(--agent-conn-border-soft) !important;
+	}
+
+	.agent-conn-badge--active {
+		background: color-mix(in srgb, #2f9e44 42%, #1a2420) !important;
+		border-color: color-mix(in srgb, #2f9e44 35%, var(--agent-conn-border-soft)) !important;
+		color: #9ddeab !important;
+	}
+
+	.agent-conn-badge--online {
+		background: color-mix(in srgb, #2f9e44 16%, var(--agent-conn-card)) !important;
+		border-color: color-mix(in srgb, #2f9e44 30%, var(--agent-conn-border-soft)) !important;
+		color: #8fd19e !important;
+	}
+
+	.agent-conn-badge--locked {
+		background: color-mix(
+			in srgb,
+			var(--md-secondary, #ffb3b3) 12%,
+			var(--agent-conn-card)
+		) !important;
+		border-color: color-mix(
+			in srgb,
+			var(--md-secondary, #ffb3b3) 28%,
+			var(--agent-conn-border-soft)
+		) !important;
+		color: color-mix(
+			in srgb,
+			var(--md-secondary, #ffb3b3) 72%,
+			#e8d0d0
+		) !important;
+	}
+
 	.agent-conn-icon-tile {
-	background: color-mix(in srgb, #fff 10%, transparent) !important;
-	border-color: color-mix(in srgb, #fff 28%, transparent) !important;
-	color: #e8eef4 !important;
-}
+		border: 1px solid var(--agent-conn-border-soft) !important;
+		background: color-mix(
+			in srgb,
+			var(--md-primary) 8%,
+			var(--agent-conn-card)
+		) !important;
+		color: var(--agent-conn-icon) !important;
+	}
 
-html[data-theme='retro'].dark .agent-connections-dialog .agent-conn-close,
-.dark html[data-theme='retro'] .agent-connections-dialog .agent-conn-close {
-	border: 1px solid var(--agent-conn-border-strong) !important;
-	background: var(--agent-conn-raised) !important;
-	color: var(--agent-conn-ink) !important;
-	box-shadow: var(--agent-conn-shadow) !important;
-	--tw-shadow: 2px 2px 0 #080a0d !important;
-}
+	.agent-conn-host--selected .agent-conn-icon-tile {
+		color: var(--agent-conn-accent) !important;
+		border-color: color-mix(
+			in srgb,
+			var(--md-primary) 35%,
+			var(--agent-conn-border-soft)
+		) !important;
+	}
 
-html[data-theme='retro'].dark .agent-connections-dialog .agent-conn-close:hover,
-.dark
-	html[data-theme='retro']
-	.agent-connections-dialog
-	.agent-conn-close:hover {
-	background: color-mix(
-		in srgb,
-		var(--md-primary) 14%,
-		var(--agent-conn-raised)
-	) !important;
-	border-color: color-mix(
-		in srgb,
-		var(--md-primary) 45%,
-		var(--agent-conn-border-strong)
-	) !important;
-}
+	.agent-conn-host {
+		border: 1px solid var(--agent-conn-border-soft) !important;
+		background: var(--agent-conn-card) !important;
+		box-shadow: var(--agent-conn-shadow) !important;
+	}
 
-html[data-theme='retro'].dark [data-testid='agent-connections-modal'],
-.dark html[data-theme='retro'] [data-testid='agent-connections-modal'] {
-	background: var(--agent-conn-page) !important;
-}
+	.agent-conn-host:hover {
+		background: color-mix(
+			in srgb,
+			var(--md-primary) 6%,
+			var(--agent-conn-card)
+		) !important;
+		border-color: color-mix(
+			in srgb,
+			var(--md-primary) 28%,
+			var(--agent-conn-border-soft)
+		) !important;
+	}
 
-html[data-theme='retro'].dark .agent-conn-sidebar,
-.dark html[data-theme='retro'] .agent-conn-sidebar {
-	background: var(--agent-conn-sidebar-bg) !important;
-	border-color: var(--agent-conn-divider-color) !important;
-	border-right-width: 1px !important;
-}
+	.agent-conn-host--selected {
+		border-color: var(--agent-conn-border-soft) !important;
+		background: var(--agent-conn-selected-bg) !important;
+		box-shadow:
+			var(--agent-conn-shadow),
+			inset 3px 0 0 var(--agent-conn-accent) !important;
+	}
 
-html[data-theme='retro'].dark .agent-conn-detail,
-.dark html[data-theme='retro'] .agent-conn-detail {
-	background: var(--agent-conn-page) !important;
-}
+	.agent-conn-host--selected:active {
+		box-shadow:
+			var(--agent-conn-shadow),
+			inset 3px 0 0 var(--agent-conn-accent) !important;
+	}
 
-html[data-theme='retro'].dark .agent-conn-sidebar-head h3,
-.dark html[data-theme='retro'] .agent-conn-sidebar-head h3,
-html[data-theme='retro'].dark .agent-conn-title,
-.dark html[data-theme='retro'] .agent-conn-title,
-html[data-theme='retro'].dark .agent-conn-host-name,
-.dark html[data-theme='retro'] .agent-conn-host-name,
-html[data-theme='retro'].dark .agent-conn-remote-title,
-.dark html[data-theme='retro'] .agent-conn-remote-title,
-html[data-theme='retro'].dark .agent-conn-advanced-summary,
-.dark html[data-theme='retro'] .agent-conn-advanced-summary {
-	color: var(--agent-conn-ink) !important;
-}
+	.agent-conn-status-dot--online {
+		background: #3d8f52 !important;
+		border-color: color-mix(in srgb, #3d8f52 50%, #1a2420) !important;
+	}
 
-html[data-theme='retro'].dark .agent-conn-muted,
-.dark html[data-theme='retro'] .agent-conn-muted {
-	color: var(--agent-conn-muted) !important;
-}
+	.agent-conn-section {
+		border-bottom-color: var(--agent-conn-divider-color) !important;
+	}
 
-html[data-theme='retro'].dark .agent-conn-add,
-.dark html[data-theme='retro'] .agent-conn-add {
-	border: 1px solid var(--agent-conn-border-strong) !important;
-	background: var(--agent-conn-card) !important;
-	color: var(--agent-conn-ink) !important;
-	box-shadow: var(--agent-conn-shadow) !important;
-	--tw-shadow: 2px 2px 0 #080a0d !important;
-}
+	.agent-conn-unlock {
+		border: none !important;
+		background: var(--agent-conn-unlock-bg) !important;
+		box-shadow: var(--agent-conn-shadow) !important;
+	}
 
-html[data-theme='retro'].dark .agent-conn-badge,
-.dark html[data-theme='retro'] .agent-conn-badge {
-	border-width: 1px !important;
-	border-color: var(--agent-conn-border-soft) !important;
-}
+	.agent-conn-unlock-actions {
+		border-top-color: var(--agent-conn-divider-color) !important;
+	}
 
-html[data-theme='retro'].dark .agent-conn-badge--active,
-.dark html[data-theme='retro'] .agent-conn-badge--active {
-	background: color-mix(in srgb, #2f9e44 42%, #1a2420) !important;
-	border-color: color-mix(in srgb, #2f9e44 35%, var(--agent-conn-border-soft)) !important;
-	color: #9ddeab !important;
-}
+	.agent-conn-pin-input [data-slot='base'] {
+		border: 1px solid var(--agent-conn-border-strong) !important;
+		background: var(--agent-conn-input-bg) !important;
+		color: var(--agent-conn-ink) !important;
+	}
 
-html[data-theme='retro'].dark .agent-conn-badge--online,
-.dark html[data-theme='retro'] .agent-conn-badge--online {
-	background: color-mix(in srgb, #2f9e44 16%, var(--agent-conn-card)) !important;
-	border-color: color-mix(in srgb, #2f9e44 30%, var(--agent-conn-border-soft)) !important;
-	color: #8fd19e !important;
-}
+	.agent-conn-pin-input [data-slot='base']:focus-within {
+		border-color: color-mix(
+			in srgb,
+			var(--md-primary) 70%,
+			var(--agent-conn-border-strong)
+		) !important;
+		border-width: 2px !important;
+	}
 
-html[data-theme='retro'].dark .agent-conn-badge--locked,
-.dark html[data-theme='retro'] .agent-conn-badge--locked {
-	background: color-mix(
-		in srgb,
-		var(--md-secondary, #ffb3b3) 12%,
-		var(--agent-conn-card)
-	) !important;
-	border-color: color-mix(
-		in srgb,
-		var(--md-secondary, #ffb3b3) 28%,
-		var(--agent-conn-border-soft)
-	) !important;
-	color: color-mix(
-		in srgb,
-		var(--md-secondary, #ffb3b3) 72%,
-		#e8d0d0
-	) !important;
-}
+	.agent-conn-pin-input input {
+		color: var(--agent-conn-ink) !important;
+	}
 
-html[data-theme='retro'].dark .agent-conn-icon-tile,
-.dark html[data-theme='retro'] .agent-conn-icon-tile {
-	border: 1px solid var(--agent-conn-border-soft) !important;
-	background: color-mix(
-		in srgb,
-		var(--md-primary) 8%,
-		var(--agent-conn-card)
-	) !important;
-	color: var(--agent-conn-icon) !important;
-}
+	.agent-conn-pin-input input::placeholder {
+		color: color-mix(in srgb, var(--agent-conn-muted) 85%, transparent) !important;
+	}
 
-html[data-theme='retro'].dark .agent-conn-host--selected .agent-conn-icon-tile,
-.dark
-	html[data-theme='retro']
-	.agent-conn-host--selected
-	.agent-conn-icon-tile {
-	color: var(--agent-conn-accent) !important;
-	border-color: color-mix(
-		in srgb,
-		var(--md-primary) 35%,
-		var(--agent-conn-border-soft)
-	) !important;
-}
+	.agent-conn-pin-input svg,
+	.agent-conn-pin-input .iconify {
+		color: var(--agent-conn-icon) !important;
+	}
 
-html[data-theme='retro'].dark .agent-conn-host,
-.dark html[data-theme='retro'] .agent-conn-host {
-	border: 1px solid var(--agent-conn-border-soft) !important;
-	background: var(--agent-conn-card) !important;
-	box-shadow: var(--agent-conn-shadow) !important;
-}
-
-html[data-theme='retro'].dark .agent-conn-host:hover,
-.dark html[data-theme='retro'] .agent-conn-host:hover {
-	background: color-mix(
-		in srgb,
-		var(--md-primary) 6%,
-		var(--agent-conn-card)
-	) !important;
-	border-color: color-mix(
-		in srgb,
-		var(--md-primary) 28%,
-		var(--agent-conn-border-soft)
-	) !important;
-}
-
-html[data-theme='retro'].dark .agent-conn-host--selected,
-.dark html[data-theme='retro'] .agent-conn-host--selected {
-	border-color: var(--agent-conn-border-soft) !important;
-	background: var(--agent-conn-selected-bg) !important;
-	box-shadow:
-		var(--agent-conn-shadow),
-		inset 3px 0 0 var(--agent-conn-accent) !important;
-}
-
-html[data-theme='retro'].dark .agent-conn-host--selected:active,
-.dark html[data-theme='retro'] .agent-conn-host--selected:active {
-	box-shadow:
-		var(--agent-conn-shadow),
-		inset 3px 0 0 var(--agent-conn-accent) !important;
-}
-
-html[data-theme='retro'].dark .agent-conn-status-dot--online,
-.dark html[data-theme='retro'] .agent-conn-status-dot--online {
-	background: #3d8f52 !important;
-	border-color: color-mix(in srgb, #3d8f52 50%, #1a2420) !important;
-}
-
-html[data-theme='retro'].dark .agent-conn-section,
-.dark html[data-theme='retro'] .agent-conn-section {
-	border-bottom-color: var(--agent-conn-divider-color) !important;
-}
-
-html[data-theme='retro'].dark .agent-conn-unlock,
-.dark html[data-theme='retro'] .agent-conn-unlock {
-	border: none !important;
-	background: var(--agent-conn-unlock-bg) !important;
-	box-shadow: var(--agent-conn-shadow) !important;
-}
-
-html[data-theme='retro'].dark .agent-conn-unlock-actions,
-.dark html[data-theme='retro'] .agent-conn-unlock-actions {
-	border-top-color: var(--agent-conn-divider-color) !important;
-}
-
-html[data-theme='retro'].dark .agent-conn-pin-input [data-slot='base'],
-.dark html[data-theme='retro'] .agent-conn-pin-input [data-slot='base'] {
-	border: 1px solid var(--agent-conn-border-strong) !important;
-	background: var(--agent-conn-input-bg) !important;
-	color: var(--agent-conn-ink) !important;
-}
-
-html[data-theme='retro'].dark
-	.agent-conn-pin-input
-	[data-slot='base']:focus-within,
-.dark
-	html[data-theme='retro']
-	.agent-conn-pin-input
-	[data-slot='base']:focus-within {
-	border-color: color-mix(
-		in srgb,
-		var(--md-primary) 70%,
-		var(--agent-conn-border-strong)
-	) !important;
-	border-width: 2px !important;
-}
-
-html[data-theme='retro'].dark .agent-conn-pin-input input,
-.dark html[data-theme='retro'] .agent-conn-pin-input input {
-	color: var(--agent-conn-ink) !important;
-}
-
-html[data-theme='retro'].dark .agent-conn-pin-input input::placeholder,
-.dark html[data-theme='retro'] .agent-conn-pin-input input::placeholder {
-	color: color-mix(in srgb, var(--agent-conn-muted) 85%, transparent) !important;
-}
-
-html[data-theme='retro'].dark .agent-conn-pin-input svg,
-html[data-theme='retro'].dark .agent-conn-pin-input .iconify,
-.dark html[data-theme='retro'] .agent-conn-pin-input svg,
-.dark html[data-theme='retro'] .agent-conn-pin-input .iconify {
-	color: var(--agent-conn-icon) !important;
-}
-
-html[data-theme='retro'].dark .agent-conn-primary-btn,
-html[data-theme='retro'].dark
-	.agent-connections-dialog
 	.agent-conn-primary-btn,
-.dark html[data-theme='retro'] .agent-conn-primary-btn,
-.dark
-	html[data-theme='retro']
-	.agent-connections-dialog
-	.agent-conn-primary-btn {
-	border: 1px solid color-mix(in srgb, var(--agent-conn-btn) 70%, #080a0d) !important;
-	background: var(--agent-conn-btn) !important;
-	color: #e8eef4 !important;
-	box-shadow: var(--agent-conn-shadow) !important;
-	--tw-shadow: 2px 2px 0 #080a0d !important;
-}
+	.agent-connections-dialog .agent-conn-primary-btn {
+		border: 1px solid color-mix(in srgb, var(--agent-conn-btn) 70%, #080a0d) !important;
+		background: var(--agent-conn-btn) !important;
+		color: #e8eef4 !important;
+		box-shadow: var(--agent-conn-shadow) !important;
+		--tw-shadow: 2px 2px 0 #080a0d !important;
+	}
 
-html[data-theme='retro'].dark .agent-conn-primary-btn:hover,
-html[data-theme='retro'].dark
-	.agent-connections-dialog
 	.agent-conn-primary-btn:hover,
-.dark html[data-theme='retro'] .agent-conn-primary-btn:hover,
-.dark
-	html[data-theme='retro']
-	.agent-connections-dialog
-	.agent-conn-primary-btn:hover {
-	background: var(--agent-conn-btn-hover) !important;
-	border-color: color-mix(
-		in srgb,
-		var(--md-primary) 55%,
-		#080a0d
-	) !important;
-}
+	.agent-connections-dialog .agent-conn-primary-btn:hover {
+		background: var(--agent-conn-btn-hover) !important;
+		border-color: color-mix(
+			in srgb,
+			var(--md-primary) 55%,
+			#080a0d
+		) !important;
+	}
 
-html[data-theme='retro'].dark .agent-conn-forget,
-.dark html[data-theme='retro'] .agent-conn-forget {
-	border: 1px solid color-mix(in srgb, var(--md-error) 40%, var(--agent-conn-border-soft)) !important;
-	background: var(--agent-conn-card) !important;
-	box-shadow: var(--agent-conn-shadow) !important;
-	--tw-shadow: 2px 2px 0 #080a0d !important;
-}
+	.agent-conn-forget {
+		border: 1px solid color-mix(in srgb, var(--md-error) 40%, var(--agent-conn-border-soft)) !important;
+		background: var(--agent-conn-card) !important;
+		box-shadow: var(--agent-conn-shadow) !important;
+		--tw-shadow: 2px 2px 0 #080a0d !important;
+	}
 
-html[data-theme='retro'].dark .agent-conn-notice,
-.dark html[data-theme='retro'] .agent-conn-notice {
-	border: 1px solid var(--agent-conn-border-soft) !important;
-	background: var(--agent-conn-notice-bg) !important;
-}
+	.agent-conn-notice {
+		border: 1px solid var(--agent-conn-border-soft) !important;
+		background: var(--agent-conn-notice-bg) !important;
+	}
 
-html[data-theme='retro'].dark .agent-conn-notice-icon,
-.dark html[data-theme='retro'] .agent-conn-notice-icon {
-	color: var(--agent-conn-icon) !important;
-}
+	.agent-conn-notice-icon {
+		color: var(--agent-conn-icon) !important;
+	}
 
-html[data-theme='retro'].dark .agent-conn-sidebar .border-dashed,
-.dark html[data-theme='retro'] .agent-conn-sidebar .border-dashed {
-	border-color: var(--agent-conn-border-soft) !important;
-	background: var(--agent-conn-card) !important;
-}
+	.agent-conn-sidebar .border-dashed {
+		border-color: var(--agent-conn-border-soft) !important;
+		background: var(--agent-conn-card) !important;
+	}
 
-html[data-theme='retro'].dark
-	.agent-conn-sidebar
-	.border:not(.agent-conn-host):not(.agent-conn-add):not(.agent-conn-notice),
-.dark
-	html[data-theme='retro']
-	.agent-conn-sidebar
-	.border:not(.agent-conn-host):not(.agent-conn-add):not(.agent-conn-notice) {
-	border-color: var(--agent-conn-border-soft) !important;
+	.agent-conn-sidebar .border:not(.agent-conn-host):not(.agent-conn-add):not(.agent-conn-notice) {
+		border-color: var(--agent-conn-border-soft) !important;
+	}
 }
 
 /*

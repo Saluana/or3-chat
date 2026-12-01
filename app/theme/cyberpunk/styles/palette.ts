@@ -1,3 +1,5 @@
+import { selectorStyles } from '../../_shared/selector-styles';
+
 /** Command palette overrides: angular frame, neon glow, mono labels. */
 const paletteActionButton = {
     color: 'neutral' as const,
@@ -31,28 +33,20 @@ export const paletteOverrides = {
     'button#command-palette.secondary-action': paletteActionButton,
 };
 
-export const paletteCssSelectors = {
+export const paletteCssSelectors = selectorStyles({
     '.or3-palette-chip': {
-        style: {
-            borderRadius: 'var(--md-border-radius)',
-            textTransform: 'uppercase',
-            letterSpacing: '0.08em',
-        },
+        borderRadius: 'var(--md-border-radius)',
+        textTransform: 'uppercase',
+        letterSpacing: '0.08em',
     },
     '.or3-palette-option-icon': {
-        style: {
-            borderRadius: 'var(--md-border-radius)',
-        },
+        borderRadius: 'var(--md-border-radius)',
     },
     '.or3-palette-listbox [aria-selected="true"]': {
-        style: {
-            boxShadow: 'inset 0 0 12px color-mix(in srgb, var(--md-primary) 22%, transparent)',
-        },
+        boxShadow: 'inset 0 0 12px color-mix(in srgb, var(--md-primary) 22%, transparent)',
     },
     '.or3-palette-footer': {
-        style: {
-            textTransform: 'uppercase',
-            letterSpacing: '0.06em',
-        },
+        textTransform: 'uppercase',
+        letterSpacing: '0.06em',
     },
-};
+});

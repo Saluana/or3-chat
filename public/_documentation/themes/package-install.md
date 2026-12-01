@@ -53,7 +53,8 @@ bun run theme:validate ocean-theme
 bun run theme:build-css
 ```
 
-The second command is needed for `cssSelectors.style`. Configuration validation
+The second command exports `cssSelectors.style` for inspection. The host also
+generates these files during development and production builds. Configuration validation
 is not TypeScript checking or UI conformance. For trusted changes, run the host's
 appropriate typecheck and affected behavioral checks as well. Repeat the
 [tutorial's appearance checks](/documentation/themes/first-theme#3-verify-the-appearance)

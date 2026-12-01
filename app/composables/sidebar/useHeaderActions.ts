@@ -16,12 +16,10 @@ import { computed } from 'vue';
 import type { ComputedRef } from 'vue';
 import type { RouteLocationNormalizedLoaded } from 'vue-router';
 import type { ChromeActionColor } from './useSidebarSections';
-import { createRegistry } from '../_registry';
 import type { RegistryItem } from '../_registry';
 import type { PluginGatePolicy } from '~~/shared/plugins/access-policy';
 import { getPluginGateDecision } from '~/utils/plugins/access-gate';
-import { getContributionSurfaceSelection } from '~/composables/plugins/contribution-surface-selection';
-import { getContributionSurfaceKernel } from '~/composables/plugins/contribution-surface-kernel';
+import { createSelectedRegistry } from '~/utils/plugins/selected-registry';
 
 /**
  * `HeaderActionContext`
@@ -120,18 +118,9 @@ const DEFAULT_ORDER = 200;
  *
  * Ensures actions persist across component instances.
  */
-const registry = createRegistry<HeaderAction>('__or3HeaderActionsRegistry');
-const v2Kernel = getContributionSurfaceKernel<HeaderAction>('header-actions', {
-    getId: (action) => action.id,
-    normalize: (action) => Object.freeze({ ...action }),
-    compare: (left, right) =>
-        (left.order ?? DEFAULT_ORDER) - (right.order ?? DEFAULT_ORDER) ||
-        left.id.localeCompare(right.id),
-});
-
-function useV2Surface(): boolean {
-    return getContributionSurfaceSelection().isSelected('header-actions');
-}
+const registry = createSelectedRegistry<HeaderAction>(
+    'header-actions', '__or3HeaderActionsRegistry',
+);
 
 /**
  * `registerHeaderAction`
@@ -149,7 +138,7 @@ function useV2Surface(): boolean {
  * - Does not validate action payload beyond the registry behavior
  */
 export function registerHeaderAction(action: HeaderAction) {
-    return useV2Surface() ? v2Kernel.registry.registerLegacy({ value: action }) : registry.register(action);
+    return registry.register(action);
 }
 
 /**
@@ -168,8 +157,7 @@ export function registerHeaderAction(action: HeaderAction) {
  * - Does not run teardown callbacks
  */
 export function unregisterHeaderAction(id: string) {
-    if (useV2Surface()) v2Kernel.registry.unregisterLegacy(id);
-    else registry.unregister(id);
+    registry.unregister(id);
 }
 
 /**
@@ -190,7 +178,7 @@ export function unregisterHeaderAction(id: string) {
 export function useHeaderActions(
     context: () => HeaderActionContext = () => ({})
 ): ComputedRef<HeaderActionEntry[]> {
-    const items = useV2Surface() ? v2Kernel.items : registry.useItems();
+    const items = registry.useItems();
     return computed(() => {
         const ctx = context();
         return items.value
@@ -225,5 +213,5 @@ export function useHeaderActions(
  * - Does not reflect visibility or ordering in the UI
  */
 export function listRegisteredHeaderActionIds(): string[] {
-    return useV2Surface() ? [...v2Kernel.registry.listLegacyIds()] : registry.listIds();
+    return registry.listIds();
 }

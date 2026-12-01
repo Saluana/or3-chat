@@ -4,7 +4,7 @@ import {
     sendRedirect,
 } from 'h3';
 import { useRuntimeConfig } from '#imports';
-import { isAdminEnabled } from '../utils/admin/is-admin-enabled';
+import { requireAdminEnabled } from '../utils/admin/is-admin-enabled';
 import { resolveAdminRequestContext } from '../admin/context';
 import { requireAllowedAdminHost } from '../utils/security/admin-host-allowlist';
 
@@ -13,7 +13,7 @@ import { requireAllowedAdminHost } from '../utils/security/admin-host-allowlist'
  *
  * Purpose:
  * Protects the admin UI surface by gating admin routes behind:
- * - An enablement flag (`isAdminEnabled`)
+ * - An enablement flag (`requireAdminEnabled`)
  * - An optional host allowlist (supports reverse proxy deployments)
  * - A resolved admin session (`resolveAdminRequestContext`)
  *
@@ -138,9 +138,7 @@ export default defineEventHandler(async (event) => {
     }
 
     // Check if admin is enabled - 404 if not
-    if (!isAdminEnabled(event)) {
-        throw createError({ statusCode: 404, statusMessage: 'Not Found' });
-    }
+    requireAdminEnabled(event);
 
     // Check allowed hosts
     requireAllowedAdminHost(event, adminConfig?.allowedHosts, config.security.proxy);

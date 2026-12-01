@@ -147,6 +147,7 @@ import {
 import { useThemeOverrides } from '~/composables/useThemeResolver';
 import { useIcon } from '~/composables/useIcon';
 import { buildThemeOverrideProps } from '~/composables/ui/themeOverrideProps';
+import { isBrowser } from '~/utils/env';
 
 // selectTitle: a just-created prompt's fallback title is selected, so typing names it.
 const props = defineProps<{ promptId: string; selectTitle?: boolean }>();
@@ -278,8 +279,8 @@ function emitContent() {
 
 const defaultContent = { type: 'doc', content: [] };
 
-async function ensureEditor(content?: any) {
-    if (!import.meta.client) return;
+function ensureEditor(content?: any) {
+    if (!isBrowser()) return;
     if (editor.value) {
         if (content) {
             editor.value.commands.setContent(content || defaultContent, {
@@ -288,7 +289,6 @@ async function ensureEditor(content?: any) {
         }
         return;
     }
-    await nextTick();
     try {
         editor.value = new Editor({
             extensions: [
@@ -315,9 +315,9 @@ async function ensureEditor(content?: any) {
 
 watch(
     record,
-    async (rec) => {
+    (rec) => {
         if (!rec) return;
-        await ensureEditor(rec.content || defaultContent);
+        ensureEditor(rec.content || defaultContent);
     },
     { immediate: true }
 );
@@ -331,7 +331,7 @@ async function selectNewTitle() {
 }
 
 onMounted(async () => {
-    await ensureEditor(defaultContent);
+    ensureEditor(defaultContent);
     await load(props.promptId);
     await selectNewTitle();
 });

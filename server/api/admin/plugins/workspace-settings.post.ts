@@ -4,6 +4,7 @@
  * Purpose:
  * Updates configuration values for a plugin.
  */
+import { parseAdminInput } from '../../../admin/input';
 import { defineEventHandler, readBody, createError } from 'h3';
 import { z } from 'zod';
 import { requireAdminApiContext } from '../../../admin/api';
@@ -38,31 +39,25 @@ export default defineEventHandler(async (event) => {
         allowWorkspaceAdmin: true,
     });
 
-    const body = BodySchema.safeParse(await readBody(event));
-    if (!body.success) {
-        throw createError({ statusCode: 400, statusMessage: 'Invalid request' });
-    }
+    const body = parseAdminInput(BodySchema, await readBody(event));
 
     const workspaceId = resolveAdminWorkspaceTarget(
         context,
-        body.data.workspaceId
+        body.workspaceId
     );
 
     const store = getWorkspaceSettingsStore(event);
-    const maybeAccess = body.data.settings.access;
+    const maybeAccess = body.settings.access;
     if (maybeAccess !== undefined) {
-        const parsedAccess = StrictPluginGatePolicySchema.safeParse(maybeAccess);
-        if (!parsedAccess.success) {
-            throw createError({ statusCode: 400, statusMessage: 'Invalid request' });
-        }
+        parseAdminInput(StrictPluginGatePolicySchema, maybeAccess);
     }
 
     try {
         await setPluginSettings(
             store,
             workspaceId,
-            body.data.pluginId,
-            body.data.settings
+            body.pluginId,
+            body.settings
         );
     } catch {
         throw createError({ statusCode: 400, statusMessage: 'Invalid settings' });

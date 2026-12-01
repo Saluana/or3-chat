@@ -1,62 +1,8 @@
 import { useRuntimeConfig } from '#imports';
 import type { ResolvedOr3Config } from '../../types/or3-config';
+import { createDefaultOr3Config } from '../../shared/config/app-defaults';
 
-const FALLBACK_OR3_CONFIG: ResolvedOr3Config = {
-    site: {
-        name: 'OR3',
-        description: '',
-        logoUrl: '',
-        faviconUrl: '',
-        defaultTheme: 'blank',
-        disabledThemes: [],
-    },
-    features: {
-        workflows: {
-            enabled: true,
-            editor: true,
-            slashCommands: true,
-            execution: true,
-        },
-        documents: {
-            enabled: true,
-        },
-        backup: {
-            enabled: true,
-        },
-        mentions: {
-            enabled: true,
-            documents: true,
-            conversations: true,
-        },
-        dashboard: {
-            enabled: true,
-        },
-        workspaceTabs: {
-            enabled: true,
-        },
-    },
-    limits: {
-        maxFileSizeBytes: 20 * 1024 * 1024,
-        maxCloudFileSizeBytes: 100 * 1024 * 1024,
-        maxFilesPerMessage: 10,
-        localStorageQuotaMB: null,
-    },
-    ui: {
-        defaultPaneCount: 1,
-        maxPanes: 4,
-        sidebarCollapsedByDefault: false,
-    },
-    extensions: {
-        plugins: {
-            modules: [],
-            defaultEnabled: [],
-        },
-    },
-    legal: {
-        termsUrl: '',
-        privacyUrl: '',
-    },
-};
+const FALLBACK_OR3_CONFIG = createDefaultOr3Config();
 
 function parsePositiveNumber(value: unknown): number | undefined {
     const parsed = Number(value);

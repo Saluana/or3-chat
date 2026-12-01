@@ -1,41 +1,22 @@
 #!/usr/bin/env node
-import { spawn } from 'node:child_process';
+import { checkRegistryVersion, requireExactVersion } from './first-party-registry.mjs';
 import { access, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
 const root = process.cwd();
 const requireLocks = process.argv.includes('--require-locks');
 const verifyRegistry = process.argv.includes('--registry');
-const rootManifest = JSON.parse(
-    await readFile(resolve(root, 'package.json'), 'utf8')
-);
-const creatorManifest = JSON.parse(
-    await readFile(
-        resolve(root, 'packages/create-or3-chat/package.json'),
-        'utf8'
-    )
-);
-const templateManifest = JSON.parse(
-    await readFile(
-        resolve(root, 'packages/create-or3-chat/dist/template/package.json'),
-        'utf8'
-    )
-);
-const templateRelease = JSON.parse(
-    await readFile(
-        resolve(root, 'packages/create-or3-chat/dist/template/or3-release.json'),
-        'utf8'
-    )
-);
-const qualifiedFirstPartyVersions = JSON.parse(
-    await readFile(
-        resolve(
-            root,
-            'packages/create-or3-chat/first-party-versions.json'
-        ),
-        'utf8'
-    )
-);
+async function readJson(path) {
+    return JSON.parse(await readFile(resolve(root, path), 'utf8'));
+}
+
+const creatorDir = 'packages/create-or3-chat';
+const templateDir = `${creatorDir}/dist/template`;
+const rootManifest = await readJson('package.json');
+const creatorManifest = await readJson(`${creatorDir}/package.json`);
+const templateManifest = await readJson(`${templateDir}/package.json`);
+const templateRelease = await readJson(`${templateDir}/or3-release.json`);
+const qualifiedFirstPartyVersions = await readJson(`${creatorDir}/first-party-versions.json`);
 
 if (
     rootManifest.version !== templateManifest.version
@@ -67,11 +48,7 @@ if (
 
 const registryDependencies = Object.entries(qualifiedFirstPartyVersions);
 for (const [name, version] of registryDependencies) {
-    if (!/^\d+\.\d+\.\d+(?:[-+].+)?$/.test(String(version))) {
-        throw new Error(
-            `First-party dependency ${name} must use an exact published version, got ${version}.`
-        );
-    }
+    requireExactVersion(name, version);
     if (
         name in templateManifest.dependencies &&
         templateManifest.dependencies[name] !== version
@@ -111,42 +88,14 @@ for (const [section, entries] of Object.entries({
 
 if (requireLocks) {
     await access(
-        resolve(root, 'packages/create-or3-chat/dist/template/package-lock.json')
+        resolve(root, templateDir, 'package-lock.json')
     );
-    await access(resolve(root, 'packages/create-or3-chat/dist/template/bun.lock'));
-}
-
-function npmView(name, version) {
-    return new Promise((resolvePromise, rejectPromise) => {
-        const child = spawn('npm', ['view', `${name}@${version}`, 'version'], {
-            stdio: ['ignore', 'pipe', 'pipe'],
-        });
-        let stdout = '';
-        let stderr = '';
-        child.stdout.on('data', (chunk) => {
-            stdout += String(chunk);
-        });
-        child.stderr.on('data', (chunk) => {
-            stderr += String(chunk);
-        });
-        child.once('error', rejectPromise);
-        child.once('exit', (code) => {
-            if (code === 0 && stdout.trim() === version) {
-                resolvePromise();
-            } else {
-                rejectPromise(
-                    new Error(
-                        `Missing registry dependency ${name}@${version}: ${stderr.trim() || stdout.trim()}`
-                    )
-                );
-            }
-        });
-    });
+    await access(resolve(root, templateDir, 'bun.lock'));
 }
 
 if (verifyRegistry) {
     for (const [name, version] of registryDependencies) {
-        await npmView(name, version);
+        await checkRegistryVersion(name, version);
     }
 }
 

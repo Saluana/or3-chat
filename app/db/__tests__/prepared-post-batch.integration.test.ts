@@ -134,6 +134,17 @@ async function expectNoBatchRows(db: Or3DB, hashes = [HASH_A, HASH_B]): Promise<
 describe('prepared post batch (fake-indexeddb emulated Dexie)', () => {
     let db: Or3DB;
 
+    function commitBatch(posts: Post[], overrides: Partial<Pick<
+        Parameters<typeof commitPreparedPostBatch>[0], 'expected' | 'assertCurrent'
+    >> = {}) {
+        return commitPreparedPostBatch({
+            db, posts, assertCurrent: () => undefined,
+            expected: { id: ROOT_ID, content: null },
+            immutableIds: [CONTENT_ID, REVISION_ID],
+            ...overrides,
+        });
+    }
+
     beforeEach(async () => {
         hooksMock.doAction.mockClear();
         hooksMock.applyFilters.mockClear();
@@ -156,13 +167,7 @@ describe('prepared post batch (fake-indexeddb emulated Dexie)', () => {
         const batch = preparedBatch();
         await seed(db, { hashes: [HASH_A, HASH_B] });
 
-        await commitPreparedPostBatch({
-            db,
-            assertCurrent: () => undefined,
-            expected: { id: ROOT_ID, content: null },
-            posts: batch.posts,
-            immutableIds: [CONTENT_ID, REVISION_ID],
-        });
+        await commitBatch(batch.posts);
 
         expect(await db.posts.get(CONTENT_ID)).toMatchObject({
             postType: 'or3-tactics:content',
@@ -201,13 +206,7 @@ describe('prepared post batch (fake-indexeddb emulated Dexie)', () => {
             hashes: [HASH_A, HASH_B],
         });
 
-        await expect(commitPreparedPostBatch({
-            db,
-            assertCurrent: () => undefined,
-            expected: { id: ROOT_ID, content: '{"activeRevisionId":"different"}' },
-            posts: batch.posts,
-            immutableIds: [CONTENT_ID, REVISION_ID],
-        })).rejects.toThrow('STALE_REVISION');
+        await expect(commitBatch(batch.posts, { expected: { id: ROOT_ID, content: '{"activeRevisionId":"different"}' } })).rejects.toThrow('STALE_REVISION');
 
         expect(await db.posts.get(ROOT_ID)).toMatchObject({ content: INITIAL_ROOT_CONTENT });
         await expectNoBatchRows(db);
@@ -216,13 +215,7 @@ describe('prepared post batch (fake-indexeddb emulated Dexie)', () => {
     it('rejects a duplicate immutable content version without changing the current commit', async () => {
         const first = preparedBatch();
         await seed(db, { hashes: [HASH_A, HASH_B] });
-        await commitPreparedPostBatch({
-            db,
-            assertCurrent: () => undefined,
-            expected: { id: ROOT_ID, content: null },
-            posts: first.posts,
-            immutableIds: [CONTENT_ID, REVISION_ID],
-        });
+        await commitBatch(first.posts);
 
         const beforeRoot = await db.posts.get(ROOT_ID);
         const beforeContent = await db.posts.get(CONTENT_ID);
@@ -238,13 +231,7 @@ describe('prepared post batch (fake-indexeddb emulated Dexie)', () => {
             activeRevisionId: REVISION_ID,
             archived: false,
         }));
-        await expect(commitPreparedPostBatch({
-            db,
-            assertCurrent: () => undefined,
-            expected: { id: ROOT_ID, content: beforeRoot!.content },
-            posts: duplicate.posts,
-            immutableIds: [CONTENT_ID, REVISION_ID],
-        })).rejects.toThrow('IMMUTABLE_RECORD');
+        await expect(commitBatch(duplicate.posts, { expected: { id: ROOT_ID, content: beforeRoot!.content } })).rejects.toThrow('IMMUTABLE_RECORD');
 
         expect(await db.posts.get(ROOT_ID)).toEqual(beforeRoot);
         expect(await db.posts.get(CONTENT_ID)).toEqual(beforeContent);
@@ -265,13 +252,7 @@ describe('prepared post batch (fake-indexeddb emulated Dexie)', () => {
         }) as never;
         db.posts.hook('updating', failOnHeadWrite);
         try {
-            await expect(commitPreparedPostBatch({
-                db,
-                assertCurrent: () => undefined,
-                expected: { id: ROOT_ID, content: INITIAL_ROOT_CONTENT },
-                posts: batch.posts,
-                immutableIds: [CONTENT_ID, REVISION_ID],
-            })).rejects.toThrow('INJECTED_HEAD_WRITE');
+            await expect(commitBatch(batch.posts, { expected: { id: ROOT_ID, content: INITIAL_ROOT_CONTENT } })).rejects.toThrow('INJECTED_HEAD_WRITE');
         } finally {
             (db.posts.hook('updating') as {
                 unsubscribe: (listener: typeof failOnHeadWrite) => void;
@@ -300,15 +281,11 @@ describe('prepared post batch (fake-indexeddb emulated Dexie)', () => {
         const batch = preparedBatch();
         let calls = 0;
 
-        await expect(commitPreparedPostBatch({
-            db,
+        await expect(commitBatch(batch.posts, {
             assertCurrent: () => {
                 calls += 1;
                 throw new Error('STALE_CONTEXT_BEFORE');
             },
-            expected: { id: ROOT_ID, content: null },
-            posts: batch.posts,
-            immutableIds: [CONTENT_ID, REVISION_ID],
         })).rejects.toThrow('STALE_CONTEXT_BEFORE');
 
         expect(calls).toBe(1);
@@ -322,15 +299,11 @@ describe('prepared post batch (fake-indexeddb emulated Dexie)', () => {
         await seed(db, { hashes: [HASH_A, HASH_B] });
         let calls = 0;
 
-        await expect(commitPreparedPostBatch({
-            db,
+        await expect(commitBatch(batch.posts, {
             assertCurrent: () => {
                 calls += 1;
                 if (calls === 3) throw new Error('STALE_CONTEXT_DURING');
             },
-            expected: { id: ROOT_ID, content: null },
-            posts: batch.posts,
-            immutableIds: [CONTENT_ID, REVISION_ID],
         })).rejects.toThrow('STALE_CONTEXT_DURING');
 
         expect(calls).toBe(3);

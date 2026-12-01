@@ -59,6 +59,10 @@ export interface SetupValuesScope {
     readonly basePackageDigest?: string | null;
 }
 
+type SetupReadScope = Omit<SetupValuesScope, 'packageDigest'> & {
+    readonly packageDigest?: string | null;
+};
+
 export interface SetupValuesRecord {
     readonly values: Record<string, unknown>;
     readonly revision: number;
@@ -488,47 +492,10 @@ export async function readSetupValuesFor(
     store: WorkspaceSettingsStore,
     workspaceId: string,
     pluginId: string,
-    scope?: {
-        readonly packageDigest?: string | null;
-        readonly operationId?: string | null;
-        /** Currently selected package to seed a new candidate from. */
-        readonly basePackageDigest?: string | null;
-    }
+    scope?: SetupReadScope
 ): Promise<Record<string, unknown>> {
-    const digest = scope?.packageDigest ?? null;
-    if (digest) {
-        if (scope?.operationId) {
-            const operationRaw = await store.get(
-                workspaceId,
-                operationScopedSetupValuesKey(pluginId, digest, scope.operationId)
-            );
-            // An operation-owned document is authoritative even when corrupt,
-            // so a damaged candidate can never silently inherit another value.
-            if (operationRaw !== null) {
-                const scoped = parseScoped(operationRaw);
-                return scoped ? scoped.values : {};
-            }
-        }
-        const currentRaw = await store.get(workspaceId, scopedSetupValuesKey(pluginId, digest));
-        if (currentRaw !== null) {
-            const current = parseScoped(currentRaw);
-            if (current?.operationId !== SETUP_ROLLBACK_MARKER) {
-                return current ? current.values : {};
-            }
-        }
-        const baseDigest = scope?.basePackageDigest ?? null;
-        if (baseDigest && baseDigest !== digest) {
-            const baseRaw = await store.get(
-                workspaceId,
-                scopedSetupValuesKey(pluginId, baseDigest)
-            );
-            if (baseRaw !== null) {
-                const base = parseScoped(baseRaw);
-                return base ? base.values : {};
-            }
-        }
-    }
-    return parseUnscoped(await store.get(workspaceId, setupValuesKey(pluginId)));
+    const snapshot = await readEffectiveSetupSnapshot(store, workspaceId, pluginId, scope, 'values');
+    return snapshot.values;
 }
 
 /**
@@ -542,54 +509,36 @@ export async function readSetupValuesSnapshotFor(
     store: WorkspaceSettingsStore,
     workspaceId: string,
     pluginId: string,
-    scope?: {
-        readonly packageDigest?: string | null;
-        readonly operationId?: string | null;
-        readonly basePackageDigest?: string | null;
-    }
+    scope?: SetupReadScope
 ): Promise<SetupValuesSnapshot> {
-    const digest = scope?.packageDigest ?? null;
-    const operationId = scope?.operationId ?? null;
-    if (digest) {
+    return readEffectiveSetupSnapshot(store, workspaceId, pluginId, scope, 'revision');
+}
+
+async function readEffectiveSetupSnapshot(
+    store: WorkspaceSettingsStore,
+    workspaceId: string,
+    pluginId: string,
+    scope: SetupReadScope | undefined,
+    mode: 'values' | 'revision'
+): Promise<SetupValuesSnapshot> {
+    const packageDigest = scope?.packageDigest;
+    if (packageDigest) {
+        const operationId = scope.operationId ?? null;
         const targetKey = operationId
-            ? operationScopedSetupValuesKey(pluginId, digest, operationId)
-            : scopedSetupValuesKey(pluginId, digest);
-        const targetRaw = await store.get(workspaceId, targetKey);
-        const target = parseScoped(targetRaw);
-        const targetUsable =
-            targetRaw !== null && target?.operationId !== SETUP_ROLLBACK_MARKER;
-        if (targetUsable) {
-            return {
-                values: target ? target.values : {},
-                revision: target?.revision ?? 0,
-            };
+            ? operationScopedSetupValuesKey(pluginId, packageDigest, operationId)
+            : scopedSetupValuesKey(pluginId, packageDigest);
+        const raw = await store.get(workspaceId, targetKey);
+        const target = parseScoped(raw);
+        // Runtime reads treat every existing operation overlay as authoritative.
+        // Revision reads treat a rollback marker as an absent target.
+        const useOverlayValues = operationId && mode === 'values';
+        if (raw !== null && (target?.operationId !== SETUP_ROLLBACK_MARKER || useOverlayValues)) {
+            return { values: target?.values ?? {}, revision: target?.revision ?? 0 };
         }
-        if (operationId) {
-            const retainedRaw = await store.get(
-                workspaceId,
-                scopedSetupValuesKey(pluginId, digest)
-            );
-            const retained = parseScoped(retainedRaw);
-            if (
-                retainedRaw !== null &&
-                retained?.operationId !== SETUP_ROLLBACK_MARKER
-            ) {
-                // Retained configuration for this exact package (for example
-                // after a reinstall); the overlay has no revision yet.
-                return { values: retained ? retained.values : {}, revision: 0 };
-            }
-        }
-        const baseDigest = scope?.basePackageDigest ?? null;
-        if (baseDigest && baseDigest !== digest) {
-            const baseRaw = await store.get(
-                workspaceId,
-                scopedSetupValuesKey(pluginId, baseDigest)
-            );
-            if (baseRaw !== null) {
-                const base = parseScoped(baseRaw);
-                return { values: base ? base.values : {}, revision: 0 };
-            }
-        }
+        return {
+            values: await readWriteBaseValues(store, workspaceId, pluginId, { ...scope, packageDigest }),
+            revision: 0,
+        };
     }
     return {
         values: parseUnscoped(await store.get(workspaceId, setupValuesKey(pluginId))),
@@ -712,11 +661,7 @@ export async function readSetupValues(
     event: H3Event,
     workspaceId: string,
     pluginId: string,
-    scope?: {
-        readonly packageDigest?: string | null;
-        readonly operationId?: string | null;
-        readonly basePackageDigest?: string | null;
-    }
+    scope?: SetupReadScope
 ): Promise<Record<string, unknown>> {
     return await readSetupValuesFor(
         getWorkspaceSettingsStore(event),
@@ -731,11 +676,7 @@ export async function readSetupValuesSnapshot(
     event: H3Event,
     workspaceId: string,
     pluginId: string,
-    scope?: {
-        readonly packageDigest?: string | null;
-        readonly operationId?: string | null;
-        readonly basePackageDigest?: string | null;
-    }
+    scope?: SetupReadScope
 ): Promise<SetupValuesSnapshot> {
     return await readSetupValuesSnapshotFor(
         getWorkspaceSettingsStore(event),
