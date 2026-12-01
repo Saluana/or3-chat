@@ -1,3 +1,4 @@
+import { policyNumber } from '../config/operator-policy';
 /** Provider capacity is a fact; usage is an estimate and the user's maximum is optional. */
 export interface ContextModelMetadata {
     architecture?: { input_modalities?: readonly string[]; output_modalities?: readonly string[]; tokenizer?: string };
@@ -45,7 +46,7 @@ export type ContextAdmission =
  * that size, some of which then refuse tool histories (Kimi K2.5 at 235,929
  * tokens). An explicit allowance may still use the whole window.
  */
-export const DEFAULT_REPLY_ALLOWANCE_TOKENS = 65_536;
+export const DEFAULT_REPLY_ALLOWANCE_TOKENS = policyNumber('chat.generation.defaultReplyMaxTokens', 65536);
 
 function positiveInteger(value: unknown): number | null {
     return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : null;

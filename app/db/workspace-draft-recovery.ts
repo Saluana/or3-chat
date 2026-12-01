@@ -1,3 +1,4 @@
+import { policyNumber } from '../../shared/config/operator-policy';
 import type { Or3DB, WorkspaceDraftVersionRow, WorkspaceTabDraftRow } from './client';
 import type { PersistedWorkspaceTabDraft } from '~/components/chat/chat-input/types';
 import { newId } from './util';
@@ -6,7 +7,7 @@ export interface DraftBaseline {
     canonical: WorkspaceTabDraftRow | null;
     state: WorkspaceDraftVersionRow | null;
 }
-const MAX_VERSIONS = 200;
+const MAX_VERSIONS = policyNumber('chat.draftRecovery.maxVersionsPerAccount', 200);
 export class DraftVersionCapacityError extends Error {
     constructor() {
         super('Saved draft versions are full. Review and explicitly discard unneeded versions, then retry.');

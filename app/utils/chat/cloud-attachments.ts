@@ -1,3 +1,4 @@
+import { maxChatReferenceBytes } from '~~/shared/chat/attachment-limits';
 import { CLOUD_MUTATION_INTENT } from '~~/shared/sync/types';
 import { getCachedSessionContext } from '~/composables/auth/useSessionContext';
 import { captureChatMediaScope } from '~/utils/chat/media-scope';
@@ -5,7 +6,7 @@ import { computeHashHex } from '~/utils/hash';
 import type { OpenRouterRequestBody } from './openrouter-request';
 
 const MIN_REFERENCE_BYTES = 32 * 1024;
-const MAX_REFERENCE_BYTES = 16 * 1024 * 1024;
+const MAX_REFERENCE_BYTES = maxChatReferenceBytes;
 const MAX_REFERENCES = 32;
 
 /** Replace only preflight-confirmed, locally hydrated originals on the Cloud route. */

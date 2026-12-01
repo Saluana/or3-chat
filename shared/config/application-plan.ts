@@ -313,20 +313,20 @@ export function buildApplicationPlan(input: {
             enabled: effectiveStorageEnabled,
             provider: or3CloudConfig.storage.provider,
             allowedMimeTypes:
-                or3CloudConfig.storage.allowedMimeTypes ?? undefined,
+                or3CloudConfig.storage.allowedMimeTypes ?? [],
             allowAnyFileType: or3CloudConfig.storage.allowAnyFileType ?? true,
             workspaceQuotaBytes:
                 or3CloudConfig.storage.workspaceQuotaBytes !== undefined
                     ? String(or3CloudConfig.storage.workspaceQuotaBytes)
-                    : undefined,
+                    : '',
             gcRetentionSeconds:
                 or3CloudConfig.storage.gcRetentionSeconds !== undefined
                     ? String(or3CloudConfig.storage.gcRetentionSeconds)
-                    : undefined,
+                    : '',
             gcCooldownMs:
                 or3CloudConfig.storage.gcCooldownMs !== undefined
                     ? String(or3CloudConfig.storage.gcCooldownMs)
-                    : undefined,
+                    : '',
         },
         limits: limitsConfig,
         branding: brandingConfig,
@@ -523,7 +523,7 @@ export function buildApplicationPlan(input: {
                     localStorageQuotaMB:
                         or3Config.limits.localStorageQuotaMB !== null
                             ? String(or3Config.limits.localStorageQuotaMB)
-                            : undefined,
+                            : '',
                 },
                 ui: {
                     defaultPaneCount: or3Config.ui.defaultPaneCount,

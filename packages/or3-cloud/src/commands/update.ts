@@ -6,14 +6,14 @@ import { createBackup } from '../backup/create';
 import { assertBackupSourceProfile, assertSupportedBackupProfile } from '../backup/references';
 import { restoreBackupData, restoreGenerationIdentities } from '../backup/restore';
 import {
-  BACKUP_RETENTION_KEEP,
+  backupRetentionKeep,
   planRetention,
   pruneBackups,
   type PruneResult,
   retentionProtectedIds,
 } from '../backup/retention';
 import { boolFlag, type Flags, stringFlag } from '../cli/args';
-import { copyAssets, installedManagedAssetChecksums, managedAssetNames } from '../deployment/assets';
+import { assertManagedOperatorConfig, copyAssets, installedManagedAssetChecksums, managedAssetNames } from '../deployment/assets';
 import {
   assertKnownStateSchema,
   type CheckResult,
@@ -149,19 +149,33 @@ export async function assessUpdate(
   checks.push({ code: 'image-pull', status: 'deferred', detail: 'The target image pull and architecture/provenance checks run at execution time.' });
   checks.push({ code: 'fresh-snapshot', status: 'deferred', detail: 'A fresh authenticated snapshot is created at execution time.' });
 
-  // Retention plan: show what automatic pruning would keep/remove/preserve.
+  let keep: number | undefined;
+  try {
+    await assertManagedOperatorConfig(directory, observation.env ?? {});
+    keep = backupRetentionKeep(directory);
+  } catch (error) {
+    findings.push({
+      code: 'operator-config-invalid',
+      severity: 'blocker',
+      message: redact(error instanceof Error ? error.message : String(error), secretValues(observation.env ?? {})),
+    });
+  }
+  // Invalid settings make retention non-executable; report all backups as kept.
   const plan = planRetention(
     observation.backups?.entries ?? [],
-    BACKUP_RETENTION_KEEP,
+    keep ?? Number.MAX_SAFE_INTEGER,
     state ? retentionProtectedIds(state) : new Set(),
     { automatic: true },
   );
+  if (keep === undefined) plan.canPrune = false;
   checks.push({
     code: 'retention',
     status: plan.canPrune ? 'passed' : 'deferred',
-    detail: plan.canPrune
-      ? `Would keep ${plan.keep.length} verified backup(s) and prune ${plan.remove.length}.`
-      : `${plan.warnings.length} entry(ies) need inspection; automatic pruning is deferred and all backups are preserved.`,
+    detail: keep === undefined
+      ? 'Fix the operator configuration before pruning backups.'
+      : plan.canPrune
+        ? `Would keep ${plan.keep.length} verified backup(s) and prune ${plan.remove.length}.`
+        : `${plan.warnings.length} entry(ies) need inspection; automatic pruning is deferred and all backups are preserved.`,
   });
   for (const warning of plan.warnings) findings.push(warning);
 
@@ -582,7 +596,7 @@ async function runUpdateCommand(directory: string, flags: Flags, asJson: boolean
     } catch (error) {
       warnings.push({ code: 'operation-mirror-delete-failed', severity: 'warning', resource: commit.operationId, message: redact(error instanceof Error ? error.message : String(error), secretValues(nextEnv)) });
     }
-    const prune = await pruneBackups(loaded.directory, state, BACKUP_RETENTION_KEEP, false, { automatic: true, log: progress, warn: progress }).catch((error) => {
+    const prune = await pruneBackups(loaded.directory, state, backupRetentionKeep(loaded.directory), false, { automatic: true, log: progress, warn: progress }).catch((error) => {
       warnings.push({ code: 'retention-failed', severity: 'warning', message: redact(error instanceof Error ? error.message : String(error), secretValues(nextEnv)) });
       return { removed: 0, deferred: [] } as PruneResult;
     });

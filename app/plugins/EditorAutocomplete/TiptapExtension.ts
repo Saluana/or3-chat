@@ -1,3 +1,4 @@
+import { policyNumber } from '../../../shared/config/operator-policy';
 import { Extension, Editor } from '@tiptap/core';
 import { Plugin, PluginKey, EditorState, Transaction } from '@tiptap/pm/state';
 import { Decoration, DecorationSet, EditorView } from '@tiptap/pm/view';
@@ -223,7 +224,7 @@ export const AutocompleteExtension = Extension.create<{}>({
                     }
                 }
                 loadingTimeoutId = null;
-            }, 5000); // 5 second timeout
+            }, policyNumber('documents.autocomplete.timeoutMs', 5000)); // 5 second timeout
         }
 
         // Use standard debounce for initial setup
@@ -368,7 +369,7 @@ export const AutocompleteExtension = Extension.create<{}>({
                     }
                 }
             }
-        }, 600);
+        }, policyNumber('documents.autocomplete.debounceMs', 600));
 
         return [
             new Plugin<AutocompletePluginState>({

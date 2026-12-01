@@ -255,6 +255,7 @@ import { isOpenAiModel } from '~~/shared/openai/models';
 import { readLocalOpenAiKey } from '~/core/auth/useOpenAiKey';
 import { useChatToolPreferences } from '~/composables/chat/useChatToolPreferences';
 import { useToolRegistry } from '~/utils/chat/tool-registry';
+import { DEFAULT_CHAT_MODEL } from '~~/shared/ai/chat-model';
 import { appendModelVariant } from '~~/shared/openrouter/model-variants';
 import { openRouterCatalogLookupId, stripLegacyThinkingSuffix } from '~~/shared/openrouter/selection';
 import { resolveSystemPromptText } from '~/utils/chat/useAi-internal/messageBuild';
@@ -295,7 +296,7 @@ function resolveCoreChatComponent(
         : CORE_APP_COMPONENT_DEFAULTS['chat-message'];
 }
 
-const model = ref('~openai/gpt-luna-latest');
+const model = ref(DEFAULT_CHAT_MODEL);
 const pendingPromptId = ref<string | null>(null);
 // Resize (Req 3.4): useElementSize -> reactive width
 const containerRoot: Ref<HTMLElement | null> = ref(null);

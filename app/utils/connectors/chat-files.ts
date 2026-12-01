@@ -42,12 +42,12 @@ export async function readChatFile(threadId: string, position = 1) {
     const scope = captureChatFiles();
     const details = await chatFileDetails(threadId, position, scope);
     if (!details) throw new Error(position === 1 ? 'There is no file in this chat to send.' : `This chat has no file number ${position}.`);
-    if (details.size > MAX_CONNECTOR_UPLOAD_BYTES) throw new Error('This file is larger than 16 MB and can’t be sent.');
+    if (details.size > MAX_CONNECTOR_UPLOAD_BYTES) throw new Error(`This file exceeds the connector upload limit of ${MAX_CONNECTOR_UPLOAD_BYTES / (1024 * 1024)} MiB.`);
     const blob = await getFileBlob(details.hash, scope.db);
     scope.assertCurrent();
     if (!blob) throw new Error('This file isn’t available on this device.');
     const bytes = new Uint8Array(await blob.arrayBuffer());
-    if (bytes.byteLength > MAX_CONNECTOR_UPLOAD_BYTES) throw new Error('This file is larger than 16 MB and can’t be sent.');
+    if (bytes.byteLength > MAX_CONNECTOR_UPLOAD_BYTES) throw new Error(`This file exceeds the connector upload limit of ${MAX_CONNECTOR_UPLOAD_BYTES / (1024 * 1024)} MiB.`);
     const sha256 = await sha256Hash(bytes);
     scope.assertCurrent();
     return { ...details, sha256, data: toBase64(bytes) };

@@ -1,3 +1,4 @@
+import { policyNumber } from '../config/operator-policy';
 import { z } from 'zod';
 import type { ToolDefinitionShape } from './tool-schema';
 import { contextAdmissionFailureReason } from './context-budget';
@@ -11,7 +12,7 @@ import { decisionModelFor, matchesDecisionModel } from '../ai/decision-model';
 import { normalizeOpenRouterBaseUrl } from '../openrouter/url';
 
 export const TOOL_ROUTING_TOOL = 'or3_find_or_use';
-export const TOOL_DECIDER_TIMEOUT_MS = 2_500;
+export const TOOL_DECIDER_TIMEOUT_MS = policyNumber('ai.toolSelectionTimeoutMs', 2500);
 export const TOOL_ROUTING_PREFIX = '[OR3 tool context]';
 const maxHintLength = 40_000;
 

@@ -1,3 +1,4 @@
+import { policyNumber } from '../../shared/config/operator-policy';
 import { workspaceRevision } from '~~/shared/posts/workspace-revision';
 import { WORKSPACE_CHANGE_KEY } from '~~/shared/posts/document-change';
 import { getDb, type Or3DB } from './client';
@@ -17,7 +18,7 @@ import {
 
 export const DOCUMENT_REVISION_POST_TYPE = 'or3:document-revision' as const;
 export const DOCUMENT_REVISION_CHUNK_POST_TYPE = 'or3:document-revision-chunk' as const;
-export const DOCUMENT_REVISION_BUDGET_BYTES = 5 * 1024 * 1024;
+export const DOCUMENT_REVISION_BUDGET_BYTES = policyNumber('documents.history.budgetMiBPerDocument', 5) * 1024 * 1024;
 
 export type DocumentRevisionSource = 'auto' | 'manual' | 'ai' | 'restore';
 
@@ -220,10 +221,6 @@ export async function createDocumentRevision(input: {
     return prepared.manifest;
 }
 
-function utcDay(timestamp: number): string {
-    return new Date(timestamp * 1000).toISOString().slice(0, 10);
-}
-
 export function selectRevisionIdsForRetention(
     manifests: DocumentRevisionManifest[],
     now = nowSec(),
@@ -233,15 +230,17 @@ export function selectRevisionIdsForRetention(
         || right.revisionId.localeCompare(left.revisionId));
     if (!sorted.length) return new Set();
 
-    const preferred = new Set(sorted.slice(0, 20).map((item) => item.revisionId));
-    const dayMs = 24 * 60 * 60;
-    const daily = new Set<string>();
-    for (let dayOffset = 1; dayOffset <= 14; dayOffset += 1) {
-        const day = utcDay(now - (dayOffset * dayMs));
-        const candidate = sorted.find((item) => utcDay(item.createdAt) === day);
-        if (candidate) daily.add(candidate.revisionId);
+    const preferred = new Set(sorted.slice(0, policyNumber('documents.history.recentRevisions', 20)).map((item) => item.revisionId));
+    const today = Math.floor(now / 86_400);
+    const oldestDay = today - policyNumber('documents.history.dailySnapshotDays', 14);
+    const keptDays = new Set<number>();
+    for (const revision of sorted) {
+        const day = Math.floor(revision.createdAt / 86_400);
+        if (day >= oldestDay && day < today && !keptDays.has(day)) {
+            preferred.add(revision.revisionId);
+            keptDays.add(day);
+        }
     }
-    for (const id of daily) preferred.add(id);
     preferred.add(sorted[0]!.revisionId);
 
     let size = sorted

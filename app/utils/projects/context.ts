@@ -1,3 +1,4 @@
+import { policyNumber } from '../../../shared/config/operator-policy';
 import { useOverlay } from '@nuxt/ui/composables/useOverlay';
 import {
     readProjectWorkspace,
@@ -29,7 +30,7 @@ export { projectToolEnabled } from '~~/shared/projects/workspace';
 import type { ProjectContextSnapshot } from './types';
 export type { ProjectContextSnapshot } from './types';
 
-const MANUAL_MEMORY_BYTES = 12 * 1024;
+const MANUAL_MEMORY_BYTES = policyNumber('projects.memory.manualContextKiB', 12) * 1024;
 const QUERY_STOP_WORDS = new Set(['the', 'and', 'for', 'you', 'your', 'are', 'was', 'were', 'what', 'how', 'can', 'this', 'that',
     'these', 'those', 'with', 'from', 'have', 'has', 'had', 'not', 'but', 'all', 'any', 'our', 'its', 'into', 'about', 'does', 'did',
     'why', 'who', 'when', 'where', 'which', 'will', 'would', 'should', 'could', 'there', 'their', 'them', 'they', 'then', 'than',
@@ -96,10 +97,11 @@ export async function buildProjectContext(
         manualBudget -= bytes;
         return true;
     });
-    // Validate evidence in relevance order until all four recall slots are
-    // filled. Stale or moved evidence gives the next candidate a chance.
+    // Validate evidence in relevance order, refilling slots when evidence has gone stale.
     const selectedMemories = [...selectedManual];
+    const recallLimit = selectedManual.length + policyNumber('projects.memory.automaticContextEntries', 4);
     for (const { memory, score } of rankedMemories) {
+        if (selectedMemories.length >= recallLimit) break;
         if (memory.value.origin !== 'automatic' || (!score && purpose !== 'handoff')) continue;
         const sourceId = memory.value.source_thread_id;
         if (!sourceId || state.settings.excluded_chat_ids.includes(sourceId) ||
@@ -109,7 +111,6 @@ export async function buildProjectContext(
             if (!message || message.deleted || message.thread_id !== sourceId) continue;
         }
         selectedMemories.push(memory);
-        if (selectedMemories.length === selectedManual.length + 4) break;
     }
     scope.assertCurrent();
     const receipt: ProjectContextReceipt = {

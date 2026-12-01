@@ -9,7 +9,7 @@ import { withBackupHelper } from './helper';
 const INSPECTOR = '/app/scripts/docker/backup-inspect.mjs';
 const NODE = 'if [ -x /nodejs/bin/node ]; then exec /nodejs/bin/node "$@"; else exec node "$@"; fi';
 
-/** The dashboard socket is the only supported bind mount in the application. */
+/** Verify the optional bind for the dashboard operator socket. */
 export function assertBackupOperatorMount(directory: string, enabled: boolean, composeMounts: Array<Record<string, unknown>>, actualMounts: Array<Record<string, unknown>>) {
   const expected = resolve(directory, '.or3-cloud/operator-ipc');
   const configured = composeMounts.filter(mount => mount.target === '/run/or3-operator');
@@ -24,9 +24,10 @@ export function assertBackupOperatorMount(directory: string, enabled: boolean, c
 
 /** Docker may create absent mountpoint directories even with a read-only root. */
 export function assertBackupContainerDiff(diff: string, mounts: Array<Record<string, unknown>>) {
-  const allowed = new Set(['/data', '/run/or3-operator', '/run/or3-secrets', '/run/or3-secrets-client', '/vault-data', '/vault-key']);
+  const allowed = new Set(['/app/or3.config.json', '/data', '/run/or3-operator', '/run/or3-secrets', '/run/or3-secrets-client', '/vault-data', '/vault-key']);
   const targets = new Set(mounts.map(mount => mount.Destination).filter((value): value is string => typeof value === 'string' && allowed.has(value)));
   const permitted = new Set([...targets].map(target => `A ${target}`));
+  if (targets.has('/app/or3.config.json')) permitted.add('C /app');
   if ([...targets].some(target => target.startsWith('/run/'))) permitted.add('C /run');
   if (diff.trim() && diff.trim().split('\n').some(line => !permitted.has(line))) throw new Error('Backup source container writable layer is changed or cannot be inspected.');
 }
@@ -105,9 +106,18 @@ export async function assertBackupSourceProfile(directory: string, state: Manage
   const onlyMounts = (items: unknown[], property: 'target' | 'Destination', allowed: string[]) => {
     if (items.some((item) => !item || typeof item !== 'object' || Array.isArray(item) || !allowed.includes((item as Record<string, string>)[property]))) throw new Error('Backup source has an unexpected mount.');
   };
-  onlyMounts(service.volumes ?? [], 'target', ['/data', '/run/or3-secrets', '/run/or3-secrets-client', '/run/or3-operator']);
+  onlyMounts(service.volumes ?? [], 'target', ['/data', '/run/or3-secrets', '/run/or3-secrets-client', '/run/or3-operator', '/app/or3.config.json']);
   assertCapturedComposeMounts(service);
-  onlyMounts(mounts, 'Destination', ['/data', '/run/or3-secrets', '/run/or3-secrets-client', '/run/or3-operator']);
+  onlyMounts(mounts, 'Destination', ['/data', '/run/or3-secrets', '/run/or3-secrets-client', '/run/or3-operator', '/app/or3.config.json']);
+  const configTarget = '/app/or3.config.json';
+  const configSource = resolve(directory, 'or3.config.json');
+  const declared = (service.volumes ?? []).filter(mount => mount.target === configTarget);
+  const attached = mounts.filter(mount => mount.Destination === configTarget);
+  if ((declared.length || attached.length) && (declared.length !== 1 || attached.length !== 1 ||
+      declared[0]?.type !== 'bind' || declared[0]?.source !== configSource || declared[0]?.read_only !== true ||
+      attached[0].Type !== 'bind' || attached[0].Source !== configSource || attached[0].RW !== false)) {
+    throw new Error('Backup source configuration must use the managed read-only file.');
+  }
   assertBackupOperatorMount(directory, dashboardUpdatesEnabled(directory), service.volumes ?? [], mounts);
   const data = mounts.filter((mount) => mount && typeof mount === 'object' && mount.Destination === '/data');
   if (data.length !== 1 || data[0].Type !== 'volume' || data[0].Name !== state.volumeName

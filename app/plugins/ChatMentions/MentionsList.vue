@@ -163,6 +163,7 @@
 </template>
 
 <script setup lang="ts">
+import { mentionResultsPerGroup } from './useChatMentions';
 const hoistedUiSearchIcon = useIcon('ui.search');
 const hoistedUiNotesIcon = useIcon('ui.notes');
 const hoistedUiChatIcon = useIcon('ui.chat');
@@ -217,15 +218,15 @@ const recommendedItems = computed(() => {
     if (!isSearching.value) return [];
     return [...filteredItems.value]
         .sort((a, b) => (b.score ?? 0) - (a.score ?? 0))
-        .slice(0, 5);
+        .slice(0, mentionResultsPerGroup());
 });
 
 const documentItems = computed(() =>
-    filteredItems.value.filter((i) => i.source === 'document' || i.source === 'file').slice(0, 5)
+    filteredItems.value.filter((i) => i.source === 'document' || i.source === 'file').slice(0, mentionResultsPerGroup())
 );
 
 const chatItems = computed(() =>
-    filteredItems.value.filter((i) => i.source === 'chat').slice(0, 5)
+    filteredItems.value.filter((i) => i.source === 'chat').slice(0, mentionResultsPerGroup())
 );
 
 type SectionBucket = {

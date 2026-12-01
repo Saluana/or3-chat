@@ -1,3 +1,4 @@
+import { DEFAULT_CHAT_MODEL } from '~~/shared/ai/chat-model';
 /** Public chat facade: composes view, preparation, execution, and durable request owners. */
 import { ref, shallowRef, shallowReactive, computed, watch, onScopeDispose, getCurrentScope } from 'vue';
 import { useToast, useAppConfig, useRuntimeConfig, useUserApiKey, useActivePrompt, useHooks } from '#imports';
@@ -48,7 +49,6 @@ import { createChatRequest, cancelRequest, finalizeRequest, retryRequestFinaliza
     projectTerminalMessages, settleRequest, type ChatRequest as ChatRequestScope,
     type RequestFinalization } from '~/utils/chat/useAi-internal/requestController';
 
-const DEFAULT_AI_MODEL = '~openai/gpt-luna-latest';
 
 type GlobalWithPaneApi = typeof globalThis & {
     __or3MultiPaneApi?: UseMultiPaneApi;
@@ -891,7 +891,7 @@ export function useChat(
 
     const prepareTurn = createTurnPreparation({
         view: { messages, rawMessages, threadIdRef, pendingPromptIdRef, abortController }, options, hooks, toast,
-        defaultModel: DEFAULT_AI_MODEL, connected, allowUserOverride, effectiveApiKey, hasInstanceKey,
+        defaultModel: DEFAULT_CHAT_MODEL, connected, allowUserOverride, effectiveApiKey, hasInstanceKey,
         guestAccessEnabled, backgroundStreamingAllowed, ssrAuthEnabled: () => runtimeConfig.public.ssrAuthEnabled === true,
         startLogin: () => { void openRouterAuth.startLogin(); }, taskPrompt: () => activePromptContent.value,
         enforceClientLimits, recoverNativeTurn: (...args) => recoverNativeTurn(...args),
@@ -917,7 +917,7 @@ export function useChat(
     });
 
     const recoverNativeTurn = createNativeRecovery({
-        defaultModel: DEFAULT_AI_MODEL, forceForeground: options.forceForeground, excludedTools: options.excludedTools,
+        defaultModel: DEFAULT_CHAT_MODEL, forceForeground: options.forceForeground, excludedTools: options.excludedTools,
         backgroundAllowed: () => backgroundStreamingAllowed.value, taskPrompt: () => activePromptContent.value, hooks,
         onAdmitted: (requestScope, userId, assistantId, newStreamId) => {
             requestScope.streamId = newStreamId; streamId.value = newStreamId;
@@ -970,7 +970,7 @@ export function useChat(
                 hooks,
                 sendMessage,
                 replaceCanonicalHistory,
-                defaultModelId: DEFAULT_AI_MODEL,
+                defaultModelId: DEFAULT_CHAT_MODEL,
             },
             messageId,
             modelOverride
@@ -1017,7 +1017,7 @@ export function useChat(
                     effectiveApiKey,
                     hasInstanceKey,
                     hasUserKey: computed(() => allowUserOverride.value && connected.value),
-                    defaultModelId: DEFAULT_AI_MODEL,
+                    defaultModelId: DEFAULT_CHAT_MODEL,
                     getSystemPromptContent,
                     useAiSettings,
                     resolveChatLimits: (signal) => resolveChatLimits(request.workspaceId, signal),

@@ -1,3 +1,4 @@
+import { policyNumber } from '../../../shared/config/operator-policy';
 import { readonly, ref, shallowReactive } from 'vue';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
@@ -45,7 +46,7 @@ const PERSIST_DEBOUNCE_MS = 400;
 const MAX_SAVE_RETRIES = 5;
 const MAX_RETRY_DELAY_MS = 30_000;
 /** Text, editor JSON and pasted blocks together. Larger drafts stay memory-only. */
-const MAX_PERSISTED_DRAFT_CHARS = 500_000;
+const MAX_PERSISTED_DRAFT_CHARS = policyNumber('chat.draftRecovery.maxSerializedChars', 500000);
 
 interface DraftEntry {
     scope: WorkspaceDraftScope;
@@ -182,7 +183,7 @@ function fromPersisted(value: UntrustedPersistedDraft | null | undefined): Works
  */
 const LEGACY_JOURNAL_PREFIX = 'or3:tab-draft-journal:v1:';
 const JOURNAL_PREFIX = 'or3:tab-draft-journal:v2:';
-const MAX_JOURNAL_CHARS = 100_000;
+const MAX_JOURNAL_CHARS = policyNumber('chat.draftRecovery.maxJournalChars', 100000);
 interface JournalRecord {
     tabId: string;
     updatedAt: number;

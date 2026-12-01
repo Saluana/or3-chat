@@ -1,10 +1,11 @@
+import { policyNumber } from '../../../shared/config/operator-policy';
 import { getMaxFileBytes } from '~/components/chat/file-upload-utils';
 import {
     classifyFileKind,
     isSupportedRasterMimeType,
 } from '~~/shared/files/file-kind';
 
-export const MAX_DOCUMENT_AI_ATTACHMENTS = 4;
+export const MAX_DOCUMENT_AI_ATTACHMENTS = policyNumber('documents.ai.maxAttachments', 4);
 
 export interface DocumentAiAttachment {
     name: string;

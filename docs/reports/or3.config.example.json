@@ -1,0 +1,178 @@
+{
+  "$schema": "../../or3.config.schema.json",
+  "schemaVersion": 1,
+  "site": {
+    "name": "OR3",
+    "links": {
+      "termsUrl": "",
+      "privacyUrl": ""
+    }
+  },
+  "features": {
+    "backup": true,
+    "dashboard": true,
+    "documents": true,
+    "mentions": {
+      "enabled": true,
+      "documents": true,
+      "conversations": true
+    },
+    "workspaceTabs": true,
+    "workflows": {
+      "enabled": true,
+      "editor": true,
+      "slashCommands": true,
+      "execution": true
+    }
+  },
+  "workspaceDefaults": {
+    "appearance": {
+      "theme": "blank",
+      "sidebarCollapsed": false
+    },
+    "navigation": {
+      "initialPaneCount": 1,
+      "maxPanes": 4,
+      "recentProjects": 5,
+      "recentlyClosedTabs": 10
+    },
+    "composer": {
+      "desktopEnterBehavior": "send",
+      "largePasteThresholdWords": 600,
+      "branchMode": "copy"
+    },
+    "search": {
+      "paletteResultsPerSource": 8,
+      "paletteTotalResults": 50,
+      "mentionResultsPerGroup": 5,
+      "modelSearchPageSize": 100,
+      "mentionContextBytes": 50000
+    }
+  },
+  "files": {
+    "uploads": {
+      "localMaxMiB": 20,
+      "cloudMaxMiB": 100,
+      "allowAnyFileType": true
+    },
+    "indexing": {
+      "workspaceTextPrefixKiB": 64,
+      "projectPdfMaxPages": 200,
+      "projectExtractedTextMaxMiB": 2,
+      "projectInputMaxMiB": 20,
+      "projectTimeoutMs": 30000
+    },
+    "transfers": {
+      "maxAttempts": 5,
+      "maxRetryDelaySeconds": 60,
+      "initialDeadlineMinutes": 5,
+      "maxDeadlineMinutes": 50
+    },
+    "previews": {
+      "searchThumbnailMaxMiB": 6
+    }
+  },
+  "chat": {
+    "attachments": {
+      "maxFilesPerMessage": 10,
+      "maxModelImagesPerRequest": 5,
+      "maxCloudReferenceMiB": 16,
+      "remoteImageMaxMiB": 5,
+      "remoteImageTimeoutMs": 8000
+    },
+    "generation": {
+      "defaultReplyMaxTokens": 65536,
+      "maxGeneratedImages": 6,
+      "maxRequestBodyMiB": 128,
+      "generatedImageMaxMiB": 20
+    },
+    "draftRecovery": {
+      "maxSerializedChars": 500000,
+      "maxJournalChars": 100000,
+      "maxVersionsPerAccount": 200
+    }
+  },
+  "ai": {
+    "defaultModels": {
+      "chat": "~openai/gpt-luna-latest",
+      "document": "openai/gpt-5.6-luna",
+      "fast": "deepseek/deepseek-v4.1-flash:nitro",
+      "openRouterDecision": "perplexity/pplx-decider-v1.2"
+    },
+    "providers": {
+      "openRouter": {
+        "baseUrl": "https://openrouter.ai/api/v1",
+        "allowUserKeyOverride": true,
+        "requireUserKey": false,
+        "responseHeadersTimeoutMs": 30000,
+        "streamIdleTimeoutMs": 45000
+      }
+    },
+    "toolSelectionTimeoutMs": 2500
+  },
+  "documents": {
+    "history": {
+      "recentRevisions": 20,
+      "dailySnapshotDays": 14,
+      "budgetMiBPerDocument": 5
+    },
+    "ai": {
+      "maxAttachments": 4,
+      "maxQuickActions": 12
+    },
+    "autocomplete": {
+      "debounceMs": 600,
+      "timeoutMs": 5000
+    }
+  },
+  "projects": {
+    "memory": {
+      "maxEntriesPerProject": 500,
+      "manualContextKiB": 12,
+      "automaticContextEntries": 4
+    }
+  },
+  "quotas": {
+    "enabled": true,
+    "requestsPerMinutePerUser": 20,
+    "maxConversationsPerUser": null,
+    "maxMessagesPerUserPerDay": null,
+    "operationRateLimits": {}
+  },
+  "backgroundJobs": {
+    "enabled": false,
+    "maxConcurrentJobs": 20,
+    "maxConcurrentJobsPerUser": 5,
+    "jobTimeoutSeconds": 300,
+    "admissionTimeoutMs": 15000
+  },
+  "integrations": {
+    "connectors": {
+      "maxPerWorkspace": 24,
+      "maxToolsPerConnector": 128,
+      "maxUploadMiB": 16,
+      "discoveryTimeoutMs": 8000,
+      "actionTimeoutMs": 60000,
+      "approvalWaitSeconds": 90
+    },
+    "webhooks": {
+      "deliveryTimeoutMs": 10000,
+      "maxConcurrentDeliveries": 4,
+      "messagePreviewMaxChars": 4096,
+      "logRetentionHours": 72
+    }
+  },
+  "operations": {
+    "backups": {
+      "keepPerCategory": 5
+    },
+    "diagnostics": {
+      "chatReportMaxCount": 200,
+      "chatReportRetentionDays": 30
+    },
+    "deadlines": {
+      "startupHealthSeconds": 180,
+      "updateSeconds": 900
+    }
+  }
+}

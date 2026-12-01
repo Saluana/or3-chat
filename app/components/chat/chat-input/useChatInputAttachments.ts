@@ -1,3 +1,4 @@
+import { policyNumber } from '../../../../shared/config/operator-policy';
 import { computed, onScopeDispose, reactive, ref, watch } from 'vue';
 import {
     getActiveWorkspaceId,
@@ -17,7 +18,7 @@ import {
 import type { LargeTextBlock, UploadedImage } from './types';
 import type { AttachmentIntakeOwner, StoredAttachment, StoredAttachmentSource } from '../file-upload-utils';
 
-const LARGE_TEXT_WORD_THRESHOLD = 600;
+const LARGE_TEXT_WORD_THRESHOLD = policyNumber('workspaceDefaults.composer.largePasteThresholdWords', 600);
 
 function makeId() {
     return Math.random().toString(36).slice(2, 9);

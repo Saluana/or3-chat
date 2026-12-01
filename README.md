@@ -174,7 +174,7 @@ editable source deployment for those workflows.
 | Organize a project | [Projects, Knowledge, and Memory](public/_documentation/start/projects.md) |
 | Change the look | [Customize your appearance](public/_documentation/themes/customize.md) |
 | Install or manage plugins | [Plugin guide](public/_documentation/plugins/install-and-manage.md) |
-| Configure a source deployment | [Configuration reference](public/_documentation/cloud/config-reference.md) |
+| Customize uploads, chat limits and model defaults in [or3.config.json](or3.config.json) | [Configuration reference](public/_documentation/cloud/config-reference.md) |
 | Find the code for a feature | [Source contributor map](public/_documentation/start/source-map.md) |
 
 Browse the [full docs](https://or3.chat/documentation) or read them

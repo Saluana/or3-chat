@@ -52,9 +52,11 @@ describe('managed backup/restore coverage for plugin state (5.8)', () => {
                     `${asset} must persist ${key}=${value}`
                 ).toBe(true);
             }
-            // One named volume carries all of it; a second volume or a bind mount
-            // would silently fall outside the snapshot.
-            expect(compose).toMatch(/volumes:\s*\n(?:\s*-\s*[^\n]+\n)*\s*-\s*or3-data:\/data/m);
+            // Check the app's volume list without assuming all entries use the
+            // short form. The operator config is a separate, multiline bind mount.
+            const app = compose.match(/^  or3:[^\S\n]*\n((?:^    [^\n]*\n|^    [^\n]*$|^\n)*)/m)?.[1];
+            const mounts = app?.match(/^    volumes:[^\S\n]*\n((?:^      [^\n]*(?:\n|$))*)/m)?.[1];
+            expect(mounts, `${asset} must mount the backed-up data volume`).toMatch(/^      - or3-data:\/data[^\S\n]*$/m);
             expect(compose).toMatch(/^volumes:\s*\n\s*or3-data:/m);
         }
     });

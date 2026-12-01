@@ -1,3 +1,4 @@
+import { readOperatorConfig } from '../../../shared/config/operator-config.mjs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parse } from 'dotenv';
@@ -12,6 +13,10 @@ import { assertRunningAppImage, assertSafeComposeBinding, composeArgs } from './
 import { run } from './runtime/command-runner';
 import { containerNodeCommand } from './runtime/health';
 import { restartCommand } from './commands/lifecycle';
+
+export function updateDeadlineMs(directory: string) {
+    return (readOperatorConfig(directory, {}).operations?.deadlines?.updateSeconds ?? 900) * 1000;
+}
 
 /** Bundled with the exact installed operator. Restart never downloads a CLI. */
 export async function createManagedLifecycle(directory: string) {

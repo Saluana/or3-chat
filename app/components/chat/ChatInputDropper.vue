@@ -422,6 +422,7 @@
 </template>
 
 <script setup lang="ts">
+import { policyString } from '~~/shared/config/operator-policy';
 import { useCachedViewActivity } from '~/composables/core/useCachedViewActivity';
 import { acceptsImageInput, findToolCapableAlternative, formatModelName, formatPerMillion } from '~/utils/modelCatalog';
 import { modelPrices } from '~~/shared/ai/model-catalog';
@@ -636,7 +637,7 @@ async function initializeEditor(replaceExisting = false) {
                 return {
                     Enter: () => {
                         // Disable auto-send on mobile; allow normal newline
-                        if (isMobile.value) return false;
+                        if (isMobile.value || policyString('workspaceDefaults.composer.desktopEnterBehavior', 'send') === 'newline') return false;
                         // Respect Shift+Enter for newline
                         const ev = window.event as KeyboardEvent | undefined;
                         if (ev?.shiftKey) return false;

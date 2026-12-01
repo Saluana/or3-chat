@@ -1,3 +1,4 @@
+import { maxChatModelImages } from '~~/shared/chat/attachment-limits';
 import { openRouterToolCapability } from '~~/shared/openrouter/selection';
 import { shallowRef, toValue, watch, onScopeDispose, type MaybeRefOrGetter } from 'vue';
 import { getDb, getWorkspaceGeneration, getActiveWorkspaceId, subscribeActiveWorkspaceDb } from '~/db/client';
@@ -103,7 +104,7 @@ export function useContextPreview(options: {
                 }
                 // Match native replay's selection policy without loading media or invoking send filters.
                 const { selected, inlineImageCandidates } = await selectOpenRouterImageCandidates(history, {
-                    maxImageInputs: 5, imageInclusionPolicy: 'all',
+                    maxImageInputs: maxChatModelImages, imageInclusionPolicy: 'all',
                 });
                 for (const candidate of selected) {
                     const remote = /^(?:https?:|data:|blob:)/i.test(candidate.hash);

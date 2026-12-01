@@ -4,9 +4,10 @@
  * Purpose:
  * Small helpers for file and MIME handling used by chat features.
  */
+import { policyNumber } from '~~/shared/config/operator-policy';
 import { fetchBoundedBlob } from '~/utils/fetch-bounded-blob';
 
-const MAX_GENERATED_IMAGE_BYTES = 20 * 1024 * 1024;
+const MAX_GENERATED_IMAGE_BYTES = policyNumber('chat.generation.generatedImageMaxMiB', 20) * 1024 * 1024;
 /**
  * `dataUrlToBlob`
  *
@@ -25,6 +26,7 @@ export function dataUrlToBlob(dataUrl: string): Blob | null {
             throw new Error('Generated image exceeds the size limit.');
         }
         const bin = atob(b64);
+        if (bin.length > MAX_GENERATED_IMAGE_BYTES) return null;
         const arr = new Uint8Array(bin.length);
         for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
         return new Blob([arr], { type: mime });
@@ -67,9 +69,9 @@ export function inferMimeFromUrl(u: string, provided?: string) {
  * `fetchImageBlob`
  *
  * Purpose:
- * Fetches an image with a 20 MiB cap and an eight-second body deadline.
+ * Fetches a generated image within the configured byte and time limits.
  * Cancellation, download and storage failures must reach request finalization.
  */
 export async function fetchImageBlob(url: string, signal?: AbortSignal): Promise<Blob | null> {
-    return fetchBoundedBlob(url, { maxBytes: MAX_GENERATED_IMAGE_BYTES, timeoutMs: 8000, signal });
+    return fetchBoundedBlob(url, { maxBytes: MAX_GENERATED_IMAGE_BYTES, timeoutMs: policyNumber('chat.attachments.remoteImageTimeoutMs', 8000), signal });
 }

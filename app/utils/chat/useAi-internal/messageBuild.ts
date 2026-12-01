@@ -1,3 +1,4 @@
+import { maxChatModelImages } from '~~/shared/chat/attachment-limits';
 /**
  * @module app/utils/chat/useAi-internal/messageBuild.ts
  *
@@ -228,7 +229,7 @@ export async function buildOpenRouterMessagesForSend(
 ): Promise<OpenRouterMessage[]> {
     // Capture caller-owned content and policy before context/file resolution
     // awaits. A reactive message array is not a request snapshot by itself.
-    const maxImageInputs = params.maxImageInputs ?? 5;
+    const maxImageInputs = params.maxImageInputs ?? maxChatModelImages;
     const imageInclusionPolicy = params.imageInclusionPolicy ?? 'all';
     const acceptsImageInput = params.acceptsImageInput !== false;
     // User rows already send their own images; a carried copy would send the

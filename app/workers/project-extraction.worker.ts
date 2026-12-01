@@ -4,12 +4,10 @@ import mammoth from 'mammoth';
 import { unzipSync, zipSync } from 'fflate';
 
 pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
-const MAX_TEXT = 2 * 1024 * 1024;
-const MAX_PAGES = 200;
 self.onmessage = async (
-    event: MessageEvent<{ bytes: ArrayBuffer; name: string }>,
+    event: MessageEvent<{ bytes: ArrayBuffer; name: string; maxText?: number; maxPages?: number; maxInputMiB?: number }>,
 ) => {
-    const { bytes, name } = event.data;
+    const { bytes, name, maxText = 2 * 1024 * 1024, maxPages = 200, maxInputMiB = 20 } = event.data;
     let text = '';
     let partial = false;
     const locations: Array<{ label: string; start: number; end: number }> = [];
@@ -17,7 +15,7 @@ self.onmessage = async (
     const append = (label: string, value: string) => {
         const start = text.length;
         const encoded = new TextEncoder().encode(value);
-        const remaining = MAX_TEXT - textBytes;
+        const remaining = maxText - textBytes;
         const bounded = new TextDecoder().decode(
             encoded.slice(0, Math.max(0, remaining)),
             { stream: encoded.length > remaining },
@@ -29,8 +27,8 @@ self.onmessage = async (
             locations.push({ label, start, end: text.length });
     };
     try {
-        if (bytes.byteLength > 20 * 1024 * 1024)
-            throw new Error('Extractable uploads are limited to 20 MiB.');
+        if (bytes.byteLength > maxInputMiB * 1024 * 1024)
+            throw new Error(`Extractable uploads are limited to ${maxInputMiB} MiB.`);
         if (/\.pdf$/i.test(name)) {
             const task = pdfjs.getDocument({
                 data: new Uint8Array(bytes),
@@ -39,11 +37,11 @@ self.onmessage = async (
             });
             try {
                 const document = await task.promise;
-                partial = document.numPages > MAX_PAGES;
+                partial = document.numPages > maxPages;
                 for (
                     let pageNumber = 1;
-                    pageNumber <= Math.min(document.numPages, MAX_PAGES) &&
-                    textBytes < MAX_TEXT;
+                    pageNumber <= Math.min(document.numPages, maxPages) &&
+                    textBytes < maxText;
                     pageNumber++
                 ) {
                     const page = await document.getPage(pageNumber);
@@ -112,18 +110,18 @@ self.onmessage = async (
             for (const [index, paragraph] of result.value
                 .split(/\n\n/)
                 .entries()) {
-                if (textBytes >= MAX_TEXT) {
+                if (textBytes >= maxText) {
                     partial = true;
                     break;
                 }
                 append(`Paragraph ${index + 1}`, paragraph + '\n\n');
             }
         } else if (/\.(txt|md|csv)$/i.test(name)) {
-            const limited = bytes.slice(0, MAX_TEXT);
+            const limited = bytes.slice(0, maxText);
             text = new TextDecoder('utf-8', { fatal: true }).decode(limited, {
-                stream: bytes.byteLength > MAX_TEXT,
+                stream: bytes.byteLength > maxText,
             });
-            partial = bytes.byteLength > MAX_TEXT;
+            partial = bytes.byteLength > maxText;
         } else
             throw new Error('Text extraction is unavailable for this format.');
         if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/u.test(text))

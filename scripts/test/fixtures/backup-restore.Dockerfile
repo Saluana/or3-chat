@@ -10,6 +10,7 @@ LABEL org.opencontainers.image.revision=$SOURCE_REVISION
 WORKDIR /app
 COPY --from=tools /bin/ /bin/
 COPY --chown=65532:65532 .output .output
+COPY shared/config/operator-config.mjs shared/config/operator-config.mjs
 COPY --chown=65532:65532 scripts/docker/runtime-entrypoint.mjs scripts/docker/runtime-entrypoint.mjs
 COPY --chown=65532:65532 scripts/docker/backup-inspect.mjs scripts/docker/backup-inspection-profile.json scripts/docker/
 # distroless contains no mkdir/chown runtime utilities beyond our tools stage;
@@ -31,6 +32,7 @@ LABEL org.opencontainers.image.revision=$SOURCE_REVISION
 WORKDIR /app
 COPY --from=tools /bin/ /bin/
 COPY --chown=65532:65532 .output .output
+COPY shared/config/operator-config.mjs shared/config/operator-config.mjs
 COPY --chown=65532:65532 scripts/docker/runtime-entrypoint.mjs scripts/docker/runtime-entrypoint.mjs
 COPY --chown=65532:65532 scripts/docker/backup-inspect.mjs scripts/docker/backup-inspection-profile.json scripts/docker/
 RUN mkdir -p /data/admin /data/extensions && chown -R 65532:65532 /data

@@ -1,3 +1,4 @@
+import { policyString } from '../../../shared/config/operator-policy';
 import type { OpenRouterModel } from '~~/shared/openrouter/types';
 import {
     modelSupportsReasoning,
@@ -5,7 +6,7 @@ import {
 } from '~~/shared/openrouter/reasoning';
 import { DOCUMENT_AI_AGENT_TOOLS } from '~/utils/documents/document-ai-tools';
 
-export const FALLBACK_DOCUMENT_MODEL = 'openai/gpt-5.6-luna';
+export const FALLBACK_DOCUMENT_MODEL = policyString('ai.defaultModels.document', 'openai/gpt-5.6-luna');
 
 export const DOCUMENT_AI_WORKFLOW_INSTRUCTION = `You are OR3's document-editing agent. Explore the frozen document with tools, then stage TipTap edits (create, replace, insert, or delete blocks).
 

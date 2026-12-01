@@ -1,3 +1,4 @@
+import { DEFAULT_CHAT_MODEL } from '~~/shared/ai/chat-model';
 import { isChatModel } from '~/utils/modelCatalog';
 import { useWorkspaceModels } from './useWorkspaceModels';
 import { isModelHidden } from '~~/shared/ai/workspace-models';
@@ -39,7 +40,6 @@ import {
 
 import { splitOpenRouterVariant, stripLegacyThinkingSuffix as stripThinkingSuffix } from '~~/shared/openrouter/selection';
 
-const DEFAULT_MODEL = '~openai/gpt-luna-latest';
 const LAST_MODEL_KEY = 'last_selected_model';
 
 export function useChatModelSelection(options: {
@@ -67,11 +67,11 @@ export function useChatModelSelection(options: {
     const { settings } = useAiSettings();
     const workspaceModels = useWorkspaceModels();
     void workspaceModels.load().catch(() => {});
-    const selectedModel = ref(DEFAULT_MODEL);
+    const selectedModel = ref(DEFAULT_CHAT_MODEL);
     const modelVariant = ref<OpenRouterModelVariant>(DEFAULT_MODEL_VARIANT);
     const thinkingEnabled = ref(true);
     const reasoningEffort = ref<string>();
-    const persistedModel = useLocalStorage<string | null | undefined>(LAST_MODEL_KEY, DEFAULT_MODEL);
+    const persistedModel = useLocalStorage<string | null | undefined>(LAST_MODEL_KEY, DEFAULT_CHAT_MODEL);
     const modelInherited = ref(true);
     let inheritedProjectModel: string | null = null;
     let policySubscription: Subscription | undefined;
@@ -113,7 +113,7 @@ export function useChatModelSelection(options: {
         const preferred = settings.value.defaultModelMode === 'fixed' &&
             settings.value.fixedModelId
             ? settings.value.fixedModelId
-            : workspaceModels.policy.value.defaultModel ?? persistedModel.value ?? DEFAULT_MODEL;
+            : workspaceModels.policy.value.defaultModel ?? persistedModel.value ?? DEFAULT_CHAT_MODEL;
         return isModelHidden(workspaceModels.policy.value, preferred)
             ? workspaceModels.policy.value.defaultModel ?? catalog.value.find(model => isChatModel(model) && !isModelHidden(workspaceModels.policy.value, model.id))?.id ?? preferred
             : preferred;

@@ -1,3 +1,4 @@
+import { policyNumber } from '../../../shared/config/operator-policy';
 import { randomUUID } from 'node:crypto';
 import type {
     AdminErrorEventData,
@@ -14,7 +15,7 @@ import type {
 import type { WebhookPayload } from '../../../shared/webhooks/payload';
 import type { WebhookScope } from '../../../shared/webhooks/event-types';
 
-const MAX_MESSAGE_CONTENT_CHARS = 4 * 1024;
+const MAX_MESSAGE_CONTENT_CHARS = policyNumber('integrations.webhooks.messagePreviewMaxChars', 4096);
 const SENSITIVE_KEYS = new Set([
     'api_key',
     'apikey',

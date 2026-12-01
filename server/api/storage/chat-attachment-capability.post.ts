@@ -1,3 +1,4 @@
+import { maxChatReferenceBytes } from '~~/shared/chat/attachment-limits';
 import { createError, defineEventHandler } from 'h3';
 import { z } from 'zod';
 import { resolveSessionContext } from '../../auth/session';
@@ -15,7 +16,7 @@ import { checkSyncRateLimit, recordSyncRequest } from '../../utils/sync/rate-lim
 
 const schema = z.object({ files: z.array(z.object({ hash: z.string().regex(/^sha256:[a-f0-9]{64}$/),
     storageId: z.string().min(1).max(1024), mime: z.enum(['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'application/pdf']),
-    size: z.number().int().positive().max(16 * 1024 * 1024) })).max(32) });
+    size: z.number().int().positive().max(maxChatReferenceBytes) })).max(32) });
 
 export default defineEventHandler(async event => {
     setNoCacheHeaders(event);

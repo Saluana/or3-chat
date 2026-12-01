@@ -1,3 +1,4 @@
+import { policyNumber } from '../../../shared/config/operator-policy';
 import { computed, getCurrentScope, onScopeDispose, ref, shallowRef, type Ref } from 'vue';
 import { getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb, type Or3DB } from '~/db/client';
 import { getCachedSessionContext } from '~/composables/auth/useSessionContext';
@@ -97,7 +98,7 @@ export function clampDocumentAiMaxIterations(value: unknown): number {
 export function sanitizeDocumentAiSettings(value: unknown): DocumentAiSettingsV1 {
     const input = value && typeof value === 'object' ? value as Record<string, unknown> : {};
     const actions = Array.isArray(input.quickActions)
-        ? input.quickActions.slice(0, 12).flatMap((item, index) => {
+        ? input.quickActions.slice(0, policyNumber('documents.ai.maxQuickActions', 12)).flatMap((item, index) => {
             if (!item || typeof item !== 'object') return [];
             const action = item as Record<string, unknown>;
             const label = typeof action.label === 'string' ? action.label.trim().slice(0, 60) : '';

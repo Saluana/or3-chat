@@ -1,3 +1,4 @@
+import { operator } from './shared/config/source-env';
 // https://nuxt.com/docs/api/configuration/nuxt-config
 import { useRuntimeConfig as useBuildRuntimeConfig } from '@nuxt/kit';
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
@@ -24,7 +25,7 @@ import { DEFAULT_ICONS } from './app/config/icon-tokens';
 import cyberpunkIcons from './app/theme/cyberpunk/icons.config';
 import blankIcons from './app/theme/blank/icons.config';
 
-const env = { ...process.env };
+const env = operator.environment;
 
 // The build user may lack search access to custody. Resolve the closest
 // searchable ancestor, keeping the rest of a private or future path literal.
@@ -307,14 +308,16 @@ export default defineNuxtConfig({
     },
     compatibilityDate: '2025-07-15',
     runtimeConfig: {
+        shutdownTimeoutMs: Number(env.OR3_SHUTDOWN_TIMEOUT_MS || 15_000),
         ...applicationPlan.runtimeConfig,
         public: {
             ...applicationPlan.runtimeConfig.public,
             gzipRequests: true,
             errorDiagnosticsEnabled: process.env.NUXT_PUBLIC_ERROR_DIAGNOSTICS_ENABLED === 'true',
             errorReportingEnabled: process.env.NUXT_PUBLIC_ERROR_REPORTING_ENABLED === 'true',
-            chatToolIterations: 0,
-            chatGeneratedImages: 6,
+            operatorPolicy: operator.publicPolicy,
+            chatToolIterations: Number(env.OR3_CHAT_TOOL_ITERATIONS ?? 0),
+            chatGeneratedImages: Number(env.OR3_CHAT_GENERATED_IMAGES ?? 6),
             devTools:
                 process.env.NODE_ENV !== 'production' &&
                 process.env.OR3_DEV_TOOLS === 'true',
@@ -417,6 +420,7 @@ export default defineNuxtConfig({
         provider: 'local',
     },
     nitro: {
+        replace: { __OR3_BUILD_POLICY__: JSON.stringify({ ...operator.publicPolicy, ...operator.privatePolicy }) },
         hooks: {
             'prerender:generate'(route, nitro) {
                 if (isStaticGenerateBuild || route.route !== pwaOfflineShell || route.error || route.contents?.trim()) return;
@@ -737,7 +741,7 @@ export default defineNuxtConfig({
         ],
     },
     vite: {
-        define: { 'import.meta.env.OR3_STATIC_BUILD': isStaticGenerateBuild },
+        define: { __OR3_BUILD_POLICY__: JSON.stringify(operator.publicPolicy), 'import.meta.env.OR3_STATIC_BUILD': isStaticGenerateBuild },
         // Browser harnesses can run beside a source dev server. Their different
         // config must not invalidate dependencies already loaded by its tabs.
         ...(isProductionJourneyTestHarnessEnabled

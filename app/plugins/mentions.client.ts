@@ -1,3 +1,4 @@
+import { policyNumber } from '../../shared/config/operator-policy';
 /**
  * Mentions Plugin - Nuxt Registration (Lazy Loaded)
  */
@@ -80,8 +81,8 @@ export default defineNuxtPlugin((nuxtApp) => {
 
     // Apply application defaults once.
     setMentionsConfig({
-        maxPerGroup: mentionsConfig?.maxPerGroup || 5,
-        maxContextBytes: mentionsConfig?.maxContextBytes || 50_000,
+        maxPerGroup: policyNumber('workspaceDefaults.search.mentionResultsPerGroup', mentionsConfig?.maxPerGroup || 5),
+        maxContextBytes: policyNumber('workspaceDefaults.search.mentionContextBytes', mentionsConfig?.maxContextBytes || 50_000),
         enabledSources: {
             documents: documentsEnabled,
             conversations: conversationsEnabled,

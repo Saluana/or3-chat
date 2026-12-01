@@ -1,3 +1,4 @@
+import { policyNumber } from '../../../../shared/config/operator-policy';
 /**
  * Domain contracts for the global command palette (logic layer).
  * UI consumes these types; nothing here depends on Vue components.
@@ -374,8 +375,8 @@ export const CORE_PALETTE_CATEGORIES: readonly PaletteCategory[] = [
 ] as const;
 
 export const PALETTE_QUERY_DEBOUNCE_MS = 120;
-export const PALETTE_MAX_PER_SOURCE = 8;
-export const PALETTE_MAX_TOTAL = 50;
+export const PALETTE_MAX_PER_SOURCE = policyNumber('workspaceDefaults.search.paletteResultsPerSource', 8);
+export const PALETTE_MAX_TOTAL = policyNumber('workspaceDefaults.search.paletteTotalResults', 50);
 export const PALETTE_ORAMA_LIMIT = 24;
 export const PALETTE_EMPTY_COMMANDS = 10;
 export const PALETTE_EMPTY_RECENTS = 12;

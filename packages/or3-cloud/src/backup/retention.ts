@@ -1,3 +1,4 @@
+import { readOperatorConfig } from '../../../../shared/config/operator-config.mjs';
 import { rm } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import type {
@@ -12,6 +13,9 @@ import { lifecycleFaults } from '../lifecycle-faults';
 import { BACKUP_ID_PATTERN, inspectBackupEntry, inventoryBackups } from './manifests';
 
 export const BACKUP_RETENTION_KEEP = 5;
+export function backupRetentionKeep(directory: string) {
+  return readOperatorConfig(directory, {}).operations?.backups?.keepPerCategory ?? BACKUP_RETENTION_KEEP;
+}
 
 /** Pure guard: only an operation's own generated backup ID may be removed. */
 export function assertRemovableArtifactName(name: string) {

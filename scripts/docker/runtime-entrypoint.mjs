@@ -2,7 +2,13 @@ import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 
-const env = process.env;
+import { resolveOperatorConfig } from '../../shared/config/operator-config.mjs';
+const operator = resolveOperatorConfig(process.cwd());
+const env = operator.environment;
+if (Object.keys(operator.publicPolicy).length) env.NUXT_PUBLIC_OPERATOR_POLICY = JSON.stringify(operator.publicPolicy);
+if (Object.keys(operator.privatePolicy).length || Object.keys(operator.publicPolicy).length) {
+    env.OR3_RESOLVED_POLICY = JSON.stringify({ ...operator.publicPolicy, ...operator.privatePolicy });
+}
 
 function firstDefined(...values) {
     return values.find((value) => value) ?? '';
@@ -16,6 +22,11 @@ function setDefault(name, value) {
 // Preserve OR3's documented environment contract for prebuilt containers by
 // translating those values at process startup. Explicit NUXT_* values win.
 const authEnabled = firstDefined(env.SSR_AUTH_ENABLED, 'false');
+if (env.OR3_WEBHOOKS_ENABLED !== undefined) {
+    const webhooksEnabled = String(authEnabled === 'true' && env.OR3_WEBHOOKS_ENABLED !== 'false');
+    setDefault('NUXT_WEBHOOKS_ENABLED', webhooksEnabled);
+    setDefault('NUXT_PUBLIC_WEBHOOKS_ENABLED', webhooksEnabled);
+}
 const authProvider = firstDefined(env.OR3_AUTH_PROVIDER, env.AUTH_PROVIDER, 'clerk');
 const guestAccessEnabled = firstDefined(env.OR3_GUEST_ACCESS_ENABLED, 'false');
 const registrationMode = firstDefined(env.OR3_AUTH_REGISTRATION_MODE, 'open');

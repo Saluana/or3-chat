@@ -1,5 +1,87 @@
 # Configuration Reference
 
+Edit `or3.config.json` beside the deployment’s `.env`, or in the repository root for source development. The file uses strict JSON. Only `schemaVersion` is required. The adjacent `or3.config.schema.json` gives editors completion, units, accepted values, and the corresponding environment variable where one exists.
+
+## Change upload and chat limits
+
+This example allows 40 MiB local originals, seeds a 200 MiB Cloud workspace upload limit, accepts 16 files per message, and sends up to 8 images across the model request.
+
+```json
+{
+  "$schema": "./or3.config.schema.json",
+  "schemaVersion": 1,
+  "files": {
+    "uploads": {
+      "localMaxMiB": 40,
+      "cloudMaxMiB": 200
+    }
+  },
+  "chat": {
+    "attachments": {
+      "maxFilesPerMessage": 16,
+      "maxModelImagesPerRequest": 8
+    },
+    "generation": {
+      "maxRequestBodyMiB": 256
+    }
+  }
+}
+```
+
+| When you hit a limit | What controls it |
+| --- | --- |
+| A file is refused when attaching it | `files.uploads.localMaxMiB` defaults to 20 and supports up to 50. Cloud defaults to 100 and supports up to 1024. A saved workspace upload policy takes precedence for that workspace. |
+| Files attach successfully but only some images reach the model | `chat.attachments.maxModelImagesPerRequest` defaults to 5 across the request. `maxFilesPerMessage` defaults to 10 for a single message. |
+| A request with a long history or inline files gets HTTP 413 | `chat.generation.maxRequestBodyMiB` defaults to 128 for the model proxy. Base64 expands file bytes by roughly a third. Upstream proxies and model providers can enforce their own limits. |
+| A project document uploads but indexing is partial | `files.indexing` controls input size, extraction timeout, extracted text size and PDF pages. |
+| A model runs out of context or truncates a reply | `chat.generation.defaultReplyMaxTokens` sets the requested allowance when unspecified. The selected model and route still govern available context and output. |
+| A single saved reply reaches the storage limit | The sync format allows 224 KiB for canonical message output before metadata. This limit applies independently of the request body and token allowance. |
+
+## Find a setting
+
+| Section | Controls |
+| --- | --- |
+| `site`, `features` | Branding, legal links and feature availability |
+| `workspaceDefaults` | Theme, panes, recent items, composer shortcuts and search result counts |
+| `files`, `chat` | Upload and storage policies, indexing, transfers, attachments, draft recovery and generation limits |
+| `ai` | Chat, document, fast-task and OpenRouter decision models, provider endpoints and timeouts |
+| `documents`, `projects` | Revision retention, editor AI, autocomplete and project memory budgets |
+| `quotas`, `backgroundJobs` | Request and usage quotas, per-operation rates, job concurrency and deadlines |
+| `integrations`, `operations` | Connectors, webhooks, diagnostics, plugin archives and managed backup retention |
+
+In a source checkout, `docs/reports/or3.config.example.json` shows a populated example. For the full list, open `or3.config.json` in a JSON Schema-aware editor and request completion inside any section. Hover over a key for its purpose, units, and environment override where one exists. KiB means 1,024 bytes and MiB means 1,048,576 bytes.
+
+## Move an environment setting into JSON
+
+For example, `OR3_MAX_FILE_SIZE_BYTES=41943040` corresponds to `files.uploads.localMaxMiB` set to `40`. Add the JSON value, then remove that variable from the deployment environment when you want the file to control it. An explicit legacy environment value wins over the corresponding JSON value. In a prebuilt container, an explicit Nuxt runtime override for that field also takes precedence.
+
+Omit a key to inherit the application default. Use `null` only for fields that accept it, such as `chat.generation.maxToolRounds`. Keep API keys, signing keys, provider selection, database paths and deployment identity in their existing environment or vault.
+
+## Apply and verify an edit
+
+| Installation | When the change takes effect |
+| --- | --- |
+| Source development | Restart `bun run dev`, then refresh the browser tab. |
+| Static export | Regenerate with `bun run generate:static` and publish the resulting output. |
+| Source Docker Compose | Create `or3.config.json` first, then run `docker compose -f compose.yaml -f compose.config.yaml up -d --build`. Without the overlay, the regular Compose command still works with defaults and environment variables. |
+| Source-built production server | Rebuild with `bun run build` and restart the server using the new output. |
+| Managed Cloud with operator JSON support | Edit the file beside the deployment’s `.env`. Recreate the app container and refresh the browser tab. Recreating picks up edits from editors that replace a file by renaming it. The container user needs read access. |
+| Managed CLI backup and deadline settings | The CLI reads the file when the operation starts. Updates preserve the operator file. Backups using the new asset inventory include it. |
+
+To validate the operator file before restarting a **source checkout**, run this command from the repository root. It uses the same resolver as startup and prints a confirmation on success.
+
+```sh
+OR3_CONFIG_FILE=./or3.config.json bun -e 'import { resolveOperatorConfig } from "./shared/config/operator-config.mjs"; resolveOperatorConfig(process.cwd()); console.log("Operator configuration is valid")'
+```
+
+A source checkout can set `OR3_CONFIG_FILE` to another path. Invalid JSON, unsupported schema versions and unknown keys stop startup.
+
+Managed backup and update commands validate operator settings before stopping OR3. Restore also checks the archived settings before changing the deployment. If either refuses invalid settings, correct the file or choose a valid backup.
+
+If a valid edit appears to have no effect, check the matching environment variable first. For Cloud file size, check the saved workspace upload policy. For `ai.defaultModels.chat`, try a new chat without a saved model selection or workspace default. Saved Dashboard branding and feature settings apply to newly loaded pages, while generated PWA assets use the branding available at build time.
+
+## Typed configuration and environment
+
 Hosted Basic Auth deployments can opt into the [Cloud waitlist extension](/documentation/cloud/waitlist)
 with `OR3_CLOUD_WAITLIST_ENABLED=true`. The extension adds its own database-backed
 admin toggle and email list; ordinary installs retain the default email flow.
@@ -22,14 +104,7 @@ OR3 has two configuration layers:
 
 ## Where Settings Come From
 
-There are two supported ways to configure OR3:
-
-1. Config files:
-   - `config.or3.ts` -> `defineOr3Config()`
-   - `config.or3cloud.ts` -> `defineOr3CloudConfig()`
-
-2. Environment variables (most common in deployments):
-   - `server/admin/config/resolve-config.ts` builds both configs from env.
+The operator file and environment feed the existing typed configurations. Source integrations can extend `config.or3.ts` and `config.or3cloud.ts` through `defineOr3Config()` and `defineOr3CloudConfig()`. The Cloud resolver is in `server/admin/config/resolve-config.ts`.
 
 ### Boolean env semantics
 

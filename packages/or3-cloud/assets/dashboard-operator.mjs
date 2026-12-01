@@ -34,7 +34,10 @@ const supportedStateSchemas = new Set([1, 2]);
 const maxRegistryBytes = 256 * 1024;
 const maxAttestationBytes = 1024 * 1024;
 const maxProcessOutputBytes = 64 * 1024;
-const maxUpdateDurationMs = 15 * 60 * 1000;
+async function updateDeadlineMs() {
+  const lifecycle = await import('./dashboard-lifecycle.mjs');
+  return lifecycle.updateDeadlineMs(deploymentDirectory);
+}
 const operatorHandoffTimeoutMs = 2 * 60 * 1000;
 let updateClaimed = false;
 const checkAttempts = [];
@@ -648,7 +651,7 @@ async function runUpdate(job) {
       cwd: deploymentDirectory,
       env: updaterEnvironment(installDirectory, job, updater.imageDigest),
       maxOutputBytes: 256 * 1024,
-      timeoutMs: maxUpdateDurationMs,
+      timeoutMs: await updateDeadlineMs(),
     });
     if (updated.code !== 0) {
       throw new Error(`The managed updater did not complete successfully: ${processDiagnostic(updated)}`);
@@ -663,7 +666,7 @@ async function runRecovery(job) {
       cwd: deploymentDirectory,
       env: updaterEnvironment(installDirectory, job, updater.imageDigest),
       maxOutputBytes: 256 * 1024,
-      timeoutMs: maxUpdateDurationMs,
+      timeoutMs: await updateDeadlineMs(),
     });
     if (recovered.code !== 0) {
       throw new Error(`The exact dashboard updater could not recover the interrupted operation: ${processDiagnostic(recovered)}`);
@@ -683,7 +686,7 @@ async function runPreview() {
       cwd: deploymentDirectory,
       env: updaterEnvironment(installDirectory, { id: 'preview' }, updater.imageDigest),
       maxOutputBytes: 512 * 1024,
-      timeoutMs: maxUpdateDurationMs,
+      timeoutMs: await updateDeadlineMs(),
     });
     // Exit 1 means the assessment reported blockers, which is still a valid result.
     if (previewed.code !== 0 && previewed.code !== 1) {

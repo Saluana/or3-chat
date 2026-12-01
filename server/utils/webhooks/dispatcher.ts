@@ -1,3 +1,4 @@
+import { policyNumber } from '../../../shared/config/operator-policy';
 import { webhookHasCurrentAccess } from './membership';
 import { randomUUID } from 'node:crypto';
 import { fetch as undiciFetch } from 'undici';
@@ -192,7 +193,7 @@ export function createWebhookDispatcher(
     );
     const deliveryConcurrency = Math.max(
         1,
-        Math.floor(config.deliveryConcurrency ?? 4)
+        Math.floor(config.deliveryConcurrency ?? policyNumber('integrations.webhooks.maxConcurrentDeliveries', 4))
     );
     const fetchImpl: DispatchingFetch =
         config.fetchImpl ??

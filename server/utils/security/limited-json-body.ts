@@ -1,3 +1,4 @@
+import { policyNumber } from '../../../shared/config/operator-policy';
 import {
     createError,
     getHeader,
@@ -20,7 +21,7 @@ export const STORAGE_CONTROL_BODY_LIMIT_BYTES = 16 * 1024;
  * context or token limit, which are enforced after parsing by context
  * admission.
  */
-export const MODEL_REQUEST_BODY_LIMIT_BYTES = 128 * 1024 * 1024;
+export const MODEL_REQUEST_BODY_LIMIT_BYTES = policyNumber('chat.generation.maxRequestBodyMiB', 128) * 1024 * 1024;
 
 /** True for the error `readLimitedJsonBody` throws when a body exceeds its limit. */
 export function isPayloadTooLargeError(error: unknown): boolean {

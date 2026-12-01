@@ -22,7 +22,7 @@ const options = computed(() => {
     const choices = [...catalog.value];
     for (const value of [settings.value.decisionModel, DEFAULT_OPENROUTER_DECISION_MODEL]) {
         if (!choices.some(item => item.value === value))
-            choices.unshift({ value, label: value === DEFAULT_OPENROUTER_DECISION_MODEL ? defaultLabel : value });
+            choices.unshift({ value, label: value === 'perplexity/pplx-decider-v1.2' ? defaultLabel : value });
     }
     return choices;
 });
