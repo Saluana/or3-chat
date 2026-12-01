@@ -216,7 +216,8 @@ describe('native context admission at the actual durable boundary', () => {
                 if ((tight || noMatch) && url === '/api/openrouter/stream' && external.bodies.length < (replay ? 2 : 1)) {
                     external.bodies.push(JSON.parse(init?.body as string));
                     const toolCall = { index: 0, id: 'find-schema', type: 'function', function: {
-                        name: 'or3_find_or_use', arguments: JSON.stringify({ action: 'find', query: noMatch ? 'weather' : 'record' }),
+                        name: 'or3_find_or_use', arguments: JSON.stringify(noMatch
+                            ? { action: 'find', category: 'Tools', query: 'weather' } : { action: 'describe', name }),
                     } };
                     const calls = [toolCall];
                     if (multiCall) calls.push({ index: 1, id: 'sibling', type: 'function', function: {
@@ -241,13 +242,15 @@ describe('native context admission at the actual durable boundary', () => {
                 await saveProjectSettings(captureProjectOperation(undefined, threadId), 'decision-project',
                     { ...defaultProjectSettings(), brief: 'Confidential brief material. '.repeat(100) }, null);
             }
-            expect(await chat(threadId).sendMessage(paste ? '' : project ? 'What time is it?' : 'Read the record for private-customer-id.', {
+            const request = multiCall ? 'Read the record and fetch a second result for private-customer-id.'
+                : 'Read the record for private-customer-id.';
+            expect(await chat(threadId).sendMessage(paste ? '' : request, {
                 model: 'fixture/model', maxCompletionTokens: 100,
                 ...(paste ? { extraTextParts: ['private-customer-id ' + 'pasted data '.repeat(700)] } : {}),
             })).toMatchObject({ status: 'complete' });
             expect(publicDecisions).toEqual([]);
             expect(decisions).toEqual(paste ? [] : [expect.objectContaining({ key: 'fixture-device-key', body: expect.objectContaining({
-                state: expect.objectContaining({ request: project ? 'What time is it?' : 'Read the record for [redacted].' }),
+                state: expect.objectContaining({ request: request.replace('private-customer-id', '[redacted]') }),
             }) })]);
             expect(JSON.stringify(decisions)).not.toMatch(/private-customer-id|Confidential brief/);
             expect(external.bodies).toHaveLength(replay ? 3 : tight || noMatch ? 2 : 1);
@@ -413,6 +416,8 @@ describe('native context admission at the actual durable boundary', () => {
                 expect(external.bodies).toHaveLength(3);
                 const results = (index: number) => (external.bodies[index]?.messages as { role: string; content: unknown }[])
                     .filter(message => message.role === 'tool');
+                expect(JSON.stringify(external.bodies[0]?.tools)).toContain(toolName);
+                expect(JSON.stringify(external.bodies[2]?.tools)).not.toContain(toolName);
                 expect(JSON.stringify(results(1).at(-1)?.content)).toContain('Search internal notes.');
                 const replay = JSON.stringify(results(2).at(-1)?.content);
                 expect(replay).toContain('No matching action was available');
@@ -473,7 +478,8 @@ describe('native context admission at the actual durable boundary', () => {
             expect(result).not.toContain('Search internal notes.');
             revoked = false;
             expect(await owner.sendMessage('Search current notes.', { model: 'fixture/model' })).toMatchObject({ status: 'complete' });
-            expect(offeredDescriptions.at(-1)).toEqual(['Notes — Search Notes: Notes connector: Search internal notes.']);
+            expect(offeredDescriptions).toEqual([]);
+            expect(JSON.stringify(external.bodies.at(-1)?.tools)).toContain(toolName);
         } finally { stop(); }
     });
 

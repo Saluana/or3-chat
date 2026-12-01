@@ -12642,7 +12642,7 @@
     },
     {
       "source": "server/utils/chat/tool-registry.ts",
-      "apiSha256": "324aa2dce0a2e4cb6d9271e2048416a708a4c5dc7ea430a14ae125e9b93063c7",
+      "apiSha256": "ff6148cc163a4862b7f725ec4239bb4aa50ae713598dfe0c6f18f06bf7eb0947",
       "runtime": "server",
       "publicPaths": [
         "~~/server/utils/chat/tool-registry"
@@ -12663,7 +12663,7 @@
           "declarations": [
             {
               "source": "server/utils/chat/tool-registry.ts",
-              "line": 149,
+              "line": 151,
               "syntaxKind": "VariableDeclaration",
               "text": "CONNECTOR_TOOLS_UNAVAILABLE = 'Connectors need an open chat. Start this reply in the foreground.'"
             }
@@ -12694,7 +12694,7 @@
               "resolvedReturnType": "Promise<{ result: string | null; toolName: string; error?: string; timedOut: boolean; runtime?: ToolRuntime; }>",
               "declaration": {
                 "source": "server/utils/chat/tool-registry.ts",
-                "line": 196,
+                "line": 201,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export async function executeServerTool(\n    toolName: string,\n    argsJson: string,\n    context?: ToolExecutionContext,\n    admission?: ToolExecutionAdmission,\n    host?: { modelCatalog?: (signal: AbortSignal) => Promise<DelegationCatalogModel[]> }\n): Promise<{\n    result: string | null;\n    toolName: string;\n    error?: string;\n    timedOut: boolean;\n    runtime?: ToolRuntime;\n}>;"
               }
@@ -12703,7 +12703,7 @@
           "declarations": [
             {
               "source": "server/utils/chat/tool-registry.ts",
-              "line": 196,
+              "line": 201,
               "syntaxKind": "FunctionDeclaration",
               "text": "export async function executeServerTool(\n    toolName: string,\n    argsJson: string,\n    context?: ToolExecutionContext,\n    admission?: ToolExecutionAdmission,\n    host?: { modelCatalog?: (signal: AbortSignal) => Promise<DelegationCatalogModel[]> }\n): Promise<{\n    result: string | null;\n    toolName: string;\n    error?: string;\n    timedOut: boolean;\n    runtime?: ToolRuntime;\n}>;"
             }
@@ -12746,7 +12746,7 @@
               "resolvedReturnType": "boolean",
               "declaration": {
                 "source": "server/utils/chat/tool-registry.ts",
-                "line": 159,
+                "line": 162,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function hasDeviceConnectorTools(tools: unknown): boolean;"
               }
@@ -12755,7 +12755,7 @@
           "declarations": [
             {
               "source": "server/utils/chat/tool-registry.ts",
-              "line": 159,
+              "line": 162,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function hasDeviceConnectorTools(tools: unknown): boolean;"
             }
@@ -12772,7 +12772,7 @@
               "resolvedReturnType": "boolean",
               "declaration": {
                 "source": "server/utils/chat/tool-registry.ts",
-                "line": 151,
+                "line": 153,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function hasReservedConnectorTools(tools: unknown): boolean;"
               }
@@ -12781,7 +12781,7 @@
           "declarations": [
             {
               "source": "server/utils/chat/tool-registry.ts",
-              "line": 151,
+              "line": 153,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function hasReservedConnectorTools(tools: unknown): boolean;"
             }
@@ -12932,7 +12932,7 @@
               "resolvedReturnType": "{ valid: true; } | { valid: false; error: string; }",
               "declaration": {
                 "source": "server/utils/chat/tool-registry.ts",
-                "line": 165,
+                "line": 170,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function validateServerToolRequest(\n    tools: unknown,\n    runtimeHints: unknown,\n    requireServerMatches: boolean,\n    rejectBrowserConnectors = false\n): { valid: true } | { valid: false; error: string };"
               }
@@ -12941,7 +12941,7 @@
           "declarations": [
             {
               "source": "server/utils/chat/tool-registry.ts",
-              "line": 165,
+              "line": 170,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function validateServerToolRequest(\n    tools: unknown,\n    runtimeHints: unknown,\n    requireServerMatches: boolean,\n    rejectBrowserConnectors = false\n): { valid: true } | { valid: false; error: string };"
             }

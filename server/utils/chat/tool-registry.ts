@@ -146,10 +146,13 @@ export function listServerTools(): RegisteredServerTool[] {
     return Array.from(registry.values());
 }
 
+type UntrustedTool = { function?: { name?: unknown } | null } | null;
+
 export const CONNECTOR_TOOLS_UNAVAILABLE = 'Connectors need an open chat. Start this reply in the foreground.';
 
 export function hasReservedConnectorTools(tools: unknown): boolean {
-    return Array.isArray(tools) && tools.some((tool: ToolDefinition | null) => {
+    // Request tools are untrusted, so any entry may lack a function.
+    return Array.isArray(tools) && tools.some((tool: UntrustedTool) => {
         const name = tool?.function?.name;
         return typeof name === 'string' && name.startsWith(CONNECTOR_TOOL_PREFIX);
     });
@@ -157,8 +160,10 @@ export function hasReservedConnectorTools(tools: unknown): boolean {
 
 /** Device connectors are client tool descriptions; never a server runtime binding. */
 export function hasDeviceConnectorTools(tools: unknown): boolean {
-    return Array.isArray(tools) && tools.some((tool: ToolDefinition | null) =>
-        typeof tool?.function?.name === 'string' && tool.function.name.startsWith(DEVICE_CONNECTOR_TOOL_PREFIX));
+    return Array.isArray(tools) && tools.some((tool: UntrustedTool) => {
+        const name = tool?.function?.name;
+        return typeof name === 'string' && name.startsWith(DEVICE_CONNECTOR_TOOL_PREFIX);
+    });
 }
 
 /** Validate provider-visible definitions and bind server/hybrid tools to handlers. */

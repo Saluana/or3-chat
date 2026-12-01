@@ -1,5 +1,5 @@
 import { TOOL_ROUTING_TOOL, toolsWithToolRouting, isRoutableTool, parseToolRoutingCall, describeRoutingAction,
-    findRoutingActions, toolRoutingAdmission, invalidRoutingCall, unknownRoutedAction, emptyRoutingSearch,
+    routingLookupResult, recentlyCalledRoutingActions, toolRoutingAdmission, invalidRoutingCall, unknownRoutedAction,
     isRoutingDiscovery, routingDiscoveriesLast, fitRoutingDiscoveries, readDiscoveredToolNames, type ToolRoutingAdmission } from '~~/shared/chat/tool-routing';
 import { retainBackgroundToolResult } from './history';
 import { parseToolResultArtifact } from '~~/shared/chat/tool-result-artifact';
@@ -1292,18 +1292,19 @@ export async function consumeBackgroundStreamWithTools(params: {
                 return true;
             }
 
-            const isDiscovery = routed && route?.action === 'find';
+            const isDiscovery = routed && isRoutingDiscovery(toolCall);
             if (isDiscovery && !discoveries) {
                 const searches = calls.slice(index).filter(isRoutingDiscovery);
                 const results = new Map<string, string>();
+                const recent = recentlyCalledRoutingActions(orMessages);
                 for (const call of searches) {
                     const candidate = call === toolCall ? decision : decide(call);
                     if (candidate.action === 'replay') {
                         results.set(call.id, await readReplay(call.id, candidate.result));
                     } else if (candidate.action === 'execute') {
                         const query = parseToolRoutingCall(call.function.arguments);
-                        const actions = query?.action === 'find' ? findRoutingActions(routedActions, query.category, query.query) : [];
-                        results.set(call.id, actions.length ? JSON.stringify({ actions }) : emptyRoutingSearch);
+                        results.set(call.id, query && query.action !== 'call'
+                            ? routingLookupResult(query, routedActions, recent) : invalidRoutingCall);
                     } else {
                         results.set(call.id, replayError(call, candidate));
                     }
