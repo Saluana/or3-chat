@@ -271,7 +271,9 @@ export class SnapshotStager {
             }
             const preserved: { tableName: string; pk: string; row: unknown; tombstone: unknown }[] = [];
             let evidenceSequence = 0;
-            while (evidenceSequence < this.sequence) {
+            // Staging records every unavailable identity before the page is acknowledged.
+            // A healthy snapshot needs only the install pass over its payloads.
+            while (this.unavailableKeys.size && evidenceSequence < this.sequence) {
                 const batch = await tx.table('snapshot_staging').where('[generation+sequence]')
                     .between([this.generation, evidenceSequence], [this.generation, Number.MAX_SAFE_INTEGER])
                     .limit(STAGE_BATCH_SIZE).toArray() as SnapshotStageRow[];
@@ -305,9 +307,9 @@ export class SnapshotStager {
             // local progress and lease must survive the same atomic replacement
             // as the outbox, including expired leases recoverable after reload.
             const foregroundRows: Message[] = !holdHistory && tableNames.includes('messages')
-                ? await this.db.messages.filter((row: Message) => {
+                ? await this.db.messages.where('role').equals('assistant').filter((row: Message) => {
                     const data = row.data as Record<string, unknown> | null;
-                    return row.role === 'assistant' && row.pending === true && !row.deleted
+                    return row.pending === true && !row.deleted
                         && typeof data?.generation_lease_id === 'string'
                         && typeof data.background_job_id !== 'string'
                         && typeof data.superseded_by !== 'string'
@@ -328,6 +330,7 @@ export class SnapshotStager {
                 }
             }
 
+            const emptiedTables = new Set<string>();
             for (const tableName of replacementTables) {
                 if (!shouldContinue()) abortSnapshotApply();
                 if (tableName === 'kv') {
@@ -338,6 +341,7 @@ export class SnapshotStager {
                     await tx.table(tableName).filter(row => row.user_id === this.scope.principalId).delete();
                 } else {
                     await tx.table(tableName).clear();
+                    emptiedTables.add(tableName);
                 }
             }
             if (replacementTables.length) {
@@ -372,7 +376,13 @@ export class SnapshotStager {
                     const item = row.item;
                     if (!item) throw new Error('Snapshot staging row is invalid');
                     nextSequence = row.sequence + 1;
-                    if (item.kind === 'unavailable' || isLocalOnlyKv(item, localOnlyKv)) continue;
+                    if (item.kind === 'unavailable') {
+                        if (!this.unavailableKeys.has(JSON.stringify([item.tableName, item.pk]))) {
+                            throw new Error('Unexpected unavailable record in snapshot staging');
+                        }
+                        continue;
+                    }
+                    if (isLocalOnlyKv(item, localOnlyKv)) continue;
                     if (item.kind === 'row') {
                         if (!item.payload || typeof item.payload !== 'object' || Array.isArray(item.payload)) {
                             throw new Error(`Snapshot row payload is invalid for ${item.tableName}:${item.pk}`);
@@ -411,7 +421,11 @@ export class SnapshotStager {
                     }
                 }
                 for (const [tableName, rows] of rowsByTable) {
-                    await tx.table(tableName).bulkPut(rows);
+                    // Each staged primary key occurs once. Cleared tables have no
+                    // old values for Dexie's updating hooks to fetch.
+                    const table = tx.table(tableName);
+                    if (emptiedTables.has(tableName)) await table.bulkAdd(rows);
+                    else await table.bulkPut(rows);
                 }
                 for (const [tableName, keys] of deletesByTable) {
                     await tx.table(tableName).bulkDelete(keys);

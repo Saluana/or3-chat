@@ -651,14 +651,12 @@ export class OutboxManager {
 
     private packDueOps(dueOps: PendingOp[]): PendingOp[] {
         const packed: PendingOp[] = [];
+        let bytes = syncJsonByteLength({ scope: this.scope, ops: [] });
         for (const op of dueOps) {
             if (packed.length >= this.config.maxBatchSize) break;
-            // Size the wire form without the local-only projection.
-            const candidate = [...packed, op].map(stripReadyAt);
-            const bytes = syncJsonByteLength({
-                scope: this.scope,
-                ops: candidate,
-            });
+            // The envelope already includes the array brackets. Every element
+            // after the first adds one comma to the UTF-8 wire representation.
+            bytes += syncJsonByteLength(stripReadyAt(op)) + (packed.length ? 1 : 0);
             if (packed.length > 0 && bytes > MAX_SYNC_PUSH_BATCH_BYTES) break;
             packed.push(op);
         }

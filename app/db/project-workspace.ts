@@ -1,5 +1,5 @@
 import type { Or3DB } from './client';
-import Dexie from 'dexie';
+import Dexie, { cmp } from 'dexie';
 import { PostSchema, type Post, type Thread, type Project } from './schema';
 import { getWriteTxTableNames, newId, nextClock, nowSec } from './util';
 import { clearProjectPlacement } from './explorer-placement-lifecycle';
@@ -662,15 +662,18 @@ async function lineageRootId(db: Or3DB, threadId: string): Promise<string> {
 /** Branches share transcript provenance, so a lineage family belongs to one project. */
 export async function chatFamilyIds(db: Or3DB, threadId: string): Promise<string[]> {
     const ids = new Set([threadId]);
-    const seen = new Set<string>();
-    const queue = [await lineageRootId(db, threadId)];
-    while (queue.length) {
-        const id = queue.shift()!;
-        if (seen.has(id)) continue;
-        seen.add(id);
-        const row = await db.threads.get(id);
-        if (row && !row.deleted) ids.add(id);
-        for (const child of await db.threads.where('parent_thread_id').equals(id).toArray()) queue.push(child.id);
+    const rootId = await lineageRootId(db, threadId);
+    const root = await db.threads.get(rootId);
+    if (root && !root.deleted) ids.add(rootId);
+    const queue = [rootId];
+    const seen = new Set(queue);
+    for (let i = 0; i < queue.length; i++) {
+        for (const child of await db.threads.where('parent_thread_id').equals(queue[i]!).toArray()) {
+            if (seen.has(child.id)) continue;
+            seen.add(child.id);
+            if (!child.deleted) ids.add(child.id);
+            queue.push(child.id);
+        }
     }
     return [...ids];
 }
@@ -687,18 +690,32 @@ export async function moveChatProjectRows(scope: WorkspaceOperationScope, thread
     const transaction = Dexie.currentTransaction as typeof Dexie.currentTransaction | undefined;
     if (!transaction || transaction.db !== scope.db || transaction.mode !== 'readwrite')
         throw new Error('Chat membership requires its captured write transaction.');
-    // Ownership is judged once, from one snapshot, before any member moves.
-    const snapshot = await scope.db.projects.toArray();
-    const origin = await scope.db.threads.get(threadId);
-    const leaving = origin ? chatOwnerIn(origin, snapshot) : null;
-    const moving: string[] = [];
-    for (const id of options.family ? await chatFamilyIds(scope.db, threadId) : [threadId]) {
-        const row = id === threadId ? origin : await scope.db.threads.get(id);
-        const owner = row ? chatOwnerIn(row, snapshot) : undefined;
-        // Leaving releases only the branches this project owned; ambiguous or other-owned branches stay.
-        if (projectId === null && id !== threadId && (owner === undefined || owner !== leaving)) continue;
-        moving.push(id);
+    const ids = options.family ? await chatFamilyIds(scope.db, threadId) : [threadId];
+    const members = await scope.db.threads.bulkGet(ids);
+    const origin = members[0];
+    if (!origin || origin.deleted) throw new Error('Chat or project is unavailable.');
+
+    // Resolve legacy and explicit owners together, before any family member moves.
+    const explicit = new Set<string>();
+    const legacy: string[] = [];
+    for (const row of projectId === null ? members : [origin]) {
+        if (!row) continue;
+        if (row.project_id) explicit.add(row.project_id);
+        else legacy.push(row.id);
     }
+    const canonicalOwners = await scope.db.projects.bulkGet([...explicit]);
+    const legacyFolders = await scope.db.projects.where('chat_ids').anyOf(legacy).distinct().toArray();
+    const snapshot = [
+        ...canonicalOwners.filter((row): row is Project => !!row),
+        ...legacyFolders.filter(project => !explicit.has(project.id)),
+    ];
+    const leaving = chatOwnerIn(origin, snapshot);
+    const moving = ids.filter((id, index) => {
+        if (projectId !== null || id === threadId) return true;
+        const row = members[index];
+        const owner = row ? chatOwnerIn(row, snapshot) : undefined;
+        return owner !== undefined && owner === leaving;
+    });
     const projects = new Map<string, Project>();
     const threads: Thread[] = [];
     const placements = (scope.explorerLocal || scope.explorerCloud) && origin && leaving && leaving !== projectId && !origin.parent_thread_id
@@ -726,9 +743,14 @@ async function moveOneChatProjectRows(scope: WorkspaceOperationScope, threadId: 
         (projectId && (!target || target.deleted))
     )
         throw new Error('Chat or project is unavailable.');
-    const projects = await scope.db.projects.toArray();
+    // Only folders listing the chat and the destination can change. Retain
+    // primary-key order for extension-field precedence and after-move hooks.
+    const projects = await legacyChatOwners(scope.db, threadId);
+    if (target && !projects.some(project => project.id === target.id)) {
+        projects.push(target);
+        projects.sort((a, b) => cmp(a.id, b.id));
+    }
     const matchingEntries = projects
-        .filter((project) => !project.deleted)
         .flatMap((project) => preservedProjectEntries(project.data))
         .filter(
             (entry) =>
@@ -748,7 +770,6 @@ async function moveOneChatProjectRows(scope: WorkspaceOperationScope, threadId: 
             : []),
     ) as Record<string, unknown>;
     for (const project of projects) {
-        if (project.deleted) continue;
         const old = preservedProjectEntries(project.data);
         const entries = old.filter(
             (entry) =>

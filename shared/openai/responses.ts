@@ -89,20 +89,28 @@ export async function* decodeOpenAiResponseStream(stream: ReadableStream<Uint8Ar
     const reader = stream.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
+    let bufferBytes = 0;
+    let delimiterTail = '';
     let refused = false;
     let sourceDone = false;
     try {
         for (;;) {
             const chunk = await reader.read();
             sourceDone = chunk.done;
-            // A CR at the end of a network chunk may be the first half of CRLF.
-            buffer += decoder.decode(chunk.value, { stream: !chunk.done });
-            buffer = buffer.replace(/\r\n/g, '\n').replace(/\r(?!$)/g, '\n');
-            if (chunk.done && buffer.endsWith('\r')) buffer = `${buffer.slice(0, -1)}\n`;
+            // Only the last CR (possible CRLF) and the last normalized LF
+            // (possible event boundary) need to be rescanned on the next read.
+            const decoded = delimiterTail + decoder.decode(chunk.value, { stream: !chunk.done });
+            delimiterTail = !chunk.done && decoded.endsWith('\r') ? '\r' : '';
+            const text = (delimiterTail ? decoded.slice(0, -1) : decoded).replace(/\r\n?/g, '\n');
+            let offset = 0;
             let boundary: number;
-            while ((boundary = buffer.indexOf('\n\n')) >= 0) {
-                const frame = buffer.slice(0, boundary); buffer = buffer.slice(boundary + 2);
-                if (utf8Bytes(frame) > MAX_SSE_EVENT_BYTES) throw new OpenRouterProtocolError('OpenAI response event exceeds the size limit');
+            while ((boundary = text.indexOf('\n\n', offset)) >= 0) {
+                const suffix = text.slice(offset, boundary);
+                if (bufferBytes + utf8Bytes(suffix) > MAX_SSE_EVENT_BYTES) throw new OpenRouterProtocolError('OpenAI response event exceeds the size limit');
+                const frame = buffer + suffix;
+                buffer = '';
+                bufferBytes = 0;
+                offset = boundary + 2;
                 const data = frame.split('\n').filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n');
                 if (!data || data === '[DONE]') continue;
                 let parsed: unknown;
@@ -149,7 +157,14 @@ export async function* decodeOpenAiResponseStream(stream: ReadableStream<Uint8Ar
                 };
                 return;
             }
-            if (utf8Bytes(buffer) > MAX_SSE_EVENT_BYTES) throw new OpenRouterProtocolError('OpenAI response event exceeds the size limit');
+            let tail = text.slice(offset);
+            if (tail.endsWith('\n')) {
+                delimiterTail = '\n' + delimiterTail;
+                tail = tail.slice(0, -1);
+            }
+            buffer += tail;
+            bufferBytes += utf8Bytes(tail);
+            if (bufferBytes + delimiterTail.length > MAX_SSE_EVENT_BYTES) throw new OpenRouterProtocolError('OpenAI response event exceeds the size limit');
             if (chunk.done) break;
         }
         throw new OpenRouterProtocolError('OpenAI response ended before completion');

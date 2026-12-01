@@ -1739,13 +1739,18 @@ describe('automatic project memory capture', () => {
 // Auto memories must not become an unbounded required prompt prefix.
 describe('automatic memory retrieval budget', () => {
     it('includes at most four matching automatic memories and preserves explicit memory', async () => {
-        await db.threads.put(threadRow({ id: 'recall', project_id: 'a', clock: 1 }));
+        await db.threads.bulkPut(['recall', 'stale-source'].map(id =>
+            threadRow({ id, project_id: 'a', clock: 1 })));
         for (let i = 0; i < 10; i++) await saveProjectMemory(scope(), 'a', {
             text: 'Database constraint ' + i, origin: 'automatic', source_thread_id: 'recall' }, 'auto-recall-' + i);
+        await saveProjectMemory(scope(), 'a', { text: 'Database constraints', origin: 'automatic',
+            source_thread_id: 'stale-source' }, 'stale-best-match');
+        await db.threads.update('stale-source', { deleted: true });
         await saveProjectMemory(scope(), 'a', { text: 'Explicit project reference.' }, 'manual-recall');
         const matching = await buildProjectContext(scope(), 'recall', 'database constraints', false);
         expect(matching!.receipt.memories).toHaveLength(5);
         expect(matching!.receipt.memories.some(m => m.id === 'manual-recall')).toBe(true);
+        expect(matching!.receipt.memories.some(m => m.id === 'stale-best-match')).toBe(false);
         const unrelated = await buildProjectContext(scope(), 'recall', 'apples and nutrition', false);
         expect(unrelated!.receipt.memories.map(m => m.id)).toEqual(['manual-recall']);
     });

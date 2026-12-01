@@ -25,13 +25,11 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 function parseEntriesArray(raw: unknown): unknown[] | null {
-    if (Array.isArray(raw)) return raw.map((item) => item as unknown);
+    if (Array.isArray(raw)) return raw;
     if (typeof raw === 'string') {
         try {
             const parsed: unknown = JSON.parse(raw);
-            return Array.isArray(parsed)
-                ? parsed.map((item) => item as unknown)
-                : null;
+            return Array.isArray(parsed) ? parsed : null;
         } catch {
             return null;
         }

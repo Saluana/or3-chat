@@ -16,15 +16,13 @@ import {
 } from './types';
 
 const PALETTE_SCHEMA = {
-    id: 'string',
-    resourceKey: 'string',
-    recordId: 'string',
+    // Orama retains the complete chunk for snippets and distinct hits. Only
+    // searchable fields and the exact membership filter need indexes.
+    resourceKey: 'enum',
     title: 'string',
     subtitle: 'string',
     keywords: 'string',
     body: 'string',
-    updatedAt: 'number',
-    chunkIndex: 'number',
 } as const;
 
 export interface PaletteSourceIndexSearchOptions {
@@ -77,7 +75,7 @@ export class PaletteSourceIndex {
         if (!this.oramaAvailable) return null;
         if (this.db) return this.db;
         try {
-            this.db = await createDb({ ...PALETTE_SCHEMA });
+            this.db = await createDb(PALETTE_SCHEMA, { sort: { enabled: false } });
             return this.db;
         } catch {
             this.oramaAvailable = false;
@@ -223,6 +221,9 @@ export class PaletteSourceIndex {
                         PALETTE_ORAMA_LIMIT,
                         Math.min(100, limit * 3)
                     );
+                    const scopedKeys = options.accepts
+                        ? this.keysWithinLimit(options.accepts, limit)
+                        : undefined;
                     // Orama scores once per page and returns the best chunk of
                     // each resource. A long conversation cannot consume pages
                     // of duplicate chunks before another result is considered.
@@ -241,6 +242,7 @@ export class PaletteSourceIndex {
                             },
                             tolerance,
                             offset,
+                            where: scopedKeys ? { resourceKey: { in: scopedKeys } } : undefined,
                             distinctOn: 'resourceKey',
                         });
                         assertIndexCurrent();
@@ -299,6 +301,21 @@ export class PaletteSourceIndex {
         this.db = null;
         this.resources.clear();
         this.tracker.clear();
+    }
+
+    /** When the entire scope fits, filtering inside Orama avoids scoring page
+     * after page of unrelated hits. Larger scopes keep ranked pagination. */
+    private keysWithinLimit(
+        accepts: (resource: PaletteResource) => boolean,
+        limit: number
+    ): string[] | undefined {
+        const keys: string[] = [];
+        for (const resource of this.resources.values()) {
+            if (!accepts(resource)) continue;
+            if (keys.length >= limit) return undefined;
+            keys.push(resource.key);
+        }
+        return keys;
     }
 
     private fallbackSearch(term: string, limit: number, accepts?: (resource: PaletteResource) => boolean): PaletteResult[] {

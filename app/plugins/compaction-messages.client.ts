@@ -1,4 +1,4 @@
-import ContextCompactionCard from '~/components/chat/ContextCompactionCard.vue';
+import { defineAsyncComponent } from 'vue';
 import { registerMessageRenderer } from '~/composables/chat/message-renderers';
 import type { UiChatMessage } from '~/utils/chat/uiMessages';
 import { registerComposerAction } from '~/composables/sidebar/useComposerActions';
@@ -6,6 +6,8 @@ import { registerThreadHistoryAction } from '~/composables/threads/useThreadHist
 import { getWorkspaceGeneration } from '~/db/client';
 import { CompactionError, inspectCompactionSource } from '~/db/compaction';
 import { isThreadCompactionActive } from '~/composables/chat/useThreadCompaction';
+
+const ContextCompactionCard = defineAsyncComponent(() => import('~/components/chat/ContextCompactionCard.vue'));
 
 export default defineNuxtPlugin(() => {
     const handle = registerMessageRenderer({

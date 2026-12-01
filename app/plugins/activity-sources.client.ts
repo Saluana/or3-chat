@@ -265,9 +265,9 @@ function subscribeToBackgroundActivity(
     };
 }
 
-export default defineNuxtPlugin(() => {
+function watchDetachedBackgroundJobs() {
     const { data: sessionData } = useSessionContext();
-    watch(
+    return watch(
         [
             () => sessionData.value?.session?.workspace?.id,
             () => sessionData.value?.session?.user?.id,
@@ -282,6 +282,14 @@ export default defineNuxtPlugin(() => {
         },
         { immediate: true }
     );
+}
+
+export default defineNuxtPlugin((nuxtApp) => {
+    // Recovery polls authenticated server routes. Keep historical Activity
+    // available on local builds without scanning their messages at startup.
+    const stopWatching = useRuntimeConfig().public.ssrAuthEnabled === true
+        ? watchDetachedBackgroundJobs()
+        : undefined;
     const source = createBackgroundChatActivitySource({
         store: {
             list: recentBackgroundRecords,
@@ -299,9 +307,10 @@ export default defineNuxtPlugin(() => {
         },
     });
     const handle = getActivityRegistry().register(source);
-    if (import.meta.hot) {
-        import.meta.hot.dispose(() => {
-            handle.dispose();
-        });
-    }
+    const dispose = () => {
+        stopWatching?.();
+        handle.dispose();
+    };
+    nuxtApp.vueApp.onUnmount(dispose);
+    import.meta.hot?.dispose(dispose);
 });
