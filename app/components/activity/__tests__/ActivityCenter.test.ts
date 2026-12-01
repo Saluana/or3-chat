@@ -153,6 +153,21 @@ describe('Activity Center components', () => {
         expect(mocks.subscriptionDispose).toHaveBeenCalledTimes(mocks.subscribe.mock.calls.length);
     });
 
+    it('keeps the selected filter results when an older read finishes last', async () => {
+        let finish!: () => void;
+        mocks.listRuns.mockImplementationOnce(() => new Promise(resolve => {
+            finish = () => resolve({ runs: [run()], degradedSources: [] });
+        })).mockResolvedValueOnce({ runs: [], degradedSources: [] });
+        const wrapper = mount(ActivityRunList, { global });
+        await flushPromises();
+        await wrapper.findAll('button').find(button => button.text() === 'Completed')!.trigger('click');
+        await flushPromises();
+        finish();
+        await flushPromises();
+        expect(wrapper.text()).toContain('No completed activity');
+        wrapper.unmount();
+    });
+
     it('renders running runs and opens detail inside the dashboard app', async () => {
         const wrapper = mount(ActivityDashboardPage, {
             global: {

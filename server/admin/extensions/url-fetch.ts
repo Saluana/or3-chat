@@ -233,7 +233,7 @@ function fetchPinnedToAddress(
     rawUrl: string,
     address: string,
     signal: AbortSignal
-): Promise<Response> {
+): Promise<Pick<Response, 'status' | 'statusText' | 'headers' | 'ok' | 'body'>> {
     const url = new URL(rawUrl);
     return new Promise((resolve, reject) => {
         const request = httpsRequest(
@@ -245,6 +245,7 @@ function fetchPinnedToAddress(
                 method: 'GET',
                 signal,
                 servername: url.hostname,
+                family: 4,
                 headers: {
                     Accept: 'application/zip, application/octet-stream, */*',
                     'User-Agent': 'OR3-Chat-Extension-Installer/1.0',
@@ -261,13 +262,14 @@ function fetchPinnedToAddress(
                         headers.set(name, String(value));
                     }
                 }
-                resolve(
-                    new Response(Readable.toWeb(incoming) as unknown as ReadableStream, {
-                        status: incoming.statusCode ?? 500,
-                        statusText: incoming.statusMessage,
-                        headers,
-                    })
-                );
+                const status = incoming.statusCode ?? 500;
+                resolve({
+                    status,
+                    statusText: incoming.statusMessage ?? '',
+                    headers,
+                    ok: status >= 200 && status < 300,
+                    body: Readable.toWeb(incoming) as NonNullable<Response['body']>,
+                });
             }
         );
         request.on('error', reject);

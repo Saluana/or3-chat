@@ -164,6 +164,7 @@ const loading = ref(true);
 let subscription: ActivitySubscription | undefined;
 let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 let disposed = false;
+let loadRevision = 0;
 
 const filterLabel = computed(
     () =>
@@ -186,12 +187,13 @@ function statusesForFilter(value: ActivityFilter): ActivityRunStatus[] {
 
 async function load() {
     if (disposed) return;
+    const revision = ++loadRevision;
     loading.value = true;
     const result = await registry.listRuns({
         statuses: statusesForFilter(filter.value),
         limit: 100,
     });
-    if (disposed) return;
+    if (disposed || revision !== loadRevision) return;
     runs.value = [...result.runs];
     degradedSources.value = result.degradedSources;
     loading.value = false;
@@ -206,7 +208,7 @@ function scheduleLoad() {
 async function selectFilter(value: ActivityFilter) {
     if (filter.value === value) return;
     filter.value = value;
-    await setKvByName(FILTER_KV_KEY, value).catch(() => undefined);
+    void setKvByName(FILTER_KV_KEY, value).catch(() => undefined);
     await load();
 }
 
@@ -255,7 +257,7 @@ onMounted(async () => {
     const saved = await getKvByName(FILTER_KV_KEY).catch(() => undefined);
     if (disposed) return;
     if (
-        saved?.value &&
+        loadRevision === 0 && saved?.value &&
         filterOptions.some((option) => option.id === saved.value)
     ) {
         filter.value = saved.value as ActivityFilter;
