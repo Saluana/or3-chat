@@ -22,7 +22,7 @@ modes with its matching deployed backend; see [Convex qualification and setup](/
 Earlier Convex 0.0.26 lacks these changes. Installing that older package
 or obtaining an auth token does not qualify it. Startup refuses an unqualified
 direct provider before subscribing or starting the outbox. Gateway providers
-also require server qualification. SQLite 0.0.32 binds the Basic image inspection/reset profile to the complete 037
+also require server qualification. SQLite 0.0.33 binds the Basic image inspection/reset profile to the complete 037
 ledger. D1 and managed replacement image activation retain their separate
 qualification gates.
 This source qualification does not publish or activate a release.

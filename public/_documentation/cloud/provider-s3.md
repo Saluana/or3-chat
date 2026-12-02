@@ -148,8 +148,7 @@ Stalled verification and commit-marker calls retry individually without
 re-uploading the blob. If a marker was written but its response was lost, the
 existing conditional-write replay verifies the stored marker. Direct browser
 transfer timeouts are unchanged; storage-host latency can still occur.
-The pinned `0.0.15` dependency receives this fix through the source app's
-checked-in dependency patch until a qualified provider release includes it.
+The pinned `or3-provider-s3@0.0.16` package includes this timeout and retry behavior.
 
 OR3 client flow:
 
@@ -245,8 +244,7 @@ production credentials out of these disposable tests. Reports and browser receip
 are saved under `test-results/file-backup-cloud-s3/` and the workspace harness's
 `output/workspace-assistant-files/review-fixes/cloud-sqlite-s3-installed/`.
 
-These capabilities ship in the pinned `or3-provider-s3@0.0.15` release, paired
-with `or3-provider-sqlite@0.0.28`. No local provider patch is required.
+These capabilities ship in `or3-provider-s3@0.0.15` and later. The original qualification used `or3-provider-sqlite@0.0.28`. No local provider patch is required.
 
 ## Related
 

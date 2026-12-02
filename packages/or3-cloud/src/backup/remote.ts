@@ -36,7 +36,7 @@ export function assertRemoteTransferConfiguration(env: Record<string, string>) {
 }
 
 // Helper receipts are decoded JSON; their discriminants must be checked at runtime.
-type Summary = { contract: number; references: number; payloadBytes: number };
+type Summary = { contract: number; references: number; payloadBytes: number; providerVersion?: string };
 type Verified = { contract: number; kind: string; objectCount: number; payloadBytes: number; inventorySha256: string };
 type CopySnapshot = Extract<RemoteSnapshot, { kind: 's3-copy-v1' }>;
 type ReferenceSnapshot = Extract<RemoteSnapshot, { kind: 's3-reference-v1' }>;
@@ -165,7 +165,13 @@ export async function checkRemoteTarget(directory: string, image: ImageIdentity,
   } finally { await rm(receipt, { force: true }); }
 }
 
+export function isSupportedS3BackupVersion(version: unknown) {
+  return version === '0.0.15' || version === '0.0.16';
+}
+
 function assertSummary(summary: Summary) {
+  // The 0.0.15 image predates the providerVersion field in inspector receipts.
+  if (summary.providerVersion !== undefined && !isSupportedS3BackupVersion(summary.providerVersion)) throw new Error('Unsupported S3 backup provider version.');
   if (summary.contract !== 2 || !Number.isSafeInteger(summary.references) || summary.references < 0 || summary.references > 100_000 || !Number.isSafeInteger(summary.payloadBytes) || summary.payloadBytes < 0 || summary.payloadBytes > summary.references * 2 ** 30) throw new Error('Invalid S3 backup reference summary.');
 }
 
@@ -197,7 +203,7 @@ export async function captureRemoteInventory(directory: string, state: ManagedSt
   } finally { await rm(receipt, { force: true }); }
   if (verified.contract !== 2 || verified.kind !== 's3-reference-v1' || verified.objectCount !== summary.references || verified.payloadBytes !== summary.payloadBytes || verified.inventorySha256 !== before) throw new Error('S3 backup verification did not match the canonical reference summary.');
   if (await sha256File(inventory) !== before || (await stat(inventory)).size !== bytes) throw new Error('S3 backup inventory changed during verification.');
-  return { kind: 's3-reference-v1', file: 'remote-inventory.json', sha256: before, bytes, inventorySha256: verified.inventorySha256, objectCount: verified.objectCount, payloadBytes: verified.payloadBytes, source, providerVersion: '0.0.15' };
+  return { kind: 's3-reference-v1', file: 'remote-inventory.json', sha256: before, bytes, inventorySha256: verified.inventorySha256, objectCount: verified.objectCount, payloadBytes: verified.payloadBytes, source, providerVersion: summary.providerVersion ?? '0.0.15' };
 }
 
 export async function captureRemoteSnapshot(directory: string, state: ManagedState, env: Record<string, string>, backupDir: string): Promise<RemoteSnapshot> {
@@ -234,5 +240,5 @@ export async function captureRemoteSnapshot(directory: string, state: ManagedSta
   if (verified.contract !== 2 || verified.kind !== 's3-copy-v1' || verified.objectCount !== summary.references || verified.payloadBytes !== summary.payloadBytes || !/^[a-f0-9]{64}$/.test(verified.inventorySha256)) throw new Error('S3 backup verification did not match the canonical reference summary.');
   const bytes = (await stat(archive)).size;
   if (!Number.isSafeInteger(bytes) || bytes < 0 || await sha256File(archive) !== before) throw new Error('S3 backup archive changed during verification.');
-  return { kind: 's3-copy-v1', file: 'remote-objects.tar', sha256: before, bytes, inventorySha256: verified.inventorySha256, objectCount: verified.objectCount, payloadBytes: verified.payloadBytes, source, providerVersion: '0.0.15' };
+  return { kind: 's3-copy-v1', file: 'remote-objects.tar', sha256: before, bytes, inventorySha256: verified.inventorySha256, objectCount: verified.objectCount, payloadBytes: verified.payloadBytes, source, providerVersion: summary.providerVersion ?? '0.0.15' };
 }

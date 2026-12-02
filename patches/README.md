@@ -11,20 +11,6 @@ not install the Clerk, Convex or S3 providers, so the template build leaves
 those providers' patches out. The Docker build likewise removes the patches for
 the providers its profile prunes before applying the rest.
 
-## or3-provider-s3 0.0.15
-
-Server-side requests previously had no connection or response timeout. A hung
-Hippius HEAD or commit-marker write could outlive the browser's commit deadline,
-causing the transfer queue to upload the whole file again. The patch sets a
-2-second connection timeout, a throwing 5-second response timeout, and standard
-SDK retry mode with three attempts per operation. Direct browser transfers are
-unchanged. Conditional marker replay already verifies writes with lost responses.
-
-The same fix lives in the provider source. Its `s3-transport.test.ts` exercises
-the real SDK against a local HTTP server: transient HEAD stalls, lost marker
-acknowledgements, persistent stalls, and non-retryable access denials. Remove
-this patch after upgrading to a qualified provider release containing the fix.
-
 ## @nuxt/icon 2.6.3
 
 Nuxt Icon resolves collection names without sorting shared application config.

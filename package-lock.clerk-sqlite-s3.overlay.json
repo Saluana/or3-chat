@@ -1,5 +1,5 @@
 {
-  "sha256": "957fe886c40c422947496a7709aa48f1703afd52927b8e3fb435ba513eea6969",
+  "sha256": "c5d5dbe5a30629c4f060da29f54a9725d6d6c3ced4cfe2d4fb459d9e832f05bd",
   "remove": [
     "node_modules/or3-provider-basic-auth",
     "node_modules/or3-provider-fs"
@@ -46,8 +46,8 @@
         "mammoth": "^1.13.0",
         "nuxt": "4.6.4",
         "or3-provider-clerk": "0.0.12",
-        "or3-provider-s3": "0.0.15",
-        "or3-provider-sqlite": "0.0.32",
+        "or3-provider-s3": "0.0.16",
+        "or3-provider-sqlite": "0.0.33",
         "or3-scroll": "0.1.6",
         "pathe": "2.0.3",
         "pdfjs-dist": "^6.5.438",
@@ -734,9 +734,9 @@
         }
       },
       "node_modules/or3-provider-s3": {
-        "version": "0.0.15",
-        "resolved": "https://registry.npmjs.org/or3-provider-s3/-/or3-provider-s3-0.0.15.tgz",
-        "integrity": "sha512-1aiSPUgrZ85PHMMtVMWXGf/UDFdw9qxDOInyiUkzglgJpOfmaryLxEsb1MYFUolL/q0I2JWj2zn7z7XAXr66qg==",
+        "version": "0.0.16",
+        "resolved": "https://registry.npmjs.org/or3-provider-s3/-/or3-provider-s3-0.0.16.tgz",
+        "integrity": "sha512-dzDJocLev5MWmvB4HwmNzgIUcGOmQEo6u4rYpmmG7vo3h0jZRBl97hsPnN1npflclqhYBQ+2Q22W/rMpIFNkKQ==",
         "license": "MIT",
         "dependencies": {
           "@aws-sdk/client-s3": "^3.1156.0",

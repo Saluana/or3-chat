@@ -39,12 +39,12 @@
         "lru-cache": "^11.5.2",
         "mammoth": "^1.13.0",
         "nuxt": "4.6.4",
-        "or3-provider-basic-auth": "0.0.21",
+        "or3-provider-basic-auth": "0.0.22",
         "or3-provider-clerk": "0.0.12",
-        "or3-provider-convex": "0.0.28",
+        "or3-provider-convex": "0.0.29",
         "or3-provider-fs": "0.0.18",
-        "or3-provider-s3": "0.0.15",
-        "or3-provider-sqlite": "0.0.32",
+        "or3-provider-s3": "0.0.16",
+        "or3-provider-sqlite": "0.0.33",
         "or3-scroll": "0.1.6",
         "pathe": "2.0.3",
         "pdfjs-dist": "^6.5.438",
@@ -2286,17 +2286,17 @@
 
     "optionator": ["optionator@0.9.4", "", { "dependencies": { "deep-is": "^0.1.3", "fast-levenshtein": "^2.0.6", "levn": "^0.4.1", "prelude-ls": "^1.2.1", "type-check": "^0.4.0", "word-wrap": "^1.2.5" } }, "sha512-6IpQ7mKUxRcZNLIObR0hz7lxsapSSIYNZJwXPGeF0mTVqGKFIXj1DQcMoT22S3ROcLyY/rz0PWaWZ9ayWmad9g=="],
 
-    "or3-provider-basic-auth": ["or3-provider-basic-auth@0.0.21", "", { "dependencies": { "bcryptjs": "^3.0.3", "better-sqlite3": "^13.0.3", "jsonwebtoken": "^9.0.2", "zod": "^4.6.7" }, "peerDependencies": { "@nuxt/kit": "^3.0.0 || ^4.0.0", "nuxt": "^3.0.0 || ^4.0.0" } }, "sha512-NEBy/HS8oRBG15NCGjss7tpYdfC3WSCIyum0XOiXg6Eu2AAEdEWro+tzBwUTMhWQIirOr5ebF+55OTJvH6tsmQ=="],
+    "or3-provider-basic-auth": ["or3-provider-basic-auth@0.0.22", "", { "dependencies": { "bcryptjs": "^3.0.3", "better-sqlite3": "^13.0.3", "jsonwebtoken": "^9.0.2", "zod": "^4.6.7" }, "peerDependencies": { "@nuxt/kit": "^3.0.0 || ^4.0.0", "nuxt": "^3.0.0 || ^4.0.0" } }, "sha512-Gofpnp5BVyGPv9lC8a/KJQ2RB1M+JPuwTukFxwSzr3TU6CFtJuh073JEH00NhFf98tvj20ydFZjK2ikJKWq5Bg=="],
 
     "or3-provider-clerk": ["or3-provider-clerk@0.0.12", "", { "dependencies": { "@clerk/nuxt": "^1.13.34" }, "peerDependencies": { "@nuxt/kit": "^3.0.0 || ^4.0.0", "nuxt": "^3.0.0 || ^4.0.0" } }, "sha512-qMqVWosvBRidOHiO1jyPyc22JjMk8sdIx4mJXqf8yxpZVgwviH0oBowdV2157vvs7IiMqZE+7uli7AOcdwdw7Q=="],
 
-    "or3-provider-convex": ["or3-provider-convex@0.0.28", "", { "dependencies": { "convex": "^1.48.0", "convex-nuxt": "0.1.5", "convex-vue": "^0.1.4" }, "peerDependencies": { "@nuxt/kit": "^3.0.0 || ^4.0.0", "nuxt": "^3.0.0 || ^4.0.0", "zod": "^3.0.0 || ^4.0.0" }, "bin": { "or3-provider-convex": "scripts/init.mjs" } }, "sha512-a+D/hj6ulZD45SMLCDMvYhNDQ8crgiZlbZZzr+O2nEcIcPg36EAeOOtX3HXx7wpi5iX9L7cqghndrpyZ4MiwcA=="],
+    "or3-provider-convex": ["or3-provider-convex@0.0.29", "", { "dependencies": { "convex": "^1.48.0", "convex-nuxt": "0.1.5", "convex-vue": "^0.1.4" }, "peerDependencies": { "@nuxt/kit": "^3.0.0 || ^4.0.0", "nuxt": "^3.0.0 || ^4.0.0", "zod": "^3.0.0 || ^4.0.0" }, "bin": { "or3-provider-convex": "scripts/init.mjs" } }, "sha512-bXVQMs6zaEvoE6oGCmhZU8pPmyWxFldpKbvmWaJi/4bAsvYPXTyd2eD+sgcWqRYs+aMm5zBQBVqRae4fyBYIuQ=="],
 
     "or3-provider-fs": ["or3-provider-fs@0.0.18", "", { "dependencies": { "jsonwebtoken": "^9.0.3" }, "peerDependencies": { "@nuxt/kit": "^3.0.0 || ^4.0.0", "nuxt": "^3.0.0 || ^4.0.0" } }, "sha512-b8tElpsA/EQhHoQMVjLjoDUKFjT77/7ow043Bt6nr7hLhQkJfsf2dQXPHM2tsK9tBDWHockfiGfIKamabB6D/g=="],
 
-    "or3-provider-s3": ["or3-provider-s3@0.0.15", "", { "dependencies": { "@aws-sdk/client-s3": "^3.1156.0", "@aws-sdk/s3-request-presigner": "^3.1156.0" }, "peerDependencies": { "@nuxt/kit": "^3.0.0 || ^4.0.0", "nuxt": "^3.0.0 || ^4.0.0" } }, "sha512-1aiSPUgrZ85PHMMtVMWXGf/UDFdw9qxDOInyiUkzglgJpOfmaryLxEsb1MYFUolL/q0I2JWj2zn7z7XAXr66qg=="],
+    "or3-provider-s3": ["or3-provider-s3@0.0.16", "", { "dependencies": { "@aws-sdk/client-s3": "^3.1156.0", "@aws-sdk/s3-request-presigner": "^3.1156.0" }, "peerDependencies": { "@nuxt/kit": "^3.0.0 || ^4.0.0", "nuxt": "^3.0.0 || ^4.0.0" } }, "sha512-dzDJocLev5MWmvB4HwmNzgIUcGOmQEo6u4rYpmmG7vo3h0jZRBl97hsPnN1npflclqhYBQ+2Q22W/rMpIFNkKQ=="],
 
-    "or3-provider-sqlite": ["or3-provider-sqlite@0.0.32", "", { "dependencies": { "kysely": "^0.28.18" }, "optionalDependencies": { "better-sqlite3": "^13.0.3", "libsql": "^0.5.29" }, "peerDependencies": { "@nuxt/kit": "^3.0.0 || ^4.0.0", "nuxt": "^3.0.0 || ^4.0.0" } }, "sha512-UTTmtmdpcZLx8aeh4iGvOCSm8/ZSC+yU5/OU6oLN/U8ZCUNC3ljwJd1QF5QLf/1ayRCx5J8VilCK+5bko5o/mQ=="],
+    "or3-provider-sqlite": ["or3-provider-sqlite@0.0.33", "", { "dependencies": { "kysely": "^0.28.18" }, "optionalDependencies": { "better-sqlite3": "^13.0.3", "libsql": "^0.5.29" }, "peerDependencies": { "@nuxt/kit": "^3.0.0 || ^4.0.0", "nuxt": "^3.0.0 || ^4.0.0" } }, "sha512-ZiP/Y9ntQ9ngefbdJ6T6Z7pc3djz6yvjbplllKlybsbGk9RoHQrX2Q4cuewp0Q36iRFF3AtV7Di4Mi+ehBcTvA=="],
 
     "or3-scroll": ["or3-scroll@0.1.6", "", { "peerDependencies": { "vue": "^3.3.0" } }, "sha512-6ypwWXWTiavfYIimgHajoWi7cQbTpmipsioX4/V+uBcAtDiNZ+j6u2sOy0XjhrZ5XRr0ySzCqhWRLbg906VQug=="],
 
@@ -3283,12 +3283,6 @@
     "nuxt/escape-string-regexp": ["escape-string-regexp@5.0.0", "", {}, "sha512-/veY75JbMK4j1yjvuUxuVsiS/hr/4iHs9FTT6cgTexxdE0Ly/glccBAkloH/DofkjRbZU3bnoj38mOmhkZ0lHw=="],
 
     "nuxt/iron-webcrypto": ["iron-webcrypto@2.0.0", "", { "dependencies": { "uint8array-extras": "^1.5.0" } }, "sha512-rtffZKDUHciZElM8mjFCufBC7nVhCxHYyWHESqs89OioEDz4parOofd8/uhrejh/INhQFfYQfByS22LlezR9sQ=="],
-
-    "or3-provider-basic-auth/better-sqlite3": ["better-sqlite3@13.0.3", "", { "dependencies": { "node-addon-api": "^8.0.0" } }, "sha512-RbOBxmLBG8uvFUc15X9+9SFemKcQ0WBuISBVkpuiaUB2qblC8UWlHEjdWVoZ8AdhSwmoEgsiXKfopX0CQxaACQ=="],
-
-    "or3-provider-convex/convex": ["convex@1.48.0", "", { "dependencies": { "esbuild": "0.27.0", "prettier": "^3.0.0", "ws": "8.21.0" }, "peerDependencies": { "@auth0/auth0-react": "^2.0.1", "@clerk/clerk-react": "^4.12.8 || ^5.0.0", "@clerk/react": "^6.4.3", "react": "^18.0.0 || ^19.0.0-0 || ^19.0.0" }, "optionalPeers": ["@auth0/auth0-react", "@clerk/clerk-react", "@clerk/react", "react"], "bin": { "convex": "bin/main.js" } }, "sha512-M9jEgTvCN8ziP/VgQQUH+j0ijM7g+NmQd8tFlvETK8/HMC/aaqHZwcu4hBO30X5DV2VIyYK4mOoLQGIb1766ew=="],
-
-    "or3-provider-sqlite/better-sqlite3": ["better-sqlite3@13.0.3", "", { "dependencies": { "node-addon-api": "^8.0.0" } }, "sha512-RbOBxmLBG8uvFUc15X9+9SFemKcQ0WBuISBVkpuiaUB2qblC8UWlHEjdWVoZ8AdhSwmoEgsiXKfopX0CQxaACQ=="],
 
     "patch-package/semver": ["semver@7.8.5", "", { "bin": { "semver": "bin/semver.js" } }, "sha512-Y7/KDsb8LjooZpwaqGyulO6DQlksgCncchHGk+sZIY4SBvUocMBEFH5Ur1fI4dV+Jvl0w6cjvucaIi40puRioA=="],
 

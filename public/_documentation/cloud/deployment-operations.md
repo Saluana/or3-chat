@@ -1,9 +1,9 @@
 # Deployment and Operations Guide
 
 Operational runbook for OR3 Cloud SSR deployments. For the managed profile,
-the current backup inspection profile uses SQLite `0.0.28` and filesystem `0.0.17`.
-It accepts the current complete history through `032_sync_observations`
-and selected earlier histories through 024, 026, 028, 029, and 031. An incomplete or
+the current backup inspection profile uses SQLite `0.0.33` and filesystem `0.0.18`.
+It accepts the current complete history through `037_workspace_members_by_user`
+and earlier complete histories ending at 024, 026, 028, 029, 031, 032, 033, or 036. An incomplete or
 unknown history is refused; see [SQLite operations](/documentation/cloud/provider-sqlite).
 
 The experimental `clerk-sqlite-s3` image build profile is not yet supported for
@@ -441,11 +441,11 @@ subject to the current history-incarnation checks; a missing or malformed token
 never enables legacy verification.
 
 Activation is still blocked pending the exact hardened provider/image/browser
-qualification. The pinned SQLite 0.0.32 profile binds generated capabilities to
+qualification. The pinned SQLite 0.0.33 profile binds generated capabilities to
 its exact installed 037 migration set; registry availability alone is insufficient. A later qualified re-upgrade takes a fresh source
 snapshot and initializes/verifies a fresh history with the complete 037 ledger under closed admission.
 
-Candidate qualification uses the exact published SQLite 0.0.32 Basic profile
+Candidate qualification uses the exact published SQLite 0.0.33 Basic profile
 for incarnation and legacy rollback capabilities. Runtime capability metadata
 is not a release receipt; native image and browser lifecycle checks remain
 mandatory before promotion. SQLite 0.0.30 remains unqualified.
