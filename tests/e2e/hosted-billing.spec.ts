@@ -724,8 +724,11 @@ test('owner-paid sharing is scoped to the active workspace and stops at expiry',
         const o = await register(owner!, 'owner');
         const m = await register(member!, 'member');
         const paidUntil = Date.now() + 86_400_000;
-        db.prepare("UPDATE billing_accounts SET subscription_status = 'active', subscription_id = 'sub_owner_sharing_fixture', paid_until = ?, trial_ends_at = 0 WHERE user_id = ?").run(paidUntil, o.user.id);
-        db.prepare('UPDATE billing_accounts SET trial_ends_at = 0 WHERE user_id = ?').run(m.user.id);
+        expect(db.prepare("UPDATE billing_accounts SET subscription_status = 'active', subscription_id = 'sub_owner_sharing_fixture', paid_until = ?, trial_ends_at = 0 WHERE user_id = ?").run(paidUntil, o.user.id).changes).toBe(1);
+        expect(db.prepare('UPDATE billing_accounts SET trial_ends_at = 0 WHERE user_id = ?').run(m.user.id).changes).toBe(1);
+        const ownerBilling = await owner!.get('/api/billing/status');
+        expect(ownerBilling.ok(), await ownerBilling.text()).toBe(true);
+        expect(await ownerBilling.json()).toMatchObject({ state: 'active', source: 'paid', allowed: true, paidUntil });
         const readAccess = async () => (await (await member!.get('/api/auth/session')).json()).cloudAccess;
         expect((await readAccess()).enabled).toBe(false);
 
@@ -795,10 +798,20 @@ test('owner-paid sharing is scoped to the active workspace and stops at expiry',
         const viewerWelcome = viewerPage.getByRole('button', { name: 'Dismiss welcome', exact: true });
         await viewerPage.addLocatorHandler(viewerWelcome, () => viewerWelcome.click());
         await viewerPage.getByRole('complementary', { name: 'Navigation' }).getByRole('button', { name: 'Files', exact: true }).click();
+        // Seeing the catalog row alone is not proof that the fresh Viewer has
+        // received the committed storage metadata. Check it without loading the
+        // original (this is a text file), then download from the closed preview.
+        await viewerPage.getByRole('button', { name: 'Open ' + fileName, exact: true }).click();
+        const preview = viewerPage.getByRole('complementary', { name: 'File preview', exact: true });
+        await expect(preview.getByText('Synced', { exact: true })).toBeVisible();
+        await preview.getByRole('button', { name: 'Close', exact: true }).click();
+        await expect(preview).toBeHidden();
         await viewerPage.getByRole('button', { name: 'More actions for ' + fileName, exact: true }).click();
-        const original = viewerPage.waitForEvent('download');
-        await viewerPage.getByRole('menuitem', { name: 'Download original', exact: true }).click();
-        expect(await (await original).createReadStream().then(stream => stream ? text(stream) : '')).toBe(fileBytes.toString());
+        const [original] = await Promise.all([
+            viewerPage.waitForEvent('download', { timeout: 20_000 }),
+            viewerPage.getByRole('menuitem', { name: 'Download original', exact: true }).click(),
+        ]);
+        expect(await original.createReadStream().then(stream => stream ? text(stream) : '')).toBe(fileBytes.toString());
         expect(viewerPushes).toBe(0);
 
         const downloadBody = { workspace_id: workspaceId,
@@ -932,10 +945,8 @@ test('Free Local Connectors · desktop uses a read in a new unsynced chat', asyn
             await page.getByRole('button', { name: 'Close dashboard', exact: true }).click();
             await page.getByRole('tabpanel').getByRole('button', { name: 'Settings', exact: true }).click();
             await page.getByRole('button', { name: /^Plugins & Connectors/ }).click();
-            const optIn = page.getByRole('switch', { name: 'Use Microsoft Learn in this chat', exact: true });
-            await expect(optIn).not.toBeChecked();
-            await optIn.click();
-            await expect(optIn).toBeChecked();
+            // A ready connector is available by default in a new chat after the user adds it.
+            await expect(page.getByRole('switch', { name: 'Use Microsoft Learn in this chat', exact: true })).toBeChecked();
             await page.getByRole('button', { name: 'Close chat settings', exact: true }).click();
             const input = page.getByRole('textbox', { name: 'Message input' });
             await input.fill('Search Microsoft Learn for test.');
