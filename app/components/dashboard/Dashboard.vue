@@ -81,6 +81,15 @@
                         />
                     </header>
 
+                    <UProgress
+                        v-if="contentBusy"
+                        id="dashboard-content-progress"
+                        size="xs"
+                        :model-value="null"
+                        aria-hidden="true"
+                        class="pointer-events-none absolute inset-x-0 top-0 or3-loading-delay"
+                    />
+
                     <div
                         v-if="state.error"
                         id="dashboard-page-error"
@@ -90,7 +99,7 @@
                         {{ presentError(state.error, { fallbackMessage: 'Could not open this page. Please try again.' }).message }}
                     </div>
 
-                    <div class="or3-view-stack flex min-h-0 flex-1 flex-col">
+                    <div class="or3-view-stack flex min-h-0 flex-1 flex-col" :aria-busy="contentBusy">
                     <Transition name="or3-reveal" @before-leave="makeLeavingInert">
                     <div
                         v-if="state.view === 'dashboard'"
@@ -99,14 +108,7 @@
                         class="dashboard-main-scroll"
                     >
                         <div
-                            v-if="shouldDeferDashboardGrid"
-                            id="dashboard-grid-loading"
-                            class="text-sm opacity-70 or3-loading-delay"
-                        >
-                            Loading dashboard…
-                        </div>
-                        <div
-                            v-else
+                            v-if="!shouldDeferDashboardGrid && dashboardItems.length"
                             id="dashboard-plugin-grid"
                             class="dashboard-plugin-grid"
                         >
@@ -124,9 +126,9 @@
                         </div>
                     </div>
 
-                    <!-- Landing list if multiple pages and none chosen -->
+                    <!-- Landing list when no page has been chosen -->
                     <div
-                        v-else-if="!state.activePageId && landingPages.length > 1"
+                        v-else-if="!state.activePageId && landingPages.length"
                         :key="`landing:${state.activePluginId}`"
                         id="dashboard-page-view"
                         class="dashboard-main-scroll"
@@ -159,24 +161,10 @@
                             class="dashboard-page-scroll or3-view-stack flex-1 min-h-0 min-w-0 max-w-full overflow-y-auto overflow-x-hidden"
                         >
                             <Transition name="or3-reveal" @before-leave="makeLeavingInert">
-                            <div
-                                v-if="state.loadingPage"
-                                id="dashboard-page-loading"
-                                class="text-sm opacity-70 or3-loading-delay px-[var(--dashboard-gutter)]"
-                            >
-                                Loading…
-                            </div>
                             <component
-                                v-else-if="resolvedPageComponent"
+                                v-if="resolvedPageComponent"
                                 :is="resolvedPageComponent"
                             />
-                            <div
-                                v-else-if="!state.activePageId && landingPages.length === 1"
-                                id="dashboard-single-landing-placeholder"
-                                class="text-xs opacity-60 px-[var(--dashboard-gutter)]"
-                            >
-                                Preparing page…
-                            </div>
                             <div
                                 v-else-if="!landingPages.length"
                                 id="dashboard-empty-placeholder"
@@ -265,6 +253,8 @@ const {
     reset,
 } = useDashboardNavigation({ baseItems: coreItems });
 
+const contentBusy = computed(() => state.loadingPage || shouldDeferDashboardGrid.value);
+
 const dashboardItems = computed(() =>
     projectProfileItems('dashboard', rawDashboardItems.value)
 );
@@ -327,6 +317,7 @@ watch(
     () => [open.value, state.view, shouldDeferDashboardGrid.value] as const,
     ([isOpen, view, deferred]) => {
         if (!isOpen || view !== 'dashboard' || !wideLayout.value || deferred) return;
+        if (state.loadingPage || state.error) return;
         const first = sidebarEntries.value[0];
         if (first) first.open();
     },
@@ -466,6 +457,7 @@ const landingPageButtonProps = computed(() => {
 }
 
 .dashboard-main {
+    position: relative;
     display: flex;
     flex: 1;
     flex-direction: column;

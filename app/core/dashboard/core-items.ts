@@ -5,6 +5,11 @@ import {
 import { useIcon } from '~/composables/useIcon';
 import { listWorkspaceProfiles } from '~/core/workspace-profiles';
 
+export const coreSettingsPageLoaders = {
+    appearance: () => import('~/components/dashboard/ThemePage.vue'),
+    ai: () => import('~/components/dashboard/AiPage.vue'),
+};
+
 export function createCoreDashboardItems(ssrAuthEnabled: boolean): DashboardPlugin[] {
     const access = ssrAuthEnabled ? { authRequired: true } : undefined;
 
@@ -23,14 +28,14 @@ export function createCoreDashboardItems(ssrAuthEnabled: boolean): DashboardPlug
                     title: 'Appearance',
                     description: 'Theme and display',
                     iconToken: 'shell.theme.light',
-                    component: () => import('~/components/dashboard/ThemePage.vue'),
+                    component: coreSettingsPageLoaders.appearance,
                 },
                 {
                     id: 'ai-settings',
                     title: 'AI Settings',
                     description: 'Models, prompts and tools',
                     iconToken: 'ui.sparkles',
-                    component: () => import('~/components/dashboard/AiPage.vue'),
+                    component: coreSettingsPageLoaders.ai,
                 },
                 {
                     id: 'experimental-settings',
