@@ -144,6 +144,8 @@ export interface BackgroundJob {
         runtime?: 'client' | 'server' | 'hybrid';
         /** Length of the assistant text when this call's results arrived. */
         text_offset?: number;
+        tool_round?: number;
+        tool_round_position?: number;
     }>;
     /** Workflow execution state snapshot */
     workflow_state?: WorkflowMessageData;

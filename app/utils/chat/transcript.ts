@@ -72,6 +72,8 @@ export interface CanonicalToolCall {
     completedAt?: number;
     /** Length of the assistant text when this call's results arrived; stored as `text_offset`. */
     textOffset?: number;
+    toolRound?: number;
+    toolRoundPosition?: number;
 }
 
 export interface CanonicalGeneration {
@@ -207,6 +209,8 @@ export function messageToCanonicalTranscript(
             result: call.result,
             error: call.error,
             textOffset: call.text_offset,
+            toolRound: call.tool_round,
+            toolRoundPosition: call.tool_round_position,
         }));
     const generationId =
         typeof data.generation_id === 'string' ? data.generation_id : null;
@@ -389,6 +393,8 @@ export function projectTranscriptForOpenRouter(
                     error: call.error,
                     fingerprint: call.fingerprint,
                     ...(call.textOffset === undefined ? {} : { text_offset: call.textOffset }),
+                    ...(call.toolRound === undefined ? {} : { tool_round: call.toolRound }),
+                    ...(call.toolRoundPosition === undefined ? {} : { tool_round_position: call.toolRoundPosition }),
                 })),
             },
         };

@@ -96,6 +96,8 @@ export type NormalizedStreamingToolCall = {
     fingerprint?: string;
     /** Length of the row's text when this call's results arrived. */
     text_offset?: number;
+    tool_round?: number;
+    tool_round_position?: number;
 };
 
 export type NormalizedStreamingMessage = {
@@ -194,6 +196,14 @@ export function normalizeStreamingMessage(input: {
             text_offset:
                 Number.isSafeInteger(call.text_offset) && (call.text_offset as number) >= 0
                     ? call.text_offset as number
+                    : undefined,
+            tool_round:
+                Number.isSafeInteger(call.tool_round) && (call.tool_round as number) >= 0
+                    ? call.tool_round as number
+                    : undefined,
+            tool_round_position:
+                Number.isSafeInteger(call.tool_round_position) && (call.tool_round_position as number) >= 0
+                    ? call.tool_round_position as number
                     : undefined,
         });
     }

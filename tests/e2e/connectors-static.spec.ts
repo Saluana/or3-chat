@@ -1,4 +1,5 @@
 import { resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { expect, test as base, type Locator, type Page, type Request, type Route, type TestInfo } from '@playwright/test';
 import { connectorScreenshots } from './fixtures/connector-status-screenshots';
 import { sseFrame, toolHistoryError, toolResponse } from './fixtures/chat-tool-script';
@@ -483,7 +484,7 @@ test('Experimental routing ranks large catalogs, describes schemas and keeps too
     evidence.verify();
 });
 
-test('Smart tool routing searches Appearance and keeps the built-in available after reload', async ({ page, evidence }) => {
+test('Smart tool routing preserves the live tool prompt after reload', async ({ page, evidence }) => {
     test.setTimeout(60_000);
     await evidence.launch();
     await openDashboard(page);
@@ -502,6 +503,7 @@ test('Smart tool routing searches Appearance and keeps the built-in available af
     const call = (id: string, args: object): Reply => route => route.fulfill({ contentType: 'text/event-stream',
         body: toolResponse([{ name: routingTool, id, args: JSON.stringify(args) }]) });
     const inspect = { action: 'call', name: 'get_appearance', arguments: {} };
+    const find = { action: 'find', category: 'Appearance', query: 'read active theme' };
     evidence.replies.push(async (route, body) => {
         expect(toolNames(body)).toContain(routingTool);
         expect(toolNames(body)).not.toContain('get_appearance');
@@ -509,18 +511,39 @@ test('Smart tool routing searches Appearance and keeps the built-in available af
         return call('appearance-premature', inspect)(route, body);
     }, async (route, body) => {
         expect(JSON.stringify(body.messages.at(-1)?.content)).toContain('That action is unavailable');
-        return call('appearance-find', { action: 'find', category: 'Appearance', query: 'read active theme' })(route, body);
+        return call('appearance-find', find)(route, body);
     }, async (route, body) => {
         expect(JSON.stringify(body.messages.at(-1)?.content)).toContain('get_appearance');
-        return call('appearance-inspect', inspect)(route, body);
+        return route.fulfill({ contentType: 'text/event-stream', body: toolResponse([
+            { name: routingTool, id: 'appearance-find-again', args: JSON.stringify(find) },
+            { name: routingTool, id: 'appearance-inspect', args: JSON.stringify(inspect) },
+        ]) });
     }, async (route, body) => {
-        expect(JSON.stringify(body.messages.at(-1)?.content)).toContain('mode');
+        expect(body.messages.slice(-3).map(message =>
+            message.tool_calls?.map(call => call.id) ?? message.tool_call_id
+        )).toEqual([['appearance-inspect', 'appearance-find-again'], 'appearance-inspect', 'appearance-find-again']);
         return completion('Appearance checked.')(route, body);
     });
     await send(page, 'What theme am I using?');
     await finished(page, 'Appearance checked.');
+    const warm = evidence.requests.at(-1)!;
     await page.reload();
     await expect(replyText(page, 'Appearance checked.')).toBeVisible();
+    evidence.replies.push(completion('You’re welcome.'));
+    await send(page, 'Thanks!');
+    await finished(page, 'You’re welcome.');
+    const followUp = evidence.requests.at(-1)!;
+    const replay = followUp.messages.slice(0, warm.messages.length);
+    evidence.receipt.notes = {
+        liveBatches: warm.messages.flatMap(message => message.tool_calls ? [message.tool_calls.map(call => call.id)] : []),
+        reloadedBatches: replay.flatMap(message => message.tool_calls ? [message.tool_calls.map(call => call.id)] : []),
+        cachedPrefixMatched: isDeepStrictEqual(replay, warm.messages),
+    };
+    expect(replay).toEqual(warm.messages);
+    expect(followUp.messages.slice(warm.messages.length).map(message => message.role)).toEqual(['assistant', 'user']);
+    expect(followUp.tools).toEqual(warm.tools);
+    expect(evidence.requests).toHaveLength(5);
+
     evidence.replies.push(call('appearance-again', inspect), async (route, body) => {
         expect(JSON.stringify(body.messages.at(-1)?.content)).toContain('mode');
         return completion('Appearance checked again.')(route, body);
