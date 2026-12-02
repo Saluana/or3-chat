@@ -1,5 +1,5 @@
 {
-  "sha256": "2f5414290ec772862f42a90cbe6916f1b55fa7800a4e493d92ec9c13016a6efc",
+  "sha256": "02c0f1587263fccf729d28b65283b1e302ebb31133ab053c3a69307b6c47f8d5",
   "remove": [
     "node_modules/or3-provider-basic-auth",
     "node_modules/or3-provider-fs"
@@ -7,7 +7,7 @@
   "replace": {
     "": {
       "name": "or3-chat",
-      "version": "0.1.143",
+      "version": null,
       "hasInstallScript": true,
       "license": "GPL-3.0",
       "dependencies": {
@@ -50,7 +50,7 @@
         "nuxt": "4.6.4",
         "or3-provider-clerk": "0.0.12",
         "or3-provider-s3": "0.0.15",
-        "or3-provider-sqlite": "0.0.31",
+        "or3-provider-sqlite": "0.0.33",
         "or3-scroll": "0.1.6",
         "pathe": "2.0.3",
         "pdfjs-dist": "^6.5.438",

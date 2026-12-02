@@ -49,9 +49,9 @@ schema can reject otherwise valid edits.
 
 ## Sync qualification and history setup
 
-Published `or3-provider-convex@0.0.27` supports the matched host in **direct and gateway**
+Published `or3-provider-convex@0.0.29` includes the updated workspace invite and membership functions. It supports the matched host in **direct and gateway**
 modes: incarnation fencing, durable unavailable reads and stored-record push
-holds. Earlier 0.0.26 lacks these changes. The package and deployed backend must
+holds. Version 0.0.27 also supports these contracts. Earlier 0.0.26 lacks these changes. The package and deployed backend must
 match; registry availability or a runtime capability alone does not qualify a deployment.
 
 Operational qualification requires the rebuilt provider **and its complete

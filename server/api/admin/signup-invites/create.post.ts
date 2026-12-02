@@ -1,3 +1,4 @@
+import { notifyInviteCreated } from '../../../auth/invite-created';
 import { parseAdminInput } from '../../../admin/input';
 import { randomUUID } from 'node:crypto';
 import { createError, defineEventHandler, readBody } from 'h3';
@@ -22,5 +23,9 @@ export default defineEventHandler(async event => {
     const token = createSignupInviteCode();
     if (context.principal.kind !== 'super_admin') throw createError({ statusCode: 403, statusMessage: 'Forbidden' });
     await store.createSignupInvite!({ id, email, token_hash: hashSignupInviteCode(token, secret), expires_at: exp * 1000, created_by_admin: context.principal.username });
-    return { ok: true, invite: { id, email, expires_at: exp * 1000, token, inviteUrl: `/?invite=${encodeURIComponent(token)}` } };
+    const inviteUrl = `/?invite=${encodeURIComponent(token)}`;
+    await notifyInviteCreated({
+        kind: 'signup', inviteId: id, email, expiresAt: exp * 1000, inviteUrl,
+    });
+    return { ok: true, invite: { id, email, expires_at: exp * 1000, token, inviteUrl } };
 });

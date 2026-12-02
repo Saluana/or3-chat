@@ -136,7 +136,7 @@ export async function resolveThreadProjection(threadId: string, db: Or3DB = getD
         for (;;) {
             if (visited.has(id)) throw new CompactionHistoryError('cyclic_lineage', 'Conversation lineage is cyclic.');
             visited.add(id);
-            const thread = await db.threads.get(id);
+            const thread: Thread | undefined = id === threadId ? source : await db.threads.get(id);
             if (!thread || thread.deleted) throw new CompactionHistoryError('scope_incomplete', 'Conversation source is unavailable.');
             if (!permitted.has(id)) await assertPermitted(id);
             const rows = (await db.messages.where('thread_id').equals(id).toArray()).sort(compareMessageOrder);

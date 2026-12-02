@@ -20,24 +20,27 @@ export function registerHistoryTools(): () => void {
         subscription?.unsubscribe(); eligible.value = new Set(); revision++;
         const db = getDb(); const generation = getWorkspaceGeneration();
         scopedRevisions = trackHistoryRevisions(db);
-        subscription = liveQuery(async () => {
-            // Metadata only: no history content is loaded to advertise tools.
-            const rows = await db.threads.toArray(); const byId = new Map(rows.map((row) => [row.id, row]));
-            const ready = new Set<string>(); const resolved = new Map<string, boolean>();
-            for (const row of rows) {
-                let current = row; const visited = new Set<string>();
-                let available = false;
-                while (!current.deleted) {
-                    if (visited.has(current.id)) break; visited.add(current.id);
-                    const cached = resolved.get(current.id); if (cached !== undefined) { available = cached; break; }
-                    if (current.branch_mode === 'compacted' && current.summary_message_id) { available = true; break; }
-                    if (!current.parent_thread_id) break;
-                    const parent = byId.get(current.parent_thread_id); if (!parent) break; current = parent;
-                }
-                for (const id of visited) { resolved.set(id, available); if (available) ready.add(id); }
+        subscription = liveQuery(() => db.transaction('r', db.threads, async () => {
+            const boundaries = await db.threads.where('summary_message_id').above('')
+                .filter(row => !row.deleted && row.branch_mode === 'compacted').primaryKeys();
+            const ready = new Set(boundaries);
+            if (!ready.size) return ready;
+
+            // Visit descendants of any live boundary. Unrelated root chats never
+            // enter this graph and deleted parents break the chain.
+            const children = new Map<string, string[]>();
+            for (const row of await db.threads.where('parent_thread_id').above('').toArray()) {
+                if (row.deleted) continue;
+                const parent = row.parent_thread_id!;
+                const group = children.get(parent);
+                if (group) group.push(row.id);
+                else children.set(parent, [row.id]);
+            }
+            for (const id of ready) {
+                for (const child of children.get(id) ?? []) ready.add(child);
             }
             return ready;
-        }).subscribe({ next: (ready) => { if (getDb() === db && getWorkspaceGeneration() === generation) eligible.value = ready; },
+        })).subscribe({ next: (ready) => { if (getDb() === db && getWorkspaceGeneration() === generation) eligible.value = ready; },
             error: () => { eligible.value = new Set(); } });
     }
     observe(); const stopWorkspace = subscribeActiveWorkspaceDb(observe);

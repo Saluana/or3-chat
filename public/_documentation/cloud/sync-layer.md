@@ -17,12 +17,12 @@ opaque token. Every pull, snapshot, push, cursor acknowledgement and events
 request negotiates `historyIncarnationCapability: 'incarnation-v1'`. Legacy
 requests receive HTTP 426. An adapter must advertise `historyIncarnation: 'v1'`
 and return a bound token; the gateway transport alone does not qualify a server.
-Published Convex 0.0.27 supports this contract in direct and gateway
+Published Convex 0.0.27 and later supports this contract in direct and gateway
 modes with its matching deployed backend; see [Convex qualification and setup](/documentation/cloud/provider-convex#sync-qualification-and-history-setup).
 Earlier Convex 0.0.26 lacks these changes. Installing that older package
 or obtaining an auth token does not qualify it. Startup refuses an unqualified
 direct provider before subscribing or starting the outbox. Gateway providers
-also require server qualification. SQLite 0.0.31 binds the Basic image inspection/reset profile to the complete 036
+also require server qualification. SQLite 0.0.33 binds the Basic image inspection/reset profile to the complete 037
 ledger. D1 and managed replacement image activation retain their separate
 qualification gates.
 This source qualification does not publish or activate a release.

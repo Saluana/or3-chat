@@ -94,22 +94,34 @@ export function initMentionsIndex(): Promise<void> {
         const generation = getWorkspaceGeneration();
         const db = getDb();
         try {
-            const candidates = await db.posts.where('postType').anyOf('doc', FILE_CATALOG_POST_TYPE)
-                .and(isVisibleWorkspaceItem).toArray();
-            const docs = await Promise.all(candidates.map(async post => {
-                if (post.postType === FILE_CATALOG_POST_TYPE) {
+            const nextRecords = await db.transaction('r', db.posts, db.threads, db.file_meta, async () => {
+                const [documents, files, threads] = await Promise.all([
+                    db.posts.where('postType').equals('doc').toArray(),
+                    db.posts.where('postType').equals(FILE_CATALOG_POST_TYPE).toArray(),
+                    db.threads.toArray(),
+                ]);
+                const candidates = files.filter(isVisibleWorkspaceItem).flatMap(post => {
                     const hashes = parseFileHashes(post.file_hashes);
-                    const meta = hashes.length === 1 ? await db.file_meta.get(hashes[0]!) : undefined;
-                    if (!meta || meta.deleted) return null;
+                    return hashes.length === 1 ? [{ post, hash: hashes[0]! }] : [];
+                });
+                const hashes = [...new Set(candidates.map(file => file.hash))];
+                const metadata = await db.file_meta.bulkGet(hashes);
+                const liveFiles = new Set(metadata.flatMap(meta => meta && !meta.deleted ? [meta.hash] : []));
+                const rows: IndexRecord[] = [];
+                for (const post of documents) {
+                    if (isVisibleWorkspaceItem(post)) rows.push({ id: `document:${post.id}`, recordId: post.id,
+                        title: post.title || 'Untitled', source: 'document' });
                 }
-                const source = post.postType === FILE_CATALOG_POST_TYPE ? 'file' : 'document';
-                return { id: `${source}:${post.id}`, recordId: post.id, title: post.title || 'Untitled', source } as IndexRecord;
-            }));
-            const threads = await db.threads.filter(t => !t.deleted).toArray();
-            const nextRecords: IndexRecord[] = [
-                ...docs.filter((row): row is IndexRecord => row !== null),
-                ...threads.map(t => ({ id: `chat:${t.id}`, recordId: t.id, title: t.title || 'Untitled Chat', source: 'chat' as const })),
-            ];
+                for (const { post, hash } of candidates) {
+                    if (liveFiles.has(hash)) rows.push({ id: `file:${post.id}`, recordId: post.id,
+                        title: post.title || 'Untitled', source: 'file' });
+                }
+                for (const thread of threads) {
+                    if (!thread.deleted) rows.push({ id: `chat:${thread.id}`, recordId: thread.id,
+                        title: thread.title || 'Untitled Chat', source: 'chat' });
+                }
+                return rows;
+            });
             const next = await createDb({ recordId: 'string', title: 'string', source: 'string' });
             if (next) await buildIndex(next, nextRecords);
             // Workspace switches and mutations retire the entire snapshot.

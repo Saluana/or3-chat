@@ -412,13 +412,16 @@ export function createTurnPreparation(ports: {
         if (preparationThreadId) {
             try {
                 let projection = await resolveThreadProjection(preparationThreadId, requestScope.originDb);
-                if (await waitForTranscriptToolResultSync(projectTranscriptForOpenRouter(storedMessagesToCanonicalTranscript(projection.messages)),
-                    requestScope.originDb, preparationSignal)) {
+                const asHistory = (rows: typeof projection.messages) => projectTranscriptForOpenRouter(storedMessagesToCanonicalTranscript(rows));
+                const history = asHistory(projection.messages);
+                const reread = await waitForTranscriptToolResultSync(history, requestScope.originDb, preparationSignal);
+                if (reread) {
                     if (!ownsPreparation()) return early({ status: 'aborted', requestId, reason: 'aborted' });
                     projection = await resolveThreadProjection(preparationThreadId, requestScope.originDb);
                 }
                 sourceFingerprint = requestHistoryFingerprint(projection);
-                for (const row of [...projection.messages].reverse()) {
+                for (let i = projection.messages.length - 1; i >= 0; i--) {
+                    const row = projection.messages[i]!;
                     if (row.role !== 'assistant') continue;
                     if (row.data && typeof row.data === 'object' && !Array.isArray(row.data)) {
                         const usage = (row.data as Record<string, unknown>).usage;
@@ -430,10 +433,8 @@ export function createTurnPreparation(ports: {
                     if ([...excluded].some((id) => !projection.messages.some((row) => row.id === id && row.thread_id === preparationThreadId))) {
                         return early({ status: 'rejected', requestId, reason: 'unavailable' });
                     }
-                    canonicalHistory = projectTranscriptForOpenRouter(storedMessagesToCanonicalTranscript(
-                        projection.messages.filter((row) => !excluded.has(row.id))));
-                } else if (!sendMessagesParams.historyOverride) canonicalHistory = projectTranscriptForOpenRouter(
-                    storedMessagesToCanonicalTranscript(projection.messages));
+                    canonicalHistory = asHistory(projection.messages.filter(row => !excluded.has(row.id)));
+                } else if (!sendMessagesParams.historyOverride) canonicalHistory = reread ? asHistory(projection.messages) : history;
             } catch (error) {
                 if (!ownsPreparation()) return early({ status: 'aborted', requestId, reason: 'aborted' });
                 toast.add({ title: 'Conversation unavailable', description: presentError(error).message, color: 'warning' });

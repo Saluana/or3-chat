@@ -255,7 +255,8 @@ describe('model search lifecycle', () => {
         mockOramaModule.search.mockReturnValue(held);
         const { useModelSearch } = await import('../useModelSearch');
         const search = scope.run(() => useModelSearch(ref([model('first', 'amber'), model('second', 'cobalt')])))!;
-        await search.rebuild(); search.query.value = 'amber'; await nextTick(); await vi.advanceTimersByTimeAsync(120);
+        // A misspelled query takes the asynchronous full-text path.
+        await search.rebuild(); search.query.value = 'ambr'; await nextTick(); await vi.advanceTimersByTimeAsync(120);
         expect(mockOramaModule.search).toHaveBeenCalled();
         search.query.value = ''; await nextTick(); await vi.advanceTimersByTimeAsync(120);
         expect(search.results.value).toHaveLength(2);

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { H3Event } from 'h3';
 import {
     evaluateUnknownUserRegistration,
+    validateInviteRegistration,
     resolveRegistrationMode,
 } from '../../server/auth/registration';
 import { createInviteToken } from '../../server/auth/invite-token';
@@ -77,6 +78,47 @@ describe('auth registration policy', () => {
             mode: 'open',
         });
         expect(decision.allowed).toBe(true);
+    });
+
+    it('expires a retained invite signed before key rotation so open signup can retry', async () => {
+        const token = createInviteToken(
+            { workspaceId: 'team', email: 'test@example.com', exp: Math.floor(Date.now() / 1000) + 3600 },
+            'previous-invite-secret',
+        );
+        const event = makeEvent();
+        event.node.req.headers.cookie = `or3_invite_token=${token}`;
+        const setHeader = vi.fn();
+        event.node.res = { getHeader: vi.fn(), setHeader } as unknown as H3Event['node']['res'];
+        const input = { event, store: mockStore as any, mode: 'open' as const, email: 'test@example.com' };
+
+        expect(await validateInviteRegistration(input)).toMatchObject({ allowed: false, reason: 'invite_invalid' });
+        expect(setHeader).toHaveBeenCalledWith(
+            'set-cookie', expect.stringContaining('or3_invite_token=; Max-Age=0; Path=/'),
+        );
+        delete event.node.req.headers.cookie;
+        expect(await validateInviteRegistration(input)).toEqual({ allowed: true, mode: 'open', invite: null });
+    });
+
+    it.each([
+        ['explicit form', 'open', 'form'],
+        ['explicit header', 'open', 'header'],
+        ['invite-only registration', 'invite_only', 'cookie'],
+        ['disabled registration', 'disabled', 'cookie'],
+    ] as const)('does not fall back or clear the cookie for %s', async (_, mode, source) => {
+        const token = createInviteToken(
+            { workspaceId: 'team', email: 'test@example.com', exp: Math.floor(Date.now() / 1000) + 3600 },
+            'previous-invite-secret',
+        );
+        const event = makeEvent();
+        event.node.req.headers.cookie = `or3_invite_token=${token}`;
+        if (source === 'header') event.node.req.headers['x-or3-invite-token'] = token;
+        const setHeader = vi.fn();
+        event.node.res = { getHeader: vi.fn(), setHeader } as unknown as H3Event['node']['res'];
+        expect(await validateInviteRegistration({
+            event, store: mockStore as any, mode, email: 'test@example.com',
+            ...(source === 'form' ? { inviteToken: token } : {}),
+        })).toMatchObject({ allowed: false, reason: mode === 'disabled' ? 'disabled' : 'invite_invalid' });
+        expect(setHeader).not.toHaveBeenCalled();
     });
 
     it('denies disabled mode', async () => {

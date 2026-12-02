@@ -19,7 +19,7 @@ Dexie database client that defines the `Or3DB` schema, typed tables, and version
 | Table | Primary key | Secondary indexes |
 | --------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `projects` | `id` | `name`, `clock`, `created_at`, `updated_at`, `*chat_ids` |
-| `threads` | `id` | `project_id`, `[project_id+updated_at]`, `parent_thread_id`, `[parent_thread_id+anchor_index]`, `[parent_thread_id+anchor_message_id+created_at+id]`, `root_thread_id`, `[root_thread_id+updated_at+id]`, `[root_thread_id+updated_at+created_at+id]`, `[root_thread_id+branch_mode+created_at+id]`, `[updated_at+created_at+id]`, `status`, `pinned`, `deleted`, `last_message_at`, `clock`, `created_at`, `updated_at` |
+| `threads` | `id` | `summary_message_id`, `project_id`, `[project_id+updated_at]`, `parent_thread_id`, `[parent_thread_id+anchor_index]`, `[parent_thread_id+anchor_message_id+created_at+id]`, `root_thread_id`, `[root_thread_id+updated_at+id]`, `[root_thread_id+updated_at+created_at+id]`, `[root_thread_id+branch_mode+created_at+id]`, `[updated_at+created_at+id]`, `status`, `pinned`, `deleted`, `last_message_at`, `clock`, `created_at`, `updated_at` |
 | `messages` | `id` | `[thread_id+index+order_key+id]`, `[thread_id+index+order_key]`, `[thread_id+index]`, `thread_id`, `index`, `role`, `deleted`, `stream_id`, `clock`, `created_at`, `updated_at`, `data.type`, `[data.type+data.executionState]` |
 | `kv` | `id` | `&name`, `clock`, `created_at`, `updated_at` |
 | `attachments` | `id` | `type`, `name`, `clock`, `created_at`, `updated_at` |
@@ -125,6 +125,10 @@ The raw query above includes soft-deleted rows; use entity query helpers or appl
 -   Only change the schema via `this.version(<next>).stores({...})` and bump the version number; ensure you migrate existing data when necessary.
 
 ---
+
+## History-tool discovery (version 34)
+
+The sparse `threads.summary_message_id` index lets the chat discover compacted conversations and their descendants. IndexedDB populates it for existing summaries during upgrade. Ordinary chats without summaries require no index entries.
 
 ## Versioning tips
 

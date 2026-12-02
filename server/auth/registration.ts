@@ -176,6 +176,11 @@ export async function evaluateUnknownUserRegistration(input: {
 
     const verified = await resolveInviteToken(event, token, secret, store);
     if (!verified.ok) {
+        // A retained browser link can outlive a signing-key rotation. Reject
+        // this attempt, but let a later open signup retry without that cookie.
+        if (input.inviteToken == null && !getHeader(event, 'x-or3-invite-token')?.trim()) {
+            clearRejectedTeamCookie(event, mode, token);
+        }
         return {
             allowed: false,
             mode,
