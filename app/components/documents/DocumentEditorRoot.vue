@@ -1382,6 +1382,18 @@ watch(findQuery, () => {
     findIndex.value = -1;
 });
 
+function updateSlashMenuLimit(pane: HTMLElement) {
+    // Measure the scroll area without changing which container sets editor breakpoints.
+    pane.style.setProperty('--document-slash-menu-limit', `${pane.clientHeight * 0.55}px`);
+}
+
+watch(editorScroll, (pane, previousPane) => {
+    if (previousPane) paneResizeObserver?.unobserve(previousPane);
+    if (!pane) return;
+    updateSlashMenuLimit(pane);
+    paneResizeObserver?.observe(pane);
+}, { flush: 'post' });
+
 onMounted(() => {
     window.addEventListener('beforeunload', onBeforePageUnload);
     document.addEventListener('visibilitychange', onDocumentVisibilityChange);
@@ -1392,8 +1404,13 @@ onMounted(() => {
             paneWidthPx.value = root.getBoundingClientRect().width;
         };
         syncPaneWidth();
-        paneResizeObserver = new ResizeObserver(syncPaneWidth);
+        paneResizeObserver = new ResizeObserver((entries) => {
+            if (entries.some(({ target }) => target === root)) syncPaneWidth();
+            const pane = editorScroll.value;
+            if (pane && entries.some(({ target }) => target === pane)) updateSlashMenuLimit(pane);
+        });
         paneResizeObserver.observe(root);
+        if (editorScroll.value) paneResizeObserver.observe(editorScroll.value);
     } else if (root) {
         paneWidthPx.value = root.getBoundingClientRect().width;
     }

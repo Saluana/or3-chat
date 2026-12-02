@@ -1152,8 +1152,7 @@ test('checking a task from outside the body preserves focus and the saved caret'
     await body.fill('Keep my caret here');
     await body.press('Enter');
     await page.keyboard.type('[ ] A task');
-    await body.getByText('Keep my caret here', { exact: true }).click();
-    await body.press('Home');
+    await body.evaluate(el => (el as HTMLElement & { editor: Editor }).editor.commands.setTextSelection(1));
     const selection = () => body.evaluate(el => (el as HTMLElement & { editor: Editor }).editor.state.selection.from);
     await expect.poll(selection).toBe(1);
     const checkbox = body.getByRole('checkbox');
@@ -1182,6 +1181,28 @@ test('unfiltered insert menu fits the editor in phone landscape', async ({ page 
     await expect(list).toBeHidden();
 });
 
+test('opening the docked inspector preserves desktop editor typography and spacing', async ({ page }) => {
+    await page.setViewportSize({ width: 980, height: 900 });
+    await page.goto('/__or3-document-journey-test');
+    const editorRoot = page.locator('.document-editor-root');
+    const pane = editorRoot.locator('.editor-scroll');
+    const toggle = editorRoot.getByRole('button', { name: 'Outline & info' });
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    await expect.poll(async () => (await pane.boundingBox())!.width).toBeGreaterThan(900);
+    const desktopStyles = () => pane.evaluate(element => {
+        const title = getComputedStyle(element.querySelector('.document-title-field')!);
+        const canvas = getComputedStyle(element.querySelector('.document-canvas')!);
+        const byline = getComputedStyle(element.querySelector('.document-byline')!);
+        const composer = getComputedStyle(element.querySelector('.ai-composer-dock')!);
+        return { title: title.fontSize, canvas: canvas.paddingTop, byline: byline.marginBottom, composer: composer.bottom };
+    });
+    const before = await desktopStyles();
+    await toggle.click();
+    await expect(editorRoot.getByLabel('Document inspector')).toBeVisible();
+    await expect.poll(async () => (await pane.boundingBox())!.width).toBeLessThan(719);
+    await expect.poll(desktopStyles).toEqual(before);
+});
+
 test.describe('touch document controls', () => {
     test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
 
@@ -1205,16 +1226,20 @@ test('plain text paste replaces a formatted selection and can be undone and redo
     await page.goto('/__or3-document-journey-test');
     const body = page.getByRole('textbox', { name: 'Document body' });
     await body.fill('Keep these words');
-    await body.press('Control+Shift+ArrowLeft');
+    await body.evaluate(el => {
+        const { editor } = el as HTMLElement & { editor: Editor };
+        const from = 'Keep these '.length + 1;
+        editor.commands.setTextSelection({ from, to: from + 'words'.length });
+    });
     const bold = page.locator('.selection-menu').getByRole('button', { name: 'Bold', exact: true });
     await bold.click();
     await expect(bold).toHaveAttribute('aria-pressed', 'true');
     await expect(body.locator('strong')).toHaveText('words');
     await page.evaluate(() => navigator.clipboard.writeText('notes'));
-    await body.press('Control+v');
+    await body.press('ControlOrMeta+v');
     await expect(body).toHaveText('Keep these notes');
-    await body.press('Control+z');
+    await body.press('ControlOrMeta+z');
     await expect(body).toHaveText('Keep these words');
-    await body.press('Control+Shift+z');
+    await body.press('ControlOrMeta+Shift+z');
     await expect(body).toHaveText('Keep these notes');
 });
