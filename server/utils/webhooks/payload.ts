@@ -14,6 +14,7 @@ import type {
 } from '../../../shared/webhooks/event-schemas';
 import type { WebhookPayload } from '../../../shared/webhooks/payload';
 import type { WebhookScope } from '../../../shared/webhooks/event-types';
+import type { WebhookRegistration } from './store/types';
 
 const MAX_MESSAGE_CONTENT_CHARS = policyNumber('integrations.webhooks.messagePreviewMaxChars', 4096);
 const SENSITIVE_KEYS = new Set([
@@ -152,6 +153,29 @@ export function extractDocumentData(input: unknown): DocumentEventData {
         created_at: getNumber(record, 'created_at', 'createdAt'),
         updated_at: getNumber(record, 'updated_at', 'updatedAt'),
     };
+}
+
+/**
+ * The notification identifies its owner. Older delivery envelopes instead
+ * identify the webhook subscriber in their top-level user_id.
+ */
+export function canReceiveWebhookPayload(
+    webhook: WebhookRegistration,
+    eventType: string,
+    payload: unknown
+): boolean {
+    if (eventType !== 'notification.created' || webhook.scope === 'admin') return true;
+    if (typeof payload === 'string') {
+        try {
+            payload = JSON.parse(payload);
+        } catch {
+            return false;
+        }
+    }
+
+    const { workspace_id, data } = toRecord(payload);
+    return !!webhook.workspace_id && workspace_id === webhook.workspace_id &&
+        !!webhook.user_id && getString(toRecord(data), 'user_id', 'userId') === webhook.user_id;
 }
 
 export function extractNotificationData(input: unknown): NotificationEventData {

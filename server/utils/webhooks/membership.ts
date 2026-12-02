@@ -9,8 +9,9 @@ export async function webhookHasCurrentAccess(store: WebhookStore, webhook: Webh
     const providerId = resolveWebhookStoreProviderId(useRuntimeConfig());
     const auth = providerId ? getAuthWorkspaceStore(providerId) : null;
     if (!auth) throw new Error('Webhook membership store is not configured');
-    if (webhook.user_id && webhook.workspace_id && await auth.getWorkspaceRole({ userId: webhook.user_id, workspaceId: webhook.workspace_id })) {
-        return true;
+    if (webhook.user_id && webhook.workspace_id) {
+        const live = await auth.listUserWorkspaces(webhook.user_id, webhook.workspace_id);
+        if (live.some(workspace => workspace.id === webhook.workspace_id)) return true;
     }
     await store.updateWebhook(webhook.id, { enabled: false });
     await store.cancelDeliveriesByWebhook(webhook.id);

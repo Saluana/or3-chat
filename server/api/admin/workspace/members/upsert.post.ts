@@ -5,7 +5,7 @@
  * Adds a new member or updates an existing member's role.
  */
 import { parseAdminInput } from '../../../../admin/input';
-import { defineEventHandler, readBody } from 'h3';
+import { createError, defineEventHandler, readBody } from 'h3';
 import { z } from 'zod';
 import { requireAdminApiContext } from '../../../../admin/api';
 import { getWorkspaceAccessStore } from '../../../../admin/stores/registry';
@@ -27,7 +27,7 @@ const BodySchema = z.object({
  * Add (invite) or update a user within the workspace.
  *
  * Behavior:
- * - Uses email or provider ID to resolve/create user record.
+ * - Resolves an enrolled account by email or provider ID. Super admins may provision one.
  * - Sets the specified role.
  * - Idempotent for existing members.
  */
@@ -46,7 +46,11 @@ export default defineEventHandler(async (event) => {
     );
 
     const store = getWorkspaceAccessStore(event);
-    await store.upsertMember({
+    const upsert = context.principal.kind === 'super_admin' ? store.upsertMember : store.upsertExistingMember;
+    if (!upsert) {
+        throw createError({ statusCode: 503, statusMessage: 'Update the workspace provider to manage existing members from this dashboard.' });
+    }
+    await upsert.call(store, {
         workspaceId,
         emailOrProviderId: body.emailOrProviderId,
         role: body.role,

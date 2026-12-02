@@ -238,8 +238,7 @@ describe('POST /api/plugins/isolation/activation', () => {
         }
         expect(
             getRetainedSelectionAuthority(
-                'example.plugin',
-                'ws_1',
+                { pluginId: 'example.plugin', workspaceId: 'ws_1', userId: 'user_1', packageDigest: DIGEST },
                 response.activation.generation
             )
         ).not.toBeNull();

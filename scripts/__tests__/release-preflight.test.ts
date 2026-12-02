@@ -114,7 +114,7 @@ describe('managed Docker profile projection', () => {
         const { result, manifest } = await project('clerk-sqlite-s3');
         expect(result.status, result.stderr).toBe(0);
         expect(manifest.dependencies).toMatchObject({
-            'or3-provider-clerk': '0.0.12', 'or3-provider-sqlite': '0.0.32', 'or3-provider-s3': '0.0.15',
+            'or3-provider-clerk': '0.0.12', 'or3-provider-sqlite': '0.0.33', 'or3-provider-s3': '0.0.16',
         });
         expect(manifest.dependencies['or3-provider-basic-auth']).toBeUndefined();
         expect(manifest.dependencies['or3-provider-fs']).toBeUndefined();
@@ -142,7 +142,7 @@ describe('managed Docker profile projection', () => {
             const original = check();
             expect(original.status, original.stderr).toBe(0);
             const packages = JSON.parse(original.stdout).packages;
-            expect(packages['node_modules/or3-provider-s3'].version).toBe('0.0.15');
+            expect(packages['node_modules/or3-provider-s3'].version).toBe('0.0.16');
             expect(packages['node_modules/or3-provider-fs']).toBeUndefined();
 
             const basePath = join(directory, 'package-lock.json');
@@ -166,7 +166,7 @@ describe('managed Docker profile projection', () => {
     it('makes the published 037 Basic profile executable without accepting old or future reset runtimes', async () => {
         const directory = await realpath(await mkdtemp(join(tmpdir(), 'or3-history-profile-')));
         try {
-            for (const [name, version] of [['or3-provider-sqlite', '0.0.32'], ['or3-provider-fs', '0.0.18']]) {
+            for (const [name, version] of [['or3-provider-sqlite', '0.0.33'], ['or3-provider-fs', '0.0.18']]) {
                 const target = join(directory, 'node_modules', name);
                 await mkdir(target, { recursive: true });
                 await writeFile(join(target, 'package.json'), JSON.stringify({ version }));
@@ -202,7 +202,7 @@ describe('managed Docker profile projection', () => {
             await rm(join(migrations, '038_unqualified.js'));
             await writeFile(join(directory, 'node_modules/or3-provider-sqlite/package.json'), JSON.stringify({ version: '0.0.31' }));
             expect(generate().status).not.toBe(0);
-            await writeFile(join(directory, 'node_modules/or3-provider-sqlite/package.json'), JSON.stringify({ version: '0.0.33' }));
+            await writeFile(join(directory, 'node_modules/or3-provider-sqlite/package.json'), JSON.stringify({ version: '0.0.34' }));
             expect(generate().status).not.toBe(0);
         } finally { await rm(directory, { recursive: true, force: true }); }
     });
@@ -210,7 +210,7 @@ describe('managed Docker profile projection', () => {
     it('builds the exact launch inspection contract without filesystem dependencies', async () => {
         const directory = await mkdtemp(join(tmpdir(), 'or3-inspection-profile-'));
         try {
-            for (const [name, version] of [['or3-provider-sqlite', '0.0.32'], ['or3-provider-s3', '0.0.15']]) {
+            for (const [name, version] of [['or3-provider-sqlite', '0.0.33'], ['or3-provider-s3', '0.0.16']]) {
                 const packageDir = join(directory, 'node_modules', name);
                 await mkdir(packageDir, { recursive: true });
                 await writeFile(join(packageDir, 'package.json'), JSON.stringify({ version }));
@@ -227,7 +227,7 @@ describe('managed Docker profile projection', () => {
             const profile = JSON.parse(await readFile(join(directory, 'scripts/docker/backup-inspection-profile.json'), 'utf8'));
             expect(() => assertInspectionProfile(profile)).toThrow('Unsupported');
             expect(() => assertS3InspectionProfile(profile)).not.toThrow();
-            expect(profile).toEqual({ contract: 2, sqlite: '0.0.32', s3: '0.0.15', historyIncarnation: 'unqualified', healthValidation: 'unqualified' });
+            expect(profile).toEqual({ contract: 2, sqlite: '0.0.33', s3: '0.0.16', historyIncarnation: 'unqualified', healthValidation: 'unqualified' });
             await writeFile(join(directory, 'node_modules/or3-provider-s3/package.json'), JSON.stringify({ version: '0.0.14' }));
             expect(run('clerk-sqlite-s3').status).not.toBe(0);
             expect(run('unknown').status).not.toBe(0);
@@ -352,7 +352,7 @@ describe('qualified candidate receipts', () => {
                 await writeFile(receiptPath, JSON.stringify({ ...receipt, tarballSha256: createHash('sha256').update(bytes).digest('hex'), tarballIntegrity: `sha512-${createHash('sha512').update(bytes).digest('base64')}` }));
                 await rm(trace, { force: true });
                 const common = ['--tarball', tarball, '--version', receipt.version, '--image', receipt.candidateImage, '--operator-image', receipt.operatorCandidateImage];
-                const args = command === 'verify' ? ['verify', '--receipt', receiptPath, ...common] : ['create', '--source-sha', receipt.sourceSha, '--run-id', receipt.workflowRunId, '--output', join(directory, 'output.json'), ...common];
+                const args = command === 'verify' ? ['verify', '--source-sha', receipt.sourceSha, '--run-id', receipt.workflowRunId, '--receipt', receiptPath, ...common] : ['create', '--source-sha', receipt.sourceSha, '--run-id', receipt.workflowRunId, '--output', join(directory, 'output.json'), ...common];
                 return spawnSync(process.execPath, [script, ...args], { encoding: 'utf8', timeout: 10_000, env: { ...process.env, PATH: `${directory}:${process.env.PATH}`, OR3_RECEIPT_TRACE: trace } });
             };
             const valid = { name: '@or3/cloud', version: receipt.version, or3Cloud: metadata };
@@ -361,13 +361,22 @@ describe('qualified candidate receipts', () => {
             expect(existsSync(trace)).toBe(true);
             const created = await invoke(valid, 'create');
             expect(created.status, created.stderr).toBe(0);
-            const roundTrip = spawnSync(process.execPath, [script, 'verify', '--receipt', join(directory, 'output.json'),
+            const verifyCreated = (source: string, run: string) => spawnSync(process.execPath, [script, 'verify', '--receipt', join(directory, 'output.json'),
                 '--tarball', tarball, '--version', receipt.version, '--image', receipt.candidateImage,
-                '--operator-image', receipt.operatorCandidateImage], {
+                '--operator-image', receipt.operatorCandidateImage, '--source-sha', source, '--run-id', run], {
                 encoding: 'utf8', timeout: 10_000,
                 env: { ...process.env, PATH: `${directory}:${process.env.PATH}`, OR3_RECEIPT_TRACE: trace },
             });
+            const roundTrip = verifyCreated(receipt.sourceSha, receipt.workflowRunId);
             expect(roundTrip.status, roundTrip.stderr).toBe(0);
+            // A valid archive from a different source or workflow run is not the selected candidate.
+            for (const [source, run] of [[receipt.sourceSha, '43'], ['f'.repeat(40), receipt.workflowRunId]] as const) {
+                await rm(trace, { force: true });
+                const foreign = verifyCreated(source, run);
+                expect(foreign.status, foreign.stderr).toBe(1);
+                expect(foreign.stderr).toContain('qualified source or workflow run');
+                expect(existsSync(trace)).toBe(false);
+            }
             const { stateSchema: _absent, ...legacyMetadata } = metadata;
             for (const compatible of [{ ...metadata, stateSchema: 2 }, legacyMetadata]) {
                 const accepted = await invoke({ ...valid, or3Cloud: compatible }, 'verify');

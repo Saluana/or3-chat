@@ -1,4 +1,5 @@
-import { createError, defineEventHandler, getRequestIP, readBody } from 'h3';
+import { createError, defineEventHandler, getRequestIP } from 'h3';
+import { readLimitedJsonBody } from '../../../utils/security/limited-json-body';
 import { requireWorkspaceSession } from '../../workspaces/_helpers';
 import { getConnectServerConfig } from '../../../connect/config';
 import { requireConnectStore } from '../../../connect/store/require';
@@ -29,7 +30,7 @@ export default defineEventHandler(async (event) => {
             statusMessage: 'Too many connection attempts. Try again shortly.',
         });
     }
-    const body = (await readBody(event)) as { code?: unknown } | null | undefined;
+    const body = await readLimitedJsonBody<{ code?: unknown } | null | undefined>(event);
     const code = normalizeUserCode(body?.code);
     const store = requireConnectStore();
     const authorization = await store.getAuthorizationByUserHash(

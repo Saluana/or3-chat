@@ -265,7 +265,7 @@ export class PortableOpaqueSandbox implements IsolatedWorkerMessagePort {
         const frameWindow = this.#frame?.contentWindow ?? null;
         // Identity is the frame instance, never the origin string: an opaque
         // sandbox reports `origin === 'null'`.
-        if (frameWindow && event.source !== null && event.source !== frameWindow) {
+        if (!frameWindow || event.source !== frameWindow) {
             this.#options.onContainmentViolation?.(
                 'Ignored a message from a window that is not this plugin sandbox'
             );

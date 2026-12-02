@@ -1,4 +1,5 @@
-import { createError, defineEventHandler, readBody } from 'h3';
+import { createError, defineEventHandler } from 'h3';
+import { readLimitedJsonBody } from '../../../utils/security/limited-json-body';
 import { requireWorkspaceSession } from '../../workspaces/_helpers';
 import { getConnectServerConfig } from '../../../connect/config';
 import { requireConnectStore } from '../../../connect/store/require';
@@ -18,7 +19,7 @@ export default defineEventHandler(async (event) => {
     if (!session.user?.id || !session.workspace?.id) {
         throw createError({ statusCode: 401, statusMessage: 'Unauthorized' });
     }
-    const body = (await readBody(event)) as { environmentId?: unknown } | null | undefined;
+    const body = await readLimitedJsonBody<{ environmentId?: unknown } | null | undefined>(event);
     const environmentId =
         typeof body?.environmentId === 'string'
             ? body.environmentId.trim()

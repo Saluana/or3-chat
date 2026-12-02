@@ -48,7 +48,8 @@ describe('invite link middleware', () => {
     });
     const run = async (event: H3Event) => (await import('../invite-link')).default(event);
 
-    it('keeps a valid invite in a cookie that later requests carry, until the invite expires', async () => {
+    it.each(['open', 'invite_only'])('keeps a valid team link across redirects in %s registration', async (registrationMode) => {
+        config.value.auth = { enabled: true, registrationMode, invite: { tokenSecret: SECRET } };
         const invite = token(3600);
         const landing = makeEvent(`/?invite=${encodeURIComponent(invite)}`);
         await run(landing);
@@ -64,6 +65,17 @@ describe('invite link middleware', () => {
         // After a redirect or in a new tab, the session request has no query.
         const later = makeEvent('/api/auth/session', { cookie: cookie!.split(';')[0] });
         expect(getInviteTokenFromEvent(later)).toBe(invite);
+    });
+
+    it('keeps GET landings as ordinary invitations and ignores unrelated referrer tokens', async () => {
+        const invite = token(3600);
+        const event = makeEvent(`/?invite=${invite}`);
+        Object.assign(event.node.req.headers, { 'sec-fetch-site': 'none', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document', 'sec-fetch-user': '?1' });
+        await run(event);
+        expect(setCookie(event)[0]?.split(';')[0]).toBe(`${INVITE_TOKEN_COOKIE}=${invite}`);
+        const unrelated = makeEvent('/api/auth/session');
+        unrelated.node.req.headers.referer = `https://mail.example.test/?invite=${invite}`;
+        expect(getInviteTokenFromEvent(unrelated)).toBeNull();
     });
 
     it('limits short-code guesses before lookup and never replaces a usable cookie', async () => {
@@ -101,7 +113,7 @@ describe('invite link middleware', () => {
     });
 
     it.each([
-        ['open registration', { auth: { enabled: true, registrationMode: 'open', invite: { tokenSecret: SECRET } } }],
+        ['closed registration', { auth: { enabled: true, registrationMode: 'disabled', invite: { tokenSecret: SECRET } } }],
         ['server auth off', { auth: { enabled: false, registrationMode: 'invite_only', invite: { tokenSecret: SECRET } } }],
         ['no invite secret', { auth: { enabled: true, registrationMode: 'invite_only', invite: {} } }],
     ])('does nothing with %s', async (_label, auth) => {

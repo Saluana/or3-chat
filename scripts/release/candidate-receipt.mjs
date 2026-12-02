@@ -225,6 +225,9 @@ if (command === 'verify-basic-evidence' && schema === '1') {
     const expectedVersion = value('--version');
     const expectedImage = value('--image');
     const expectedOperatorImage = value('--operator-image');
+    if (receipt.sourceSha !== value('--source-sha') || receipt.workflowRunId !== value('--run-id')) {
+        throw new Error('Receipt does not match the qualified source or workflow run.');
+    }
     if (receipt.version !== expectedVersion) throw new Error(`Receipt version ${receipt.version} does not match ${expectedVersion}.`);
     if (receipt.candidateImage !== expectedImage) throw new Error('Receipt candidate image does not match the source-qualified candidate identity.');
     if (receipt.operatorCandidateImage !== expectedOperatorImage) throw new Error('Receipt operator image does not match the source-qualified candidate identity.');

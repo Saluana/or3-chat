@@ -208,8 +208,14 @@ text selection survive appends; final HTML serialization still scales with size.
 Completed Markdown blocks reuse their rendered output with host image overrides
 in place. Only the growing tail receives incomplete-Markdown repair, so literal
 unmatched markers in earlier paragraphs remain unchanged when streaming ends.
-The last 32 finished Mermaid diagrams are cached by source across row unmounts;
-each mounted SVG uses separate IDs and internal references for duplicate diagrams.
+The renderer caches the last 32 finished Mermaid diagrams across row unmounts
+and checks the rendering policy before reusing a diagram. Each mounted SVG
+has its own IDs and internal references. Assistant diagrams can display
+`data:image/` and `blob:` images. The renderer begins preparing a private
+measurement document when an assistant Mermaid fence is still streaming. It prevents
+diagram content from loading network resources during layout. The host checks
+the resulting SVG and its styles before displaying it inline. Users can still
+select diagram text and follow links.
 
 Each block owns a worker lease and a tokenizer state released with that lease.
 Its queued snapshot is replaced by newer input; there is one in-flight job and

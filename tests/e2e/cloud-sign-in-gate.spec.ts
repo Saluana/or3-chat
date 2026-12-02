@@ -251,6 +251,20 @@ for (const [label, viewport] of [
             expect(registered.ok(), await registered.text()).toBe(true);
             await expect(form).not.toBeVisible();
 
+            if (kind === 'team') {
+                // A link accepts membership, but doesn't choose the active workspace.
+                const initial = await page.request.get('/api/auth/session');
+                expect(initial.ok()).toBe(true);
+                const session = (await initial.json()).session;
+                expect(session).toMatchObject({ authenticated: true, role: 'owner', user: { email }, workspace: { name: 'My Workspace' } });
+                expect(session.workspace.id).not.toBe(workspaceId);
+                const selected = await page.request.post('/api/workspaces/active', {
+                    headers: { origin, 'x-or3-cloud-intent': 'mutation' },
+                    data: { id: workspaceId },
+                });
+                expect(selected.ok(), await selected.text()).toBe(true);
+            }
+
             const verifySession = async () => {
                 const response = await page.request.get('/api/auth/session');
                 expect(response.ok()).toBe(true);

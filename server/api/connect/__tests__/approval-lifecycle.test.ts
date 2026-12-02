@@ -6,6 +6,7 @@ vi.mock('h3', () => ({
     defineEventHandler: (handler: unknown) => handler,
     readBody: (...args: unknown[]) => readBodyMock(...args),
     getRequestIP: () => '127.0.0.1',
+    getHeader: () => undefined,
     createError: (options: {
         statusCode: number;
         statusMessage?: string;

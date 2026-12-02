@@ -12,9 +12,11 @@ import { requiredProviderModules } from './shared/cloud/provider-compatibility';
 import { readProviderMetadata } from './shared/cloud/provider-metadata';
 import { modulePackageName, resolveModuleEntry } from './shared/config/module-resolution';
 import { buildApplicationPlan } from './shared/config/application-plan';
+import { applyDeploymentCredentials } from './server/secrets/runtime-environment.mjs';
 import { stripBrokenOpenRouterSourcemapsPlugin } from './plugins/vite-strip-broken-openrouter-sourcemaps';
 import { compactClientChunksPlugin } from './plugins/vite-compact-client-chunks';
 import { compactGeneratedDataPlugin } from './plugins/vite-compact-generated-data';
+import { mermaidFramePlugin } from './plugins/vite-mermaid-frame.mjs';
 import { resolveDevProviderModule } from './shared/dev/local-providers';
 import { resolveLocalPackageAliases } from './shared/dev/local-packages';
 import { hostEsmFacadeImportMapScript, HOST_ESM_FACADE_IMPORTS } from './shared/plugins/host-esm-facade';
@@ -26,6 +28,7 @@ import cyberpunkIcons from './app/theme/cyberpunk/icons.config';
 import blankIcons from './app/theme/blank/icons.config';
 
 const env = operator.environment;
+const runtimeCredentials = resolve(__dirname, 'server/secrets/runtime-environment.mjs');
 
 // The build user may lack search access to custody. Resolve the closest
 // searchable ancestor, keeping the rest of a private or future path literal.
@@ -422,6 +425,23 @@ export default defineNuxtConfig({
     nitro: {
         replace: { __OR3_BUILD_POLICY__: JSON.stringify({ ...operator.publicPolicy, ...operator.privatePolicy }) },
         hooks: {
+            'build:before'(nitro) {
+                const worker = nitro.options.exportConditions?.includes('workerd') === true;
+                if (worker) {
+                    // Nitro sets this binding on fetch. Its startup plugins also read config before the first request.
+                    nitro.options.virtual['#or3-worker-env'] = "import { env } from 'cloudflare:workers'; globalThis.__env__ ??= env; export { env };";
+                }
+                nitro.options.unenv.push({ inject: {
+                    __or3DeploymentCredentials: [runtimeCredentials, 'applyDeploymentCredentials'],
+                    __or3DeploymentEnv: [worker ? '#or3-worker-env' : 'node:process', 'env'],
+                } });
+                // Nitro inlines this expression once, then applies its own NITRO_/NUXT_
+                // overrides. Strip even module-supplied credentials before serializing.
+                nitro.options.replace['process.env.RUNTIME_CONFIG'] = () => {
+                    const defaults = applyDeploymentCredentials(nitro.options.runtimeConfig, {});
+                    return `__or3DeploymentCredentials(${JSON.stringify(defaults)}, __or3DeploymentEnv)`;
+                };
+            },
             'prerender:generate'(route, nitro) {
                 if (isStaticGenerateBuild || route.route !== pwaOfflineShell || route.error || route.contents?.trim()) return;
                 if (!offlineClientManifest) throw new Error('Nuxt client manifest unavailable for offline shell.');
@@ -853,6 +873,7 @@ export default defineNuxtConfig({
         },
         plugins: [
             stripBrokenOpenRouterSourcemapsPlugin(),
+            mermaidFramePlugin(),
             compactGeneratedDataPlugin(),
             compactClientChunksPlugin(),
         ],
@@ -944,6 +965,13 @@ export default defineNuxtConfig({
                             ...splitting,
                             groups: [
                                 ...(splitting.groups ?? []),
+                                // Keep the frame's code out of the page startup group.
+                                // Dependencies used by both entries can still be shared.
+                                {
+                                    name: 'mermaid-measurement',
+                                    test: /\/app\/utils\/markdown\/mermaid-frame\.mjs$/,
+                                    entriesAware: true,
+                                },
                                 { name: 'startup', tags: ['$initial'], maxSize: 500_000 },
                                 {
                                     name: 'chat-shell',
@@ -1000,8 +1028,14 @@ export default defineNuxtConfig({
                 const path = clientAssetsDir && join(clientAssetsDir, file);
                 return Boolean(path && file.endsWith('.css') && existsSync(path) && !readFileSync(path, 'utf8').trim());
             };
-            for (const resource of Object.values(manifest)) {
+            for (const [key, resource] of Object.entries(manifest)) {
                 resource.prefetch = false;
+                // This bundle starts a separate measurement document. Nuxt starts
+                // every manifest entry on the page, including plugin-emitted ones.
+                if (key.endsWith('/mermaid-frame.mjs') || resource.name === 'mermaid-frame') {
+                    resource.isEntry = false;
+                    resource.preload = false;
+                }
                 if (resource.file.endsWith('.css') && urlAssets.has(resource.file)) resource.preload = false;
                 if (resource.css) resource.css = resource.css.filter(file => !isEmptyCss(file));
                 // Plain theme modules do not register as rendered Vue components.

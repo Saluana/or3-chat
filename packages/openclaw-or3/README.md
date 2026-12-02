@@ -52,3 +52,9 @@ to loopback.
 
 The package is tested against OpenClaw `2026.7.1-2` and declares compatibility
 only with the `2026.7.x` line.
+
+## Releasing the bridge
+
+Run **Release @or3/openclaw** manually to qualify a revision with its exact
+package version. Push the matching `openclaw-v<version>` tag to publish the
+tested tarball with npm provenance.

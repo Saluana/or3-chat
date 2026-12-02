@@ -2,8 +2,8 @@ import {
     createError,
     defineEventHandler,
     getHeader,
-    readBody,
 } from 'h3';
+import { readLimitedJsonBody } from '../../../utils/security/limited-json-body';
 import { getConnectServerConfig } from '../../../connect/config';
 import { requireConnectStore } from '../../../connect/store/require';
 import { hashConnectSecret } from '../../../connect/crypto';
@@ -20,10 +20,10 @@ export default defineEventHandler(async (event) => {
     if (token.length < 32) {
         throw createError({ statusCode: 401, statusMessage: 'Unauthorized' });
     }
-    const body = (await readBody(event)) as {
+    const body = await readLimitedJsonBody<{
         accountId?: unknown;
         workspaceId?: unknown;
-    } | null;
+    } | null>(event);
     const userId =
         typeof body?.accountId === 'string' ? body.accountId.trim() : '';
     const workspaceId =

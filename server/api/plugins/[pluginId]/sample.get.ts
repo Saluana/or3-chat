@@ -1,4 +1,4 @@
-import { createError, defineEventHandler, getRouterParam } from 'h3';
+import { createError, defineEventHandler, getRouterParam, setResponseHeader } from 'h3';
 import { readFile, stat } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
 import { requireCan, requireSession } from '../../../auth/can';
@@ -6,6 +6,7 @@ import { resolveSessionContext } from '../../../auth/session';
 import { EXTENSIONS_BASE_DIR } from '../../../admin/extensions/paths';
 import { loadPackageDescriptors } from '../../../utils/plugins/setup/load-descriptors';
 import { resolvePluginPackage } from '../../../utils/plugins/setup/discovery';
+import { requireRuntimeSetupAccess } from '../../../utils/plugins/setup/runtime-access';
 
 /** Bounded: the sample is a small, human-reviewable starting point. */
 const MAX_SAMPLE_BYTES = 32 * 1024;
@@ -22,6 +23,7 @@ const MAX_SAMPLE_BYTES = 32 * 1024;
  * a sample is served; anything else is reported, never guessed.
  */
 export default defineEventHandler(async (event) => {
+    setResponseHeader(event, 'Cache-Control', 'no-store');
     const session = await resolveSessionContext(event);
     requireSession(session);
     const workspaceId = session.workspace?.id;
@@ -40,21 +42,8 @@ export default defineEventHandler(async (event) => {
         EXTENSIONS_BASE_DIR,
         'current'
     );
-    if (!selection) {
-        throw createError({ statusCode: 404, statusMessage: 'Plugin is not installed' });
-    }
-    if (selection.status === 'blocked' || !selection.path) {
-        throw createError({
-            statusCode: 409,
-            statusMessage: 'The selected plugin package is blocked or inactive.',
-            data: { code: 'plugin-package-blocked', issues: selection.issues },
-        });
-    }
-
-    const descriptors = await loadPackageDescriptors({
-        extensionsBaseDir: EXTENSIONS_BASE_DIR,
-        packagePath: selection.path,
-    });
+    const { packagePath } = await requireRuntimeSetupAccess(event, workspaceId, selection, 'sample.read');
+    const descriptors = await loadPackageDescriptors({ extensionsBaseDir: EXTENSIONS_BASE_DIR, packagePath });
     const firstAction = descriptors.setup?.firstAction;
     if (!firstAction || !firstAction.usesSampleContext || !firstAction.samplePath) {
         throw createError({
@@ -63,7 +52,7 @@ export default defineEventHandler(async (event) => {
         });
     }
 
-    const packageRoot = resolve(selection.path);
+    const packageRoot = resolve(packagePath);
     const samplePath = resolve(packageRoot, firstAction.samplePath);
     if (samplePath !== packageRoot && !samplePath.startsWith(`${packageRoot}${sep}`)) {
         throw createError({ statusCode: 400, statusMessage: 'The declared sample path is invalid' });

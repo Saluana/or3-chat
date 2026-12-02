@@ -171,9 +171,7 @@ The `FileTransferQueue` (`core/storage/transfer-queue.ts`) manages all network a
 4.  **Stream**: The file is downloaded and verified against its hash.
 5.  **Cache**: Eligible small blobs enter `file_blobs` within the browser budget. Larger downloads are returned to the active caller without persistent caching.
 
-Filesystem download tokens also bind the issuing user and workspace. The
-download route rechecks `workspace.read` on each request: another user, a
-different active workspace, or a removed member cannot use an issued token.
+Filesystem transfer tokens bind the issuing user and active workspace. At transfer start the provider checks current membership and requires read permission for downloads or write permission for uploads.
 Filesystem authorization applies when each download request starts. A request
 that passed this check can finish after membership removal; cancellation of an
 already-authorized stream is not part of this contract. Its file path remains
@@ -197,7 +195,7 @@ are server-only capabilities; ordinary presign and sync requests cannot select
 them. Convex requires both capabilities and matching deployed templates.
 Membership and object identity are rechecked after opening the stream; source
 files and upload intents are never modified. Other providers continue through
-their authorized snapshot and download paths. Archive size/hash verification
+their authorized snapshot and download paths. Root-relative download URLs are dispatched inside the host with the user’s session. Absolute HTTP(S) URLs receive only the headers supplied by the storage provider. Archive size/hash verification
 still applies to every original, including Trash.
 
 Previously exposed native Convex URLs remain bearer links until the underlying

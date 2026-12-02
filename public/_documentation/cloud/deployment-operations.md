@@ -32,6 +32,11 @@ qualification.
 
 ## Start with the right operator
 
+For each new stable release, GitHub Actions verifies the tagged commit is in
+`or3-cloud` history or on the protected branch used for qualification. It uses
+the receipt and CLI tarball from the successful candidate run for that commit
+to promote the exact application and operator image digests.
+
 For managed installations, follow [Set up Cloud](/documentation/cloud/setup) and the canonical [installation guide](https://github.com/Saluana/or3-chat/blob/or3-cloud/docs/installation.md). The fixed profile owns its image, generated configuration, and persistent volume. Optional provider configuration belongs to the [source path](/documentation/cloud/configure), not a partial environment recipe copied into a managed installation.
 
 Use [Updating OR3](https://github.com/Saluana/or3-chat/blob/or3-cloud/docs/cloud-updates.md) for update procedures. Ordinary application updates and stable release publication follow different workflows.

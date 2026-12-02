@@ -298,12 +298,7 @@ describe('normalized application plan', () => {
             expect(result.plan.modules).toEqual([]);
             expect(result.plan.runtimeConfig.public.ssrAuthEnabled).toBe(false);
             expect(result.plan.runtimeConfig.secrets.provider).toBe('');
-            expect(
-                JSON.stringify(result.plan.runtimeConfig.public),
-            ).not.toContain('private-sentinel');
-            expect(result.plan.runtimeConfig.openrouterApiKey).toBe(
-                'private-sentinel-openrouter',
-            );
+            expect(JSON.stringify(result.plan.runtimeConfig).includes('private-sentinel')).toBe(false);
         }
         input.or3CloudConfig.auth.enabled = true;
         const invalid = buildApplicationPlan(input);

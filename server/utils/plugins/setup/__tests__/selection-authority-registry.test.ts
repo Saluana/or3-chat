@@ -1,71 +1,41 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
-    clearRetainedSelectionAuthorities,
-    getRetainedSelectionAuthority,
-    latestRetainedSelectionAuthority,
-    releaseSelectionAuthority,
-    retainSelectionAuthority,
-} from '../selection-authority-registry';
+    clearHostActivationsForTests,
+    registerHostActivation,
+    revokeHostActivation,
+} from '../../isolation/activation-registry';
+import { getRetainedSelectionAuthority } from '../selection-authority-registry';
 
-describe('retained selection handle authorities (review 4.7)', () => {
-    beforeEach(() => {
-        clearRetainedSelectionAuthorities();
-    });
+const scope = {
+    pluginId: 'example.plugin',
+    workspaceId: 'ws_1',
+    userId: 'member_1',
+    packageDigest: null,
+};
+const grants = {
+    requestedGrants: [], approvedGrants: [], revision: 'r1',
+    status: 'current' as const, authoritySha256: null, packageDigest: null,
+};
 
-    it('has no authority until an activation proves it is live', () => {
-        expect(getRetainedSelectionAuthority('example.plugin', 'ws_1', 1)).toBeNull();
-        expect(latestRetainedSelectionAuthority('example.plugin', 'ws_1')).toBeNull();
-    });
+describe('retained selection handle authorities', () => {
+    beforeEach(clearHostActivationsForTests);
 
-    it('mints handles a later resolver can actually resolve, at the live generation', () => {
-        const authority = retainSelectionAuthority({
-            pluginId: 'example.plugin',
-            workspaceId: 'ws_1',
-            generation: 3,
-        });
+    it('preserves handles within their activation and releases them on teardown', () => {
+        expect(getRetainedSelectionAuthority(scope)).toBeNull();
+        const first = registerHostActivation({ ...scope, grants });
+        const authority = getRetainedSelectionAuthority(scope, first.generation)!;
         const handle = authority.mint({ kind: 'document', contextId: 'doc_1' });
-        expect(handle.generation).toBe(3);
+        expect(authority.resolve(handle.handleId, scope)).toMatchObject({ status: 'resolved' });
 
-        const retained = getRetainedSelectionAuthority('example.plugin', 'ws_1', 3);
-        expect(retained?.resolve(handle.handleId, {
-            pluginId: 'example.plugin',
-            workspaceId: 'ws_1',
-        })).toMatchObject({ status: 'resolved' });
-        // A different generation cannot resolve another activation's handle.
-        expect(getRetainedSelectionAuthority('example.plugin', 'ws_1', 4)).toBeNull();
-    });
+        const second = registerHostActivation({ ...scope, grants });
+        const latest = getRetainedSelectionAuthority(scope)!;
+        expect(latest.generation).toBe(second.generation);
+        expect(latest.resolve(handle.handleId, scope)).toMatchObject({ status: 'denied' });
+        expect(getRetainedSelectionAuthority({ ...scope, pluginId: 'other.plugin' }, first.generation)).toBeNull();
+        expect(getRetainedSelectionAuthority({ ...scope, workspaceId: 'ws_2' }, first.generation)).toBeNull();
 
-    it('keeps one authority per generation and releases on teardown', () => {
-        const first = retainSelectionAuthority({
-            pluginId: 'example.plugin',
-            workspaceId: 'ws_1',
-            generation: 1,
-        });
-        const again = retainSelectionAuthority({
-            pluginId: 'example.plugin',
-            workspaceId: 'ws_1',
-            generation: 1,
-        });
-        expect(again).toBe(first);
-
-        retainSelectionAuthority({
-            pluginId: 'example.plugin',
-            workspaceId: 'ws_1',
-            generation: 2,
-        });
-        expect(latestRetainedSelectionAuthority('example.plugin', 'ws_1')?.generation).toBe(2);
-
-        releaseSelectionAuthority('example.plugin', 'ws_1', 1);
-        expect(getRetainedSelectionAuthority('example.plugin', 'ws_1', 1)).toBeNull();
-    });
-
-    it('scopes authorities to one plugin and workspace', () => {
-        retainSelectionAuthority({
-            pluginId: 'example.plugin',
-            workspaceId: 'ws_1',
-            generation: 1,
-        });
-        expect(getRetainedSelectionAuthority('other.plugin', 'ws_1', 1)).toBeNull();
-        expect(getRetainedSelectionAuthority('example.plugin', 'ws_2', 1)).toBeNull();
+        revokeHostActivation(first.activationId, 'disabled');
+        expect(getRetainedSelectionAuthority(scope, first.generation)).toBeNull();
+        expect(getRetainedSelectionAuthority(scope)?.generation).toBe(second.generation);
     });
 });

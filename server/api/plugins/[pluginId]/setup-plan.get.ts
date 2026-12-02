@@ -1,7 +1,7 @@
-import { createError, defineEventHandler, getQuery, getRouterParam } from 'h3';
+import { createError, defineEventHandler, getQuery, getRouterParam, setResponseHeader } from 'h3';
 import { can, requireCan, requireSession } from '../../../auth/can';
 import { resolveSessionContext } from '../../../auth/session';
-import { requirePluginAccess } from '../../../utils/plugins/access/require-plugin-access';
+import { requireRuntimeSetupAccess } from '../../../utils/plugins/setup/runtime-access';
 import { getWorkspaceSettingsStore } from '../../../admin/stores/registry';
 import { readPackageManifest } from '../../../admin/plugins/package-operation-support';
 import { EXTENSIONS_BASE_DIR } from '../../../admin/extensions/paths';
@@ -41,6 +41,7 @@ function sameSelectionIdentity(
  * selection and the settings read is retried once, then reported as a conflict.
  */
 export default defineEventHandler(async (event) => {
+    setResponseHeader(event, 'Cache-Control', 'no-store');
     const session = await resolveSessionContext(event);
     requireSession(session);
     const workspaceId = session.workspace?.id;
@@ -91,22 +92,15 @@ export default defineEventHandler(async (event) => {
     let ownedOperationId: string | null = null;
     for (let attempt = 0; ; attempt += 1) {
         ownedOperationId = null;
-        if (runtimeRead) {
-            const manifest = selection?.source === 'package' && selection.path
-                ? await readPackageManifest(selection.path)
-                : null;
-            await requirePluginAccess(event, {
-                pluginId,
-                action: 'settings.read',
-                ...(manifest ? { extension: { access: manifest.access } } : {}),
-            });
-        }
+        const runtimePackage = runtimeRead
+            ? await requireRuntimeSetupAccess(event, workspaceId, selection, 'settings.read')
+            : null;
         if (requestedOperationId && selection?.status !== 'candidate') {
             throw createError({ statusCode: 409, statusMessage: 'This install candidate is no longer pending. Reopen Configure from Marketplace.',
                 data: { code: 'setup-operation-conflict' } });
         }
         if (expectedVersion && selection?.source === 'package' && selection.path && selection.status !== 'candidate') {
-            const manifest = await readPackageManifest(selection.path);
+            const manifest = runtimePackage?.manifest ?? await readPackageManifest(selection.path);
             if (manifest.version !== expectedVersion) {
                 throw createError({ statusCode: 409, statusMessage: 'The selected package version changed. Reopen Configure from Marketplace.',
                     data: { code: 'setup-package-conflict' } });

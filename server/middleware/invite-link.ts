@@ -15,7 +15,7 @@ import {
  * Keeps an invite link's token (`/?invite=TOKEN`) until the invitee signs up.
  *
  * Behavior:
- * - On an invite-only instance with SSR auth, a GET carrying a valid invite
+ * - When registration is open or invite-only, a GET carrying a valid invite
  *   stores it in the `or3_invite_token` cookie until the invite expires.
  * - Session resolution already reads that cookie for a user it has not seen
  *   before (`getInviteTokenFromEvent`) and clears it when the invite is
@@ -31,7 +31,7 @@ import {
  *   protocol counts only behind a trusted proxy).
  */
 export default defineEventHandler(async (event) => {
-    if (event.method !== 'GET' && event.method !== 'HEAD') return;
+    if (event.method !== 'GET') return;
     const invite = getQuery(event).invite;
     if (typeof invite !== 'string' || !invite.trim() || invite.length > 4096) return;
     if (!isSsrAuthEnabled(event)) return;
@@ -46,7 +46,7 @@ export default defineEventHandler(async (event) => {
     setHeader(event, 'Cache-Control', 'no-store');
     const provider = (config.public as { sync?: { provider?: string } } | undefined)?.sync?.provider;
     const verified = await resolveInviteToken(event, token, secret, provider ? getAuthWorkspaceStore(provider) : null);
-    if (!verified.ok || (mode === 'open' && !('purpose' in verified.payload))) return;
+    if (!verified.ok) return;
     const maxAge = Math.floor(verified.payload.exp - Date.now() / 1000);
     if (maxAge <= 0) return;
 
@@ -58,5 +58,4 @@ export default defineEventHandler(async (event) => {
         path: '/',
         maxAge,
     });
-    setHeader(event, 'Cache-Control', 'no-store');
 });
