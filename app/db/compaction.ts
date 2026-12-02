@@ -1,3 +1,4 @@
+import { getActiveWorkspaceId } from '~/db/client';
 import { z } from 'zod';
 import { sha256Hex } from '~~/shared/runtime-crypto';
 import { getKvRecordByName, setKvByName } from './kv';
@@ -310,6 +311,7 @@ export async function createCompactedFork(input: { capture: CompactionCapture; s
     const state = captures.get(input.capture); const accepted = summaries.get(input.summary);
     if (!state || !accepted || accepted.capture !== input.capture) throw new CompactionError('invalid_capture', 'Use the validated summary for this captured operation.');
     const { capture } = input;
+    const forkWorkspaceId = getActiveWorkspaceId() ?? 'local';
     const hooks = useHooks();
     let titleOverride: string | undefined;
     // Existing commit replay does not repeat plugin preparation or navigation actions.
@@ -383,7 +385,7 @@ export async function createCompactedFork(input: { capture: CompactionCapture; s
         try {
             await hooks.doAction('db.threads.create:action:after', { entity: result.thread, tableName: 'threads' });
             await hooks.doAction('db.messages.create:action:after', { entity: result.summary, tableName: 'messages' });
-            await hooks.doAction('branch.fork:action:after', result.thread);
+            await hooks.doAction('branch.fork:action:after', result.thread, { workspaceId: forkWorkspaceId, sourceThreadId: capture.sourceThreadId, mode: 'compacted' });
         }
         catch (error) { console.warn('[compaction] Child committed; post-action failed.', error); }
     }

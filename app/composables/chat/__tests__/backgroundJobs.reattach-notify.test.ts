@@ -209,6 +209,13 @@ describe('backgroundJobs reattach + notifications', () => {
         const db = new Or3DB(`background-finalized-${crypto.randomUUID()}`);
         await db.open();
         const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        sessionValue = { authenticated: true, user: { id: 'user-1' }, workspace: { id: 'workspace-1' } };
+        const { setHookEngine } = await import('~/core/hooks/useHooks');
+        const { createTypedHookEngine } = await import('~/core/hooks/typed-hooks');
+        const hooks = createTypedHookEngine(createHookEngine());
+        setHookEngine(hooks);
+        const finished = vi.fn();
+        hooks.addAction('ai.chat.job:action:finished', finished);
         const workflowUpdate = vi.fn();
         (globalThis as typeof globalThis & { __NUXT_HOOKS__: HookEngine }).__NUXT_HOOKS__
             .addAction('workflow.execution:action:state_update', workflowUpdate);
@@ -219,7 +226,7 @@ describe('backgroundJobs reattach + notifications', () => {
                 pending: true, deleted: false, created_at: 1, updated_at: 1, clock: 1,
                 data: { content: '', generation_id: 'generation-1', background_job_id: 'job-1' } });
             const tracker = mod.ensureBackgroundJobTracker(trackerParams({
-                originDb: db,
+                originDb: db, workspaceId: 'workspace-1',
                 canonicalHistory: true,
                 generationId: 'generation-1',
             }));
@@ -252,10 +259,14 @@ describe('backgroundJobs reattach + notifications', () => {
             expect(onComplete.mock.calls[0]![0]).toMatchObject({ canonicalFinalized: true, content: 'original answer' });
             expect(onUpdate).not.toHaveBeenCalled();
             expect(workflowUpdate).not.toHaveBeenCalled();
+            await tracker.streamChain;
+            expect(finished).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'workspace-1', threadId: 'thread-1',
+                messageId: 'msg-1', jobId: 'job-1', status: 'complete' });
             expect(await db.messages.get('msg-1')).toEqual(finalized);
             expect(JSON.stringify(warning.mock.calls)).not.toContain('status-terminal-persist-row-missing');
             expect(abortBackgroundJobMock).not.toHaveBeenCalled();
         } finally {
+            setHookEngine(null);
             mod.backgroundJobTrackers.forEach(mod.stopBackgroundJobTracking);
             mod.backgroundJobTrackers.clear();
             warning.mockRestore();

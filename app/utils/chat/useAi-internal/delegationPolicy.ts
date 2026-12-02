@@ -6,7 +6,7 @@ import { DELEGATE_CHAT_TOOL } from '~~/shared/chat/delegation';
 import type { DelegationDefaults } from '~~/shared/chat/delegation-checkpoint';
 import { isOpenAiModel } from '~~/shared/openai/models';
 
-export const delegationPreparationFilters = ['ui.chat.message:filter:outgoing', 'ai.chat.model:filter:select',
+export const delegationPreparationFilters = ['ai.tool.catalog:filter:turn', 'ui.chat.message:filter:outgoing', 'ai.chat.model:filter:select',
     'ai.chat.messages:filter:input', 'ai.chat.send:filter:prepare', 'ai.chat.send:filter:commit',
     'ai.chat.messages:filter:before_send'] as const;
 

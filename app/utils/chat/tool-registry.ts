@@ -1,3 +1,4 @@
+import { emitWorkspaceAction } from '~/core/hooks/workspace-actions';
 /**
  * @module app/utils/chat/tool-registry
  *
@@ -21,6 +22,7 @@ import { isReadOnlyTool, toolDefinitionEquals } from '~~/shared/chat/tool-policy
 import { validateToolArguments, validateToolDefinition } from '~~/shared/chat/tool-schema';
 import {
     executeWithAbortTimeout,
+    toolCallObserver,
     toolExecutionErrorMessage,
     ToolExecutionTimeoutError,
 } from '~~/shared/chat/tool-execution';
@@ -37,7 +39,8 @@ import type { WorkflowToolRegistrationPolicy } from '~~/shared/chat/workflow-too
 import { getContributionSurfaceSelection } from '~/composables/plugins/contribution-surface-selection';
 import { getContributionSurfaceKernel } from '~/composables/plugins/contribution-surface-kernel';
 import { createRuntimeUuid } from '~~/shared/runtime-id';
-import { getDb, getWorkspaceGeneration } from '~/db/client';
+import { tryGetHooks } from '~/core/hooks/useHooks';
+import { getDb, getActiveWorkspaceId, getWorkspaceGeneration } from '~/db/client';
 
 /**
  * `ToolHandler`
@@ -224,10 +227,11 @@ function persistEnabledStates() {
 async function withTimeout(
     handler: (signal: AbortSignal) => Promise<string> | string,
     signal: AbortSignal,
-    timeoutMs: number = DEFAULT_TIMEOUT_MS
+    timeoutMs: number,
+    observe: ReturnType<typeof toolCallObserver>
 ): Promise<{ result: string | null; timedOut: boolean; error?: string }> {
     try {
-        const result = await executeWithAbortTimeout({ signal, timeoutMs, execute: handler });
+        const result = await executeWithAbortTimeout({ signal, timeoutMs, execute: handler, observe });
 
         // Ensure result is a string
         if (typeof result !== 'string') {
@@ -322,6 +326,7 @@ export function useToolRegistry() {
             handler(args as TArgs, context);
         const isConnector = isConnectorToolName(name);
         const previous = registryState.tools.get(name);
+        const catalogWorkspaceId = getActiveWorkspaceId() ?? 'local';
         previous?._stopWatcher();
         const owner = Symbol(name);
         const readOnly = opts.workflowPolicy?.sideEffect === 'none' ? true : undefined;
@@ -357,6 +362,7 @@ export function useToolRegistry() {
                 registryState.tools.delete(name);
                 if (useV2Surface()) toolV2Kernel.registry.removeOwner(owner);
                 if (!current.chatOptInKey) persistEnabledStates();
+                emitWorkspaceAction(['ai.tool.catalog:action:changed', { workspaceId: catalogWorkspaceId, tool: name, change: 'removed' }]);
                 return true;
             },
         };
@@ -372,6 +378,7 @@ export function useToolRegistry() {
             toolV2Kernel.registry.registerLegacy({ value: tool, owner });
         }
 
+        emitWorkspaceAction(['ai.tool.catalog:action:changed', { workspaceId: catalogWorkspaceId, tool: name, change: previous ? 'updated' : 'added' }]);
         return tool;
     }
 
@@ -381,8 +388,9 @@ export function useToolRegistry() {
     function unregisterTool(name: string): void {
         persistEnabledStates();
         registryState.tools.get(name)?._stopWatcher();
-        registryState.tools.delete(name);
+        const removed = registryState.tools.delete(name);
         if (useV2Surface()) toolV2Kernel.registry.unregisterLegacy(name);
+        if (removed) emitWorkspaceAction(['ai.tool.catalog:action:changed', { workspaceId: getActiveWorkspaceId() ?? 'local', tool: name, change: 'removed' }]);
         persistEnabledStates();
     }
 
@@ -627,7 +635,15 @@ export function useToolRegistry() {
                 }
             ),
             baseContext.abortSignal,
-            timeoutMs
+            timeoutMs,
+            toolCallObserver({
+                tool: toolName, callId: baseContext.callId, requestId: baseContext.requestId,
+                threadId: baseContext.threadId, messageId: baseContext.messageId, workspaceId: baseContext.workspaceId,
+                runtime: 'client', source: isConnectorToolName(toolName) ? 'mcp' : 'tool',
+            }, (key, event) => {
+                if (getDb() === chatDb && getWorkspaceGeneration() === chatGeneration)
+                    void tryGetHooks()?.doAction(key, event).catch(() => {});
+            })
         );
 
         // The abort race stops waiting for the handler, so it may never deliver this result itself.

@@ -49,3 +49,5 @@ Background admission resolves canonical readiness before freezing the tool catal
 Local failed-native checkpoints use `chat_request_recoveries`, outside the synchronized table set. They contain the final payload and no credentials, bind source/turn/tool identities, and are removed on accepted generation or central thread deletion. Canonical history requires a provider and deployed backend that support the reader and revision contracts. Verify the installed provider and its deployment before relying on server-side history retrieval. D1 does not advertise the canonical reader.
 
 Compaction keeps the selected routing variant, including Nitro/Floor suffixes. The current chat model is also the default for routed models and latest aliases.
+
+Trusted plugins can observe a committed compacted child through the scoped fork hook. See [workspace lifecycle hooks](/documentation/hooks/reference#workspace-lifecycle-hooks).

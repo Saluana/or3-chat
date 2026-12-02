@@ -483,7 +483,10 @@ export type HookName = ActionHookName | FilterHookName;
 // ============================================================================
 
 // Core (non-db) hook payloads. Keep explicit entries for commonly used hooks.
-export type CoreHookPayloadMap = {
+type ToolActions = import('../../../packages/plugin-sdk/src/contracts').PluginToolCallActionMap &
+    import('../../../packages/plugin-sdk/src/contracts').PluginWorkspaceActionMap;
+export type CoreHookPayloadMap = { [K in keyof ToolActions]: [ToolActions[K]] } & {
+    'ai.tool.catalog:filter:turn': [string[], import('../../../packages/plugin-sdk/src/contracts').PluginTurnToolScope];
     'ui.chat.tool-card:action:mounted': [
         {
             pluginId: string | null;
@@ -573,7 +576,7 @@ export type CoreHookPayloadMap = {
     // Branching lifecycle
     'branch.fork:filter:options': [BranchForkOptions];
     'branch.fork:action:before': [BranchForkBeforePayload];
-    'branch.fork:action:after': [ThreadEntity];
+    'branch.fork:action:after': [ThreadEntity, { workspaceId: string; sourceThreadId: string; mode: string }?];
     'branch.retry:filter:options': [RetryBranchParams];
     'branch.retry:action:before': [
         {
@@ -613,7 +616,7 @@ export type CoreHookPayloadMap = {
         { messageId: string; state: unknown }
     ];
     'workflow.execution:action:complete': [
-        { messageId: string; workflowId: string; finalOutput?: string }
+        { messageId: string; workflowId: string; finalOutput?: string; workspaceId?: string }
     ];
 
     // Auth hooks

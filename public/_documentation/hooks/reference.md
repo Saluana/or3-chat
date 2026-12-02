@@ -167,3 +167,64 @@ off();
 The optional alternate hook engine is selected at process start by `OR3_HOOK_ENGINE_V2_ENABLED`; the public compatibility API stays the same. Advanced engine policies are implementation details, not a separate plugin development path.
 
 See the [catalog](/documentation/hooks/hook-catalog) for payloads and the [overview](/documentation/hooks/overview) for engine boundaries.
+
+## Tool calls and asynchronous results
+
+Trusted-host plugins with `hooks.register` can use `context.hooks.onAction` for browser tool calls, including MCP connectors. Source extensions can use the application hook engine. Server tool handlers emit the three call hooks on Nitro's runtime hook bus.
+
+| Hook | When it fires |
+| --- | --- |
+| `ai.tool.call:action:started` | Once the registry dispatches an admitted handler. |
+| `ai.tool.call:action:finished` | OR3 stops waiting for the handler. Outcomes are `returned`, `rejected`, `cancelled`, or `timeout`. |
+| `ai.tool.call:action:settled` | The handler actually returns or throws. `late` is true when Stop or a timeout already ended the wait. A handler that never settles has no settled event. |
+| `ai.tool.task:action:completed` | A supported Cloud MCP job receipt reaches confirmed `complete` or `failed` status. The originating client observes the job independently of the chat and its card when this hook has a listener at receipt time. |
+
+Events carry `tool`, `source`, `runtime`, `workspaceId`, `threadId`, `messageId`, `requestId` and `callId`. Finished and settled events include `elapsedMs`. The task event also includes the server-issued `taskId`. Arguments, results, credentials and remote URLs are omitted.
+
+```ts
+context.hooks.onAction('ai.tool.call:action:settled', event => {
+    if (event.late && event.outcome === 'returned') {
+        context.logger.info(`Late tool return in thread ${event.threadId}: ${event.tool}`);
+    }
+});
+```
+
+A returned handler can carry an application-level error, an uncertain write, or a receipt for work still in progress. For a queued connector operation, use the task hook for its remote outcome. An aborted transport alone cannot confirm what happened remotely. Observations are live within the executing runtime. Closing the client or switching accounts ends its monitoring. Reopening a saved tool card can still display its job status. Hook delivery does not send a message or restart a turn.
+
+## Workspace lifecycle hooks
+
+Trusted-host plugins subscribe with `context.hooks.onAction(name, callback)` and the `hooks.register` grant. The SDK types each callback through `PluginLifecycleActionMap`. These are live observations in the originating browser workspace. Subscriptions end with plugin disposal. A later installation, a closed client, or another device receives no historical replay. Observers that persist side effects should use the resource IDs and check current state on reattachment.
+
+Each SDK event below includes `workspaceId`. Payloads contain identifiers and outcomes. Message text, tool arguments, document contents, memory text, and workflow output are excluded.
+
+| Action | Other fields | Delivery |
+| --- | --- | --- |
+| `ai.tool.approval:action:changed` | `approvalId`, `tool`, `threadId`, `messageId`, `callId`, `state` | Device and Cloud connector reviews report `waiting` when the preview is published, then `once`, `always`, `decline`, `expired`, or `cancelled`. A choice records user intent. Use the tool settlement or job completion hooks for execution outcomes. |
+| `ai.chat.job:action:finished` | `jobId`, `threadId`, `messageId`, `status` | Once per active tracker after terminal local persistence or confirmation of canonical finalization, including a successful persistence retry. Status is `complete`, `error`, or `aborted`. Lost transport, superseded rows, and unsuccessful saves do not confirm completion. |
+| `ai.document.edit:action:reviewed` | `documentId`, `origin`, plus fields below | Editor reviews report `origin: 'editor'` with final `accepted` and `discarded` hunk counts after accepted changes save. Closing the editor is not a review decision. Chat proposals report `origin: 'chat'`, `changeId`, `messageId` and `outcome` (`applied`, `undone`, or `discarded`) after a committed receipt transition. |
+| `project.source:action:processed` | `projectId`, `sourceId`, `revisionId`, `status` | Extraction saved a revision with `ready`, `partial`, or `failed` status. Catalog indexing is a separate operation. |
+| `project.memory:action:changed` | `projectId`, `memoryId`, `change` | A manual or automatic memory save emits `saved`. A committed follow-up classification emits `classified`. A classifier that leaves the memory alone emits nothing. |
+| `ai.tool.catalog:action:changed` | `tool`, `change` | A client tool registration was added, replaced (`updated`), or removed. Includes device and Cloud connector registrations. Check chat preferences and availability separately. |
+| `ai.chat.answer:action:selected` | `threadId`, `previousId`, `versionId` | The user switched answer versions and the transcript transaction committed. IDs identify turn versions. No-op selections emit nothing. |
+| `ai.chat.delegation:action:changed` | `parentThreadId`, `threadId`, `callId`, `status` | A browser-owned delegated child chat was queued or its send settled. The child is `threadId`; `callId` identifies the originating tool call. A detached send does not confirm the child finished generating. |
+| `ai.chat.recovery:action:resumed` | `threadId`, `messageId`, `previousRequestId`, `requestId` | Native recovery revalidated the saved turn and committed the assistant row back to pending. Inference can still fail afterward. |
+| `workflow.execution:action:complete` | `workflowId`, `messageId` | Workspace-bound completion from a tracked workflow or a trusted workflow emitter. Source listeners retain their existing payload; SDK listeners receive IDs only. |
+| `branch.fork:action:after` | `sourceThreadId`, `threadId`, `mode` | A fork committed. `threadId` is the child, and `mode` includes `compacted`. Replaying an existing compaction does not emit a second fork. |
+
+### Narrow the tools offered for a turn
+
+Register `ai.tool.catalog:filter:turn` through `context.hooks.onFilter`. The host supplies eligible tool names and a scope containing `workspaceId`, `threadId` and `requestId`. Return the names to keep. Each trusted filter can narrow the preceding selection. The host retains the original definitions and ordering, ignores additions, and treats a broken SDK filter as an empty selection. This applies to native foreground and background chat preparation, tool discovery, and routed execution. While a browser filter is registered, delegated child turns use browser preparation so the filter can run for each child. Recovery evaluates the current selection and checks it against the saved turn.
+
+```ts
+const writingThreads = new Set<string>(); // Populate from the plugin’s writing-mode settings.
+context.hooks.onFilter('ai.tool.catalog:filter:turn', (eligible, scope) => {
+    if (!scope.threadId || !writingThreads.has(scope.threadId)) return eligible;
+    return eligible.filter(name => name === 'workspace_read');
+});
+
+context.hooks.onAction('ai.document.edit:action:reviewed', review => {
+    if (review.origin === 'editor' && review.accepted > 0) {
+        context.logger.info(`Saved ${review.accepted} edits to ${review.documentId}`);
+    }
+});
+```

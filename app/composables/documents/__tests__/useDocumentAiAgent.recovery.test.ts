@@ -7,7 +7,7 @@ import StarterKit from '@tiptap/starter-kit';
 import { useDocumentAiAgent } from '~/composables/documents/useDocumentAiAgent';
 import { createHookEngine } from '~/core/hooks/hooks';
 import { createTypedHookEngine } from '~/core/hooks/typed-hooks';
-import { setHookEngine } from '~/core/hooks/useHooks';
+import { setHookEngine, useHooks } from '~/core/hooks/useHooks';
 
 const controls = vi.hoisted(() => ({ loop: vi.fn(), tokens: vi.fn(), checkpoint: vi.fn(), load: vi.fn(), reference: vi.fn() }));
 vi.mock('~/utils/documents/document-ai-context', async original => ({
@@ -224,9 +224,13 @@ it('applies the approved append order regardless of which hunk is accepted first
 it('retries durability after Accept All without applying the content twice', async () => {
     const persist = vi.fn().mockRejectedValueOnce(new Error('Synthetic disk full')).mockResolvedValue(undefined);
     const { agent } = makeAgent(persist);
+    const reviewed = vi.fn();
+    useHooks().addAction('ai.document.edit:action:reviewed', reviewed);
     await agent.submit({ prompt: 'Append', scope: 'document', references: [], attachments: [] });
     await expect(agent.accept()).rejects.toThrow('Synthetic disk full');
+    expect(reviewed).not.toHaveBeenCalled();
     await expect(agent.accept()).resolves.toBeUndefined();
+    expect(reviewed).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ origin: 'editor', accepted: 1, discarded: 0 }));
     expect(persist).toHaveBeenCalledTimes(2);
     expect(editor.getText()).toBe('Original body\n\nAI appendix');
     expect(agent.proposal.value).toBeNull();

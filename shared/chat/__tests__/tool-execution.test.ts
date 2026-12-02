@@ -10,6 +10,26 @@ afterEach(() => {
 });
 
 describe('executeWithAbortTimeout', () => {
+    it('observes a late handler return once after the caller has stopped waiting', async () => {
+        const caller = new AbortController();
+        let finish!: (value: string) => void;
+        const observe = vi.fn();
+        const execution = executeWithAbortTimeout({
+            signal: caller.signal, timeoutMs: 1000, observe,
+            execute: () => new Promise<string>(resolve => { finish = resolve; }),
+        });
+        await Promise.resolve();
+        caller.abort();
+        await expect(execution).rejects.toBeInstanceOf(ToolExecutionAbortedError);
+        expect(observe.mock.calls.map(([event]) => event.phase)).toEqual(['started', 'finished']);
+        expect(observe.mock.calls[1]?.[0].outcome).toBe('cancelled');
+        finish('private result');
+        await vi.waitFor(() => expect(observe).toHaveBeenCalledTimes(3));
+        expect(observe.mock.calls[2]?.[0]).toEqual({
+            phase: 'settled', outcome: 'returned', late: true, elapsedMs: expect.any(Number),
+        });
+    });
+
     it('clears its timer after fast success', async () => {
         vi.useFakeTimers();
         await expect(executeWithAbortTimeout({

@@ -534,14 +534,32 @@ export function createTrustedHostContext(
         return handle;
     }
 
+    const workspaceActions = new Set([
+        'ai.chat.job:action:finished',
+        'ai.document.edit:action:reviewed',
+        'project.source:action:processed',
+        'ai.tool.catalog:action:changed',
+        'ai.tool.approval:action:changed',
+        'ai.chat.answer:action:selected',
+        'ai.chat.delegation:action:changed',
+        'project.memory:action:changed',
+        'ai.chat.recovery:action:resumed',
+    ]);
     const approvedActionHooks = new Set([
+        ...workspaceActions,
+        'branch.fork:action:after',
+        'workflow.execution:action:complete',
         'workspace.files:action:before',
         'workspace.files:action:after',
         'ui.chat.editor:action:before_send',
         'ai.chat.send:action:before',
+        'ai.tool.call:action:started',
+        'ai.tool.call:action:finished',
+        'ai.tool.call:action:settled',
+        'ai.tool.task:action:completed',
         'workflow.execution:action:state_update',
     ]);
-    const approvedFilterHooks = new Set(['workspace.files:filter:policy', 'ai.chat.messages:filter:before_send',
+    const approvedFilterHooks = new Set(['ai.tool.catalog:filter:turn', 'workspace.files:filter:policy', 'ai.chat.messages:filter:before_send',
         'ai.chat.send:filter:prepare', 'ai.chat.send:filter:commit']);
     function subscribeHook(
         name: string,
@@ -563,6 +581,31 @@ export function createTrustedHostContext(
         const approved = kind === 'action' ? approvedActionHooks : approvedFilterHooks;
         if (!approved.has(name)) unsupported(`Hook ${name} is not available to plugins`);
         const wrapped = (...args: unknown[]) => {
+            const workspaceId = input.workspaceId ?? 'local';
+            if (name === 'ai.tool.catalog:filter:turn') {
+                const eligible = args[0] as string[];
+                const scope = args[1] as { workspaceId: string };
+                if (scope.workspaceId !== workspaceId) return eligible;
+                live();
+                return Promise.resolve().then(() => callback(Object.freeze([...eligible]), scope)).then(result =>
+                    Array.isArray(result) ? eligible.filter(tool => result.includes(tool)) : [], () => []);
+            }
+            if (name === 'branch.fork:action:after') {
+                const origin = args[1] as { workspaceId: string; sourceThreadId: string; mode: string } | undefined;
+                if (origin?.workspaceId !== workspaceId) return;
+                live();
+                return callback(Object.freeze({ workspaceId, sourceThreadId: origin.sourceThreadId, mode: origin.mode, threadId: (args[0] as { id: string }).id }));
+            }
+            if (name === 'workflow.execution:action:complete') {
+                const event = args[0] as { workspaceId?: string; workflowId?: string; messageId?: string } | undefined;
+                if (event?.workspaceId !== workspaceId || typeof event.workflowId !== 'string' || typeof event.messageId !== 'string') return;
+                live();
+                return callback(Object.freeze({ workspaceId, workflowId: event.workflowId, messageId: event.messageId }));
+            }
+            if (workspaceActions.has(name) || name.startsWith('ai.tool.')) {
+                const event = args[0] as { workspaceId?: string | null };
+                if ((event.workspaceId ?? 'local') !== (input.workspaceId ?? 'local')) return;
+            }
             if (fileHook) {
                 const event = args[kind === 'filter' ? 1 : 0] as { workspaceId?: string } | undefined;
                 if (event?.workspaceId !== (input.workspaceId ?? 'local') || (kind === 'filter' && args[0] === false)) {
@@ -595,7 +638,8 @@ export function createTrustedHostContext(
             allow('hooks.emit');
             if (!['workflow.execution:action:start', 'workflow.execution:action:state_update', 'workflow.execution:action:node_complete', 'workflow.execution:action:complete'].includes(name)) return pluginError('permission-denied', 'Hook emission is not approved');
             if (!input.emitHook) return pluginError('unsupported', 'Host hook emission is unavailable');
-            await input.emitHook(name, payload); return pluginOk(undefined);
+            await input.emitHook(name, name === 'workflow.execution:action:complete'
+                ? { ...asRecord(payload), workspaceId: input.workspaceId ?? 'local' } : payload); return pluginOk(undefined);
         },
         onAction<TArgs extends readonly unknown[]>(name: string, callback: (...args: TArgs) => void | Promise<void>, options?: PluginHookOptions) {
             return subscribeHook(name, 'action', callback as unknown as (...args: unknown[]) => unknown, options);

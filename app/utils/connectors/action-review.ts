@@ -1,3 +1,4 @@
+import { emitWorkspaceAction } from '~/core/hooks/workspace-actions';
 import { shallowReactive } from 'vue';
 import type { ToolExecutionContext } from '~/utils/chat/types';
 import { CONNECTOR_APPROVAL_WAIT_MS, connectorApproval, connectorApprovalSchema, connectorDeclinedResult, connectorExpiredResult,
@@ -42,11 +43,20 @@ export async function withConnectorReview(context: ConnectorReviewContext, previ
     } });
     wait.addEventListener('abort', expire, { once: true });
     reviews.set(target.requestId, review);
+    const notify = (state: Decision | 'waiting' | 'expired' | 'cancelled') => emitWorkspaceAction([
+        'ai.tool.approval:action:changed', { workspaceId: context.workspaceId ?? 'local', threadId, messageId,
+            callId, tool: target.toolName, approvalId: target.requestId, state },
+    ]);
+    let waiting = false;
     let returned = false;
     try {
         signal.throwIfAborted();
         await publish(preview);
+        waiting = true;
+        notify('waiting');
         const decision = await promise;
+        waiting = false;
+        notify(signal.aborted ? 'cancelled' : decision ?? 'expired');
         signal.throwIfAborted();
         if (!decision) return connectorExpiredResult();
         if (decision === 'decline') return connectorDeclinedResult();
@@ -57,6 +67,7 @@ export async function withConnectorReview(context: ConnectorReviewContext, previ
         returned = true;
         return result;
     } finally {
+        if (waiting) notify('cancelled');
         wait.removeEventListener('abort', expire);
         reviews.delete(target.requestId);
         if (!returned || signal.aborted) void cancel?.().catch(() => undefined);

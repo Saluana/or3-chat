@@ -288,7 +288,7 @@ async function classifySavedMemory(
         return;
     await validate();
     const prepared = await prepareProjectMemory(
-        scope, projectId, { ...saved.value, kind: 'decision' }, saved.row.id, saved.row,
+        scope, projectId, { ...saved.value, kind: 'decision' }, saved.row.id, saved.row, 'classified',
     );
     await scope.db.transaction(
         'rw',

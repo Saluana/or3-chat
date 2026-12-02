@@ -684,3 +684,5 @@ Settling a browser tool result saves its outcome before trying to resume. Worker
 claims enforce the configured global and per-user limits atomically, including
 resumed jobs. A full worker pool leaves the settled job ready for recovery to
 claim later; it never asks the browser to repeat the effect.
+
+Trusted plugins can observe a tracked job after its terminal state has been persisted. See [workspace lifecycle hooks](/documentation/hooks/reference#workspace-lifecycle-hooks).

@@ -249,3 +249,5 @@ its existing content and manual name. Edited message content creates a distinct
 snapshot. A soft-deleted message document must be restored from Trash before the
 action can reopen it. See [automatic titles](/documentation/architecture/chat-lifecycle#automatic-titles)
 for model configuration, bounds, persistence and request costs.
+
+Plugins can observe editor review decisions and committed Apply, Undo and Discard actions on chat proposals. See [workspace lifecycle hooks](/documentation/hooks/reference#workspace-lifecycle-hooks).

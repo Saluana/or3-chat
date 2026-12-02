@@ -35,7 +35,8 @@ export function dispatchWorkflowStateUpdate(
 export function dispatchWorkflowComplete(
     messageId: string,
     workflowId: string,
-    finalOutput?: string
+    finalOutput?: string,
+    workspaceId?: string
 ): void {
     const hooks = resolveWorkflowHooks();
     if (!hooks?.hasAction('workflow.execution:action:complete')) return;
@@ -44,6 +45,7 @@ export function dispatchWorkflowComplete(
             messageId,
             workflowId,
             finalOutput,
+            workspaceId,
         })
         .catch(() => undefined);
 }
