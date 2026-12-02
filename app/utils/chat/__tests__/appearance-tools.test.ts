@@ -46,14 +46,15 @@ function execute(name: string, args: object) {
     });
 }
 
-function enableChatTools() {
-    return setKvByName(chatToolPreferenceKey(threadId), JSON.stringify({ enabled: true, tools: {} }), getDb());
+function setChatToolsEnabled(enabled: boolean) {
+    return setKvByName(chatToolPreferenceKey(threadId), JSON.stringify({ enabled, tools: {} }), getDb());
 }
 
 it('uses the chat tool switch and applies appearance updates only to the requested active mode', async () => {
     const patch = { mode: 'light', colors: { primary: '#254b72' }, typography: { baseFontPx: 18 } };
+    await setChatToolsEnabled(false);
     await expect(execute('update_appearance', patch)).resolves.toMatchObject({ error: /disabled/ });
-    await enableChatTools();
+    await setChatToolsEnabled(true);
     expect((await execute('update_appearance', patch)).error).toBeUndefined();
     expect(theme.light.value).toMatchObject({
         colors: { enabled: true, primary: '#254b72' },
@@ -96,7 +97,7 @@ it('uses the chat tool switch and applies appearance updates only to the request
 });
 
 it('rejects unknown tokens and non-hex CSS before applying any part of an update', async () => {
-    await enableChatTools();
+    await setChatToolsEnabled(true);
     for (const colors of [{ madeUpToken: '#123456' }, { primary: 'url(example.png)' }]) {
         const result = await execute('update_appearance', { mode: 'light', colors, typography: { baseFontPx: 20 } });
         expect(result.result).toBeNull();
@@ -128,7 +129,7 @@ async function seedImages() {
 }
 
 it('lists chat images first and applies a chosen image to several areas in one change', async () => {
-    await enableChatTools();
+    await setChatToolsEnabled(true);
     await seedImages();
     const inspected = JSON.parse((await execute('get_appearance', {})).result!);
     expect(inspected.images).toEqual([
@@ -156,7 +157,7 @@ it('lists chat images first and applies a chosen image to several areas in one c
 });
 
 it('refuses unknown, deleted, and non-image hashes and a stale color mode without changing backgrounds', async () => {
-    await enableChatTools();
+    await setChatToolsEnabled(true);
     await seedImages();
     for (const hash of ['missing', 'old-trash', 'a-document']) {
         const result = await execute('set_background_image', { mode: 'light', areas: ['content'], image: hash });
@@ -171,7 +172,7 @@ it('refuses unknown, deleted, and non-image hashes and a stale color mode withou
 });
 
 it('sets a semi-opaque assistant message panel and opt-in blur through update_appearance', async () => {
-    await enableChatTools();
+    await setChatToolsEnabled(true);
     const result = await execute('update_appearance', {
         mode: 'light', colors: { assistantMessage: '#101820cc' }, chat: { assistantBlur: true },
     });
@@ -188,7 +189,7 @@ it('sets a semi-opaque assistant message panel and opt-in blur through update_ap
 });
 
 it('places message buttons inside user and assistant messages independently per mode', async () => {
-    await enableChatTools();
+    await setChatToolsEnabled(true);
     expect((await execute('update_appearance', { mode: 'light', chat: { userActionsInside: true } })).error).toBeUndefined();
     expect(theme.light.value.chat).toMatchObject({ userActionsInside: true });
     expect(theme.light.value.chat?.assistantActionsInside).toBeUndefined();
