@@ -33,11 +33,6 @@ export default defineNuxtPlugin(async () => {
     const { data, refresh } = useSessionContext({ autoLoad: false });
     const nuxtApp = useNuxtApp();
 
-    const [{ cleanupCursorManager }, { cleanupHookBridge }, { cleanupSubscriptionManager }] = await Promise.all([
-        import('~/core/sync/cursor-manager'), import('~/core/sync/hook-bridge'), import('~/core/sync/subscription-manager'),
-    ]);
-
-    const { logoutCleanup, clearDevicePluginSecrets, cleanupConfirmedLogout } = await import('~/utils/logout-cleanup');
     const offline = useOfflineWorkspace();
     const enterOfflineWorkspace = () => {
         if (navigator.onLine || offline.value) return;
@@ -54,10 +49,14 @@ export default defineNuxtPlugin(async () => {
     };
     enterOfflineWorkspace();
     // A failed session check is not evidence that local data needs cleanup.
-    const validated = await refresh({ dedupe: 'defer' }).catch(() => {
-        enterOfflineWorkspace();
-        return undefined;
-    });
+    const [validated, { cleanupCursorManager }, { cleanupHookBridge }, { cleanupSubscriptionManager },
+        { logoutCleanup, clearDevicePluginSecrets, cleanupConfirmedLogout }] = await Promise.all([
+        refresh({ dedupe: 'defer' }).catch(() => { enterOfflineWorkspace(); return undefined; }),
+        import('~/core/sync/cursor-manager'),
+        import('~/core/sync/hook-bridge'),
+        import('~/core/sync/subscription-manager'),
+        import('~/utils/logout-cleanup'),
+    ]);
     const initialSession = data.value?.session;
     if (
         validated === data.value &&

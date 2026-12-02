@@ -12,14 +12,33 @@ function digest(value: string): string {
     return [...bytes].map(byte => byte.toString(16).padStart(2, '0')).join('');
 }
 function splitResult(result: string): string[] {
-    const parts: string[] = []; let current = ''; let bytes = 2;
-    for (const point of result) {
-        const cost = encoder.encode(JSON.stringify(point)).length - 2;
-        if (bytes + cost > PART_JSON_BYTES) { parts.push(current); current = ''; bytes = 2; }
-        current += point; bytes += cost;
+    // Even a JSON Unicode escape uses at most six bytes per UTF-16 unit.
+    if (result.length <= (PART_JSON_BYTES - 2) / 6) return [result];
+    const parts: string[] = [];
+    let start = 0;
+    let bytes = 2; // the surrounding JSON quotes
+    for (let i = 0; i < result.length; i++) {
+        const point = result.codePointAt(i)!;
+        const cost = jsonPointBytes(point);
+        if (bytes + cost > PART_JSON_BYTES) {
+            parts.push(result.slice(start, i));
+            start = i;
+            bytes = 2;
+        }
+        bytes += cost;
+        if (point > 0xffff) i++;
     }
-    if (current) parts.push(current);
+    parts.push(result.slice(start));
     return parts;
+}
+/** UTF-8 length inside a JSON string, including escapes for lone surrogates. */
+function jsonPointBytes(point: number): number {
+    if (point === 0x22 || point === 0x5c) return 2;
+    if (point < 0x20) return [8, 9, 10, 12, 13].includes(point) ? 2 : 6;
+    if (point < 0x80) return 1;
+    if (point < 0x800) return 2;
+    if (point >= 0xd800 && point <= 0xdfff) return 6;
+    return point <= 0xffff ? 3 : 4;
 }
 export function toolResultArtifactPrefix(threadId: string): string {
     return `chat.tool-result:${encodeURIComponent(threadId)}:`;

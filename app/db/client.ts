@@ -551,6 +551,10 @@ export class Or3DB extends Dexie {
                     .modify(row => applyExplorerItemKey(row));
             });
 
+        // A sparse index lets history-tool discovery skip ordinary conversations.
+        const threadsStore = physicalStoreName('threads');
+        this.version(34).stores({ [threadsStore]: stores[threadsStore] + ', summary_message_id' });
+
         // Keep the existing logical accessors and transaction API. Table objects
         // carry their real physical names, so Dexie scopes/hooks remain native.
         const table = this.table.bind(this);

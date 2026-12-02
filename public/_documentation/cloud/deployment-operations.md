@@ -441,11 +441,11 @@ subject to the current history-incarnation checks; a missing or malformed token
 never enables legacy verification.
 
 Activation is still blocked pending the exact hardened provider/image/browser
-qualification. The pinned SQLite 0.0.31 profile binds generated capabilities to
-its exact installed 036 migration set; registry availability alone is insufficient. A later qualified re-upgrade takes a fresh source
-snapshot and initializes/verifies a fresh 036 history under closed admission.
+qualification. The pinned SQLite 0.0.32 profile binds generated capabilities to
+its exact installed 037 migration set; registry availability alone is insufficient. A later qualified re-upgrade takes a fresh source
+snapshot and initializes/verifies a fresh history with the complete 037 ledger under closed admission.
 
-Candidate qualification uses the exact published SQLite 0.0.31 Basic profile
+Candidate qualification uses the exact published SQLite 0.0.32 Basic profile
 for incarnation and legacy rollback capabilities. Runtime capability metadata
 is not a release receipt; native image and browser lifecycle checks remain
 mandatory before promotion. SQLite 0.0.30 remains unqualified.

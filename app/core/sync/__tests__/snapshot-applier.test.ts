@@ -1059,7 +1059,10 @@ it('P0-5.9 reopened legacy Dexie cannot mutate, coalesce or launder installed hi
             expect(await db.sync_state.get('sync_history')).toEqual(before[3]![0]);
             expect(await db.sync_quarantine.toArray()).toEqual(before[5]);
         }
-        expect(versions).toEqual([310, 330, 331]);
+        // Dexie versions are ten times the declared schema version; the
+        // legacy client may advance the native version once to reopen.
+        const currentNativeVersion = db.verno * 10;
+        expect(versions).toEqual([310, currentNativeVersion, currentNativeVersion + 1]);
         // A legitimate current edit cannot inherit stale fields/publication.
         db.syncHistoryAtOpen = 'J'; getHookBridge(db).start();
         await db.transaction('rw', getWriteTxTableNames(db, 'kv'), () => db.kv.update('current', { updated_at: 2 }));
@@ -1158,7 +1161,8 @@ it('namespace upgrade preserves every store/index without copying and rolls back
         expect(await db.table(name).get('saved')).toEqual(row);
         const expected = old.table(name).schema;
         expect(db.table(name).schema.primKey.src).toBe(expected.primKey.src);
-        const additiveIndexes = name === 'posts' ? ['explorer_item_key'] : [];
+        const additiveIndexes = name === 'posts' ? ['explorer_item_key']
+            : name === 'threads' ? ['summary_message_id'] : [];
         expect(db.table(name).schema.indexes.map(index => index.src)).toEqual([
             ...expected.indexes.map(index => index.src), ...additiveIndexes,
         ]);

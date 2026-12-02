@@ -282,3 +282,12 @@ test('RB-11 incarnation certification refuses a 033 ledger with a singleton', as
   const f = await fixture("CREATE TABLE sync_history(id INTEGER PRIMARY KEY, incarnation TEXT); INSERT INTO sync_history VALUES(1,'I');", 33);
   expect(() => inspector.inspectSyncSemantics(OfflineDatabase, f.path, { requireHistoryIncarnation:true })).toThrow(/ledger/);
 });
+
+test('incarnation certification requires migration 037 but still inspects the published 036 ledger', async () => {
+  const before = await fixture('', 36);
+  expect(before.audit()).toMatchObject({ complete: true });
+  expect(() => inspector.inspectSyncSemantics(OfflineDatabase, before.path, { requireHistoryIncarnation: true })).toThrow(/ledger/);
+
+  const current = await fixture();
+  expect(inspector.inspectSyncSemantics(OfflineDatabase, current.path, { requireHistoryIncarnation: true })).toMatchObject({ complete: true });
+});
