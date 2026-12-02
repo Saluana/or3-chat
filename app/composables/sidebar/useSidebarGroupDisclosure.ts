@@ -1,9 +1,9 @@
-import { onScopeDispose, reactive } from 'vue';
+import { onScopeDispose, shallowReactive } from 'vue';
 import { disclosureMotionDuration } from '~/utils/motion';
 
 export function useSidebarGroupDisclosure<Group extends string>() {
-    const collapsedGroups = reactive(new Set<Group>());
-    const groupMotion = reactive(new Map<Group, 'entering' | 'leaving'>());
+    const collapsedGroups = shallowReactive(new Set<Group>());
+    const groupMotion = shallowReactive(new Map<Group, 'entering' | 'leaving'>());
     const groupTimers = new Map<Group, ReturnType<typeof setTimeout>>();
 
     function isGroupCollapsed(group: Group) {
