@@ -1260,12 +1260,16 @@ describe('background usage through terminal history', () => {
         expect(fetch).toHaveBeenCalledOnce();
     });
 
-    it('records how much text preceded each tool result so a replay keeps the answer after it', async () => {
+    it('retains separate tool rounds even when their results share a text offset', async () => {
         const { jobId, context } = await admitted(true);
         const replies = [
             new Response(makeSseStream([
                 { choices: [{ delta: { content: 'Searching.' } }] },
                 { choices: [{ delta: { tool_calls: [{ index: 0, id: 'call-1', function: { name: 'server_echo', arguments: '{"value":"ok"}' } }] },
+                    finish_reason: 'tool_calls' }] },
+            ])),
+            new Response(makeSseStream([
+                { choices: [{ delta: { tool_calls: [{ index: 0, id: 'call-2', function: { name: 'server_echo', arguments: '{"value":"more"}' } }] },
                     finish_reason: 'tool_calls' }] },
             ])),
             response(undefined),
@@ -1274,7 +1278,10 @@ describe('background usage through terminal history', () => {
         await executeBackgroundJob(jobId, context, memoryJobProvider);
         const { snapshot } = await terminal(jobId);
         expect(snapshot.content).toBe('Searching.answer');
-        expect(snapshot.toolCalls).toEqual([expect.objectContaining({ id: 'call-1', status: 'complete', text_offset: 10 })]);
+        expect(snapshot.toolCalls).toEqual([
+            expect.objectContaining({ id: 'call-1', status: 'complete', text_offset: 10, tool_round: 0, tool_round_position: 0 }),
+            expect.objectContaining({ id: 'call-2', status: 'complete', text_offset: 10, tool_round: 1, tool_round_position: 0 }),
+        ]);
     });
 
     it.each([false, true])('refuses resumed inference after ownership changes (tools: %s)', async withTools => {

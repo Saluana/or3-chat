@@ -171,6 +171,8 @@ export interface BackgroundJobStatus {
         delegation?: import('~~/shared/chat/delegation-checkpoint').DelegationDisplayActivity;
         /** Length of the assistant text when this call's results arrived. */
         text_offset?: number;
+        tool_round?: number;
+        tool_round_position?: number;
     }>;
     workflow_state?: WorkflowMessageData;
 }

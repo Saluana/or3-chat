@@ -104,7 +104,9 @@ export function createBackgroundAttachmentCoordinator(ports: {
                 result: call.result,
                 ...(call.name === DELEGATE_CHAT_TOOL && call.id && activity.success && activity.data.callId === call.id
                     ? { delegation: activity.data } : {}),
-                ...(typeof call.text_offset === 'number' ? { text_offset: call.text_offset } : {}),
+                text_offset: call.text_offset,
+                tool_round: call.tool_round,
+                tool_round_position: call.tool_round_position,
                 error:
                     mappedStatus === 'error'
                         ? call.error ||

@@ -38,6 +38,7 @@ import { countTokensApprox } from '~/utils/chat/tokens';
 
 import { useRuntimeConfig } from '#imports';
 import type {
+    BackgroundJob,
     BackgroundJobExecution,
     BackgroundJobProvider,
     DurableBackgroundJobProvider,
@@ -101,10 +102,7 @@ import {
     reduceNormalizedStreamEvent,
     settleNormalizedTool,
 } from '~~/shared/chat/normalized-stream-reducer';
-import {
-    canonicalToolResult,
-    type CanonicalToolResult,
-} from '~~/shared/chat/canonical-tool-transcript';
+import { canonicalToolResult } from '~~/shared/chat/canonical-tool-transcript';
 import {
     readResponseTextWithIdleDeadline,
     withIdleWatchdog,
@@ -963,24 +961,12 @@ export async function consumeBackgroundStreamWithTools(params: {
     let activeToolChoice: unknown = requestedToolChoice;
 
     const toolRuntime = params.toolRuntime ?? {};
-    const toolStates = new Map<string, {
-        id?: string;
-        name: string;
-        status: 'loading' | 'complete' | 'error' | 'pending' | 'skipped';
-        args?: string;
-        result?: string;
-        error?: string;
-        argument_fingerprint?: string;
-        transcript?: CanonicalToolResult;
-        runtime?: 'client' | 'server' | 'hybrid';
-        text_offset?: number;
-    }>();
-    // How much of the row's text existed before each call's results; a replay
-    // sends later text after them. Kept across state replacements.
-    const textOffsets = new Map<string, number>();
-    const setToolState = (id: string, state: Parameters<typeof toolStates.set>[1]) => {
-        const textOffset = textOffsets.get(id);
-        toolStates.set(id, textOffset === undefined ? state : { ...state, text_offset: textOffset });
+    type JobToolCall = NonNullable<BackgroundJob['tool_calls']>[number];
+    const toolStates = new Map<string, JobToolCall>();
+    const toolReplay = new Map<string, Pick<JobToolCall, 'text_offset' | 'tool_round' | 'tool_round_position'>>();
+    let nextToolRound = 0;
+    const setToolState = (id: string, state: JobToolCall) => {
+        toolStates.set(id, { ...state, ...toolReplay.get(id) });
     };
     const toolLedger = new Map<string, ToolLedgerEntry>();
     let pendingProviderContent = '';
@@ -999,7 +985,11 @@ export async function consumeBackgroundStreamWithTools(params: {
             : call.status === 'error' || call.status === 'skipped' ? 'failed'
             : call.status === 'loading' ? 'running' : 'pending';
         toolStates.set(call.id, { ...call, argument_fingerprint: fingerprint });
-        if (typeof call.text_offset === 'number') textOffsets.set(call.id, call.text_offset);
+        const { text_offset, tool_round, tool_round_position } = call;
+        toolReplay.set(call.id, { text_offset, tool_round, tool_round_position });
+        if (typeof tool_round === 'number' && Number.isSafeInteger(tool_round) && tool_round >= 0) {
+            nextToolRound = Math.max(nextToolRound, tool_round + 1);
+        }
         toolLedger.set(call.id, {
             callId: call.id, name: call.name, argumentFingerprint: fingerprint,
             state, result: call.result, error: call.error,
@@ -1599,11 +1589,16 @@ export async function consumeBackgroundStreamWithTools(params: {
                     },
                 })),
             });
-            for (const toolCall of pendingToolCalls) {
-                textOffsets.set(toolCall.id, fullContent.length);
+            for (const [position, toolCall] of iterationCalls.entries()) {
+                toolReplay.set(toolCall.id, {
+                    text_offset: fullContent.length,
+                    tool_round: nextToolRound,
+                    tool_round_position: position,
+                });
                 const state = toolStates.get(toolCall.id);
                 if (state) setToolState(toolCall.id, state);
             }
+            nextToolRound += 1;
             if (params.context.execution?.delegationRecoveryPolicy === 'v1')
                 await persistToolCheckpoint(iterationCalls, undefined, true);
             const parked = await processToolQueue(iterationCalls);

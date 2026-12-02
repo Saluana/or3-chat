@@ -167,42 +167,83 @@ export type BuildOpenRouterMessagesParams = {
     toolRouting?: boolean;
 };
 
-/**
- * A stored tool-calling assistant row keeps all of its text, including what was
- * written after the tool results. Each call's saved `text_offset` marks how much
- * of that text existed when its iteration ended, so replay text before, the
- * calls, their results, then the later text. Rows without usable offsets (older
- * rows, edited text) are sent as one message, as before.
- */
+type ToolReplayOrder = { offset: number; round?: number; position?: number };
+type ToolReplayGroup = { offset: number; calls: ToolCall[] };
+
+function recordedToolRounds(calls: ToolCall[], order: Map<string, ToolReplayOrder>): ToolReplayGroup[] | undefined {
+    const ordered = [];
+    for (const call of calls) {
+        const metadata = order.get(call.id);
+        if (!metadata || metadata.round === undefined || metadata.position === undefined) return undefined;
+        ordered.push({ call, offset: metadata.offset, round: metadata.round, position: metadata.position });
+    }
+    ordered.sort((a, b) => a.round - b.round || a.position - b.position);
+
+    const groups: ToolReplayGroup[] = [];
+    for (const [index, entry] of ordered.entries()) {
+        const previous = ordered[index - 1];
+        if (previous && entry.round === previous.round) {
+            if (entry.position === previous.position || entry.offset !== previous.offset) return undefined;
+            groups[groups.length - 1]!.calls.push(entry.call);
+        } else {
+            if (previous && entry.offset < previous.offset) return undefined;
+            groups.push({ offset: entry.offset, calls: [entry.call] });
+        }
+    }
+    return groups;
+}
+
+// Replay the provider's assistant/tool rounds from the single stored assistant
+// row. Older rows can still place tools by text offset alone.
 function splitReplayedToolTurns(source: readonly ChatMessage[], messages: ModelInputMessage[]): ModelInputMessage[] {
     const out: ModelInputMessage[] = [];
     for (let i = 0; i < messages.length; i += 1) {
         const message = messages[i]!;
         const text = message.content;
         const calls = message.tool_calls ?? [];
-        const offsets = new Map<string, number>();
-        for (const saved of Array.isArray(source[i]?.data?.tool_calls) ? source[i]!.data!.tool_calls as unknown[] : []) {
-            const entry = saved && typeof saved === 'object' ? saved as { id?: unknown; text_offset?: unknown } : {};
-            if (typeof entry.id === 'string' && Number.isSafeInteger(entry.text_offset)) offsets.set(entry.id, entry.text_offset as number);
+        if (message.role !== 'assistant' || typeof text !== 'string' || !calls.length) {
+            out.push(message);
+            continue;
         }
-        const usable = message.role === 'assistant' && typeof text === 'string' && calls.length > 0 && offsets.size > 0
-            && [...offsets.values()].every((offset) => offset >= 0 && offset <= text.length);
-        if (!usable) { out.push(message); continue; }
+        const order = new Map<string, ToolReplayOrder>();
+        for (const saved of Array.isArray(source[i]?.data?.tool_calls) ? source[i]!.data!.tool_calls as unknown[] : []) {
+            if (!saved || typeof saved !== 'object') continue;
+            const { id, text_offset, tool_round, tool_round_position } = saved as Record<string, unknown>;
+            if (typeof id === 'string' && typeof text_offset === 'number' && Number.isSafeInteger(text_offset)) {
+                order.set(id, {
+                    offset: text_offset,
+                    round: typeof tool_round === 'number' && Number.isSafeInteger(tool_round) && tool_round >= 0 ? tool_round : undefined,
+                    position: typeof tool_round_position === 'number' && Number.isSafeInteger(tool_round_position) && tool_round_position >= 0 ? tool_round_position : undefined,
+                });
+            }
+        }
+        if (!order.size || [...order.values()].some(({ offset }) => offset < 0 || offset > text.length)) {
+            out.push(message);
+            continue;
+        }
         let end = i + 1;
         while (messages[end]?.role === 'tool') end += 1;
         const results = messages.slice(i + 1, end);
-        const groups = new Map<number, ToolCall[]>();
-        for (const call of calls) {
-            const offset = offsets.get(call.id) ?? text.length;
-            groups.set(offset, [...groups.get(offset) ?? [], call]);
+        const rounds = recordedToolRounds(calls, order);
+        let groups = rounds;
+        if (!groups) {
+            const byOffset = new Map<number, ToolCall[]>();
+            for (const call of calls) {
+                const offset = order.get(call.id)?.offset ?? text.length;
+                byOffset.set(offset, [...byOffset.get(offset) ?? [], call]);
+            }
+            groups = [...byOffset].sort(([a], [b]) => a - b).map(([offset, calls]) => ({ offset, calls }));
         }
         let start = 0;
         const sent = new Set<ModelInputMessage>();
-        for (const offset of [...groups.keys()].sort((a, b) => a - b)) {
-            const group = groups.get(offset)!;
-            out.push({ ...message, content: text.slice(start, offset), tool_calls: group, file_hashes: null });
-            for (const row of results) {
-                if (group.some((call) => call.id === row.tool_call_id)) { out.push(row); sent.add(row); }
+        for (const { offset, calls: groupCalls } of groups) {
+            out.push({ ...message, content: text.slice(start, offset), tool_calls: groupCalls, file_hashes: null });
+            const groupResults = rounds
+                ? groupCalls.flatMap((call) => results.filter((row) => row.tool_call_id === call.id))
+                : results.filter((row) => groupCalls.some((call) => call.id === row.tool_call_id));
+            for (const row of groupResults) {
+                out.push(row);
+                sent.add(row);
             }
             start = offset;
         }

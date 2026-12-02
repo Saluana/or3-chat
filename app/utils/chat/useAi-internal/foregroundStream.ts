@@ -598,9 +598,17 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
                         : decision.action === 'running' ? `Tool call "${call.id}" may already have executed; refusing replay.` : decision.error;
                 const toolErrorResult = (call: ToolCall, error: string) => `Error executing tool "${call.function.name}": ${error}`;
                 let discoveries: Map<string, string> | undefined;
-                // How much of the row's text existed before these results; a
-                // replay sends later text after them (see messageBuild).
+                // Consecutive rounds can have the same text offset. Save the
+                // order sent to the provider, including within each round.
                 const textOffset = current.text.length;
+                const toolRound = normalizedState.iteration - 1;
+                for (const [position, call] of iterationCalls.entries()) {
+                    const state = ctx.activeToolCalls.get(call.id);
+                    if (state) ctx.activeToolCalls.set(call.id, {
+                        ...state, text_offset: textOffset, tool_round: toolRound, tool_round_position: position,
+                    });
+                }
+                current.toolCalls = Array.from(ctx.activeToolCalls.values());
 
                 for (const [index, toolCall] of iterationCalls.entries()) {
                     ctx.abortSignal.throwIfAborted();
@@ -621,6 +629,8 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
                             fingerprint,
                             completedAt: Date.now(),
                             text_offset: textOffset,
+                            tool_round: toolRound,
+                            tool_round_position: index,
                         });
                         current.toolCalls = Array.from(ctx.activeToolCalls.values());
                         const projectedError = projectToolResult(error);
@@ -776,6 +786,8 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
                         fingerprint: decision.fingerprint,
                         completedAt: Date.now(),
                         text_offset: textOffset,
+                        tool_round: toolRound,
+                        tool_round_position: index,
                     };
 
                     // Keep the running presentation until both writes acknowledge

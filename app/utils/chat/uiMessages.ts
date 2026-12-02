@@ -80,6 +80,8 @@ export interface ToolCallInfo {
     delegation?: DelegationDisplayActivity;
     /** Length of the row's text when this call's results arrived (stored as is). */
     text_offset?: number;
+    tool_round?: number;
+    tool_round_position?: number;
 }
 
 export type UiChatMessagePart =
