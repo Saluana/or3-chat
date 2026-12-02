@@ -204,19 +204,19 @@
                         <span v-if="stats.readingMinutes">{{ stats.readingMinutes }} min read</span>
                     </p>
 
-                    <EditorContent v-if="editor" :editor="editor" class="document-content or3-prose" :class="{ 'document-content--readonly': editorLocked }" />
+                    <EditorContent v-if="editor" :editor="editor" @change.capture="onTaskCheckboxChange" class="document-content or3-prose" :class="{ 'document-content--readonly': editorLocked }" />
 
                     <!-- TipTap detaches the menu; keep its conditional stable and position it outside the inverse-zoomed prose. -->
                     <div v-if="editor && !editorLocked">
                         <BubbleMenu v-theme="'document.selection-menu'" :editor="editor" :should-show="shouldShowTextSelection" :append-to="() => editorScroll!" :options="{ placement: 'top', scrollTarget: editorScroll }" class="selection-menu">
-                            <UButton :icon="icons.bold" color="neutral" variant="ghost" size="sm" square :class="{ active: editor.isActive('bold') }" aria-label="Bold" @click="runToolbarAction(() => editor?.chain().focus().toggleBold().run())" />
-                            <UButton :icon="icons.italic" color="neutral" variant="ghost" size="sm" square :class="{ active: editor.isActive('italic') }" aria-label="Italic" @click="runToolbarAction(() => editor?.chain().focus().toggleItalic().run())" />
-                            <UButton :icon="icons.underline" color="neutral" variant="ghost" size="sm" square :class="{ active: editor.isActive('underline') }" aria-label="Underline" @click="runToolbarAction(() => editor?.chain().focus().toggleUnderline().run())" />
+                            <UButton :icon="icons.bold" color="neutral" variant="ghost" size="sm" square :class="{ active: editor.isActive('bold') }" :aria-pressed="editor.isActive('bold')" aria-label="Bold" @click="runToolbarAction(() => editor?.chain().focus().toggleBold().run())" />
+                            <UButton :icon="icons.italic" color="neutral" variant="ghost" size="sm" square :class="{ active: editor.isActive('italic') }" :aria-pressed="editor.isActive('italic')" aria-label="Italic" @click="runToolbarAction(() => editor?.chain().focus().toggleItalic().run())" />
+                            <UButton :icon="icons.underline" color="neutral" variant="ghost" size="sm" square :class="{ active: editor.isActive('underline') }" :aria-pressed="editor.isActive('underline')" aria-label="Underline" @click="runToolbarAction(() => editor?.chain().focus().toggleUnderline().run())" />
                             <UButton :icon="icons.ai" color="primary" variant="ghost" size="sm" square aria-label="Edit selection with AI" @click="openAiForSelection" />
                         </BubbleMenu>
                     </div>
 
-                    <div v-if="slashOpen" ref="slashMenu" v-theme="'document.insert-menu'" class="slash-menu" role="listbox" aria-label="Insert block">
+                    <div v-if="slashOpen && !editorLocked" ref="slashMenu" v-theme="'document.insert-menu'" class="slash-menu" role="listbox" aria-label="Insert block">
                         <div class="slash-menu-header">
                             <div class="slash-menu-label">Insert</div>
                             <UButton :icon="icons.close" color="neutral" variant="ghost" size="xs" square aria-label="Close insert menu" @click="closeSlashMenu()" />
@@ -792,13 +792,28 @@ async function downloadMarkdown() {
     }
 }
 
+function onTaskCheckboxChange(event: Event) {
+    const current = editor.value;
+    const checkbox = event.target;
+    if (!current?.isEditable || editorLocked.value || !(checkbox instanceof HTMLInputElement)
+        || !checkbox.matches('li[data-checked] > label > input[type="checkbox"]')) return;
+    const item = checkbox.closest('li');
+    if (!item) return;
+    const pos = current.view.posAtDOM(item, 0) - 1;
+    if (current.state.doc.nodeAt(pos)?.type.name !== 'taskItem') return;
+    // The default task node view focuses the writing surface even for a
+    // checkbox activated from outside it, which can summon a touch keyboard.
+    event.stopPropagation();
+    current.view.dispatch(current.state.tr.setNodeAttribute(pos, 'checked', checkbox.checked));
+}
+
 function updateSlashMenu() {
     const current = editor.value;
     if (!current) return;
     const { empty, $from } = current.state.selection;
     const parent = $from.parent;
     const text = parent.isTextblock ? parent.textContent : '';
-    const match = empty && $from.parentOffset === parent.content.size
+    const match = !parent.type.spec.code && empty && $from.parentOffset === parent.content.size
         ? /^\/([^\s]*)$/u.exec(text) : null;
     if (!match) slashDismissed.value = false;
     slashOpen.value = Boolean(match) && !slashDismissed.value;

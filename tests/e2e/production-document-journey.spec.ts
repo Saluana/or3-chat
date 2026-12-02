@@ -1144,3 +1144,77 @@ for (const mode of ['light', 'dark'] as const) test(`blank ${mode} keyboard focu
     }
     await writeFile(info.outputPath('keyboard-focus.json'), JSON.stringify(evidence, null, 2));
 });
+
+test('checking a task from outside the body preserves focus and the saved caret', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/__or3-document-journey-test');
+    const body = page.getByRole('textbox', { name: 'Document body' });
+    await body.fill('Keep my caret here');
+    await body.press('Enter');
+    await page.keyboard.type('[ ] A task');
+    await body.getByText('Keep my caret here', { exact: true }).click();
+    await body.press('Home');
+    const selection = () => body.evaluate(el => (el as HTMLElement & { editor: Editor }).editor.state.selection.from);
+    await expect.poll(selection).toBe(1);
+    const checkbox = body.getByRole('checkbox');
+    await checkbox.focus();
+    await checkbox.press('Space');
+    await expect(checkbox).toBeChecked();
+    await expect(checkbox).toBeFocused();
+    await expect.poll(selection).toBe(1);
+    await expect(body.locator('li[data-checked="true"]')).toHaveCount(1);
+});
+
+test('unfiltered insert menu fits the editor in phone landscape', async ({ page }) => {
+    await page.setViewportSize({ width: 740, height: 360 });
+    await page.goto('/__or3-document-journey-test');
+    const body = page.getByRole('textbox', { name: 'Document body' });
+    await body.fill('/');
+    const list = page.getByRole('listbox', { name: 'Insert block' });
+    await expect(list).toBeVisible();
+    const menu = await list.boundingBox();
+    const pane = await page.locator('.editor-scroll').boundingBox();
+    expect(menu!.y).toBeGreaterThanOrEqual(pane!.y - 1);
+    expect(menu!.y + menu!.height).toBeLessThanOrEqual(pane!.y + pane!.height + 1);
+    await list.getByRole('option', { name: /Code block/ }).click();
+    await body.pressSequentially('/bin/sh');
+    await expect(body.locator('pre')).toHaveText('/bin/sh');
+    await expect(list).toBeHidden();
+});
+
+test.describe('touch document controls', () => {
+    test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+
+    test('tapping a task while reading keeps the document body unfocused', async ({ page }) => {
+        await page.goto('/__or3-document-journey-test');
+        const body = page.getByRole('textbox', { name: 'Document body' });
+        await body.fill('');
+        await body.pressSequentially('[ ] Pack lunch');
+        await body.blur();
+        const checkbox = body.getByRole('checkbox');
+        await checkbox.tap();
+        await expect(checkbox).toBeChecked();
+        await expect(body).not.toBeFocused();
+        await expect(body.locator('li[data-checked="true"]')).toHaveCount(1);
+    });
+});
+
+test('plain text paste replaces a formatted selection and can be undone and redone', async ({ page, context }) => {
+    await page.setViewportSize({ width: 820, height: 1180 });
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.goto('/__or3-document-journey-test');
+    const body = page.getByRole('textbox', { name: 'Document body' });
+    await body.fill('Keep these words');
+    await body.press('Control+Shift+ArrowLeft');
+    const bold = page.locator('.selection-menu').getByRole('button', { name: 'Bold', exact: true });
+    await bold.click();
+    await expect(bold).toHaveAttribute('aria-pressed', 'true');
+    await expect(body.locator('strong')).toHaveText('words');
+    await page.evaluate(() => navigator.clipboard.writeText('notes'));
+    await body.press('Control+v');
+    await expect(body).toHaveText('Keep these notes');
+    await body.press('Control+z');
+    await expect(body).toHaveText('Keep these words');
+    await body.press('Control+Shift+z');
+    await expect(body).toHaveText('Keep these notes');
+});
