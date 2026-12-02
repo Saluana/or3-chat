@@ -2836,7 +2836,7 @@
     },
     {
       "source": "app/composables/index.ts",
-      "apiSha256": "94149509f862a9df68c0ae2a72a3970f5ea3baf425c2ef7074b884d9744bbeba",
+      "apiSha256": "67d16e916a2ff2248f02e284f543d06b212bfb7482e8b9535f2b1d990898dabb",
       "runtime": "client",
       "publicPaths": [
         "~/composables"
@@ -3429,7 +3429,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentAiAgent.ts",
-              "line": 108,
+              "line": 110,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface DocumentAiEstimateRequest {\n    prompt: string;\n    scope: DocumentAiScope;\n    references: DocumentAiContextReference[];\n}"
             }
@@ -3443,7 +3443,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentAiAgent.ts",
-              "line": 92,
+              "line": 94,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface DocumentAiProposal {\n    documentId: string;\n    candidate: JSONContent;\n    diff: DocumentAiDiffSummary;\n    operations: DocumentAiOperation[];\n    hunks: DocumentAiHunk[];\n    snapshot: DocumentAiFrozenSnapshot;\n    requestVersion: number;\n    /** Content is applied; acceptance retries only its local save. */\n    applied?: boolean;\n    prompt: string;\n    scope: DocumentAiScope;\n}"
             }
@@ -3499,7 +3499,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentAiAgent.ts",
-              "line": 114,
+              "line": 116,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface DocumentAiSubmission extends DocumentAiEstimateRequest {\n    attachments: DocumentAiAttachment[];\n}"
             }
@@ -5669,7 +5669,7 @@
               "resolvedReturnType": "DocumentAiScope",
               "declaration": {
                 "source": "app/composables/documents/useDocumentAiAgent.ts",
-                "line": 125,
+                "line": 127,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function resolveAutomaticDocumentAiScope(editor: Editor): DocumentAiScope;"
               }
@@ -5678,7 +5678,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentAiAgent.ts",
-              "line": 125,
+              "line": 127,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function resolveAutomaticDocumentAiScope(editor: Editor): DocumentAiScope;"
             }
@@ -5721,7 +5721,7 @@
               "resolvedReturnType": "number",
               "declaration": {
                 "source": "app/composables/documents/useDocumentAiAgent.ts",
-                "line": 129,
+                "line": 131,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function resolveDocumentAiCursorBlockIndex(\n    editor: Editor,\n    snapshot: DocumentAiFrozenSnapshot,\n): number;"
               }
@@ -5730,7 +5730,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentAiAgent.ts",
-              "line": 129,
+              "line": 131,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function resolveDocumentAiCursorBlockIndex(\n    editor: Editor,\n    snapshot: DocumentAiFrozenSnapshot,\n): number;"
             }
@@ -5905,7 +5905,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/documents/useDocumentAiAgent.ts",
-                "line": 170,
+                "line": 172,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function seedEditableContext(\n    editor: Editor,\n    snapshot: DocumentAiFrozenSnapshot,\n    scope: DocumentAiScope,\n    chunkWordLimit: number,\n);"
               }
@@ -5914,7 +5914,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentAiAgent.ts",
-              "line": 170,
+              "line": 172,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function seedEditableContext(\n    editor: Editor,\n    snapshot: DocumentAiFrozenSnapshot,\n    scope: DocumentAiScope,\n    chunkWordLimit: number,\n);"
             }
@@ -7009,7 +7009,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/documents/useDocumentAiAgent.ts",
-                "line": 302,
+                "line": 304,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useDocumentAiAgent(options: {\n    editor: Ref<Editor | null>;\n    documentId: Ref<string>;\n    title: Ref<string>;\n    contentVersion: Ref<number>;\n    persistCurrent: () => Promise<void>;\n    readOnly?: Readonly<Ref<boolean>>;\n});"
               }
@@ -7018,7 +7018,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentAiAgent.ts",
-              "line": 302,
+              "line": 304,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useDocumentAiAgent(options: {\n    editor: Ref<Editor | null>;\n    documentId: Ref<string>;\n    title: Ref<string>;\n    contentVersion: Ref<number>;\n    persistCurrent: () => Promise<void>;\n    readOnly?: Readonly<Ref<boolean>>;\n});"
             }
@@ -10146,7 +10146,7 @@
     },
     {
       "source": "app/core/hooks/hook-keys.ts",
-      "apiSha256": "f382e73956da9550c76fa60eb7145bcfcab77f6e4c5a1e820c09f7bbf48d3de8",
+      "apiSha256": "8435601f44b22f2ce2465b0eb3678f3fdf3882588c0c76b8913d189652997313",
       "runtime": "client",
       "publicPaths": [
         "~/core/hooks/hook-keys"
@@ -10165,7 +10165,7 @@
           "declarations": [
             {
               "source": "app/core/hooks/hook-keys.ts",
-              "line": 170,
+              "line": 184,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type ChatIncomingFilterReturn = string;"
             }
@@ -10179,7 +10179,7 @@
           "declarations": [
             {
               "source": "app/core/hooks/hook-keys.ts",
-              "line": 164,
+              "line": 178,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type ChatOutgoingFilterReturn = string | false;"
             }
@@ -10193,7 +10193,7 @@
           "declarations": [
             {
               "source": "app/core/hooks/hook-keys.ts",
-              "line": 103,
+              "line": 117,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type DbFamily =\n    | 'messages'\n    | 'documents'\n    | 'files'\n    | 'threads'\n    | 'projects'\n    | 'posts'\n    | 'prompts'\n    | 'attachments'\n    | 'kv';"
             }
@@ -10207,7 +10207,7 @@
           "declarations": [
             {
               "source": "app/core/hooks/hook-keys.ts",
-              "line": 121,
+              "line": 135,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type DbHookKey = `db.${DbFamily}.${string}`;"
             }
@@ -10221,7 +10221,7 @@
           "declarations": [
             {
               "source": "app/core/hooks/hook-keys.ts",
-              "line": 179,
+              "line": 193,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type FilesAttachFilterReturn = FilesAttachInputPayload | false;"
             }
@@ -10235,7 +10235,7 @@
           "declarations": [
             {
               "source": "app/core/hooks/hook-keys.ts",
-              "line": 131,
+              "line": 145,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type HookKey = KnownHookKey | DbHookKey | (string & {});"
             }
@@ -10251,7 +10251,7 @@
               "source": "app/core/hooks/hook-keys.ts",
               "line": 38,
               "syntaxKind": "TypeAliasDeclaration",
-              "text": "export type KnownHookKey =\n    | 'workspace.files:action:before'\n    | 'workspace.files:action:after'\n    | 'workspace.files:filter:policy'\n    | 'ui.chat.tool-card:action:mounted'\n    | 'ui.chat.tool-card:action:failed'\n    | 'ui.chat.message:filter:outgoing'\n    | 'ui.chat.message:filter:incoming'\n    | 'ai.chat.model:filter:select'\n    | 'ai.chat.messages:filter:input'\n    | 'ai.chat.send:action:before'\n    | 'ai.chat.send:filter:prepare'\n    | 'ai.chat.send:filter:commit'\n    | 'ai.chat.send:action:after'\n    | 'ai.chat.stream:action:delta'\n    | 'ai.chat.stream:action:reasoning'\n    | 'ai.chat.stream:action:complete'\n    | 'ai.chat.stream:action:error'\n    | 'ai.chat.retry:action:before'\n    | 'ai.chat.retry:action:after'\n    | 'ai.document.edit:filter:request'\n    | 'ai.document.edit:action:before'\n    | 'ai.document.edit:action:after'\n    | 'ai.document.edit:action:error'\n    | 'ui.pane.active:action'\n    | 'ui.pane.blur:action'\n    | 'ui.pane.switch:action'\n    | 'ui.pane.thread:filter:select'\n    | 'ui.pane.thread:action:changed'\n    | 'ui.pane.doc:filter:select'\n    | 'ui.pane.doc:action:changed'\n    | 'ui.pane.doc:action:saved'\n    | 'ui.pane.msg:action:sent'\n    | 'ui.pane.msg:action:received'\n    | 'files.attach:filter:input'\n    | 'sync.bootstrap:action:start'\n    | 'sync.bootstrap:action:progress'\n    | 'sync.bootstrap:action:complete'\n    | 'sync.pull:action:received'\n    | 'sync.pull:action:applied'\n    | 'sync.pull:action:error'\n    | 'sync.pull:action:after'\n    | 'sync.subscription:action:statusChange'\n    | 'sync.conflict:action:detected'\n    | 'sync.op:action:captured'\n    | 'sync.push:action:before'\n    | 'sync.push:action:after'\n    | 'sync.error:action'\n    | 'sync.retry:action'\n    | 'sync.queue:action:full'\n    | 'sync.rescan:action:starting'\n    | 'sync.rescan:action:progress'\n    | 'sync.rescan:action:completed'\n    | 'sync.stats:action'\n    | 'notify:action:push'\n    | 'notify:action:read'\n    | 'notify:action:clicked'\n    | 'notify:action:cleared'\n    | 'notify:filter:before_store';"
+              "text": "export type KnownHookKey =\n    | 'workspace.files:action:before'\n    | 'workspace.files:action:after'\n    | 'workspace.files:filter:policy'\n    | 'ai.chat.job:action:finished'\n    | 'ai.document.edit:action:reviewed'\n    | 'project.source:action:processed'\n    | 'ai.tool.catalog:action:changed'\n    | 'ai.tool.approval:action:changed'\n    | 'ai.chat.answer:action:selected'\n    | 'ai.chat.delegation:action:changed'\n    | 'project.memory:action:changed'\n    | 'ai.chat.recovery:action:resumed'\n    | 'ai.tool.catalog:filter:turn'\n    | 'ai.tool.call:action:started'\n    | 'ai.tool.call:action:finished'\n    | 'ai.tool.call:action:settled'\n    | 'ai.tool.task:action:completed'\n    | 'ui.chat.tool-card:action:mounted'\n    | 'ui.chat.tool-card:action:failed'\n    | 'ui.chat.message:filter:outgoing'\n    | 'ui.chat.message:filter:incoming'\n    | 'ai.chat.model:filter:select'\n    | 'ai.chat.messages:filter:input'\n    | 'ai.chat.send:action:before'\n    | 'ai.chat.send:filter:prepare'\n    | 'ai.chat.send:filter:commit'\n    | 'ai.chat.send:action:after'\n    | 'ai.chat.stream:action:delta'\n    | 'ai.chat.stream:action:reasoning'\n    | 'ai.chat.stream:action:complete'\n    | 'ai.chat.stream:action:error'\n    | 'ai.chat.retry:action:before'\n    | 'ai.chat.retry:action:after'\n    | 'ai.document.edit:filter:request'\n    | 'ai.document.edit:action:before'\n    | 'ai.document.edit:action:after'\n    | 'ai.document.edit:action:error'\n    | 'ui.pane.active:action'\n    | 'ui.pane.blur:action'\n    | 'ui.pane.switch:action'\n    | 'ui.pane.thread:filter:select'\n    | 'ui.pane.thread:action:changed'\n    | 'ui.pane.doc:filter:select'\n    | 'ui.pane.doc:action:changed'\n    | 'ui.pane.doc:action:saved'\n    | 'ui.pane.msg:action:sent'\n    | 'ui.pane.msg:action:received'\n    | 'files.attach:filter:input'\n    | 'sync.bootstrap:action:start'\n    | 'sync.bootstrap:action:progress'\n    | 'sync.bootstrap:action:complete'\n    | 'sync.pull:action:received'\n    | 'sync.pull:action:applied'\n    | 'sync.pull:action:error'\n    | 'sync.pull:action:after'\n    | 'sync.subscription:action:statusChange'\n    | 'sync.conflict:action:detected'\n    | 'sync.op:action:captured'\n    | 'sync.push:action:before'\n    | 'sync.push:action:after'\n    | 'sync.error:action'\n    | 'sync.retry:action'\n    | 'sync.queue:action:full'\n    | 'sync.rescan:action:starting'\n    | 'sync.rescan:action:progress'\n    | 'sync.rescan:action:completed'\n    | 'sync.stats:action'\n    | 'notify:action:push'\n    | 'notify:action:read'\n    | 'notify:action:clicked'\n    | 'notify:action:cleared'\n    | 'notify:filter:before_store';"
             }
           ]
         },
@@ -10266,7 +10266,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/core/hooks/hook-keys.ts",
-                "line": 144,
+                "line": 158,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function typedOn(hooks: HookEngine);"
               }
@@ -10275,7 +10275,7 @@
           "declarations": [
             {
               "source": "app/core/hooks/hook-keys.ts",
-              "line": 144,
+              "line": 158,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function typedOn(hooks: HookEngine);"
             }
@@ -10285,7 +10285,7 @@
     },
     {
       "source": "app/core/hooks/hook-types.ts",
-      "apiSha256": "6f62cde3314b35caf483fabc1d74fc85e9dee6ae37d4f06d832bd6b9b4fc37ee",
+      "apiSha256": "fe91c553a60c2b4abafbd3f30c13fd46544c243bd09fced188565fba13cb17ca",
       "runtime": "client",
       "publicPaths": [
         "~/core/hooks/hook-types"
@@ -10598,7 +10598,7 @@
           "declarations": [
             {
               "source": "app/core/hooks/hook-types.ts",
-              "line": 900,
+              "line": 903,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type CallbackMismatch<Expected, Got> =\n    `Callback signature mismatch. Expected ${TypeName<Expected>}, got ${TypeName<Got>}`;"
             }
@@ -10640,9 +10640,9 @@
           "declarations": [
             {
               "source": "app/core/hooks/hook-types.ts",
-              "line": 486,
+              "line": 488,
               "syntaxKind": "TypeAliasDeclaration",
-              "text": "export type CoreHookPayloadMap = {\n    'ui.chat.tool-card:action:mounted': [\n        {\n            pluginId: string | null;\n            tool: string;\n            callId: string;\n            runtime: 'page' | 'frame';\n        },\n    ];\n    'ui.chat.tool-card:action:failed': [\n        {\n            pluginId: string | null;\n            tool: string;\n            callId: string;\n            runtime: 'page' | 'frame';\n            code?: string;\n        },\n    ];\n    // AI/Chat Actions\n    'ai.chat.send:action:before': [AiSendBeforePayload];\n    'ai.chat.send:action:after': [AiSendAfterPayload];\n    'ai.chat.stream:action:delta': [string, AiStreamDeltaPayload];\n    'ai.chat.stream:action:reasoning': [string, AiStreamReasoningPayload];\n    'ai.chat.stream:action:complete': [AiStreamCompletePayload];\n    'ai.chat.stream:action:error': [AiStreamErrorPayload];\n    'ai.chat.retry:action:before': [AiRetryBeforePayload];\n    'ai.chat.retry:action:after': [AiRetryAfterPayload];\n    'ai.document.edit:filter:request': [DocumentAiEditRequestPayload];\n    'ai.document.edit:action:before': [DocumentAiEditRequestPayload];\n    'ai.document.edit:action:after': [DocumentAiEditResultPayload];\n    'ai.document.edit:action:error': [DocumentAiEditResultPayload];\n\n    // Pane Actions (now use named payloads)\n    'ui.pane.active:action': [UiPaneActivePayload];\n    'ui.pane.blur:action': [UiPaneBlurPayload];\n    'ui.pane.switch:action': [UiPaneSwitchPayload];\n    'ui.pane.open:action:after': [UiPaneActivePayload];\n    'ui.pane.close:action:before': [UiPaneActivePayload];\n    'ui.pane.close:action:after': [UiPaneActivePayload];\n    'ui.pane.thread:action:changed': [UiPaneThreadChangedPayload];\n    'ui.pane.doc:action:changed': [UiPaneDocChangedPayload];\n    'ui.pane.doc:action:saved': [UiPaneDocChangedPayload];\n    'ui.pane.msg:action:sent': [UiPaneMsgSentPayload];\n    'ui.pane.msg:action:received': [UiPaneMsgReceivedPayload];\n\n    // Sidebar Actions\n    'ui.sidebar.select:action:before': [UiSidebarSelectPayload];\n    'ui.sidebar.select:action:after': [UiSidebarSelectPayload];\n    'ui.chat.new:action:after': [UiChatNewPayload];\n\n    // App Actions\n    'app.init:action:after': [AppInitPayload];\n\n    // Chat Filters\n    'ui.chat.message:filter:outgoing': [string];\n    'ui.chat.message:filter:incoming': [string, string | undefined];\n    'ai.chat.model:filter:select': [string];\n    'ai.chat.messages:filter:input': [ChatMessage[]];\n\n    // Pane Filters\n    'ui.pane.thread:filter:select': [string | false, PaneState, string];\n    'ui.pane.doc:filter:select': [string, PaneState, string];\n\n    // Files Filters\n    'files.attach:filter:input': [FilesAttachInputPayload | false];\n\n    // Small, well-known DB-specialized hooks kept explicit\n    'db.messages.files.validate:filter:hashes': [string[]];\n    'db.files.refchange:action:after': [\n        { before: FileEntity; after: FileEntity; delta: number }\n    ];\n    'db.threads.getSystemPrompt:filter:output': [string | null];\n\n    // Editor Lifecycle (Examples/Plugins)\n    'editor.created:action:after': [{ editor: unknown }];\n    'editor.updated:action:after': [{ editor: unknown }];\n    'editor:request-extensions': [void];\n\n    // UI/Chat Extensions\n    'ui.chat.editor:filter:extensions': [unknown[]];\n    'ui.chat.editor:action:before_send': [Record<string, unknown>]; // editor JSON\n    'ai.chat.send:filter:prepare': [ChatSendPreparation];\n    'ai.chat.send:filter:commit': [ChatSendCommit];\n    'ai.chat.messages:filter:before_send': [\n        { messages: OpenRouterMessage[]; editorDoc?: Record<string, unknown> | null } | { messages: OpenRouterMessage[] }[]\n    ];\n\n    // Branching lifecycle\n    'branch.fork:filter:options': [BranchForkOptions];\n    'branch.fork:action:before': [BranchForkBeforePayload];\n    'branch.fork:action:after': [ThreadEntity];\n    'branch.retry:filter:options': [RetryBranchParams];\n    'branch.retry:action:before': [\n        {\n            assistantMessageId: string;\n            precedingUserId: string;\n            mode: BranchMode;\n        }\n    ];\n    'branch.retry:action:after': [\n        {\n            assistantMessageId: string;\n            precedingUserId: string;\n            newThreadId: string;\n            mode: BranchMode;\n        }\n    ];\n    'branch.context:filter:messages': [\n        MessageEntity[],\n        string /* threadId */,\n        BranchMode\n    ];\n    'branch.context:action:after': [BranchContextAfterPayload];\n\n    // Documents helpers\n    'db.documents.title:filter': [\n        string,\n        {\n            phase: 'create' | 'update';\n            id: string;\n            rawTitle?: string | null;\n            existing?: DocumentEntity;\n        }\n    ];\n\n    // Workflow Actions\n    'workflow.execution:action:state_update': [\n        { messageId: string; state: unknown }\n    ];\n    'workflow.execution:action:complete': [\n        { messageId: string; workflowId: string; finalOutput?: string }\n    ];\n\n    // Auth hooks\n    'auth.access:filter:decision': [\n        AccessDecision,\n        { session: SessionContext | null }\n    ];\n    'auth.user:action:created': [{ userId: string; provider: string }];\n    'auth.workspace:action:created': [{ workspaceId: string; userId: string }];\n\n    // Storage hooks\n    'workspace.files:action:before': [PluginFileLifecycle];\n    'workspace.files:action:after': [PluginFileLifecycle];\n    'workspace.files:filter:policy': [boolean, PluginFileLifecycle];\n    'storage.files.upload:action:before': [StorageFileUploadBeforePayload];\n    'storage.files.upload:action:after': [StorageFileUploadAfterPayload];\n    'storage.files.download:action:before': [StorageFileDownloadBeforePayload];\n    'storage.files.download:action:after': [StorageFileDownloadAfterPayload];\n    'storage.files.url:filter:options': [StorageFileUrlOptionsPayload];\n    'storage.files.upload:filter:policy': [\n        StorageFileUploadPolicyPayload | false,\n    ];\n    'storage.files.gc:action:run': [StorageFileGcPayload];\n    'storage:action:error': [{ message?: string } & Record<string, unknown>];\n\n    // Sync hooks\n    'sync.op:action:captured': [{ op: SyncPendingOpPayload }];\n    'sync.push:action:before': [{ scope: SyncScopePayload; count: number }];\n    'sync.push:action:after': [\n        { scope: SyncScopePayload; successCount: number; failCount: number }\n    ];\n    'sync.bootstrap:action:start': [{ scope: SyncScopePayload }];\n    'sync.bootstrap:action:progress': [\n        {\n            scope: SyncScopePayload;\n            cursor: number;\n            pulledCount: number;\n            hasMore: boolean;\n        }\n    ];\n    'sync.bootstrap:action:complete': [\n        { scope: SyncScopePayload; cursor: number; totalPulled: number; elapsedMs?: number }\n    ];\n    'sync.pull:action:received': [\n        { scope: SyncScopePayload; changeCount: number }\n    ];\n    'sync.pull:action:applied': [\n        {\n            scope: SyncScopePayload;\n            applied: number;\n            skipped: number;\n            conflicts: number;\n        }\n    ];\n    'sync.pull:action:error': [{ scope: SyncScopePayload; error: string }];\n    'sync.pull:action:after': [\n        { scope: SyncScopePayload; count: number; cursor: number }\n    ];\n    'sync.subscription:action:statusChange': [\n        {\n            scope: SyncScopePayload;\n            previousStatus: string;\n            status: string;\n        }\n    ];\n    'sync.conflict:action:detected': [\n        {\n            tableName: string;\n            pk: string;\n            local: unknown;\n            remote: unknown;\n            winner: 'local' | 'remote';\n        }\n    ];\n    'sync.error:action': [{ op: SyncPendingOpPayload; error: unknown; permanent?: boolean }];\n    'sync.retry:action': [{ op: SyncPendingOpPayload; attempt: number }];\n    'sync.queue:action:full': [{ pendingCount: number; maxSize: number }];\n    'sync.rescan:action:starting': [{ scope: SyncScopePayload }];\n    'sync.rescan:action:progress': [\n        { scope: SyncScopePayload; progress: number },\n    ];\n    'sync.rescan:action:completed': [{ scope: SyncScopePayload }];\n    'sync.stats:action': [\n        { pendingCount: number; cursor: number; lastSyncAt: number }\n    ];\n    'sync:action:error': [{ message?: string } & Record<string, unknown>];\n\n    // Notification hooks\n    'notify:action:push': [NotificationCreatePayload];\n    'notify:action:read': [{ id: string; readAt: number }];\n    'notify:action:clicked': [{ notification: NotificationEntity; action?: NotificationAction }];\n    'notify:action:cleared': [{ count: number }];\n    'notify:filter:before_store': [NotificationCreatePayload | false, { source: string }];\n};"
+              "text": "export type CoreHookPayloadMap = { [K in keyof ToolActions]: [ToolActions[K]] } & {\n    'ai.tool.catalog:filter:turn': [string[], import('../../../packages/plugin-sdk/src/contracts').PluginTurnToolScope];\n    'ui.chat.tool-card:action:mounted': [\n        {\n            pluginId: string | null;\n            tool: string;\n            callId: string;\n            runtime: 'page' | 'frame';\n        },\n    ];\n    'ui.chat.tool-card:action:failed': [\n        {\n            pluginId: string | null;\n            tool: string;\n            callId: string;\n            runtime: 'page' | 'frame';\n            code?: string;\n        },\n    ];\n    // AI/Chat Actions\n    'ai.chat.send:action:before': [AiSendBeforePayload];\n    'ai.chat.send:action:after': [AiSendAfterPayload];\n    'ai.chat.stream:action:delta': [string, AiStreamDeltaPayload];\n    'ai.chat.stream:action:reasoning': [string, AiStreamReasoningPayload];\n    'ai.chat.stream:action:complete': [AiStreamCompletePayload];\n    'ai.chat.stream:action:error': [AiStreamErrorPayload];\n    'ai.chat.retry:action:before': [AiRetryBeforePayload];\n    'ai.chat.retry:action:after': [AiRetryAfterPayload];\n    'ai.document.edit:filter:request': [DocumentAiEditRequestPayload];\n    'ai.document.edit:action:before': [DocumentAiEditRequestPayload];\n    'ai.document.edit:action:after': [DocumentAiEditResultPayload];\n    'ai.document.edit:action:error': [DocumentAiEditResultPayload];\n\n    // Pane Actions (now use named payloads)\n    'ui.pane.active:action': [UiPaneActivePayload];\n    'ui.pane.blur:action': [UiPaneBlurPayload];\n    'ui.pane.switch:action': [UiPaneSwitchPayload];\n    'ui.pane.open:action:after': [UiPaneActivePayload];\n    'ui.pane.close:action:before': [UiPaneActivePayload];\n    'ui.pane.close:action:after': [UiPaneActivePayload];\n    'ui.pane.thread:action:changed': [UiPaneThreadChangedPayload];\n    'ui.pane.doc:action:changed': [UiPaneDocChangedPayload];\n    'ui.pane.doc:action:saved': [UiPaneDocChangedPayload];\n    'ui.pane.msg:action:sent': [UiPaneMsgSentPayload];\n    'ui.pane.msg:action:received': [UiPaneMsgReceivedPayload];\n\n    // Sidebar Actions\n    'ui.sidebar.select:action:before': [UiSidebarSelectPayload];\n    'ui.sidebar.select:action:after': [UiSidebarSelectPayload];\n    'ui.chat.new:action:after': [UiChatNewPayload];\n\n    // App Actions\n    'app.init:action:after': [AppInitPayload];\n\n    // Chat Filters\n    'ui.chat.message:filter:outgoing': [string];\n    'ui.chat.message:filter:incoming': [string, string | undefined];\n    'ai.chat.model:filter:select': [string];\n    'ai.chat.messages:filter:input': [ChatMessage[]];\n\n    // Pane Filters\n    'ui.pane.thread:filter:select': [string | false, PaneState, string];\n    'ui.pane.doc:filter:select': [string, PaneState, string];\n\n    // Files Filters\n    'files.attach:filter:input': [FilesAttachInputPayload | false];\n\n    // Small, well-known DB-specialized hooks kept explicit\n    'db.messages.files.validate:filter:hashes': [string[]];\n    'db.files.refchange:action:after': [\n        { before: FileEntity; after: FileEntity; delta: number }\n    ];\n    'db.threads.getSystemPrompt:filter:output': [string | null];\n\n    // Editor Lifecycle (Examples/Plugins)\n    'editor.created:action:after': [{ editor: unknown }];\n    'editor.updated:action:after': [{ editor: unknown }];\n    'editor:request-extensions': [void];\n\n    // UI/Chat Extensions\n    'ui.chat.editor:filter:extensions': [unknown[]];\n    'ui.chat.editor:action:before_send': [Record<string, unknown>]; // editor JSON\n    'ai.chat.send:filter:prepare': [ChatSendPreparation];\n    'ai.chat.send:filter:commit': [ChatSendCommit];\n    'ai.chat.messages:filter:before_send': [\n        { messages: OpenRouterMessage[]; editorDoc?: Record<string, unknown> | null } | { messages: OpenRouterMessage[] }[]\n    ];\n\n    // Branching lifecycle\n    'branch.fork:filter:options': [BranchForkOptions];\n    'branch.fork:action:before': [BranchForkBeforePayload];\n    'branch.fork:action:after': [ThreadEntity, { workspaceId: string; sourceThreadId: string; mode: string }?];\n    'branch.retry:filter:options': [RetryBranchParams];\n    'branch.retry:action:before': [\n        {\n            assistantMessageId: string;\n            precedingUserId: string;\n            mode: BranchMode;\n        }\n    ];\n    'branch.retry:action:after': [\n        {\n            assistantMessageId: string;\n            precedingUserId: string;\n            newThreadId: string;\n            mode: BranchMode;\n        }\n    ];\n    'branch.context:filter:messages': [\n        MessageEntity[],\n        string /* threadId */,\n        BranchMode\n    ];\n    'branch.context:action:after': [BranchContextAfterPayload];\n\n    // Documents helpers\n    'db.documents.title:filter': [\n        string,\n        {\n            phase: 'create' | 'update';\n            id: string;\n            rawTitle?: string | null;\n            existing?: DocumentEntity;\n        }\n    ];\n\n    // Workflow Actions\n    'workflow.execution:action:state_update': [\n        { messageId: string; state: unknown }\n    ];\n    'workflow.execution:action:complete': [\n        { messageId: string; workflowId: string; finalOutput?: string; workspaceId?: string }\n    ];\n\n    // Auth hooks\n    'auth.access:filter:decision': [\n        AccessDecision,\n        { session: SessionContext | null }\n    ];\n    'auth.user:action:created': [{ userId: string; provider: string }];\n    'auth.workspace:action:created': [{ workspaceId: string; userId: string }];\n\n    // Storage hooks\n    'workspace.files:action:before': [PluginFileLifecycle];\n    'workspace.files:action:after': [PluginFileLifecycle];\n    'workspace.files:filter:policy': [boolean, PluginFileLifecycle];\n    'storage.files.upload:action:before': [StorageFileUploadBeforePayload];\n    'storage.files.upload:action:after': [StorageFileUploadAfterPayload];\n    'storage.files.download:action:before': [StorageFileDownloadBeforePayload];\n    'storage.files.download:action:after': [StorageFileDownloadAfterPayload];\n    'storage.files.url:filter:options': [StorageFileUrlOptionsPayload];\n    'storage.files.upload:filter:policy': [\n        StorageFileUploadPolicyPayload | false,\n    ];\n    'storage.files.gc:action:run': [StorageFileGcPayload];\n    'storage:action:error': [{ message?: string } & Record<string, unknown>];\n\n    // Sync hooks\n    'sync.op:action:captured': [{ op: SyncPendingOpPayload }];\n    'sync.push:action:before': [{ scope: SyncScopePayload; count: number }];\n    'sync.push:action:after': [\n        { scope: SyncScopePayload; successCount: number; failCount: number }\n    ];\n    'sync.bootstrap:action:start': [{ scope: SyncScopePayload }];\n    'sync.bootstrap:action:progress': [\n        {\n            scope: SyncScopePayload;\n            cursor: number;\n            pulledCount: number;\n            hasMore: boolean;\n        }\n    ];\n    'sync.bootstrap:action:complete': [\n        { scope: SyncScopePayload; cursor: number; totalPulled: number; elapsedMs?: number }\n    ];\n    'sync.pull:action:received': [\n        { scope: SyncScopePayload; changeCount: number }\n    ];\n    'sync.pull:action:applied': [\n        {\n            scope: SyncScopePayload;\n            applied: number;\n            skipped: number;\n            conflicts: number;\n        }\n    ];\n    'sync.pull:action:error': [{ scope: SyncScopePayload; error: string }];\n    'sync.pull:action:after': [\n        { scope: SyncScopePayload; count: number; cursor: number }\n    ];\n    'sync.subscription:action:statusChange': [\n        {\n            scope: SyncScopePayload;\n            previousStatus: string;\n            status: string;\n        }\n    ];\n    'sync.conflict:action:detected': [\n        {\n            tableName: string;\n            pk: string;\n            local: unknown;\n            remote: unknown;\n            winner: 'local' | 'remote';\n        }\n    ];\n    'sync.error:action': [{ op: SyncPendingOpPayload; error: unknown; permanent?: boolean }];\n    'sync.retry:action': [{ op: SyncPendingOpPayload; attempt: number }];\n    'sync.queue:action:full': [{ pendingCount: number; maxSize: number }];\n    'sync.rescan:action:starting': [{ scope: SyncScopePayload }];\n    'sync.rescan:action:progress': [\n        { scope: SyncScopePayload; progress: number },\n    ];\n    'sync.rescan:action:completed': [{ scope: SyncScopePayload }];\n    'sync.stats:action': [\n        { pendingCount: number; cursor: number; lastSyncAt: number }\n    ];\n    'sync:action:error': [{ message?: string } & Record<string, unknown>];\n\n    // Notification hooks\n    'notify:action:push': [NotificationCreatePayload];\n    'notify:action:read': [{ id: string; readAt: number }];\n    'notify:action:clicked': [{ notification: NotificationEntity; action?: NotificationAction }];\n    'notify:action:cleared': [{ count: number }];\n    'notify:filter:before_store': [NotificationCreatePayload | false, { source: string }];\n};"
             }
           ]
         },
@@ -10864,7 +10864,7 @@
           "declarations": [
             {
               "source": "app/core/hooks/hook-types.ts",
-              "line": 810,
+              "line": 813,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type ExtractHookPayload<K extends HookName> =\n    K extends keyof HookPayloadMap ? HookPayloadMap[K][0] : unknown;"
             }
@@ -10948,7 +10948,7 @@
           "declarations": [
             {
               "source": "app/core/hooks/hook-types.ts",
-              "line": 767,
+              "line": 770,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type HookPayloadMap = CoreHookPayloadMap &\n    DbActionMap &\n    DbFilterMap &\n    Or3ActionHooks &\n    Or3FilterHooks;"
             }
@@ -10962,7 +10962,7 @@
           "declarations": [
             {
               "source": "app/core/hooks/hook-types.ts",
-              "line": 841,
+              "line": 844,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type InferDbCreateEntity<K extends string> =\n    K extends `db.messages.${string}`\n        ? MessageCreateEntity\n        : K extends `db.posts.${string}`\n        ? PostCreateEntity\n        : K extends `db.threads.${string}`\n        ? ThreadCreateEntity\n        : InferDbEntity<K>;"
             }
@@ -10976,7 +10976,7 @@
           "declarations": [
             {
               "source": "app/core/hooks/hook-types.ts",
-              "line": 820,
+              "line": 823,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type InferDbEntity<K extends string> = K extends `db.messages.${string}`\n    ? MessageEntity\n    : K extends `db.threads.${string}`\n    ? ThreadEntity\n    : K extends `db.documents.${string}`\n    ? DocumentEntity\n    : K extends `db.files.${string}`\n    ? FileEntity\n    : K extends `db.projects.${string}`\n    ? ProjectEntity\n    : K extends `db.posts.${string}`\n    ? PostEntity\n    : K extends `db.prompts.${string}`\n    ? PromptEntity\n    : K extends `db.attachments.${string}`\n    ? AttachmentEntity\n    : K extends `db.kv.${string}`\n    ? KvEntry\n    : unknown;"
             }
@@ -10990,7 +10990,7 @@
           "declarations": [
             {
               "source": "app/core/hooks/hook-types.ts",
-              "line": 794,
+              "line": 797,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type InferHookCallback<K extends HookName> = (\n    ...args: InferHookParams<K>\n) => InferHookReturn<K> | Promise<InferHookReturn<K>>;"
             }
@@ -11004,7 +11004,7 @@
           "declarations": [
             {
               "source": "app/core/hooks/hook-types.ts",
-              "line": 779,
+              "line": 782,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type InferHookParams<K extends HookName> = K extends keyof HookPayloadMap\n    ? HookPayloadMap[K]\n    : unknown[];"
             }
@@ -11018,7 +11018,7 @@
           "declarations": [
             {
               "source": "app/core/hooks/hook-types.ts",
-              "line": 785,
+              "line": 788,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type InferHookReturn<K extends HookName> =\n    K extends `${string}:filter${string}`\n        ? K extends keyof HookPayloadMap\n            ? HookPayloadMap[K][0]\n            : unknown\n        : void;"
             }
@@ -11032,7 +11032,7 @@
           "declarations": [
             {
               "source": "app/core/hooks/hook-types.ts",
-              "line": 800,
+              "line": 803,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type IsAction<K extends HookName> = K extends ActionHookName\n    ? true\n    : false;"
             }
@@ -11046,7 +11046,7 @@
           "declarations": [
             {
               "source": "app/core/hooks/hook-types.ts",
-              "line": 804,
+              "line": 807,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type IsFilter<K extends HookName> = K extends FilterHookName\n    ? true\n    : false;"
             }
@@ -11088,7 +11088,7 @@
           "declarations": [
             {
               "source": "app/core/hooks/hook-types.ts",
-              "line": 814,
+              "line": 817,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type MatchingHooks<Pattern extends string> = Extract<\n    HookName,\n    `${Pattern}`\n>;"
             }
@@ -11382,7 +11382,7 @@
           "declarations": [
             {
               "source": "app/core/hooks/hook-types.ts",
-              "line": 864,
+              "line": 867,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type SuggestSimilar<K> = K extends `${infer Prefix}.${string}`\n    ? Extract<HookName, `${Prefix}.${string}`>\n    : HookName;"
             }
@@ -11424,7 +11424,7 @@
           "declarations": [
             {
               "source": "app/core/hooks/hook-types.ts",
-              "line": 851,
+              "line": 854,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type Tail<T extends unknown[]> = T extends [unknown, ...infer Rest]\n    ? Rest\n    : [];"
             }
@@ -11466,7 +11466,7 @@
           "declarations": [
             {
               "source": "app/core/hooks/hook-types.ts",
-              "line": 882,
+              "line": 885,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type TypeName<T> = T extends string\n    ? 'string'\n    : T extends number\n    ? 'number'\n    : T extends boolean\n    ? 'boolean'\n    : T extends bigint\n    ? 'bigint'\n    : T extends undefined\n    ? 'undefined'\n    : T extends null\n    ? 'null'\n    : T extends (...args: unknown[]) => unknown\n    ? 'function'\n    : T extends object\n    ? 'object'\n    : 'unknown';"
             }
@@ -11634,7 +11634,7 @@
           "declarations": [
             {
               "source": "app/core/hooks/hook-types.ts",
-              "line": 871,
+              "line": 874,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type ValidateHookName<K> = K extends HookName\n    ? K\n    : `Invalid hook name: ${Extract<\n          K,\n          string\n      >}. Did you mean one of: ${SuggestSimilar<K>}`;"
             }
@@ -11920,7 +11920,7 @@
     },
     {
       "source": "app/utils/chat/tool-registry.ts",
-      "apiSha256": "7a4e526eaab4c5168e9278b83ea5ed3d79c3eaa39cd46e088d56c2eef5784e1c",
+      "apiSha256": "8f5165707b94684bb96bc36d963080beb9c7f7587167afd8641f62aaec4f46c0",
       "runtime": "client",
       "publicPaths": [
         "~/utils/chat/tool-registry"
@@ -11941,7 +11941,7 @@
           "declarations": [
             {
               "source": "app/utils/chat/tool-registry.ts",
-              "line": 51,
+              "line": 54,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type ContextualToolHandler<TArgs = Record<string, unknown>> = (\n    args: TArgs,\n    context: ToolExecutionContext\n) => Promise<string> | string;"
             }
@@ -11955,7 +11955,7 @@
           "declarations": [
             {
               "source": "app/utils/chat/tool-registry.ts",
-              "line": 65,
+              "line": 68,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface ExtendedToolDefinition extends ToolDefinition {\n    description?: string; // human-readable summary for toggles or docs\n    icon?: string; // icon identifier (e.g., 'i-mdi:weather-partly-cloudy')\n    category?: string; // grouping category\n    defaultEnabled?: boolean; // default toggle state\n}"
             }
@@ -11969,7 +11969,7 @@
           "declarations": [
             {
               "source": "app/utils/chat/tool-registry.ts",
-              "line": 48,
+              "line": 51,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type LegacyToolHandler<TArgs = Record<string, unknown>> = (\n    args: TArgs\n) => Promise<string> | string;"
             }
@@ -11983,7 +11983,7 @@
           "declarations": [
             {
               "source": "app/utils/chat/tool-registry.ts",
-              "line": 81,
+              "line": 84,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface RegisteredTool {\n    definition: ExtendedToolDefinition;\n    handler: ContextualToolHandler;\n    enabled: Ref<boolean>;\n    lastError: Ref<string | null>;\n    runtime: ToolRuntime;\n    available?: (context: ToolAvailabilityContext) => boolean;\n    ownerPluginId?: string;\n    chatOptInKey?: string;\n    workflowPolicy?: WorkflowToolRegistrationPolicy;\n    timeoutMs?: number;\n    /** Removes this exact registration; returns false after replacement/disposal. */\n    dispose: () => boolean;\n    _owner: symbol;\n    _stopWatcher: () => void;\n}"
             }
@@ -11997,7 +11997,7 @@
           "declarations": [
             {
               "source": "app/utils/chat/tool-registry.ts",
-              "line": 99,
+              "line": 102,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface RegisterOptions {\n    ownerPluginId?: string;\n    override?: boolean; // allow replacing an existing tool\n    enabled?: boolean; // explicit initial enabled state\n    runtime?: ToolRuntime;\n    /** Optional origin gate, checked both before advertising and before execution. */\n    available?: (context: ToolAvailabilityContext) => boolean;\n    /** Host-owned tools that require a positive chat grant independent of the master switch. */\n    chatOptInKey?: string;\n    workflowPolicy?: WorkflowToolRegistrationPolicy;\n    /** Host-owned long-running tools may opt into a longer bounded timeout. */\n    timeoutMs?: number;\n}"
             }
@@ -12011,7 +12011,7 @@
           "declarations": [
             {
               "source": "app/utils/chat/tool-registry.ts",
-              "line": 98,
+              "line": 101,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface ToolAvailabilityContext { workspaceId: string | null; threadId: string | null }"
             }
@@ -12025,7 +12025,7 @@
           "declarations": [
             {
               "source": "app/utils/chat/tool-registry.ts",
-              "line": 57,
+              "line": 60,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type ToolHandler<TArgs = Record<string, unknown>> = ContextualToolHandler<TArgs>;"
             }
@@ -12039,7 +12039,7 @@
           "declarations": [
             {
               "source": "app/utils/chat/tool-registry.ts",
-              "line": 122,
+              "line": 125,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface ToolRegistryState {\n    tools: Map<string, RegisteredTool>;\n    storageHydrated: boolean;\n    pendingEnabledStates?: Record<string, boolean>;\n    persistDebounceTimer: NodeJS.Timeout | null;\n}"
             }
@@ -12053,7 +12053,7 @@
           "declarations": [
             {
               "source": "app/utils/chat/tool-registry.ts",
-              "line": 72,
+              "line": 75,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type TypedToolDefinition<TArgs extends Record<string, unknown>> =\n    ExtendedToolDefinition & { readonly __toolArgs?: TArgs };"
             }
@@ -12070,7 +12070,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/utils/chat/tool-registry.ts",
-                "line": 267,
+                "line": 271,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useToolRegistry();"
               }
@@ -12079,7 +12079,7 @@
           "declarations": [
             {
               "source": "app/utils/chat/tool-registry.ts",
-              "line": 267,
+              "line": 271,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useToolRegistry();"
             }
@@ -12089,7 +12089,7 @@
     },
     {
       "source": "app/utils/chat/tools-public.ts",
-      "apiSha256": "57771b4d7fa2b5762b246f1e2e8a84624450b46e8603c6dbd8876fe06bf5ba12",
+      "apiSha256": "fd6ef88dc32aeec0ce16b761a75c3f00cac001fd2b8ea02727891e343aa5930a",
       "runtime": "client",
       "publicPaths": [
         "~/utils/chat/tools-public"
@@ -12134,7 +12134,7 @@
           "declarations": [
             {
               "source": "app/utils/chat/tool-registry.ts",
-              "line": 65,
+              "line": 68,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface ExtendedToolDefinition extends ToolDefinition {\n    description?: string; // human-readable summary for toggles or docs\n    icon?: string; // icon identifier (e.g., 'i-mdi:weather-partly-cloudy')\n    category?: string; // grouping category\n    defaultEnabled?: boolean; // default toggle state\n}"
             }
@@ -12148,7 +12148,7 @@
           "declarations": [
             {
               "source": "app/utils/chat/tool-registry.ts",
-              "line": 81,
+              "line": 84,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface RegisteredTool {\n    definition: ExtendedToolDefinition;\n    handler: ContextualToolHandler;\n    enabled: Ref<boolean>;\n    lastError: Ref<string | null>;\n    runtime: ToolRuntime;\n    available?: (context: ToolAvailabilityContext) => boolean;\n    ownerPluginId?: string;\n    chatOptInKey?: string;\n    workflowPolicy?: WorkflowToolRegistrationPolicy;\n    timeoutMs?: number;\n    /** Removes this exact registration; returns false after replacement/disposal. */\n    dispose: () => boolean;\n    _owner: symbol;\n    _stopWatcher: () => void;\n}"
             }
@@ -12204,7 +12204,7 @@
           "declarations": [
             {
               "source": "app/utils/chat/tool-registry.ts",
-              "line": 57,
+              "line": 60,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type ToolHandler<TArgs = Record<string, unknown>> = ContextualToolHandler<TArgs>;"
             }
@@ -12232,7 +12232,7 @@
           "declarations": [
             {
               "source": "app/utils/chat/tool-registry.ts",
-              "line": 72,
+              "line": 75,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type TypedToolDefinition<TArgs extends Record<string, unknown>> =\n    ExtendedToolDefinition & { readonly __toolArgs?: TArgs };"
             }
@@ -12249,7 +12249,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/utils/chat/tool-registry.ts",
-                "line": 267,
+                "line": 271,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useToolRegistry();"
               }
@@ -12258,7 +12258,7 @@
           "declarations": [
             {
               "source": "app/utils/chat/tool-registry.ts",
-              "line": 267,
+              "line": 271,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useToolRegistry();"
             }
@@ -12642,7 +12642,7 @@
     },
     {
       "source": "server/utils/chat/tool-registry.ts",
-      "apiSha256": "ff6148cc163a4862b7f725ec4239bb4aa50ae713598dfe0c6f18f06bf7eb0947",
+      "apiSha256": "3dab8e52f19849b58553550cd6ce7cc210ee573bc9a5bcc4238bbf0f76e484b6",
       "runtime": "server",
       "publicPaths": [
         "~~/server/utils/chat/tool-registry"
@@ -12663,7 +12663,7 @@
           "declarations": [
             {
               "source": "server/utils/chat/tool-registry.ts",
-              "line": 151,
+              "line": 161,
               "syntaxKind": "VariableDeclaration",
               "text": "CONNECTOR_TOOLS_UNAVAILABLE = 'Connectors need an open chat. Start this reply in the foreground.'"
             }
@@ -12677,7 +12677,7 @@
           "declarations": [
             {
               "source": "server/utils/chat/tool-registry.ts",
-              "line": 38,
+              "line": 47,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type ContextualToolHandler<TArgs = Record<string, unknown>> = (\n    args: TArgs,\n    context: ToolExecutionContext\n) => Promise<string> | string;"
             }
@@ -12694,7 +12694,7 @@
               "resolvedReturnType": "Promise<{ result: string | null; toolName: string; error?: string; timedOut: boolean; runtime?: ToolRuntime; }>",
               "declaration": {
                 "source": "server/utils/chat/tool-registry.ts",
-                "line": 201,
+                "line": 211,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export async function executeServerTool(\n    toolName: string,\n    argsJson: string,\n    context?: ToolExecutionContext,\n    admission?: ToolExecutionAdmission,\n    host?: { modelCatalog?: (signal: AbortSignal) => Promise<DelegationCatalogModel[]> }\n): Promise<{\n    result: string | null;\n    toolName: string;\n    error?: string;\n    timedOut: boolean;\n    runtime?: ToolRuntime;\n}>;"
               }
@@ -12703,7 +12703,7 @@
           "declarations": [
             {
               "source": "server/utils/chat/tool-registry.ts",
-              "line": 201,
+              "line": 211,
               "syntaxKind": "FunctionDeclaration",
               "text": "export async function executeServerTool(\n    toolName: string,\n    argsJson: string,\n    context?: ToolExecutionContext,\n    admission?: ToolExecutionAdmission,\n    host?: { modelCatalog?: (signal: AbortSignal) => Promise<DelegationCatalogModel[]> }\n): Promise<{\n    result: string | null;\n    toolName: string;\n    error?: string;\n    timedOut: boolean;\n    runtime?: ToolRuntime;\n}>;"
             }
@@ -12720,7 +12720,7 @@
               "resolvedReturnType": "RegisteredServerTool | undefined",
               "declaration": {
                 "source": "server/utils/chat/tool-registry.ts",
-                "line": 141,
+                "line": 151,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function getServerTool(name: string): RegisteredServerTool | undefined;"
               }
@@ -12729,7 +12729,7 @@
           "declarations": [
             {
               "source": "server/utils/chat/tool-registry.ts",
-              "line": 141,
+              "line": 151,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function getServerTool(name: string): RegisteredServerTool | undefined;"
             }
@@ -12746,7 +12746,7 @@
               "resolvedReturnType": "boolean",
               "declaration": {
                 "source": "server/utils/chat/tool-registry.ts",
-                "line": 162,
+                "line": 172,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function hasDeviceConnectorTools(tools: unknown): boolean;"
               }
@@ -12755,7 +12755,7 @@
           "declarations": [
             {
               "source": "server/utils/chat/tool-registry.ts",
-              "line": 162,
+              "line": 172,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function hasDeviceConnectorTools(tools: unknown): boolean;"
             }
@@ -12772,7 +12772,7 @@
               "resolvedReturnType": "boolean",
               "declaration": {
                 "source": "server/utils/chat/tool-registry.ts",
-                "line": 153,
+                "line": 163,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function hasReservedConnectorTools(tools: unknown): boolean;"
               }
@@ -12781,7 +12781,7 @@
           "declarations": [
             {
               "source": "server/utils/chat/tool-registry.ts",
-              "line": 153,
+              "line": 163,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function hasReservedConnectorTools(tools: unknown): boolean;"
             }
@@ -12795,7 +12795,7 @@
           "declarations": [
             {
               "source": "server/utils/chat/tool-registry.ts",
-              "line": 35,
+              "line": 44,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type LegacyToolHandler<TArgs = Record<string, unknown>> = (\n    args: TArgs\n) => Promise<string> | string;"
             }
@@ -12812,7 +12812,7 @@
               "resolvedReturnType": "RegisteredServerTool[]",
               "declaration": {
                 "source": "server/utils/chat/tool-registry.ts",
-                "line": 145,
+                "line": 155,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function listServerTools(): RegisteredServerTool[];"
               }
@@ -12821,7 +12821,7 @@
           "declarations": [
             {
               "source": "server/utils/chat/tool-registry.ts",
-              "line": 145,
+              "line": 155,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function listServerTools(): RegisteredServerTool[];"
             }
@@ -12835,7 +12835,7 @@
           "declarations": [
             {
               "source": "server/utils/chat/tool-registry.ts",
-              "line": 46,
+              "line": 55,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface RegisteredServerTool {\n    definition: ToolDefinition;\n    handler: ContextualToolHandler<Record<string, unknown>>;\n    runtime: ToolRuntime;\n    timeoutMs: number;\n    workflowPolicy?: WorkflowToolRegistrationPolicy;\n    owner: symbol;\n}"
             }
@@ -12852,7 +12852,7 @@
               "resolvedReturnType": "() => boolean",
               "declaration": {
                 "source": "server/utils/chat/tool-registry.ts",
-                "line": 95,
+                "line": 105,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function registerServerTool<\n    TArgs extends Record<string, unknown> = Record<string, unknown>\n>(\n    definition: ToolDefinition,\n    handler: ToolHandler<TArgs>,\n    opts: RegisterServerToolOptions = {}\n): () => boolean;"
               }
@@ -12861,7 +12861,7 @@
           "declarations": [
             {
               "source": "server/utils/chat/tool-registry.ts",
-              "line": 95,
+              "line": 105,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function registerServerTool<\n    TArgs extends Record<string, unknown> = Record<string, unknown>\n>(\n    definition: ToolDefinition,\n    handler: ToolHandler<TArgs>,\n    opts: RegisterServerToolOptions = {}\n): () => boolean;"
             }
@@ -12875,7 +12875,7 @@
           "declarations": [
             {
               "source": "server/utils/chat/tool-registry.ts",
-              "line": 55,
+              "line": 64,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface RegisterServerToolOptions {\n    runtime?: ToolRuntime;\n    timeoutMs?: number;\n    override?: boolean;\n    workflowPolicy?: WorkflowToolRegistrationPolicy;\n}"
             }
@@ -12889,7 +12889,7 @@
           "declarations": [
             {
               "source": "server/utils/chat/tool-registry.ts",
-              "line": 44,
+              "line": 53,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type ToolHandler<TArgs = Record<string, unknown>> = ContextualToolHandler<TArgs>;"
             }
@@ -12906,7 +12906,7 @@
               "resolvedReturnType": "void",
               "declaration": {
                 "source": "server/utils/chat/tool-registry.ts",
-                "line": 136,
+                "line": 146,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function unregisterServerTool(name: string): void;"
               }
@@ -12915,7 +12915,7 @@
           "declarations": [
             {
               "source": "server/utils/chat/tool-registry.ts",
-              "line": 136,
+              "line": 146,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function unregisterServerTool(name: string): void;"
             }
@@ -12932,7 +12932,7 @@
               "resolvedReturnType": "{ valid: true; } | { valid: false; error: string; }",
               "declaration": {
                 "source": "server/utils/chat/tool-registry.ts",
-                "line": 170,
+                "line": 180,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function validateServerToolRequest(\n    tools: unknown,\n    runtimeHints: unknown,\n    requireServerMatches: boolean,\n    rejectBrowserConnectors = false\n): { valid: true } | { valid: false; error: string };"
               }
@@ -12941,7 +12941,7 @@
           "declarations": [
             {
               "source": "server/utils/chat/tool-registry.ts",
-              "line": 170,
+              "line": 180,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function validateServerToolRequest(\n    tools: unknown,\n    runtimeHints: unknown,\n    requireServerMatches: boolean,\n    rejectBrowserConnectors = false\n): { valid: true } | { valid: false; error: string };"
             }

@@ -230,6 +230,8 @@ test('native hook sequence surrounds durable acceptance and finalization', async
         'ai.chat.messages:filter:input', 'ai.chat.send:filter:prepare', 'before:2',
         'ai.chat.messages:filter:before_send', 'complete', 'after']);
     expect(exceptions.get(page)).toEqual([]);
+    const offered = requests.get(page)?.[0]?.tools as { function?: { name: string } }[];
+    expect(offered.map(tool => tool.function?.name)).toEqual(['test_echo']);
     await info.attach('hook-order', { contentType: 'application/json', body: JSON.stringify({ trace, requests: requests.get(page) }) });
 });
 

@@ -1,3 +1,4 @@
+import { emitWorkspaceAction } from '~/core/hooks/workspace-actions';
 import { compareMessageOrder } from './messages';
 import { getWriteTxTableNames, nextClock, nowSec } from './util';
 import { generateHLC } from '~/core/sync/hlc';
@@ -9,7 +10,7 @@ export async function selectAnswerVersion(
     scope: WorkspaceOperationScope, threadId: string, currentId: string, targetId: string,
 ): Promise<boolean> {
     const { db } = scope;
-    return db.transaction('rw', getWriteTxTableNames(db, 'messages', { include: ['threads', 'chat_request_recoveries'] }), async () => {
+    const changed = await db.transaction('rw', getWriteTxTableNames(db, 'messages', { include: ['threads', 'chat_request_recoveries'] }), async () => {
         scope.assertCurrent('write');
         const thread = await db.threads.get(threadId);
         if (!thread || thread.deleted || currentId === targetId) return false;
@@ -53,4 +54,8 @@ export async function selectAnswerVersion(
         }
         return true;
     });
+    if (changed) emitWorkspaceAction(['ai.chat.answer:action:selected', {
+        workspaceId: scope.workspaceId, threadId, previousId: currentId, versionId: targetId,
+    }]);
+    return changed;
 }

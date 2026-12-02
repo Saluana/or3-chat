@@ -16,6 +16,7 @@ import { searchDelegationModels, type DelegationCatalogModel } from '~~/shared/o
 import { validateToolArguments, validateToolDefinition, validateToolDefinitions } from '~~/shared/chat/tool-schema';
 import {
     executeWithAbortTimeout,
+    toolCallObserver,
     toolExecutionErrorMessage,
     ToolExecutionTimeoutError,
 } from '~~/shared/chat/tool-execution';
@@ -31,6 +32,14 @@ import {
     removeServerToolOwner,
     removeServerToolOwnership,
 } from './tool-ownership';
+
+import type { PluginToolCallActionMap } from '../../../packages/plugin-sdk/src/contracts';
+
+type ToolHooks = { [K in keyof PluginToolCallActionMap]: (event: PluginToolCallActionMap[K]) => void | Promise<void> };
+
+declare module 'nitropack' {
+    interface NitroRuntimeHooks extends ToolHooks {}
+}
 
 export type LegacyToolHandler<TArgs = Record<string, unknown>> = (
     args: TArgs
@@ -70,10 +79,11 @@ function useV2Surface(): boolean {
 async function withTimeout(
     handler: (signal: AbortSignal) => Promise<string> | string,
     signal: AbortSignal,
-    timeoutMs: number
+    timeoutMs: number,
+    observe: ReturnType<typeof toolCallObserver>
 ): Promise<{ result: string | null; timedOut: boolean; error?: string }> {
     try {
-        const result = await executeWithAbortTimeout({ signal, timeoutMs, execute: handler });
+        const result = await executeWithAbortTimeout({ signal, timeoutMs, execute: handler, observe });
 
         if (typeof result !== 'string') {
             return { result: null, timedOut: false,
@@ -279,7 +289,14 @@ export async function executeServerTool(
             return tool.handler(parsed.value, { ...baseContext, abortSignal });
         })),
         baseContext.abortSignal,
-        tool.timeoutMs
+        tool.timeoutMs,
+        toolCallObserver({
+            tool: toolName, callId: baseContext.callId, requestId: baseContext.requestId,
+            threadId: baseContext.threadId, messageId: baseContext.messageId, workspaceId: baseContext.workspaceId,
+            runtime: 'server', source: 'tool',
+        }, (key, event) => {
+            if (typeof useNitroApp === 'function') void useNitroApp().hooks.callHook(key, event).catch(() => {});
+        })
     );
 
     // Both returned text and thrown errors may contain retrieved content.

@@ -197,6 +197,9 @@ onMounted(async () => {
     await ensureThreadHistoryLoaded(threadId, ref(null), history);
     if (scenario === 'hook-order') {
         const hooks = useHooks();
+        const narrow = (eligible: string[]) => eligible.filter(name => name === 'test_echo');
+        hooks.addFilter('ai.tool.catalog:filter:turn', narrow);
+        handles.push({ dispose: () => hooks.removeFilter('ai.tool.catalog:filter:turn', narrow) });
         for (const name of ['ui.chat.message:filter:outgoing', 'ai.chat.model:filter:select',
             'ai.chat.messages:filter:input', 'ai.chat.send:filter:prepare', 'ai.chat.messages:filter:before_send'] as const) {
             const callback = (value: any) => { hookTrace.value.push(name); return value; };

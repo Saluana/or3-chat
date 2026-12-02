@@ -52,7 +52,7 @@ A namespace in the SDK type definitions does not prove the operation is supporte
 | Post-source contribution | `ui.command-palette.register` | Not via `createPortablePlugin().contributions` | Yes |
 | Chat tools via `runtime.tools` / `runtime.tool` | `tools.register.client` | Yes | Use the package's qualified tool surface |
 | `ai.models()`, `ai.complete({ model, prompt, maxOutputTokens? })` | Portable `network.http`; trusted completion `ai.provider` | Yes, governed calls | Cloud completion uses server-selected billing; local trusted code uses `ai.provider()` |
-| `hooks.onAction()` / `onFilter()` | `hooks.register` | No | Yes |
+| `hooks.onAction()` / `onFilter()`, including [tool calls and async MCP job completion](/documentation/hooks/reference#tool-calls-and-asynchronous-results) | `hooks.register` | No | Yes |
 | `activity.registerSource()` | `activity.register` | No | Yes |
 | Chat renderer / editor contribution | `chat.message.renderer` / `chat.editor.extension` | No Vue objects | Yes |
 | Secret, file, HTTP, and SSE clients | Corresponding `secrets.*`, `files.*`, `network.http`, `network.stream` | Use connection/host action protocols | Qualified trusted adapters |
@@ -325,3 +325,5 @@ Trusted server routes obtain their dispatcher identity and reviewed server servi
 Storage and settings accept bounded JSON values; non-finite numbers are rejected. Storage values and the persisted settings record are limited to 32 KiB. Plugin storage has a 1 MiB / 1,000 live-key quota, with bounded retained revision history. Record writes remain bound to the activation database across asynchronous hooks.
 
 See [Interactive tool cards](/documentation/plugins/tool-cards) for cards attached to tool calls, state, chat actions, embeds and browser qualification.
+
+Trusted plugins can observe approvals, persisted jobs, document reviews, project knowledge, answer selections, forks, recovery and delegation. They can also narrow the tools offered for one turn. See [workspace lifecycle hooks](/documentation/hooks/reference#workspace-lifecycle-hooks).

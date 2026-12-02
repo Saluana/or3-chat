@@ -1,3 +1,4 @@
+import { emitWorkspaceAction } from '~/core/hooks/workspace-actions';
 import { policyNumber } from '../../shared/config/operator-policy';
 import type { Or3DB } from './client';
 import Dexie, { cmp } from 'dexie';
@@ -406,7 +407,8 @@ async function prepareProjectRecord(
             return row;
         },
     );
-    const notify = async () => {
+    const notify = async (onCommitted?: () => void) => {
+        onCommitted?.();
         for (const change of referenceChanges) {
             try {
                 await hooks.doAction('db.files.refchange:action:after', change);
@@ -425,10 +427,10 @@ async function prepareProjectRecord(
     };
     return {
         commit,
-        afterCommit: async () => {
+        afterCommit: async (onCommitted?: () => void) => {
             // A nested completion is a savepoint; its caller owns the durable commit.
-            if (outerTransaction) outerTransaction.on('complete', () => { void Dexie.ignoreTransaction(notify); });
-            else await notify();
+            if (outerTransaction) outerTransaction.on('complete', () => { void Dexie.ignoreTransaction(() => notify(onCommitted)); });
+            else await notify(onCommitted);
         },
     };
 }
@@ -493,12 +495,15 @@ export async function prepareProjectMemory(
     input: ProjectMemoryInput,
     id = newId(),
     expected: ProjectRecordExpectation = null,
+    change: 'saved' | 'classified' = 'saved',
 ) {
     const value = ProjectMemorySchema.parse(input);
     const prepared = await prepareProjectRecord(scope, projectId, PROJECT_POST_TYPES.memory, value, id, expected);
     return {
         commit: async () => ({ row: await prepared.commit(), value }),
-        afterCommit: prepared.afterCommit,
+        afterCommit: () => prepared.afterCommit(() => emitWorkspaceAction(['project.memory:action:changed', {
+            workspaceId: scope.workspaceId, projectId, memoryId: id, change,
+        }])),
     };
 }
 export async function saveProjectSource(

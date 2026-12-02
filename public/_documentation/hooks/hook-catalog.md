@@ -44,6 +44,27 @@ See [API and types](/documentation/hooks/reference) for engine semantics, lifecy
 
 The preparation and commit filters have different side-effect and ownership rules; see [native chat preparation and delegated commit](/documentation/hooks/reference#native-chat-preparation-and-delegated-commit).
 
+### Tool execution
+
+| Hook | Fires when |
+| --- | --- |
+| `ai.tool.call:action:started` | The registry dispatches the handler. |
+| `ai.tool.call:action:finished` | OR3 stops waiting for the handler. |
+| `ai.tool.call:action:settled` | The handler returns or throws, including after Stop. |
+| `ai.tool.task:action:completed` | A supported Cloud MCP job reports completion or failure. |
+
+See [tool call payloads and subscription examples](/documentation/hooks/reference#tool-calls-and-asynchronous-results) for delivery scope and timing.
+
+### Workspace lifecycle
+
+| Area | Observable actions and filters |
+| --- | --- |
+| Chat | `ai.chat.job:action:finished`, `ai.chat.answer:action:selected`, `ai.chat.delegation:action:changed`, `ai.chat.recovery:action:resumed` |
+| Tools | `ai.tool.approval:action:changed`, `ai.tool.catalog:action:changed`, `ai.tool.catalog:filter:turn` |
+| Documents and projects | `ai.document.edit:action:reviewed`, `project.source:action:processed`, `project.memory:action:changed` |
+
+See the [workspace lifecycle reference](/documentation/hooks/reference#workspace-lifecycle-hooks) for payloads, delivery timing and scoped SDK access to fork and workflow completion.
+
 ## Pane lifecycle
 
 | Key                             | Kind   | Args (tuple)                                                 | Returns                 |

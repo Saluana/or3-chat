@@ -1,3 +1,4 @@
+import { emitWorkspaceAction } from '~/core/hooks/workspace-actions';
 import { markRaw, shallowReactive, toRaw } from 'vue';
 import { getActiveWorkspaceId, getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
 import type { SendResult } from './types';
@@ -6,6 +7,8 @@ import type { useChat } from '~/composables/chat/useAi';
 type Controller = ReturnType<typeof useChat>;
 export type DelegatedChatJob = {
     threadId: string;
+    parentThreadId?: string;
+    callId?: string;
     workspaceId: string;
     workspaceGeneration: number;
     assertOrigin: () => void;
@@ -65,6 +68,7 @@ export function queueDelegatedChat(input: Omit<DelegatedChatJob, 'controller' | 
         });
         input.signal.addEventListener('abort', job.abort, { once: true });
         jobs.set(input.threadId, job);
+        notifyDelegation(job, 'queued');
     });
 }
 
@@ -74,11 +78,18 @@ export function attachDelegatedChat(job: DelegatedChatJob, controller: Controlle
     if (job.signal.aborted) job.abort();
 }
 
+function notifyDelegation(job: DelegatedChatJob, status: SendResult['status'] | 'queued') {
+    if (!job.parentThreadId || !job.callId || job.workspaceGeneration !== getWorkspaceGeneration()) return;
+    emitWorkspaceAction(['ai.chat.delegation:action:changed', { workspaceId: job.workspaceId, threadId: job.threadId,
+        parentThreadId: job.parentThreadId, callId: job.callId, status }]);
+}
+
 export function finishDelegatedChat(job: DelegatedChatJob, result?: SendResult, error?: Error): void {
     if (jobs.get(job.threadId) !== job) return;
     job.signal.removeEventListener('abort', job.abort);
     job.stopWorkspace();
     jobs.delete(job.threadId);
+    notifyDelegation(job, job.signal.aborted ? 'aborted' : result?.status ?? 'failed');
     if (error) job.reject(error);
     else if (result) job.resolve(result);
     else job.reject(new Error('Delegated chat ended without a result.'));

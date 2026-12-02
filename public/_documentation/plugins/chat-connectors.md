@@ -142,6 +142,8 @@ status. You can keep chatting or reopen the chat to check again. OR3 only checks
 the remote job; it never submits the write a second time. If the outcome cannot
 be verified, check Notion before asking to repeat it.
 
+A trusted-host plugin can subscribe to `ai.tool.task:action:completed` before the job receipt arrives. The originating client can then report the confirmed outcome after the user presses Stop or closes the card, while that client stays open in the same account and workspace. See [async tool hooks](/documentation/hooks/reference#tool-calls-and-asynchronous-results).
+
 ### Sending chat files
 
 Some services take files through a one-time upload address: one tool returns
@@ -679,3 +681,5 @@ To test the bundled preset in Chromium against the generated static site,
 run `OR3_CONNECTORS_LIVE_PRESET=true bun run test:e2e:connectors --grep 'Preset ·'`.
 The journey uses a fixture model and makes a real anonymous documentation search.
 Find its screenshots in `test-results/connectors-status-preset/`.
+
+Plugins can observe connector approval decisions and catalog registration changes. See [workspace lifecycle hooks](/documentation/hooks/reference#workspace-lifecycle-hooks).

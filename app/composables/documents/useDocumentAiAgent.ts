@@ -1,3 +1,5 @@
+import { emitWorkspaceAction } from '~/core/hooks/workspace-actions';
+import { getActiveWorkspaceId } from '~/db/client';
 import { createRuntimeUuid } from '~~/shared/runtime-id';
 import { computed, onScopeDispose, readonly, ref, toRaw, watch, type Ref } from 'vue';
 import { useOnline } from '@vueuse/core';
@@ -596,6 +598,15 @@ export function useDocumentAiAgent(options: {
             && options.editor.value === editor && !editor.isDestroyed;
     }
 
+    let savedReview: { snapshot: DocumentAiFrozenSnapshot; count: number } | undefined;
+
+    function reportReview(current: DocumentAiProposal, accepted: number) {
+        if (!proposalOriginCurrent?.() || (accepted > 0 &&
+            (toRaw(savedReview?.snapshot) !== toRaw(current.snapshot) || savedReview?.count !== accepted))) return;
+        emitWorkspaceAction(['ai.document.edit:action:reviewed', { workspaceId: getActiveWorkspaceId() ?? 'local',
+            origin: 'editor', documentId: current.documentId, accepted, discarded: current.hunks.length - accepted }]);
+    }
+
     function assertAcceptableProposal(current: DocumentAiProposal) {
         if (proposalOriginCurrent && !proposalOriginCurrent()) throw new Error('This proposal belongs to an earlier editor session.');
         if (options.readOnly?.value) throw new Error('The document editor is unavailable.');
@@ -1072,6 +1083,8 @@ export function useDocumentAiAgent(options: {
             }
             await options.persistCurrent();
             if (!proposalStillOwned(applied)) return;
+            savedReview = { snapshot: current.snapshot, count: operations.length };
+            reportReview(current, operations.length);
             proposal.value = null;
             retireChatRuns();
             chatPreviewRequestId = null;
@@ -1127,8 +1140,10 @@ export function useDocumentAiAgent(options: {
             }
             await options.persistCurrent();
             if (!ownsProposal(current.documentId)) return;
+            savedReview = { snapshot: current.snapshot, count: accepted.length };
 
             if (!pending.length) {
+                reportReview(current, accepted.length);
                 proposal.value = null;
                 retireChatRuns();
                 chatPreviewRequestId = null;
@@ -1173,10 +1188,12 @@ export function useDocumentAiAgent(options: {
         const nextActiveId = nextHunks.find((entry) => entry.status === 'pending')?.id ?? null;
         focusedHunkId.value = nextActiveId;
         if (!pendingOps.length && !acceptedOps.length) {
+            reportReview(next, 0);
             reject();
             return;
         }
         if (!pendingOps.length) {
+            reportReview(next, acceptedOps.length);
             // All remaining were discarded; live doc already reflects accepted hunks.
             proposal.value = null;
             retireChatRuns();
@@ -1289,7 +1306,11 @@ export function useDocumentAiAgent(options: {
         accept,
         acceptHunk,
         discardHunk,
-        reject,
+        reject: () => {
+            const current = proposal.value;
+            if (current && !current.applied && !accepting.value) reportReview(current, acceptedDocumentAiOperations(current.hunks).length);
+            reject();
+        },
         abort,
         reset,
         focusHunk,

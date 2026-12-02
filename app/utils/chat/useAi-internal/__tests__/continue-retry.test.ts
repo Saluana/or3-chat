@@ -53,6 +53,7 @@ vi.mock('~/utils/errors', async (importOriginal) => ({
 }));
 
 vi.mock('~/db/client', () => ({
+    getActiveWorkspaceId: () => 'local',
     getDb: () => dbState.db,
     getWorkspaceGeneration: () => 0,
 }));

@@ -1,3 +1,4 @@
+import { getActiveWorkspaceId } from '~/db/client';
 /**
  * @module app/db/branching
  *
@@ -176,6 +177,7 @@ export async function forkThread({
     reason = 'manual',
 }: ForkThreadParams): Promise<{ thread: Thread; anchor: Message }> {
     const db = getDb();
+    const forkWorkspaceId = getActiveWorkspaceId() ?? 'local';
     const hooks = useHooks();
     const filteredOptions = await hooks.applyFilters(
         'branch.fork:filter:options',
@@ -295,7 +297,7 @@ export async function forkThread({
         return { thread: fork, anchor };
     });
     await notifyChatProjectMove(membership);
-    try { await hooks.doAction('branch.fork:action:after', toThreadEntity(result.thread)); }
+    try { await hooks.doAction('branch.fork:action:after', toThreadEntity(result.thread), { workspaceId: forkWorkspaceId, sourceThreadId, mode: branchMode }); }
     catch (error) { console.warn('[threads] Fork committed; notification failed', error); }
     return result;
 }
