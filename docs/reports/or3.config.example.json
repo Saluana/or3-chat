@@ -97,7 +97,7 @@
       "chat": "~openai/gpt-luna-latest",
       "document": "openai/gpt-5.6-luna",
       "fast": "deepseek/deepseek-v4.1-flash:nitro",
-      "openRouterDecision": "perplexity/pplx-decider-v1.2"
+      "openRouterDecision": "~perplexity/pplx-decider-latest"
     },
     "providers": {
       "openRouter": {

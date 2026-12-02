@@ -216,6 +216,24 @@ export class NotificationService {
     }
 
     /**
+     * Mark the current user's unread notifications for one thread as read.
+     */
+    async markThreadRead(threadId: string): Promise<void> {
+        const readAt = nowSec();
+        await this.runNotificationWriteTx(async () => {
+            await this.db.notifications
+                .where('[user_id+thread_id]')
+                .equals([this.userId, threadId])
+                .and((n: Notification) => n.read_at === undefined && !n.deleted)
+                .modify((row: Notification) => {
+                    row.read_at = readAt;
+                    row.updated_at = readAt;
+                    row.clock = nextClock(row.clock);
+                });
+        });
+    }
+
+    /**
      * Mark all unread notifications as read for current user
      */
     async markAllRead(): Promise<void> {

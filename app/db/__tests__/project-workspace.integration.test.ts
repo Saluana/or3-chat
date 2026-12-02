@@ -1324,7 +1324,7 @@ describe('nonblocking project memory classification', () => {
         await new Promise(resolve => setTimeout(resolve, 50));
         expect(await db.posts.get(saved.row.id)).toEqual(saved.row);
     });
-    it.each(['perplexity/pplx-decider-v1.2', 'perplexity/pplx-decider-v1.2-20261016'])(
+    it.each(['~perplexity/pplx-decider-latest', 'perplexity/pplx-decider-latest', 'perplexity/pplx-decider-v1.2', 'perplexity/pplx-decider-v1.2-20261016'])(
         'saves immediately, bounds owning-chat context, then accepts resolved model %s', async model => {
         const { saved, body, finish } = await start();
         expect(JSON.parse((await db.posts.get(saved.row.id))!.content).kind).toBe('fact');
@@ -1527,7 +1527,7 @@ describe('automatic project memory capture', () => {
         await captureAutomaticMemories(scope(), 'a', 'auto-chat', 'auto-assistant');
         const gateBody = JSON.parse(fetcher.mock.calls[0]![1].body);
         expect(fetcher.mock.calls[0]![0]).toBe('https://openrouter.ai/api/alpha/decisions');
-        expect(gateBody.model).toBe('perplexity/pplx-decider-v1.2');
+        expect(gateBody.model).toBe('~perplexity/pplx-decider-latest');
         expect(gateBody.state.project).toEqual({ name: 'Atlas', brief: 'Build an accessible team planning app.' });
         expect(gateBody.state.messages.map((message: { text: string }) => message.text)).toEqual([userText, assistantText]);
         const extractionBody = JSON.parse(fetcher.mock.calls[1]![1].body);

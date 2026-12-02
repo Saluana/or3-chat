@@ -1,48 +1,72 @@
 <template>
     <div
         class="notification-item relative flex cursor-pointer gap-3 px-3 py-3 transition-colors"
-        :class="{ 'notification-item--unread': !notification.read_at }"
+        :class="{ 'notification-item--unread': isUnread }"
+        role="button"
+        tabindex="0"
         @click="handleClick"
+        @keydown.enter.self.prevent="handleClick"
+        @keydown.space.self.prevent="handleClick"
     >
-        <!-- Type icon -->
+        <!-- Chat initial, or the notification type icon -->
         <div
             class="notification-type-icon flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-[var(--md-border-radius-small,var(--md-border-radius))] bg-[var(--md-surface-container-high)]"
+            :class="{
+                'notification-type-icon--unread': avatarLetter && isUnread,
+                'text-[var(--md-error)]': isFailure,
+            }"
         >
-            <UIcon :name="typeIcon" class="h-[18px] w-[18px]" />
+            <span v-if="avatarLetter" class="text-xs font-semibold" aria-hidden="true">{{ avatarLetter }}</span>
+            <UIcon v-else :name="typeIcon" class="h-[18px] w-[18px]" />
         </div>
 
         <!-- Content -->
         <div class="min-w-0 flex-1">
-            <div class="flex items-baseline gap-2">
+            <div class="flex items-center gap-2">
                 <div
-                    class="notification-title min-w-0 flex-1 wrap-anywhere text-sm text-[var(--md-on-surface)]"
-                    :class="notification.read_at ? 'font-medium' : 'font-semibold'"
+                    class="notification-title min-w-0 flex-1 truncate text-sm text-[var(--md-on-surface)]"
+                    :class="isUnread ? 'font-semibold' : 'font-medium'"
                 >
-                    {{ notification.title }}
-                </div>
-                <div class="notification-timestamp shrink-0 text-[11px] text-[var(--md-on-surface-variant)]">
-                    {{ formattedTime }}
+                    {{ displayTitle }}
                 </div>
                 <span
-                    v-if="!notification.read_at"
-                    class="notification-unread-indicator h-2 w-2 shrink-0 self-center rounded-full bg-[var(--md-primary)]"
+                    v-if="replyCount > 0"
+                    class="notification-reply-count shrink-0 rounded-full px-1.5 text-[11px] leading-[18px]"
+                    :class="{ 'notification-reply-count--unread': isUnread }"
+                >
+                    {{ replyCount === 1 ? '1 reply' : `${replyCount} replies` }}
+                </span>
+                <span
+                    v-else-if="isUnread"
+                    class="notification-unread-indicator h-2 w-2 shrink-0 rounded-full bg-[var(--md-primary)]"
                 ><span class="sr-only">Unread</span></span>
             </div>
 
             <div
-                v-if="notification.body"
-                class="notification-body mt-0.5 wrap-anywhere text-xs leading-relaxed text-[var(--md-on-surface-variant)]"
+                v-if="isFailure"
+                class="notification-status mt-0.5 text-xs font-medium text-[var(--md-error)]"
             >
-                {{ notification.body }}
+                {{ notification.title }}
             </div>
 
-            <!-- Actions -->
             <div
-                v-if="notification.actions && notification.actions.length > 0"
+                v-if="displayBody"
+                class="notification-body mt-0.5 line-clamp-2 wrap-anywhere text-xs leading-relaxed text-[var(--md-on-surface-variant)]"
+            >
+                {{ displayBody }}
+            </div>
+
+            <div class="notification-timestamp mt-1 text-[11px] text-[var(--md-on-surface-variant)]">
+                {{ formattedTime }}
+            </div>
+
+            <!-- Actions other than opening the chat, which the row itself does -->
+            <div
+                v-if="visibleActions.length > 0"
                 class="notification-actions mt-1.5 flex flex-wrap gap-x-3"
             >
                 <UButton
-                    v-for="action in notification.actions"
+                    v-for="action in visibleActions"
                     :key="action.id"
                     class="theme-btn notification-action-btn h-auto! min-w-0! px-0! py-0.5!"
                     variant="link"
@@ -58,7 +82,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, inject } from 'vue';
+import { computed, ref, inject, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { useIcon } from '~/composables/useIcon';
 import { useHooks } from '~/core/hooks/useHooks';
@@ -67,14 +91,48 @@ import { NOTIFICATION_POPOVER_CLOSE_KEY } from './notification-popover';
 import { getActiveWorkspaceId } from '~/db/client';
 import { getGlobalMultiPaneApi } from '~/utils/multiPaneApi';
 
-const props = defineProps<{
-    notification: Notification;
-    onMarkRead: (id: string) => Promise<void>;
-}>();
+const props = withDefaults(
+    defineProps<{
+        /** Newest notification of the row; a chat's notifications share one row. */
+        notification: Notification;
+        onMarkRead: (id: string) => Promise<void>;
+        /** Current title of the notification's chat, when it has one. */
+        chatTitle?: string;
+        /** Text of the reply this notification announces. */
+        preview?: string;
+        /** Replies announced for this chat. */
+        replyCount?: number;
+        /** Whether any notification in the row is unread. */
+        unread?: boolean;
+    }>(),
+    { chatTitle: undefined, preview: undefined, replyCount: 0, unread: undefined }
+);
+
+const isUnread = computed(() => props.unread ?? !props.notification.read_at);
+const isFailure = computed(
+    () => Boolean(props.chatTitle) && props.notification.type === 'system.warning'
+);
+const displayTitle = computed(() => props.chatTitle || props.notification.title);
+const displayBody = computed(() => props.preview || props.notification.body);
+const avatarLetter = computed(() =>
+    props.chatTitle && props.notification.type === 'ai.message.received'
+        ? Array.from(props.chatTitle.trim())[0]?.toUpperCase()
+        : undefined
+);
+const visibleActions = computed(() =>
+    (props.notification.actions ?? []).filter((action) => {
+        const target = action.target as { threadId?: string; thread_id?: string } | undefined;
+        return !(action.kind === 'navigate' && (target?.threadId || target?.thread_id));
+    })
+);
 
 const router = useRouter();
 const hooks = useHooks();
 const hasMarkedRead = ref(false);
+// A newer notification can take over this chat's row.
+watch(() => props.notification.id, () => {
+    hasMarkedRead.value = false;
+});
 const closePopover = inject<(() => void) | null>(
     NOTIFICATION_POPOVER_CLOSE_KEY,
     null
@@ -120,7 +178,7 @@ const formattedTime = computed(() => {
 });
 
 const markReadOnce = async (): Promise<void> => {
-    if (props.notification.read_at || hasMarkedRead.value) return;
+    if (!isUnread.value || hasMarkedRead.value) return;
     hasMarkedRead.value = true;
     await props.onMarkRead(props.notification.id);
 };
@@ -207,5 +265,20 @@ async function handleActionClick(action: NotificationAction) {
 }
 .notification-item:hover {
     background-color: var(--md-surface-hover);
+}
+.notification-item:focus-visible {
+    outline: 2px solid var(--md-primary);
+    outline-offset: -2px;
+}
+.notification-type-icon--unread {
+    color: var(--md-primary);
+    background-color: color-mix(in srgb, var(--md-primary) 15%, transparent);
+}
+.notification-reply-count {
+    color: var(--md-on-surface-variant);
+}
+.notification-reply-count--unread {
+    color: var(--md-primary);
+    background-color: color-mix(in srgb, var(--md-primary) 15%, transparent);
 }
 </style>

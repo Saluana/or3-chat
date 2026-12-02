@@ -314,7 +314,7 @@ there is no migration, backfill or additional memory store. Automatic capture us
 
 One Decisions choice question classifies a saved reference, on the router of the workspace
 fast model (Dashboard → AI Settings → Fast Model). On OpenRouter the pinned model is
-`perplexity/pplx-decider-v1.2`; on OpenAI it is `gpt-6-luna` through `POST /v1/decisions`,
+`~perplexity/pplx-decider-latest`; on OpenAI it is `gpt-6-luna` through `POST /v1/decisions`,
 which takes the state as JSON text and returns choice probabilities rounded to two places.
 Both use a 0.9 decision threshold. On November 3, 2026, `gpt-6-luna` matched 39/40 labels with
 no false decisions; the one adopted decision it scored 0.78 stays a fact, the conservative outcome,

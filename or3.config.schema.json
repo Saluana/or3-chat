@@ -653,7 +653,7 @@
             "openRouterDecision": {
               "type": "string",
               "maxLength": 128,
-              "pattern": "^[\\w.-]+/[\\w.-]+(?::free)?$",
+              "pattern": "^~?[\\w.-]+/[\\w.-]+(?::free)?$",
               "description": "OpenRouter model ID for decision requests routed through OpenRouter."
             }
           },

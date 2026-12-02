@@ -46,12 +46,14 @@
                 v-if="isExpandable"
                 class="tool-call-expanded-content ml-2 mt-1 min-w-0 space-y-3 border-l-[length:var(--md-border-width-subtle,var(--md-border-width))] border-[var(--md-outline-variant)] py-1 pl-5"
             >
-                <div
+                <component
+                    :is="toolCalls.length > 1 ? 'details' : 'div'"
                     v-for="(call, index) in detailedCalls"
                     :key="call.id || `tool-detail-${index}`"
                     class="tool-call-detail min-w-0 text-xs"
+                    @toggle="onToggle"
                 >
-                    <div v-if="toolCalls.length > 1" class="flex min-w-0 items-center gap-2">
+                    <summary v-if="toolCalls.length > 1" class="flex min-w-0 cursor-pointer items-center gap-2">
                         <UIcon
                             :name="iconForCall(call)"
                             class="size-3.5 shrink-0 text-[var(--md-on-surface-variant)]"
@@ -61,8 +63,7 @@
                         >
                             {{ toolLabel(call) }}
                         </span>
-                    </div>
-                    <details class="ml-5 mt-1"><summary class="cursor-pointer">Technical details</summary>
+                    </summary>
                     <code v-if="call.name !== toolLabel(call)" class="text-xs opacity-60">{{ call.name }}</code>
                     <pre
                         v-if="call.args"
@@ -79,8 +80,7 @@
                         class="tool-call-detail-value ml-5 mt-1 max-h-56 max-w-full overflow-auto whitespace-pre-wrap break-all font-sans text-xs leading-5 text-[var(--md-error)]"
                         >{{ call.error }}</pre
                     >
-                    </details>
-                </div>
+                </component>
             </div>
         </component>
         <div v-if="sources.length" class="mt-1 flex max-w-full flex-wrap items-center gap-2">

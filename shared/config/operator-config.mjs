@@ -278,7 +278,7 @@ field('chat.generation.maxRequestBodyMiB', integer(1, 1024));
 fields.get('ai.defaultModels.openRouterDecision').schema = {
     type: 'string',
     maxLength: 128,
-    pattern: String.raw`^[\w.-]+/[\w.-]+(?::free)?$`,
+    pattern: String.raw`^~?[\w.-]+/[\w.-]+(?::free)?$`,
 };
 fields.get('ai.defaultModels.fast').schema = {
     type: 'string',

@@ -100,7 +100,7 @@ describe('NotificationItem', () => {
         notification.actions = [{ id: 'open', label: 'Open chat', kind: 'navigate', target: { threadId: 'private-thread' }, data: { workspaceId: 'origin-workspace' } }];
         const wrapper = mount(NotificationItem, { props: { notification, onMarkRead: mark }, global: { stubs: { UButton: UButtonStub, UIcon: UIconStub } } });
         try {
-            await wrapper.find('button').trigger('click');
+            await wrapper.trigger('click');
             expect(select).not.toHaveBeenCalled(); expect(pushMock).not.toHaveBeenCalled();
             expect(mark).not.toHaveBeenCalled();
         } finally { wrapper.unmount(); setGlobalMultiPaneApi(api); setActiveWorkspaceDb(previous); evictWorkspaceDb(workspace); await Dexie.delete(`or3-db-${workspace}`); }

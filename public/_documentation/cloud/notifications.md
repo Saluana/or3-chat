@@ -47,10 +47,12 @@ fallback remains available.
 ### Using the Notification Center
 
 1. **Bell Icon** - Look for the bell (🔔) in the sidebar
-2. **Unread Badge** - Shows count of unread notifications
+2. **Unread Badge** - Shows the unread count, capped at `9+` (the tooltip shows up to `99+`)
 3. **Click to Open** - Opens the notification panel
-4. **Click Notification** - Marks as read and navigates (if applicable)
-5. **Bulk Actions** - "Mark all as read" or "Clear all" buttons
+4. **One Row per Chat** - Chat notifications are grouped under the chat's current title, with a reply count and a preview of the newest reply; a deleted chat shows as "Deleted chat"
+5. **Click Notification** - Marks the row read (every notification for that chat) and navigates (if applicable)
+6. **Opening a Chat** - Showing a chat in any pane, or returning to a tab where it is open, marks that chat's notifications read
+7. **Bulk Actions** - "Mark all as read" or "Clear all" buttons
 
 ### Notification Types
 
@@ -298,6 +300,7 @@ interface NotificationAction {
     unreadCount: Ref<number>,            // Unread count
     loading: Ref<boolean>,               // Loading state
     markRead: (id: string) => Promise<void>,
+    markThreadRead: (threadId: string) => Promise<void>,
     markAllRead: () => Promise<void>,
     clearAll: () => Promise<number>,
     push: (payload) => Promise<void>,

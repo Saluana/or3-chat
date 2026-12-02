@@ -233,7 +233,7 @@ defineExpose({ openTabSwitcher });
         var(--or3-workspace-tab-height) + var(--or3-tab-overflow-pad) +
             var(--or3-tab-overflow-pad)
     );
-    padding: 0 6px;
+    padding: 0 12px 0 6px;
     overflow: visible;
 }
 /* The tab strip loads asynchronously. Pin the actions right so they do not

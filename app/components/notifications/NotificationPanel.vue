@@ -41,10 +41,14 @@
 
             <template v-else>
                 <NotificationsNotificationItem
-                    v-for="notification in notifications"
-                    :key="notification.id"
-                    :notification="notification"
-                    :on-mark-read="markRead"
+                    v-for="group in groups"
+                    :key="group.key"
+                    :notification="group.latest"
+                    :unread="group.unread"
+                    :reply-count="group.replyCount"
+                    :chat-title="group.latest.thread_id ? chatTitles.get(group.latest.thread_id) : undefined"
+                    :preview="previewFor(group.latest)"
+                    :on-mark-read="() => markGroupRead(group)"
                 />
             </template>
         </div>
@@ -52,12 +56,10 @@
         <!-- Footer: clear all, confirmed in place -->
         <div
             v-if="notifications.length > 0"
-            class="notification-panel-footer flex min-h-11 items-center justify-between gap-2 px-3 py-1.5"
+            class="notification-panel-footer flex min-h-11 items-center gap-2 px-3 py-1.5"
+            :class="showClearConfirm ? 'justify-between' : 'justify-end'"
         >
             <template v-if="!showClearConfirm">
-                <span class="text-xs text-[var(--md-on-surface-variant)]">
-                    {{ notifications.length }} {{ notifications.length === 1 ? 'notification' : 'notifications' }}
-                </span>
                 <UButton
                     v-bind="clearAllButtonProps"
                     @click="showClearConfirm = true"
@@ -83,7 +85,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
+import { getDb } from '~/db/client';
+import type { Notification } from '~/db/schema';
 import { useIcon } from '~/composables/useIcon';
 import { useNotifications } from '~/composables/notifications/useNotifications';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
@@ -92,8 +96,90 @@ const iconBell = useIcon('notification.bell');
 const iconTrash = useIcon('ui.trash');
 const iconCheck = useIcon('ui.check');
 
-const { notifications, unreadCount, loading, markRead, markAllRead, clearAll } =
+const { notifications, unreadCount, loading, markRead, markThreadRead, markAllRead, clearAll } =
     useNotifications();
+
+interface NotificationGroup {
+    key: string;
+    /** Newest notification; the list arrives newest first. */
+    latest: Notification;
+    unread: boolean;
+    replyCount: number;
+}
+
+// One row per chat; notifications without a chat stay separate.
+const groups = computed(() => {
+    const byKey = new Map<string, NotificationGroup>();
+    for (const n of notifications.value) {
+        const key = n.thread_id ? `thread:${n.thread_id}` : n.id;
+        let group = byKey.get(key);
+        if (!group) {
+            group = { key, latest: n, unread: false, replyCount: 0 };
+            byKey.set(key, group);
+        }
+        if (!n.read_at) group.unread = true;
+        if (n.type === 'ai.message.received') group.replyCount++;
+    }
+    return [...byKey.values()];
+});
+
+function replyMessageId(n: Notification): string | undefined {
+    if (n.type !== 'ai.message.received') return undefined;
+    const id = n.actions?.find((a) => a.kind === 'navigate')?.data?.messageId;
+    return typeof id === 'string' ? id : undefined;
+}
+
+function messagePreview(data: unknown): string {
+    const content = (data as { content?: unknown } | null)?.content;
+    const text = typeof content === 'string'
+        ? content
+        : Array.isArray(content)
+            ? content.map((part) => (part?.type === 'text' && typeof part.text === 'string' ? part.text : '')).join(' ')
+            : '';
+    return text.replace(/^#{1,6}\s.*$/gm, '').replace(/[#*_`>|~]+/g, '').replace(/\s+/g, ' ').trim().slice(0, 200);
+}
+
+// Chat names and reply text are read when shown, so renames and deletions stay current.
+const chatTitles = ref(new Map<string, string>());
+const previews = ref(new Map<string, string>());
+let lookupToken = 0;
+
+watch(groups, async (list) => {
+    const token = ++lookupToken;
+    const threadIds = [...new Set(list.flatMap((g) => g.latest.thread_id ?? []))];
+    const messageIds = list.flatMap((g) => replyMessageId(g.latest) ?? []);
+    if (!threadIds.length && !messageIds.length) return;
+    try {
+        const db = getDb();
+        const [threads, messages] = await Promise.all([
+            db.threads.bulkGet(threadIds),
+            db.messages.bulkGet(messageIds),
+        ]);
+        if (token !== lookupToken) return;
+        chatTitles.value = new Map(threadIds.map((id, i) => {
+            const thread = threads[i];
+            if (!thread || thread.deleted) return [id, 'Deleted chat'];
+            return [id, thread.title?.trim() || 'Untitled chat'];
+        }));
+        previews.value = new Map(messageIds.flatMap((id, i) => {
+            const message = messages[i];
+            const text = message && !message.deleted ? messagePreview(message.data) : '';
+            return text ? [[id, text] as [string, string]] : [];
+        }));
+    } catch (err) {
+        console.error('[NotificationPanel] Failed to load chat details:', err);
+    }
+}, { immediate: true });
+
+function previewFor(n: Notification): string | undefined {
+    const id = replyMessageId(n);
+    return id ? previews.value.get(id) : undefined;
+}
+
+async function markGroupRead(group: NotificationGroup): Promise<void> {
+    if (group.latest.thread_id) await markThreadRead(group.latest.thread_id);
+    else await markRead(group.latest.id);
+}
 
 const showClearConfirm = ref(false);
 

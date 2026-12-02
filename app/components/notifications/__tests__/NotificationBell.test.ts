@@ -64,7 +64,7 @@ describe('NotificationBell', () => {
         expect(wrapper.find('[aria-label="0 unread notifications"]').exists()).toBe(false);
     });
 
-    it('caps badge at 99+ and updates tooltip', () => {
+    it('caps badge at 9+ and keeps the full cap in the tooltip', () => {
         unreadCountRef.value = 120;
         const wrapper = mount(NotificationBell, {
             global: {
@@ -80,7 +80,7 @@ describe('NotificationBell', () => {
 
         const tooltip = wrapper.find('[data-tooltip]');
         expect(tooltip.attributes('data-tooltip')).toBe('Notifications (99+ unread)');
-        expect(wrapper.text()).toContain('99+');
+        expect(wrapper.find('.notification-badge').text()).toBe('9+');
     });
 
     it('uses the compact icon size when placed in workspace chrome', () => {

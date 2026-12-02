@@ -13,17 +13,19 @@
                 :class="['notification-bell-btn', baseButtonClass, buttonClass]"
             >
                 <template #default>
-                    <span class="flex flex-col items-center gap-1 w-full relative">
-                        <UIcon
-                            :name="iconBell"
-                            :class="compact ? 'h-5 w-5' : 'h-[24px] w-[24px]'"
-                        />
-                        <span
-                            v-if="unreadCount > 0"
-                            class="absolute -top-1 -right-1 bg-[var(--md-error)] text-[var(--md-on-error)] rounded-full min-w-[16px] h-[16px] flex items-center justify-center text-[10px] font-bold px-1 notification-badge"
-                            :aria-label="`${unreadCount} unread notifications`"
-                        >
-                            {{ unreadCount > 99 ? '99+' : unreadCount }}
+                    <span class="flex w-full items-center justify-center">
+                        <span class="relative inline-flex">
+                            <UIcon
+                                :name="iconBell"
+                                :class="compact ? 'h-5 w-5' : 'h-[24px] w-[24px]'"
+                            />
+                            <span
+                                v-if="unreadCount > 0"
+                                class="notification-badge absolute -top-1 -right-1.5 flex h-[15px] min-w-[15px] items-center justify-center rounded-full px-1 text-[10px] font-semibold leading-none"
+                                :aria-label="`${unreadCount} unread notifications`"
+                            >
+                                {{ unreadCount > 9 ? '9+' : unreadCount }}
+                            </span>
                         </span>
                     </span>
                 </template>
@@ -117,3 +119,13 @@ const baseButtonClass = computed(() =>
     props.buttonProps ? 'relative' : 'relative w-[48px] h-[48px] !p-0'
 );
 </script>
+
+<style scoped>
+/* Accent, not error: unread replies are good news. The ring separates the
+   badge from the bell on any button background. */
+.notification-badge {
+    color: var(--md-on-primary);
+    background: var(--md-primary);
+    box-shadow: 0 0 0 2px var(--md-surface);
+}
+</style>
