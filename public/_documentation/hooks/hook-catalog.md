@@ -335,6 +335,8 @@ Admin hooks run on the server admin engine (`event.context.adminHooks`, see `ser
 | `admin.workspace:action:created`     | action | `[{ workspaceId: string; name: string; ownerUserId: string; createdBy: { kind: 'super_admin' \| 'workspace_admin'; id: string } }]` | — |
 | `admin.workspace:action:deleted`     | action | `[{ workspaceId: string; deletedBy: { kind: 'super_admin' \| 'workspace_admin'; id: string } }]` | — |
 
+Server Nitro plugins can subscribe to `auth.invite:action:created` after a signup or workspace invitation is saved. See [Invite email delivery](/documentation/hooks/reference#invite-email-delivery) for payloads, origin configuration, and a sender example.
+
 Nitro webhook events fire on `nitroApp.hooks` via `emitWebhookSystemHook` and feed the webhook dispatcher (see `server/utils/webhooks/event-bridge.ts`):
 
 -   `sync:action:error` — `[{ message?: string } & Record<string, unknown>]`

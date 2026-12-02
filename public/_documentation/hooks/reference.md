@@ -228,3 +228,37 @@ context.hooks.onAction('ai.document.edit:action:reviewed', review => {
     }
 });
 ```
+
+## Invite email delivery
+
+A server integration can subscribe to `auth.invite:action:created` in a Nitro plugin. OR3 emits it once per successful invite creation when a public origin is configured. A signup invitation creates access to a new private workspace. A workspace invitation grants the specified role in an existing workspace.
+
+| Field | Meaning |
+| --- | --- |
+| `kind` | `signup` or `workspace` |
+| `inviteId` | Persisted invitation ID. Use it as the email provider’s idempotency key when retrying. |
+| `email` | Normalized recipient address |
+| `inviteUrl` | Absolute redemption URL containing the invitation credential. Keep it out of logs and telemetry. |
+| `expiresAt` | Expiration as Unix epoch milliseconds for both invite kinds |
+| `workspaceId`, `role` | Present only for workspace invites. The role is `owner`, `editor`, or `viewer`. |
+
+For example, place this in `server/plugins/invite-email.ts` in a source deployment. Supply `sendInviteEmail` using your provider’s server SDK or a mail queue.
+
+```ts
+import { sendInviteEmail } from '../utils/mail';
+
+export default defineNitroPlugin(app => {
+    app.hooks.hook('auth.invite:action:created', async invite => {
+        await sendInviteEmail({
+            to: invite.email,
+            subject: invite.kind === 'workspace' ? 'Join your team workspace' : 'Create your account',
+            text: `Accept your invitation: ${invite.inviteUrl}`,
+            idempotencyKey: invite.inviteId,
+        });
+    });
+});
+```
+
+Managed public deployments use `https://` plus `OR3_PUBLIC_DOMAIN`. For a source deployment or an override, set `OR3_INVITE_PUBLIC_ORIGIN` to your app’s HTTPS origin, such as `https://chat.example.com`. HTTP is supported for local development on loopback. OR3 skips delivery when the origin is missing or invalid. Manual invite links remain available.
+
+The create endpoint awaits the hook. A listener failure leaves the saved invite valid and the creation response successful. Delivery is best effort. For retries across server restarts, enqueue the email in the listener and let your queue handle delivery. This credential-bearing event is available to server Nitro plugins only.
