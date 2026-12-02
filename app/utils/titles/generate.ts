@@ -74,7 +74,11 @@ export async function generateAutomaticTitle(db: Or3DB, target: TitleTarget): Pr
             if (documentUpdate && JSON.stringify(current) !== JSON.stringify(snapshot)) return false;
             if (target.sourceMessageId) {
                 const source = await db.messages.get(target.sourceMessageId);
-                if (!source || source.deleted || source.thread_id !== target.id || source.role !== 'user' || source.data?.content !== target.content) title = null;
+                const data = source?.data;
+                if (!source || source.deleted || source.thread_id !== target.id || source.role !== 'user'
+                    || !data || typeof data !== 'object' || !('content' in data) || data.content !== target.content) {
+                    title = null;
+                }
             }
             const next = { ...(documentUpdate?.row ?? current), ...(title ? { title: documentUpdate?.row.title ?? title } : {}),
                 title_source: title ? 'generated' as const : 'failed' as const,
