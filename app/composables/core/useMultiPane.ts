@@ -368,7 +368,7 @@ export function useMultiPane(
         // changes. Keep one owned observer per distinct open conversation so
         // an idle pane retains its history objects during neighboring writes.
         const HISTORY_RESAMPLE_INTERVAL_MS = 2000;
-        type HistoryObserver = { subscription?: Subscription; retry?: ReturnType<typeof setTimeout>; timer?: ReturnType<typeof setTimeout>; cancelWait?: () => void; lastStart?: number; starts: number; allowImmediate?: boolean; failures: number; active?: Promise<MultiPaneMessage[]>; generation: number };
+        type HistoryObserver = { subscription?: Subscription; retry?: ReturnType<typeof setTimeout>; timer?: ReturnType<typeof setTimeout>; cancelWait?: () => void; lastStart?: number; allowImmediate?: boolean; failures: number; active?: Promise<MultiPaneMessage[]>; generation: number };
         const histories = new Map<string, HistoryObserver>();
         const releaseObserver = (observer: HistoryObserver) => {
             observer.generation++;
@@ -399,7 +399,7 @@ export function useMultiPane(
                 }
                 for (const id of ids) {
                     if (histories.has(id)) continue;
-                    const observer: HistoryObserver = { failures: 0, starts: 0, generation: 0 };
+                    const observer: HistoryObserver = { failures: 0, generation: 0 };
                     histories.set(id, observer);
                     const subscribe = () => {
                         if (histories.get(id) !== observer || getDb() !== db) return;
@@ -413,8 +413,8 @@ export function useMultiPane(
                             if (generation !== observer.generation || histories.get(id) !== observer || getDb() !== db) return [];
                             const now = performance.now();
                             const elapsed = observer.lastStart === undefined ? Infinity : Math.max(0, now - observer.lastStart);
-                            const delay = observer.starts < 2 || observer.allowImmediate ? 0 : Math.max(0, HISTORY_RESAMPLE_INTERVAL_MS - elapsed);
-                            observer.allowImmediate = !delay && observer.starts >= 1 && elapsed >= HISTORY_RESAMPLE_INTERVAL_MS;
+                            const delay = observer.allowImmediate ? 0 : Math.max(0, HISTORY_RESAMPLE_INTERVAL_MS - elapsed);
+                            observer.allowImmediate = !delay && observer.lastStart !== undefined && elapsed >= HISTORY_RESAMPLE_INTERVAL_MS;
                             if (delay) {
                                 const proceed = await new Promise<boolean>(resolve => {
                                     observer.cancelWait = () => { clearTimeout(observer.timer); observer.timer = undefined; observer.cancelWait = undefined; resolve(false); };
@@ -423,8 +423,7 @@ export function useMultiPane(
                                 if (!proceed) return [];
                             }
                             if (generation !== observer.generation || histories.get(id) !== observer || getDb() !== db) return [];
-                            observer.lastStart = performance.now();
-                            observer.starts++;
+                            if (observer.lastStart !== undefined) observer.lastStart = performance.now();
                             const active = loadMessagesInDb(id, db);
                             observer.active = active;
                             try { return await active; }
@@ -432,6 +431,12 @@ export function useMultiPane(
                         }).subscribe({
                         next: messages => {
                             if (histories.get(id) !== observer || getDb() !== db) return;
+                            // Initial scans can be invalidated before Dexie publishes any history.
+                            // Start the burst window only once the pane has a snapshot to display.
+                            if (observer.lastStart === undefined) {
+                                observer.lastStart = performance.now();
+                                observer.allowImmediate = true;
+                            }
                             observer.failures = 0;
                             for (const pane of panes.value) {
                                 if (pane.mode === 'chat' && pane.threadId === id) pane.messages = markRaw(messages);
@@ -442,7 +447,6 @@ export function useMultiPane(
                             observer.generation++;
                             observer.cancelWait?.();
                             observer.subscription?.unsubscribe();
-                            observer.starts = 0;
                             observer.lastStart = undefined;
                             observer.allowImmediate = false;
                             const delay = Math.min(30_000, 1000 * 2 ** Math.min(observer.failures++, 5));

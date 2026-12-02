@@ -228,6 +228,50 @@ describe('open workspace views receiving synced rows', () => {
         expect(idleUpdates).not.toHaveBeenCalled();
     });
 
+    it('publishes the first visible message when initial workspace reads are invalidated', async () => {
+        const a = `initial-a-${crypto.randomUUID()}`, b = `initial-b-${crypto.randomUUID()}`;
+        workspaces.push(a, b);
+        const oldDb = setActiveWorkspaceDb(a);
+        const row = { id: 'reply', thread_id: 'thread', role: 'assistant', index: 0, created_at: 1,
+            updated_at: 1, deleted: false, clock: 1, data: { content: 'Old' } };
+        await oldDb.messages.put(row);
+        scope = effectScope();
+        const pane = scope.run(() => useMultiPane())!;
+        await pane.setPaneThread(0, 'thread');
+        await vi.waitFor(() => expect(pane.panes.value[0]?.messages[0]?.content).toBe('Old'));
+
+        const db = setActiveWorkspaceDb(b);
+        const seen: string[] = [];
+        scope.run(() => watch(() => pane.panes.value[0]?.messages, messages => {
+            for (const message of messages ?? []) seen.push(String(message.content));
+        }, { flush: 'sync' }));
+        // Hold the first two real snapshots until a committed mutation supersedes each.
+        const prototype = Object.getPrototypeOf(db.messages.toCollection());
+        const toArray = prototype.toArray;
+        const pending: Array<() => void> = [];
+        let scans = 0;
+        vi.spyOn(prototype, 'toArray').mockImplementation(function (this: unknown) {
+            return toArray.call(this).then(async (rows: unknown) => {
+                if (++scans <= 2) await new Promise<void>(resolve => pending.push(resolve));
+                return rows;
+            });
+        });
+        try {
+            await vi.waitFor(() => expect(pending).toHaveLength(1));
+            await db.messages.put({ ...row, id: 'removed', deleted: true });
+            pending[0]!();
+            await vi.waitFor(() => expect(pending).toHaveLength(2));
+            await db.messages.put({ ...row, data: { content: 'First' } });
+            await oldDb.messages.update('reply', { data: { content: 'Stale' } });
+            pending[1]!();
+            await vi.waitFor(() => expect(pane.panes.value[0]?.messages[0]?.content).toBe('First'));
+            expect(seen).not.toContain('Old');
+            expect(seen).not.toContain('Stale');
+        } finally {
+            for (const release of pending) release();
+        }
+    });
+
     it('refreshes an open conversation from user/assistant writes, edits and deletes, then releases the old workspace and scope', async () => {
         const idA = `chat-sync-a-${crypto.randomUUID()}`;
         const idB = `chat-sync-b-${crypto.randomUUID()}`;
