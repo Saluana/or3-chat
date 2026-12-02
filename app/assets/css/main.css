@@ -82,6 +82,14 @@
 	--md-dialog-backdrop: #0f172a38;
 }
 
+/* A dialog that fills a phone screen needs no scrim, and fading one out
+   behind the closing dialog flashes the page underneath. */
+@media (max-width: 639px) {
+	[data-slot='overlay']:has(+ [data-mobile-fullscreen]) {
+		display: none;
+	}
+}
+
 .font-ps2 {
 	font-family: var(--font-heading,
 			"Press Start 2P",

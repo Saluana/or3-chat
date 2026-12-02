@@ -6,7 +6,7 @@ export type DialogLayout = 'center' | 'workspace' | 'fullscreen' | 'palette';
 // Teleported dialogs live outside the application frame. Safari changes the
 // visual viewport when its keyboard opens without changing 100dvh.
 const useVisibleDialogFrame = createSharedComposable(() => {
-    const frame = shallowRef<{ height: number; top: number; width: number } | null>(null);
+    const frame = shallowRef<{ height: number; top: number; width: number; layoutHeight: number } | null>(null);
     let pending: number | undefined;
     const update = () => {
         pending = undefined;
@@ -14,7 +14,7 @@ const useVisibleDialogFrame = createSharedComposable(() => {
         if (!viewport) return;
         frame.value = Math.abs(viewport.scale - 1) > 0.01 ||
             (Math.abs(viewport.height - innerHeight) < 1 && Math.abs(viewport.offsetTop) < 1)
-            ? null : { height: viewport.height, top: viewport.offsetTop, width: innerWidth };
+            ? null : { height: viewport.height, top: viewport.offsetTop, width: innerWidth, layoutHeight: innerHeight };
     };
     const queue = () => {
         if (pending === undefined) pending = requestAnimationFrame(update);
@@ -38,6 +38,19 @@ export function useDialogViewport(layout: () => DialogLayout) {
         // VisualViewport reports screen pixels, while teleported dialogs
         // inherit the shell's CSS zoom. Convert to their local CSS units.
         const localPixels = (value: number) => `calc(${value}px / var(--app-ui-zoom, 1)) !important`;
+        if (fullscreen && kind === 'palette') {
+            // Keep the phone palette at full height: the keyboard covers the
+            // bottom of its results instead of shrinking and compacting it.
+            const inset = Math.max(0, visible.layoutHeight - visible.top - visible.height);
+            return {
+                style: {
+                    top: localPixels(visible.top),
+                    translate: 'var(--tw-translate-x, 0) 0 !important',
+                    '--dialog-keyboard-inset': `calc(${inset}px / var(--app-ui-zoom, 1))`,
+                } as CSSProperties,
+                'data-compact-viewport': undefined,
+            };
+        }
         const style: CSSProperties = {
             top: localPixels(fullscreen ? visible.top : kind === 'palette' ? visible.top + 16 : visible.top + visible.height / 2),
             maxHeight: localPixels(available),

@@ -233,7 +233,12 @@ test.describe('iOS keyboard scrolling', () => {
         await openPalette(page);
         const results = page.locator('.or3-palette-results');
         await expect(page.getByRole('option').first()).toBeVisible();
-        await expect.poll(() => results.evaluate(el => el.clientHeight)).toBeLessThan(320);
+        await expect.poll(() => results.evaluate(el => el.clientHeight)).toBeGreaterThan(320);
+        await expect.poll(() => results.evaluate(element => {
+            const style = getComputedStyle(element);
+            const zoom = Number(style.getPropertyValue('--app-ui-zoom')) || 1;
+            return Number.parseFloat(style.paddingBottom) * zoom;
+        })).toBeCloseTo(420);
         await palette(page).evaluate(element => {
             for (const animation of element.closest('[role="dialog"]')!.getAnimations({ subtree: true })) animation.finish();
         });

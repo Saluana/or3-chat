@@ -798,7 +798,7 @@ watch(activeKey, async (key, previous) => {
     .or3-palette-filters { padding: 4px 16px; gap: 6px; }
     .or3-palette-chip { height: 44px; padding-inline: 12px; font-size: 13px; }
     .or3-palette-chip[aria-pressed='true'] { background: var(--md-primary); color: var(--md-on-primary); }
-    .or3-palette-results { padding-bottom: env(safe-area-inset-bottom); }
+    .or3-palette-results { padding-bottom: max(env(safe-area-inset-bottom), var(--dialog-keyboard-inset, 0px)); }
     .or3-palette-listbox > [role='presentation'] { padding: 16px 16px 6px; font-size: 11px; }
     .or3-palette-option { min-height: 64px; margin-inline: 8px; padding: 10px 8px; gap: 12px; }
     .or3-palette-option-icon { width: 32px; height: 32px; }

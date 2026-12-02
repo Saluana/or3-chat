@@ -17,7 +17,7 @@ const useDialogOpener = createSharedComposable(() => {
 });
 
 /** Controlled dialogs have no DialogTrigger for Reka to restore focus to. */
-type DialogContent = NonNullable<ModalProps['content']> & HTMLAttributes & { 'data-compact-viewport'?: string };
+type DialogContent = NonNullable<ModalProps['content']> & HTMLAttributes & { 'data-compact-viewport'?: string; 'data-mobile-fullscreen'?: string };
 
 export function useDialogFocus(
     options: () => DialogContent | undefined = () => undefined,
@@ -36,6 +36,8 @@ export function useDialogFocus(
     return computed<DialogContent>(() => ({
         ...options(),
         ...viewport.value,
+        // Non-center layouts fill phone screens; main.css drops their backdrop there.
+        'data-mobile-fullscreen': layout() === 'center' ? undefined : '',
         style: [options()?.style, viewport.value.style],
         onOpenAutoFocus(event: Event) {
             const pointer = pointerOpener.value;
