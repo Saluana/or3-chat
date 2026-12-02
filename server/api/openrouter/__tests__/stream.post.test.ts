@@ -6,7 +6,7 @@ import { checkAndRecordLlmRequest } from '../../../utils/llm/rate-limiter';
 import { isSsrAuthEnabled } from '../../../utils/auth/is-ssr-auth-enabled';
 import type { ToolDefinition } from '~/utils/chat/types';
 import { registerServerTool, unregisterServerTool } from '../../../utils/chat/tool-registry';
-import { clearOpenRouterModelCache } from '../../../utils/chat/context-admission';
+import { clearOpenRouterModelCache, resolveServerContextPolicy } from '../../../utils/chat/context-admission';
 import { estimateChatRequest } from '~~/shared/chat/context-budget';
 import { countTokensApprox } from '~/utils/chat/tokens';
 
@@ -227,6 +227,38 @@ describe('POST /api/openrouter/stream credential authorization', () => {
                 })
             )
         );
+    });
+
+    it('reuses live capacity across model switches within the same credential and endpoint', async () => {
+        const request = (model: string, key = 'fixture-a', url = 'https://router.example/v1') =>
+            resolveServerContextPolicy({ model, messages: [], _context: { version: 1 } }, key, url);
+        await request('test/model');
+        await request('unrelated/model:online');
+        expect(catalogBoundary.calls).toBe(1);
+        await request('test/model', 'fixture-b');
+        await request('test/model', 'fixture-a', 'https://second.example/v1');
+        expect(catalogBoundary.calls).toBe(3);
+        await request('unrelated/model');
+        expect(catalogBoundary.calls).toBe(3);
+        await expect(request('new/model')).rejects.toBeDefined();
+        await expect(request('new/model')).rejects.toBeDefined();
+        expect(catalogBoundary.calls).toBe(5);
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 301_000);
+        try {
+            catalogBoundary.capacity = 8000;
+            expect((await request('test/model'))?.model.context_length).toBe(8000);
+            expect(catalogBoundary.calls).toBe(6);
+        } finally { clock.mockRestore(); }
+    });
+
+    it('uses the direct OpenAI catalog once when switching between authorized direct models', async () => {
+        const list = vi.fn(async () => Response.json({ data: [{ id: 'gpt-6-luna' }, { id: 'gpt-6.1-sol' }] }));
+        vi.stubGlobal('fetch', list);
+        for (const model of ['@openai/gpt-6-luna', '@openai/gpt-6.1-sol', '@openai/gpt-6-luna']) {
+            const policy = await resolveServerContextPolicy({ model, messages: [], _context: { version: 1 } }, 'fixture');
+            expect(policy?.model.context_length).toBeGreaterThan(0);
+        }
+        expect(list).toHaveBeenCalledTimes(1);
     });
 
     it('rejects an oversized native envelope using independent catalog capacity instead of forged client facts', async () => {

@@ -66,6 +66,8 @@ provider dispatch or durable job admission. Direct OpenRouter requests omit
 the envelope. Callers without a captured policy retain their legacy contract;
 the unbound native continuation helper rejects missing policy explicitly.
 
+The server reuses positive capacity lookups for up to five minutes, scoped to the provider, endpoint, and API credential. Switching models can reuse the same catalog. A missing model triggers a fresh lookup.
+
 That catalog lookup retries connection errors for at most about 10 seconds and
 is abandoned after 15 seconds. An unreachable catalog is a provider outage
 (`ERR_PROVIDER`, HTTP 502), not `model_metadata_unavailable`. Browser catalog

@@ -141,7 +141,7 @@ describe('mention freshness', () => {
         } }>).find(extension => extension.name === 'mention')!;
         const search = (query: string) => mention.options.suggestion.items({ query });
         expect((await search('Fresh')).map(item => item.label)).toContain('Fresh title');
-        const scan = vi.spyOn(getDb().threads, 'filter');
+        const scan = vi.spyOn(getDb().threads, 'toArray');
         await getDb().posts.update('doc', { title: 'Renamed title', clock: 2 });
         await useHooks().doAction('db.documents.update:action:after', {} as never);
         await new Promise(resolve => setTimeout(resolve, 250));

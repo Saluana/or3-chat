@@ -16,26 +16,23 @@ import { useRuntimeConfig } from '#imports';
 const CATALOG_DEADLINE_MS = 15_000;
 
 /**
- * A send and its background job each need one model's capacity, but the only
- * source is the full catalog (~840 KB, 0.5–1 s on an idle connection). The
- * catalog differs per API key (account guardrails filter it), so the chosen
- * model is cached per key hash, never shared across keys. Only a found model
- * is cached: a missing one always re-reads the live catalog.
+ * Admission only needs capacity. Keep the most recent catalog's capacity
+ * fields for model switches, and individual selected models for other active
+ * credentials. Missing models always get a fresh lookup.
  */
 const MODEL_CACHE_TTL_MS = 5 * 60_000;
 const MODEL_CACHE_MAX_ENTRIES = 500;
-const modelCache = new Map<string, { at: number; model: OpenRouterModel }>();
+type CatalogCapacity = Pick<OpenRouterModel, 'id' | 'canonical_slug' | 'context_length' | 'top_provider'>;
+const modelCache = new Map<string, { at: number; model: CatalogCapacity }>();
+let lastCatalog: { scope: string; at: number; models: CatalogCapacity[] } | undefined;
 
 /** Test isolation: fixtures that change the catalog between cases must not see an earlier case's model. */
 export function clearOpenRouterModelCache(): void {
     modelCache.clear();
+    lastCatalog = undefined;
 }
 
-function modelCacheKey(apiKey: string, serverURL: string | undefined, lookupId: string): string {
-    return `${createHash('sha256').update(`${serverURL ?? ''}\0${apiKey}`).digest('hex')}\0${lookupId}`;
-}
-
-function findCatalogModel(catalog: readonly OpenRouterModel[], lookupId: string): OpenRouterModel | undefined {
+function findCatalogModel(catalog: readonly CatalogCapacity[], lookupId: string): CatalogCapacity | undefined {
     return catalog.find((candidate) => candidate.id === lookupId)
         ?? catalog.find((candidate) => candidate.canonical_slug === lookupId);
 }
@@ -52,7 +49,7 @@ export class OpenRouterCatalogUnavailableError extends Error {
 }
 
 /** Use one live catalog snapshot for both model choice and context admission. */
-export function contextPolicyFromCatalog(body: Record<string, unknown>, catalog: readonly OpenRouterModel[]): ContextRequestPolicy | undefined {
+export function contextPolicyFromCatalog(body: Record<string, unknown>, catalog: readonly CatalogCapacity[]): ContextRequestPolicy | undefined {
     if (!('_context' in body)) return undefined;
     const envelope = body._context && typeof body._context === 'object' && !Array.isArray(body._context)
         ? body._context as Record<string, unknown> : null;
@@ -82,25 +79,36 @@ export async function resolveServerContextPolicy(body: Record<string, unknown>, 
         (body._context as Record<string, unknown>).version !== 1 || typeof body.model !== 'string' || !Array.isArray(body.messages))
         throw new ChatContextAdmissionError({ ok: false, code: 'model_metadata_unavailable' });
     const openRouter = !isOpenAiModel(body.model);
-    const cacheKey = openRouter ? modelCacheKey(apiKey, serverURL, openRouterCatalogLookupId(body.model)) : '';
-    const cached = openRouter ? modelCache.get(cacheKey) : undefined;
-    if (cached && Date.now() - cached.at < MODEL_CACHE_TTL_MS) return contextPolicyFromCatalog(body, [cached.model]);
-    let catalog;
-    // The model's router supplies its own capacity metadata.
-    try { catalog = !openRouter ? await fetchOpenAiCatalog(apiKey, useRuntimeConfig().openaiBaseUrl, signal)
-        : await fetchOpenRouterCatalog(createOpenRouterClient({ apiKey, serverURL }), signal, { deadlineMs: CATALOG_DEADLINE_MS }); }
-    catch (error) {
-        if (signal?.aborted) throw error;
-        throw new OpenRouterCatalogUnavailableError(error);
+    const endpoint = openRouter ? serverURL : useRuntimeConfig().openaiBaseUrl;
+    const scope = createHash('sha256').update(`${openRouter ? 'openrouter' : 'openai'}\0${endpoint ?? ''}\0${apiKey}`).digest('hex');
+    const lookupId = openRouterCatalogLookupId(body.model);
+    const cacheKey = `${scope}\0${lookupId}`;
+    const freshAfter = Date.now() - MODEL_CACHE_TTL_MS;
+    const cached = modelCache.get(cacheKey);
+    if (cached && cached.at > freshAfter) return contextPolicyFromCatalog(body, [cached.model]);
+    let snapshot = lastCatalog;
+    let model = snapshot?.scope === scope && snapshot.at > freshAfter
+        ? findCatalogModel(snapshot.models, lookupId) : undefined;
+    if (!model) {
+        let catalog;
+        try {
+            catalog = openRouter
+                ? await fetchOpenRouterCatalog(createOpenRouterClient({ apiKey, serverURL }), signal, { deadlineMs: CATALOG_DEADLINE_MS })
+                : await fetchOpenAiCatalog(apiKey, endpoint, signal);
+        } catch (error) {
+            if (signal?.aborted) throw error;
+            throw new OpenRouterCatalogUnavailableError(error);
+        }
+        snapshot = { scope, at: Date.now(), models: catalog.map(({ id, canonical_slug, context_length, top_provider }) =>
+            ({ id, canonical_slug, context_length, top_provider })) };
+        lastCatalog = snapshot;
+        model = findCatalogModel(snapshot.models, lookupId);
     }
-    const policy = contextPolicyFromCatalog(body, catalog);
-    const model = openRouter ? findCatalogModel(catalog, openRouterCatalogLookupId(body.model)) : undefined;
-    if (model) {
-        modelCache.delete(cacheKey);
-        modelCache.set(cacheKey, { at: Date.now(), model });
-        if (modelCache.size > MODEL_CACHE_MAX_ENTRIES) modelCache.delete(modelCache.keys().next().value!);
-    }
-    return policy;
+    if (!model || !snapshot) throw new ChatContextAdmissionError({ ok: false, code: 'model_metadata_unavailable' });
+    modelCache.delete(cacheKey);
+    modelCache.set(cacheKey, { at: snapshot.at, model });
+    if (modelCache.size > MODEL_CACHE_MAX_ENTRIES) modelCache.delete(modelCache.keys().next().value!);
+    return contextPolicyFromCatalog(body, [model]);
 }
 
 export async function admitServerProviderBody(body: Record<string, unknown>, policy: ContextRequestPolicy | undefined,

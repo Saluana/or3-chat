@@ -2,6 +2,8 @@
 
 Setup and operating guide for the default-stack sync backend.
 
+The workspace store uses a user-membership index for workspace lists and default selection. Migration 037 builds this index for existing memberships. A stale active workspace falls back to the earliest live membership.
+
 Managed installations use the fixed profile in [Set up Cloud](/documentation/cloud/setup). The install commands and manual settings below are for editable source deployments; install only the providers your source configuration selects.
 
 ## What It Provides

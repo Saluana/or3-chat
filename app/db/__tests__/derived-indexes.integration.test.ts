@@ -118,16 +118,18 @@ describe('derived index maintenance', () => {
         const stores = Object.fromEntries(schema.tables.map(table => [
             table.name,
             [table.schema.primKey.src, ...table.schema.indexes.map(index => index.src)]
-                .filter(index => index !== 'explorer_item_key').join(','),
+                .filter(index => index !== 'explorer_item_key' && index !== 'summary_message_id').join(','),
         ]));
         schema.close();
         legacy.version(32).stores(stores);
         const doc = docPost('explorer-doc');
         await legacy.table('current_posts').put(doc);
+        const compacted = { id: 'compacted', parent_thread_id: 'parent', branch_mode: 'compacted', summary_message_id: 'summary' };
+        await legacy.table('current_threads').bulkPut([compacted, { id: 'parent', summary_message_id: null }]);
         legacy.close();
 
         const aborted = new Or3DB(name);
-        aborted.version(34).stores({}).upgrade(() => { throw new Error('Abort explorer index upgrade'); });
+        aborted.version(35).stores({}).upgrade(() => { throw new Error('Abort explorer index upgrade'); });
         await expect(aborted.open()).rejects.toThrow('Abort explorer index upgrade');
         aborted.close();
         await legacy.open();
@@ -137,6 +139,8 @@ describe('derived index maintenance', () => {
         const db = new Or3DB(name);
         databases.push(db);
         await db.open();
+        expect(await db.threads.orderBy('summary_message_id').primaryKeys()).toEqual(['compacted']);
+        expect(await db.threads.get('compacted')).toEqual(compacted);
         const key = ['active', 'document', 10, doc.title, doc.id, '', 'full', 1];
         expect(await db.posts.orderBy('explorer_item_key').keys()).toEqual([key]);
         const migrated = await db.posts.get(doc.id);
@@ -230,7 +234,7 @@ describe('derived index maintenance', () => {
         const db = new Or3DB(name);
         databases.push(db);
         await db.open();
-        expect(db.verno).toBe(33);
+        expect(db.verno).toBe(34);
         expect(await db.snapshot_staging.count()).toBe(0);
 
         const storedActive = await db.posts.get('doc-active');
@@ -680,7 +684,7 @@ describe('derived index maintenance', () => {
         const db = new Or3DB(name);
         databases.push(db);
         await db.open();
-        expect(db.verno).toBe(33);
+        expect(db.verno).toBe(34);
         if (sourceVersion >= 18) expect(await db.snapshot_staging.get('__active__')).toEqual(sentinel);
 
         // IDs, revisions, attempts, statuses, and payloads are preserved.

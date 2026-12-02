@@ -84,7 +84,7 @@ async function buildIndex(
  * Provide a reactive, client-side search experience over the OpenRouter model list.
  *
  * Behavior:
- * - Builds (or rebuilds) an Orama index when the catalog changes
+ * - Builds an Orama index when a query needs full-text matching
  * - Debounces queries and maps hits back to `OpenRouterModel` objects
  * - Falls back to substring search when Orama fails or returns empty results
  *
@@ -134,7 +134,14 @@ export function useModelSearch(models: Ref<OpenRouterModel[]>) {
 
     const fallbackSearch = (raw: string) => {
         const terms = raw.toLowerCase().split(/\s+/).filter(Boolean);
-        return models.value.filter(model => terms.every(term => modelSearchText(model).includes(term))).slice(0, policyNumber('workspaceDefaults.search.modelSearchPageSize', 100));
+        const limit = policyNumber('workspaceDefaults.search.modelSearchPageSize', 100);
+        const matches: OpenRouterModel[] = [];
+        for (const model of models.value) {
+            const text = modelSearchText(model);
+            if (terms.every(term => text.includes(term))) matches.push(model);
+            if (matches.length >= limit) break;
+        }
+        return matches;
     };
     async function runSearch(token: number) {
         if (isDisposed() || token !== lastQueryToken) return;
@@ -170,7 +177,11 @@ export function useModelSearch(models: Ref<OpenRouterModel[]>) {
             results.value = named.slice(0, policyNumber('workspaceDefaults.search.modelSearchPageSize', 100));
             return;
         }
-        results.value = fallbackSearch(raw);
+        const literal = fallbackSearch(raw);
+        results.value = literal;
+        // Literal matches already win over full-text matches. Only build the
+        // index when the query actually needs tokenized description search.
+        if (literal.length) return;
         await ensureIndex();
         if (isDisposed() || token !== lastQueryToken || !currentDb) return;
         try {
@@ -190,12 +201,9 @@ export function useModelSearch(models: Ref<OpenRouterModel[]>) {
                     (m: OpenRouterModel | undefined): m is OpenRouterModel =>
                         !!m
                 );
-            const literal = fallbackSearch(raw);
-            results.value = literal.length ? literal : mapped;
+            results.value = mapped;
         } catch (err) {
             if (isDisposed() || token !== lastQueryToken) return;
-            results.value = fallbackSearch(raw);
-
             console.warn(
                 '[useModelSearch] Fallback substring search used:',
                 err
@@ -205,7 +213,6 @@ export function useModelSearch(models: Ref<OpenRouterModel[]>) {
 
     watch(models, () => {
         const token = ++lastQueryToken;
-        void ensureIndex();
         void runSearch(token);
     }, { immediate: true });
 
