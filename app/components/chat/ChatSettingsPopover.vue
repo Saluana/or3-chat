@@ -198,6 +198,11 @@
                     </div>
                     <div v-if="registeredTools.length || chatConnectors.connectors.value.length"
                         class="chat-settings-row-item chat-settings-tools-entry">
+                        <button ref="toolsButton" type="button" class="chat-settings-row-trigger" @click="openTools">
+                            <span class="chat-settings-icon" aria-hidden="true"><UIcon :name="iconToolWrench" class="size-4" /></span>
+                            <span class="chat-settings-row-title">Plugins &amp; Connectors</span>
+                            <UIcon :name="iconChevronRight" class="chat-settings-option-chevron size-4 shrink-0" aria-hidden="true" />
+                        </button>
                         <USwitch class="chat-settings-control chat-settings-tools-master" color="primary" size="sm"
                             aria-label="Use plugins and connectors in this chat"
                             :model-value="(registeredTools.length > 0 && toolPreferences.preferences.value.enabled)
@@ -205,10 +210,6 @@
                             :disabled="connectorControlsDisabled"
                             @update:model-value="toolPreferences.setAllEnabled"
                         />
-                        <button ref="toolsButton" type="button" class="chat-settings-row-trigger" @click="openTools">
-                            <span class="chat-settings-row-title">Plugins &amp; Connectors</span>
-                            <UIcon :name="iconChevronRight" class="chat-settings-option-chevron size-4 shrink-0" aria-hidden="true" />
-                        </button>
                     </div>
                 </div>
             </section>
@@ -1446,16 +1447,24 @@ const modelCatalogButtonProps = computed(() => {
 
 .chat-settings-tools-entry {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    align-items: center;
-}
-
-.chat-settings-tools-master {
-    margin-inline-start: 0.75rem;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    column-gap: 0.875rem;
 }
 
 .chat-settings-tools-entry :deep(.chat-settings-row-trigger) {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-area: 1 / 1 / 2 / -1;
+    grid-template-columns: subgrid;
+}
+
+.chat-settings-tools-entry .chat-settings-option-chevron {
+    grid-column: 4;
+}
+
+/* The switch shares the row grid while staying outside the navigation button. */
+.chat-settings-tools-master {
+    grid-area: 1 / 3;
+    align-self: center;
+    z-index: 1;
 }
 
 :deep(.chat-settings-model-trigger:hover),
