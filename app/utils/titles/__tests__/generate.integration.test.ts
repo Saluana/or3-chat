@@ -131,7 +131,7 @@ describe('automatic title lifecycle', () => {
         db.threads.hook('updating', countWrite);
         const get = vi.spyOn(db.threads, 'get');
         try {
-            const operation = generateAutomaticTitle(db, { type: 'chat', id: row.id, content: topic, sourceMessage: { id: 'measured-user', clock: 1 } });
+            const operation = generateAutomaticTitle(db, { type: 'chat', id: row.id, content: topic, sourceMessageId: 'measured-user' });
             await vi.waitFor(() => expect(fetched).toHaveBeenCalledTimes(1));
             resolve(generated()); await operation;
             expect(get).toHaveBeenCalledTimes(2);
@@ -141,12 +141,24 @@ describe('automatic title lifecycle', () => {
         } finally { get.mockRestore(); sourceRead.mockRestore(); db.threads.hook('updating').unsubscribe(countWrite); }
     });
 
+    it('publishes the chat title when only the source message revision changes', async () => {
+        const db = getDb();
+        const row = await createThreadInDb(db, { title: 'Temporary title', title_source: 'temporary' });
+        await db.messages.add({ id: 'first-user', thread_id: row.id, role: 'user', data: { content: topic },
+            index: 0, created_at: 1, updated_at: 1, clock: 1, deleted: false });
+        const operation = generateAutomaticTitle(db, { type: 'chat', id: row.id, content: topic, sourceMessageId: 'first-user' });
+        await vi.waitFor(() => expect(fetched).toHaveBeenCalledTimes(1));
+        await db.messages.update('first-user', { clock: 2, updated_at: 2 });
+        resolve(generated()); await operation;
+        expect(await db.threads.get(row.id)).toMatchObject({ title: 'Understanding OR3 Plugin Architecture', title_source: 'generated' });
+    });
+
     it.each(['edit', 'delete'] as const)('refuses a stale chat title after a first-message %s', async change => {
         const db = getDb();
         const row = await createThreadInDb(db, { title: 'Temporary title', title_source: 'temporary' });
         await db.messages.add({ id: 'first-user', thread_id: row.id, role: 'user', data: { content: topic },
             index: 0, created_at: 1, updated_at: 1, clock: 1, deleted: false });
-        const operation = generateAutomaticTitle(db, { type: 'chat', id: row.id, content: topic, sourceMessage: { id: 'first-user', clock: 1 } });
+        const operation = generateAutomaticTitle(db, { type: 'chat', id: row.id, content: topic, sourceMessageId: 'first-user' });
         await vi.waitFor(() => expect(fetched).toHaveBeenCalledTimes(1));
         if (change === 'edit') await db.messages.update('first-user', { data: { content: 'An entirely different task' }, clock: 2 });
         else await db.messages.delete('first-user');

@@ -215,7 +215,7 @@ export async function acceptUserTurn(input: {
     if (isMeaningfulTitleInput(persistedUserText) && !rawMessages.value.some(message => message.role === 'user'
         && isMeaningfulTitleInput(typeof message.content === 'string' ? message.content
             : message.content.filter(part => part.type === 'text').map(part => part.text).join(' ')))) void import('~/utils/titles/generate')
-        .then(({ generateAutomaticTitle }) => generateAutomaticTitle(requestScope.originDb, { type: 'chat', id: requestThreadId, content: persistedUserText, sourceMessage: { id: userDbMsg.id, clock: userDbMsg.clock } }))
+        .then(({ generateAutomaticTitle }) => generateAutomaticTitle(requestScope.originDb, { type: 'chat', id: requestThreadId, content: persistedUserText, sourceMessageId: userDbMsg.id }))
         .catch(() => { /* Auxiliary naming cannot reject the primary send. */ });
     requestScope.userMessageId = userDbMsg.id;
     // Show the durable turn even if attachment intake is subsequently stopped.
