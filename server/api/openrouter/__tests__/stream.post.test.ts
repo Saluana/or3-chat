@@ -875,7 +875,7 @@ describe('project memory classification proxy admission', () => {
         expect(await classify(requestEvent())).toMatchObject({ kind: 'decision' });
         const fetcher = vi.mocked(fetch); const req = fetcher.mock.calls[0]![0] as Request;
         expect(req.url).toBe('https://openrouter.ai/api/alpha/decisions');
-        expect((await req.json()).model).toBe('perplexity/pplx-decider-v1.2');
+        expect((await req.json()).model).toBe('~perplexity/pplx-decider-latest');
         fetcher.mockRejectedValueOnce(new Error('secret upstream failure'));
         expect(await classify(requestEvent())).toMatchObject({ kind: 'fact' });
     });
@@ -977,7 +977,7 @@ describe('automatic memory proxy', () => {
         expect(await capture(event())).toEqual({ memories: [] });
         expect(fetcher).toHaveBeenCalledTimes(1);
         const dispatched = JSON.parse((fetcher.mock.calls[0] as unknown as [string, RequestInit])[1].body as string);
-        expect(dispatched.model).toBe('perplexity/pplx-decider-v1.2');
+        expect(dispatched.model).toBe('~perplexity/pplx-decider-latest');
         expect(dispatched.state.project).toEqual({ name: 'Atlas', brief: 'Team planning app.' });
         requireCanMock.mockImplementation(() => { throw forbidden(403); });
         await expect(capture(event())).rejects.toMatchObject({ statusCode: 403 });

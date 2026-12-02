@@ -118,6 +118,32 @@ export default defineNuxtPlugin(() => {
         );
     }
 
+    // A chat's notifications are stale once the user is looking at that chat.
+    async function markThreadNotificationsRead(threadId: string): Promise<void> {
+        try {
+            await new NotificationService(getDb(), hooks, getNotificationUserId())
+                .markThreadRead(threadId);
+        } catch (err) {
+            console.error('[notification-listeners] Failed to mark chat notifications read:', err);
+        }
+    }
+
+    hooks.addAction('ui.pane.thread:action:changed', (payload) => {
+        if (!payload?.newThreadId || document.visibilityState === 'hidden') return;
+        void markThreadNotificationsRead(payload.newThreadId);
+    });
+
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState !== 'visible') return;
+        const panes = getGlobalMultiPaneApi()?.panes?.value;
+        if (!Array.isArray(panes)) return;
+        for (const pane of panes) {
+            if (pane?.mode === 'chat' && pane.threadId) {
+                void markThreadNotificationsRead(pane.threadId);
+            }
+        }
+    });
+
     function shouldDedupe(key: string): boolean {
         const now = Date.now();
         const lastSeen = streamDedupe.get(key);

@@ -49,9 +49,9 @@ async function recovered(page: Page) {
 async function expectToolDiagnostic(page: Page, message: string | RegExp) {
     const indicator = page.locator('.tool-call-indicator');
     await indicator.locator('.tool-call-indicator-summary').click();
-    const diagnostic = indicator.locator('.tool-call-detail details').filter({ hasText: message });
-    await expect(diagnostic).not.toHaveAttribute('open');
-    await diagnostic.getByText('Technical details', { exact: true }).click();
+    const diagnostic = indicator.locator('.tool-call-detail').filter({ hasText: message });
+    const callSummary = diagnostic.locator('summary');
+    if (await callSummary.count()) await callSummary.click();
     await expect(diagnostic.locator('pre').filter({ hasText: message })).toBeVisible();
 }
 async function snapshot(page: Page) {

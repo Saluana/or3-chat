@@ -71,6 +71,8 @@ export interface NotificationsComposable {
     loading: ComputedRef<boolean>;
     /** Mark a notification as read. */
     markRead: (id: string) => Promise<void>;
+    /** Mark every notification for a thread as read. */
+    markThreadRead: (threadId: string) => Promise<void>;
     /** Mark all notifications as read. */
     markAllRead: () => Promise<void>;
     /** Soft delete all notifications. */
@@ -111,6 +113,7 @@ export function useNotifications(): NotificationsComposable {
             unreadCount: computed(() => 0),
             loading: computed(() => false),
             markRead: () => Promise.resolve(),
+            markThreadRead: () => Promise.resolve(),
             markAllRead: () => Promise.resolve(),
             clearAll: () => Promise.resolve(0),
             push: () => Promise.resolve(),
@@ -385,6 +388,10 @@ export function useNotifications(): NotificationsComposable {
         await service.markRead(id);
     };
 
+    const markThreadRead = async (threadId: string): Promise<void> => {
+        await service.markThreadRead(threadId);
+    };
+
     const markAllRead = async (): Promise<void> => {
         await service.markAllRead();
     };
@@ -398,6 +405,7 @@ export function useNotifications(): NotificationsComposable {
         unreadCount: computed(() => unreadCount.value),
         loading: computed(() => loading.value),
         markRead,
+        markThreadRead,
         markAllRead,
         clearAll,
         push,
