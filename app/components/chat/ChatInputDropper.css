@@ -33,8 +33,8 @@ textarea::-webkit-scrollbar-thumb:hover {
 * {
     transition-property: color, background-color, border-color, opacity,
         transform;
-    transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
-    transition-duration: 150ms;
+    transition-timing-function: var(--app-motion-easing-standard, cubic-bezier(0, 0, 0.2, 1));
+    transition-duration: var(--app-motion-duration-fast, 100ms);
 }
 
 /* ProseMirror (TipTap) base styles */

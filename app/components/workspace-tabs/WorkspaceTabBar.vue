@@ -24,7 +24,13 @@
             @keydown="onKeydown"
             @scroll.passive="measureOverflow"
         >
-            <TransitionGroup name="or3-reveal" move-class="workspace-tab-no-move" @before-leave="holdLeavingPosition">
+            <TransitionGroup
+                name="or3-reveal"
+                move-class="workspace-tab-no-move"
+                @before-leave="beginTabLeave"
+                @after-enter="measureOverflow"
+                @after-leave="measureOverflow"
+            >
             <div
                 v-for="(tab, index) in tabs"
                 :key="tab.id"
@@ -183,7 +189,7 @@
 </template>
 
 <script setup lang="ts">
-import { disclosureMotionDuration, holdLeavingPosition } from '~/utils/motion';
+import { disclosureMotionDuration, makeLeavingInert, motionScrollBehavior } from '~/utils/motion';
 import { computed, nextTick, onBeforeUnmount, ref, watch, type ComponentPublicInstance } from 'vue';
 import type { WorkspaceTab, WorkspaceTabStatus } from '~/core/workspace-tabs/types';
 import {
@@ -515,6 +521,12 @@ function finishDrag(pointerId?: number): void {
     window.removeEventListener('pointercancel', onWindowPointerCancel);
 }
 
+/** A closing tab shrinks from its real width, so neighbours slide without overshooting. */
+function beginTabLeave(element: Element) {
+    makeLeavingInert(element);
+    if (element instanceof HTMLElement) element.style.maxWidth = `${element.offsetWidth}px`;
+}
+
 const settlingTabs = new Set<Animation>();
 
 function captureTabSettle() {
@@ -833,12 +845,7 @@ watch(
             element?.scrollIntoView({
                 block: 'nearest',
                 inline: 'nearest',
-                behavior:
-                    typeof window !== 'undefined' &&
-                    typeof window.matchMedia === 'function' &&
-                    window.matchMedia('(prefers-reduced-motion: reduce)').matches
-                        ? 'auto'
-                        : 'smooth',
+                behavior: motionScrollBehavior(),
             });
         });
     },
@@ -965,10 +972,25 @@ watch(
     transition: transform var(--app-motion-duration-fast, 0.14s)
         var(--app-motion-easing-standard, ease);
 }
-.workspace-tab-wrap.or3-reveal-enter-active,
-.workspace-tab-wrap.or3-reveal-leave-active {
-    transition: opacity var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, var(--ease-out)),
-        translate var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, var(--ease-out));
+.workspace-tab-bar > .workspace-tab-wrap.or3-reveal-enter-active,
+.workspace-tab-bar > .workspace-tab-wrap.or3-reveal-leave-active {
+    overflow: hidden;
+    min-width: 0;
+    transition-property: opacity, max-width, margin-inline-start;
+    transition-duration: var(--app-motion-duration-medium, 200ms);
+    transition-timing-function: var(--app-motion-easing-standard, var(--ease-out));
+}
+/* Tabs open and close like browser tabs: the tab grows from or shrinks to
+   nothing in place, so neighbours slide instead of jumping. The gap goes with
+   it, so the strip never measures a tab that is already gone. */
+.workspace-tab-bar > .workspace-tab-wrap.or3-reveal-enter-from,
+.workspace-tab-bar > .workspace-tab-wrap.or3-reveal-leave-to {
+    /* Overrides the closing tab's measured width (see beginTabLeave). */
+    max-width: 0 !important;
+    /* Pulling the start edge keeps the shrinking tab inside the strip. */
+    margin-inline-start: calc(-1 * var(--or3-chrome-item-gap, 0px));
+    opacity: 0;
+    translate: none;
 }
 
 .workspace-tab-wrap.workspace-tab-no-move {

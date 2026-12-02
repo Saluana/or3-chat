@@ -163,6 +163,7 @@
 </template>
 
 <script setup lang="ts">
+import { motionScrollBehavior } from '~/utils/motion';
 import { mentionResultsPerGroup } from './useChatMentions';
 const hoistedUiSearchIcon = useIcon('ui.search');
 const hoistedUiNotesIcon = useIcon('ui.notes');
@@ -352,7 +353,7 @@ function scrollToSelected() {
     if (element) {
         element.scrollIntoView({
             block: 'nearest',
-            behavior: 'smooth',
+            behavior: motionScrollBehavior(),
         });
     }
 }

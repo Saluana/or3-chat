@@ -458,6 +458,7 @@
 </template>
 
 <script setup lang="ts">
+import { motionScrollBehavior } from '~/utils/motion';
 import { describePluginGrant } from '~~/shared/plugins/grant-description';
 import { ADMIN_HEADERS, type ExtensionItem } from '~/composables/admin/useAdminExtensions';
 import { useAdminSession } from '~/composables/admin/useAdminData';
@@ -744,7 +745,7 @@ const plugins = computed(
 const v2Packages = computed(() => pageData.value?.packagePlugins ?? []);
 const chatWorkspaceId = computed(() => getCachedSessionContext()?.workspace?.id ?? null);
 function focusSiteCatalog() {
-    document.getElementById('site-plugin-catalog')?.scrollIntoView({ behavior: 'smooth' });
+    document.getElementById('site-plugin-catalog')?.scrollIntoView({ behavior: motionScrollBehavior() });
     (document.querySelector('#site-plugin-catalog input') as HTMLInputElement | null)?.focus();
 }
 const rolloutPluginId = ref<string | null>(null);

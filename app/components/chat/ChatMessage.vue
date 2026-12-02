@@ -367,7 +367,7 @@
                 </p>
             </div>
             <!-- Editing surface -->
-            <Transition name="or3-fade" @before-leave="makeEditorInert">
+            <Transition name="or3-fade" @before-leave="makeLeavingInert">
             <div
                 v-if="editing"
                 :class="['w-full', `cm-editor-${roleVariant}`]"
@@ -412,6 +412,8 @@
             />
 
             <!-- Desktop actions overlap the border; narrow panes keep them in flow. -->
+            <!-- A streaming reply keeps the row's space but hides its buttons, so
+                 nothing flickers or becomes focusable until the reply is done. -->
             <div
                 v-if="!editing && interactive"
                 role="group"
@@ -422,9 +424,6 @@
                     'cm-actions flex z-10',
                     `cm-actions-${roleVariant}`,
                     props.message.answerVersions && 'cm-actions-versioned',
-                    // A streaming reply keeps the row's space but not its buttons, so
-                    // nothing flickers or becomes focusable until the reply is done.
-
                 ]"
             >
                 <UFieldGroup
@@ -636,10 +635,6 @@
 </template>
 
 <script setup lang="ts">
-function makeEditorInert(element: Element) {
-    (element as HTMLElement).inert = true;
-}
-
 import { policyString } from '~~/shared/config/operator-policy';
 import ChatToolBlock from './tool-cards/ChatToolBlock.vue';
 import ChatToolCardsEnd from './tool-cards/ChatToolCardsEnd.vue';
@@ -654,7 +649,7 @@ import {
     type ComponentPublicInstance,
 } from 'vue';
 import LoadingGenerating from './LoadingGenerating.vue';
-import { disclosureMotionDuration } from '~/utils/motion';
+import { disclosureMotionDuration, makeLeavingInert } from '~/utils/motion';
 import MessageAttachmentsGallery from './MessageAttachmentsGallery.vue';
 import { shallowRef } from 'vue';
 import { useToast } from '#imports';

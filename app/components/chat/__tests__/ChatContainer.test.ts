@@ -763,7 +763,7 @@ describe('ChatContainer', () => {
         await nextTick();
         buttonContainer = wrapper.find('.absolute.bottom-full');
         expect((buttonContainer.element as HTMLElement).style.display).toBe('none');
-        expect((buttonContainer.element as HTMLElement).style.opacity).toBe('0');
+        expect((buttonContainer.get('div').element as HTMLElement).style.opacity).toBe('0');
 
         // Case: Not scrollable (scrollHeight <= clientHeight)
         scroller.vm.$emit('scroll', {
@@ -793,7 +793,7 @@ describe('ChatContainer', () => {
         );
 
         // Check opacity calculation: Math.min(1, 500 / 150) = 1
-        expect(buttonContainer.attributes('style')).toContain('opacity: 1');
+        expect(buttonContainer.get('div').attributes('style')).toContain('opacity: 1');
 
         // Scroll up just a little bit (partial opacity)
         // distanceFromBottom = 75
@@ -806,7 +806,7 @@ describe('ChatContainer', () => {
         await nextTick();
 
         // Opacity: 75 / 150 = 0.5
-        expect(buttonContainer.attributes('style')).toContain('opacity: 0.5');
+        expect(buttonContainer.get('div').attributes('style')).toContain('opacity: 0.5');
     });
 
     it('requests smooth bottom navigation when the button is clicked', async () => {

@@ -73,7 +73,7 @@
                             <!-- Mobile Logout -->
                             <div class="p-2 border-t-[length:var(--md-border-width-subtle,var(--md-border-width,1px))] border-[var(--md-outline-variant)]">
                                 <button
-                                    class="w-full flex items-center gap-3 px-3 py-3 text-sm font-medium rounded-[var(--md-border-radius-small,var(--md-sys-shape-corner-small,4px))] transition-all duration-200 text-[var(--md-sys-color-error)] hover:bg-[var(--md-sys-color-error)]/10 focus:outline-none focus:ring-2 focus:ring-[var(--md-sys-color-error)] focus:ring-offset-2 focus:ring-offset-[var(--md-surface-container)]"
+                                    class="w-full flex items-center gap-3 px-3 py-3 text-sm font-medium rounded-[var(--md-border-radius-small,var(--md-sys-shape-corner-small,4px))] transition-colors text-[var(--md-sys-color-error)] hover:bg-[var(--md-sys-color-error)]/10 focus:outline-none focus:ring-2 focus:ring-[var(--md-sys-color-error)] focus:ring-offset-2 focus:ring-offset-[var(--md-surface-container)]"
                                     @click="handleLogout"
                                 >
                                     <UIcon
@@ -106,7 +106,7 @@
         <aside
             role="navigation"
             aria-label="Admin navigation"
-            class="hidden lg:flex flex-shrink-0 flex-col border-r-[length:var(--md-border-width-subtle,var(--md-border-width,1px))] border-[var(--md-outline-variant)] bg-[var(--md-surface-container)] shadow-[var(--md-elevation-1)] transition-all duration-300 ease-in-out"
+            class="hidden lg:flex flex-shrink-0 flex-col border-r-[length:var(--md-border-width-subtle,var(--md-border-width,1px))] border-[var(--md-outline-variant)] bg-[var(--md-surface-container)] shadow-[var(--md-elevation-1)] transition-[width] duration-200 ease-out"
             :class="isDesktopCollapsed ? 'w-20' : 'w-64'"
         >
             <!-- Desktop Sidebar Header -->
@@ -138,7 +138,7 @@
             <!-- Desktop Logout -->
             <div class="p-2 border-t-[length:var(--md-border-width-subtle,var(--md-border-width,1px))] border-[var(--md-outline-variant)]">
                 <button
-                    class="w-full flex items-center gap-3 px-3 py-2 text-sm font-medium rounded-[var(--md-border-radius-small,var(--md-sys-shape-corner-small,4px))] transition-all duration-200 text-[var(--md-sys-color-error)] hover:bg-[var(--md-sys-color-error)]/10 focus:outline-none focus:ring-2 focus:ring-[var(--md-sys-color-error)] focus:ring-offset-2 focus:ring-offset-[var(--md-surface-container)] group relative"
+                    class="w-full flex items-center gap-3 px-3 py-2 text-sm font-medium rounded-[var(--md-border-radius-small,var(--md-sys-shape-corner-small,4px))] transition-colors text-[var(--md-sys-color-error)] hover:bg-[var(--md-sys-color-error)]/10 focus:outline-none focus:ring-2 focus:ring-[var(--md-sys-color-error)] focus:ring-offset-2 focus:ring-offset-[var(--md-surface-container)] group relative"
                     :class="{ 'justify-center': isDesktopCollapsed }"
                     @click="handleLogout"
                 >

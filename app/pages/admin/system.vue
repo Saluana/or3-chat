@@ -115,6 +115,7 @@
 </template>
 
 <script setup lang="ts">
+import { motionScrollBehavior } from '~/utils/motion';
 import { ADMIN_HEADERS } from '~/composables/admin/useAdminExtensions';
 import { useAdminSystemStatus } from '~/composables/admin/useAdminData';
 import { useServerRestart } from '~/composables/admin/useServerRestart';
@@ -261,7 +262,7 @@ async function runProviderAction(action: {
         await nextTick();
         const resultElement = document.getElementById('provider-action-result');
         resultElement?.focus({ preventScroll: true });
-        resultElement?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        resultElement?.scrollIntoView({ behavior: motionScrollBehavior(), block: 'start' });
     } catch (error: unknown) {
         toast.add({
             title: 'Action failed',

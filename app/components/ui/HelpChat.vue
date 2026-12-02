@@ -1,10 +1,10 @@
 <template>
     <div :class="containerClass">
         <Transition
-            enter-active-class="transition-all duration-300 ease-out"
+            enter-active-class="transition-[opacity,scale] duration-200 ease-out"
             enter-from-class="opacity-0 scale-95"
             enter-to-class="opacity-100 scale-100"
-            leave-active-class="transition-all duration-200 ease-in"
+            leave-active-class="transition-[opacity,scale] duration-200 ease-out"
             leave-from-class="opacity-100 scale-100"
             leave-to-class="opacity-0 scale-95"
         >
@@ -162,10 +162,10 @@
         </Transition>
 
         <Transition
-            enter-active-class="transition-all duration-300 ease-out"
+            enter-active-class="transition-[opacity,scale] duration-200 ease-out"
             enter-from-class="opacity-0 scale-95"
             enter-to-class="opacity-100 scale-100"
-            leave-active-class="transition-all duration-150 ease-in"
+            leave-active-class="transition-[opacity,scale] duration-200 ease-out"
             leave-from-class="opacity-100 scale-100"
             leave-to-class="opacity-0 scale-95"
         >
@@ -186,6 +186,7 @@
 </template>
 
 <script setup lang="ts">
+import { motionScrollBehavior } from '~/utils/motion';
 import { presentError } from '~~/shared/errors';
 import { documentationMarkdownPrefixes, StreamMarkdown, streamMarkdownComponents } from '~/utils/stream-markdown';
 import { openRouterStream } from '~/utils/chat/openrouterStream';
@@ -280,7 +281,7 @@ const containerClass = computed(() =>
 
 const panelClass = computed(() => {
     const base = [
-        'flex flex-col min-h-0 transition-all duration-300 ease-in-out theme-shadow bg-[var(--md-surface)] overflow-hidden',
+        'flex flex-col min-h-0 theme-shadow bg-[var(--md-surface)] overflow-hidden',
     ];
 
     if (isMobile.value) {
@@ -352,7 +353,7 @@ const keyHintText = computed(() =>
 
 // Throttled scroll function to prevent excessive layout recalculations during streaming
 const throttledScrollToBottom = useThrottleFn(
-    (behavior: ScrollBehavior = 'smooth') => {
+    (behavior: ScrollBehavior = motionScrollBehavior()) => {
         if (!import.meta.client) return;
         const container = scrollContainer.value;
         if (!container) return;
@@ -409,7 +410,7 @@ function focusInput() {
     }
 }
 
-function scrollToBottom(behavior: ScrollBehavior = 'smooth') {
+function scrollToBottom(behavior: ScrollBehavior = motionScrollBehavior()) {
     if (!import.meta.client) return;
     const container = scrollContainer.value;
     if (!container) return;
@@ -436,7 +437,7 @@ function trimMessages() {
 
 async function pushMessage(
     msg: HelpChatMessage,
-    behavior: ScrollBehavior = 'smooth'
+    behavior: ScrollBehavior = motionScrollBehavior()
 ) {
     messages.value.push(msg);
     trimMessages();

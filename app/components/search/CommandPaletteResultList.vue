@@ -37,14 +37,13 @@
             </button>
         </div>
 
-        <TransitionGroup
-            tag="ul"
-            name="or3-reveal"
+        <!-- Results update instantly. Each keystroke briefly empties the list,
+             so animating rows would flash it blank between queries. -->
+        <ul
             :id="listboxId"
-            class="or3-palette-listbox relative"
+            class="or3-palette-listbox"
             role="listbox"
             aria-label="Search results"
-            @before-leave="holdLeavingPosition"
         >
             <template v-for="row in resultRows" :key="row.key">
                 <li
@@ -132,7 +131,7 @@
                     <UIcon v-if="!['command', 'tab', 'setting', 'dashboard'].includes(row.result.categoryId)" :name="chevronIcon" class="h-4 w-4 shrink-0 text-[color:var(--md-on-surface-variant)] sm:hidden" aria-hidden="true" />
                 </li>
             </template>
-        </TransitionGroup>
+        </ul>
 
         <!-- Skeleton while the first index warms -->
         <div v-if="showSkeleton" class="space-y-1.5 px-2 py-2 or3-loading-delay">
@@ -177,7 +176,6 @@
 </template>
 
 <script setup lang="ts">
-import { holdLeavingPosition } from '~/utils/motion';
 import { computed } from 'vue';
 import { useIcon } from '~/composables/useIcon';
 import type { PaletteResultGroup } from '~/composables/search/useCommandPalette';

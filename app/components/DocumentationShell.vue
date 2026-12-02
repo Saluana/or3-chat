@@ -268,6 +268,7 @@
 </template>
 
 <script setup lang="ts">
+import { motionScrollBehavior } from '~/utils/motion';
 const hoistedUiMenuIcon = useIcon('ui.menu');
 const hoistedUiCloseIcon = useIcon('ui.close');
 const hoistedUiChevronDownIcon = useIcon('ui.chevron.down');
@@ -906,7 +907,7 @@ function scrollToHeading(id: string) {
     const offset = isMobile.value ? 20 : 28;
     main.scrollTo({
         top: Math.max(0, target - offset),
-        behavior: 'smooth',
+        behavior: motionScrollBehavior(),
     });
     activeTocId.value = id;
 }

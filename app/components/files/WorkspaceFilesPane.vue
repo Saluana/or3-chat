@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { disclosureMotionDuration } from '~/utils/motion';
 import { downloadBlob } from '~/utils/download-blob';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { liveQuery } from 'dexie';
@@ -1302,7 +1303,7 @@ function softenLayoutChange(page: HTMLElement) {
         || (listTier !== undefined && nextListTier !== undefined && nextListTier !== listTier);
     pageTier = nextPageTier;
     listTier = nextListTier;
-    if (changed && !window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+    if (changed && disclosureMotionDuration())
         page.querySelector('.files-content')?.animate([{ opacity: 0.35 }, { opacity: 1 }], { duration: 220, easing: 'ease-out' });
 }
 onMounted(async () => {
@@ -1716,7 +1717,7 @@ onBeforeUnmount(() => { resizeObserver?.disconnect(); disposed = true; generatio
 .files-page[data-compact-preview="true"] { overflow: hidden; }
 .files-inspector { flex: 0 0 320px; width: 320px; min-width: 320px; display: flex; flex-direction: column; min-height: 0; height: 100%; overflow: hidden; border-left: var(--md-border-width-subtle, var(--md-border-width, 1px)) solid var(--md-border-color,var(--md-outline-variant)); background: var(--md-surface); box-shadow: -12px 0 36px rgb(0 0 0 / 4%); }
 .files-inspector-compact { position: absolute; inset: 0; width: 100%; min-width: 0; border-left: 0; }
-.files-inspector-enter-active, .files-inspector-leave-active { transition: flex-basis 240ms var(--app-motion-easing-standard, ease), min-width 240ms var(--app-motion-easing-standard, ease), width 240ms var(--app-motion-easing-standard, ease), opacity 180ms ease, transform 240ms var(--app-motion-easing-standard, ease); }
+.files-inspector-enter-active, .files-inspector-leave-active { transition: flex-basis var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, cubic-bezier(0, 0, 0.2, 1)), min-width var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, cubic-bezier(0, 0, 0.2, 1)), width var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, cubic-bezier(0, 0, 0.2, 1)), opacity var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, cubic-bezier(0, 0, 0.2, 1)), transform var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, cubic-bezier(0, 0, 0.2, 1)); }
 .files-inspector-enter-from, .files-inspector-leave-to { flex-basis: 0; min-width: 0; width: 0; opacity: 0; transform: translateX(1rem); }
 .files-inspector-compact.files-inspector-enter-from, .files-inspector-compact.files-inspector-leave-to { width: 100%; transform: translateX(100%); }
 @container (min-width: 720px) and (max-width: 1119px) {

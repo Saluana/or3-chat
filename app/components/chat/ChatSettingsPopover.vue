@@ -267,7 +267,7 @@
             </nav>
         </div>
         </Transition>
-        <Transition name="chat-settings-view" @before-leave="makeViewInert">
+        <Transition name="chat-settings-view" @before-leave="makeLeavingInert">
         <ChatSettingsModelsPage
             v-if="libraryPage === 'models'"
             :selected-model="selectedModel"
@@ -277,7 +277,7 @@
             @open-detail="openModelDetail"
         />
         </Transition>
-        <Transition name="chat-settings-view" @before-leave="makeViewInert">
+        <Transition name="chat-settings-view" @before-leave="makeLeavingInert">
         <div v-if="libraryPage === 'prompts'" class="chat-settings-prompt-view">
             <ChatSettingsPromptsPage
             :prompts="prompts"
@@ -293,7 +293,7 @@
         </p>
         </div>
         </Transition>
-        <Transition name="chat-settings-view" @before-leave="makeViewInert">
+        <Transition name="chat-settings-view" @before-leave="makeLeavingInert">
         <div v-if="toolsView && !activeGroup && !activeConnector" class="chat-settings-body">
             <!-- Tool categories open a dedicated view with one scroll area. -->
             <section
@@ -407,7 +407,7 @@
             </section>
         </div>
         </Transition>
-        <Transition name="chat-settings-view" @before-leave="makeViewInert">
+        <Transition name="chat-settings-view" @before-leave="makeLeavingInert">
         <div v-if="activeConnector" class="chat-settings-body">
             <p v-if="chatConnectors.error.value" role="alert" class="m-0 text-xs text-error">{{ chatConnectors.error.value }}</p>
             <div class="chat-settings-group">
@@ -446,7 +446,7 @@
             </section>
         </div>
         </Transition>
-        <Transition name="chat-settings-view" @before-leave="makeViewInert">
+        <Transition name="chat-settings-view" @before-leave="makeLeavingInert">
         <div v-if="activeGroup" class="chat-settings-body">
             <div class="chat-settings-bulk-row">
                 <div class="chat-settings-row-copy">
@@ -531,6 +531,7 @@
 </template>
 
 <script setup lang="ts">
+import { makeLeavingInert } from '~/utils/motion';
 import ChatMemorySettings from './ChatMemorySettings.vue';
 import { isMicrosoftLearn, microsoftLearn } from '~/utils/connectors/preset';
 import { connectorStatusBadge, savedSignInsFirst } from '~/components/connectors/connector-status';
@@ -707,9 +708,6 @@ const toolsButton = ref<HTMLButtonElement | null>(null);
 const activeCategory = ref<string | null>(null);
 const navigatingBack = ref(false);
 
-function makeViewInert(element: Element) {
-    (element as HTMLElement).inert = true;
-}
 const activeGroup = computed(() =>
     groupedToolCategories.value.find(
         (group) => group.category === activeCategory.value

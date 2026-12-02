@@ -285,7 +285,7 @@
     height: 100%;
     border-radius: inherit;
     background: var(--md-primary);
-    transition: width max(180ms, var(--app-motion-duration-medium, 180ms))
+    transition: width var(--app-motion-duration-medium, 200ms)
         var(--app-motion-easing-standard, ease);
 }
 .review-bar-actions {
@@ -519,11 +519,11 @@
     border-radius: var(--md-border-radius);
     background: color-mix(in oklab, var(--md-surface), transparent 2%);
     transition:
-        border-color max(180ms, var(--app-motion-duration-medium, 180ms))
+        border-color var(--app-motion-duration-medium, 200ms)
             var(--app-motion-easing-standard, ease),
-        background-color max(180ms, var(--app-motion-duration-medium, 180ms))
+        background-color var(--app-motion-duration-medium, 200ms)
             var(--app-motion-easing-standard, ease),
-        box-shadow max(180ms, var(--app-motion-duration-medium, 180ms))
+        box-shadow var(--app-motion-duration-medium, 200ms)
             var(--app-motion-easing-standard, ease);
 }
 .quick-action-row:hover:not(.is-editing) {

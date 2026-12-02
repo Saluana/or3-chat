@@ -126,16 +126,22 @@
             >
                 <Transition name="or3-fade">
                 <div v-show="scrollToBottomVisible"
-                    class="absolute bottom-full left-0 right-0 mb-2 flex justify-center pointer-events-none transition-opacity duration-200"
-                    :style="{ opacity: scrollToBottomVisible ? scrollToBottomOpacity : 0 }"
+                    class="absolute bottom-full left-0 right-0 mb-2 flex justify-center pointer-events-none"
                     :inert="!scrollToBottomVisible"
                 >
-                    <UButton
-                        v-bind="scrollToBottomButtonProps"
-                        @click="scrollToBottom"
-                        class="chat-scroll-to-bottom"
-                        :class="{ 'pointer-events-auto': scrollToBottomVisible }"
-                    />
+                    <!-- The distance fade lives on an inner layer so it cannot
+                         override the wrapper's enter fade. -->
+                    <div
+                        class="transition-opacity duration-200"
+                        :style="{ opacity: scrollToBottomOpacity }"
+                    >
+                        <UButton
+                            v-bind="scrollToBottomButtonProps"
+                            @click="scrollToBottom"
+                            class="chat-scroll-to-bottom"
+                            :class="{ 'pointer-events-auto': scrollToBottomVisible }"
+                        />
+                    </div>
                 </div>
                 </Transition>
                 <Transition name="or3-reveal">

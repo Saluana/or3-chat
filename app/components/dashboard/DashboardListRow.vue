@@ -56,10 +56,12 @@ const checkIcon = useIcon('ui.check');
         </span>
         <span v-if="value" class="dashboard-list-value">{{ value }}</span>
         <slot name="trailing">
+            <!-- Choices keep the check's space so selecting one never shifts the row. -->
             <UIcon
-                v-if="selected"
+                v-if="selected !== undefined"
                 :name="checkIcon"
-                class="dashboard-list-check"
+                class="dashboard-list-check transition-opacity"
+                :class="{ 'opacity-0': !selected }"
                 aria-hidden="true"
             />
             <UIcon

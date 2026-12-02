@@ -20,9 +20,10 @@
                 @click="selectMode('light')"
             >
                 <UIcon
-                    v-if="activeMode === 'light'"
                     :name="hoistedUiCheckIcon"
-                    class="h-4 w-4"
+                    class="h-4 w-4 transition-opacity"
+                    :class="{ 'opacity-0': activeMode !== 'light' }"
+                    aria-hidden="true"
                 />
                 Light
             </button>
@@ -34,9 +35,10 @@
                 @click="selectMode('dark')"
             >
                 <UIcon
-                    v-if="activeMode === 'dark'"
                     :name="hoistedUiCheckIcon"
-                    class="h-4 w-4"
+                    class="h-4 w-4 transition-opacity"
+                    :class="{ 'opacity-0': activeMode !== 'dark' }"
+                    aria-hidden="true"
                 />
                 Dark
             </button>

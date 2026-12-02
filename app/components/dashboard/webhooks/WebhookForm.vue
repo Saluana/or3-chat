@@ -114,8 +114,8 @@
                         <label
                             v-for="item in eventOptions"
                             :key="item.value"
-                            class="group flex cursor-pointer items-start gap-3 rounded-[var(--md-border-radius-small,var(--md-border-radius))] border-[length:var(--md-border-width)] border-[color:var(--md-outline-variant)]/40 bg-[var(--md-surface)] px-3 py-2.5 transition-colors hover:border-[color:var(--md-primary)]/40 hover:bg-[var(--md-primary)]/5"
-                            :class="selectedEvents.includes(item.value) ? 'border-[length:var(--md-border-width-strong,var(--md-border-width,1px))] border-[color:var(--md-primary)]/60 bg-[var(--md-primary)]/8' : ''"
+                            class="group flex cursor-pointer items-start gap-3 rounded-[var(--md-border-radius-small,var(--md-border-radius))] border-[length:var(--md-border-width)] border-[color:var(--md-outline-variant)]/40 bg-[var(--md-surface)] px-3 py-2.5 transition-[color,background-color,border-color,box-shadow] hover:border-[color:var(--md-primary)]/40 hover:bg-[var(--md-primary)]/5"
+                            :class="selectedEvents.includes(item.value) ? 'border-[color:var(--md-primary)]/60 bg-[var(--md-primary)]/8 ring-1 ring-inset ring-[var(--md-primary)]/30' : ''"
                         >
                             <UCheckbox
                                 :model-value="selectedEvents.includes(item.value)"

@@ -2,7 +2,8 @@ export function disclosureMotionDuration(): number {
     if (typeof document === 'undefined') return 0;
     const root = document.documentElement;
     if (root.dataset.motionResolved === 'reduced' ||
-        (!root.hasAttribute('data-motion') && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)) {
+        (!root.hasAttribute('data-motion') && typeof window.matchMedia === 'function' &&
+            window.matchMedia('(prefers-reduced-motion: reduce)').matches)) {
         return 0;
     }
 
@@ -12,15 +13,34 @@ export function disclosureMotionDuration(): number {
     return Math.max(0, duration.endsWith('ms') ? amount : amount * 1000);
 }
 
+/** Scripted scrolling follows the same Reduced motion rule as transitions. */
+export function motionScrollBehavior(): ScrollBehavior {
+    return disclosureMotionDuration() > 0 ? 'smooth' : 'auto';
+}
+
 export function makeLeavingInert(element: Element): void {
     if (element instanceof HTMLElement) element.inert = true;
 }
+
+type Box = Pick<HTMLElement, 'offsetLeft' | 'offsetTop' | 'offsetWidth' | 'offsetHeight'>;
+let siblingBoxes: WeakMap<Element, Box> | null = null;
 
 /** Keep a departing keyed row at its old position while siblings reflow. */
 export function holdLeavingPosition(element: Element): void {
     if (!(element instanceof HTMLElement)) return;
     makeLeavingInert(element);
-    const { offsetLeft, offsetTop, offsetWidth, offsetHeight } = element;
+    // Rows that leave in one update are held one after another. Measure every
+    // sibling before the first leaves the flow, or later rows pile onto it.
+    if (!siblingBoxes?.has(element)) {
+        siblingBoxes ??= new WeakMap();
+        for (const sibling of element.parentElement?.children ?? [element]) {
+            if (!(sibling instanceof HTMLElement)) continue;
+            const { offsetLeft, offsetTop, offsetWidth, offsetHeight } = sibling;
+            siblingBoxes.set(sibling, { offsetLeft, offsetTop, offsetWidth, offsetHeight });
+        }
+        queueMicrotask(() => { siblingBoxes = null; });
+    }
+    const { offsetLeft, offsetTop, offsetWidth, offsetHeight } = siblingBoxes.get(element) ?? element;
     // Test and hidden layout trees have no box to preserve.
     if (!offsetWidth || !offsetHeight) return;
     Object.assign(element.style, {
