@@ -6,6 +6,8 @@ import { execFileSync } from 'node:child_process';
 import { basename, dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { sseFrame, toolResponse } from './fixtures/chat-tool-script';
+import { TOOL_ROUTING_TOOL } from '../../shared/chat/tool-routing';
+import { isDeviceConnectorToolName } from '../../shared/chat/connector-tool-names';
 
 // Keep the fixture writer open while this file's dev-server scenarios share its WAL.
 let inspectorBilling: Database.Database | undefined;
@@ -918,15 +920,39 @@ test('Free Local Connectors · desktop uses a read in a new unsynced chat', asyn
             await page.route('**/api/openrouter/models', route => route.fulfill({ json: [catalog] }));
             await page.route('https://openrouter.ai/api/v1/models**', route => route.fulfill({ json: { data: [catalog] } }));
             await page.route('**/api/openrouter/credentials', route => route.fulfill({ json: { connected: true, persisted: true } }));
+            // No external model is called. The real, default-enabled router
+            // must still find and invoke a device connector when no hint exists.
+            await page.route('**/api/openrouter/route-tools', route => route.fulfill({
+                json: { decision: { selected: [], noTool: false } },
+            }));
             let rounds = 0;
             await page.route('**/api/openrouter/stream', async route => {
-                const body = route.request().postDataJSON() as { tools: Array<{ function: { name: string } }>; messages: Array<{ role: string; content?: Array<{ type: string; text?: string }> }> };
-                const name = body.tools.find(tool => tool.function.name.startsWith('or3_device_mcp_'))?.function.name;
-                expect(name).toBeDefined();
-                const stream = rounds++ === 0
-                    ? toolResponse([{ name: name!, id: 'device-read-1', args: '{"query":"test"}' }])
-                    : sseFrame({ content: 'Device connector completed.' }, 'stop') + 'data: [DONE]\n\n';
-                if (rounds === 2) expect(body.messages.at(-1)).toMatchObject({ role: 'tool', content: [expect.objectContaining({ type: 'text', text: expect.stringContaining('Device-only result from MCP.') })] });
+                const body = route.request().postDataJSON() as { tools: Array<{ function: { name: string } }>; messages: Array<{ role: string; content?: string | Array<{ type: string; text?: string }> }> };
+                expect(body.tools.map(tool => tool.function.name)).toContain(TOOL_ROUTING_TOOL);
+                expect(body.tools.some(tool => isDeviceConnectorToolName(tool.function.name))).toBe(false);
+                const result = body.messages.at(-1);
+                const call = (id: string, args: Record<string, unknown>) =>
+                    toolResponse([{ name: TOOL_ROUTING_TOOL, id, args: JSON.stringify(args) }]);
+                let stream: string;
+                switch (++rounds) {
+                    case 1:
+                        stream = call('device-find-1', { action: 'find', query: 'Microsoft Learn search public documentation' });
+                        break;
+                    case 2: {
+                        expect(result?.role).toBe('tool');
+                        const content = typeof result?.content === 'string' ? result.content
+                            : result?.content?.find(part => part.type === 'text')?.text;
+                        const actions = JSON.parse(content ?? 'null')?.actions as { name: string }[] | undefined;
+                        const action = actions?.find(({ name }) => isDeviceConnectorToolName(name));
+                        expect(action).toBeDefined();
+                        stream = call('device-read-1', { action: 'call', name: action!.name, arguments: { query: 'test' } });
+                        break;
+                    }
+                    default:
+                        expect(rounds).toBe(3);
+                        expect(result).toMatchObject({ role: 'tool', content: [expect.objectContaining({ type: 'text', text: expect.stringContaining('Device-only result from MCP.') })] });
+                        stream = sseFrame({ content: 'Device connector completed.' }, 'stop') + 'data: [DONE]\n\n';
+                }
                 await route.fulfill({ headers: { 'content-type': 'text/event-stream', 'x-or3-stream-route': '1' }, body: stream });
             });
             const newSyncWrites: string[] = [];
@@ -953,7 +979,7 @@ test('Free Local Connectors · desktop uses a read in a new unsynced chat', asyn
             await page.getByRole('button', { name: 'Send message', exact: true }).click();
             await expect(page.locator('[data-msg-id]').getByText('Device connector completed.', { exact: true })).toBeVisible();
             expect(connectorCalls).toBe(1);
-            expect(rounds).toBe(2);
+            expect(rounds).toBe(3);
             expect(newSyncWrites).toEqual([]);
             await setPolicy(false, true);
             expect((await (await page.request.get('/api/auth/session')).json()).deviceConnectorsAllowed).toBeUndefined();
