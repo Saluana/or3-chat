@@ -179,8 +179,9 @@ test('a personal OpenAI key chats directly while OpenRouter keeps working', asyn
     await expect(page.getByText('Your OpenAI key is saved.')).toBeVisible();
     await page.locator('#dashboard-back-button').click();
     // New chats start with every tool on, so router-bound tools are visible in the requests.
-    await page.getByRole('switch', { name: 'Enable all tools by default' }).click();
-    await expect(page.getByRole('switch', { name: 'Enable all tools by default' })).toHaveAttribute('aria-checked', 'true');
+    const pluginDefault = page.getByRole('switch', { name: 'Enable plugins by default' });
+    if (!await pluginDefault.isChecked()) await pluginDefault.click();
+    await expect(pluginDefault).toBeChecked();
     const status = await page.request.post('/api/openai/credentials', { headers: { origin, 'x-or3-cloud-intent': 'mutation',
         'x-or3-account': JSON.stringify(await page.evaluate(async () => {
             const session = (await (await fetch('/api/auth/session')).json()).session;
@@ -441,7 +442,7 @@ test('administrators can bound chat limits for the instance and workspace', asyn
     await page.getByRole('button', { name: 'Save key' }).click();
     await expect(page.getByText('Your OpenAI key is saved.')).toBeVisible();
     await page.locator('#dashboard-back-button').click();
-    const toolsSwitch = page.getByRole('switch', { name: 'Enable all tools by default' });
+    const toolsSwitch = page.getByRole('switch', { name: 'Enable plugins by default' });
     if (await toolsSwitch.getAttribute('aria-checked') !== 'true') await toolsSwitch.click();
     await page.goto('/chat');
     await chooseModel(page, 'gpt-5.4-mini (OpenAI key)');

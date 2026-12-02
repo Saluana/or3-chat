@@ -26,7 +26,7 @@ import { inferMimeFromUrl } from '~/utils/chat/files';
 import { acceptsImageInput, unsupportedImageInputMessage } from '~/utils/modelCatalog';
 import { useAiSettings } from '~/composables/chat/useAiSettings';
 import { toolsWithToolRouting } from '~~/shared/chat/tool-routing';
-import { missingConnectorKeys } from '~/composables/connectors/useConnectors';
+import { missingConnectorKeys, withDefaultDraftConnectorGrants } from '~/composables/connectors/useConnectors';
 import { isConnectorToolName } from '~/utils/connectors/connector-result';
 import { useModelStore } from '~/composables/chat/useModelStore';
 import { resolveDefaultModel } from '~/core/auth/models-service';
@@ -526,8 +526,10 @@ export function createTurnPreparation(ports: {
             }, preferences).filter(tool => keepTool(tool) && (!readOnlyRetry || isReadOnlyTool(tool)) &&
                 !options.excludedTools?.includes(tool.function.name)),
             readiness.modelId, { project: projectSettings, cloud: ports.ssrAuthEnabled() }) : [];
-        const { preferences: chatToolPreferences, revision: reviewedToolRevision } = await readChatToolPreferenceSnapshot(
+        const { preferences: savedToolPreferences, revision: reviewedToolRevision } = await readChatToolPreferenceSnapshot(
             requestScope.originDb, preparationThreadId, toolDraftId);
+        const draftDefaults = !preparationThreadId && !initialProjectId;
+        const chatToolPreferences = draftDefaults ? withDefaultDraftConnectorGrants(savedToolPreferences) : savedToolPreferences;
         const connectorDraft = !preparationThreadId && hasConnectorGrant(chatToolPreferences);
         const missingBeforeAdvertisement = connectorDraft ? undefined : checkConnectorKeys(chatToolPreferences);
         if (missingBeforeAdvertisement) return missingBeforeAdvertisement;
@@ -580,7 +582,8 @@ export function createTurnPreparation(ports: {
         if (!ownsPreparation()) return early({ status: 'aborted', requestId, reason: 'aborted' });
         const draftConsumed = connectorDraft && current.cleared && current.revision === reviewedToolRevision + 1;
         const keepTool = (tool: ToolDefinition) => !draftConsumed || !isConnectorToolName(tool.function.name);
-        const preferencesForComparison = draftConsumed ? chatToolPreferences : current.preferences;
+        const preferencesForComparison = draftConsumed ? chatToolPreferences
+            : draftDefaults ? withDefaultDraftConnectorGrants(current.preferences) : current.preferences;
         if (!draftConsumed) {
             const missingBeforeAcceptance = checkConnectorKeys(current.preferences);
             if (missingBeforeAcceptance) return missingBeforeAcceptance;
@@ -604,7 +607,8 @@ export function createTurnPreparation(ports: {
                 hadAction: () => hadPreparationAction, hadFilter: () => hadPreparationFilter,
                 markFilter: () => { hadPreparationFilter = true; }, clearRetryClaim },
             model: { startedAt, modelId, reasoning, contextPolicy, systemMessage, effectiveMessages, orMessages, capturedPreference,
-                prepared, modalities, chatToolPreferences, advertisedToolDefs: advertisedToolDefs.filter(keepTool),
+                prepared, modalities, chatToolPreferences, automaticConnectorDraft: connectorDraft && !hasConnectorGrant(savedToolPreferences),
+                advertisedToolDefs: advertisedToolDefs.filter(keepTool),
                 enabledToolDefs: enabledToolDefs.filter(keepTool), browserToolCapability, allowBackgroundStreaming,
                 foregroundToolDefs: foregroundToolDefs.filter(keepTool), reviewedLossyMessages, routingSource },
         };

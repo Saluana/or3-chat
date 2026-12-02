@@ -77,8 +77,8 @@ beforeEach(async () => {
     external.toolCall = false; external.background = false; external.role = 'owner';
     await useModelStore().invalidate();
     await useAiSettings().ensureLoaded();
-    // This suite exercises admitted tool behavior; the default-off UI is covered by the browser journey.
-    await useAiSettings().set({ defaultToolsEnabled: true });
+    // Direct and routed admission each have separate fixtures in this suite.
+    await useAiSettings().set({ defaultToolsEnabled: true, experimentalToolRouting: false });
     vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
             if (_url === '/api/openrouter/models') return scriptedCloudCatalog();
             if (_url === '/api/openai/models') return Response.json([]);

@@ -6,9 +6,14 @@ deployment can also opt in to device-only Free Local connectors. The declaration
 dispatch contracts for portable plugins live in the
 [Connections reference](/documentation/plugins/connections).
 
+Ready connectors with permitted actions are selected when a new chat starts. You can change that default in
+**Dashboard → Connectors** or **Dashboard → Settings → AI Settings**. In chat settings, the switch beside
+**Plugins & Connectors** controls both groups. Open the row to toggle connectors independently or choose a specific
+connector. Existing chat selections and action approvals are preserved.
+
 ## Smart tool selection
 
-Turn on **Smart tool selection** in **Dashboard → Settings → Experimental**. It is off by default. A chat starts without selected actions. OR3 searches the built-in tools, plugin tools, and connectors available to that chat. Search ranks lexical matches across the available catalog and favors recently used actions in the same chat when their relevance scores tie. You can narrow the search by category, such as **Appearance**, a plugin name, or a connector name. Small connector inventories may be available directly to the chat model. Your existing access and approval settings still apply.
+**Smart tool selection** is enabled by default. You can turn it off in **Dashboard → Settings → Experimental**. OR3 searches the built-in tools, plugin tools, and connectors available to that chat. Search ranks lexical matches across the available catalog and favors recently used actions in the same chat when their relevance scores tie. You can narrow the search by category, such as **Appearance**, a plugin name, or a connector name. Small connector inventories may be available directly to the chat model. Your existing access and approval settings still apply.
 
 **AI Settings → Decision model** is shared with Projects. When the current request has a local match, the decision model receives a short excerpt of the filtered composer text and only the highest-ranked matching action descriptions. General chat with no matching action, paste-only messages, and retries without a saved decision can use the finder directly. Project context, pasted blocks, attachments, and previous messages stay out of the decision request.
 
@@ -17,7 +22,7 @@ The chat model gets compact input signatures for selected or discovered actions 
 ## Device-only connectors on Free Local
 
 If your deployment enables them, you can add a connector under **Dashboard →
-Connectors** and turn it on from an individual non-project chat. The browser
+Connectors** and use it from an individual non-project chat. The browser
 connects directly by HTTPS and requires endpoint CORS and an allowed CSP origin.
 Only actions the service marks read-only are offered. Run tools with an open
 chat tab; you cannot use Cloud OAuth, share the connector catalog, or pick up the
@@ -419,8 +424,8 @@ draft tool preferences. The composable exposes `ready`, `saving`, `error`,
 preferences load and after reconnect, disconnect or a selection change in the picker.
 The composer’s missing-key notice and model-tool warning update without a reload.
 
-The grant must be explicitly true. It is independent of `enabled`, the master
-tools setting. Neither dashboard defaults nor the legacy picker enable connectors.
+The connector grant must be true and the chat’s connector group must be enabled. The plugin group has its own switch.
+A ready connector selected by default goes through the same grant process as a manual selection.
 The registry checks the grant when advertising actions and again during execution.
 The registry applies project tool policy. The handler rechecks the current
 connector, approved action and chat authority before each discovery request

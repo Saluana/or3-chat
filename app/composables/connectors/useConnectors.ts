@@ -106,7 +106,7 @@ const needsKey = (entry: SavedConnector) => entry.requiresKey && !keys.has(entry
 const grantKey = (entry: SavedConnector) => CONNECTOR_GRANT_PREFIX + entry.grant;
 const entryRevision = (entry: SavedConnector) => entry.revision ?? entry.grant;
 const isSelected = (entry: SavedConnector, preferences: ChatToolPreferences) =>
-    preferences.tools[grantKey(entry)] === true;
+    preferences.connectorsEnabled !== false && preferences.tools[grantKey(entry)] === true;
 
 function connectorStatus(entry: SavedConnector): ConnectorStatus {
     if (entry.disconnected) return 'disconnected';
@@ -136,7 +136,8 @@ const pickerConnectors = computed(() => connectors.value.filter(entry => entry.c
 export function missingConnectorKeys(preferences: ChatToolPreferences) {
     if (!supported.value) return [];
     return Array.from(saved.values())
-        .filter(entry => eligible(entry) && isSelected(entry, preferences) && needsKey(entry))
+        .filter(entry => eligible(entry) && isSelected(entry, preferences) && needsKey(entry)
+            && !preferences.automaticConnectorGrants?.includes(grantKey(entry)))
         .map(({ id, name }) => ({ id, name, message: `${name} needs your key again.` }));
 }
 
@@ -802,19 +803,35 @@ export function useConnectors() {
     };
 }
 
-export function useChatConnectors(options: Parameters<typeof useChatToolPreferences>[0]) {
-    const chat = useChatToolPreferences(options);
+/** Ready connectors start selected in a new draft. Explicit per-connector choices win. */
+export function withDefaultDraftConnectorGrants(preferences: ChatToolPreferences): ChatToolPreferences {
+    if (preferences.connectorsEnabled === false) return preferences;
+    const keys = cloudMode.value
+        ? cloudConnectors.list.value.filter(row => row.canEnable && !row.retired && !row.disconnectPending)
+            .map(row => cloudConnectors.grantKey(row.id))
+        : supported.value ? Array.from(saved.values()).filter(entry => eligible(entry) && connectorStatus(entry) === 'ready')
+            .map(grantKey) : [];
+    const defaults = keys.filter((key): key is string => !!key && !Object.hasOwn(preferences.tools, key));
+    return defaults.length ? {
+        ...preferences, tools: { ...preferences.tools, ...Object.fromEntries(defaults.map(key => [key, true])) },
+        automaticConnectorGrants: [...preferences.automaticConnectorGrants ?? [], ...defaults],
+    } : preferences;
+}
+
+export function useChatConnectors(options: Parameters<typeof useChatToolPreferences>[0], chat = useChatToolPreferences(options)) {
     const api = useConnectors();
     const cloudSaving = ref(false);
     const cloudError = ref('');
+    const effective = computed(() => options.threadId() ? chat.preferences.value : withDefaultDraftConnectorGrants(chat.preferences.value));
     return {
         ready: computed(() => api.ready.value && chat.ready.value),
         saving: computed(() => chat.saving.value || cloudSaving.value),
         error: computed(() => cloudError.value || chat.error.value),
+        preferences: effective,
         connectors: computed(() => api.pickerConnectors.value.map(entry => ({
             ...entry,
-            selected: entry.cloud ? cloudConnectors.selected(entry.id, chat.preferences.value)
-                : isSelected(requireSaved(entry.id), chat.preferences.value),
+            selected: entry.cloud ? cloudConnectors.selected(entry.id, effective.value)
+                : isSelected(requireSaved(entry.id), effective.value),
         }))),
         missingKeys: computed(() => missingConnectorKeys(chat.preferences.value)),
         async setEnabled(id: string, enabled: boolean) {

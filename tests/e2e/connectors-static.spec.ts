@@ -95,7 +95,15 @@ function observe(page: Page) {
             return counts;
         },
         /** `catalog` replaces the one-model list when a journey needs other models. */
-        async launch(catalog?: object[]) {
+        async launch(catalog?: object[], useProductDefaults = false) {
+            // Other journeys exercise the native-schema path with the user's saved opt-out.
+            if (!useProductDefaults) await page.addInitScript(() => {
+                if (sessionStorage.getItem('connector-fixture-preferences')) return;
+                localStorage.setItem('or3.ai.settings.v1', JSON.stringify({
+                    defaultToolsEnabled: false, experimentalToolRouting: false,
+                }));
+                sessionStorage.setItem('connector-fixture-preferences', 'saved');
+            });
             await page.route('https://openrouter.ai/**', async route => {
                 const path = new URL(route.request().url()).pathname;
                 if (path === '/api/v1/models') {
@@ -228,9 +236,14 @@ async function picker(page: Page) {
 
 async function enable(page: Page, name: string) {
     await picker(page);
-    await expect(grant(page, name)).not.toBeChecked();
-    await grant(page, name).click();
-    await expect(grant(page, name)).toBeChecked();
+    const toggle = grant(page, name);
+    await expect(toggle).toBeEnabled();
+    if (await toggle.isChecked()) {
+        await toggle.click();
+        await expect(toggle).not.toBeChecked();
+    }
+    await toggle.click();
+    await expect(toggle).toBeChecked();
     await button(page, 'Close chat settings').click();
 }
 
@@ -258,6 +271,95 @@ async function screenshot(page: Page, info: TestInfo, name: string) {
 
 test.use({ viewport: { width: 1440, height: 960 } });
 
+test('New chats offer ready connectors and can suspend plugins and connectors independently', async ({ page, evidence }, info) => {
+    await evidence.launch(undefined, true);
+    await openDashboard(page);
+    await addConnector(page, team, 'open');
+    await closeDashboard(page);
+
+    const plugins = page.getByRole('switch', { name: 'Use plugins in this chat', exact: true });
+    const connectors = page.getByRole('switch', { name: 'Use connectors in this chat', exact: true });
+    const master = page.getByRole('switch', { name: 'Use plugins and connectors in this chat', exact: true });
+    const close = () => button(page, 'Close chat settings').click();
+    async function sendWithTools(text: string, expectedPlugins: boolean, expectedConnectors: boolean) {
+        evidence.replies.push(async (route, body) => {
+            expect(toolNames(body).includes(routingTool)).toBe(expectedPlugins || expectedConnectors);
+            expect(connectorNames(body)).toHaveLength(expectedConnectors ? 1 : 0);
+            return completion(text + ' acknowledged.')(route, body);
+        });
+        await send(page, text);
+        await finished(page, text + ' acknowledged.');
+    }
+
+    await picker(page);
+    await expect(plugins).toBeChecked();
+    await expect(connectors).toBeChecked();
+    await expect(grant(page, team)).toBeChecked();
+    await close();
+    evidence.replies.push(async (route, body) => {
+        expect(toolNames(body)).toContain(routingTool);
+        const names = connectorNames(body);
+        expect(names).toHaveLength(1);
+        return call(names[0]!, 'default-connector')(route, body);
+    }, completion('Default connector action completed.'));
+    await send(page, 'Search Team Notes for the Friday launch.');
+    await finished(page, 'Default connector action completed.');
+    expect(await evidence.counts('default connector action')).toMatchObject({ call: 1 });
+
+    await picker(page);
+    await connectors.click();
+    await expect(connectors).not.toBeChecked();
+    await expect(plugins).toBeChecked();
+    await close();
+    await sendWithTools('Only plugins', true, false);
+
+    await picker(page);
+    await plugins.click();
+    await connectors.click();
+    await expect(plugins).not.toBeChecked();
+    await expect(connectors).toBeChecked();
+    await close();
+    await sendWithTools('Only connectors', false, true);
+
+    await page.getByRole('tabpanel').getByRole('button', { name: 'Settings', exact: true }).click();
+    await expect(master).toBeChecked();
+    await screenshot(page, info, 'chat-tools-master-switch');
+    await master.click();
+    await expect(master).not.toBeChecked();
+    await expect(button(page, 'Plugins & Connectors')).toBeVisible();
+    await close();
+    await page.reload();
+    await sendWithTools('Everything off', false, false);
+    await page.getByRole('tabpanel').getByRole('button', { name: 'Settings', exact: true }).click();
+    await expect(master).not.toBeChecked();
+    await master.click();
+    await expect(master).toBeChecked();
+    await close();
+    await sendWithTools('Both restored', true, true);
+
+    await openDashboard(page);
+    const connectorDefault = dashboard(page).getByRole('switch', { name: 'Enable connectors by default' });
+    await expect(connectorDefault).toBeChecked();
+    await connectorDefault.click();
+    await expect(connectorDefault).not.toBeChecked();
+    await dashboard(page).getByRole('button', { name: 'Settings', exact: true }).click();
+    await dashboard(page).getByRole('button', { name: /^AI Settings/ }).click();
+    await expect(connectorDefault).not.toBeChecked();
+    const pluginDefault = dashboard(page).getByRole('switch', { name: 'Enable plugins by default' });
+    await expect(pluginDefault).toBeChecked();
+    await pluginDefault.click();
+    await expect(pluginDefault).not.toBeChecked();
+    await closeDashboard(page);
+
+    await button(page, 'New chat').first().click();
+    await picker(page);
+    await expect(plugins).not.toBeChecked();
+    await expect(connectors).not.toBeChecked();
+    await close();
+    await sendWithTools('New defaults disabled', false, false);
+    evidence.verify();
+});
+
 test('Experimental routing ranks large catalogs, describes schemas and keeps tool prompts stable', async ({ page, evidence }, info) => {
     test.setTimeout(60_000);
     await evidence.launch();
@@ -281,8 +383,10 @@ test('Experimental routing ranks large catalogs, describes schemas and keeps too
     await screenshot(page, info, 'experimental-connector-routing');
     await closeDashboard(page);
     await picker(page);
-    await grant(page, team).click();
-    await grant(page, locked).click();
+    await expect(grant(page, team)).toBeChecked();
+    await expect(grant(page, locked)).toBeChecked();
+    await grant(page, 'Small Notes').click();
+    await expect(grant(page, 'Small Notes')).not.toBeChecked();
     await button(page, 'Close chat settings').click();
 
     evidence.replies.push(completion('Hello from the fixture.'));
@@ -683,6 +787,8 @@ test('A · per-chat opt-in, one saved source, and execution denial', async ({ pa
 
     await button(page, 'New chat').first().click();
     await picker(page);
+    await expect(grant(page, team)).toBeChecked();
+    await grant(page, team).click();
     await expect(grant(page, team)).not.toBeChecked();
     await button(page, 'Close chat settings').click();
     replies.push(completion('New chat kept Team Notes off.'));
@@ -863,6 +969,28 @@ test('Editing keeps a chat opt-in after renaming and revokes it after an address
     await finished(page, 'The new address stays off in this chat.');
     expect(connectorNames(evidence.requests.at(-1)!)).toEqual([]);
     evidence.receipt.notes = { renameKeptOptIn: true, addressChangeRevokedOptIn: true, addressChangeClearedKey: true, replacedKey: true };
+    evidence.verify();
+});
+
+test('A connector selected by default can lose its key without blocking ordinary chat', async ({ page, evidence }) => {
+    await evidence.launch(undefined, true);
+    await openDashboard(page);
+    await addConnector(page, locked, 'keyed', key);
+    await closeDashboard(page);
+    evidence.replies.push(async (route, body) => {
+        expect(connectorNames(body)).toHaveLength(1);
+        return completion('The optional connector is ready.')(route, body);
+    });
+    await send(page, 'Start a chat with the ready connector available.');
+    await finished(page, 'The optional connector is ready.');
+    await page.reload();
+    await expect(input(page)).toBeEditable();
+    evidence.replies.push(async (route, body) => {
+        expect(connectorNames(body)).toEqual([]);
+        return completion('Your chat could still send.')(route, body);
+    });
+    await send(page, 'Say hello.');
+    await finished(page, 'Your chat could still send.');
     evidence.verify();
 });
 
@@ -1619,6 +1747,11 @@ test('Model offer · switch only this chat, disclose the price, keep the draft',
 
     // New chats still start from the last catalog choice, not the offer.
     await button(page, 'New chat').first().click();
+    await picker(page);
+    const connectors = page.getByRole('switch', { name: 'Use connectors in this chat' });
+    await connectors.click();
+    await expect(connectors).not.toBeChecked();
+    await button(page, 'Close chat settings').click();
     replies.push(completion('New chat started from Quill Mini.'));
     await send(page, 'Which model starts a new chat?');
     await finished(page, 'New chat started from Quill Mini.');
@@ -1858,6 +1991,8 @@ if (process.env.OR3_CONNECTORS_LIVE_PRESET === 'true') test('Preset · search Mi
     await closeDashboard(page);
     await picker(page);
     const toggle = grant(page, service);
+    await expect(toggle).toBeChecked();
+    await toggle.click();
     await expect(toggle).not.toBeChecked();
     await connectorScreenshots(page, 'static-picker', toggle, () => picker(page));
     if (!await toggle.isVisible()) await picker(page);
@@ -1940,7 +2075,12 @@ test('Preset · split panes wait for restored drafts and preserve edits', async 
         await pane(index).getByRole('button', { name: 'Settings', exact: true }).click();
         await button(page, /^Plugins & Connectors/).click();
         const control = grant(page, service);
-        await control.click();
+        await expect(control).toBeEnabled();
+        if (on && await control.isChecked()) {
+            await control.click();
+            await expect(control).not.toBeChecked();
+        }
+        if (await control.isChecked() !== on) await control.click();
         await expect(control).toBeChecked({ checked: on });
         await button(page, 'Close chat settings').click();
         await expect(control).toBeHidden();

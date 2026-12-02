@@ -94,6 +94,10 @@ onMounted(async () => {
     setActiveWorkspaceDb(null);
     originDb = getDb();
     await originDb.open();
+    // The reliability fixture sends raw tool names on behalf of a user who opted out of routing.
+    if (!(await getKvRecordByName('ai_settings', originDb)).row?.value) {
+        await setKvByName('ai_settings', JSON.stringify({ defaultToolsEnabled: false, experimentalToolRouting: false }), originDb);
+    }
     if (scenario === 'preferences') {
         const failToolSave = (changes: unknown, _key: unknown, row: { name?: string }) => {
             if (failNextToolSave && row.name?.startsWith('chat-tools:')) {

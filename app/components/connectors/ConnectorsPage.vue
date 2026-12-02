@@ -2,6 +2,7 @@
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, useId, watch, reactive } from 'vue';
 import { useElementSize } from '@vueuse/core';
 import DashboardListRow from '~/components/dashboard/DashboardListRow.vue';
+import ConnectorDefaultSetting from '~/components/dashboard/ConnectorDefaultSetting.vue';
 import SidebarEmptyState from '~/components/sidebar/SidebarEmptyState.vue';
 import { DASHBOARD_SUBPAGE_KEY } from '~/core/dashboard/dashboard-navigation-types';
 import { useConnectors, type ConnectorTestStatus } from '~/composables/connectors/useConnectors';
@@ -707,6 +708,9 @@ async function submitDraft() {
 
         <template v-else-if="view !== 'add'">
             <p v-if="error" class="dashboard-list-footnote text-error" role="alert">{{ error }}</p>
+            <section class="dashboard-list" aria-label="New chat defaults">
+                <ConnectorDefaultSetting />
+            </section>
             <section v-if="connectors.length" class="connectors-section" aria-label="Your connectors">
                 <h3 class="connectors-section-title" aria-hidden="true">
                     Your connectors <span class="connectors-section-count">{{ connectors.length }}</span>

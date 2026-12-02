@@ -186,7 +186,7 @@ test('Tool round limit follows AI Settings in Cloud background jobs', async ({ p
     await openConnectors(page);
     await panel(page).getByRole('button', { name: 'Settings', exact: true }).click();
     await panel(page).getByRole('button', { name: /^AI Settings/ }).click();
-    const plugins = panel(page).getByRole('switch', { name: 'Enable all tools by default' });
+    const plugins = panel(page).getByRole('switch', { name: 'Enable plugins by default' });
     if (!await plugins.isChecked()) await plugins.click();
     await expect(plugins).toBeChecked();
     await closeDashboard(page);
@@ -242,7 +242,7 @@ test('Experimental routing uses the Cloud credential and returns the existing so
 
     await page.getByRole('tabpanel').getByRole('button', { name: 'Settings', exact: true }).click();
     await button(page, /^Plugins & Connectors/).click();
-    await page.getByRole('switch', { name: 'Use Routed Notes in this chat' }).click();
+    await expect(page.getByRole('switch', { name: 'Use Routed Notes in this chat' })).toBeChecked();
     await button(page, 'Close chat settings').click();
     const decisions = page.waitForResponse(response => new URL(response.url()).pathname === '/api/openrouter/route-tools');
     await send(page, 'Read Routed Notes with experimental routing.');
@@ -254,6 +254,26 @@ test('Experimental routing uses the Cloud credential and returns the existing so
     await message(page, 'Used Routed Notes').click();
     await expect(message(page, 'Notes published for anyone.')).toBeVisible();
     await info.attach('experimental-cloud-source', { body: await page.screenshot(), contentType: 'image/png' });
+
+    const originalChat = page.url();
+    await page.getByRole('button', { name: 'New chat', exact: true }).first().click();
+    let rejectedInitialGrant = false;
+    const grantUnavailable = async (route: Route) => {
+        const request = route.request().postDataJSON();
+        if (request.operation !== 'grant' || request.initial !== true) return route.fallback();
+        rejectedInitialGrant = true;
+        await route.fulfill({ status: 409, json: { statusMessage: 'Fixture connector changed before grant.' } });
+    };
+    await page.route('**/api/connectors', grantUnavailable);
+    try {
+        await send(page, 'Continue when a default connector is unavailable.');
+        await expect(message(page, 'No connected action was offered.')).toBeVisible();
+        expect(rejectedInitialGrant).toBe(true);
+    } finally {
+        await page.unroute('**/api/connectors', grantUnavailable);
+    }
+    await page.goto(originalChat);
+    await expect(message(page, 'Used Routed Notes')).toBeVisible();
 
     const admin = await page.request.post('/api/admin/auth/login', { headers: { origin, 'x-or3-admin-intent': 'admin' },
         data: { username: 'connector-admin', password: 'DisposableConnectorsAdmin!123' } });

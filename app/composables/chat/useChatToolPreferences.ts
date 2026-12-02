@@ -5,7 +5,7 @@ import { chatToolPreferenceKey, readChatToolPreferences, updateChatToolPreferenc
 
 /** Reactive, workspace-owned chat/draft preferences using the same KV store as model overrides. */
 export function useChatToolPreferences(options: { threadId: () => string | undefined; draftId?: () => string | undefined }) {
-    const preferences = ref<ChatToolPreferences>({ enabled: false, tools: {} });
+    const preferences = ref<ChatToolPreferences>({ enabled: false, connectorsEnabled: false, tools: {} });
     const ready = ref(false);
     const saving = ref(false);
     const error = ref('');
@@ -16,7 +16,7 @@ export function useChatToolPreferences(options: { threadId: () => string | undef
     const stop = watch(() => [options.threadId(), options.draftId?.(), workspaceRevision.value], () => {
         const token = ++revision;
         subscription?.unsubscribe();
-        preferences.value = { enabled: false, tools: {} };
+        preferences.value = { enabled: false, connectorsEnabled: false, tools: {} };
         ready.value = false;
         saving.value = false;
         error.value = '';
@@ -61,7 +61,12 @@ export function useChatToolPreferences(options: { threadId: () => string | undef
         try {
             const next = await updateChatToolPreferences(db, { threadId, draftId, isValid: current }, base =>
                 applyTo?.(base) === false ? undefined
-                    : { enabled: patch.enabled ?? base.enabled, tools: { ...base.tools, ...patch.tools } });
+                    : {
+                        enabled: patch.enabled ?? base.enabled,
+                        connectorsEnabled: patch.connectorsEnabled ?? base.connectorsEnabled,
+                        tools: { ...base.tools, ...patch.tools },
+                        automaticConnectorGrants: base.automaticConnectorGrants?.filter(key => !Object.hasOwn(patch.tools ?? {}, key)),
+                    });
             if (current()) preferences.value = next;
         } catch {
             if (current()) error.value = 'Couldn’t save this change. Try again.';
@@ -73,6 +78,8 @@ export function useChatToolPreferences(options: { threadId: () => string | undef
     return {
         preferences: computed(() => preferences.value), ready, saving, error,
         setEnabled: (enabled: boolean) => update({ enabled }),
+        setConnectorsEnabled: (connectorsEnabled: boolean) => update({ connectorsEnabled }),
+        setAllEnabled: (enabled: boolean) => update({ enabled, connectorsEnabled: enabled }),
         setTools: (tools: Record<string, boolean>, applyTo?: (preferences: ChatToolPreferences) => boolean) => update({ tools }, applyTo),
     };
 }
