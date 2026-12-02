@@ -1,7 +1,7 @@
 # Cloud providers
 
 The hardened sync engine requires qualified history-incarnation support.
-The host pins SQLite 0.0.31 and Convex 0.0.27. Convex works in direct and gateway
+The host pins SQLite 0.0.32 and Convex 0.0.28. Convex works in direct and gateway
 modes after deploying its matching templates and initializing history. Earlier
 Convex 0.0.26 remains unsupported; auth tokens alone do not enable startup.
 See [Convex qualification and setup](/documentation/cloud/provider-convex#sync-qualification-and-history-setup)

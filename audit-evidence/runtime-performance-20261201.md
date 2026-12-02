@@ -22,7 +22,7 @@ Run the live browser measurement against two local production servers with an Op
 bun run test:e2e:openrouter-ttft 46251,46252 5
 ```
 
-The command writes one receipt per send to a timestamped JSON file in `output/playwright/runtime-audit/`. The paired run is in [live-paired.json](../output/playwright/runtime-audit/live-paired.json) and the cold-server observations are in [cold-catalog.json](../output/playwright/runtime-audit/cold-catalog.json).
+The command writes one receipt per send to a timestamped JSON file in `output/playwright/runtime-audit/`. The sample files named below were local audit outputs, not files checked into the repository. The paired run is in `live-paired.json` and the cold-server observations are in `cold-catalog.json`.
 
 ## Page and menu timings
 
@@ -40,7 +40,7 @@ Seven paired runs on loopback used identical production builds apart from the au
 | Threads read by whole-table startup reads | 3,000 | 0 |
 | File-metadata transactions during the mention lookup | 401 | 2 |
 
-The model catalog now builds the full-text index on demand. History-tool discovery starts from indexed compaction boundaries. Mentions read posts by type and validate file metadata in one database transaction. Signed-in startup overlaps the session request with loading cleanup modules. Browser paint, settings, and catalog opening showed little change in wall time. The browser recorded no uncaught page errors on the controlled sends. [Paired browser samples](../output/playwright/runtime-audit/local-paired.json)
+The model catalog now builds the full-text index on demand. History-tool discovery starts from indexed compaction boundaries. Mentions read posts by type and validate file metadata in one database transaction. Signed-in startup overlaps the session request with loading cleanup modules. Browser paint, settings, and catalog opening showed little change in wall time. The browser recorded no uncaught page errors on the controlled sends. `local-paired.json`
 
 ## Provider and chat processing
 
@@ -52,14 +52,14 @@ The model catalog now builds the full-text index on demand. History-tool discove
 | SQLite recovery of that user's default workspace | 1.09 ms | 0.077 ms | 14× |
 | Prepare a 256 KiB plain-text tool result | 56.54 ms | 2.38 ms | 24× |
 
-Both Convex template packs ran on the same disposable local Convex backend and data. Seven timed mutations per build checked the selected workspace, role, and claim order. Session resolution now reads the selected workspace and its membership directly. Claiming a job stops at the first eligible record in index order. [Convex measurements](../output/playwright/runtime-audit/convex-backend.json)
+Both Convex template packs ran on the same disposable local Convex backend and data. Seven timed mutations per build checked the selected workspace, role, and claim order. Session resolution now reads the selected workspace and its membership directly. Claiming a job stops at the first eligible record in index order. `convex-backend.json`
 
-SQLite used migrated in-memory databases. Fifteen reads per build exercised a user with three memberships while other users shared the same database. The query plan changed from a membership-table scan to an indexed user lookup. A second fixture with 1,000 eligible memberships reduced the largest result returned by the driver during default selection from 1,000 rows to one. [SQLite query plans and timings](../output/playwright/runtime-audit/sqlite-user-scope.json)
+SQLite used migrated in-memory databases. Fifteen reads per build exercised a user with three memberships while other users shared the same database. The query plan changed from a membership-table scan to an indexed user lookup. A second fixture with 1,000 eligible memberships reduced the largest result returned by the driver during default selection from 1,000 rows to one. `sqlite-user-scope.json`
 
-Chat preparation reuses history that has already been projected for the provider and rereads it when a durable tool result finishes syncing. Tool storage counts UTF-8 and JSON escapes while slicing the original string. Seven-case round-trip checks covered control characters, non-ASCII text, surrogate pairs, lone surrogates, and empty results. The before-and-after references and individual chunk digests matched in every fixture. [Baseline tool measurements](../output/playwright/runtime-audit/tool-baseline.json) and [candidate measurements](../output/playwright/runtime-audit/tool-candidate.json)
+Chat preparation reuses history that has already been projected for the provider and rereads it when a durable tool result finishes syncing. Tool storage counts UTF-8 and JSON escapes while slicing the original string. Seven-case round-trip checks covered control characters, non-ASCII text, surrogate pairs, lone surrogates, and empty results. The before-and-after references and individual chunk digests matched in every fixture. `tool-baseline.json` and `tool-candidate.json`
 
 ## Verification
 
 The host production build, CI-profile typecheck, documentation checks, 28 affected test files, and the chat-tools suite passed. Three signed-in Chrome journeys covered viewer permissions and session recovery after login and registration. The Basic Auth, Clerk, filesystem, S3, Convex, and SQLite provider suites passed their enabled checks. Filesystem verification used Linux. The SQLite provider also passed 337 integration checks against its pinned host. Convex and SQLite passed their standalone package typechecks. Their development typechecks reproduced the same host runtime-config typing errors on the baseline in `app/db/files.ts` and, for SQLite, `app/db/threads.ts`.
 
-The [replay bundle](../output/playwright/runtime-audit/runtime-audit-evidence.zip) includes the probes, the catalog snapshot, and the measured samples.
+The `runtime-audit-evidence.zip` includes the probes, the catalog snapshot, and the measured samples.
