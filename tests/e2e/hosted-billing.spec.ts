@@ -6,6 +6,8 @@ import { execFileSync } from 'node:child_process';
 import { basename, dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { sseFrame, toolResponse } from './fixtures/chat-tool-script';
+import { TOOL_ROUTING_TOOL } from '../../shared/chat/tool-routing';
+import { isDeviceConnectorToolName } from '../../shared/chat/connector-tool-names';
 
 // Keep the fixture writer open while this file's dev-server scenarios share its WAL.
 let inspectorBilling: Database.Database | undefined;
@@ -724,8 +726,11 @@ test('owner-paid sharing is scoped to the active workspace and stops at expiry',
         const o = await register(owner!, 'owner');
         const m = await register(member!, 'member');
         const paidUntil = Date.now() + 86_400_000;
-        db.prepare("UPDATE billing_accounts SET subscription_status = 'active', subscription_id = 'sub_owner_sharing_fixture', paid_until = ?, trial_ends_at = 0 WHERE user_id = ?").run(paidUntil, o.user.id);
-        db.prepare('UPDATE billing_accounts SET trial_ends_at = 0 WHERE user_id = ?').run(m.user.id);
+        expect(db.prepare("UPDATE billing_accounts SET subscription_status = 'active', subscription_id = 'sub_owner_sharing_fixture', paid_until = ?, trial_ends_at = 0 WHERE user_id = ?").run(paidUntil, o.user.id).changes).toBe(1);
+        expect(db.prepare('UPDATE billing_accounts SET trial_ends_at = 0 WHERE user_id = ?').run(m.user.id).changes).toBe(1);
+        const ownerBilling = await owner!.get('/api/billing/status');
+        expect(ownerBilling.ok(), await ownerBilling.text()).toBe(true);
+        expect(await ownerBilling.json()).toMatchObject({ state: 'active', source: 'paid', allowed: true, paidUntil });
         const readAccess = async () => (await (await member!.get('/api/auth/session')).json()).cloudAccess;
         expect((await readAccess()).enabled).toBe(false);
 
@@ -795,10 +800,20 @@ test('owner-paid sharing is scoped to the active workspace and stops at expiry',
         const viewerWelcome = viewerPage.getByRole('button', { name: 'Dismiss welcome', exact: true });
         await viewerPage.addLocatorHandler(viewerWelcome, () => viewerWelcome.click());
         await viewerPage.getByRole('complementary', { name: 'Navigation' }).getByRole('button', { name: 'Files', exact: true }).click();
+        // Seeing the catalog row alone is not proof that the fresh Viewer has
+        // received the committed storage metadata. Check it without loading the
+        // original (this is a text file), then download from the closed preview.
+        await viewerPage.getByRole('button', { name: 'Open ' + fileName, exact: true }).click();
+        const preview = viewerPage.getByRole('complementary', { name: 'File preview', exact: true });
+        await expect(preview.getByText('Synced', { exact: true })).toBeVisible();
+        await preview.getByRole('button', { name: 'Close', exact: true }).click();
+        await expect(preview).toBeHidden();
         await viewerPage.getByRole('button', { name: 'More actions for ' + fileName, exact: true }).click();
-        const original = viewerPage.waitForEvent('download');
-        await viewerPage.getByRole('menuitem', { name: 'Download original', exact: true }).click();
-        expect(await (await original).createReadStream().then(stream => stream ? text(stream) : '')).toBe(fileBytes.toString());
+        const [original] = await Promise.all([
+            viewerPage.waitForEvent('download', { timeout: 20_000 }),
+            viewerPage.getByRole('menuitem', { name: 'Download original', exact: true }).click(),
+        ]);
+        expect(await original.createReadStream().then(stream => stream ? text(stream) : '')).toBe(fileBytes.toString());
         expect(viewerPushes).toBe(0);
 
         const downloadBody = { workspace_id: workspaceId,
@@ -905,15 +920,39 @@ test('Free Local Connectors · desktop uses a read in a new unsynced chat', asyn
             await page.route('**/api/openrouter/models', route => route.fulfill({ json: [catalog] }));
             await page.route('https://openrouter.ai/api/v1/models**', route => route.fulfill({ json: { data: [catalog] } }));
             await page.route('**/api/openrouter/credentials', route => route.fulfill({ json: { connected: true, persisted: true } }));
+            // No external model is called. The real, default-enabled router
+            // must still find and invoke a device connector when no hint exists.
+            await page.route('**/api/openrouter/route-tools', route => route.fulfill({
+                json: { decision: { selected: [], noTool: false } },
+            }));
             let rounds = 0;
             await page.route('**/api/openrouter/stream', async route => {
-                const body = route.request().postDataJSON() as { tools: Array<{ function: { name: string } }>; messages: Array<{ role: string; content?: Array<{ type: string; text?: string }> }> };
-                const name = body.tools.find(tool => tool.function.name.startsWith('or3_device_mcp_'))?.function.name;
-                expect(name).toBeDefined();
-                const stream = rounds++ === 0
-                    ? toolResponse([{ name: name!, id: 'device-read-1', args: '{"query":"test"}' }])
-                    : sseFrame({ content: 'Device connector completed.' }, 'stop') + 'data: [DONE]\n\n';
-                if (rounds === 2) expect(body.messages.at(-1)).toMatchObject({ role: 'tool', content: [expect.objectContaining({ type: 'text', text: expect.stringContaining('Device-only result from MCP.') })] });
+                const body = route.request().postDataJSON() as { tools: Array<{ function: { name: string } }>; messages: Array<{ role: string; content?: string | Array<{ type: string; text?: string }> }> };
+                expect(body.tools.map(tool => tool.function.name)).toContain(TOOL_ROUTING_TOOL);
+                expect(body.tools.some(tool => isDeviceConnectorToolName(tool.function.name))).toBe(false);
+                const result = body.messages.at(-1);
+                const call = (id: string, args: Record<string, unknown>) =>
+                    toolResponse([{ name: TOOL_ROUTING_TOOL, id, args: JSON.stringify(args) }]);
+                let stream: string;
+                switch (++rounds) {
+                    case 1:
+                        stream = call('device-find-1', { action: 'find', query: 'Microsoft Learn search public documentation' });
+                        break;
+                    case 2: {
+                        expect(result?.role).toBe('tool');
+                        const content = typeof result?.content === 'string' ? result.content
+                            : result?.content?.find(part => part.type === 'text')?.text;
+                        const actions = JSON.parse(content ?? 'null')?.actions as { name: string }[] | undefined;
+                        const action = actions?.find(({ name }) => isDeviceConnectorToolName(name));
+                        expect(action).toBeDefined();
+                        stream = call('device-read-1', { action: 'call', name: action!.name, arguments: { query: 'test' } });
+                        break;
+                    }
+                    default:
+                        expect(rounds).toBe(3);
+                        expect(result).toMatchObject({ role: 'tool', content: [expect.objectContaining({ type: 'text', text: expect.stringContaining('Device-only result from MCP.') })] });
+                        stream = sseFrame({ content: 'Device connector completed.' }, 'stop') + 'data: [DONE]\n\n';
+                }
                 await route.fulfill({ headers: { 'content-type': 'text/event-stream', 'x-or3-stream-route': '1' }, body: stream });
             });
             const newSyncWrites: string[] = [];
@@ -932,17 +971,15 @@ test('Free Local Connectors · desktop uses a read in a new unsynced chat', asyn
             await page.getByRole('button', { name: 'Close dashboard', exact: true }).click();
             await page.getByRole('tabpanel').getByRole('button', { name: 'Settings', exact: true }).click();
             await page.getByRole('button', { name: /^Plugins & Connectors/ }).click();
-            const optIn = page.getByRole('switch', { name: 'Use Microsoft Learn in this chat', exact: true });
-            await expect(optIn).not.toBeChecked();
-            await optIn.click();
-            await expect(optIn).toBeChecked();
+            // A ready connector is available by default in a new chat after the user adds it.
+            await expect(page.getByRole('switch', { name: 'Use Microsoft Learn in this chat', exact: true })).toBeChecked();
             await page.getByRole('button', { name: 'Close chat settings', exact: true }).click();
             const input = page.getByRole('textbox', { name: 'Message input' });
             await input.fill('Search Microsoft Learn for test.');
             await page.getByRole('button', { name: 'Send message', exact: true }).click();
             await expect(page.locator('[data-msg-id]').getByText('Device connector completed.', { exact: true })).toBeVisible();
             expect(connectorCalls).toBe(1);
-            expect(rounds).toBe(2);
+            expect(rounds).toBe(3);
             expect(newSyncWrites).toEqual([]);
             await setPolicy(false, true);
             expect((await (await page.request.get('/api/auth/session')).json()).deviceConnectorsAllowed).toBeUndefined();
