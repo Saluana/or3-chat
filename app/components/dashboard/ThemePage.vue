@@ -29,7 +29,10 @@
             </button>
         </nav>
 
+        <div class="or3-view-stack">
+        <Transition name="or3-reveal" @before-leave="makeLeavingInert">
         <div
+            :key="activeSection"
             :id="`theme-studio-panel-${activeSection}`"
             class="theme-studio-panel"
             role="tabpanel"
@@ -68,10 +71,13 @@
                 </div>
             </template>
         </div>
+        </Transition>
+        </div>
     </div>
 </template>
 
 <script setup lang="ts">
+import { makeLeavingInert } from '~/utils/motion';
 import { nextTick, ref } from 'vue';
 import { useIcon } from '#imports';
 

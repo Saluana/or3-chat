@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { makeLeavingInert } from '~/utils/motion';
 import { formatDate } from '~/utils/date';
 import ToolCardAuthorityReview from '~/components/plugins/ToolCardAuthorityReview.vue';
 import { describePluginGrant } from '~~/shared/plugins/grant-description';
@@ -955,7 +956,8 @@ function blockActionLabel(block: { action: string }): string | null {
             :description="catalog.notice.value"
         />
 
-        <div v-if="selectedPluginId" class="flex flex-col gap-5 rounded-lg border border-(--ui-border) p-5" data-testid="marketplace-detail">
+        <Transition name="or3-reveal" @before-leave="makeLeavingInert">
+        <div v-if="selectedPluginId" :key="selectedPluginId" class="flex flex-col gap-5 rounded-lg border border-(--ui-border) p-5" data-testid="marketplace-detail">
             <div class="flex items-start justify-between gap-4">
                 <div>
                     <h3 class="text-lg font-medium">{{ detailName }}</h3>
@@ -1229,6 +1231,7 @@ function blockActionLabel(block: { action: string }): string | null {
                 </template>
             </div>
 
+            <Transition name="or3-reveal" @before-leave="makeLeavingInert">
             <div v-if="showInstallStatus && install.status.value" class="flex flex-col gap-3 text-sm" data-testid="marketplace-install-status">
                 <div class="flex items-center gap-2">
                     <UBadge color="neutral" variant="subtle">{{ install.status.value.status }}</UBadge>
@@ -1338,8 +1341,11 @@ function blockActionLabel(block: { action: string }): string | null {
                     </UButton>
                 </div>
             </div>
+            </Transition>
             <p v-if="install.error.value" role="alert" class="text-sm">{{ install.error.value }}</p>
         </div>
+
+        </Transition>
 
         <!-- Keep the previous results on screen while a new term loads, so typing
              does not flash the catalog away and back on every keystroke. -->

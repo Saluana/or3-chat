@@ -171,6 +171,7 @@
 .toolbar-overflow button { min-height: 2.5rem; display: flex; align-items: center; gap: 0.6rem; padding: 0.45rem 0.6rem; border-radius: var(--md-border-radius-small, var(--md-border-radius)); text-align: left; font-size: 0.78rem; }
 .toolbar-overflow button:hover { background: var(--md-surface-container); }
 
+.document-find-disclosure { flex: none; }
 .find-bar { z-index: 9; display: flex; align-items: center; gap: 0.35rem; padding: 0.45rem 0.75rem; border-bottom: var(--md-border-width-subtle, var(--md-border-width)) solid var(--md-border-color); background: var(--md-surface-container-low); }
 .find-input { width: min(12rem, 24vw); flex: 0 0 auto; }
 .find-bar span { min-width: 4.2rem; color: var(--md-on-surface-variant); font-size: 0.7rem; text-align: center; }

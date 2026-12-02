@@ -61,6 +61,16 @@ textarea::-webkit-scrollbar-thumb:hover {
     overscroll-behavior: contain;
 }
 
+.chat-input-bottom-controls-right > .or3-fade-leave-active {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+}
+
+.chat-input-attachments:empty {
+    display: none;
+}
+
 .chat-input-attachments {
     grid-template-columns: repeat(auto-fill, minmax(min(5rem, 100%), 1fr));
     max-height: min(12rem, 24cqh);
@@ -68,12 +78,12 @@ textarea::-webkit-scrollbar-thumb:hover {
     overscroll-behavior: contain;
 }
 
-.chat-input-main:has(.chat-input-attachments) .chat-input-editor-container {
+.chat-input-main:has(.chat-input-attachments:not(:empty)) .chat-input-editor-container {
     max-height: min(16rem, 20cqh);
 }
 
 @container chat-pane (height <= 500px) {
-    .chat-input-main:has(.chat-input-attachments) .chat-input-editor-container {
+    .chat-input-main:has(.chat-input-attachments:not(:empty)) .chat-input-editor-container {
         max-height: 12cqh;
     }
 

@@ -12,6 +12,9 @@
             >AI Settings</UButton
         >
 
+        <div class="or3-view-stack min-w-0">
+        <Transition name="or3-reveal" @before-leave="makeLeavingInert">
+        <div :key="view" class="flex min-w-0 flex-col gap-5">
         <template v-if="view === 'root'">
             <section class="dashboard-list-group" aria-labelledby="ai-group-chat">
                 <h3 id="ai-group-chat" class="dashboard-list-heading">Chat</h3>
@@ -331,12 +334,16 @@
             </p>
             <p v-if="contextError" id="ai-max-context-error" class="dashboard-list-footnote text-error" role="alert">{{ contextError }}</p>
         </section>
+        </div>
+        </Transition>
+        </div>
     </div>
 </template>
 
 <script setup lang="ts">
 const hoistedUiChevronLeftIcon = useIcon('ui.chevron.left');
 
+import { makeLeavingInert } from '~/utils/motion';
 import { ref, computed, watch, onMounted, onBeforeUnmount, inject, nextTick } from 'vue';
 import { useIcon } from '#imports';
 import ConnectorDefaultSetting from './ConnectorDefaultSetting.vue';

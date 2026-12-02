@@ -192,9 +192,11 @@
                     'loading-wrapper',
                     `cm-content-${roleVariant}`,
                     innerClass,
+                    animatingVersion && 'or3-new-content',
                 ]"
                 ref="contentEl"
             >
+                <Transition name="or3-reveal">
                 <div
                     v-if="responseError"
                     role="alert"
@@ -210,15 +212,16 @@
                         {{ responseError }}
                     </p>
                 </div>
+                </Transition>
                 <p
-                    v-else-if="responseNotice && completionNotice !== 'output_limit'"
+                    v-if="!responseError && responseNotice && completionNotice !== 'output_limit'"
                     role="status"
                     class="mb-3 text-sm opacity-70"
                 >
                     {{ responseNotice }}
                 </p>
                 <span v-if="props.message.edited" class="block text-xs opacity-60">Edited</span>
-                <!-- Retro loader extracted to component -->
+                <Transition name="or3-fade" appear>
                 <LoadingGenerating
                     v-if="
                         props.message.role === 'assistant' &&
@@ -227,8 +230,9 @@
                         !hasOrderedAssistantParts &&
                         !props.message.reasoning_text
                     "
-                    class="loading-generating animate-in"
+                    class="loading-generating"
                 />
+                </Transition>
                 <div
                     class="reasoning-accordion-wrapper"
                     v-if="
@@ -412,13 +416,15 @@
                 v-if="!editing && interactive"
                 role="group"
                 aria-label="Message actions"
+                :inert="props.message.pending || undefined"
+                :data-pending="Boolean(props.message.pending)"
                 :class="[
                     'cm-actions flex z-10',
                     `cm-actions-${roleVariant}`,
                     props.message.answerVersions && 'cm-actions-versioned',
                     // A streaming reply keeps the row's space but not its buttons, so
                     // nothing flickers or becomes focusable until the reply is done.
-                    props.message.pending && 'invisible',
+
                 ]"
             >
                 <UFieldGroup
@@ -648,6 +654,7 @@ import {
     type ComponentPublicInstance,
 } from 'vue';
 import LoadingGenerating from './LoadingGenerating.vue';
+import { disclosureMotionDuration } from '~/utils/motion';
 import MessageAttachmentsGallery from './MessageAttachmentsGallery.vue';
 import { shallowRef } from 'vue';
 import { useToast } from '#imports';
@@ -706,6 +713,18 @@ const responseNotice = computed(() => {
             ? 'Response stopped. You can retry or continue the conversation.' : null;
     }
 });
+const animatingVersion = ref(false);
+let versionTimer: ReturnType<typeof setTimeout> | undefined;
+watch(() => props.message.answerVersions?.versionId, (next, previous) => {
+    if (!next || !previous || next === previous) return;
+    const duration = disclosureMotionDuration();
+    if (!duration) return;
+    clearTimeout(versionTimer);
+    animatingVersion.value = true;
+    versionTimer = setTimeout(() => { animatingVersion.value = false; }, duration + 34);
+});
+onBeforeUnmount(() => clearTimeout(versionTimer));
+
 const responseError = computed(() => props.message.role === 'assistant' && !props.message.pending &&
     props.message.error && !responseNotice.value
     ? presentError(props.message.errorEnvelope ?? props.message.error, { code: 'ERR_STREAM_FAILURE' }).message : null);
@@ -1469,6 +1488,25 @@ const streamMdClasses = [
     /* Size the desktop strip independently of a short message bubble. */
     width: max-content;
     min-width: 0;
+}
+
+.loading-wrapper {
+    position: relative;
+}
+
+.loading-generating.or3-fade-leave-active {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+}
+
+.cm-actions {
+    transition: opacity var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, var(--ease-out));
+}
+
+.cm-actions[data-pending='true'] {
+    opacity: 0;
+    pointer-events: none;
 }
 
 .cm-action-group {

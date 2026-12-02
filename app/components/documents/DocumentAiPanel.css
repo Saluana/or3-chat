@@ -1,4 +1,5 @@
 .document-ai-composer {
+    position: relative;
     display: grid;
     gap: 0.5rem;
     width: 100%;
@@ -9,6 +10,13 @@
     border-radius: var(--chat-composer-border-radius, var(--md-border-radius-large, var(--md-border-radius)));
     backdrop-filter: blur(18px);
 }
+.review-bar.or3-reveal-leave-active {
+    position: absolute;
+    inset-inline: 0.75rem;
+    bottom: 0.5rem;
+    pointer-events: none;
+}
+
 .composer-row {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;

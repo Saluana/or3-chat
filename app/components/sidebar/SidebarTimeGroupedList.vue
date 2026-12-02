@@ -3,7 +3,7 @@
         <ClientOnly>
             <Or3Scroll
                 ref="scroller"
-                :items="groupedItemsList"
+                :items="visibleRows"
                 :item-key="(item) => item.key"
                 :estimate-height="40"
                 :overscan="512"
@@ -39,10 +39,10 @@
                         :time-display="item.timeDisplay"
                         :class="[
                             'mb-0.5',
-                            groupMotion.get(item.groupKey) === 'leaving' && 'or3-list-leave',
-                            groupMotion.get(item.groupKey) === 'entering' && 'or3-list-enter'
+                            (leaving.has(item.key) || groupMotion.get(item.groupKey) === 'leaving') && 'or3-list-leave',
+                            (entering.has(item.key) || groupMotion.get(item.groupKey) === 'entering') && 'or3-list-enter'
                         ]"
-                        :inert="groupMotion.get(item.groupKey) === 'leaving'"
+                        :inert="leaving.has(item.key) || groupMotion.get(item.groupKey) === 'leaving'"
                         @select="() => emit('select', item.item)"
                         @rename="emit('rename', $event)"
                         @delete="emit('delete', $event)"
@@ -96,6 +96,8 @@ import 'or3-scroll/style.css';
 import { usePaginatedSidebarItems } from '~/composables/sidebar/usePaginatedSidebarItems';
 import { useSidebarEnvironment } from '~/composables/sidebar/useSidebarEnvironment';
 import { computeTimeGroup, getTimeGroupLabel, formatTimeDisplay } from '~/utils/sidebar/sidebarTimeUtils';
+import { useSidebarRowMotion } from '~/composables/sidebar/useSidebarRowMotion';
+import { getWorkspaceGeneration } from '~/db/client';
 import { useSidebarGroupDisclosure } from '~/composables/sidebar/useSidebarGroupDisclosure';
 import type { TimeGroup } from '~/utils/sidebar/sidebarTimeUtils';
 import type { UnifiedSidebarItem } from '~/types/sidebar';
@@ -202,6 +204,13 @@ const groupedItemsList = computed(() => {
 
     return result;
 });
+
+const { visibleRows, entering, leaving } = useSidebarRowMotion(
+    groupedItemsList,
+    () => !loading.value && !props.hideActivity && `${getWorkspaceGeneration()}:${props.projectId ?? ''}:${query.value}`,
+    row => row.type === 'time-group-item' ? row.groupKey : undefined,
+    isGroupCollapsed
+);
 
 // Expose reset for parent (e.g. search changes or switch page)
 defineExpose({ reset });

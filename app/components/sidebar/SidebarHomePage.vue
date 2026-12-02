@@ -4,7 +4,7 @@
         <ClientOnly>
             <Or3Scroll
                 ref="scrollAreaRef"
-                :items="combinedItems"
+                :items="visibleRows"
                 :item-key="(item) => item.key"
                 :estimate-height="40"
                 :overscan="600"
@@ -102,10 +102,10 @@
                         v-else-if="item.type === 'pinned-item'"
                         class="mb-0.5"
                         :class="{
-                            'or3-list-enter': groupMotion.get('pinned') === 'entering',
-                            'or3-list-leave': groupMotion.get('pinned') === 'leaving',
+                            'or3-list-enter': entering.has(item.key) || groupMotion.get('pinned') === 'entering',
+                            'or3-list-leave': leaving.has(item.key) || groupMotion.get('pinned') === 'leaving',
                         }"
-                        :inert="groupMotion.get('pinned') === 'leaving'"
+                        :inert="leaving.has(item.key) || groupMotion.get('pinned') === 'leaving'"
                         :item="item.item"
                         :active="allActiveIds.includes(item.item.id)"
                         time-display=""
@@ -134,10 +134,10 @@
                         :time-display="item.timeDisplay"
                         :class="[
                             'mb-0.5',
-                            groupMotion.get(item.groupKey) === 'leaving' && 'or3-list-leave',
-                            groupMotion.get(item.groupKey) === 'entering' && 'or3-list-enter',
+                            (leaving.has(item.key) || groupMotion.get(item.groupKey) === 'leaving') && 'or3-list-leave',
+                            (entering.has(item.key) || groupMotion.get(item.groupKey) === 'entering') && 'or3-list-enter',
                         ]"
-                        :inert="groupMotion.get(item.groupKey) === 'leaving'"
+                        :inert="leaving.has(item.key) || groupMotion.get(item.groupKey) === 'leaving'"
                         @select="() => onItemSelected(item.item)"
                         @rename="() => onItemRename(item.item)"
                         @delete="() => onItemDelete(item.item)"
@@ -340,6 +340,8 @@
 <script setup lang="ts">
 import { policyNumber } from '../../../shared/config/operator-policy';
 import { ref, computed } from 'vue';
+import { useSidebarRowMotion } from '~/composables/sidebar/useSidebarRowMotion';
+import { getWorkspaceGeneration } from '~/db/client';
 import { useSidebarGroupDisclosure } from '~/composables/sidebar/useSidebarGroupDisclosure';
 import type { Component } from 'vue';
 
@@ -671,6 +673,13 @@ const combinedItems = computed(() => {
 
     return result;
 });
+
+const { visibleRows, entering, leaving } = useSidebarRowMotion(
+    combinedItems,
+    () => !loading.value && `${getWorkspaceGeneration()}:${sidebarQuery.value}`,
+    row => row.type === 'pinned-item' ? 'pinned' : row.type === 'time-group-item' ? row.groupKey : undefined,
+    isGroupCollapsed
+);
 
 function onItemSelected(item: UnifiedSidebarItem) {
     if (item.type === 'thread') emit('select-thread', item.id);

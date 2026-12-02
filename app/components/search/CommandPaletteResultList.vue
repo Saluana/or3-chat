@@ -37,54 +37,57 @@
             </button>
         </div>
 
-        <ul
+        <TransitionGroup
+            tag="ul"
+            name="or3-reveal"
             :id="listboxId"
-            class="or3-palette-listbox"
+            class="or3-palette-listbox relative"
             role="listbox"
             aria-label="Search results"
+            @before-leave="holdLeavingPosition"
         >
-            <template v-for="group in groups" :key="`palette-group-${group.categoryId}`">
+            <template v-for="row in resultRows" :key="row.key">
                 <li
-                    :id="`${listboxId}-group-${group.categoryId}`"
+                    v-if="row.kind === 'heading'"
+                    :id="`${listboxId}-group-${row.categoryId}`"
                     role="presentation"
                     class="px-3 sm:px-4 pt-3 pb-1 text-[10.5px] font-semibold uppercase tracking-[0.09em] text-[color:var(--md-on-surface-variant)]/85"
                 >
-                    {{ group.label }}
+                    {{ row.label }}
                 </li>
                 <li
-                    v-for="result in group.results"
-                    :key="result.key"
-                    :id="optionId(result.key)"
+                    v-else
+                    :id="optionId(row.result.key)"
                     role="option"
                     tabindex="-1"
-                    :aria-selected="result.key === activeKey"
-                    :aria-disabled="result.primaryAction.disabled || undefined"
+                    :aria-selected="row.result.key === activeKey"
+                    :aria-disabled="row.result.primaryAction.disabled || undefined"
                     class="or3-palette-option mx-1.5 sm:mx-2 flex cursor-pointer items-center gap-2.5 rounded-[var(--md-border-radius)] border-l-2 px-2 py-1.5 transition-colors"
                     :class="
-                        result.key === activeKey
+                        row.result.key === activeKey
                             ? 'border-l-[color:var(--md-primary)] bg-[color-mix(in_srgb,var(--md-primary)_11%,transparent)]'
                             : 'border-l-transparent hover:bg-[color:var(--md-surface-hover)]'
                     "
-                    @mouseenter="emit('hover', result.key)"
-                    @mousemove="emit('hover', result.key)"
-                    @click="onRowClick(result.key)"
-                    @keydown.enter.prevent="onRowClick(result.key)"
-                    @keydown.space.prevent="onRowClick(result.key)"
+                    @mouseenter="emit('hover', row.result.key)"
+                    @mousemove="emit('hover', row.result.key)"
+                    @click="onRowClick(row.result.key)"
+                    @keydown.enter.prevent="onRowClick(row.result.key)"
+                    @keydown.space.prevent="onRowClick(row.result.key)"
                 >
                     <PaletteImageThumb
-                        v-if="result.categoryId === 'image'"
-                        :hash="result.recordId"
-                        :alt="result.title"
-                        :fallback-icon="iconForResult(result)"
-                        :size-bytes="imageBytes(result)"
+                        v-if="row.result.categoryId === 'image'"
+                        :hash="row.result.recordId"
+                        :alt="row.result.title"
+                        :fallback-icon="iconForResult(row.result)"
+                        :size-bytes="imageBytes(row.result)"
                     />
                     <span
                         v-else
                         class="or3-palette-option-icon flex h-7 w-7 shrink-0 items-center justify-center rounded-[var(--md-border-radius)] border border-[color:var(--md-border-color)] bg-[color:var(--md-surface-variant)]/40 text-[color:var(--md-on-surface-variant)]"
                     >
                         <AppIcon
-                            :image="result.image"
-                            :icon="iconForResult(result)"
+                            :image="row.result.image"
+                            :icon="iconForResult(row.result)"
                             class="h-3.5 w-3.5"
                         />
                     </span>
@@ -93,43 +96,43 @@
                         <span
                             class="or3-palette-option-title block truncate text-[13.5px] font-medium leading-tight text-[color:var(--md-on-surface)]"
                         >
-                            {{ result.title }}
+                            {{ row.result.title }}
                         </span>
                         <span
-                            v-if="rowDetail(result)"
+                            v-if="rowDetail(row.result)"
                             class="or3-palette-option-detail mt-0.5 block truncate text-[11.5px] leading-tight text-[color:var(--md-on-surface-variant)]"
                         >
-                            {{ rowDetail(result) }}
+                            {{ rowDetail(row.result) }}
                         </span>
-                        <span v-if="timeLabel(result.updatedAt)" class="mt-1 block text-[11px] text-[color:var(--md-on-surface-variant)] sm:hidden">{{ timeLabel(result.updatedAt) }}</span>
+                        <span v-if="timeLabel(row.result.updatedAt)" class="mt-1 block text-[11px] text-[color:var(--md-on-surface-variant)] sm:hidden">{{ timeLabel(row.result.updatedAt) }}</span>
                     </span>
 
                     <span
-                        v-if="result.primaryAction.disabled"
+                        v-if="row.result.primaryAction.disabled"
                         class="shrink-0 rounded-full border border-[color:var(--md-border-color)] px-1.5 py-0.5 text-[10px] text-[color:var(--md-on-surface-variant)]"
-                        :title="result.primaryAction.disabledReason"
+                        :title="row.result.primaryAction.disabledReason"
                     >
                         Unavailable
                     </span>
                     <template v-else>
                         <span class="hidden shrink-0 grid-cols-1 items-center justify-items-end sm:grid">
                             <span
-                                v-if="timeLabel(result.updatedAt)"
+                                v-if="timeLabel(row.result.updatedAt)"
                                 class="col-start-1 row-start-1 text-[10.5px] tabular-nums text-[color:var(--md-on-surface-variant)]/80 transition-opacity"
-                                :class="{ 'opacity-0': result.key === activeKey }"
-                                :aria-hidden="result.key === activeKey"
-                            >{{ timeLabel(result.updatedAt) }}</span>
+                                :class="{ 'opacity-0': row.result.key === activeKey }"
+                                :aria-hidden="row.result.key === activeKey"
+                            >{{ timeLabel(row.result.updatedAt) }}</span>
                             <span
                                 class="col-start-1 row-start-1 rounded border border-[color:var(--md-border-color)] bg-[color:var(--md-surface)] px-1.5 py-0.5 text-[10px] leading-none text-[color:var(--md-on-surface-variant)] transition-opacity"
-                                :class="{ 'opacity-0': result.key !== activeKey }"
+                                :class="{ 'opacity-0': row.result.key !== activeKey }"
                                 aria-hidden="true"
                             >↵</span>
                         </span>
                     </template>
-                    <UIcon v-if="!['command', 'tab', 'setting', 'dashboard'].includes(result.categoryId)" :name="chevronIcon" class="h-4 w-4 shrink-0 text-[color:var(--md-on-surface-variant)] sm:hidden" aria-hidden="true" />
+                    <UIcon v-if="!['command', 'tab', 'setting', 'dashboard'].includes(row.result.categoryId)" :name="chevronIcon" class="h-4 w-4 shrink-0 text-[color:var(--md-on-surface-variant)] sm:hidden" aria-hidden="true" />
                 </li>
             </template>
-        </ul>
+        </TransitionGroup>
 
         <!-- Skeleton while the first index warms -->
         <div v-if="showSkeleton" class="space-y-1.5 px-2 py-2 or3-loading-delay">
@@ -174,6 +177,7 @@
 </template>
 
 <script setup lang="ts">
+import { holdLeavingPosition } from '~/utils/motion';
 import { computed } from 'vue';
 import { useIcon } from '~/composables/useIcon';
 import type { PaletteResultGroup } from '~/composables/search/useCommandPalette';
@@ -213,6 +217,16 @@ const alertIcon = useIcon('ui.warning');
 const searchIcon = useIcon('palette.search');
 const chevronIcon = useIcon('ui.chevron.right');
 const { iconForResult } = usePaletteIcons();
+
+const resultRows = computed(() => props.groups.flatMap(group => [
+    {
+        kind: 'heading' as const,
+        key: `group:${group.categoryId}`,
+        categoryId: group.categoryId,
+        label: group.label,
+    },
+    ...group.results.map(result => ({ kind: 'result' as const, key: `result:${result.key}`, result })),
+]));
 
 const resultCount = computed(() =>
     props.groups.reduce((total, group) => total + group.results.length, 0)

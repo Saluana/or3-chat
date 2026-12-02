@@ -8,6 +8,7 @@
         data-context="document"
         aria-label="Document AI"
     >
+        <Transition name="or3-reveal" @before-leave="makeLeavingInert">
         <div v-if="proposal" class="review-bar" aria-live="polite">
             <div class="review-bar-top">
                 <div class="review-bar-heading">
@@ -42,7 +43,9 @@
             <p v-else-if="accepting" class="review-bar-error" aria-live="polite">Applying change…</p>
         </div>
 
-        <template v-else>
+        </Transition>
+
+        <template v-if="!proposal">
             <div v-if="selectionAvailable || references.length" class="context-chips" aria-label="AI context">
                 <div v-if="selectionAvailable" class="context-chip selection-chip" :title="selectionExcerpt || undefined">
                     <UIcon :name="icons.selection" />
@@ -327,6 +330,7 @@
 </template>
 
 <script setup lang="ts">
+import { makeLeavingInert } from '~/utils/motion';
 import { policyNumber } from '~~/shared/config/operator-policy';
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useToast } from '#imports';

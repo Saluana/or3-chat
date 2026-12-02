@@ -175,7 +175,9 @@
             </div>
         </div>
 
-        <div v-if="findOpen" v-theme="'document.find-bar'" class="find-bar" role="search">
+        <Transition name="or3-disclosure" @before-leave="makeLeavingInert">
+        <div v-if="findOpen" class="or3-disclosure document-find-disclosure">
+        <div v-theme="'document.find-bar'" class="find-bar" role="search">
             <UInput ref="findInput" v-model="findQuery" class="find-input" size="sm" placeholder="Find" aria-label="Find text" @keydown.enter.prevent="findNext" />
             <span>{{ findStatus }}</span>
             <UButton :icon="icons.previous" color="neutral" variant="ghost" size="sm" square aria-label="Previous match" @click="findPrevious" />
@@ -185,6 +187,8 @@
             <UButton :disabled="editorLocked || !searchMatches.length" color="neutral" variant="soft" size="sm" label="All" @click="replaceAll" />
             <UButton :icon="icons.close" color="neutral" variant="ghost" size="sm" square aria-label="Close find" @click="findOpen = false" />
         </div>
+        </div>
+        </Transition>
 
         <Transition name="table-toolbar">
             <DocumentTableToolbar
@@ -195,7 +199,7 @@
             />
         </Transition>
 
-        <div class="editor-layout">
+        <div class="editor-layout or3-new-content">
             <main ref="editorScroll" class="editor-scroll" @mousedown="focusCanvas">
                 <article v-theme="'document.canvas'" class="document-canvas">
                     <UTextarea :disabled="editorLocked" id="document-title" :model-value="titleFieldValue" name="document-title" class="document-title-field" :ui="{ base: 'max-lg:text-[length:inherit]!' }" :rows="1" :maxrows="3" autoresize variant="none" maxlength="300" placeholder="Untitled" aria-label="Document title" @update:model-value="onTitleInput" @keydown.enter="onTitleEnter" />
@@ -320,6 +324,7 @@
 </template>
 
 <script setup lang="ts">
+import { makeLeavingInert } from '~/utils/motion';
 import { presentError } from '~~/shared/errors';
 import { shouldLockDocumentAiEditor } from '~/composables/documents/documentAiLifecycle';
 import AppModal from '~/components/ui/AppModal.vue';
