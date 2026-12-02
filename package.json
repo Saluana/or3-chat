@@ -181,7 +181,7 @@
         "@nuxt/ui": "4.13.0",
         "@openrouter/sdk": "^1.5.126",
         "@or3/plugin-sdk": "file:./packages/plugin-sdk",
-        "@or3/secrets": "0.1.2",
+        "@or3/secrets": "0.1.3",
         "@orama/orama": "^3.1.16",
         "@shikijs/langs": "4.6.0",
         "@tanstack/vue-virtual": "3.13.52",
