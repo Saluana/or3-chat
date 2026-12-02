@@ -339,6 +339,8 @@ anonymous registration stay disabled. Uploading/installing custom plugins or
 themes is disabled in the immutable image because it cannot rebuild trusted
 source; bundled extensions remain available.
 
+Server integrations can send both invitation types through a chosen email provider using the [Nitro invite creation hook](https://github.com/Saluana/or3-chat/blob/or3-cloud/public/_documentation/hooks/reference.md#invite-email-delivery). Managed public deployments supply the invite origin through `OR3_PUBLIC_DOMAIN`.
+
 Remote OR3 Connect is withheld from the managed Cloud release until its
 Cloudflare/domain staging flow is proved. Local Intern is independently
 supported through the coordinated published release:

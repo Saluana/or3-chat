@@ -1,3 +1,4 @@
+import { notifyInviteCreated } from '../../../../auth/invite-created';
 import { parseAdminInput } from '../../../../admin/input';
 import { createError, defineEventHandler, readBody, setResponseHeader } from 'h3';
 import { z } from 'zod';
@@ -73,6 +74,11 @@ export default defineEventHandler(async (event) => {
         throwInviteMutationError(error, 'createInvite');
     }
 
+    const inviteUrl = `/?invite=${encodeURIComponent(token)}`;
+    await notifyInviteCreated({
+        kind: 'workspace', inviteId: created.inviteId, email, workspaceId, role: body.role,
+        expiresAt: expiresAt * 1000, inviteUrl,
+    });
     return {
         ok: true,
         invite: {
@@ -81,7 +87,7 @@ export default defineEventHandler(async (event) => {
             role: body.role,
             expiresAt,
             token,
-            inviteUrl: `/?invite=${encodeURIComponent(token)}`,
+            inviteUrl,
         },
     };
 });
