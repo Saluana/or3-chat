@@ -137,10 +137,17 @@ export type {
     PluginSecretRecord,
     PluginSecretValidation,
 } from './secret-schema';
-export { definePortableUi, ui } from './ui';
+export { definePortableUi, PORTABLE_VISUAL_FEATURE, ui } from './ui';
 export type {
     PortableBadge,
     PortableButton,
+    PortableColorField,
+    PortableGradient,
+    PortableHexColor,
+    PortableRangeField,
+    PortableShadow,
+    PortableShadowLayer,
+    PortableSwatch,
     PortableColumn,
     PortableColumns,
     PortableFormField,

@@ -44,8 +44,40 @@ selection, rather than providing independent per-list tabs.
 
 Use stable field IDs. A render preserves typed values; return `fieldValues` from
 an interaction to replace them intentionally. Changing the view `key` resets
-field state. Text fields can declare `onChange` for debounced live search; select
-fields dispatch their declared action immediately. Keep lists and results bounded.
+field state. Text fields and text areas can declare `onChange` for debounced live
+results; select fields dispatch their declared action immediately. Keep lists and
+results bounded. Every `result` block gets a host **Copy** button with visible and
+announced feedback.
+
+### Show colors, gradients and shadows
+
+Hosts that advertise `or3-portable-visual-v1` render exact color previews and
+two extra fields. Add the feature to `authoringConfig.features` and call
+`context.features.require('or3-portable-visual-v1')` before rendering them;
+older hosts then refuse the package instead of dropping the controls.
+
+```js
+ui.colorField('start', 'Start color', { value: '#ef4444', onChange: 'change' });
+ui.range('blur', 'Blur radius', { min: 0, max: 100, step: 1, unit: 'px', value: '24', onChange: 'change' });
+ui.gradient('Red to blue', 90, [{ color: '#ef4444' }, { color: '#3b82f6', position: 100 }]);
+ui.shadow('Example card', [{ x: 0, y: 8, blur: 24, spread: -4, color: '#0f172a', opacity: 0.18 }], { surface: 'light' });
+ui.swatch('#3366cc', 'Base', { description: 'Primary' });
+ui.swatch('#ffffff', 'Large sample text', { textColor: '#1e293b', description: 'Body text sample' });
+```
+
+- `field.color` pairs a native color picker with an editable hex field. The field
+  value is the typed string; the picker writes `#rrggbb`. While dragging, the
+  declared action is raised about every 40 ms.
+- `field.range` pairs a slider with an exact number input. Typed values outside
+  `min`–`max` are kept; only the slider is clamped.
+- `swatch` is a color chip that copies its hex value. With `textColor` it is a
+  text sample (label at 24 px, description at 16 px) for contrast previews.
+- `gradient` draws a linear-gradient preview from 2–8 stops; `shadow` draws an
+  example card wearing 1–4 box-shadow layers on the theme, a light or a dark stage.
+
+Colors must be 6-digit hex values. Shadow values are bounded to ±500 px (blur
+0–500) and opacity 0–1. The host builds the CSS from these validated values; a
+plugin cannot pass CSS text, HTML or style attributes.
 
 ## Save application data
 

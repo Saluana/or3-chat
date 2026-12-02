@@ -35,6 +35,90 @@ export interface PortableTextareaField {
     readonly description?: string;
     readonly rows?: number;
     readonly required?: boolean;
+    /** Action raised once typing settles, carrying the current values (live results). */
+    readonly onChange?: string;
+}
+
+/**
+ * Host feature that renders the visual primitives below: `field.color`,
+ * `field.range`, `swatch`, `gradient` and `shadow`. Require it in the authoring
+ * profile and call `context.features.require()` before rendering them.
+ */
+export const PORTABLE_VISUAL_FEATURE = 'or3-portable-visual-v1';
+
+/** A 6-digit sRGB hex color such as `#3366cc`. The host rejects anything else. */
+export type PortableHexColor = string;
+
+/**
+ * A native color picker beside an editable hex value. The field value is the
+ * string the user typed; the picker writes lowercase `#rrggbb`.
+ */
+export interface PortableColorField {
+    readonly type: 'field.color';
+    readonly id: string;
+    readonly label: string;
+    readonly value?: string;
+    readonly description?: string;
+    /** Action raised while picking and once typing settles. */
+    readonly onChange?: string;
+}
+
+/** A slider paired with an exact number input. The value is a numeric string. */
+export interface PortableRangeField {
+    readonly type: 'field.range';
+    readonly id: string;
+    readonly label: string;
+    readonly value?: string;
+    readonly min: number;
+    readonly max: number;
+    readonly step?: number;
+    /** Short unit shown after the number, such as `px`, `%` or `°`. */
+    readonly unit?: string;
+    readonly description?: string;
+    readonly onChange?: string;
+}
+
+/**
+ * An exact color chip; selecting it copies the hex value. With `textColor` it
+ * becomes a text sample (label in that color on this background).
+ */
+export interface PortableSwatch {
+    readonly type: 'swatch';
+    readonly color: PortableHexColor;
+    readonly label: string;
+    readonly description?: string;
+    readonly textColor?: PortableHexColor;
+}
+
+/** A host-drawn linear-gradient preview. Positions are percentages. */
+export interface PortableGradient {
+    readonly type: 'gradient';
+    readonly label: string;
+    readonly angle: number;
+    readonly stops: readonly { readonly color: PortableHexColor; readonly position?: number }[];
+}
+
+/** One box-shadow layer in pixels; `opacity` is 0–1 (default 1). */
+export interface PortableShadowLayer {
+    readonly x: number;
+    readonly y: number;
+    readonly blur: number;
+    readonly spread: number;
+    readonly color: PortableHexColor;
+    readonly opacity?: number;
+    readonly inset?: boolean;
+}
+
+/**
+ * A host-drawn example card wearing the given shadow. `surface` picks the
+ * backdrop: the active theme, or a fixed light or dark stage.
+ */
+export interface PortableShadow {
+    readonly type: 'shadow';
+    readonly label: string;
+    readonly description?: string;
+    readonly shadows: readonly PortableShadowLayer[];
+    readonly surface?: 'theme' | 'light' | 'dark';
 }
 
 export interface PortableSelectField {
@@ -64,7 +148,9 @@ export type PortableFormField =
     | PortableTextField
     | PortableTextareaField
     | PortableSelectField
-    | PortableToggleField;
+    | PortableToggleField
+    | PortableColorField
+    | PortableRangeField;
 
 export interface PortableButton {
     readonly type: 'button';
@@ -203,6 +289,9 @@ export type PortableUiNode =
           readonly ordered?: boolean;
       }
     | { readonly type: 'result'; readonly label: string; readonly text: string }
+    | PortableSwatch
+    | PortableGradient
+    | PortableShadow
     | {
           readonly type: 'open-document';
           readonly label: string;
@@ -280,6 +369,36 @@ export const ui = {
         label: string,
         options: Omit<PortableToggleField, 'type' | 'id' | 'label'> = {}
     ): PortableToggleField => ({ type: 'field.toggle', id, label, ...options }),
+    /** Requires `or3-portable-visual-v1`. */
+    colorField: (
+        id: string,
+        label: string,
+        options: Omit<PortableColorField, 'type' | 'id' | 'label'> = {}
+    ): PortableColorField => ({ type: 'field.color', id, label, ...options }),
+    /** Requires `or3-portable-visual-v1`. */
+    range: (
+        id: string,
+        label: string,
+        options: Omit<PortableRangeField, 'type' | 'id' | 'label'>
+    ): PortableRangeField => ({ type: 'field.range', id, label, ...options }),
+    /** Requires `or3-portable-visual-v1`. */
+    swatch: (
+        color: PortableHexColor,
+        label: string,
+        options: Omit<PortableSwatch, 'type' | 'color' | 'label'> = {}
+    ): PortableSwatch => ({ type: 'swatch', color, label, ...options }),
+    /** Requires `or3-portable-visual-v1`. */
+    gradient: (
+        label: string,
+        angle: number,
+        stops: PortableGradient['stops']
+    ): PortableGradient => ({ type: 'gradient', label, angle, stops }),
+    /** Requires `or3-portable-visual-v1`. */
+    shadow: (
+        label: string,
+        shadows: readonly PortableShadowLayer[],
+        options: Omit<PortableShadow, 'type' | 'label' | 'shadows'> = {}
+    ): PortableShadow => ({ type: 'shadow', label, shadows, ...options }),
     form: (
         id: string,
         children: readonly (PortableFormField | PortableButton)[],

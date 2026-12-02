@@ -1563,7 +1563,8 @@ const TEST_UI_MAX_BADGES = 4;
 const TEST_UI_MAX_ITEM_CHILDREN = 50;
 const TEST_UI_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/;
 
-const TEST_UI_FIELD_TYPES = new Set(['field.text', 'field.textarea', 'field.select', 'field.toggle']);
+const TEST_UI_FIELD_TYPES = new Set(['field.text', 'field.textarea', 'field.select', 'field.toggle', 'field.color', 'field.range']);
+const TEST_UI_HEX = /^#[0-9a-f]{6}$/i;
 const TEST_UI_TONES = ['neutral', 'info', 'success', 'warning', 'danger'];
 const TEST_UI_TEXT_TONES = ['default', 'muted', 'success', 'warning', 'danger'];
 const TEST_UI_ACCENTS = ['slate', 'blue', 'violet', 'pink', 'green', 'amber', 'orange', 'red'];
@@ -1634,6 +1635,17 @@ export function assertValidPortableTestView(view: PortableUiView, source: string
      * the generic `visitData` pass over the node's fields, exactly like the
      * host's `walkData`; counting here too would refuse trees production accepts.
      */
+    const boundedNumber = (value: unknown, field: string, min: number, max: number): number => {
+        if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) {
+            fail(`${field} must be a number from ${min} to ${max}`);
+        }
+        return value;
+    };
+    const hexColor = (value: unknown, field: string): void => {
+        if (typeof value !== 'string' || !TEST_UI_HEX.test(value)) {
+            fail(`${field} must be a 6-digit hex color such as #3366cc`);
+        }
+    };
     const boundedItems = (value: unknown, field: string, max: number): readonly unknown[] => {
         if (!Array.isArray(value)) fail(`${field} must be an array`);
         if (value.length > max) fail(`${field} exceeds ${max}`);
@@ -1737,6 +1749,58 @@ export function assertValidPortableTestView(view: PortableUiView, source: string
                 boundedString(node.label, 'result.label', 512);
                 boundedString(node.text, 'result.text');
                 break;
+            case 'field.color':
+            case 'field.range': {
+                boundedId(node.id, 'field.id');
+                boundedString(node.label, 'field.label', 512);
+                if (node.value !== undefined) boundedString(node.value, 'field.value', 64);
+                if (node.description !== undefined) boundedString(node.description, 'field.description');
+                if (node.onChange !== undefined) boundedId(node.onChange, `${type}.onChange`);
+                if (type === 'field.range') {
+                    const min = boundedNumber(node.min, 'field.range.min', -1e6, 1e6);
+                    const max = boundedNumber(node.max, 'field.range.max', -1e6, 1e6);
+                    if (max <= min) fail('field.range.max must be greater than min');
+                    if (node.step !== undefined) boundedNumber(node.step, 'field.range.step', Number.MIN_VALUE, max - min);
+                    if (node.unit !== undefined) boundedString(node.unit, 'field.range.unit', 8);
+                }
+                break;
+            }
+            case 'swatch':
+                hexColor(node.color, 'swatch.color');
+                boundedString(node.label, 'swatch.label', 256);
+                if (node.description !== undefined) boundedString(node.description, 'swatch.description', 512);
+                if (node.textColor !== undefined) hexColor(node.textColor, 'swatch.textColor');
+                break;
+            case 'gradient': {
+                boundedString(node.label, 'gradient.label', 512);
+                boundedNumber(node.angle, 'gradient.angle', -1e6, 1e6);
+                const stops = boundedItems(node.stops, 'gradient.stops', 8);
+                if (stops.length < 2) fail('gradient.stops requires 2 to 8 stops');
+                for (const stop of stops) {
+                    const record = (stop ?? {}) as { color?: unknown; position?: unknown };
+                    hexColor(record.color, 'gradient.stop.color');
+                    if (record.position !== undefined) boundedNumber(record.position, 'gradient.stop.position', 0, 100);
+                }
+                break;
+            }
+            case 'shadow': {
+                boundedString(node.label, 'shadow.label', 256);
+                if (node.description !== undefined) boundedString(node.description, 'shadow.description', 512);
+                if (node.surface !== undefined && !['theme', 'light', 'dark'].includes(String(node.surface))) {
+                    fail('shadow.surface must be one of theme|light|dark');
+                }
+                const layers = boundedItems(node.shadows, 'shadow.shadows', 4);
+                if (layers.length < 1) fail('shadow.shadows requires 1 to 4 layers');
+                for (const layer of layers) {
+                    const record = (layer ?? {}) as Record<string, unknown>;
+                    for (const key of ['x', 'y', 'spread']) boundedNumber(record[key], `shadow.${key}`, -500, 500);
+                    boundedNumber(record.blur, 'shadow.blur', 0, 500);
+                    hexColor(record.color, 'shadow.color');
+                    if (record.opacity !== undefined) boundedNumber(record.opacity, 'shadow.opacity', 0, 1);
+                    if (record.inset !== undefined && typeof record.inset !== 'boolean') fail('shadow.inset must be boolean');
+                }
+                break;
+            }
             case 'progress': {
                 const value = Number(node.value);
                 if (!Number.isFinite(value)) fail('progress.value must be a number');
@@ -1839,8 +1903,8 @@ export function assertValidPortableTestView(view: PortableUiView, source: string
                 if (type === 'field.text' && node.search !== undefined && typeof node.search !== 'boolean') {
                     fail('field.search must be boolean');
                 }
-                if (type === 'field.select' && node.onChange !== undefined) {
-                    boundedId(node.onChange, 'field.select.onChange');
+                if ((type === 'field.select' || type === 'field.textarea') && node.onChange !== undefined) {
+                    boundedId(node.onChange, `${type}.onChange`);
                 }
                 if (type === 'field.select') {
                     const options = boundedItems(node.options, 'field.select options', TEST_UI_MAX_OPTIONS);

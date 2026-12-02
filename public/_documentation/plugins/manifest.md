@@ -125,7 +125,9 @@ declaring a provider name does not create it. See [Connections](/documentation/p
 
 The generator adds `or3-portable-client-v1` to required features and aligns
 `settings.schema` with the descriptor. Add `or3-portable-workspace-v1` when your
-package relies on navigation and workspace layout features.
+package relies on navigation and workspace layout features, and
+`or3-portable-visual-v1` when it renders color or range fields, swatches,
+gradient or shadow previews.
 
 ### First-action samples
 

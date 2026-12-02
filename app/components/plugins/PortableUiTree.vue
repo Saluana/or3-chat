@@ -7,9 +7,12 @@
  * markup (markdown goes through the host sanitizer), and every interactive node
  * raises a host-mediated event.
  */
-import { computed, onBeforeUnmount, reactive, useId, watch } from 'vue';
+import { computed, onBeforeUnmount, reactive, ref, useId, watch } from 'vue';
 import PortableWorkspace from './PortableWorkspace.vue';
 import {
+    portableGradientCss,
+    portableHexValue,
+    portableShadowCss,
     renderSanitizedMarkdown,
     type PortableUiEvent,
     type PortableUiNode,
@@ -147,6 +150,8 @@ function initialValue(node: PortableUiNode): string | boolean {
             return false;
         case 'field.select':
             return node.options[0]?.value ?? '';
+        case 'field.range':
+            return String(node.min);
         default:
             return '';
     }
@@ -158,6 +163,8 @@ function declaredValue(node: PortableUiNode): string | boolean | undefined {
         case 'field.textarea':
         case 'field.select':
         case 'field.toggle':
+        case 'field.color':
+        case 'field.range':
             return node.value;
         default:
             return undefined;
@@ -178,7 +185,9 @@ function syncFields(nodes: readonly PortableUiNode[]): void {
                 case 'field.text':
                 case 'field.textarea':
                 case 'field.select':
-                case 'field.toggle': {
+                case 'field.toggle':
+                case 'field.color':
+                case 'field.range': {
                     seen.add(node.id);
                     if (dirty.value.has(node.id) && Object.hasOwn(values.value, node.id)) break;
                     if (!knownFields.has(node.id)) {
@@ -290,7 +299,15 @@ const liveFieldTimers = new Map<string, ReturnType<typeof setTimeout>>();
 onBeforeUnmount(() => {
     for (const timer of liveFieldTimers.values()) clearTimeout(timer);
     liveFieldTimers.clear();
+    if (copyTimer !== undefined) clearTimeout(copyTimer);
 });
+
+/**
+ * A color picker or slider is dragged, not typed: it raises its action at most
+ * once per frame-sized interval while moving (the timer reads the latest value
+ * when it fires), so the preview follows the pointer.
+ */
+const DRAG_FIELD_INTERVAL_MS = 40;
 
 /**
  * Text fields declare `onChange` for live results (a search box). The host keeps
@@ -299,13 +316,17 @@ onBeforeUnmount(() => {
  */
 function onTextFieldChange(
     node: { readonly id: string; readonly onChange?: string },
-    value: unknown
+    value: unknown,
+    dragging = false
 ): void {
     setField(node.id, value, 'text');
     const action = node.onChange;
     if (action === undefined) return;
     const pending = liveFieldTimers.get(node.id);
-    if (pending !== undefined) clearTimeout(pending);
+    if (pending !== undefined) {
+        if (dragging) return;
+        clearTimeout(pending);
+    }
     liveFieldTimers.set(
         node.id,
         setTimeout(() => {
@@ -316,8 +337,49 @@ function onTextFieldChange(
                 action,
                 values: props.form ? collectFormValues(props.form.nodes) : { ...values.value },
             });
-        }, LIVE_FIELD_DELAY_MS)
+        }, dragging ? DRAG_FIELD_INTERVAL_MS : LIVE_FIELD_DELAY_MS)
     );
+}
+
+/** Last valid color per field, so an unfinished hex never repaints the picker black. */
+const lastPickerColor = new Map<string, string>();
+function pickerValue(id: string): string {
+    const hex = portableHexValue(values.value[id]);
+    if (hex) lastPickerColor.set(id, hex);
+    return hex ?? lastPickerColor.get(id) ?? '#000000';
+}
+
+/** The slider position for a typed value, clamped to its track. */
+function rangeValue(node: { readonly id: string; readonly min: number; readonly max: number }): number {
+    const numeric = Number(String(values.value[node.id] ?? '').replace(/,/g, ''));
+    return Number.isFinite(numeric) ? Math.min(node.max, Math.max(node.min, numeric)) : node.min;
+}
+
+function inputValue(event: Event): string {
+    return (event.target as HTMLInputElement).value;
+}
+
+/**
+ * Host-owned copy with visible and announced feedback. The text is what the
+ * node already shows; the plugin cannot trigger a copy without a user click.
+ */
+const copiedKey = ref<string | null>(null);
+const copyFailed = ref(false);
+let copyTimer: ReturnType<typeof setTimeout> | undefined;
+async function copyText(key: string, text: string): Promise<void> {
+    try {
+        await navigator.clipboard.writeText(text);
+        copyFailed.value = false;
+    } catch {
+        copyFailed.value = true;
+    }
+    copiedKey.value = key;
+    if (copyTimer !== undefined) clearTimeout(copyTimer);
+    copyTimer = setTimeout(() => { copiedKey.value = null; }, 1600);
+}
+function copyLabel(key: string): string {
+    if (copiedKey.value !== key) return 'Copy';
+    return copyFailed.value ? 'Copy failed' : 'Copied';
 }
 
 /**
@@ -672,7 +734,7 @@ defineOptions({ name: 'PortableUiTree' });
                 :required="node.required"
                 :disabled="disabled"
                 class="w-full"
-                @update:model-value="(value: unknown) => setField(node.id, value, 'text')"
+                @update:model-value="(value: unknown) => onTextFieldChange(node, value)"
             />
             <p v-if="node.description" :id="fieldDescriptionId(node.id)" class="text-xs opacity-70">
                 {{ node.description }}
@@ -711,6 +773,118 @@ defineOptions({ name: 'PortableUiTree' });
             <span v-if="node.description" class="text-xs opacity-70">{{
                 node.description
             }}</span>
+        </div>
+
+        <div v-else-if="node.type === 'field.color'" class="portable-color flex flex-col gap-1">
+            <label :class="fieldLabelClass(node.label)" :for="fieldDomId(node.id)">{{ node.label }}</label>
+            <div class="portable-color-control">
+                <input
+                    type="color"
+                    class="portable-color-picker"
+                    :value="pickerValue(node.id)"
+                    :aria-label="`Pick ${node.label}`"
+                    :disabled="disabled"
+                    @input="(event: Event) => onTextFieldChange(node, inputValue(event), true)"
+                />
+                <UInput
+                    :id="fieldDomId(node.id)"
+                    :data-portable-field="node.id"
+                    :model-value="values[node.id] as unknown as string"
+                    :aria-describedby="node.description ? fieldDescriptionId(node.id) : undefined"
+                    :aria-invalid="String(values[node.id] ?? '').trim() !== '' && !portableHexValue(values[node.id]) ? 'true' : undefined"
+                    :disabled="disabled"
+                    autocomplete="off"
+                    spellcheck="false"
+                    class="min-w-0 flex-1"
+                    @update:model-value="(value: unknown) => onTextFieldChange(node, value)"
+                />
+            </div>
+            <p v-if="node.description" :id="fieldDescriptionId(node.id)" class="text-xs opacity-70">
+                {{ node.description }}
+            </p>
+        </div>
+
+        <div v-else-if="node.type === 'field.range'" class="portable-range flex flex-col gap-1">
+            <label :class="fieldLabelClass(node.label)" :for="fieldDomId(node.id)">{{ node.label }}</label>
+            <div class="portable-range-control">
+                <input
+                    type="range"
+                    class="portable-range-slider"
+                    :min="node.min"
+                    :max="node.max"
+                    :step="node.step ?? 'any'"
+                    :value="rangeValue(node)"
+                    :aria-label="node.label"
+                    :aria-valuetext="`${values[node.id] ?? ''}${node.unit ?? ''}`"
+                    :disabled="disabled"
+                    @input="(event: Event) => onTextFieldChange(node, inputValue(event), true)"
+                />
+                <span class="portable-range-number">
+                    <UInput
+                        :id="fieldDomId(node.id)"
+                        :data-portable-field="node.id"
+                        :model-value="values[node.id] as unknown as string"
+                        :aria-describedby="node.description ? fieldDescriptionId(node.id) : undefined"
+                        :disabled="disabled"
+                        inputmode="decimal"
+                        autocomplete="off"
+                        class="w-full"
+                        @update:model-value="(value: unknown) => onTextFieldChange(node, value)"
+                    />
+                    <span v-if="node.unit" class="text-xs text-(--ui-text-muted)" aria-hidden="true">{{ node.unit }}</span>
+                </span>
+            </div>
+            <p v-if="node.description" :id="fieldDescriptionId(node.id)" class="text-xs opacity-70">
+                {{ node.description }}
+            </p>
+        </div>
+
+        <figure
+            v-else-if="node.type === 'swatch' && node.textColor"
+            class="portable-sample"
+            data-portable-sample
+            :style="{ backgroundColor: node.color, color: node.textColor }"
+        >
+            <p class="portable-sample-large">{{ node.label }}</p>
+            <p v-if="node.description" class="portable-sample-body">{{ node.description }}</p>
+        </figure>
+
+        <button
+            v-else-if="node.type === 'swatch'"
+            type="button"
+            class="portable-swatch"
+            :aria-label="`Copy ${node.color} (${node.label})`"
+            :title="`Copy ${node.color}`"
+            @click="copyText(`swatch:${index}:${node.color}`, node.color)"
+        >
+            <span class="portable-swatch-chip" data-portable-swatch :style="{ backgroundColor: node.color }" />
+            <span class="flex min-w-0 flex-col text-left">
+                <span class="truncate text-sm font-medium">{{ node.label }}</span>
+                <span class="truncate text-xs text-(--ui-text-muted)" aria-live="polite">{{
+                    copiedKey === `swatch:${index}:${node.color}` ? copyLabel(`swatch:${index}:${node.color}`) : node.description ?? node.color
+                }}</span>
+            </span>
+        </button>
+
+        <div
+            v-else-if="node.type === 'gradient'"
+            class="portable-gradient"
+            role="img"
+            data-portable-gradient
+            :aria-label="node.label"
+            :style="{ backgroundImage: portableGradientCss(node) }"
+        />
+
+        <div
+            v-else-if="node.type === 'shadow'"
+            class="portable-shadow-stage"
+            :data-surface="node.surface ?? 'theme'"
+        >
+            <div class="portable-shadow-card" data-portable-shadow-card :style="{ boxShadow: portableShadowCss(node.shadows) }">
+                <p class="text-sm font-semibold">{{ node.label }}</p>
+                <p v-if="node.description" class="text-xs opacity-75">{{ node.description }}</p>
+                <span class="portable-shadow-lines" aria-hidden="true"><span /><span /></span>
+            </div>
         </div>
 
         <table v-else-if="node.type === 'table'" class="w-full text-sm">
@@ -785,8 +959,21 @@ defineOptions({ name: 'PortableUiTree' });
             role="group"
             :aria-label="node.label"
         >
-            <div class="text-xs font-medium opacity-70">{{ node.label }}</div>
-            <p class="text-sm whitespace-pre-wrap">{{ node.text }}</p>
+            <div class="flex items-center justify-between gap-2">
+                <div class="min-w-0 text-xs font-medium opacity-70">{{ node.label }}</div>
+                <UButton
+                    color="neutral"
+                    variant="ghost"
+                    size="xs"
+                    class="portable-copy shrink-0"
+                    :icon="copiedKey === `result:${index}:${node.label}` && !copyFailed ? 'i-lucide-check' : 'i-lucide-copy'"
+                    :aria-label="`Copy ${node.label}`"
+                    @click="copyText(`result:${index}:${node.label}`, node.text)"
+                >
+                    <span aria-live="polite">{{ copyLabel(`result:${index}:${node.label}`) }}</span>
+                </UButton>
+            </div>
+            <p class="text-sm whitespace-pre-wrap break-words">{{ node.text }}</p>
         </div>
 
         <div v-else-if="node.type === 'open-document'" class="flex">
@@ -971,6 +1158,109 @@ defineOptions({ name: 'PortableUiTree' });
 }
 .portable-workspace .portable-progress > :first-child { max-width: 160px; }
 .portable-workspace .portable-progress :deep([role='progressbar']) { height: 4px; }
+/* Visual primitives: every color value below was validated by the host and is
+   bound as a single style property, never as publisher-authored CSS text. */
+.portable-color-control,
+.portable-range-control {
+    display: flex;
+    align-items: stretch;
+    gap: 8px;
+}
+.portable-color-picker {
+    flex: none;
+    inline-size: 2.75rem;
+    min-block-size: 2.25rem;
+    padding: 3px;
+    border: 1px solid color-mix(in srgb, var(--ui-text) 16%, transparent);
+    border-radius: var(--md-border-radius-small, 8px);
+    background: var(--ui-bg);
+    cursor: pointer;
+}
+.portable-color-picker::-webkit-color-swatch-wrapper { padding: 0; }
+.portable-color-picker::-webkit-color-swatch { border: 0; border-radius: calc(var(--md-border-radius-small, 8px) - 3px); }
+.portable-color-picker::-moz-color-swatch { border: 0; border-radius: calc(var(--md-border-radius-small, 8px) - 3px); }
+.portable-color-picker:focus-visible,
+.portable-range-slider:focus-visible,
+.portable-swatch:focus-visible {
+    outline: 2px solid var(--ui-primary);
+    outline-offset: 2px;
+}
+.portable-range-control { align-items: center; }
+.portable-range-slider {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+    accent-color: var(--ui-primary);
+    cursor: pointer;
+}
+.portable-range-number {
+    flex: 0 0 5.5rem;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+.portable-swatch {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    min-inline-size: 9.5rem;
+    max-inline-size: 100%;
+    padding: 6px 12px 6px 6px;
+    border: 1px solid var(--ui-border);
+    border-radius: 10px;
+    background: var(--ui-bg);
+    color: var(--ui-text);
+    transition: border-color 120ms ease, transform 120ms ease;
+}
+.portable-swatch:hover { border-color: color-mix(in srgb, var(--ui-primary) 45%, var(--ui-border)); }
+.portable-swatch:active { transform: scale(0.98); }
+.portable-swatch-chip {
+    flex: none;
+    inline-size: 2.5rem;
+    block-size: 2.5rem;
+    border-radius: 7px;
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ui-text) 14%, transparent);
+}
+.portable-sample {
+    margin: 0;
+    padding: 18px 20px;
+    border-radius: 12px;
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ui-text) 12%, transparent);
+}
+.portable-sample-large { font-size: 24px; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
+.portable-sample-body { margin-top: 6px; font-size: 16px; line-height: 1.5; overflow-wrap: anywhere; }
+.portable-gradient {
+    block-size: 9rem;
+    border-radius: 12px;
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ui-text) 12%, transparent);
+}
+.portable-shadow-stage {
+    display: grid;
+    place-items: center;
+    padding: 56px 24px;
+    border-radius: 12px;
+    border: 1px solid var(--ui-border);
+    background: color-mix(in srgb, var(--ui-bg-elevated) 70%, var(--ui-bg));
+    color: var(--ui-text);
+    --portable-shadow-card: var(--ui-bg);
+}
+.portable-shadow-stage[data-surface='light'] { background: #f4f4f5; color: #18181b; --portable-shadow-card: #ffffff; }
+.portable-shadow-stage[data-surface='dark'] { background: #0f1115; color: #f4f4f5; --portable-shadow-card: #1c1f26; }
+.portable-shadow-card {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    inline-size: min(100%, 17rem);
+    padding: 18px 20px;
+    border-radius: 12px;
+    background: var(--portable-shadow-card);
+    transition: box-shadow 90ms linear;
+}
+.portable-shadow-lines { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.portable-shadow-lines > span { block-size: 6px; border-radius: 3px; background: currentColor; opacity: 0.12; }
+.portable-shadow-lines > span:last-child { inline-size: 60%; }
+@media (prefers-reduced-motion: reduce) {
+    .portable-swatch, .portable-shadow-card { transition: none; }
+}
 @container (max-width: 680px) {
     /* Once the toolbar no longer fits on one line, the search field takes its
        own row instead of being squeezed against the filter controls. */
