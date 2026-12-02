@@ -7,6 +7,7 @@ import { ensureUiMessage } from '~/utils/chat/uiMessages';
 import { makeAssistantPersister } from './persistence';
 import { getBuiltinMentionFilter } from '~/utils/chat/mention-filter-identity';
 import { consumeChatSendHandled } from '~/utils/chat/send-interception';
+import { isConnectorToolName } from '~/utils/connectors/connector-result';
 import { err, reportError } from '~/utils/errors';
 import { DELEGATE_CHAT_TOOL } from '~~/shared/chat/delegation';
 import { DelegationDefaultsSchema, type DelegationDefaults } from '~~/shared/chat/delegation-checkpoint';
@@ -60,6 +61,7 @@ export function createTurnDispatch(ports: TurnLifecyclePorts & {
         }
 
         let cloudGrantNotice: string | undefined;
+        let automaticGrantsUnavailable = false;
         try {
             if (grantCloudDraft) {
                 const { grantCloudDraftConnectors } = await import('~/utils/connectors/cloud-client');
@@ -70,7 +72,10 @@ export function createTurnDispatch(ports: TurnLifecyclePorts & {
                 } catch (error) {
                     if (!preparationSignal.aborted && error instanceof Error && error.name !== 'AbortError')
                         cloudGrantNotice = error.message;
-                    throw error;
+                    if (!preparation.model.automaticConnectorDraft || !cloudGrantNotice || !ownsAdmission()) throw error;
+                    automaticGrantsUnavailable = true;
+                    toast.add({ title: cloudGrantNotice, color: 'warning' });
+                    cloudGrantNotice = undefined;
                 }
             }
 
@@ -269,7 +274,14 @@ export function createTurnDispatch(ports: TurnLifecyclePorts & {
             // Only use the excerpt if the captured user message survived intact.
             const decisionRequest = routingSource?.message && JSON.stringify(routingSource.message) ===
                 JSON.stringify(orMessages.findLast(message => message.role === 'user')) ? routingSource.excerpt : undefined;
-            return await runPreparedNative({ decisionRequest, requestScope, userDbMsg, assistantDbMsg, newStreamId, modelId, orMessages, modalities, reasoning, contextPolicy, enabledToolDefs, foregroundToolDefs, allowBackgroundStreaming, startedAt, reviewedLossyMessages, delegationDefaults, durableDelegation, recoveryInput: { ...sendMessagesParams, content }, projectQuery: persistedUserText, advertisedToolDefs, stopAcceptanceHeartbeat, capturedPreference: preparation.model.capturedPreference });
+            const withoutUnavailableConnectors = (tools: typeof advertisedToolDefs) => automaticGrantsUnavailable
+                ? tools.filter(tool => !isConnectorToolName(tool.function.name)) : tools;
+            return await runPreparedNative({ decisionRequest, requestScope, userDbMsg, assistantDbMsg, newStreamId, modelId, orMessages,
+                modalities, reasoning, contextPolicy, enabledToolDefs: withoutUnavailableConnectors(enabledToolDefs),
+                foregroundToolDefs: withoutUnavailableConnectors(foregroundToolDefs), allowBackgroundStreaming, startedAt,
+                reviewedLossyMessages, delegationDefaults, durableDelegation, recoveryInput: { ...sendMessagesParams, content },
+                projectQuery: persistedUserText, advertisedToolDefs: withoutUnavailableConnectors(advertisedToolDefs),
+                stopAcceptanceHeartbeat, capturedPreference: preparation.model.capturedPreference });
         } catch (error) {
             const warning = cloudGrantNotice;
             return await finalizeTurnFailure(ports, requestScope, error, {

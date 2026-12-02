@@ -428,7 +428,7 @@ export function useToolRegistry() {
         return Array.from(registryState.tools.values())
             .filter(tool => {
                 const selected = tool.chatOptInKey
-                    ? preferences?.tools[tool.chatOptInKey] === true
+                    ? preferences?.connectorsEnabled !== false && preferences?.tools[tool.chatOptInKey] === true
                     : preferences ? preferences.enabled && preferences.tools[tool.definition.function.name] !== false : tool.enabled.value;
                 return selected && isToolAvailable(tool, context);
             })
@@ -483,7 +483,7 @@ export function useToolRegistry() {
             if (tool.chatOptInKey) {
                 if (!context?.threadId || admission?.ignoreGlobalEnabled) return false;
                 const preferences = await readChatToolPreferences(chatDb, context.threadId);
-                return preferences.tools[tool.chatOptInKey] === true;
+                return preferences.connectorsEnabled !== false && preferences.tools[tool.chatOptInKey] === true;
             }
             if (admission?.ignoreGlobalEnabled) return true;
             if (!context?.threadId) return tool.enabled.value;

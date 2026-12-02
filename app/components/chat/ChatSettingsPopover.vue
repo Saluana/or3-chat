@@ -196,9 +196,16 @@
                             </template>
                         </USelectMenu>
                     </div>
-                    <div v-if="registeredTools.length || chatConnectors.connectors.value.length" class="chat-settings-row-item">
+                    <div v-if="registeredTools.length || chatConnectors.connectors.value.length"
+                        class="chat-settings-row-item chat-settings-tools-entry">
+                        <USwitch class="chat-settings-control chat-settings-tools-master" color="primary" size="sm"
+                            aria-label="Use plugins and connectors in this chat"
+                            :model-value="(registeredTools.length > 0 && toolPreferences.preferences.value.enabled)
+                                || (chatConnectors.connectors.value.length > 0 && connectorsEnabled)"
+                            :disabled="connectorControlsDisabled"
+                            @update:model-value="toolPreferences.setAllEnabled"
+                        />
                         <button ref="toolsButton" type="button" class="chat-settings-row-trigger" @click="openTools">
-                            <span class="chat-settings-icon" aria-hidden="true"><UIcon :name="iconToolWrench" class="size-4" /></span>
                             <span class="chat-settings-row-title">Plugins &amp; Connectors</span>
                             <UIcon :name="iconChevronRight" class="chat-settings-option-chevron size-4 shrink-0" aria-hidden="true" />
                         </button>
@@ -292,7 +299,6 @@
                     <span class="chat-settings-section-count">{{ registeredTools.length }}</span>
                 </div>
                 <div class="chat-settings-group">
-                    <!-- The plugin switch sits with the plugins it controls; connectors have their own switches. -->
                     <div class="chat-settings-switch-row">
                         <div class="chat-settings-row-copy">
                             <label for="chat-plugins-enabled" class="chat-settings-row-title">Use plugins in this chat</label>
@@ -333,7 +339,6 @@
                     </button>
                 </div>
             </section>
-            <!-- Each connector appears once, with its connection settings, and stays off until chosen here. -->
             <section
                 v-if="chatConnectors.connectors.value.length"
                 class="chat-settings-section"
@@ -344,6 +349,20 @@
                 </div>
                 <p v-if="chatConnectors.error.value" role="alert" class="m-0 text-xs text-error">{{ chatConnectors.error.value }}</p>
                 <div class="chat-settings-group">
+                    <div class="chat-settings-switch-row">
+                        <div class="chat-settings-row-copy">
+                            <label :for="categoryIdPrefix + '-connectors-enabled'" class="chat-settings-row-title">Use connectors in this chat</label>
+                        </div>
+                        <USwitch
+                            :id="categoryIdPrefix + '-connectors-enabled'"
+                            class="chat-settings-control"
+                            color="primary"
+                            size="sm"
+                            :model-value="connectorsEnabled"
+                            :disabled="connectorControlsDisabled"
+                            @update:model-value="toolPreferences.setConnectorsEnabled"
+                        />
+                    </div>
                     <div v-for="connector in pickerRows" :id="`${categoryIdPrefix}-chat-connector-row-${connector.id}`" :key="connector.id">
                         <!-- A connector that needs attention opens its own page; the list stays name, status and switch. -->
                         <button v-if="needsAttention(connector)" :id="connectorButtonId(connector.id)" type="button"
@@ -581,7 +600,9 @@ const emit = defineEmits<{
 const toolRegistry = useToolRegistry();
 const toolPreferences = useChatToolPreferences({ threadId: () => props.threadId, draftId: () => props.paneId });
 const toolControlsDisabled = computed(() => props.loading || props.streaming || !toolPreferences.ready.value || toolPreferences.saving.value);
-const chatConnectors = useChatConnectors({ threadId: () => props.threadId, draftId: () => props.paneId });
+const chatConnectors = useChatConnectors({ threadId: () => props.threadId, draftId: () => props.paneId }, toolPreferences);
+const connectorsEnabled = computed(() => toolPreferences.preferences.value.connectorsEnabled !== false);
+const connectorControlsDisabled = computed(() => toolControlsDisabled.value || chatConnectors.saving.value);
 type PickerConnector = (typeof chatConnectors.connectors.value)[number];
 const pickerRows = computed(() => savedSignInsFirst(chatConnectors.connectors.value));
 let disposed = false;
@@ -604,7 +625,7 @@ const attentionStatuses = new Set(['needs-key', 'disconnected', 'temporary-failu
 const needsAttention = (connector: PickerConnector) => !connector.disconnectPending && attentionStatuses.has(connector.status);
 const connectorButtonId = (id: string) => `${categoryIdPrefix}-chat-connector-open-${id}`;
 const connectorSwitchDisabled = (connector: PickerConnector) => props.loading || props.streaming || !chatConnectors.ready.value
-    || chatConnectors.saving.value || (!connector.selected && !connector.canEnable);
+    || chatConnectors.saving.value || !connectorsEnabled.value || (!connector.selected && !connector.canEnable);
 
 async function openConnector(id: string) {
     activeConnectorId.value = id;
@@ -1421,6 +1442,20 @@ const modelCatalogButtonProps = computed(() => {
 
 :deep(.chat-settings-row-trigger) {
     grid-template-columns: auto minmax(0, 1fr) auto auto;
+}
+
+.chat-settings-tools-entry {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+}
+
+.chat-settings-tools-master {
+    margin-inline-start: 0.75rem;
+}
+
+.chat-settings-tools-entry :deep(.chat-settings-row-trigger) {
+    grid-template-columns: minmax(0, 1fr) auto;
 }
 
 :deep(.chat-settings-model-trigger:hover),

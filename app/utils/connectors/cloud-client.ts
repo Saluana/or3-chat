@@ -465,7 +465,7 @@ export const cloudConnectors = {
     ready, supported, error, cloudPlanRequired, canManage, list, reload, test,
     selected(id: string, preferences: ChatToolPreferences) {
         const grant = rows.get(id)?.grant;
-        return !!grant && preferences.tools[CONNECTOR_GRANT_PREFIX + grant] === true;
+        return !!grant && preferences.connectorsEnabled !== false && preferences.tools[CONNECTOR_GRANT_PREFIX + grant] === true;
     },
     grantKey(id: string) {
         const grant = rows.get(id)?.grant;

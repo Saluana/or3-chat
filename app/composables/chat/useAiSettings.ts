@@ -33,7 +33,7 @@ import { DEFAULT_OPENROUTER_DECISION_MODEL, OpenRouterDecisionModelSchema } from
  * - `defaultModelMode`: "lastSelected" (use last chosen model) or "fixed" (always use fixedModelId)
  * - `fixedModelId`: Model ID to use when defaultModelMode is "fixed"
  * - `defaultModelVariant`: Default OpenRouter routing variant for new chats
- * - `defaultToolsEnabled`: Start chats with all tools enabled (defaults to false)
+ * - `defaultToolsEnabled` and `defaultConnectorsEnabled`: Enable plugins and ready connectors in new chats by default
  *
  * **Migration**
  * - On first load, checks localStorage for legacy key (`or3.ai.settings.v1`)
@@ -58,6 +58,7 @@ import { DEFAULT_OPENROUTER_DECISION_MODEL, OpenRouterDecisionModelSchema } from
  * Includes migration from legacy localStorage storage.
  */
 import { ref, computed } from 'vue';
+import { DEFAULT_CHAT_TOOL_PREFERENCES } from '~/utils/chat/tool-preferences';
 import { getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb, type Or3DB } from '~/db/client';
 import { setKvByName, getKvRecordByName } from '~/db/kv';
 import {
@@ -80,6 +81,7 @@ export interface AiSettingsV1 {
     maxContextTokens: number | null;
     maxToolRounds: number | null;
     defaultToolsEnabled: boolean;
+    defaultConnectorsEnabled: boolean;
     experimentalToolRouting: boolean;
     autoCompactContext: boolean;
     /** Estimated context usage that triggers automatic compaction, in 10% steps. */
@@ -113,8 +115,9 @@ export const DEFAULT_AI_SETTINGS: AiSettingsV1 = {
     defaultModelVariant: DEFAULT_MODEL_VARIANT,
     maxContextTokens: null,
     maxToolRounds: null,
-    defaultToolsEnabled: false,
-    experimentalToolRouting: false,
+    defaultToolsEnabled: DEFAULT_CHAT_TOOL_PREFERENCES.enabled,
+    defaultConnectorsEnabled: DEFAULT_CHAT_TOOL_PREFERENCES.connectorsEnabled,
+    experimentalToolRouting: true,
     autoCompactContext: false,
     autoCompactThresholdPercent: 80,
 };
@@ -173,7 +176,10 @@ export function sanitizeAiSettings(
         autoCompactThresholdPercent: isAutoCompactThreshold(inObj.autoCompactThresholdPercent)
             ? inObj.autoCompactThresholdPercent : defaults.autoCompactThresholdPercent,
         defaultToolsEnabled: typeof inObj.defaultToolsEnabled === 'boolean' ? inObj.defaultToolsEnabled : defaults.defaultToolsEnabled,
-        experimentalToolRouting: inObj.experimentalToolRouting === true,
+        defaultConnectorsEnabled: typeof inObj.defaultConnectorsEnabled === 'boolean'
+            ? inObj.defaultConnectorsEnabled : defaults.defaultConnectorsEnabled,
+        experimentalToolRouting: typeof inObj.experimentalToolRouting === 'boolean'
+            ? inObj.experimentalToolRouting : defaults.experimentalToolRouting,
         autoCompactContext: typeof inObj.autoCompactContext === 'boolean' ? inObj.autoCompactContext : defaults.autoCompactContext,
         defaultModelVariant: sanitizeModelVariant(
             inObj.defaultModelVariant,

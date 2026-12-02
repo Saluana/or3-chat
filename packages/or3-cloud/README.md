@@ -279,6 +279,8 @@ Chat replies have no default round limit. Users can cap their replies in **Dashb
 
 ## Chat connectors
 
+Ready connectors start enabled in new chats. Change the default in **Dashboard → Connectors** or **Dashboard → Settings → AI Settings**. The chat settings switch beside **Plugins & Connectors** pauses both groups, and the connector page in that popover can pause connectors on their own.
+
 Enabled actions that publish, send messages, delete data or spend money require
 approval each time. When an owner tests a connector and its service guidance
 changes, members need a new request to use the updated connector. Members can

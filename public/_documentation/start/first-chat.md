@@ -22,11 +22,11 @@ Choose the system prompt for this chat in **Settings**. For an unsent chat, the 
 
 You can open **Settings** while a response streams to inspect the current setup and chat memory. Controls that cannot change during generation remain disabled until it finishes.
 
-Plugins start off. Open **Settings → Plugins & Connectors** and turn on **Use
-plugins in this chat**, then select a category to choose individual plugins. The
-switch keeps your choices when you turn it off and back on; it does not affect
-connectors, which each have their own switch on the same page. Each chat keeps its
-own setup. Change the starting default using **Dashboard → AI → Tools**.
+Plugins and ready connectors start enabled in new chats. In **Settings**, use the switch beside
+**Plugins & Connectors** to turn both off or back on. Open the row to switch plugins
+and connectors independently or choose individual tools. Your individual choices are
+kept when you suspend a group. Change the defaults for future chats in **Dashboard → Settings → AI Settings**.
+The connector default is also available in **Dashboard → Connectors**.
 
 Choose a model with the capabilities your request needs. For an image or file, use the attachment control and select a compatible model. Wait for **Send message** to become available while OR3 prepares your attachments. A text-only model cannot be assumed to understand an image. If an attachment cannot be prepared, remove it or reattach the original file and try again. Sent attachments keep their selected filenames, even when two selections share the same file contents.
 

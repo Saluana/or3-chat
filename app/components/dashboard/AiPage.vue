@@ -49,18 +49,19 @@
                     <DashboardListRow
                         static
                         icon-token="chat.tool.wrench"
-                        label="Tools"
-                        description="Enabled by default in new chats"
+                        label="Plugins"
+                        description="Use plugins by default in new chats"
                     >
                         <template #trailing>
                             <USwitch
-                                aria-label="Enable all tools by default"
+                                aria-label="Enable plugins by default"
                                 :model-value="settings.defaultToolsEnabled"
                                 :disabled="toolsStatus === 'saving'"
                                 @update:model-value="saveToolDefault"
                             />
                         </template>
                     </DashboardListRow>
+                    <ConnectorDefaultSetting />
                 </div>
                 <AiSaveStatus id="ai-tools-status" class="dashboard-list-footnote" :status="toolsStatus" />
             </section>
@@ -338,6 +339,7 @@ const hoistedUiChevronLeftIcon = useIcon('ui.chevron.left');
 
 import { ref, computed, watch, onMounted, onBeforeUnmount, inject, nextTick } from 'vue';
 import { useIcon } from '#imports';
+import ConnectorDefaultSetting from './ConnectorDefaultSetting.vue';
 import { useAiSettings } from '~/composables/chat/useAiSettings';
 import { MODEL_VARIANT_OPTIONS, sanitizeModelVariant } from '~~/shared/openrouter/model-variants';
 import { useModelStore } from '~/composables/chat/useModelStore';

@@ -1500,12 +1500,12 @@ const compatibilityModel = computed(() => previewModels.resolveKnownModel(select
 const hasImageAttachments = computed(() => attachments.value.some(file => file.kind === 'image'));
 const modelCannotReadAttachments = computed(() =>
     hasImageAttachments.value && !acceptsImageInput(compatibilityModel.value));
-const compatibilityConnectors = useChatConnectors({ threadId: () => props.threadId, draftId: () => promptOwnerId.value });
+const compatibilityConnectors = useChatConnectors({ threadId: () => props.threadId, draftId: () => promptOwnerId.value }, compatibilityTools);
 const projectToolSettings = useChatProjectToolSettings(() => props.threadId);
 const workspaceModelPolicy = useWorkspaceModels().policy;
 const selectedToolDefinitions = computed(() => contextTools.getEnabledDefinitions(
     { workspaceId: getActiveWorkspaceId(), threadId: props.threadId ?? null },
-    compatibilityTools.preferences.value,
+    compatibilityConnectors.preferences.value,
 ));
 const needsToolCompatibility = computed(() => openRouterToolCapability(compatibilityModel.value) !== 'supported');
 const needsProjectToolPolicy = computed(() => Boolean(props.threadId) && compatibilityTools.ready.value

@@ -90,7 +90,7 @@ test('chat tool suspension preserves selections, defaults and draft ownership ac
     await expect(master).not.toBeChecked();
     await page.getByRole('button', { name: 'Close chat settings' }).click();
     await page.getByRole('button', { name: 'AI defaults', exact: true }).click();
-    const defaultToggle = page.getByRole('switch', { name: 'Enable all tools by default', exact: true });
+    const defaultToggle = page.getByRole('switch', { name: 'Enable plugins by default', exact: true });
     await expect(defaultToggle).not.toBeChecked();
     await setSwitch(defaultToggle, true);
     await expect(page.locator('#ai-tools-status')).toContainText('Saved');
@@ -123,7 +123,7 @@ test('chat tool suspension preserves selections, defaults and draft ownership ac
     await info.attach('provider-requests', { contentType: 'application/json', path: receipt });
 });
 
-test('mobile chat settings keep one sheet height through library and tools navigation', async ({ page }) => {
+test('mobile chat settings keep one sheet height through picker and tools navigation', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 520 });
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.route(/https?:\/\/(?!127\.0\.0\.1|localhost)/, route =>
@@ -145,7 +145,7 @@ test('mobile chat settings keep one sheet height through library and tools navig
     await expect(lowerAction).toBeInViewport({ ratio: 1 });
     await expect(close).toBeInViewport({ ratio: 1 });
 
-    await lowerAction.click();
+    await sheet.getByRole('button', { name: 'System prompt for this chat', exact: true }).click();
     const promptSearch = sheet.getByRole('textbox', { name: 'Search system prompts' });
     const promptAction = sheet.getByRole('button', { name: /^(Using|Switch to) / });
     await expect(promptAction).toBeVisible();
@@ -159,11 +159,12 @@ test('mobile chat settings keep one sheet height through library and tools navig
     expect(await sheetHeight()).toBe(initialHeight);
     await sheet.getByRole('button', { name: 'Back to chat settings' }).click();
 
-    await sheet.getByRole('button', { name: /^Model catalog/ }).click();
+    await sheet.getByRole('button', { name: 'Current model', exact: true }).click();
     await expect(sheet.getByRole('textbox', { name: 'Search models' })).toBeVisible();
     expect(await sheetHeight()).toBe(initialHeight);
     await sheet.getByRole('button', { name: 'Back to chat settings' }).click();
 
+    await expect(sheet.getByRole('switch', { name: 'Use plugins and connectors in this chat', exact: true })).toBeVisible();
     await sheet.getByRole('button', { name: 'Plugins & Connectors', exact: true }).click();
     await expect(sheet.getByRole('heading', { name: 'Plugins & Connectors', exact: true })).toBeVisible();
     expect.soft(await sheetHeight(), 'Tools list should not resize the sheet').toBe(initialHeight);

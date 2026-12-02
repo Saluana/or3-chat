@@ -2,9 +2,13 @@ import { getKvRecordByName, prepareKvByName, readKvRevisionState, setKvByName } 
 import { CONNECTOR_GRANT_PREFIX } from '~~/shared/chat/connector-tool-names';
 import type { Or3DB } from '~/db/client';
 
-/** The master gate never changes the remembered individual selection. */
+export const DEFAULT_CHAT_TOOL_PREFERENCES = { enabled: true, connectorsEnabled: true };
+
+/** Group switches preserve the remembered individual selections. */
 export interface ChatToolPreferences {
     enabled: boolean;
+    connectorsEnabled?: boolean;
+    automaticConnectorGrants?: string[];
     tools: Record<string, boolean>;
 }
 
@@ -18,7 +22,8 @@ export function chatToolPreferenceKey(threadId?: string | null, draftId?: string
 }
 
 export function hasConnectorGrant(preferences: ChatToolPreferences): boolean {
-    return Object.entries(preferences.tools).some(([name, enabled]) => enabled && name.startsWith(CONNECTOR_GRANT_PREFIX));
+    return preferences.connectorsEnabled !== false && Object.entries(preferences.tools)
+        .some(([name, enabled]) => enabled && name.startsWith(CONNECTOR_GRANT_PREFIX));
 }
 
 export async function readChatToolPreferences(db: Or3DB, threadId?: string | null, draftId?: string): Promise<ChatToolPreferences> {
@@ -30,20 +35,35 @@ export async function readChatToolPreferenceSnapshot(db: Or3DB, threadId?: strin
     const snapshot = (preferences: ChatToolPreferences) => ({
         preferences, revision, cleared: row?.value === null && row.deleted !== true,
     });
+    const disabled = { enabled: false, connectorsEnabled: false, tools: {} };
     if (row?.value) {
         try {
             const saved = JSON.parse(row.value) as Partial<ChatToolPreferences> | null;
             if (typeof saved?.enabled !== 'boolean' || !saved.tools || typeof saved.tools !== 'object'
+                || (saved.connectorsEnabled !== undefined && typeof saved.connectorsEnabled !== 'boolean')
                 || Array.isArray(saved.tools) || Object.values(saved.tools).some(value => typeof value !== 'boolean')) {
-                return snapshot({ enabled: false, tools: {} });
+                return snapshot(disabled);
             }
-            return snapshot({ enabled: saved.enabled, tools: saved.tools });
-        } catch { return snapshot({ enabled: false, tools: {} }); }
+            const automaticConnectorGrants = Array.isArray(saved.automaticConnectorGrants)
+                ? saved.automaticConnectorGrants.filter(key => typeof key === 'string' && key.startsWith(CONNECTOR_GRANT_PREFIX))
+                : undefined;
+            return snapshot({ enabled: saved.enabled, connectorsEnabled: saved.connectorsEnabled ?? true,
+                tools: saved.tools, automaticConnectorGrants });
+        } catch { return snapshot(disabled); }
     }
     const { row: defaults } = await getKvRecordByName('ai_settings', db);
     try {
-        return snapshot({ enabled: defaults?.value ? JSON.parse(defaults.value)?.defaultToolsEnabled === true : false, tools: {} });
-    } catch { return snapshot({ enabled: false, tools: {} }); }
+        const saved = defaults?.value ? JSON.parse(defaults.value) as {
+            defaultToolsEnabled?: unknown;
+            defaultConnectorsEnabled?: unknown;
+        } | null : null;
+        return snapshot({
+            enabled: typeof saved?.defaultToolsEnabled === 'boolean' ? saved.defaultToolsEnabled : DEFAULT_CHAT_TOOL_PREFERENCES.enabled,
+            connectorsEnabled: typeof saved?.defaultConnectorsEnabled === 'boolean'
+                ? saved.defaultConnectorsEnabled : DEFAULT_CHAT_TOOL_PREFERENCES.connectorsEnabled,
+            tools: {},
+        });
+    } catch { return snapshot(disabled); }
 }
 
 export async function updateChatToolPreferences(db: Or3DB, input: {
@@ -79,7 +99,7 @@ export async function prepareDraftConnectorHandoff(db: Or3DB, input: {
     const draftKey = chatToolPreferenceKey(undefined, input.draftId);
     const { preferences, isValid } = input;
     const ordinaryTools = Object.fromEntries(
-        Object.entries(preferences.tools).filter(([name]) => !name.startsWith(CONNECTOR_GRANT_PREFIX)));
+        Object.entries(preferences.tools).filter(([name, enabled]) => !enabled || !name.startsWith(CONNECTOR_GRANT_PREFIX)));
     const clearDraft = await prepareKvByName(draftKey, null, db, { isValid });
     // Prepare both inputs before the write lock so extension filters can await
     // freely. Only the transaction-selected variant is written and notified.
@@ -87,21 +107,26 @@ export async function prepareDraftConnectorHandoff(db: Or3DB, input: {
         : await prepareKvByName(threadKey, JSON.stringify(preferences), db, { isValid, ifClock: null });
     const withoutGrant = await prepareKvByName(threadKey, JSON.stringify({ ...preferences, tools: ordinaryTools }), db, { isValid, ifClock: null });
     let transferred = false;
+    let clearedDraft = false;
     const selectedWrite = () => (transferred ? withGrant : undefined) ?? withoutGrant;
     return {
         async commit() {
             const state = await readKvRevisionState(db, draftKey);
             const { row: draft, clock } = state;
-            transferred = Boolean(draft?.value) && draft?.deleted !== true && clock === input.revision;
+            // The default can offer ready connectors before a draft has its own row.
+            transferred = clock === input.revision;
             if (!transferred && !(draft?.value === null && draft.deleted !== true && clock === input.revision + 1))
                 throw new DraftToolPreferencesChanged();
-            if (transferred) await clearDraft.commit(state);
+            if (transferred && draft?.value && draft.deleted !== true) {
+                await clearDraft.commit(state);
+                clearedDraft = true;
+            }
             // Cloud selections become visible only after the server confirms the grant.
             await selectedWrite().commit();
             return transferred;
         },
         async afterCommit() {
-            if (transferred) await clearDraft.afterCommit();
+            if (clearedDraft) await clearDraft.afterCommit();
             await selectedWrite().afterCommit();
         },
     };
