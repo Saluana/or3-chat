@@ -116,7 +116,61 @@ export interface PluginHookOptions {
     readonly signal?: AbortSignal;
 }
 
+export interface PluginToolCallOrigin {
+    readonly tool: string;
+    readonly callId: string;
+    readonly requestId: string;
+    readonly threadId: string | null;
+    readonly messageId: string | null;
+    readonly workspaceId: string | null;
+    readonly runtime: 'client' | 'server';
+    readonly source: 'tool' | 'mcp';
+}
+
+export type PluginToolCallActionMap = {
+    'ai.tool.call:action:started': PluginToolCallOrigin;
+    'ai.tool.call:action:finished': PluginToolCallOrigin & {
+        readonly outcome: 'returned' | 'rejected' | 'cancelled' | 'timeout'; readonly elapsedMs: number;
+    };
+    'ai.tool.call:action:settled': PluginToolCallOrigin & {
+        readonly outcome: 'returned' | 'rejected'; readonly elapsedMs: number; readonly late: boolean;
+    };
+    'ai.tool.task:action:completed': PluginToolCallOrigin & {
+        readonly taskId: string; readonly outcome: 'complete' | 'failed';
+    };
+};
+
+export interface PluginTurnToolScope {
+    readonly workspaceId: string;
+    readonly threadId: string | null;
+    readonly requestId: string;
+}
+
+export type PluginWorkspaceActionMap = {
+    'ai.chat.job:action:finished': Readonly<{ workspaceId: string; jobId: string; threadId: string; messageId: string; status: 'complete' | 'error' | 'aborted' }>;
+    'ai.document.edit:action:reviewed': Readonly<{ workspaceId: string; documentId: string } & (
+        | { origin: 'editor'; accepted: number; discarded: number }
+        | { origin: 'chat'; changeId: string; messageId: string; outcome: 'applied' | 'undone' | 'discarded' }
+    )>;
+    'project.source:action:processed': Readonly<{ workspaceId: string; projectId: string; sourceId: string; revisionId: string; status: 'ready' | 'partial' | 'failed' }>;
+    'ai.tool.catalog:action:changed': Readonly<{ workspaceId: string; tool: string; change: 'added' | 'updated' | 'removed' }>;
+    'ai.tool.approval:action:changed': Readonly<{ workspaceId: string; tool: string; threadId: string; messageId: string; callId: string; approvalId: string; state: 'waiting' | 'once' | 'always' | 'decline' | 'expired' | 'cancelled' }>;
+    'ai.chat.answer:action:selected': Readonly<{ workspaceId: string; threadId: string; previousId: string; versionId: string }>;
+    'ai.chat.delegation:action:changed': Readonly<{ workspaceId: string; threadId: string; parentThreadId: string; callId: string; status: 'queued' | 'complete' | 'accepted' | 'detached' | 'aborted' | 'failed' | 'rejected' }>;
+    'project.memory:action:changed': Readonly<{ workspaceId: string; projectId: string; memoryId: string; change: 'saved' | 'classified' }>;
+    'ai.chat.recovery:action:resumed': Readonly<{ workspaceId: string; threadId: string; messageId: string; requestId: string; previousRequestId: string }>;
+};
+
+export type PluginLifecycleActionMap = PluginWorkspaceActionMap & PluginToolCallActionMap & {
+    'branch.fork:action:after': Readonly<{ workspaceId: string; threadId: string; sourceThreadId: string; mode: string }>;
+    'workflow.execution:action:complete': Readonly<{ workspaceId: string; messageId: string; workflowId: string }>;
+};
+
 export interface PluginHooks {
+    onFilter(name: 'ai.tool.catalog:filter:turn', callback: (eligible: readonly string[], scope: PluginTurnToolScope) =>
+        readonly string[] | Promise<readonly string[]>, options?: PluginHookOptions): PluginRegistrationHandle;
+    onAction<K extends keyof PluginLifecycleActionMap>(name: K, callback: (event: PluginLifecycleActionMap[K]) => void | Promise<void>,
+        options?: PluginHookOptions): PluginRegistrationHandle;
     emitAction(name: string, payload: unknown): Promise<import('./results').PluginResult<void>>;
     onAction(hookName: 'workspace.files:action:before' | 'workspace.files:action:after',
         callback: (event: PluginFileLifecycle) => void | Promise<void>, options?: PluginHookOptions): PluginRegistrationHandle;

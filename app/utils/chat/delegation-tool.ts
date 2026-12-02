@@ -138,7 +138,7 @@ export async function delegateChat(args: Record<string, unknown>, context: ToolE
     scope.assertCurrent('write');
     await context.assertToolAuthorized?.();
     scope.assertCurrent('write');
-    const result = await queueDelegatedChat({ threadId, workspaceId: scope.workspaceId, workspaceGeneration: scope.generation,
+    const result = await queueDelegatedChat({ threadId, parentThreadId: context.threadId, callId: context.callId, workspaceId: scope.workspaceId, workspaceGeneration: scope.generation,
         assertOrigin: () => scope.assertCurrent('write'), content: task, ...choice, signal: context.abortSignal });
     scope.assertCurrent('write');
     await context.assertToolAuthorized?.();

@@ -44,6 +44,7 @@ import { useUserApiKey } from '~/core/auth/useUserApiKey';
 
 const hookActions = vi.hoisted(() => vi.fn(async (_name: string, _payload?: unknown) => {}));
 vi.mock('../../core/hooks/useHooks', () => ({
+    tryGetHooks: () => ({ _engine: { doAction: hookActions } }),
     useHooks: () => ({
         applyFilters: async (_: string, value: unknown) => value,
         doAction: hookActions,
@@ -135,6 +136,10 @@ describe('persistent project workspace', () => {
         try {
             const file = Object.assign(new NodeBlob(['SQLite project evidence.'], { type: 'image/png' }), { name: 'evidence.txt' });
             const source = await addProjectUpload(scope(), 'a', file as unknown as File);
+            expect(hookActions).toHaveBeenCalledWith('project.source:action:processed', {
+                workspaceId: 'local', projectId: 'a', sourceId: source.row.id,
+                revisionId: source.value.current_revision_id, status: 'ready',
+            });
             expect(source.value.revisions[0]).toMatchObject({ status: 'ready', coverage: 'full', text_hash: expect.any(String) });
             await saveProjectSource(scope(), 'a', { ...source.value, mode: 'always' }, source.row.id, source.row);
             await db.threads.put(threadRow({ id: 'text-image', project_id: 'a', clock: 1 }));

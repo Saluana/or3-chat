@@ -1,3 +1,4 @@
+import { emitWorkspaceAction } from '~/core/hooks/workspace-actions';
 import type { Post } from '~/db/schema';
 import type { TipTapDocument } from '~/types/database';
 import type { DocumentAiOperation } from '~/utils/documents/document-ai-operations';
@@ -221,6 +222,8 @@ async function persistDocumentAction(
         if (committed) {
             // Accept synchronously before notification hooks can navigate or initiate another read.
             lease.accept(prepared.row);
+            emitWorkspaceAction(['ai.document.edit:action:reviewed', { workspaceId: scope.workspaceId, origin: 'chat',
+                documentId: ref.documentId, messageId: ref.messageId, changeId: ref.changeId, outcome: mode === 'apply' ? 'applied' : 'undone' }]);
             try { await prepared.afterCommit(); } catch (error) { console.warn('Document change saved; notification failed.', error); }
             // The committed receipt pins its Undo checkpoint during shared retention.
             try { await pruneDocumentRevisions(base.id, scope.db); }
@@ -240,7 +243,8 @@ export async function undoWorkspaceDocumentChange(ref: WorkspaceDocumentChangeRe
 export async function discardWorkspaceDocumentChange(ref: WorkspaceDocumentChangeRef): Promise<WorkspaceDocumentChange> {
     const { scope, message } = await loadWorkspaceDocumentChange(ref);
     scope.assertCurrent('write');
-    return scope.db.transaction('rw', getWriteTxTableNames(scope.db, 'messages'), async () => {
+    let changed = false;
+    const result = await scope.db.transaction('rw', getWriteTxTableNames(scope.db, 'messages'), async () => {
         const current = await scope.db.messages.get(message.id);
         scope.assertCurrent('write');
         if (!current || current.thread_id !== message.thread_id) throw new Error('The originating message is unavailable.');
@@ -249,6 +253,10 @@ export async function discardWorkspaceDocumentChange(ref: WorkspaceDocumentChang
         const discarded: WorkspaceDocumentChange = { version: 1, inputDigest: change.inputDigest,
             documentId: change.documentId, status: 'discarded' };
         await scope.db.messages.put(receiptRow(current, WORKSPACE_CHANGE_KEY + ref.changeId, discarded));
+        changed = true;
         return discarded;
     });
+    if (changed) emitWorkspaceAction(['ai.document.edit:action:reviewed', { workspaceId: scope.workspaceId, origin: 'chat',
+        documentId: ref.documentId, messageId: ref.messageId, changeId: ref.changeId, outcome: 'discarded' }]);
+    return result;
 }

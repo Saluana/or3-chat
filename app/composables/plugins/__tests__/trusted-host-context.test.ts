@@ -395,6 +395,26 @@ describe('trusted host context', () => {
         expect(disposed).toHaveLength(4);
     });
 
+    it('scopes workflow completion and strips output, and only narrows eligible tools', async () => {
+        const { createTrustedHostContext } = await import('../trusted-host-context');
+        const listeners = new Map<string, (...args: unknown[]) => unknown>();
+        const trusted = createTrustedHostContext({
+            pluginId: 'fixture.observer', version: '1.0.0', grants: ['hooks.register'], workspaceId: 'one',
+            subscribeHook(name, _kind, fn) { listeners.set(name, fn); return () => listeners.delete(name); },
+        });
+        const observed = vi.fn();
+        trusted.context.hooks.onAction('workflow.execution:action:complete', observed);
+        const workflow = listeners.get('workflow.execution:action:complete')!;
+        workflow({ workspaceId: 'two', workflowId: 'wf', messageId: 'msg', finalOutput: 'private' });
+        workflow({ workspaceId: 'one', workflowId: 'wf', messageId: 'msg', finalOutput: 'private' });
+        expect(observed).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'one', workflowId: 'wf', messageId: 'msg' });
+        trusted.context.hooks.onFilter('ai.tool.catalog:filter:turn', () => ['read', 'unavailable']);
+        const filter = listeners.get('ai.tool.catalog:filter:turn')!;
+        expect(await filter(['read', 'write'], { workspaceId: 'one' })).toEqual(['read']);
+        expect(await filter(['read', 'write'], { workspaceId: 'two' })).toEqual(['read', 'write']);
+        await trusted.dispose();
+    });
+
     it('releases later hook subscriptions when one unsubscribe throws', async () => {
         const { createTrustedHostContext } = await import('../trusted-host-context');
         const disposed: string[] = [];

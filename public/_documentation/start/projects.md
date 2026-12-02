@@ -131,3 +131,5 @@ Explorer announces successful item removals to screen readers. If any selected i
 Under **Recent projects** on Home, open a project’s **⋯** menu and choose **New folder** to create a folder at the project root. The shortcut expands so you can see the folder without leaving Home.
 
 With a project row focused, Right expands a folder or enters its first child. Left collapses a folder or returns to its parent. Space toggles selection, and Enter opens the focused item.
+
+Trusted plugins can observe completed source extraction, memory saves and committed classification changes. See [workspace lifecycle hooks](/documentation/hooks/reference#workspace-lifecycle-hooks).

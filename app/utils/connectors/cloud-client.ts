@@ -1,3 +1,6 @@
+import { tryGetHooks } from '~/core/hooks/useHooks';
+import { abortableDelay } from '~~/shared/openrouter/deadlines';
+import type { ToolExecutionContext } from '~/utils/chat/types';
 import { liveQuery } from 'dexie';
 import { computed, ref, shallowReactive, shallowRef, watch, type Ref } from 'vue';
 import { getActiveWorkspaceId, getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
@@ -8,7 +11,7 @@ import type { CalendarTarget, Invitation } from './calendar-actions';
 import type { CalendarWriteConnection, WriteRecord } from './write-actions';
 import type { CalendarBooking } from './calendar-protocol';
 import { asConnectorRecord, CONNECTOR_ACTION_TIMEOUT_MS } from './mcp-client';
-import { CONNECTOR_APPROVAL_WAIT_MS, cloudConnectorChangedText, connectorApprovalSchema, connectorUploadArgsSchema, connectorUploadHost, connectorJobStatusSchema, cloudConnectorDefinition, cloudConnectorMessages, connectorPermission, connectorUncertainResult, isConnectorRead, mustAskConnectorAction,
+import { CONNECTOR_APPROVAL_WAIT_MS, cloudConnectorChangedText, connectorApprovalSchema, connectorUploadArgsSchema, connectorUploadHost, connectorJobResultSchema, connectorJobStatusSchema, cloudConnectorDefinition, cloudConnectorMessages, connectorPermission, connectorUncertainResult, isConnectorRead, mustAskConnectorAction,
     type CloudConnectorAdd, type CloudConnectorBinding, type CloudConnectorFailure, type CloudConnectorInput, type CloudConnectorRegistration, type CloudConnectorRow,
     type ConnectorPermission, type ConnectorJobTarget, type ConnectorRequestCard } from '~~/shared/chat/cloud-connectors';
 import { CONNECTOR_GRANT_PREFIX } from '~~/shared/chat/connector-tool-names';
@@ -101,6 +104,41 @@ export async function readCloudConnectorJob(target: ConnectorJobTarget, card: Co
     return connectorJobStatusSchema.parse(value);
 }
 
+// Observe only server-issued job receipts. Stopping a chat cancels its tool
+// request; observing an accepted job uses the originating account's lifetime.
+async function observeAcceptedJob(result: string, current: Owner, context: ToolExecutionContext, tool: string) {
+    const hook = 'ai.tool.task:action:completed';
+    const hooks = tryGetHooks();
+    if (!hooks?.hasAction(hook) || !context.messageId || !context.threadId) return;
+    let value: unknown;
+    try { value = JSON.parse(result); } catch { return; }
+    const receipt = connectorJobResultSchema.safeParse(value);
+    if (!receipt.success) return;
+    const { target } = receipt.data;
+    if (target.threadId !== context.threadId || target.toolName !== tool) return;
+    const card = { messageId: context.messageId, callId: context.callId };
+    const status = await pollCloudConnectorJob(target, card, current.signal);
+    if (owner !== current || (status.state !== 'complete' && status.state !== 'failed')) return;
+    await hooks.doAction(hook, Object.freeze({ ...card, threadId: target.threadId, workspaceId: current.workspaceId,
+        requestId: context.requestId, taskId: target.requestId, tool, source: 'mcp', runtime: 'client', outcome: status.state }));
+}
+
+export async function pollCloudConnectorJob(target: ConnectorJobTarget, card: ConnectorRequestCard, signal: AbortSignal) {
+    let failures = 0;
+    while (!signal.aborted) {
+        try {
+            const status = await readCloudConnectorJob(target, card, signal);
+            if (status.state !== 'working') return status;
+            failures = 0;
+            await abortableDelay(Math.max(1000, status.retryIn ?? 4000), signal);
+        } catch {
+            if (signal.aborted || ++failures >= 3) break;
+            await abortableDelay(5000 * failures, signal);
+        }
+    }
+    return { state: 'unknown' as const };
+}
+
 function synchronizeTools() {
     const wanted = new Map<string, { row: CloudConnectorRow; action: CloudConnectorRow['actions'][number] }>();
     for (const row of rows.values()) {
@@ -169,6 +207,7 @@ function synchronizeTools() {
                         const reply = await request<CloudConnectorReply>({ ...review, decision, ...(file && { file: { data: file.data } }) },
                             { approval: 'action', signal, write, onDispatch, upload: Boolean(file) });
                         updateLastUse(row.id, reply.lastUsedAt);
+                        void observeAcceptedJob(reply.result, current, context, name).catch(() => {});
                         await saveConnectorImages(reply.images, assertCurrent);
                         if (decision === 'always' || reply.catalogChanged) await reload();
                         return reply.result;

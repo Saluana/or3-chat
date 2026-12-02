@@ -1,3 +1,4 @@
+import { emitWorkspaceAction, filterTurnCatalog } from '~/core/hooks/workspace-actions';
 import type { TypedHookEngine } from '~/core/hooks/typed-hooks';
 import type { ChatRequest as ChatRequestScope } from './requestController';
 import type { NativeExecutionInput, StoredMessage } from './nativeExecutionTypes';
@@ -129,7 +130,10 @@ export function createNativeRecovery(ports: {
         const getAdvertisedTools = async () => openRouterToolCapability(metadata) === 'unsupported' ? []
             : filterProjectTools(useToolRegistry().getEnabledDefinitions({ workspaceId: requestScope.workspaceId, threadId: checkpoint.thread_id }, await readChatToolPreferences(db, checkpoint.thread_id))
                 .filter(tool => (!readOnlyRetry || isReadOnlyTool(tool)) && !ports.excludedTools?.includes(tool.function.name)));
-        const advertisedToolDefs = await getAdvertisedTools();
+        const eligibleTools = await getAdvertisedTools();
+        const advertisedToolDefs = await filterTurnCatalog(eligibleTools, {
+            workspaceId: requestScope.workspaceId ?? 'local', threadId: checkpoint.thread_id, requestId,
+        });
         if (advertisedToolDefs.length !== checkpoint.tools.length || advertisedToolDefs.some((tool, index) => {
             const saved = checkpoint.tools[index]!;
             return !toolDefinitionEquals(tool, saved) || !cloudConnectorBindingEquals(tool.ui?.cloudConnector, saved.ui?.cloudConnector);
@@ -167,7 +171,7 @@ export function createNativeRecovery(ports: {
                 error: error.message, userMessageId: userDbMsg.id, assistantMessageId: savedAssistant.id };
         }
         if (!owns()) return { status: 'aborted', requestId, reason: 'aborted' };
-        if (JSON.stringify(advertisedToolDefs) !== JSON.stringify(await getAdvertisedTools()))
+        if (JSON.stringify(eligibleTools) !== JSON.stringify(await getAdvertisedTools()))
             return unavailable('Tool selection changed during recovery. Retry the saved attempt again.');
         const newStreamId = newId();
         const reset = await db.transaction('rw', [...new Set([...getWriteTxTableNames(db, 'messages', { includeTombstones: true }), 'threads', 'projects', 'posts', 'chat_request_recoveries'])], async () => {
@@ -187,6 +191,8 @@ export function createNativeRecovery(ports: {
             return true;
         });
         if (!reset) return unavailable('The saved attempt changed before recovery could start.');
+        emitWorkspaceAction(['ai.chat.recovery:action:resumed', { workspaceId: requestScope.workspaceId ?? 'local',
+            threadId: checkpoint.thread_id, messageId: savedAssistant.id, requestId, previousRequestId: checkpoint.request_id }]);
         requestScope.userMessageId = userDbMsg.id; requestScope.assistantMessageId = savedAssistant.id;
         const assistantDbMsg = await db.messages.get(savedAssistant.id) as StoredMessage;
         if (!owns()) throw new DOMException('Recovery canceled after admission.', 'AbortError');

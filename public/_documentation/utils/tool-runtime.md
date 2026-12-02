@@ -148,3 +148,5 @@ the same owner check.
 - Portable authoring: [SDK reference](/documentation/plugins/plugin-sdk), [first plugin](/documentation/plugins/first-plugin), and [feature recipes](/documentation/plugins/add-features)
 - Background chat flow: [Background execution](/documentation/cloud/background-execution)
 - Deterministic failure and recovery tests: [Chat tool reliability](/documentation/utils/chat-tool-reliability)
+
+Plugins can observe registration changes and narrow eligible tools during native turn preparation. See [workspace lifecycle hooks](/documentation/hooks/reference#workspace-lifecycle-hooks).

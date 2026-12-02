@@ -603,3 +603,5 @@ Cloud servers advertise gzip request support to their clients. Large chat
 requests are compressed only when that reduces their size; older servers and
 browsers without compression support continue to receive ordinary JSON. The
 server enforces its request limit on both compressed and expanded bytes.
+
+Trusted plugins can observe answer selection, interrupted-turn recovery and browser-owned delegation. See [workspace lifecycle hooks](/documentation/hooks/reference#workspace-lifecycle-hooks).

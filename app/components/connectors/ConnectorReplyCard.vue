@@ -5,7 +5,7 @@ import { useSavedConnectorResult } from '~/composables/connectors/useSavedConnec
 import { readCalendarResult } from '~/utils/connectors/calendar-actions';
 import { connectorApprovalSchema, connectorJobResultSchema, type ConnectorJobStatus } from '~~/shared/chat/cloud-connectors';
 import { asConnectorRecord } from '~/utils/connectors/mcp-client';
-import { cloudCalendarOwner, readCloudConnectorJob } from '~/utils/connectors/cloud-client';
+import { cloudCalendarOwner, pollCloudConnectorJob } from '~/utils/connectors/cloud-client';
 import ConnectorActionApproval from './ConnectorActionApproval.vue';
 import ConnectorCalendarCard from './ConnectorCalendarCard.vue';
 import ConnectorSourceCard from './ConnectorSourceCard.vue';
@@ -34,26 +34,12 @@ watch([job, cloudCalendarOwner, () => props.card.messageId, () => props.card.cal
     if (!target || !owner) return;
     const controller = new AbortController();
     const signal = AbortSignal.any([props.card.signal, controller.signal]);
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let failures = 0;
-    cleanup(() => {
-        controller.abort();
-        if (timer) clearTimeout(timer);
+    cleanup(() => controller.abort());
+    void pollCloudConnectorJob(target, { messageId, callId }, signal).then(status => {
+        if (!signal.aborted) jobStatus.value = status;
+    }).catch(() => {
+        if (!signal.aborted) jobStatus.value = { state: 'unknown' };
     });
-    const check = async () => {
-        try {
-            const status = await readCloudConnectorJob(target, { messageId, callId }, signal);
-            if (signal.aborted) return;
-            jobStatus.value = status;
-            failures = 0;
-            if (status.state === 'working') timer = setTimeout(check, Math.max(1000, status.retryIn ?? 4000));
-        } catch {
-            if (signal.aborted) return;
-            if (++failures < 3) timer = setTimeout(check, 5000 * failures);
-            else jobStatus.value = { state: 'unknown' };
-        }
-    };
-    void check();
 }, { immediate: true });
 const jobText = computed(() => ({
     working: 'Working…', complete: 'Completed.', failed: 'Couldn’t complete the action.',

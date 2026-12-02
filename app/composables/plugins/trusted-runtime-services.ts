@@ -146,7 +146,7 @@ export function createTrustedRuntimeServices(input: {
     };
     const jobs: PluginHostClients['jobs'] = {
         available: () => run('jobs.background', async () => runtime.public.backgroundStreaming.enabled === true && isBackgroundStreamingEnabled(true) && Boolean(session.data.value?.session?.authenticated && session.data.value.session.user?.id)),
-        track: value => run('jobs.background', async () => { ensureBackgroundJobTracker({ ...value, userId: session.data.value?.session?.user?.id || '', originDb: input.db, initialContent: '', useSse: true }); }),
+        track: value => run('jobs.background', async () => { ensureBackgroundJobTracker({ ...value, workspaceId: session.data.value?.session?.workspace?.id, userId: session.data.value?.session?.user?.id || '', originDb: input.db, initialContent: '', useSse: true }); }),
         abort: id => run('jobs.background', async () => { await abortBackgroundJob(id); }),
         status: id => run('jobs.background', async () => (await pollJobStatus(id)).status),
     };

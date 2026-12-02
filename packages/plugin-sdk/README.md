@@ -5,6 +5,10 @@ authoring CLI. Plugin packages import only this package (or its documented
 subpaths), never OR3 app aliases such as `~/`, `~~/`, `#imports`, or Nuxt
 auto-imports.
 
+Trusted-host plugins with `hooks.register` can observe tool dispatch, the caller's finish, the handler's eventual settlement, and confirmed Cloud MCP job outcomes. See [tool call hooks](../../public/_documentation/hooks/reference.md#tool-calls-and-asynchronous-results) for payloads, scope, and an example.
+
+The [workspace lifecycle reference](../../public/_documentation/hooks/reference.md#workspace-lifecycle-hooks) lists additional typed observations and the per-turn tool filter. Import `PluginLifecycleActionMap` for payload types.
+
 Trusted-host packages can require `or3-workspace-files-v1` to use
 `context.files.catalog` (`list`, `get`, `save`, `update`, `enableText`, `remove`)
 and `context.files.registerAction`. Catalog reads require `files.catalog.read`,

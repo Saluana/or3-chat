@@ -1,3 +1,4 @@
+import { emitWorkspaceAction } from '~/core/hooks/workspace-actions';
 import { backgroundClientToolDigest, backgroundClientToolTokenDigest } from '~~/shared/chat/background-client-tool-claim';
 import { parseToolRoutingCall, TOOL_ROUTING_TOOL } from '~~/shared/chat/tool-routing';
 import { DELEGATE_CHAT_TOOL } from '~~/shared/chat/delegation';
@@ -1017,7 +1018,7 @@ async function handleBackgroundStatus(
                     dispatchWorkflowComplete(
                         tracker.messageId,
                         workflowId,
-                        finalOutput
+                        finalOutput, getCachedSessionContext()?.user?.id === tracker.userId ? tracker.workspaceId : undefined
                     );
                 }
             }
@@ -1035,7 +1036,7 @@ async function handleBackgroundStatus(
                 contentLength: safeContent.length,
                 subscribers: tracker.subscribers.size,
             });
-            finalizeTrackerCleanup(tracker);
+            finishPersistedJob(tracker);
             return false;
         }
         if (persistence.missing) {
@@ -1064,6 +1065,15 @@ async function handleBackgroundStatus(
  * Releases a tracker after its terminal state has been durably projected (or
  * the row no longer exists).
  */
+function finishPersistedJob(tracker: BackgroundJobTracker): void {
+    const status = tracker.terminalStatus?.status;
+    if (backgroundJobTrackers.get(tracker.jobId) !== tracker) return;
+    finalizeTrackerCleanup(tracker);
+    if (status && status !== 'streaming' && tracker.workspaceId && getCachedSessionContext()?.user?.id === tracker.userId)
+        emitWorkspaceAction(['ai.chat.job:action:finished', { workspaceId: tracker.workspaceId,
+            jobId: tracker.jobId, threadId: tracker.threadId, messageId: tracker.messageId, status }]);
+}
+
 function finalizeTrackerCleanup(tracker: BackgroundJobTracker): void {
     clearClientToolRetriesForJob(tracker.jobId);
     clearClientToolJournalsForJob(tracker.jobId);
@@ -1109,7 +1119,7 @@ async function retryTerminalPersistence(
             jobId: tracker.jobId,
             status: status.status,
         });
-        finalizeTrackerCleanup(tracker);
+        finishPersistedJob(tracker);
         return;
     }
     if (persistence.missing) {

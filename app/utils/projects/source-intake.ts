@@ -1,3 +1,4 @@
+import { emitWorkspaceAction } from '~/core/hooks/workspace-actions';
 import { policyNumber } from '~~/shared/config/operator-policy';
 import { createOrRefFile, getFileBlob, changeRefCount } from '~/db/files';
 import {
@@ -247,6 +248,8 @@ export async function processProjectSource(
             source.row.id,
             source.row,
         );
+        emitWorkspaceAction(['project.source:action:processed', { workspaceId: scope.workspaceId, projectId,
+            sourceId: saved.row.id, revisionId, status: next.status as 'ready' | 'partial' | 'failed' }]);
         if (result.ok) {
             const catalog = await scope.db.posts.get(
                 current.item_id ?? source.value.item_id,

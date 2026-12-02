@@ -1,3 +1,4 @@
+import { filterTurnCatalog } from '~/core/hooks/workspace-actions';
 import { maxChatModelImages } from '~~/shared/chat/attachment-limits';
 import type { Ref } from 'vue';
 import type { useToast } from '#imports';
@@ -533,7 +534,11 @@ export function createTurnPreparation(ports: {
         const connectorDraft = !preparationThreadId && hasConnectorGrant(chatToolPreferences);
         const missingBeforeAdvertisement = connectorDraft ? undefined : checkConnectorKeys(chatToolPreferences);
         if (missingBeforeAdvertisement) return missingBeforeAdvertisement;
-        const advertisedToolDefs = JSON.parse(JSON.stringify(getTurnTools(chatToolPreferences))) as ToolDefinition[];
+        const eligibleTools = JSON.parse(JSON.stringify(getTurnTools(chatToolPreferences))) as ToolDefinition[];
+        recordPreparationFilter('ai.tool.catalog:filter:turn');
+        const advertisedToolDefs = await filterTurnCatalog(eligibleTools, {
+            workspaceId: requestScope.workspaceId ?? 'local', threadId: admissionThreadId ?? null, requestId,
+        });
         const connectorForeground = (ports.ssrAuthEnabled() || capturedPreference.experimentalToolRouting) &&
             advertisedToolDefs.some(tool => isConnectorToolName(tool.function.name));
         const forceForeground = readOnlyRetry || connectorForeground || options.forceForeground;
@@ -591,7 +596,7 @@ export function createTurnPreparation(ports: {
         if (JSON.stringify(preferencesForComparison) !== JSON.stringify(chatToolPreferences)
             || !ownsFilterChain() || useAiSettings().settings.value.masterSystemPrompt !== masterPrompt
             || (!preparationThreadId && !requestScope.navigationPendingBeforeSave && (pendingPromptIdRef.value || DEFAULT_PROMPT_SELECTION) !== newPromptSelection)
-            || JSON.stringify(getTurnTools(preferencesForComparison, keepTool)) !== JSON.stringify(advertisedToolDefs.filter(keepTool)))
+            || JSON.stringify(getTurnTools(preferencesForComparison, keepTool)) !== JSON.stringify(eligibleTools.filter(keepTool)))
             return early({ status: 'rejected', requestId, reason: 'unavailable', error: CHAT_CONFIGURATION_CHANGED });
         if (!preparationThreadId && !requestScope.navigationPendingBeforeSave && options.toolDraftId?.() !== toolDraftId)
             return early({ status: 'rejected', requestId, reason: 'unavailable', error: 'The active draft changed. Retry the request.' });
