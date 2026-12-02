@@ -55,6 +55,7 @@ export type FakeDockerConfig = {
   legacyQualified?: boolean;
   incapableImage?: string;
   validationModeMismatch?: boolean;
+  s3Summary?: unknown;
   s3Verification?: unknown;
   s3InventoryVerification?: unknown;
   s3Check?: unknown;
@@ -260,7 +261,7 @@ if (args[0] === 'exec') {
   else if (joined.includes('backup-inspect.mjs inventory')) out(JSON.stringify({selected:['./sync.sqlite'],bytes:1000}));
   else if (joined.includes('backup-inspect.mjs sync')) out(JSON.stringify({historyIncarnation:state.historyIncarnation,...(config.syncAudit ?? {contract:1,complete:true,healthy:true})}));
   else if (joined.includes('backup-inspect.mjs references')) out(JSON.stringify({contract:1,complete:true,liveAttachments:0}));
-  else if (joined.includes('backup-inspect.mjs s3-summary')) out(JSON.stringify({contract:2,references:1,payloadBytes:23}));
+  else if (joined.includes('backup-inspect.mjs s3-summary')) out(JSON.stringify(config.s3Summary ?? {contract:2,references:1,payloadBytes:23}));
   else if (joined.includes('remote-objects.mjs capture')) process.stdout.write('fixture-remote-archive');
   else if (joined.includes('remote-objects.mjs inventory')) process.stdout.write('fixture-remote-inventory');
   else if (joined.includes('remote-objects.mjs verify-inventory')) out(JSON.stringify(config.s3InventoryVerification ?? {contract:2,kind:'s3-reference-v1',objectCount:1,payloadBytes:23,inventorySha256:sha('fixture-remote-inventory').slice(7)}));

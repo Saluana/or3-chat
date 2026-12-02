@@ -1,5 +1,5 @@
 {
-  "sha256": "02c0f1587263fccf729d28b65283b1e302ebb31133ab053c3a69307b6c47f8d5",
+  "sha256": "c5d5dbe5a30629c4f060da29f54a9725d6d6c3ced4cfe2d4fb459d9e832f05bd",
   "remove": [
     "node_modules/or3-provider-basic-auth",
     "node_modules/or3-provider-fs"
@@ -33,11 +33,9 @@
         "@vueuse/core": "14.4.0",
         "ajv": "^8.20.0",
         "bcryptjs": "^3.0.3",
-        "cross-spawn": "^7.1.2",
-        "css-tree": "3.2.1",
+        "cross-spawn": "^7.0.6",
         "dexie": "~4.4.7",
         "dexie-export-import": "^4.4.2",
-        "dompurify": "3.4.17",
         "es-module-lexer": "3.0.5",
         "exsolve": "^1.2.0",
         "fflate": "^0.8.3",
@@ -46,10 +44,9 @@
         "katex": "^0.19.1",
         "lru-cache": "^11.5.2",
         "mammoth": "^1.13.0",
-        "mermaid": "11.17.2",
         "nuxt": "4.6.4",
         "or3-provider-clerk": "0.0.12",
-        "or3-provider-s3": "0.0.15",
+        "or3-provider-s3": "0.0.16",
         "or3-provider-sqlite": "0.0.33",
         "or3-scroll": "0.1.6",
         "pathe": "2.0.3",
@@ -737,9 +734,9 @@
         }
       },
       "node_modules/or3-provider-s3": {
-        "version": "0.0.15",
-        "resolved": "https://registry.npmjs.org/or3-provider-s3/-/or3-provider-s3-0.0.15.tgz",
-        "integrity": "sha512-1aiSPUgrZ85PHMMtVMWXGf/UDFdw9qxDOInyiUkzglgJpOfmaryLxEsb1MYFUolL/q0I2JWj2zn7z7XAXr66qg==",
+        "version": "0.0.16",
+        "resolved": "https://registry.npmjs.org/or3-provider-s3/-/or3-provider-s3-0.0.16.tgz",
+        "integrity": "sha512-dzDJocLev5MWmvB4HwmNzgIUcGOmQEo6u4rYpmmG7vo3h0jZRBl97hsPnN1npflclqhYBQ+2Q22W/rMpIFNkKQ==",
         "license": "MIT",
         "dependencies": {
           "@aws-sdk/client-s3": "^3.1156.0",

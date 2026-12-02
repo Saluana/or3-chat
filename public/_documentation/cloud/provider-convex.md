@@ -49,7 +49,7 @@ schema can reject otherwise valid edits.
 
 ## Sync qualification and history setup
 
-Published `or3-provider-convex@0.0.29` includes the updated workspace invite and membership functions. It supports the matched host in **direct and gateway**
+Published `or3-provider-convex@0.0.29` supports the matched host in **direct and gateway**
 modes: incarnation fencing, durable unavailable reads and stored-record push
 holds. Version 0.0.27 also supports these contracts. Earlier 0.0.26 lacks these changes. The package and deployed backend must
 match; registry availability or a runtime capability alone does not qualify a deployment.
@@ -306,21 +306,13 @@ This keeps Clerk-specific token minting out of core sync/storage code.
 
 ## Super Admin Bridge (Deployment Admin Grants)
 
-A super admin can grant the linked Clerk account dashboard access using the
-signed enrollment bridge. Convex checks the shared `OR3_ADMIN_JWT_SECRET`
-and binds the grant to the authenticated Clerk subject. The grant persists in
-`admin_users` until a super admin revokes it.
+When using Clerk + Convex, there is an additional bridge used by the admin dashboard:
 
-Administrative data calls and grant lookups use internal functions authenticated
-with the host’s `CONVEX_SELF_HOSTED_ADMIN_KEY`. For workspace management the
-backend verifies the current grant and owner membership in the target workspace.
-Deployment-wide operations require the host super-admin principal.
+- Logging into `/admin/login` as super admin and having an active Clerk session can auto-grant that Clerk user deployment admin access.
+- The grant is persisted in Convex (`admin_users`) and is not removed by admin logout.
+- This is expected bootstrap behavior, not Clerk role assignment.
 
-Deploy the matching `admin.ts`, `storage.ts` and `workspaces.ts` templates with
-the provider runtime. Review conflicts on customized backends with
-`init --update` and keep the normal backend digest check enabled.
-
-See [Deployment administration](/documentation/cloud/auth-system#deployment-administration).
+See the detailed behavior here: [Deployment administration](/documentation/cloud/auth-system#deployment-administration).
 
 ## Direct API Authorization Guardrails
 
@@ -330,9 +322,6 @@ Nuxt gateway and invokes the deployment directly:
 - Identity-mapping and session-resolution functions are internal Convex
   functions, so direct public callers cannot enumerate them. The SSR auth store
   calls them with the Convex admin key and a subject-bound server identity.
-- File access and webhook delivery check the user's current membership in the
-  requested workspace. Switching workspaces preserves access to other current
-  memberships. Removing the member or deleting that workspace ends access.
 - Public invite creation, listing, and revocation require workspace owner
   membership (the Convex enforcement of the `users.manage` capability). The
   inviter is derived from that authenticated membership.
@@ -423,13 +412,7 @@ Frozen backups keep their prior metadata, while fresh backups select the latest
 committed original after synced edits or repeated uploads.
 
 Native URLs issued by older provider builds remain usable until the stored file
-is deleted. Hard workspace deletion schedules removal of verified native originals,
-including earlier uploaded versions. For a workspace deleted before this upgrade,
-an operator with its confirmed workspace ID can invoke the internal
-`storage:purgeWorkspaceUploads` mutation with that ID as `workspace_id`.
-The worker checks that the workspace is gone and preserves objects claimed by
-another workspace. Historical originals without an ownership receipt require
-operator verification before removal. See
+is deleted; upgrading the provider does not revoke those historical links. See
 [Convex's file storage security model](https://docs.convex.dev/file-storage/overview).
 
 ## Workspace Files, Trash, and storage deletion
@@ -481,7 +464,7 @@ The updated provider implements the five atomic signup-invite methods and the op
 
 An invalid history cursor returns HTTP 400 (`Invalid invite cursor`). Restart pagination without a cursor to fetch the first page. Other backend failures remain server/service errors.
 
-Acceptance atomically creates the canonical user, provider mapping, private workspace, recipient-only owner membership, active workspace pointer, and consumed receipt. Same-identity retry returns the committed result without changing active selection or recreating data. Existing canonical accounts cannot redeem a signup invite into another private workspace; use team invites for sharing. Team admission from a browser link creates both the shared membership and the new user’s private default in one transaction. Upgrade the host and provider together for this behavior.
+Acceptance atomically creates the canonical user, provider mapping, private workspace, recipient-only owner membership, active workspace pointer, and consumed receipt. Same-identity retry returns the committed result without changing active selection or recreating data. Existing canonical accounts cannot redeem a signup invite into another private workspace; use team invites for sharing.
 
 Convex uses one trusted internal mutation through the existing SSR bridge. Deploy the matching updated backend functions with the rebuilt provider; missing signup functions return an explicit unavailable response. Do not bypass backend digest/version upgrade checks. Qualification uses a disposable backend, not a production deployment.
 

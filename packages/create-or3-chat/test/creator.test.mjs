@@ -252,7 +252,7 @@ test('generated template has registry-clean first-party dependencies', async () 
     );
     assert.equal(providerVersions['or3-provider-basic-auth'], qualifiedVersions['or3-provider-basic-auth']);
     const dockerignore = await readFile(new URL('.dockerignore', templateUrl), 'utf8');
-    assert.match(dockerignore, /^\.or3-initial-credentials$/m);
+    assert.ok(dockerignore.split('\n').includes('**/.or3-initial-credentials'));
     assert.equal(manifest.dependencies['@or3/intern-client'], undefined);
     assert.equal(manifest.dependencies['or3-provider-basic-auth'], qualifiedVersions['or3-provider-basic-auth']);
     for (const [name, version] of Object.entries(manifest.dependencies)) {

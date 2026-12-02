@@ -1789,8 +1789,9 @@ test('S3 backup capture orders summary, transfer and offline verification', asyn
   await writeFile(join(dir, 'data.tgz'), 'fixture-local-archive', { mode: 0o600 });
   const env = { ...fixture.env, NUXT_PUBLIC_STORAGE_PROVIDER: 's3', OR3_STORAGE_S3_ENDPOINT: 'https://storage.example.invalid', OR3_STORAGE_S3_REGION: 'us-east-1', OR3_STORAGE_S3_BUCKET: 'fixture-bucket', OR3_STORAGE_S3_KEY_PREFIX: '/prefix/', OR3_STORAGE_S3_ACCESS_KEY_ID: 'fixture-id', OR3_STORAGE_S3_SECRET_ACCESS_KEY: 'fixture-secret' };
   await inProcess(fixture, async () => {
+    await fixture.configure({ s3Summary: { contract: 2, references: 1, payloadBytes: 23, providerVersion: '0.0.16' } });
     const result = await captureRemoteSnapshot(fixture.directory, fixture.state, env, dir);
-    expect(result).toMatchObject({ kind: 's3-copy-v1', file: 'remote-objects.tar', objectCount: 1, payloadBytes: 23, inventorySha256: 'c'.repeat(64), source: { endpointOrigin: 'https://storage.example.invalid', bucket: 'fixture-bucket', keyPrefix: 'prefix/' } });
+    expect(result).toMatchObject({ kind: 's3-copy-v1', providerVersion: '0.0.16', file: 'remote-objects.tar', objectCount: 1, payloadBytes: 23, inventorySha256: 'c'.repeat(64), source: { endpointOrigin: 'https://storage.example.invalid', bucket: 'fixture-bucket', keyPrefix: 'prefix/' } });
     expect(result.sha256).toBe(sha256('fixture-remote-archive'));
     expect(result.bytes).toBe(Buffer.byteLength('fixture-remote-archive'));
     const trace = await fixture.traceText();
@@ -1823,7 +1824,7 @@ test('S3 safety snapshot derives and verifies an offline reference inventory', a
   const env = { ...fixture.env, NUXT_PUBLIC_STORAGE_PROVIDER: 's3', OR3_STORAGE_S3_ENDPOINT: 'https://storage.example.invalid', OR3_STORAGE_S3_REGION: 'us-east-1', OR3_STORAGE_S3_BUCKET: 'fixture-bucket', OR3_STORAGE_S3_KEY_PREFIX: '/prefix/', OR3_STORAGE_S3_ACCESS_KEY_ID: 'fixture-id', OR3_STORAGE_S3_SECRET_ACCESS_KEY: 'fixture-secret' };
   await inProcess(fixture, async () => {
     const result = await captureRemoteInventory(fixture.directory, fixture.state, env, dir);
-    expect(result).toMatchObject({ kind: 's3-reference-v1', file: 'remote-inventory.json', objectCount: 1, payloadBytes: 23, inventorySha256: sha256('fixture-remote-inventory') });
+    expect(result).toMatchObject({ kind: 's3-reference-v1', providerVersion: '0.0.15', file: 'remote-inventory.json', objectCount: 1, payloadBytes: 23, inventorySha256: sha256('fixture-remote-inventory') });
     expect(result.sha256).toBe(sha256('fixture-remote-inventory'));
     const trace = await fixture.traceText();
     expect(trace.indexOf('remote-objects.mjs inventory')).toBeLessThan(trace.indexOf('remote-objects.mjs verify-inventory'));

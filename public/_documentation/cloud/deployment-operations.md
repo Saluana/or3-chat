@@ -1,9 +1,9 @@
 # Deployment and Operations Guide
 
 Operational runbook for OR3 Cloud SSR deployments. For the managed profile,
-the current backup inspection profile uses SQLite `0.0.28` and filesystem `0.0.17`.
-It accepts the current complete history through `032_sync_observations`
-and selected earlier histories through 024, 026, 028, 029, and 031. An incomplete or
+the current backup inspection profile uses SQLite `0.0.33` and filesystem `0.0.18`.
+It accepts the current complete history through `037_workspace_members_by_user`
+and earlier complete histories ending at 024, 026, 028, 029, 031, 032, 033, or 036. An incomplete or
 unknown history is refused; see [SQLite operations](/documentation/cloud/provider-sqlite).
 
 The experimental `clerk-sqlite-s3` image build profile is not yet supported for

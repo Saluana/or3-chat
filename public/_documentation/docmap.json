@@ -620,7 +620,7 @@
                     "category": "Using Cloud",
                     "categoryOrder": 1,
                     "order": 3,
-                    "summary": "Configure sign-in, private initial workspaces for team invitations, membership management, offline reopening and reconnect, session refresh and retry behavior, and Basic Auth rate limits."
+                    "summary": "Configure sign-in, registration, invitations, accounts, workspace access, offline reopening and reconnect, startup session deadlines, session refresh and retry behavior, and Basic Auth rate limits."
                 },
                 {
                     "name": "background-execution.md",
@@ -647,7 +647,7 @@
                     "category": "Using Cloud",
                     "categoryOrder": 1,
                     "order": 6,
-                    "summary": "Configure signed webhook delivery, owner-scoped personal notifications, retries, and network protections."
+                    "summary": "Configure signed webhook delivery and understand authorization, retries, and network protections."
                 },
                 {
                     "name": "providers.md",
@@ -719,7 +719,7 @@
                     "category": "Operations",
                     "categoryOrder": 3,
                     "order": 14,
-                    "summary": "Managed operations with recorded operator handoff recovery and verified receipts, health-only update admission, explicit destructive recovery, qualified published 0.1.116 complete-032 snapshot rollback and exact-image verification warnings, pinned abandoned histories, fresh re-upgrade identity, and exact SQLite 0.0.33 candidate capability. Stable promotion uses the tagged commit’s successful image and browser qualification artifact. Includes schema-2 bundled dashboard compatibility, pinned CLI recovery, and optional chat diagnostic reports."
+                    "summary": "Managed operations with recorded operator handoff recovery and verified receipts, health-only update admission, explicit destructive recovery, qualified published 0.1.116 complete-032 snapshot rollback and exact-image verification warnings, pinned abandoned histories, fresh re-upgrade identity, and exact SQLite 0.0.33 candidate capability with mandatory image/browser qualification before promotion; schema-2 bundled dashboard compatibility, pinned CLI recovery, and optional chat diagnostic reports."
                 },
                 {
                     "name": "troubleshooting.md",
@@ -755,7 +755,7 @@
                     "category": "Reference",
                     "categoryOrder": 4,
                     "order": 17,
-                    "summary": "Environment variables for OR3 and its providers, runtime credentials, validated registration modes and Restart now requirements, optional invitations, signing setup, and deployment overrides."
+                    "summary": "Environment variables for OR3 and its providers, validated registration modes and Restart now requirements, optional invitations, signing setup, and deployment overrides."
                 },
                 {
                     "name": "capability-matrix.md",
@@ -782,7 +782,7 @@
                     "category": "Advanced",
                     "categoryOrder": 5,
                     "order": 20,
-                    "summary": "Hash-addressed Cloud files with durable uploads, offline reconnect and transfer retry delays, membership checks at transfer start, credential handling in backups, resumable downloads, chat attachments, and browser caching."
+                    "summary": "Hash-addressed Cloud files with durable uploads, offline reconnect and transfer retry delays, authenticated resumable downloads, reusable chat attachments, and bounded browser caching."
                 },
                 {
                     "name": "plugin-access-gating.md",
@@ -1000,7 +1000,7 @@
                     "category": "Advanced",
                     "categoryOrder": 4,
                     "order": 0,
-                    "summary": "Configure plugin execution, first-action authorization, credential custody, containment, recovery, and managed proxy policies for portable frames and streaming exports."
+                    "summary": "Configure plugin execution, permissions, credential custody, containment, recovery, and managed proxy policies for portable frames and streaming exports."
                 },
                 {
                     "name": "admin-plugins.md",
