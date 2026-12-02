@@ -185,6 +185,7 @@
                 </div>
             </div>
 
+            <div class="grid grid-cols-[minmax(0,1fr)] [&>*]:col-start-1 [&>*]:row-start-1">
             <div
                 v-if="!editing"
                 :class="[
@@ -362,8 +363,9 @@
                 </p>
             </div>
             <!-- Editing surface -->
+            <Transition name="or3-fade" @before-leave="makeEditorInert">
             <div
-                v-else
+                v-if="editing"
                 :class="['w-full', `cm-editor-${roleVariant}`]"
                 ref="editorRoot"
             >
@@ -392,6 +394,9 @@
                         >Save</UButton
                     >
                 </div>
+            </div>
+
+            </Transition>
             </div>
 
             <!-- Expanded grid -->
@@ -625,6 +630,10 @@
 </template>
 
 <script setup lang="ts">
+function makeEditorInert(element: Element) {
+    (element as HTMLElement).inert = true;
+}
+
 import { policyString } from '~~/shared/config/operator-policy';
 import ChatToolBlock from './tool-cards/ChatToolBlock.vue';
 import ChatToolCardsEnd from './tool-cards/ChatToolCardsEnd.vue';

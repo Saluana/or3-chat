@@ -43,11 +43,10 @@ export default defineTheme({
         ringOffset: '2px',
     },
     motion: {
-        durationFast: '120ms',
+        durationFast: '100ms',
         durationMedium: '200ms',
-        durationSlow: '300ms',
-        // Fast start, soft landing: feedback reads as immediate, never abrupt.
-        easingStandard: 'cubic-bezier(0.2, 0, 0, 1)',
+        durationSlow: '200ms',
+        easingStandard: 'cubic-bezier(0, 0, 0.2, 1)',
     },
     elevation: {
         low: '0 1px 3px rgb(0 0 0 / 0.05)',

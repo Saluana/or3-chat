@@ -1,6 +1,7 @@
 <template>
-    <div class="settings-page">
-        <div v-show="!detailModel" class="settings-page-view">
+    <div class="settings-page settings-models-page">
+        <Transition name="or3-fade">
+        <div v-show="!detailModel" class="settings-page-view" :inert="Boolean(detailModel)">
             <div class="settings-page-toolbar">
                 <UInput
                     v-model="query"
@@ -18,7 +19,7 @@
                             :key="option.value"
                             v-theme="{ identifier: theme.ids.chip, context: 'settings' }"
                             type="button"
-                            class="settings-page-chip"
+                            class="settings-page-chip transition-colors"
                             :aria-pressed="scope === option.value"
                             @click="scope = option.value"
                         >
@@ -28,7 +29,7 @@
                             v-if="activeCapability"
                             v-theme="{ identifier: theme.ids.chip, context: 'settings' }"
                             type="button"
-                            class="settings-page-chip"
+                            class="settings-page-chip transition-colors"
                             aria-pressed="true"
                             :aria-label="`Remove ${activeCapability.label} filter`"
                             @click="capability = 'all'"
@@ -156,6 +157,9 @@
             </div>
         </div>
 
+        </Transition>
+
+        <Transition name="or3-fade">
         <div v-if="detailModel" class="settings-page-body settings-page-detail">
             <ModelCatalogDetail
                 :model="detailModel"
@@ -164,6 +168,7 @@
                 @use="emit('select', detailModel.id)"
             />
         </div>
+        </Transition>
     </div>
 </template>
 
@@ -516,6 +521,9 @@ onMounted(() => {
 
 <style scoped src="./ChatSettingsPage.css"></style>
 <style scoped>
+.settings-models-page { position: relative; }
+.settings-models-page > .or3-fade-leave-active { position: absolute; inset: 0; pointer-events: none; }
+
 .settings-page-view {
     display: flex;
     flex: 1 1 auto;
@@ -556,8 +564,6 @@ onMounted(() => {
     font-weight: 500;
     border: var(--md-border-width) solid var(--md-border-color);
     border-radius: 999px;
-    transition: background-color var(--app-motion-duration-fast, 150ms)
-        var(--app-motion-easing-standard, ease);
 }
 
 .settings-page-chip[aria-pressed='true'] {

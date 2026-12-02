@@ -45,7 +45,7 @@
             </div>
 
             <!-- Loading State -->
-            <div v-if="showSkeleton" class="space-y-4">
+            <div v-if="showSkeleton" class="or3-loading-delay space-y-4">
                 <div v-for="i in perPage" :key="i" class="h-20 bg-[var(--md-surface-container-highest)] rounded-[var(--md-border-radius)] animate-pulse" />
             </div>
 

@@ -213,6 +213,7 @@
             :danger="confirmOptions.danger"
             @confirm="onConfirm"
             @cancel="onCancel"
+            @after-leave="afterConfirmLeave"
         />
     </div>
 
@@ -252,7 +253,7 @@ const route = useRoute();
 const adminPages = useAdminPages();
 const { data: adminSession } = useAdminSession();
 const { getMessage } = useApiError();
-const { isOpen: isConfirmOpen, options: confirmOptions, onConfirm, onCancel } = useConfirmDialog();
+const { isOpen: isConfirmOpen, options: confirmOptions, onConfirm, onCancel, afterLeave: afterConfirmLeave } = useConfirmDialog();
 
 // Mobile menu state
 const isMobileMenuOpen = ref(false);

@@ -247,6 +247,9 @@ watch(menu, async (value) => {
     background: var(--or3-tab-bg, transparent);
     color: var(--md-on-surface);
     box-shadow: var(--or3-tab-shadow, none);
+    transition-property: background-color, border-color, color, box-shadow;
+    transition-duration: var(--app-motion-duration-fast, 100ms);
+    transition-timing-function: var(--app-motion-easing-standard, var(--ease-out));
 }
 .workspace-tab-new:hover {
     background: var(--or3-tab-bg-hover, var(--md-surface-hover));

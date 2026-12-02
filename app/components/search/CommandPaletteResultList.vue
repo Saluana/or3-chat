@@ -59,7 +59,7 @@
                     tabindex="-1"
                     :aria-selected="result.key === activeKey"
                     :aria-disabled="result.primaryAction.disabled || undefined"
-                    class="or3-palette-option mx-1.5 sm:mx-2 flex cursor-pointer items-center gap-2.5 rounded-[var(--md-border-radius)] border-l-2 px-2 py-1.5 transition-colors duration-[var(--app-motion-duration-fast,75ms)] ease-[var(--app-motion-easing-standard,ease)]"
+                    class="or3-palette-option mx-1.5 sm:mx-2 flex cursor-pointer items-center gap-2.5 rounded-[var(--md-border-radius)] border-l-2 px-2 py-1.5 transition-colors"
                     :class="
                         result.key === activeKey
                             ? 'border-l-[color:var(--md-primary)] bg-[color-mix(in_srgb,var(--md-primary)_11%,transparent)]'
@@ -112,20 +112,18 @@
                         Unavailable
                     </span>
                     <template v-else>
-                        <span
-                            v-if="timeLabel(result.updatedAt)"
-                            class="hidden sm:block shrink-0 text-[10.5px] tabular-nums text-[color:var(--md-on-surface-variant)]/80"
-                            :class="result.key === activeKey ? 'sm:hidden' : ''"
-                        >
-                            {{ timeLabel(result.updatedAt) }}
-                        </span>
-                        <!-- Keyboard hint only where a keyboard exists. -->
-                        <span
-                            v-if="result.key === activeKey"
-                            class="hidden shrink-0 rounded border border-[color:var(--md-border-color)] bg-[color:var(--md-surface)] px-1.5 py-0.5 text-[10px] leading-none text-[color:var(--md-on-surface-variant)] sm:inline-block"
-                            aria-hidden="true"
-                        >
-                            ↵
+                        <span class="hidden shrink-0 grid-cols-1 items-center justify-items-end sm:grid">
+                            <span
+                                v-if="timeLabel(result.updatedAt)"
+                                class="col-start-1 row-start-1 text-[10.5px] tabular-nums text-[color:var(--md-on-surface-variant)]/80 transition-opacity"
+                                :class="{ 'opacity-0': result.key === activeKey }"
+                                :aria-hidden="result.key === activeKey"
+                            >{{ timeLabel(result.updatedAt) }}</span>
+                            <span
+                                class="col-start-1 row-start-1 rounded border border-[color:var(--md-border-color)] bg-[color:var(--md-surface)] px-1.5 py-0.5 text-[10px] leading-none text-[color:var(--md-on-surface-variant)] transition-opacity"
+                                :class="{ 'opacity-0': result.key !== activeKey }"
+                                aria-hidden="true"
+                            >↵</span>
                         </span>
                     </template>
                     <UIcon v-if="!['command', 'tab', 'setting', 'dashboard'].includes(result.categoryId)" :name="chevronIcon" class="h-4 w-4 shrink-0 text-[color:var(--md-on-surface-variant)] sm:hidden" aria-hidden="true" />

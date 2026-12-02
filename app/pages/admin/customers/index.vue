@@ -45,7 +45,7 @@
         <UAlert v-else-if="unavailable" color="warning" title="Customer directory unavailable" description="The configured sync provider does not support customer inspection. Use Workspaces to find accounts." />
         <UAlert v-if="missingCanonical" color="warning" :title="`${missingCanonical} billing record(s) on this page have no canonical account`" description="They are not shown. Check the sync provider before acting on them." />
 
-        <div v-if="pending && !rows.length" class="space-y-3" role="status" aria-label="Loading customers">
+        <div v-if="pending && !rows.length" class="or3-loading-delay space-y-3" role="status" aria-label="Loading customers">
             <div v-for="i in 5" :key="i" class="h-16 animate-pulse rounded-[var(--md-border-radius)] bg-[var(--md-surface-container-highest)]" />
         </div>
 

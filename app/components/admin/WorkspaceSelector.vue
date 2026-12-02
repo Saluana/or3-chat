@@ -6,7 +6,7 @@
     >
         <template #default>
             <div class="space-y-3">
-                <div v-if="pending" class="space-y-3">
+                <div v-if="pending" class="or3-loading-delay space-y-3">
                     <div
                         v-for="i in 3"
                         :key="i"

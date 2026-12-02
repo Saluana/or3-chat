@@ -1459,8 +1459,8 @@ onBeforeUnmount(() => { resizeObserver?.disconnect(); disposed = true; generatio
                 </UAlert>
             </div>
             <div role="status">
-                <Transition name="files-upload" mode="out-in">
-                    <div v-if="uploadStatus" class="files-upload">
+                <Transition name="or3-fade" mode="out-in">
+                    <div v-if="uploadStatus" key="uploading" class="files-upload">
                         <div class="files-upload-line">
                             <UIcon :name="icons.upload.value" class="files-upload-icon size-4" />
                             <span class="files-upload-text">
@@ -1471,7 +1471,7 @@ onBeforeUnmount(() => { resizeObserver?.disconnect(); disposed = true; generatio
                         </div>
                         <UProgress :model-value="null" size="xs" color="primary" aria-label="Upload in progress" />
                     </div>
-                    <div v-else-if="uploadResult" class="files-upload" data-state="complete">
+                    <div v-else-if="uploadResult" key="complete" class="files-upload" data-state="complete">
                         <p class="files-upload-line"><UIcon :name="icons.check.value" class="files-upload-icon size-4" />{{ uploadResult }}
                             <UButton v-if="uploadReveal" size="workspace" label="Show in Files" color="neutral" variant="ghost" @click="revealInFiles(uploadReveal)" />
                         </p>
@@ -1784,8 +1784,6 @@ onBeforeUnmount(() => { resizeObserver?.disconnect(); disposed = true; generatio
 .files-upload[data-state="failed"] .files-upload-icon { color: var(--md-error); }
 .files-upload[data-state="failed"] .files-upload-text { white-space: normal; }
 .files-upload-reason { display: block; margin-top: 2px; color: var(--md-on-surface-variant); }
-.files-upload-leave-active { transition: opacity 200ms ease; }
-.files-upload-leave-to { opacity: 0; }
 @container (max-width: 1050px) {
     .files-size-column { display: none; }
     .files-columns, .files-row { grid-template-columns: minmax(150px, 1fr) 100px minmax(90px, .45fr) 140px 48px; gap: 12px; }
@@ -1836,5 +1834,5 @@ onBeforeUnmount(() => { resizeObserver?.disconnect(); disposed = true; generatio
     .files-empty { min-height: 260px; padding: 24px 16px; }
 }
 @media (pointer: coarse) { .files-page :deep(button:not(.files-name-button):not(.files-filter-base)), .files-page :deep(input:not([type="checkbox"])), .files-page :deep([role=combobox]:not(.files-filter-base)) { min-height: 44px !important; } }
-@media (prefers-reduced-motion: reduce) { .files-row, .files-inspector-enter-active, .files-inspector-leave-active, .files-upload-leave-active { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .files-row, .files-inspector-enter-active, .files-inspector-leave-active { transition: none; } }
 </style>

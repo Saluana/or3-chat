@@ -87,6 +87,25 @@ describe('useConfirmDialog', () => {
         expect(result3).toBe(true);
     });
 
+    it('retains the closing content and leaves a reopened confirmation intact', async () => {
+        const { isOpen, options, confirm, onCancel, afterLeave } = useConfirmDialog();
+        const first = confirm({ title: 'First', message: 'First message' });
+        onCancel();
+        expect(await first).toBe(false);
+        expect(isOpen.value).toBe(false);
+        expect(options.value?.title).toBe('First');
+
+        const second = confirm({ title: 'Second', message: 'Second message' });
+        afterLeave();
+        expect(isOpen.value).toBe(true);
+        expect(options.value?.title).toBe('Second');
+
+        onCancel();
+        expect(await second).toBe(false);
+        afterLeave();
+        expect(options.value).toBeNull();
+    });
+
     it('overwrites previous options on new confirm', async () => {
         const { options, confirm } = useConfirmDialog();
 

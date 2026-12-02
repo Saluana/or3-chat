@@ -836,7 +836,7 @@ const chatSettingsSurfaceProps = computed(() => isMobile.value ? {
     class: 'chat-input-settings-popover',
     content: { side: 'top' as const, collisionPadding: 16 },
     ui: {
-        content: 'data-[state=open]:animate-[fade-in_170ms_ease-out] data-[state=closed]:animate-[fade-out_120ms_ease-in] motion-reduce:data-[state=open]:animate-none motion-reduce:data-[state=closed]:animate-none',
+        content: 'data-[state=open]:animate-[fade-in_100ms_var(--ease-out)] data-[state=closed]:animate-[fade-out_100ms_var(--ease-out)] motion-reduce:data-[state=open]:animate-none motion-reduce:data-[state=closed]:animate-none',
     },
 });
 // A breakpoint change replaces the overlay and its focus scope.

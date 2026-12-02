@@ -219,7 +219,7 @@
                     </div>
                 </section>
 
-                <details class="advanced-settings">
+                <details class="or3-details advanced-settings">
                     <summary>Advanced</summary>
                     <div class="advanced-body">
                         <div class="settings-grid">
@@ -283,7 +283,9 @@
                                     </div>
                                     <span class="tool-group-count">{{ group.tools.length }}</span>
                                 </UButton>
-                                <div v-show="!isToolGroupCollapsed(group.key)" class="tool-group-list">
+                                <Transition name="or3-disclosure">
+                                    <div v-show="!isToolGroupCollapsed(group.key)" class="or3-disclosure" :inert="isToolGroupCollapsed(group.key)">
+                                        <div class="tool-group-list">
                                     <div
                                         v-for="tool in group.tools"
                                         :key="tool.name"
@@ -304,8 +306,10 @@
                                         </div>
                                         <p v-if="tool.description" class="tool-row-desc">{{ tool.description }}</p>
                                     </div>
-                                    <p v-if="!group.tools.length" class="tool-group-empty">{{ group.empty }}</p>
-                                </div>
+                                            <p v-if="!group.tools.length" class="tool-group-empty">{{ group.empty }}</p>
+                                        </div>
+                                    </div>
+                                </Transition>
                             </div>
                         </section>
                     </div>

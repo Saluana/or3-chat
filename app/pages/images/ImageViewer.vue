@@ -26,6 +26,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
     (e: 'update:modelValue', v: boolean): void;
+    (e: 'afterLeave'): void;
     (e: 'download', meta: FileMeta): void;
     (e: 'copy', meta: FileMeta): void;
     (e: 'rename', meta: FileMeta): void;
@@ -66,7 +67,7 @@ const imageViewerModalProps = computed(() => {
         baseUi: {
             overlay: 'bg-transparent',
             content:
-                'image-preview-modal fixed inset-0 flex flex-col overflow-hidden p-0! divide-y-0! max-w-none! max-h-none! rounded-none! border-0! ring-0! shadow-none! bg-(--md-scrim)/85! backdrop-blur-md data-[state=open]:animate-[fade-in_200ms_var(--ease-out)] data-[state=closed]:animate-[fade-out_150ms_var(--ease-out)]',
+                'image-preview-modal fixed inset-0 flex flex-col overflow-hidden p-0! divide-y-0! max-w-none! max-h-none! rounded-none! border-0! ring-0! shadow-none! bg-(--md-scrim)/85! backdrop-blur-md data-[state=open]:animate-[fade-in_200ms_var(--ease-out)] data-[state=closed]:animate-[fade-out_200ms_var(--ease-out)]',
         },
     });
 });
@@ -204,16 +205,21 @@ onBeforeUnmount(() => {
 });
 
 function close() {
-    loadToken += 1;
-    downgrade();
     emit('update:modelValue', false);
+}
+
+function clearClosedPreview() {
+    if (props.modelValue) return;
+    downgrade();
+    state.url = undefined;
+    emit('afterLeave');
 }
 
 watch(
     [() => props.meta?.hash, () => props.modelValue],
     ([, open]) => {
         if (open) void load();
-        else { loadToken += 1; downgrade(); state.url = undefined; }
+        else loadToken += 1;
     },
     { immediate: true }
 );
@@ -228,6 +234,7 @@ watch(
         :content="dialogContent"
         fullscreen
         @update:open="!$event && close()"
+        @after:leave="clearClosedPreview"
     >
         <template #content>
             <div v-bind="backdropProps" @click.self="close">

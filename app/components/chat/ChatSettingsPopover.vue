@@ -51,10 +51,12 @@
         </header>
 
         <p v-if="toolPreferences.error.value" role="alert" class="px-4 py-2 text-sm text-error">{{ toolPreferences.error.value }}</p>
+        <div class="chat-settings-views" :class="{ 'is-back': navigatingBack }">
+        <Transition name="chat-settings-view">
         <div
             v-show="!subView"
             class="chat-settings-body"
-            :class="{ 'chat-settings-view-enter is-back': hasNavigated && !activeGroup }"
+            :inert="Boolean(subView)"
         >
             <section class="chat-settings-section">
                 <h3 class="chat-settings-heading">Chat</h3>
@@ -264,19 +266,20 @@
                 </div>
             </nav>
         </div>
+        </Transition>
+        <Transition name="chat-settings-view" @before-leave="makeViewInert">
         <ChatSettingsModelsPage
             v-if="libraryPage === 'models'"
-            class="chat-settings-view-enter"
-            :class="{ 'is-back': modelDetailClosed }"
             :selected-model="selectedModel"
             :detail-id="detailModelId"
             :disabled="loading"
             @select="selectModelFromPage"
             @open-detail="openModelDetail"
         />
-        <ChatSettingsPromptsPage
-            v-if="libraryPage === 'prompts'"
-            class="chat-settings-view-enter"
+        </Transition>
+        <Transition name="chat-settings-view" @before-leave="makeViewInert">
+        <div v-if="libraryPage === 'prompts'" class="chat-settings-prompt-view">
+            <ChatSettingsPromptsPage
             :prompts="prompts"
             :selection="promptSelection"
             :default-prompt-id="defaultPromptId"
@@ -288,7 +291,10 @@
         <p v-if="libraryPage === 'prompts' && promptError" class="m-0 px-4 pb-2 text-xs text-error" role="alert">
             {{ promptError }}
         </p>
-        <div v-if="toolsView && !activeGroup && !activeConnector" class="chat-settings-body chat-settings-view-enter" :class="{ 'is-back': hasNavigated }">
+        </div>
+        </Transition>
+        <Transition name="chat-settings-view" @before-leave="makeViewInert">
+        <div v-if="toolsView && !activeGroup && !activeConnector" class="chat-settings-body">
             <!-- Tool categories open a dedicated view with one scroll area. -->
             <section
                 v-if="registeredTools.length > 0"
@@ -400,7 +406,9 @@
                 </div>
             </section>
         </div>
-        <div v-if="activeConnector" class="chat-settings-body chat-settings-view-enter">
+        </Transition>
+        <Transition name="chat-settings-view" @before-leave="makeViewInert">
+        <div v-if="activeConnector" class="chat-settings-body">
             <p v-if="chatConnectors.error.value" role="alert" class="m-0 text-xs text-error">{{ chatConnectors.error.value }}</p>
             <div class="chat-settings-group">
                 <div class="chat-settings-tool-row">
@@ -437,7 +445,9 @@
                 </div>
             </section>
         </div>
-        <div v-if="activeGroup" class="chat-settings-body chat-settings-view-enter">
+        </Transition>
+        <Transition name="chat-settings-view" @before-leave="makeViewInert">
+        <div v-if="activeGroup" class="chat-settings-body">
             <div class="chat-settings-bulk-row">
                 <div class="chat-settings-row-copy">
                     <label for="chat-tools-all" class="chat-settings-row-title">
@@ -514,6 +524,8 @@
                     />
                 </div>
             </div>
+        </div>
+        </Transition>
         </div>
     </div>
 </template>
@@ -630,7 +642,7 @@ const connectorSwitchDisabled = (connector: PickerConnector) => props.loading ||
 
 async function openConnector(id: string) {
     activeConnectorId.value = id;
-    hasNavigated.value = true;
+    navigatingBack.value = false;
     if (!lockedHeight.value) lockedHeight.value = root.value?.offsetHeight;
     await nextTick();
     backButton.value?.focus();
@@ -693,7 +705,11 @@ const toolsView = ref(false);
 const lockedHeight = ref<number>();
 const toolsButton = ref<HTMLButtonElement | null>(null);
 const activeCategory = ref<string | null>(null);
-const hasNavigated = ref(false);
+const navigatingBack = ref(false);
+
+function makeViewInert(element: Element) {
+    (element as HTMLElement).inert = true;
+}
 const activeGroup = computed(() =>
     groupedToolCategories.value.find(
         (group) => group.category === activeCategory.value
@@ -730,10 +746,10 @@ watch(groupedToolCategories, (groups) => {
 async function navigateToCategory(category: string | null, showTools = true) {
     if (!showTools) lockedHeight.value = undefined;
     else if (!toolsView.value) lockedHeight.value = root.value?.offsetHeight;
+    navigatingBack.value = !category && (Boolean(activeGroup.value) || !showTools);
     toolsView.value = showTools;
     activeCategory.value = category;
     activeConnectorId.value = null;
-    hasNavigated.value = true;
     await nextTick();
 }
 
@@ -754,7 +770,6 @@ type LibraryPage = 'models' | 'prompts';
 const LIBRARY_MIN_HEIGHT = 480;
 const libraryPage = ref<LibraryPage | null>(null);
 const detailModelId = ref<string | null>(null);
-const modelDetailClosed = ref(false);
 let libraryTrigger: HTMLElement | null = null;
 const subView = computed(() => toolsView.value || libraryPage.value !== null);
 
@@ -809,8 +824,7 @@ async function openLibraryPage(page: LibraryPage) {
         : Math.max(currentHeight, LIBRARY_MIN_HEIGHT);
     libraryPage.value = page;
     detailModelId.value = null;
-    modelDetailClosed.value = false;
-    hasNavigated.value = true;
+    navigatingBack.value = false;
     await nextTick();
     backButton.value?.focus();
 }
@@ -819,14 +833,13 @@ async function closeLibraryPage() {
     libraryPage.value = null;
     detailModelId.value = null;
     lockedHeight.value = undefined;
-    hasNavigated.value = true;
+    navigatingBack.value = true;
     await nextTick();
     libraryTrigger?.focus();
 }
 
 async function openModelDetail(modelId: string) {
     detailModelId.value = modelId;
-    modelDetailClosed.value = false;
     await nextTick();
     backButton.value?.focus();
 }
@@ -847,7 +860,6 @@ async function backToSettings() {
     if (detailModelId.value) {
         // The models page returns focus to the row that opened the details.
         detailModelId.value = null;
-        modelDetailClosed.value = true;
         return;
     }
     if (libraryPage.value) {
@@ -857,7 +869,7 @@ async function backToSettings() {
     if (activeConnector.value) {
         const id = activeConnector.value.id;
         activeConnectorId.value = null;
-        hasNavigated.value = true;
+        navigatingBack.value = true;
         await nextTick();
         (document.getElementById(connectorButtonId(id)) ?? document.getElementById(`${categoryIdPrefix}-chat-connector-${id}`))?.focus();
         return;
@@ -928,7 +940,7 @@ const selectMenuUi = {
     trailing: 'hidden',
     itemLabel: 'whitespace-normal',
     content:
-        'ring-0! border-[length:var(--md-border-width)] border-[color:color-mix(in_srgb,var(--md-border-color)_45%,transparent)] data-[state=open]:animate-[fade-in_170ms_ease-out] data-[state=closed]:animate-[fade-out_120ms_ease-in]',
+        'ring-0! border-[length:var(--md-border-width)] border-[color:color-mix(in_srgb,var(--md-border-color)_45%,transparent)] data-[state=open]:animate-[fade-in_100ms_var(--ease-out)] data-[state=closed]:animate-[fade-out_100ms_var(--ease-out)]',
 } as const;
 
 const iconReasoning = useIcon('chat.reasoning');
@@ -1342,23 +1354,43 @@ const modelCatalogButtonProps = computed(() => {
     flex-shrink: 0;
 }
 
-.chat-settings-view-enter {
-    animation: chat-settings-view-enter 170ms cubic-bezier(0.2, 0, 0, 1) both;
+.chat-settings-views {
+    position: relative;
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
 }
 
-.chat-settings-view-enter.is-back {
-    --chat-settings-view-offset: -8px;
+.chat-settings-prompt-view {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
 }
 
-@keyframes chat-settings-view-enter {
-    from {
-        opacity: 0;
-        transform: translateX(var(--chat-settings-view-offset, 8px));
-    }
-    to {
-        opacity: 1;
-        transform: translateX(0);
-    }
+.chat-settings-view-enter-active,
+.chat-settings-view-leave-active {
+    transition:
+        opacity var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, var(--ease-out)),
+        transform var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, var(--ease-out));
+}
+
+.chat-settings-view-leave-active {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+}
+
+.chat-settings-view-enter-from,
+.is-back > .chat-settings-view-leave-to {
+    opacity: 0;
+    transform: translateX(8px);
+}
+
+.chat-settings-view-leave-to,
+.is-back > .chat-settings-view-enter-from {
+    opacity: 0;
+    transform: translateX(-8px);
 }
 
 .chat-settings-section {
@@ -1644,10 +1676,6 @@ const modelCatalogButtonProps = computed(() => {
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .chat-settings-view-enter {
-        animation: none;
-    }
-
     .chat-settings-tool-category {
         transition-duration: 1ms;
     }

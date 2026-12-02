@@ -19,7 +19,7 @@
         <ClientOnly>
             <div
                 v-if="pending || !status"
-                class="grid grid-cols-1 gap-6 animate-pulse md:grid-cols-2"
+                class="grid grid-cols-1 gap-6 or3-loading-delay animate-pulse md:grid-cols-2"
             >
                 <div class="h-64 rounded-[var(--md-sys-shape-corner-medium,12px)] bg-[var(--md-surface-container-highest)]" />
                 <div class="h-64 rounded-[var(--md-sys-shape-corner-medium,12px)] bg-[var(--md-surface-container-highest)]" />
@@ -105,7 +105,7 @@
             </template>
 
             <template #fallback>
-                <div class="grid grid-cols-1 gap-6 animate-pulse md:grid-cols-2">
+                <div class="grid grid-cols-1 gap-6 or3-loading-delay animate-pulse md:grid-cols-2">
                     <div class="h-64 rounded-[var(--md-sys-shape-corner-medium,12px)] bg-[var(--md-surface-container-highest)]" />
                     <div class="h-64 rounded-[var(--md-sys-shape-corner-medium,12px)] bg-[var(--md-surface-container-highest)]" />
                 </div>

@@ -9,7 +9,7 @@
         <UAlert v-if="loadError" color="error" title="Account could not be loaded" :description="loadError">
             <template #actions><UButton color="neutral" variant="soft" @click="load">Try again</UButton></template>
         </UAlert>
-        <div v-else-if="!customer" class="h-24 animate-pulse rounded-[var(--md-border-radius)] bg-[var(--md-surface-container-highest)]" role="status" aria-label="Loading account" />
+        <div v-else-if="!customer" class="or3-loading-delay animate-pulse h-24 rounded-[var(--md-border-radius)] bg-[var(--md-surface-container-highest)]" role="status" aria-label="Loading account" />
 
         <template v-if="customer">
             <header class="space-y-1">

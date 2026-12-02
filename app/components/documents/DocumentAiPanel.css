@@ -696,10 +696,9 @@
     flex: 0 0 auto;
     border-radius: 50%;
     background: currentColor;
-    animation: pulse max(1s, var(--app-motion-duration-slow, 1s)) infinite
-        var(--app-motion-easing-standard, ease);
+    animation: document-ai-dot-pulse 1s ease infinite;
 }
-@keyframes pulse {
+@keyframes document-ai-dot-pulse {
     50% {
         opacity: 0.3;
         transform: scale(0.7);

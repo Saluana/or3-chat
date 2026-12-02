@@ -423,7 +423,8 @@ const landingPageButtonProps = computed(() => {
     font-weight: 500;
     text-align: left;
     cursor: pointer;
-    transition: background-color var(--app-motion-duration-fast, 100ms) var(--app-motion-easing-standard, ease);
+    transition: background-color var(--app-motion-duration-fast, 100ms) var(--app-motion-easing-standard, var(--ease-out)),
+        color var(--app-motion-duration-fast, 100ms) var(--app-motion-easing-standard, var(--ease-out));
 }
 
 .dashboard-nav-item:hover {
@@ -501,7 +502,8 @@ const landingPageButtonProps = computed(() => {
     font-size: 14px;
     font-weight: 500;
     cursor: pointer;
-    transition: background-color var(--app-motion-duration-fast, 100ms) var(--app-motion-easing-standard, ease);
+    transition: background-color var(--app-motion-duration-fast, 100ms) var(--app-motion-easing-standard, var(--ease-out)),
+        color var(--app-motion-duration-fast, 100ms) var(--app-motion-easing-standard, var(--ease-out));
 }
 
 .dashboard-back-button:hover {

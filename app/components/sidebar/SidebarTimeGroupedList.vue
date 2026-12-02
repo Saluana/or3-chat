@@ -25,7 +25,7 @@
                         v-else-if="item.type === 'time-group-header'"
                         class="time-group-header"
                         :label="item.label"
-                        :collapsed="collapsedGroups.has(item.groupKey)"
+                        :collapsed="isGroupCollapsed(item.groupKey)"
                         @toggle="toggleGroup(item.groupKey)"
                     />
 
@@ -39,8 +39,10 @@
                         :time-display="item.timeDisplay"
                         :class="[
                             'mb-0.5',
-                            collapsingGroups.has(item.groupKey) && 'is-exiting'
+                            groupMotion.get(item.groupKey) === 'leaving' && 'or3-list-leave',
+                            groupMotion.get(item.groupKey) === 'entering' && 'or3-list-enter'
                         ]"
+                        :inert="groupMotion.get(item.groupKey) === 'leaving'"
                         @select="() => emit('select', item.item)"
                         @rename="emit('rename', $event)"
                         @delete="emit('delete', $event)"
@@ -88,12 +90,13 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onUnmounted } from 'vue';
+import { ref, computed } from 'vue';
 import { Or3Scroll } from 'or3-scroll';
 import 'or3-scroll/style.css';
 import { usePaginatedSidebarItems } from '~/composables/sidebar/usePaginatedSidebarItems';
 import { useSidebarEnvironment } from '~/composables/sidebar/useSidebarEnvironment';
 import { computeTimeGroup, getTimeGroupLabel, formatTimeDisplay } from '~/utils/sidebar/sidebarTimeUtils';
+import { useSidebarGroupDisclosure } from '~/composables/sidebar/useSidebarGroupDisclosure';
 import type { TimeGroup } from '~/utils/sidebar/sidebarTimeUtils';
 import type { UnifiedSidebarItem } from '~/types/sidebar';
 import SidebarGroupHeader from './SidebarGroupHeader.vue';
@@ -154,32 +157,7 @@ const resolvedEmptyDescription = computed(() => {
     return 'Start something new to populate this list.';
 });
 
-// Local state for collapsed groups
-const collapsedGroups = ref(new Set<TimeGroup>());
-const collapsingGroups = ref(new Set<TimeGroup>()); // Groups animating out
-const pendingTimeouts = new Set<ReturnType<typeof setTimeout>>();
-
-const COLLAPSE_ANIMATION_DURATION = 200;
-
-function toggleGroup(group: TimeGroup) {
-    if (collapsedGroups.value.has(group)) {
-        // Expanding
-        collapsedGroups.value.delete(group);
-        collapsedGroups.value = new Set(collapsedGroups.value);
-    } else {
-        // Collapsing: trigger exit animation first
-        collapsingGroups.value.add(group);
-        collapsingGroups.value = new Set(collapsingGroups.value);
-        const timeoutId = setTimeout(() => {
-            collapsingGroups.value.delete(group);
-            collapsingGroups.value = new Set(collapsingGroups.value);
-            collapsedGroups.value.add(group);
-            collapsedGroups.value = new Set(collapsedGroups.value);
-            pendingTimeouts.delete(timeoutId);
-        }, COLLAPSE_ANIMATION_DURATION);
-        pendingTimeouts.add(timeoutId);
-    }
-}
+const { collapsedGroups, groupMotion, isGroupCollapsed, toggleGroup } = useSidebarGroupDisclosure<TimeGroup>();
 
 // Flattened items list for true per-item virtualization
 const groupedItemsList = computed(() => {
@@ -208,7 +186,7 @@ const groupedItemsList = computed(() => {
             groupKey,
         });
 
-        if (!collapsedGroups.value.has(groupKey)) {
+        if (!collapsedGroups.has(groupKey)) {
             for (const item of groupItems) {
                 result.push({
                     key: item.family?.key ?? `time-group-item-${item.id}`,
@@ -227,10 +205,5 @@ const groupedItemsList = computed(() => {
 
 // Expose reset for parent (e.g. search changes or switch page)
 defineExpose({ reset });
-
-onUnmounted(() => {
-    pendingTimeouts.forEach(clearTimeout);
-    pendingTimeouts.clear();
-});
 
 </script>

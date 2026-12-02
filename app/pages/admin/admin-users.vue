@@ -85,7 +85,7 @@
                     </UButton>
                 </div>
 
-                <div v-if="showSkeleton" class="space-y-2">
+                <div v-if="showSkeleton" class="or3-loading-delay space-y-2">
                     <div v-for="i in 3" :key="i" class="h-12 bg-[var(--md-surface-container-highest)] rounded animate-pulse" />
                 </div>
 

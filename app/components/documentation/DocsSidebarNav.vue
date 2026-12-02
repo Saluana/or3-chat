@@ -34,18 +34,15 @@
                             aria-hidden="true"
                         />
                     </button>
-                    <Transition name="docs-collapsible">
+                    <Transition name="or3-disclosure">
                         <div
                             v-if="
                                 group.items.length <= 1 ||
                                 isGroupExpanded(category.label, group.label)
                             "
-                            :class="
-                                group.items.length > 1
-                                    ? 'docs-nav-children'
-                                    : undefined
-                            "
+                            class="or3-disclosure"
                         >
+                            <div :class="group.items.length > 1 ? 'docs-nav-children' : undefined">
                             <ul class="docs-nav-list">
                                 <li v-for="item in group.items" :key="item.path">
                                     <NuxtLink
@@ -64,6 +61,7 @@
                                     </NuxtLink>
                                 </li>
                             </ul>
+                            </div>
                         </div>
                     </Transition>
                 </div>
@@ -166,7 +164,7 @@ const chevronIcon = computed(() => useIcon('ui.chevron.right').value);
     height: 14px;
     flex-shrink: 0;
     opacity: 0.55;
-    transition: transform 0.18s ease;
+    transition: transform var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, var(--ease-out));
 }
 
 .docs-nav-chevron-open {
@@ -203,17 +201,4 @@ const chevronIcon = computed(() => useIcon('ui.chevron.right').value);
     font-weight: 600;
 }
 
-.docs-collapsible-enter-active,
-.docs-collapsible-leave-active {
-    transition:
-        opacity 0.18s ease,
-        transform 0.18s ease;
-    overflow: hidden;
-}
-
-.docs-collapsible-enter-from,
-.docs-collapsible-leave-to {
-    opacity: 0;
-    transform: translateY(-3px);
-}
 </style>

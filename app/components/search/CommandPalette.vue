@@ -80,7 +80,7 @@
                     </div>
                     <button
                         type="button"
-                        class="or3-palette-cancel flex h-11 shrink-0 items-center justify-center px-1 text-[15px] text-[color:var(--md-on-surface)] sm:hidden"
+                        class="or3-palette-cancel transition-colors hover:text-(--md-primary) flex h-11 shrink-0 items-center justify-center px-1 text-[15px] text-[color:var(--md-on-surface)] sm:hidden"
                         aria-label="Close search"
                         data-test="command-palette-close"
                         @click="close()"

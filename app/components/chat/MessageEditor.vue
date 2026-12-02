@@ -9,7 +9,7 @@
         <EditorContent
             v-if="editor"
             v-bind="editorProps"
-            :class="['tiptap-editor fade-in', editorProps?.class ?? '']"
+            :class="['tiptap-editor', editorProps?.class ?? '']"
             :editor="(editor as any)"
         />
     </div>
@@ -295,15 +295,5 @@ watch(
 }
 .tiptap-editor :deep(.ProseMirror) {
     outline: none;
-}
-.fade-in {
-    opacity: 0;
-    animation: fadeInEditor var(--app-motion-duration-fast, 0.14s)
-        var(--app-motion-easing-standard, ease-out) forwards;
-}
-@keyframes fadeInEditor {
-    to {
-        opacity: 1;
-    }
 }
 </style>

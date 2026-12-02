@@ -2,7 +2,7 @@
     <div
         ref="el"
         data-marquee-host
-        class="min-w-0 group flex items-center gap-2.5 px-2.5 py-2.5 group relative transition-colors duration-[var(--app-motion-duration-medium,200ms)] ease-[var(--app-motion-easing-standard,ease)] rounded-[var(--md-border-radius-small,var(--md-border-radius))] cursor-pointer focus-visible:outline-[length:var(--app-focus-ring-width,2px)] focus-visible:outline-[color:var(--md-focus-ring,var(--md-primary))] focus-visible:outline-offset-[var(--app-focus-ring-offset,2px)] animate-sidebar-item-enter unified-sb-item theme-btn retro-press"
+        class="min-w-0 group flex items-center gap-2.5 px-2.5 py-2.5 group relative transition-colors duration-[var(--app-motion-duration-fast,100ms)] ease-[var(--app-motion-easing-standard,ease)] rounded-[var(--md-border-radius-small,var(--md-border-radius))] cursor-pointer focus-visible:outline-[length:var(--app-focus-ring-width,2px)] focus-visible:outline-[color:var(--md-focus-ring,var(--md-primary))] focus-visible:outline-offset-[var(--app-focus-ring-offset,2px)] animate-sidebar-item-enter unified-sb-item theme-btn retro-press"
         :class="{
             'bg-[color:var(--md-primary)]/12 dark:bg-[color:var(--md-primary)]/20 text-[color:var(--md-primary)] unified-sb-item-active':
                 active,
@@ -26,7 +26,7 @@
         <span class="flex-1 min-w-0">
         <span
             v-title-marquee
-            class="block truncate text-sm font-normal leading-tight sb-btn-title"
+            class="block truncate text-sm font-normal leading-tight transition-colors sb-btn-title"
             :class="
                 active
                     ? 'text-[color:var(--md-primary)] sb-btn-title-active'
@@ -40,7 +40,7 @@
 
         <!-- Time Label (desktop only - hide on hover, show action button instead) -->
         <span
-            class="hidden sm:inline-block shrink-0 text-[10px] opacity-40 font-medium transition-opacity group-hover:opacity-0! group-focus-within:opacity-0! sb-item-time"
+            class="hidden sm:inline-block shrink-0 text-[10px] opacity-40 font-medium transition-[opacity,color] group-hover:opacity-0! group-focus-within:opacity-0! sb-item-time"
             :class="
                 active
                     ? 'text-[color:var(--md-primary)] opacity-80! sb-item-time-active'

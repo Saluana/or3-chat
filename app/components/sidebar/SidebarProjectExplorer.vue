@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { disclosureMotionDuration } from '~/utils/motion';
 import { computed, nextTick, onScopeDispose, ref, shallowRef, useId, watch } from 'vue';
 import { useVirtualizer } from '@tanstack/vue-virtual';
 import { useEventListener, useLocalStorage, useMediaQuery, useResizeObserver } from '@vueuse/core';
@@ -169,9 +170,8 @@ const tree = computed(() => {
     }
     return nodes(null);
 });
-const visible = computed(() => {
+function flattenVisible(open: ReadonlySet<string>) {
     const result: Array<{ node: Node; level: number; position: number; setSize: number }> = [];
-    const open = new Set(expanded.value);
     function visit(nodes: Node[], level: number) {
         nodes.forEach((node, index) => {
             result.push({ node, level, position: index + 1, setSize: nodes.length });
@@ -180,8 +180,43 @@ const visible = computed(() => {
     }
     visit(tree.value, 1);
     return result;
+}
+
+const targetRows = computed(() => flattenVisible(new Set(expanded.value)));
+const leavingFolders = shallowRef<string[]>([]);
+const enteringRows = shallowRef<ReadonlySet<string>>(new Set());
+const leavingRows = shallowRef<ReadonlySet<string>>(new Set());
+let expansionTimer: ReturnType<typeof setTimeout> | undefined;
+
+watch(expanded, (next, previous) => {
+    clearTimeout(expansionTimer);
+    const duration = disclosureMotionDuration();
+    const nextKeys = new Set(targetRows.value.map(row => row.node.key));
+    const previousKeys = new Set(flattenVisible(new Set([...previous, ...leavingFolders.value])).map(row => row.node.key));
+    if (!duration) {
+        leavingFolders.value = [];
+        enteringRows.value = new Set();
+        leavingRows.value = new Set();
+        return;
+    }
+
+    const nextFolders = new Set(next);
+    leavingFolders.value = [...new Set([...leavingFolders.value, ...previous])]
+        .filter(key => !nextFolders.has(key));
+    enteringRows.value = new Set([...nextKeys].filter(key => !previousKeys.has(key) || leavingRows.value.has(key)));
+    leavingRows.value = new Set([...previousKeys].filter(key => !nextKeys.has(key)));
+    expansionTimer = setTimeout(() => {
+        leavingFolders.value = [];
+        enteringRows.value = new Set();
+        leavingRows.value = new Set();
+    }, duration);
 });
-const visibleNodes = computed(() => visible.value.map(row => row.node));
+onScopeDispose(() => clearTimeout(expansionTimer));
+
+const visible = computed(() => leavingFolders.value.length
+    ? flattenVisible(new Set([...expanded.value, ...leavingFolders.value]))
+    : targetRows.value);
+const visibleNodes = computed(() => targetRows.value.map(row => row.node));
 const { selected, selectMode, choose, clear: clearSelection, all } = useExplorerSelection(computed(() => visibleNodes.value.map(node => node.key)));
 const selectedNodes = computed(() => visibleNodes.value.filter(node => selected.value.has(node.key)));
 
@@ -233,7 +268,7 @@ async function focusNode(node: Node) {
     const root = viewport.value;
     if (!root) return;
     const selector = `[data-project-row="${CSS.escape(node.key)}"] .project-explorer-activate`;
-    const position = visibleNodes.value.findIndex(item => item.key === node.key);
+    const position = visible.value.findIndex(row => row.node.key === node.key);
     if (position < 0) return;
     // Center long jumps within the tree. The shared viewport can also have
     // activity below the tree, so its end is not the tree's last row.
@@ -503,6 +538,15 @@ const dropBlock = computed(() => {
     }
     return marks;
 });
+const previousDropBlock = shallowRef(new Map<string, string>());
+watch(dropBlock, (next, previous) => {
+    if (previous.size || next.size) previousDropBlock.value = previous;
+});
+function dropEdge(key: string) {
+    const edge = dropBlock.value.get(key) ?? previousDropBlock.value.get(key);
+    return edge === 'only' ? 'first last' : edge;
+}
+
 function blockExternal(event: DragEvent) {
     if (!event.dataTransfer?.types.includes('Files')) return;
     event.preventDefault();
@@ -696,8 +740,14 @@ function recoveredLocation(node: Node) {
                     <div v-explorer-drag="item.folder ? { source: item.key, destination: item.key, label: item.label,
                         target: item.path, hover: () => expand(item.key) } : { source: item.key, label: item.label,
                         destination: parentOf.get(item.key) ?? null, target: item.path || projectName }"
-                        class="explorer-row group" :class="{ 'is-selected': selected.has(item.key) }"
+                        class="explorer-row group" :class="{
+                            'is-selected': selected.has(item.key),
+                            'or3-list-enter': enteringRows.has(item.key),
+                            'or3-list-leave': leavingRows.has(item.key),
+                        }"
+                        :inert="leavingRows.has(item.key)"
                         :data-drop="dropBlock.get(item.key)"
+                        :data-drop-edge="dropEdge(item.key)"
                         :data-dragged="draggedRows.has(item.key) || undefined"
                         :data-landed="landed.has(item.key) || undefined"
                         :style="{ '--depth': Math.min(level - 1, 6), ...(offset === undefined ? {} : {
@@ -830,7 +880,7 @@ function recoveredLocation(node: Node) {
 .explorer-row:hover { background:var(--md-surface-hover); }
 .explorer-row.is-selected { background:color-mix(in srgb,var(--md-primary) 12%,transparent); color:var(--md-primary); }
 .explorer-check { flex:none; margin-inline-end:6px; accent-color:var(--md-primary); }
-.explorer-icon { flex:none; width:var(--row-icon); height:var(--row-icon); color:color-mix(in srgb,var(--md-on-surface-variant) 75%,transparent); transition:opacity 150ms, transform 150ms; }
+.explorer-icon { flex:none; width:var(--row-icon); height:var(--row-icon); color:color-mix(in srgb,var(--md-on-surface-variant) 75%,transparent); transition: opacity var(--app-motion-duration-fast, 100ms) var(--app-motion-easing-standard, var(--ease-out)), rotate var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, var(--ease-out)); }
 .explorer-row.is-selected .explorer-icon { color:var(--md-primary); }
 /* Folders swap their icon for the disclosure chevron on hover, like project roots. */
 .explorer-disclosure {
@@ -859,25 +909,24 @@ function recoveredLocation(node: Node) {
 .explorer-row[data-dragged] { opacity:.4; background:transparent; }
 .project-explorer[data-explorer-dragging] .explorer-row:hover:not([data-drop]) { background:transparent; }
 .project-explorer[data-explorer-dragging] .tree-more { opacity:0; }
-.explorer-row[data-drop] {
-    /* Folder and root targets share one drop zone: a rounded, softly filled outline around the rows.
-       Fills and edges are opaque and overlap by 1px so zoomed, fractional row edges leave no seams. */
+.explorer-row::after {
+    /* The fill and edges overlap by 1px so fractional row edges leave no seams. */
     --drop-fill:color-mix(in srgb,var(--md-primary) 5%,var(--md-surface));
     --drop-edge:color-mix(in srgb,var(--md-primary) 40%,var(--md-surface));
     --drop-radius:var(--md-border-radius-small,var(--md-border-radius));
-    background:var(--drop-fill); box-shadow:0 1px 0 var(--drop-fill); border-radius:0;
-}
-.explorer-row[data-drop]::after {
     content:''; position:absolute; inset:0 0 -1px; pointer-events:none;
-    border:1.5px solid var(--drop-edge); border-block-width:0;
-    animation:explorer-drop-in 140ms var(--app-motion-easing-standard,ease-out);
+    border:1.5px solid var(--drop-edge);
+    border-block-color:transparent;
+    background:var(--drop-fill);
+    z-index:-1;
+    opacity:0;
+    transition:opacity var(--app-motion-duration-fast,100ms) var(--app-motion-easing-standard,var(--ease-out));
 }
-.explorer-row:is([data-drop="first"],[data-drop="only"]) { border-start-start-radius:var(--drop-radius); border-start-end-radius:var(--drop-radius); }
-.explorer-row:is([data-drop="first"],[data-drop="only"])::after { border-top-width:1.5px; border-start-start-radius:var(--drop-radius); border-start-end-radius:var(--drop-radius); }
-.explorer-row:is([data-drop="last"],[data-drop="only"]) { box-shadow:none; border-end-start-radius:var(--drop-radius); border-end-end-radius:var(--drop-radius); }
-.explorer-row:is([data-drop="last"],[data-drop="only"])::after { bottom:0; border-bottom-width:1.5px; border-end-start-radius:var(--drop-radius); border-end-end-radius:var(--drop-radius); }
+.explorer-row { isolation:isolate; }
+.explorer-row[data-drop]::after { opacity:1; }
+.explorer-row[data-drop-edge~="first"]::after { border-top-color:var(--drop-edge); border-start-start-radius:var(--drop-radius); border-start-end-radius:var(--drop-radius); }
+.explorer-row[data-drop-edge~="last"]::after { bottom:0; border-bottom-color:var(--drop-edge); border-end-start-radius:var(--drop-radius); border-end-end-radius:var(--drop-radius); }
 .explorer-row[data-drop] .explorer-icon { color:var(--md-on-surface); }
-@keyframes explorer-drop-in { from { opacity:0; } }
 /* After a move, the rows glow briefly where they landed. */
 .explorer-row[data-landed] { animation:explorer-landed 1.2s var(--app-motion-easing-standard,ease-out); }
 @keyframes explorer-landed {
@@ -886,6 +935,6 @@ function recoveredLocation(node: Node) {
 }
 @media (prefers-reduced-motion: reduce) {
     .explorer-icon, .tree-more, .explorer-row, .explorer-view { transition:none; }
-    .explorer-row[data-drop]::after, .explorer-row[data-landed] { animation:none; }
+    .explorer-row[data-landed] { animation:none; }
 }
 </style>

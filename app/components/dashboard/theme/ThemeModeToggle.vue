@@ -14,7 +14,7 @@
         <div class="theme-mode-control" role="group" aria-labelledby="theme-section-mode" aria-describedby="theme-mode-help">
             <button
                 type="button"
-                class="theme-mode-option"
+                class="theme-mode-option transition-colors"
                 :class="activeMode === 'light' ? 'active' : ''"
                 :aria-pressed="activeMode === 'light'"
                 @click="selectMode('light')"
@@ -28,7 +28,7 @@
             </button>
             <button
                 type="button"
-                class="theme-mode-option"
+                class="theme-mode-option transition-colors"
                 :class="activeMode === 'dark' ? 'active' : ''"
                 :aria-pressed="activeMode === 'dark'"
                 @click="selectMode('dark')"

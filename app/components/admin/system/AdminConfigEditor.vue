@@ -29,7 +29,7 @@
         </div>
 
         <ClientOnly>
-            <div v-if="pending" class="space-y-4 animate-pulse">
+            <div v-if="pending" class="or3-loading-delay animate-pulse space-y-4">
                 <div class="h-24 rounded-[var(--md-border-radius,var(--md-sys-shape-corner-medium,12px))] bg-[var(--md-surface-container-highest)]" />
                 <div class="h-64 rounded-[var(--md-border-radius,var(--md-sys-shape-corner-medium,12px))] bg-[var(--md-surface-container-highest)]" />
             </div>
@@ -91,7 +91,7 @@
                         v-for="group in visibleGroups"
                         :key="group"
                         :open="variant === 'advanced' && searchQuery.length > 0 ? true : undefined"
-                        class="group overflow-hidden rounded-[var(--md-border-radius,var(--md-sys-shape-corner-medium,12px))] border-[length:var(--md-border-width)] border-[var(--md-outline-variant)] bg-[var(--md-surface-container-low)]"
+                        class="or3-details group overflow-hidden rounded-[var(--md-border-radius,var(--md-sys-shape-corner-medium,12px))] border-[length:var(--md-border-width)] border-[var(--md-outline-variant)] bg-[var(--md-surface-container-low)]"
                     >
                         <component
                             :is="variant === 'advanced' ? 'summary' : 'div'"
@@ -114,7 +114,7 @@
                                 <UIcon
                                     v-if="variant === 'advanced'"
                                     name="i-heroicons-chevron-down"
-                                    class="h-4 w-4 transition-transform group-open:rotate-180"
+                                    class="h-4 w-4 transition-transform duration-200 group-open:rotate-180"
                                 />
                             </div>
                         </component>
@@ -237,7 +237,7 @@
             </template>
 
             <template #fallback>
-                <div class="h-64 animate-pulse rounded-[var(--md-border-radius,var(--md-sys-shape-corner-medium,12px))] bg-[var(--md-surface-container-highest)]" />
+                <div class="or3-loading-delay h-64 animate-pulse rounded-[var(--md-border-radius,var(--md-sys-shape-corner-medium,12px))] bg-[var(--md-surface-container-highest)]" />
             </template>
         </ClientOnly>
     </div>

@@ -76,7 +76,7 @@
              placeholder in place instead of dropping in from the top. -->
         <div
             v-else-if="!emptyAppearance"
-            class="chat-message-list flex-1 min-h-0 px-4 pt-7 flex flex-col justify-end"
+            class="or3-loading-delay chat-message-list flex-1 min-h-0 px-4 pt-7 flex flex-col justify-end"
             :style="{ ...scrollParentStyle, paddingBottom: `${bottomPad}px` }"
             aria-hidden="true"
         >

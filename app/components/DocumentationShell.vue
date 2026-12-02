@@ -66,52 +66,36 @@
             </div>
         </header>
 
-        <UModal
+        <USlideover
             v-model:open="mobileSidebarOpen"
-            fullscreen
+            side="left"
             title="Documentation navigation"
             description="Browse documentation pages."
-            :overlay="false"
             :content="sidebarDialogContent"
-            :ui="{ content: 'bg-transparent! border-0! ring-0! p-0! divide-y-0! z-[60]!' }"
+            :ui="{
+                overlay: 'bg-black/50 backdrop-blur-[2px] z-[60]!',
+                content: 'bg-[var(--md-surface)] w-[min(84vw,320px)] max-w-full z-[61]!',
+            }"
         >
             <template #content>
-                <div class="fixed inset-0 flex">
-                    <div
-                        class="absolute inset-0 bg-black/50 backdrop-blur-[2px]"
-                        aria-hidden="true"
-                        @click="closeSidebar"
-                    ></div>
-                    <Transition
-                        enter-active-class="transition-transform duration-200 ease-out"
-                        leave-active-class="transition-transform duration-200 ease-in"
-                        enter-from-class="-translate-x-full"
-                        leave-to-class="-translate-x-full"
-                    >
-                        <aside
-                            v-if="sidebarOpen"
-                            :id="mobileSidebarId"
-                            class="docs-mobile-sidebar relative z-[61] h-full w-[min(84vw,320px)] max-w-full transform bg-[var(--md-surface)] border-r-[length:var(--md-border-width-subtle,var(--md-border-width,1px))] border-[color:var(--md-border-color)] shadow-2xl overflow-y-auto scrollbars"
-                        >
-                            <h2 :id="sidebarLabelId" class="sr-only">
-                                Documentation navigation
-                            </h2>
-                            <div class="sticky top-0 z-10 flex justify-end bg-[var(--md-surface)] px-4 pt-4">
-                                <UButton :icon="hoistedUiCloseIcon" square variant="ghost" color="neutral" class="size-11! min-h-11! min-w-11! p-0!" aria-label="Close navigation" @click="closeSidebar" />
-                            </div>
-                            <div class="px-4 pt-2 pb-10">
-                                <DocsSidebarNav
-                                    :navigation="resolvedNavigation"
-                                    :is-group-expanded="isGroupExpanded"
-                                    :toggle-group="toggleGroup"
-                                    @navigate="closeSidebar"
-                                />
-                            </div>
-                        </aside>
-                    </Transition>
-                </div>
+                <aside
+                    :id="mobileSidebarId"
+                    class="docs-mobile-sidebar h-full overflow-y-auto scrollbars"
+                >
+                    <div class="sticky top-0 z-10 flex justify-end bg-[var(--md-surface)] px-4 pt-4">
+                        <UButton :icon="hoistedUiCloseIcon" square variant="ghost" color="neutral" class="size-11! min-h-11! min-w-11! p-0!" aria-label="Close navigation" @click="closeSidebar" />
+                    </div>
+                    <div class="px-4 pt-2 pb-10">
+                        <DocsSidebarNav
+                            :navigation="resolvedNavigation"
+                            :is-group-expanded="isGroupExpanded"
+                            :toggle-group="toggleGroup"
+                            @navigate="closeSidebar"
+                        />
+                    </div>
+                </aside>
             </template>
-        </UModal>
+        </USlideover>
 
         <!-- Main Layout -->
         <div class="flex flex-1 min-h-0 overflow-hidden">
@@ -189,16 +173,18 @@
                                         aria-hidden="true"
                                     />
                                 </button>
-                                <Transition name="docs-collapsible">
+                                <Transition name="or3-disclosure">
                                     <div
                                         v-if="mobileTocOpen"
-                                        class="docs-mobile-toc-body"
+                                        class="or3-disclosure"
                                     >
-                                        <TocListView
-                                            :toc="tocList"
-                                            :active-id="activeTocId"
-                                            @select="onMobileTocSelect"
-                                        />
+                                        <div class="docs-mobile-toc-body">
+                                            <TocListView
+                                                :toc="tocList"
+                                                :active-id="activeTocId"
+                                                @select="onMobileTocSelect"
+                                            />
+                                        </div>
                                     </div>
                                 </Transition>
                             </div>
@@ -471,7 +457,6 @@ const route = useRoute();
 const { isMobile } = useResponsiveState();
 const sidebarOpen = ref(false);
 const mobileSidebarId = 'docs-mobile-sidebar';
-const sidebarLabelId = 'docs-sidebar-heading';
 
 let shouldRestoreFocus = true;
 
@@ -479,12 +464,16 @@ const mobileSidebarOpen = computed({
     get: () => isMobile.value && sidebarOpen.value,
     set: (value: boolean) => { if (!value) closeSidebar(); },
 });
-const sidebarDialogContent = useDialogFocus(() => ({
+const sidebarDialogFocus = useDialogFocus(() => ({
     onCloseAutoFocus(event: Event) {
         if (!shouldRestoreFocus) event.preventDefault();
         shouldRestoreFocus = true;
     },
 }), () => 'fullscreen');
+const sidebarDialogContent = computed(() => ({
+    ...sidebarDialogFocus.value,
+    'data-mobile-fullscreen': undefined,
+}));
 
 function useDocsButtonProps(
     identifier: string,
@@ -1352,21 +1341,6 @@ function onMobileTocSelect(id: string) {
     color: var(--md-primary);
 }
 
-/* ---------- Collapsible transition ---------- */
-
-.docs-collapsible-enter-active,
-.docs-collapsible-leave-active {
-    transition:
-        opacity 0.18s ease,
-        transform 0.18s ease;
-    overflow: hidden;
-}
-
-.docs-collapsible-enter-from,
-.docs-collapsible-leave-to {
-    opacity: 0;
-    transform: translateY(-3px);
-}
 
 .sr-only {
     position: absolute;

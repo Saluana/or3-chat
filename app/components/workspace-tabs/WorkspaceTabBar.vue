@@ -1001,17 +1001,17 @@ watch(
 .workspace-tab-status.is-streaming,
 .workspace-tab-status.is-loading,
 .workspace-tab-status.is-saving {
-    animation: workspace-tab-pulse var(--app-motion-duration-slow, 1s)
-        var(--app-motion-easing-standard, ease-in-out) infinite alternate;
+    animation: workspace-tab-pulse 1s
+        ease-in-out infinite alternate;
 }
 /* Quick tab switches finish before this delay, so the dot does not blink.
    or3-loading-reveal is defined in main.css. */
 .workspace-tab-status.is-loading,
 .workspace-tab-status.is-saving {
     animation:
-        or3-loading-reveal 160ms ease-out 180ms backwards,
-        workspace-tab-pulse var(--app-motion-duration-slow, 1s)
-            var(--app-motion-easing-standard, ease-in-out) 180ms infinite alternate;
+        or3-loading-reveal var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, var(--ease-out)) 180ms backwards,
+        workspace-tab-pulse 1s
+            ease-in-out 180ms infinite alternate;
 }
 .workspace-tab-status.is-error {
     background: var(--md-error, #ba1a1a);
@@ -1029,6 +1029,9 @@ watch(
     border-radius: var(--or3-tab-close-radius);
     color: var(--md-on-surface-variant);
     opacity: 0.68;
+    transition-property: background-color, color, opacity;
+    transition-duration: var(--app-motion-duration-fast, 100ms);
+    transition-timing-function: var(--app-motion-easing-standard, var(--ease-out));
 }
 .workspace-tab-close:hover {
     opacity: 1;

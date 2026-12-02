@@ -144,7 +144,7 @@ theme's authored values again.
 Focus-ring thickness and motion preference are global browser-local
 accessibility settings stored in `or3:user-theme-accessibility`. Motion offers
 `System` and `Reduced`; an operating-system reduced-motion preference always
-wins. Reduced motion limits transitions to 100ms and stops decorative loops
+wins. Reduced motion disables transitions and stops decorative loops
 without hiding the corresponding status content.
 
 ## Override selector syntax

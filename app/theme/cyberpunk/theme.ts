@@ -36,6 +36,12 @@ export default defineTheme({
     borderWidth: '1px',
     borderRadius: '2px',
 
+    motion: {
+        durationFast: '100ms',
+        durationMedium: '200ms',
+        durationSlow: '200ms',
+        easingStandard: 'cubic-bezier(0, 0, 0.2, 1)',
+    },
     colors: {
         // Primary — electric cyan
         primary: '#00b8d4',

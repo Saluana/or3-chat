@@ -523,8 +523,8 @@ defineOptions({ name: 'PortableUiTree' });
             <template #main>
                 <PortableUiTree :nodes="[...(childrenOf(visibleColumns(node)[0]) ?? []), ...visibleColumns(node).slice(2)]" v-bind="childTreeProps" />
             </template>
-            <template #inspector>
-                <PortableUiTree :nodes="visibleColumns(node)[1] ? childrenOf(visibleColumns(node)[1]!) ?? [] : []" v-bind="childTreeProps" />
+            <template #inspector="{ inspector }">
+                <PortableUiTree :nodes="inspector ? childrenOf(inspector) ?? [] : []" v-bind="childTreeProps" />
             </template>
         </PortableWorkspace>
         <div
