@@ -33,8 +33,13 @@
     // the ready event
     // but since we need to wait for the Service Worker registration, we store the
     // message for later
-    let messages = [];
-    window.onmessage = (evt) => messages.push(evt);
+    const messages = [];
+    window.onmessage = (event) => {
+        const owner = window.opener || window.parent;
+        if (!owner || owner === window || event.source !== owner || event.origin !== location.origin) return;
+        if (sw) onMessage(event);
+        else messages.push(event);
+    };
 
     let sw = null;
     let scope = '';
@@ -198,13 +203,13 @@
     if (window.opener) {
         // The opener can't listen to onload event, so we need to help em out!
         // (telling them that we are ready to accept postMessage's)
-        window.opener.postMessage('StreamSaver::loadedPopup', '*');
+        window.opener.postMessage('StreamSaver::loadedPopup', location.origin);
     }
 
     if (navigator.serviceWorker) {
         registerWorker().then(() => {
-            window.onmessage = onMessage;
-            messages.forEach(window.onmessage);
+            messages.forEach(onMessage);
+            messages.length = 0;
         });
     } else {
         // FF can ping sw with fetch from a secure hidden iframe

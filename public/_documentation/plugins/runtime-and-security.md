@@ -61,12 +61,13 @@ a denied existing activation is revoked before dispatch. Approved grants do
 not override these operator settings.
 
 Host setup reads and writes require `plugins.manage`. Owners can configure an
-installed current package without starting it. Runtime settings reads pass the
-plugin access gate; runtime writes require a live activation for the selected
-package and its approved `settings.write` grant. Omitting `slot=current` does
-not bypass these checks.
-Portable runtime first-action plans explicitly select `slot=current`, including
-when a document is selected, so members with plugin access can see the action.
+installed current package before starting it. Runtime settings reads, package
+samples and first actions require an enabled plugin, permission to use its
+selected release, and an operator runtime policy that allows the workspace.
+Runtime writes require a live activation for the selected package and its
+approved `settings.write` grant. Portable first-action plans select
+`slot=current`, including when a document is selected. A selection handle
+belongs to the acting user's live activation of that release in that workspace.
 
 Marketplace keeps installed packages visible when runtime policy withholds their
 descriptor. Installed explains disabled execution or workspace allowlist

@@ -127,7 +127,7 @@ OR3_AUTH_INVITE_TOKEN_TTL_SECONDS=604800
 - Use long random secrets for `OR3_BASIC_AUTH_JWT_SECRET` and `OR3_BASIC_AUTH_REFRESH_SECRET`.
 - The provider validates both secrets in strict mode. The wizard copies the JWT secret into the refresh-secret setting when a separate value is not entered.
 - Keep bootstrap credentials only for initial provisioning. Rotate/remove afterward.
-- `OR3_BASIC_AUTH_ROTATION_GRACE_MS` defaults to `30000` and controls the short refresh-token rotation grace period.
+- `OR3_BASIC_AUTH_ROTATION_GRACE_MS` defaults to `30000`. During this window, concurrent tabs recover the same session using the previous refresh cookie and its matching HttpOnly `or3_refresh_proof` cookie. Existing active sessions receive both cookies on their next refresh.
 - `OR3_BASIC_AUTH_RATE_LIMIT_BACKEND=memory` is intended only for single-process development; keep the default SQLite backend for clustered deployments.
 - Set `OR3_AUTH_AUTO_PROVISION=false` for closed deployments.
 - Whenever a token is present, registration verifies its signature, expiry, persisted status/token hash, and normalized email before creating the Basic Auth account or session, including in open mode.
@@ -136,7 +136,7 @@ OR3_AUTH_INVITE_TOKEN_TTL_SECONDS=604800
 
 ## Signup invite retries
 
-The updated provider passes both signup and team tokens through registration. A signup invite gives the recipient a private owner workspace; a team invite retains its target and role. The explicit request-body token takes priority, followed by the host's header, HttpOnly cookie, query, and Referer precedence. This applies in both open and invite-only registration. Valid tokens are retained in the invite cookie for session resolution. Open registration without a token remains available; disabled registration still refuses new users.
+The updated provider passes both signup and team tokens through registration. A signup invite gives the recipient a private owner workspace. A team invite grants the selected team role and starts the user in their private workspace. The workspace switcher opens the team. API callers that explicitly select the team with `x-or3-invite-token` can start in the shared workspace. The explicit request-body token takes priority, followed by the host's header, HttpOnly cookie, query, and same-origin Referer precedence. This applies in both open and invite-only registration. Signed team links survive sign-in redirects in both modes. If a different account registers on an open instance, the host clears the retained team-link cookie and applies ordinary open registration. An explicitly submitted invite must match the registering email.
 
 If credential creation succeeded before canonical acceptance, use **Already registered? Sign in**. The existing account ID is retained. A manually pasted replacement code or signed link token is verified against the signed-in email and handed to the canonical store through the existing HttpOnly cookie; a stale cookie cannot override it. Credentials without accepted canonical provisioning cannot access protected sync/storage resources. There is no credential repair worker or account deletion step.
 

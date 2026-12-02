@@ -4,7 +4,7 @@ Cloud login verifies who you are; workspace membership and permissions decide wh
 
 ## Sign in, invitations, and workspaces
 
-Managed Cloud uses Basic Auth and invite-only registration. Sign in with the bootstrap account. In **Admin → Registration → Invitations**, invite someone to use the instance: acceptance creates their own private workspace with them as its sole owner. To share an existing workspace, use its **Team invites** controls and choose a membership role. On a source deployment, provisioning depends on `registrationMode`, `autoProvision`, and the workspace store: first login does not universally create a workspace.
+Managed Cloud uses Basic Auth and invite-only registration. Sign in with the bootstrap account. In **Admin → Registration → Invitations**, invite someone to use the instance: acceptance creates their own private workspace with them as its sole owner. To share an existing workspace, use its **Team invites** controls and choose a membership role. A signed team link survives sign-in redirects and admits its named recipient. The new user starts in their own private workspace and can open the joined team from the workspace switcher. On a source deployment, provisioning depends on `registrationMode`, `autoProvision`, and the workspace store: first login does not universally create a workspace.
 
 **Admin → Registration → Settings** offers **Open registration** (anyone can create an account), **Invite only** (new users need a valid invitation), and **Registration closed** (no new accounts, even with an invitation). Existing users can sign in in every mode. Saving updates `OR3_AUTH_REGISTRATION_MODE` through the lifecycle controller's authoritative configuration file. The page distinguishes saved and active policy; applying a saved revision requires a verified replacement boot. Conflicting external overrides require setup.
 
@@ -141,9 +141,11 @@ Super-admin panel routes require the `or3_admin` cookie obtained from the admin 
 
 Instance settings, Administrators, Registration, and the Plugins **Instance** tab require no Chat account or selected workspace. The Plugins **Workspace** tab targets its URL-selected workspace; switching Chat workspaces does not retarget it. Removing a workspace member removes that membership, not their account or membership elsewhere.
 
+A workspace administrator can assign a role to an enrolled account. Use a team invitation when the recipient still needs to register.
+
 Admin APIs resolve `WorkspaceAccessStore`, `WorkspaceSettingsStore`, and `AdminUserStore` from the selected sync backend. SQLite and Convex implement the shared bridge. For providers that declare deployment-admin grant support without a dedicated checker, the host checks the canonical user's grant in that provider's admin store and rechecks it on cached sessions. SQLite supports grants on its local, Bun, and Turso runtimes; D1 does not. Unsupported providers fail explicitly rather than borrowing another backend's admin data.
 
-For Clerk + Convex, signing into the super-admin panel while also signed into Clerk can persist a deployment-admin grant through the signed bridge. `OR3_ADMIN_JWT_SECRET` must match between Nuxt and Convex. Inspect and revoke persistent grants at `/admin/admin-users`.
+For Clerk + Convex, a super admin can grant the linked Clerk account dashboard access through the signed enrollment bridge. The bridge requires matching `OR3_ADMIN_JWT_SECRET` values in Nuxt and Convex. Inspect and revoke persistent grants at `/admin/admin-users`.
 
 Admin host restrictions cover both the panel and `/api/admin/*`, including login. Login reads at most 8 KiB of JSON, reserves one of five attempts per IP and username before password verification, and applies an additional twenty-request per-minute IP budget. New admin passwords must fit within 72 UTF-8 bytes. Changing the password revokes previously issued admin tokens and renews the requesting session.
 
@@ -210,5 +212,7 @@ its link from working. **Registration → Invitations** creates accounts with th
 own private workspaces instead.
 
 ### Coordinated Basic Auth source changes
+
+Browser team invitations require the host and a workspace store that supports atomic team enrollment with a private default. Upgrade the SQLite provider alongside the host, or upgrade the Convex provider and deploy its matching workspace template. On a mixed-version installation the host reports the missing capability before it provisions the OR3 user.
 
 The qualified Basic Auth package reads the host shared session and emits `or3:auth-session-changed` so the host owns refresh and account-change reloads. It clears the pending invitation cookie on sign-out, labels invite-only codes as required, and gives specific password and invitation recovery messages. The host pins the published provider and its lockfiles together. Initial account bootstrap completes before the server accepts requests, and an existing account is preserved on restart.

@@ -85,12 +85,12 @@ describe('host activation registry lifecycle', () => {
     });
 
     it('clears admission state when an activation expires', () => {
-        let now = 1_000;
+        let now = Date.now();
         const record = registerHostActivation({
             pluginId: 'example.plugin', workspaceId: 'ws-1', userId: 'user-1',
-            packageDigest: 'sha256-test', grants: grants(), ttlMs: 10, now: () => now,
+            packageDigest: 'sha256-test', grants: grants(), ttlMs: 60_000, now: () => now,
         });
-        expect(getRetainedSelectionAuthority('example.plugin', 'ws-1', record.generation))
+        expect(getRetainedSelectionAuthority(record, record.generation))
             .not.toBeNull();
         // Seed admission state before the expiry is observed.
         const admitted = tryAdmitActivationCall(record.activationId, {
@@ -100,12 +100,12 @@ describe('host activation registry lifecycle', () => {
         });
         expect(admitted.ok).toBe(true);
 
-        now += 11;
+        now += 60_001;
         expect(resolveHostActivation(record.activationId, { now: () => now })).toMatchObject({
             ok: false,
             code: 'activation-expired',
         });
-        expect(getRetainedSelectionAuthority('example.plugin', 'ws-1', record.generation))
+        expect(getRetainedSelectionAuthority(record, record.generation))
             .toBeNull();
         expect(getActivationAdmissionStats(record.activationId)).toMatchObject({
             inFlight: 0,

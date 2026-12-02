@@ -161,7 +161,8 @@ never touches a running server. Pull requests do not publish images; merge into
 
 You can also run it manually: **Actions → Checks → Run workflow**, and
 optionally choose `linux/arm64` instead of the default `linux/amd64`. Use the
-architecture of the server you deploy to.
+architecture of the server you deploy to. Any selected branch can qualify
+its commit-scoped image. Only `or3-cloud` advances the shared `dev-<arch>` tag.
 
 ### 6. Find the image digest
 
@@ -376,11 +377,13 @@ ceremony is [Releasing OR3 Cloud](releasing.md); the short version is:
    commit (`workflow_dispatch`). It rejects used versions, builds both
    multi-architecture images once, and runs the deeper checks: package binding,
    manifest and anonymous-pull contracts, security scans, ARM runtime,
-   upgrade/rollback/persistence lifecycle, and a signed receipt. It cannot
+   upgrade/rollback/persistence lifecycle, and a receipt retained by the
+   successful Actions run. It cannot
    publish npm or stable image tags.
 
 3. **Review the result**, including the receipt digests and any migration or
-   rollback warnings.
+   rollback warnings. The commit must be in `or3-cloud` history or on the
+   protected release branch used for qualification.
 
 4. **Promote and publish** by pushing the matching tag (`git tag v<version>`,
    `git push origin v<version>`). **Release OR3 Cloud** promotes the exact

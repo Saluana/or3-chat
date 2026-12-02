@@ -9,8 +9,9 @@
  * - Enforces retention policies (default 30 days).
  * - Rate limits execution to prevent abuse (runtime-configurable cooldown per workspace).
  */
+import { readLimitedJsonBody, STORAGE_CONTROL_BODY_LIMIT_BYTES } from '../../../utils/security/limited-json-body';
 import { requireCloudMutation } from '../../../utils/security/cloud-mutation';
-import { defineEventHandler, readBody, createError } from 'h3';
+import { defineEventHandler, createError } from 'h3';
 import { z } from 'zod';
 import { useRuntimeConfig } from '#imports';
 import { resolveSessionContext } from '../../../auth/session';
@@ -79,12 +80,12 @@ export default defineEventHandler(async (event) => {
 
     requireCloudMutation(event);
 
-    const body = BodySchema.safeParse(await readBody(event));
+    const session = await resolveSessionContext(event);
+    const body = BodySchema.safeParse(await readLimitedJsonBody(event, STORAGE_CONTROL_BODY_LIMIT_BYTES));
     if (!body.success) {
         throw createError({ statusCode: 400, statusMessage: 'Invalid request' });
     }
 
-    const session = await resolveSessionContext(event);
     requireCan(session, 'admin.access', {
         kind: 'workspace',
         id: body.data.workspace_id,

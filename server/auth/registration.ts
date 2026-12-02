@@ -1,10 +1,10 @@
-import { getCookie, getHeader, getQuery, setResponseHeader, type H3Event } from 'h3';
+import { deleteCookie, getCookie, getHeader, getQuery, setResponseHeader, type H3Event } from 'h3';
 import { useRuntimeConfig } from '#imports';
 import type { AuthWorkspaceStore } from './store/types';
 import { checkSyncRateLimit, recordSyncRequest } from '../utils/sync/rate-limiter';
 import { enforceRateLimit } from '../utils/rate-limit/enforce';
-import { getClientIp, normalizeProxyTrustConfig, type ProxyTrustConfigInput } from '../utils/net/request-identity';
-import { hashInviteToken, hashSignupInviteCode, normalizeSignupInviteCode, verifyInviteToken, type InviteTokenPayload } from './invite-token';
+import { getClientIp, getProxyRequestHost, getProxyRequestProtocol, normalizeProxyTrustConfig, type ProxyTrustConfigInput } from '../utils/net/request-identity';
+import { hashInviteToken, hashSignupInviteCode, normalizeSignupInviteCode, resolveTeamInviteSelectionCookie, verifyInviteToken, type InviteTokenPayload } from './invite-token';
 import { requireNotPaused } from '../admin/pauses';
 
 export type RegistrationMode = 'open' | 'invite_only' | 'disabled';
@@ -17,6 +17,8 @@ export type RegistrationDecision =
           invite: {
               token: string;
               tokenHash: string;
+              selectTeamWorkspace: boolean;
+              cookieValue: string;
               payload: InviteTokenPayload;
           };
       }
@@ -61,6 +63,13 @@ function isBootstrapOwner(input: {
 /** Holds an invite link's token between opening the link and signing up. */
 export const INVITE_TOKEN_COOKIE = 'or3_invite_token';
 
+/** Release a rejected browser link so an open signup can be retried without it. */
+export function clearRejectedTeamCookie(event: H3Event, mode: RegistrationMode, token: string): void {
+    if (mode === 'open' && getCookie(event, INVITE_TOKEN_COOKIE) === token) {
+        deleteCookie(event, INVITE_TOKEN_COOKIE, { path: '/' });
+    }
+}
+
 export function getInviteTokenFromEvent(event: H3Event): string | null {
     const headerToken = getHeader(event, 'x-or3-invite-token');
     if (headerToken && headerToken.trim()) {
@@ -69,7 +78,7 @@ export function getInviteTokenFromEvent(event: H3Event): string | null {
 
     const cookieToken = getCookie(event, INVITE_TOKEN_COOKIE);
     if (cookieToken && cookieToken.trim()) {
-        return cookieToken.trim();
+        return cookieToken.trim().replace(/^team\.[A-Za-z0-9_-]{43}\./, '');
     }
 
     const query = getQuery(event);
@@ -82,6 +91,11 @@ export function getInviteTokenFromEvent(event: H3Event): string | null {
     if (referer) {
         try {
             const parsed = new URL(referer);
+            const security = useRuntimeConfig(event).security as { proxy?: ProxyTrustConfigInput } | undefined;
+            const proxy = normalizeProxyTrustConfig(security?.proxy);
+            const host = getProxyRequestHost(event, proxy);
+            const protocol = getProxyRequestProtocol(event, proxy);
+            if (!host || !protocol || parsed.origin !== new URL(`${protocol}://${host}`).origin) return null;
             const refererToken = parsed.searchParams.get('invite');
             if (refererToken && refererToken.trim()) {
                 return refererToken.trim();
@@ -169,7 +183,24 @@ export async function evaluateUnknownUserRegistration(input: {
         };
     }
 
-    if ('purpose' in verified.payload ? !supportsSignupInvites(store) : typeof store.acceptInviteAndProvisionUser !== 'function') {
+    const signup = 'purpose' in verified.payload;
+    const cookie = getCookie(event, INVITE_TOKEN_COOKIE);
+    const header = getHeader(event, 'x-or3-invite-token')?.trim();
+    // An ordinary team link may be left in a shared browser across an SSO redirect.
+    // A different account may still register normally if the deployment is open.
+    if (!signup && mode === 'open' && !input.inviteToken && !header && cookie === token
+        && verified.payload.email.trim().toLowerCase() !== input.email?.trim().toLowerCase()) {
+        deleteCookie(event, INVITE_TOKEN_COOKIE, { path: '/' });
+        return { allowed: true, mode, invite: null };
+    }
+    // The ordinary Basic Auth form field may be prefilled from a URL fragment.
+    // A form submission, GET, or Referer therefore cannot express a workspace choice.
+    const selectedCookie = signup ? undefined : resolveTeamInviteSelectionCookie(
+        token, secret, cookie, header === token,
+    );
+    const teamAcceptance = selectedCookie ? store.acceptInviteAndProvisionUser : store.acceptInviteWithPersonalWorkspace;
+    if (signup ? !supportsSignupInvites(store) : typeof teamAcceptance !== 'function') {
+        if (!signup) clearRejectedTeamCookie(event, mode, token);
         return { allowed: false, mode, reason: 'invite_unsupported' };
     }
 
@@ -180,6 +211,8 @@ export async function evaluateUnknownUserRegistration(input: {
             token,
             tokenHash: verified.tokenHash,
             payload: verified.payload,
+            selectTeamWorkspace: !!selectedCookie,
+            cookieValue: selectedCookie ?? token,
         },
     };
 }
@@ -204,6 +237,7 @@ export async function validateInviteRegistration(input: {
 
     const payload = decision.invite.payload;
     if ('purpose' in payload ? !supportsSignupInvites(input.store) : typeof input.store.validateInvite !== 'function') {
+        if (!('purpose' in payload)) clearRejectedTeamCookie(input.event, input.mode, decision.invite.token);
         return {
             allowed: false,
             mode: input.mode,
@@ -225,6 +259,7 @@ export async function validateInviteRegistration(input: {
         ? await input.store.validateSignupInvite!({ id: payload.invite_id, email: normalizedEmail, token_hash: decision.invite.tokenHash })
         : await input.store.validateInvite!({ workspaceId: payload.workspaceId, email: normalizedEmail, tokenHash: decision.invite.tokenHash });
     if (!persisted.ok) {
+        if (!('purpose' in payload)) clearRejectedTeamCookie(input.event, input.mode, decision.invite.token);
         return {
             allowed: false,
             mode: 'invite_only',

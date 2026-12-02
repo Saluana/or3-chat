@@ -1,7 +1,8 @@
 import { expect, spyOn, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
-import { link, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -27,6 +28,18 @@ const DASHBOARD_UPDATE_CARD = resolve(import.meta.dir, '../../../app/components/
 
 function asset(name: string): string {
   return readFileSync(resolve(ASSET_ROOT, name), 'utf8');
+}
+
+function parseWorkflow(yaml: string) {
+  type Permissions = Record<string, string>;
+  type Job = {
+    if?: string;
+    needs?: string | string[];
+    permissions?: Permissions;
+    outputs?: Record<string, string>;
+    steps: { id?: string; run?: string; uses?: string; with?: Record<string, string> }[];
+  };
+  return Bun.YAML.parse(yaml) as { permissions: Permissions; jobs: Record<string, Job> };
 }
 
 /** All CLI modules in path order: contracts are about the shipped code, not its file layout. */
@@ -490,7 +503,21 @@ test('candidate verification reuses the exact built digest without rebuilding', 
   expect(verifier).toContain('test "$(/usr/local/bin/node /usr/local/lib/node_modules/npm/bin/npm-cli.js --version)" = 11.6.2');
 });
 
-test('development image is built once, smoked by digest, and only then tagged', () => {
+test('OpenClaw qualification and tag publication use separate authority', () => {
+  const workflow = parseWorkflow(readFileSync(resolve(import.meta.dir, '../../../.github/workflows/publish-openclaw.yml'), 'utf8'));
+  const { qualify, publish } = workflow.jobs;
+  expect((qualify.permissions ?? workflow.permissions)['id-token']).not.toBe('write');
+  expect(publish?.permissions?.['id-token']).toBe('write');
+  expect(publish.needs).toBe('qualify');
+  expect(publish.if).toBe("github.event_name == 'push' && startsWith(github.ref, 'refs/tags/openclaw-v')");
+  const uploaded = qualify.steps.find(step => step.uses?.startsWith('actions/upload-artifact@'));
+  const downloaded = publish.steps.find(step => step.uses?.startsWith('actions/download-artifact@'));
+  expect(downloaded?.with?.name).toBe(uploaded?.with?.name);
+  expect(uploaded?.with?.name).toBeTruthy();
+  expect(publish.steps.some(step => step.uses?.startsWith('actions/checkout@'))).toBe(false);
+});
+
+test('development image is built once, smoked by digest, and only then tagged', async () => {
   const workflow = readFileSync(DEVELOPMENT_WORKFLOW, 'utf8');
   const image = workflow.slice(workflow.indexOf('  dev-image:'), workflow.indexOf('  dev-smoke:'));
   const smoke = workflow.slice(workflow.indexOf('  dev-smoke:'), workflow.indexOf('  dev-publish:'));
@@ -519,6 +546,29 @@ test('development image is built once, smoked by digest, and only then tagged', 
   expect(smoke).toContain('docker volume rm or3-dev-smoke-data');
   // dev-publish reads dev-image outputs, so dev-image must be a direct need.
   expect(publish).toContain('needs: [dev-image, dev-smoke]');
+  const jobs = parseWorkflow(workflow).jobs;
+  expect(jobs['dev-publish'].if).toBe("needs.dev-image.outputs.advance_dev == 'true'");
+  const stepOutput = /^\$\{\{ steps\.([\w-]+)\.outputs\.([\w-]+) \}\}$/;
+  const channel = jobs['dev-image'].outputs?.advance_dev?.match(stepOutput);
+  expect(channel).toBeTruthy();
+  const selectChannel = jobs['dev-image'].steps.find(step => step.id === channel![1])?.run;
+  expect(selectChannel).toBeTruthy();
+  const build = jobs['dev-image'].steps.find(step => step.uses?.startsWith('docker/build-push-action@'));
+  const cache = build?.with?.['cache-to']?.match(stepOutput);
+  expect(cache?.[1]).toBe(channel![1]);
+  const sharedCache = 'type=registry,ref=ghcr.io/saluana/or3-chat:buildcache-dev';
+  expect(build?.with?.['cache-from']).toBe(sharedCache);
+  await inDisposableDeployment(async directory => {
+    const output = resolve(directory, 'channel');
+    for (const ref of ['refs/heads/or3-cloud', 'refs/heads/OR3-Cloud', 'refs/tags/or3-cloud', 'refs/heads/feature']) {
+      await writeFile(output, '');
+      const result = spawnSync('bash', ['-eu', '-c', selectChannel!], { env: { GITHUB_REF: ref, GITHUB_OUTPUT: output } });
+      expect(result.status).toBe(0);
+      const values = (await readFile(output, 'utf8')).split('\n');
+      expect(values.includes(`${channel![2]}=true`)).toBe(ref === 'refs/heads/or3-cloud');
+      expect(values.includes(`${cache![2]}=${sharedCache},mode=max`)).toBe(ref === 'refs/heads/or3-cloud');
+    }
+  });
   expect(publish).toContain('tag="ghcr.io/saluana/or3-chat:dev-${ARCH}"');
   expect(publish).toContain('imagetools create -t "$tag" "$REF"');
   expect(publish).toContain('test "$published" = "$EXPECTED_DIGEST"');
@@ -578,6 +628,13 @@ test('clean browser smoke proves owner session hydration before leaving sign-in'
 
 test('release digest verification uses buildx-compatible manifest output', () => {
   const workflow = readFileSync(RELEASE_WORKFLOW, 'utf8');
+  const { promote, 'candidate-source': source } = parseWorkflow(workflow).jobs;
+  expect(promote.needs).toBe('candidate-source');
+  expect(source?.permissions?.actions).toBe('read');
+  expect(source?.permissions?.packages).not.toBe('write');
+  const candidate = promote.steps.find(step => step.uses?.startsWith('actions/download-artifact@') && step.with?.['run-id']);
+  expect(candidate?.with?.['github-token']).toBeTruthy();
+  expect(candidate?.with?.['run-id']).toContain('needs.');
   expect(workflow).not.toContain('.Index.Digest');
   expect(workflow).toContain('candidate-receipt.mjs verify');
   expect(workflow).toContain('imagetools create --tag "$RELEASE_IMAGE" "$candidate_image@$candidate_digest"');
@@ -593,6 +650,92 @@ test('release digest verification uses buildx-compatible manifest output', () =>
   expect(rollback).not.toContain('npx --yes "@or3/cloud@$PREVIOUS_VERSION" verify');
   expect(rollback).toContain('grep -q "^OR3_VERSION=\'$PREVIOUS_VERSION\'$" "$MANAGED/.env"');
   expect(workflow).toContain('No earlier dashboard-compatible release satisfies minimum source');
+});
+
+test('stable image promotion writes only confirmed missing tags and resumes matching tags', async () => {
+  const root = resolve(import.meta.dir, '../../..');
+  const steps = parseWorkflow(readFileSync(RELEASE_WORKFLOW, 'utf8')).jobs.promote.steps;
+  const check = steps.find(step => step.id === 'stable-tags')?.run;
+  const promote = steps.find(step => step.id === 'promote')!.run!;
+  const registry = 'ghcr.io/saluana/or3-chat';
+  const digest = (body: string) => 'sha256:' + createHash('sha256').update(body).digest('hex');
+  await inDisposableDeployment(async directory => {
+    const artifact = resolve(directory, 'release-artifact');
+    await mkdir(artifact);
+    await symlink(resolve(root, 'scripts'), resolve(directory, 'scripts'), 'dir');
+    await writeFile(resolve(artifact, 'candidate-receipt.json'), JSON.stringify({
+      version: '1.2.3', candidateImage: registry + ':candidate-app', candidateDigest: digest('app'),
+      operatorCandidateImage: registry + ':candidate-operator', operatorCandidateDigest: digest('operator'),
+    }));
+    const transport = resolve(directory, 'registry.mjs');
+    await writeFile(transport, [
+      'globalThis.fetch = async (url, init) => {',
+      '  const { origin, pathname } = new URL(url);',
+      '  if (origin !== "https://ghcr.io") throw new Error("Unexpected registry");',
+      '  const auth = new Headers(init?.headers).get("authorization");',
+      '  if (pathname === "/token" && auth === "Basic " + Buffer.from("test:fixture").toString("base64")) return Response.json({token:"registry-fixture"});',
+      '  if (auth !== "Bearer registry-fixture") throw new Error("Missing registry authorization");',
+      '  const kind = pathname.endsWith("/1.2.3-operator") ? "operator" : "app";',
+      '  if (pathname !== "/v2/saluana/or3-chat/manifests/1.2.3" + (kind === "operator" ? "-operator" : "")) throw new Error("Unexpected tag");',
+      '  const state = process.env[kind.toUpperCase()];',
+      '  if (state === "transport") throw new Error("Connection failed");',
+      '  if (state === "same" || state === "conflict") return new Response(state === "same" ? kind : "other");',
+      '  if (state === "invalid404") return new Response("manifest unknown", {status:404});',
+      '  const status = state === "denied" ? 403 : state === "server" ? 503 : 404;',
+      '  const codes = {missing:["MANIFEST_UNKNOWN"], mixed:["MANIFEST_UNKNOWN","DENIED"], unknownRepo:["NAME_UNKNOWN"]}[state] ?? ["DENIED"];',
+      '  return Response.json({errors:codes.map(code => ({code}))}, {status});',
+      '};',
+    ].join('\n'));
+    // The older manifest CLI can flatten authorization errors into "no such manifest".
+    // Record registry writes separately from the transport used to inspect either tag.
+    const docker = [
+      'docker() {',
+      '  case "$1 $2 $3" in',
+      '    "manifest inspect "*) if [ "$3" = "$RELEASE_IMAGE" ]; then state="$APP"; else state="$OPERATOR"; fi',
+      '      case "$state" in same|conflict) return 0;; *) echo "no such manifest: $3" >&2; return 1;; esac;;',
+      '    "buildx imagetools create") echo "$5 $6" >> "$TRACE";;',
+      '    "buildx imagetools inspect") if [ "$4" = "$RELEASE_IMAGE" ]; then echo "Digest: $APP_DIGEST"; else echo "Digest: $OPERATOR_DIGEST"; fi;;',
+      '    *) return 2;;',
+      '  esac',
+      '}',
+    ].join('\n');
+    const output = resolve(directory, 'output');
+    const trace = resolve(directory, 'writes');
+    const appWrite = registry + ':1.2.3 ' + registry + ':candidate-app@' + digest('app');
+    const operatorWrite = registry + ':1.2.3-operator ' + registry + ':candidate-operator@' + digest('operator');
+    for (const [app, operator, writes] of [
+      ['same', 'same', []], ['missing', 'missing', [appWrite, operatorWrite]],
+      ['missing', 'same', [appWrite]], ['same', 'missing', [operatorWrite]],
+      ['denied', 'same', null], ['missing', 'transport', null], ['server', 'same', null],
+      ['same', 'invalid404', null], ['mixed', 'same', null], ['same', 'unknownRepo', null],
+      ['conflict', 'missing', null], ['missing', 'conflict', null],
+    ] as const) {
+      await writeFile(output, '');
+      await writeFile(trace, '');
+      const env = {
+        ...process.env,
+        GITHUB_ACTOR: 'test', GH_TOKEN: 'fixture', GITHUB_OUTPUT: output,
+        TRACE: trace, NODE_OPTIONS: '--import=' + transport,
+        APP: app, OPERATOR: operator,
+        RELEASE_IMAGE: registry + ':1.2.3',
+        OPERATOR_RELEASE_IMAGE: registry + ':1.2.3-operator',
+        APP_DIGEST: digest(app === 'conflict' ? 'other' : 'app'),
+        OPERATOR_DIGEST: digest(operator === 'conflict' ? 'other' : 'operator'),
+      };
+      const run = (script: string, extra: Record<string, string | undefined> = {}) =>
+        spawnSync('bash', ['-eu', '-c', docker + '\n' + script], {
+          cwd: directory, env: { ...env, ...extra }, encoding: 'utf8',
+        });
+      const inspection = check ? run(check) : undefined;
+      const state = Object.fromEntries((await readFile(output, 'utf8')).trim().split('\n').map(line => line.split('=')));
+      const result = inspection && inspection.status !== 0 ? inspection : run(promote, {
+        APP_EXISTS: state.app_exists,
+        OPERATOR_EXISTS: state.operator_exists,
+      });
+      expect(result.status === 0, app + '/' + operator + ': ' + result.stderr).toBe(writes !== null);
+      expect((await readFile(trace, 'utf8')).trim().split('\n').filter(Boolean)).toEqual(writes ?? []);
+    }
+  });
 });
 
 test('npm publication identifies the qualified tarball as a local file', () => {

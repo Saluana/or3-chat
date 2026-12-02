@@ -1,5 +1,6 @@
 // @vitest-environment node
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createHash } from 'node:crypto';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { H3Event } from 'h3';
 import type { Readable } from 'node:stream';
 import { scanCloudBackup } from '~~/shared/storage/workspace-archive';
@@ -11,13 +12,16 @@ vi.mock('h3', async (importOriginal) => ({
     setResponseHeader: vi.fn(),
     sendStream: (_event: unknown, stream: Readable) => stream,
 }));
-const { backupSnapshot } = vi.hoisted(() => ({ backupSnapshot: vi.fn() }));
+const { backupSnapshot, presignDownload, localFetch } = vi.hoisted(() => ({
+    backupSnapshot: vi.fn(), presignDownload: vi.fn(), localFetch: vi.fn(),
+}));
+vi.mock('nitropack/runtime', () => ({ useNitroApp: () => ({ localFetch }) }));
 vi.mock('../_helpers', () => ({
     requireWorkspaceSession: async () => ({ user: { id: 'user-audit' }, workspace: { id: 'ws-audit', name: 'Audit' } }),
 }));
 vi.mock('../../../utils/storage/workspace-access', () => ({ requireStorageWorkspaceAccess: vi.fn() }));
 vi.mock('../../../sync/gateway/registry', () => ({ getActiveSyncGatewayAdapter: () => ({ backupSnapshot }) }));
-vi.mock('../../../storage/gateway/registry', () => ({ getActiveStorageGatewayAdapter: () => undefined }));
+vi.mock('../../../storage/gateway/registry', () => ({ getActiveStorageGatewayAdapter: () => ({ id: 'fixture', presignDownload }) }));
 vi.mock('../../../utils/headers', () => ({ setNoCacheHeaders: vi.fn() }));
 vi.mock('../../../utils/sync/is-sync-enabled', () => ({ isSyncEnabled: () => true }));
 vi.mock('../../../utils/rate-limit/enforce', () => ({ enforceRateLimit: vi.fn() }));
@@ -42,9 +46,11 @@ describe('GET /api/workspaces/backup message ordering', () => {
         }));
     });
 
-    async function exportRows() {
+    afterEach(() => vi.unstubAllGlobals());
+
+    async function exportRows(event = { context: {} } as H3Event) {
         const handler = (await import('../backup.get')).default;
-        const stream = await handler({ context: {} } as H3Event) as unknown as Readable;
+        const stream = await handler(event) as unknown as Readable;
         const chunks: Uint8Array<ArrayBuffer>[] = [];
         for await (const chunk of stream) chunks.push(new Uint8Array(chunk));
         const rows: Record<string, unknown>[] = [];
@@ -63,6 +69,40 @@ describe('GET /api/workspaces/backup message ordering', () => {
     it('preserves an explicit message order key', async () => {
         payload.order_key = 'original-order';
         expect(await exportRows()).toMatchObject([{ order_key: 'original-order' }]);
+    });
+
+    it.each([
+        ['/api/storage/fixture', true],
+        ['https://files.example.test/original', false],
+    ] as const)('retrieves %s with credentials scoped to its transport', async (url, internal) => {
+        const bytes = 'backup fixture';
+        const hash = 'sha256:' + createHash('sha256').update(bytes).digest('hex');
+        const row = { hash, storage_id: 'file-id', storage_provider_id: 'fixture', size_bytes: bytes.length,
+            created_at: 1, updated_at: 2, clock: 2, deleted: false };
+        backupSnapshot.mockResolvedValue({ workspaceId: 'ws-audit', snapshotId: 'snapshot-audit', highWatermark: 2,
+            nextPageToken: null, items: [{ kind: 'row', tableName: 'file_meta', pk: hash, payload: row,
+                revision: { clock: 2, hlc, opId: 'op-file' } }] });
+        presignDownload.mockResolvedValue({ url, headers: { 'x-grant': 'fixture-grant' } });
+        const received: { url: string; headers: Headers; redirect?: RequestRedirect }[] = [];
+        const handle = (target: RequestInfo | URL, init?: RequestInit) => {
+            received.push({ url: String(target), headers: new Headers(init?.headers), redirect: init?.redirect });
+            return Promise.resolve(new Response(bytes));
+        };
+        const external = vi.fn(handle);
+        localFetch.mockReset().mockImplementation(handle);
+        vi.stubGlobal('fetch', external);
+        const event = { context: {}, path: '/api/workspaces/backup',
+            node: { req: { headers: { host: 'files.example.test', 'x-forwarded-proto': 'https',
+                cookie: 'session=fixture', authorization: 'Bearer fixture' }, socket: { encrypted: true } } } } as unknown as H3Event;
+
+        expect(await exportRows(event)).toMatchObject([{ hash }]);
+        expect(localFetch).toHaveBeenCalledTimes(internal ? 1 : 0);
+        expect(external).toHaveBeenCalledTimes(internal ? 0 : 1);
+        expect(received[0]?.url).toBe(url);
+        expect(received[0]?.headers.get('cookie')).toBe(internal ? 'session=fixture' : null);
+        expect(received[0]?.headers.get('authorization')).toBe(internal ? 'Bearer fixture' : null);
+        expect(received[0]?.headers.get('x-grant')).toBe('fixture-grant');
+        expect(received[0]?.redirect).toBe('error');
     });
 
     it('still rejects malformed message payloads', async () => {

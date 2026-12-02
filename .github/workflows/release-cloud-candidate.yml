@@ -899,6 +899,7 @@ jobs:
             docker cp "$container:/or3-cloud-${{ needs.identity.outputs.version }}.tgz" "$existing/or3-cloud-${{ needs.identity.outputs.version }}.tgz"
             cmp "release-artifact/or3-cloud-${{ needs.identity.outputs.version }}.tgz" "$existing/or3-cloud-${{ needs.identity.outputs.version }}.tgz"
             node scripts/release/candidate-receipt.mjs verify \
+              --source-sha "${{ needs.identity.outputs.source_sha }}" --run-id "$GITHUB_RUN_ID" \
               --version "${{ needs.identity.outputs.version }}" \
               --image "${{ needs.identity.outputs.image }}" \
               --operator-image "${{ needs.identity.outputs.operator }}" \

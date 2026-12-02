@@ -15,12 +15,48 @@ permissions:
   contents: read
 
 jobs:
+  candidate-source:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run_id: ${{ steps.candidate.outputs.run_id }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Resolve the successful qualification for the tagged commit
+        id: candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          source="$(git rev-parse HEAD)"
+          candidate="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow release-cloud-candidate.yml \
+            --commit "$source" --event workflow_dispatch --status success --limit 1 \
+            --json databaseId,headBranch --jq '.[0] | select(. != null) | [.databaseId,.headBranch] | @tsv')"
+          IFS=$'\t' read -r run branch <<< "$candidate"
+          [[ "$run" =~ ^[0-9]+$ ]] || { echo "No successful candidate workflow for $source." >&2; exit 1; }
+          # A candidate may be qualified before it lands on the release branch.
+          # Also support separately protected release branches that retain this commit.
+          if ! git merge-base --is-ancestor "$source" refs/remotes/origin/or3-cloud; then
+            git check-ref-format "refs/heads/$branch"
+            branch_path="$(node -p 'encodeURIComponent(process.argv[1])' -- "$branch")"
+            test "$(gh api "repos/$GITHUB_REPOSITORY/branches/$branch_path" --jq .protected)" = true
+            git merge-base --is-ancestor "$source" "refs/remotes/origin/$branch"
+          fi
+          echo "run_id=$run" >> "$GITHUB_OUTPUT"
+
   promote:
+    needs: candidate-source
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
       packages: write
+      actions: read
     outputs:
       version: ${{ steps.identity.outputs.version }}
       digest: ${{ steps.promote.outputs.digest }}
@@ -58,7 +94,6 @@ jobs:
           echo "source=$source" >> "$GITHUB_OUTPUT"
           echo "candidate=ghcr.io/saluana/or3-chat:candidate-$version-$source" >> "$GITHUB_OUTPUT"
           echo "candidate_operator=ghcr.io/saluana/or3-chat:candidate-operator-$version-$source" >> "$GITHUB_OUTPUT"
-          echo "evidence=ghcr.io/saluana/or3-chat:candidate-evidence-$version-$source" >> "$GITHUB_OUTPUT"
           echo "release=ghcr.io/saluana/or3-chat:$version" >> "$GITHUB_OUTPUT"
           echo "operator_release=ghcr.io/saluana/or3-chat:${version}-operator" >> "$GITHUB_OUTPUT"
       - name: Check npm registry state without republishing
@@ -75,61 +110,50 @@ jobs:
             echo "$npm_output"
             exit "${npm_status}"
           fi
-      - name: Download exact candidate evidence
-        env:
-          EVIDENCE_IMAGE: ${{ steps.identity.outputs.evidence }}
-          VERSION: ${{ steps.identity.outputs.version }}
-          SOURCE_SHA: ${{ steps.identity.outputs.source }}
-        run: |
-          set -euo pipefail
-          docker pull "$EVIDENCE_IMAGE"
-          revision="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$EVIDENCE_IMAGE")"
-          evidence_version="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.version" }}' "$EVIDENCE_IMAGE")"
-          test "$revision" = "$SOURCE_SHA"
-          test "$evidence_version" = "$VERSION"
-          mkdir -p release-artifact
-          container="$(docker create "$EVIDENCE_IMAGE")"
-          trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
-          docker cp "$container:/candidate-receipt.json" release-artifact/candidate-receipt.json
-          docker cp "$container:/or3-cloud-$VERSION.tgz" "release-artifact/or3-cloud-$VERSION.tgz"
-          docker rm "$container"
-          trap - EXIT
+      - name: Download the candidate workflow's immutable artifact
+        uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.candidate-source.outputs.run_id }}
+          name: or3-cloud-candidate-${{ steps.identity.outputs.version }}-${{ steps.identity.outputs.source }}
+          path: release-artifact
       - name: Verify candidate receipt, image, and tarball
         env:
           VERSION: ${{ steps.identity.outputs.version }}
+          SOURCE_SHA: ${{ steps.identity.outputs.source }}
+          CANDIDATE_RUN: ${{ needs.candidate-source.outputs.run_id }}
         run: |
           node scripts/release/candidate-receipt.mjs verify \
-            --version "$VERSION" \
+            --version "$VERSION" --source-sha "$SOURCE_SHA" --run-id "$CANDIDATE_RUN" \
             --image "${{ steps.identity.outputs.candidate }}" \
             --operator-image "${{ steps.identity.outputs.candidate_operator }}" \
             --receipt release-artifact/candidate-receipt.json \
             --tarball "release-artifact/or3-cloud-$VERSION.tgz"
+      - name: Inspect both stable tags before writing either image
+        id: stable-tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release/inspect-stable-tags.mjs
       - name: Promote the exact qualified digest without rebuilding
         id: promote
         env:
           RELEASE_IMAGE: ${{ steps.identity.outputs.release }}
           OPERATOR_RELEASE_IMAGE: ${{ steps.identity.outputs.operator_release }}
+          APP_EXISTS: ${{ steps.stable-tags.outputs.app_exists }}
+          OPERATOR_EXISTS: ${{ steps.stable-tags.outputs.operator_exists }}
         run: |
           set -euo pipefail
           candidate_digest="$(node -p 'require("./release-artifact/candidate-receipt.json").candidateDigest')"
           candidate_image="$(node -p 'require("./release-artifact/candidate-receipt.json").candidateImage')"
           operator_digest="$(node -p 'require("./release-artifact/candidate-receipt.json").operatorCandidateDigest')"
           operator_image="$(node -p 'require("./release-artifact/candidate-receipt.json").operatorCandidateImage')"
-          if docker manifest inspect "$RELEASE_IMAGE" >/dev/null 2>&1; then
-            release_inspect="$(docker buildx imagetools inspect "$RELEASE_IMAGE")"
-            release_digest="$(awk '$1 == "Digest:" { print $2; exit }' <<<"$release_inspect")"
-            test "$release_digest" = "$candidate_digest" || { echo "$RELEASE_IMAGE exists with a different digest; refusing to overwrite it."; exit 1; }
-          else
+          if [ "$APP_EXISTS" = false ]; then
             docker buildx imagetools create --tag "$RELEASE_IMAGE" "$candidate_image@$candidate_digest"
           fi
           release_inspect="$(docker buildx imagetools inspect "$RELEASE_IMAGE")"
           release_digest="$(awk '$1 == "Digest:" { print $2; exit }' <<<"$release_inspect")"
           test "$release_digest" = "$candidate_digest"
-          if docker manifest inspect "$OPERATOR_RELEASE_IMAGE" >/dev/null 2>&1; then
-            operator_release_inspect="$(docker buildx imagetools inspect "$OPERATOR_RELEASE_IMAGE")"
-            existing_operator_digest="$(awk '$1 == "Digest:" { print $2; exit }' <<<"$operator_release_inspect")"
-            test "$existing_operator_digest" = "$operator_digest" || { echo "$OPERATOR_RELEASE_IMAGE exists with a different digest; refusing to overwrite it."; exit 1; }
-          else
+          if [ "$OPERATOR_EXISTS" = false ]; then
             docker buildx imagetools create --tag "$OPERATOR_RELEASE_IMAGE" "$operator_image@$operator_digest"
           fi
           operator_release_inspect="$(docker buildx imagetools inspect "$OPERATOR_RELEASE_IMAGE")"
@@ -142,7 +166,11 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: or3-cloud-release-${{ steps.identity.outputs.version }}
-          path: release-artifact/
+          path: |
+            release-artifact/candidate-receipt.json
+            release-artifact/or3-cloud-${{ steps.identity.outputs.version }}.tgz
+            release-artifact/digest.txt
+            release-artifact/operator-digest.txt
           if-no-files-found: error
           retention-days: 30
 

@@ -59,7 +59,8 @@ afterEach(() => {
 beforeEach(() => {
     resetNotificationEmitters();
     testRuntimeConfig.value.sync.provider = 'webhook-test';
-    registerAuthWorkspaceStore({ id: 'webhook-test', create: () => ({ getWorkspaceRole: async () => 'member' }) as unknown as AuthWorkspaceStore });
+    registerAuthWorkspaceStore({ id: 'webhook-test', create: () => ({ getWorkspaceRole: async () => null, // Older providers return only the active workspace.
+        listUserWorkspaces: async () => [{ id: 'ws-1', role: 'viewer', isActive: false }] }) as unknown as AuthWorkspaceStore });
 });
 
 describe('webhook dispatcher', () => {
@@ -84,7 +85,8 @@ describe('webhook dispatcher', () => {
         const fetchImpl = vi.fn(async () => new Response('ok'));
         const dispatcher = createWebhookDispatcher(store, { rateLimitPerMinute: 10, deliveryTimeoutMs: 1000, blockPrivateIps: false, encryptionKey: 'test-encryption-key', maxRetryHours: 1, fetchImpl });
         await dispatcher.enqueue({ webhookId: webhook.id, eventType: 'thread.created', eventId: randomUUID(), payload: { private: true } });
-        registerAuthWorkspaceStore({ id: 'webhook-test', create: () => ({ getWorkspaceRole: async () => null }) as unknown as AuthWorkspaceStore });
+        registerAuthWorkspaceStore({ id: 'webhook-test', create: () => ({ getWorkspaceRole: async () => 'viewer', // A retained role row can survive workspace deletion.
+            listUserWorkspaces: async () => [] }) as unknown as AuthWorkspaceStore });
         await dispatcher.claimAndProcess();
         expect(fetchImpl).not.toHaveBeenCalled();
         expect((await store.getDeliveryLogs(webhook.id, 0))[0]?.status).toBe('cancelled');

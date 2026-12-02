@@ -620,6 +620,21 @@ describe('user webhook API routes', () => {
         );
     });
 
+    it('shows only the owner’s personal notification history, including legacy deliveries', async () => {
+        const store = getRegisteredStore();
+        const webhook = await store.createWebhook(createWebhookInput());
+        const { default: logsHandler } = await import('../[id]/logs.get');
+        for (const [eventId, owner] of [['mine', 'user-1'], ['peer', 'user-2'], ['unknown', null]] as const) {
+            await store.createDeliveryLog(createDeliveryLogInput(webhook.id, {
+                event_id: eventId, event_type: 'notification.created',
+                request_payload: JSON.stringify({ workspace_id: 'ws-1', user_id: 'user-1', data: { user_id: owner } }),
+                response_body: 'receiver response',
+            }));
+        }
+        const { logs } = await logsHandler(makeEvent({ params: { id: webhook.id } }));
+        expect(logs.map(log => log.event_id)).toEqual(['mine']);
+    });
+
     it('records a failed test ping and exposes delivery logs with default and custom cutoffs', async () => {
         const store = getRegisteredStore();
         const webhook = await store.createWebhook(createWebhookInput());

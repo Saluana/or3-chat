@@ -468,7 +468,7 @@ describe('portable sandbox transport (4.1)', () => {
         expect(harness.outbound.length).toBe(before);
     });
 
-    it('ignores messages from another window', async () => {
+    it.each([null, { foreign: true }])('accepts a response only from its frame window (other source %j)', async source => {
         const { input, harness } = await startInput();
         const result = await startPortableWorker(input);
         expect(result.status).toBe('started');
@@ -490,7 +490,7 @@ describe('portable sandbox transport (4.1)', () => {
         harness.emitFromFrame({
             [ENVELOPE]: FRAME_TO_HOST.rpc,
             data: serializeRpcEnvelope(createRpcResponse({ id: requestEnvelope.envelope.id, result: 'impostor' })),
-        }, { impostor: true });
+        }, source);
         await Promise.resolve();
         expect(settled).toBe(false);
         {

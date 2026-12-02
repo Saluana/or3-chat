@@ -26,11 +26,11 @@ const mockStore = {
     removeWorkspace: async () => {},
     setActiveWorkspace: async () => {},
     consumeInvite: async () => ({ ok: true as const, role: 'viewer' as const }),
-    acceptInviteAndProvisionUser: async () => ({
+    acceptInviteWithPersonalWorkspace: async () => ({
         ok: true as const,
         userId: 'u1',
-        workspaceId: 'w1',
-        role: 'viewer' as const,
+        workspaceId: 'private-w1',
+        role: 'owner' as const,
         created: true,
     }),
 };
@@ -117,6 +117,7 @@ describe('auth registration policy', () => {
         expect(decision.allowed).toBe(true);
         if (decision.allowed && decision.invite) {
             expect(decision.invite.payload.workspaceId).toBe('ws_1');
+            expect(decision.invite.selectTeamWorkspace).toBe(false);
         }
     });
 

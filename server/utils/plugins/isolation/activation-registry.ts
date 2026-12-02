@@ -88,11 +88,7 @@ function bound(): void {
         if (typeof oldest !== 'string') return;
         const entry = activations.get(oldest);
         if (entry) {
-            releaseSelectionAuthority(
-                entry.record.pluginId,
-                entry.record.workspaceId,
-                entry.record.generation
-            );
+            releaseSelectionAuthority(entry.record.generation);
         }
         abortActivationCalls(oldest, 'activation-evicted');
         activations.delete(oldest);
@@ -134,12 +130,7 @@ export function registerHostActivation(input: {
     // The handle and the selection authority are minted together at the same
     // server generation, so a first-action handoff can only resolve a handle
     // into an activation the server itself registered.
-    retainSelectionAuthority({
-        pluginId: record.pluginId,
-        workspaceId: record.workspaceId,
-        generation: record.generation,
-        now,
-    });
+    retainSelectionAuthority(record);
     bound();
     return record;
 }
@@ -164,16 +155,12 @@ export function resolveHostActivation(
             message: `Activation was revoked: ${entry.revoked}`,
         };
     }
-    if ((options.now ?? (() => Date.now()))() > entry.record.expiresAt) {
+    if ((options.now ?? Date.now)() >= entry.record.expiresAt) {
         // Expiry is teardown too: a stale handle must not keep the selection
         // authority that lets first-action handoff mint a live-looking handle,
         // nor any in-flight capability work.
         entry.revoked = 'expired';
-        releaseSelectionAuthority(
-            entry.record.pluginId,
-            entry.record.workspaceId,
-            entry.record.generation
-        );
+        releaseSelectionAuthority(entry.record.generation);
         abortActivationCalls(activationId, 'expired');
         return {
             ok: false,
@@ -189,11 +176,7 @@ export function revokeHostActivation(activationId: string, reason: string): bool
     const entry = activations.get(activationId);
     if (!entry) return false;
     entry.revoked = reason;
-    releaseSelectionAuthority(
-        entry.record.pluginId,
-        entry.record.workspaceId,
-        entry.record.generation
-    );
+    releaseSelectionAuthority(entry.record.generation);
     // Mid-call revocation aborts in-flight work; the capability route releases
     // its admission slot when the broker settles as cancelled.
     abortActivationCalls(activationId, reason);
@@ -272,11 +255,7 @@ export function revokeHostActivationsForUser(userId: string, reason: string): re
 /** Test helper: forget every minted activation between cases. */
 export function clearHostActivationsForTests(): void {
     for (const entry of activations.values()) {
-        releaseSelectionAuthority(
-            entry.record.pluginId,
-            entry.record.workspaceId,
-            entry.record.generation
-        );
+        releaseSelectionAuthority(entry.record.generation);
     }
     activations.clear();
     clearAllActivationAdmissionsForTests();

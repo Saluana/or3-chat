@@ -352,7 +352,7 @@ describe('qualified candidate receipts', () => {
                 await writeFile(receiptPath, JSON.stringify({ ...receipt, tarballSha256: createHash('sha256').update(bytes).digest('hex'), tarballIntegrity: `sha512-${createHash('sha512').update(bytes).digest('base64')}` }));
                 await rm(trace, { force: true });
                 const common = ['--tarball', tarball, '--version', receipt.version, '--image', receipt.candidateImage, '--operator-image', receipt.operatorCandidateImage];
-                const args = command === 'verify' ? ['verify', '--receipt', receiptPath, ...common] : ['create', '--source-sha', receipt.sourceSha, '--run-id', receipt.workflowRunId, '--output', join(directory, 'output.json'), ...common];
+                const args = command === 'verify' ? ['verify', '--source-sha', receipt.sourceSha, '--run-id', receipt.workflowRunId, '--receipt', receiptPath, ...common] : ['create', '--source-sha', receipt.sourceSha, '--run-id', receipt.workflowRunId, '--output', join(directory, 'output.json'), ...common];
                 return spawnSync(process.execPath, [script, ...args], { encoding: 'utf8', timeout: 10_000, env: { ...process.env, PATH: `${directory}:${process.env.PATH}`, OR3_RECEIPT_TRACE: trace } });
             };
             const valid = { name: '@or3/cloud', version: receipt.version, or3Cloud: metadata };
@@ -361,13 +361,22 @@ describe('qualified candidate receipts', () => {
             expect(existsSync(trace)).toBe(true);
             const created = await invoke(valid, 'create');
             expect(created.status, created.stderr).toBe(0);
-            const roundTrip = spawnSync(process.execPath, [script, 'verify', '--receipt', join(directory, 'output.json'),
+            const verifyCreated = (source: string, run: string) => spawnSync(process.execPath, [script, 'verify', '--receipt', join(directory, 'output.json'),
                 '--tarball', tarball, '--version', receipt.version, '--image', receipt.candidateImage,
-                '--operator-image', receipt.operatorCandidateImage], {
+                '--operator-image', receipt.operatorCandidateImage, '--source-sha', source, '--run-id', run], {
                 encoding: 'utf8', timeout: 10_000,
                 env: { ...process.env, PATH: `${directory}:${process.env.PATH}`, OR3_RECEIPT_TRACE: trace },
             });
+            const roundTrip = verifyCreated(receipt.sourceSha, receipt.workflowRunId);
             expect(roundTrip.status, roundTrip.stderr).toBe(0);
+            // A valid archive from a different source or workflow run is not the selected candidate.
+            for (const [source, run] of [[receipt.sourceSha, '43'], ['f'.repeat(40), receipt.workflowRunId]] as const) {
+                await rm(trace, { force: true });
+                const foreign = verifyCreated(source, run);
+                expect(foreign.status, foreign.stderr).toBe(1);
+                expect(foreign.stderr).toContain('qualified source or workflow run');
+                expect(existsSync(trace)).toBe(false);
+            }
             const { stateSchema: _absent, ...legacyMetadata } = metadata;
             for (const compatible of [{ ...metadata, stateSchema: 2 }, legacyMetadata]) {
                 const accepted = await invoke({ ...valid, or3Cloud: compatible }, 'verify');

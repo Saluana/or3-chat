@@ -9,7 +9,7 @@ name: Checks
 # A trusted push to or3-cloud (or a manual dispatch) additionally builds one
 # production application image, starts that exact digest with disposable
 # configuration, runs the supported deep-health/auth/sync/storage smoke against
-# it, and only then advances the deployable `dev` tag. Stable releases remain in
+# it. Only runs on or3-cloud advance the deployable `dev` tag. Stable releases remain in
 # release-cloud-candidate.yml + release-cloud.yml and are never triggered here.
 
 on:
@@ -316,7 +316,15 @@ jobs:
       arch: ${{ steps.identity.outputs.arch }}
       tag: ${{ steps.identity.outputs.image }}
       seconds: ${{ steps.ref.outputs.seconds }}
+      advance_dev: ${{ steps.channel.outputs.advance }}
     steps:
+      - name: Select the shared development tag and build cache
+        id: channel
+        run: |
+          if [ "$GITHUB_REF" = refs/heads/or3-cloud ]; then
+            echo 'advance=true' >> "$GITHUB_OUTPUT"
+            echo 'cache_to=type=registry,ref=ghcr.io/saluana/or3-chat:buildcache-dev,mode=max' >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
@@ -412,7 +420,7 @@ jobs:
             OR3_STORAGE_ENABLED=true
             NUXT_PUBLIC_STORAGE_PROVIDER=fs
           cache-from: type=registry,ref=ghcr.io/saluana/or3-chat:buildcache-dev
-          cache-to: type=registry,ref=ghcr.io/saluana/or3-chat:buildcache-dev,mode=max
+          cache-to: ${{ steps.channel.outputs.cache_to }}
       - name: Record the exact image reference to test
         id: ref
         env:
@@ -543,6 +551,7 @@ jobs:
 
   dev-publish:
     name: Advance the development tag
+    if: needs.dev-image.outputs.advance_dev == 'true'
     needs: [dev-image, dev-smoke]
     runs-on: ubuntu-latest
     timeout-minutes: 10

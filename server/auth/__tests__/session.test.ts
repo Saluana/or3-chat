@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { H3Event } from 'h3';
 import { createInviteToken, hashInviteToken } from '../invite-token';
+import { validateInviteRegistration } from '../registration';
+import type { AuthWorkspaceStore } from '../store/types';
 import { registerAuthProvider } from '../registry';
 import type { ProviderSession } from '../types';
 import {
@@ -315,6 +317,100 @@ describe('resolveSessionContext provisioning and caching', () => {
         expect(authWorkspaceStoreMock.getOrCreateUser).not.toHaveBeenCalled();
         expect(authWorkspaceStoreMock.listInvites).not.toHaveBeenCalled();
         expect(authWorkspaceStoreMock.consumeInvite).not.toHaveBeenCalled();
+    });
+
+    it('never applies ambient team invitations through a store that would select the shared workspace', async () => {
+        const invite = createInviteToken({
+            workspaceId: 'team', email: 'user@test.com', exp: Math.floor(Date.now() / 1000) + 600,
+        }, 'invite-secret');
+        testRuntimeConfig.value.auth = { ...testRuntimeConfig.value.auth, registrationMode: 'invite_only', invite: { tokenSecret: 'invite-secret' } };
+        await expect(resolveSessionContext(makeEvent({ cookie: `or3_invite_token=${invite}` }))).rejects.toMatchObject({ statusCode: 503 });
+        expect(authWorkspaceStoreMock.acceptInviteAndProvisionUser).not.toHaveBeenCalled();
+        expect(authWorkspaceStoreMock.getOrCreateUser).not.toHaveBeenCalled();
+    });
+
+    it.each(['form', 'header'] as const)('carries the %s workspace choice from preflight into the first session', async (source) => {
+        const email = 'user@test.com';
+        const token = createInviteToken({ workspaceId: 'team', email, exp: Math.floor(Date.now() / 1000) + 600 }, 'invite-secret');
+        testRuntimeConfig.value.auth = { ...testRuntimeConfig.value.auth, registrationMode: 'invite_only', invite: { tokenSecret: 'invite-secret' } };
+        const store = {
+            ...authWorkspaceStoreMock,
+            acceptInviteWithPersonalWorkspace: vi.fn().mockResolvedValue({
+                ok: true, userId: 'user-1', role: 'viewer', createdUser: true,
+                personalWorkspace: { workspaceId: 'private', workspaceName: 'My Workspace' },
+            }),
+        };
+        getAuthWorkspaceStoreMock.mockReturnValue(store);
+        store.getOrCreateDefaultWorkspace.mockResolvedValue({ workspaceId: 'team', workspaceName: 'Invited team' });
+        const decision = await validateInviteRegistration({
+            event: makeEvent(source === 'header' ? { 'x-or3-invite-token': token } : {}),
+            store: store as unknown as AuthWorkspaceStore, mode: 'invite_only', email, inviteToken: token,
+        });
+        if (!decision.allowed || !decision.invite) throw new Error('Expected successful invite preflight');
+        const event = makeEvent({ cookie: `or3_invite_token=${decision.invite.cookieValue ?? token}` });
+        const session = await resolveSessionContext(event);
+        expect(session.workspace?.id).toBe(source === 'header' ? 'team' : 'private');
+        expect(store.acceptInviteAndProvisionUser).toHaveBeenCalledTimes(source === 'header' ? 1 : 0);
+        expect(store.acceptInviteWithPersonalWorkspace).toHaveBeenCalledTimes(source === 'form' ? 1 : 0);
+    });
+
+    it.each(['open', 'invite_only'] as const)('binds a retained team link to its recipient during %s registration', async (mode) => {
+        const token = createInviteToken({ workspaceId: 'team', email: 'intended@test.com', exp: Math.floor(Date.now() / 1000) + 600 }, 'invite-secret');
+        const headers = { cookie: `or3_invite_token=${token}` };
+        const store = { ...authWorkspaceStoreMock, acceptInviteWithPersonalWorkspace: vi.fn() };
+        getAuthWorkspaceStoreMock.mockReturnValue(store);
+        testRuntimeConfig.value.auth = { ...testRuntimeConfig.value.auth, registrationMode: mode, invite: { tokenSecret: 'invite-secret' } };
+        const event = makeEvent(headers);
+        const decision = await validateInviteRegistration({ event, store: store as unknown as AuthWorkspaceStore, mode, email: 'user@test.com' });
+        if (mode === 'open') {
+            expect(decision).toEqual({ allowed: true, mode, invite: null });
+            expect(String(event.node.res.getHeader('set-cookie'))).toMatch(/^or3_invite_token=; Max-Age=0/);
+            expect((await resolveSessionContext(makeEvent(headers))).workspace?.id).toBe('ws-1');
+        } else {
+            expect(decision).toMatchObject({ allowed: false, reason: 'invite_email_mismatch' });
+            await expect(resolveSessionContext(makeEvent(headers))).rejects.toMatchObject({ statusCode: 403 });
+        }
+        expect(store.acceptInviteAndProvisionUser).not.toHaveBeenCalled();
+        expect(store.acceptInviteWithPersonalWorkspace).not.toHaveBeenCalled();
+        expect(store.validateInvite).not.toHaveBeenCalled();
+    });
+
+    it('releases a revoked team cookie so the next ordinary open signup can proceed', async () => {
+        const email = 'user@test.com';
+        const token = createInviteToken({ workspaceId: 'team', email, exp: Math.floor(Date.now() / 1000) + 600 }, 'invite-secret');
+        const headers = { cookie: `or3_invite_token=${token}` };
+        const store = { ...authWorkspaceStoreMock, acceptInviteWithPersonalWorkspace: vi.fn().mockResolvedValue({ ok: false, reason: 'revoked' }) };
+        store.validateInvite.mockResolvedValue({ ok: false, reason: 'revoked' });
+        getAuthWorkspaceStoreMock.mockReturnValue(store);
+        testRuntimeConfig.value.auth = { ...testRuntimeConfig.value.auth, registrationMode: 'open', invite: { tokenSecret: 'invite-secret' } };
+        const register = makeEvent(headers);
+        const decision = await validateInviteRegistration({ event: register, store: store as unknown as AuthWorkspaceStore, mode: 'open', email });
+        expect(decision).toMatchObject({ allowed: false, reason: 'invite_invalid' });
+        expect(String(register.node.res.getHeader('set-cookie'))).toMatch(/^or3_invite_token=; Max-Age=0/);
+        const first = makeEvent(headers);
+        await expect(resolveSessionContext(first)).rejects.toMatchObject({ statusCode: 403 });
+        expect(String(first.node.res.getHeader('set-cookie'))).toMatch(/^or3_invite_token=; Max-Age=0/);
+        expect((await resolveSessionContext(makeEvent())).workspace?.id).toBe('ws-1');
+    });
+
+    it('refreshes a warm member session immediately when the admin deletes its active workspace', async () => {
+        const { changeWorkspaceDeletion } = await import('../../admin/workspace-lifecycle');
+        const registry = await import('../../admin/stores/registry');
+        const first = await resolveSessionContext(makeEvent());
+        expect(first.workspace?.id).toBe('ws-1');
+        const store = vi.spyOn(registry, 'getWorkspaceAccessStore').mockReturnValue({
+            softDeleteWorkspace: async () => {
+                authWorkspaceStoreMock.getOrCreateDefaultWorkspace.mockResolvedValue({ workspaceId: 'remaining', workspaceName: 'Remaining' });
+            },
+        } as unknown as ReturnType<typeof registry.getWorkspaceAccessStore>);
+        try {
+            const event = makeEvent();
+            event.context.params = { id: 'ws-1' };
+            await changeWorkspaceDeletion(event, { principal: { kind: 'super_admin', username: 'operator' } }, 'delete');
+            expect((await resolveSessionContext(makeEvent())).workspace?.id).toBe('remaining');
+        } finally {
+            store.mockRestore();
+        }
     });
 
     it('provisions the bootstrap owner on first sign-in without an invite', async () => {

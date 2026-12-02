@@ -18,6 +18,7 @@ describe('Runs capability probe', () => {
 
         expect(result).toEqual({ sessions: true, events: true });
         expect(requests[0]?.url).toBe('https://agent.example/or3/v1/capabilities');
+        expect(requests[0]?.init?.redirect).toBe('error');
         expect(requests[0]?.init?.headers).toEqual({
             Accept: 'application/json',
             Authorization: 'Bearer secret',

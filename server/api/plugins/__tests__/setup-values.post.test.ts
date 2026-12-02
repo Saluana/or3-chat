@@ -11,12 +11,17 @@ const loadSetupStateMock = vi.fn();
 let body: Record<string, unknown> = {};
 let query: Record<string, unknown> = {};
 let role: 'owner' | 'editor' = 'owner';
+let runtimeEnabled = true;
+vi.mock('#imports', () => ({
+    useRuntimeConfig: () => ({ admin: { pluginModuleLoaderV2Enabled: runtimeEnabled } }),
+}));
 
 const DIGEST_A = `sha256-${'a'.repeat(64)}`;
 const DIGEST_B = `sha256-${'b'.repeat(64)}`;
 
 vi.mock('h3', () => ({
     defineEventHandler: (handler: unknown) => handler,
+    setResponseHeader: vi.fn(),
     createError: (options: { statusCode: number; statusMessage?: string; data?: unknown }) =>
         Object.assign(new Error(options.statusMessage ?? 'error'), options),
     getQuery: () => query,
@@ -39,7 +44,8 @@ vi.mock('../../../admin/plugins/package-store', () => ({
     },
 }));
 
-vi.mock('../../../utils/plugins/isolation/activation-authorization', () => ({
+vi.mock('../../../utils/plugins/isolation/activation-authorization', async importOriginal => ({
+    ...await importOriginal<typeof import('../../../utils/plugins/isolation/activation-authorization')>(),
     authorizeHostActivation: (...args: unknown[]) => authorizeHostActivationMock(...args),
     checkHostActivationLive: (...args: unknown[]) => checkHostActivationLiveMock(...args),
 }));
@@ -134,6 +140,7 @@ async function callRoute(): Promise<Record<string, unknown>> {
 describe('setup values candidate binding', () => {
     beforeEach(() => {
         role = 'owner';
+        runtimeEnabled = true;
         requirePluginAccessMock.mockReset().mockResolvedValue({});
         loadSetupStateMock.mockReset().mockResolvedValue({ installed: true, plan: null, values: { token: 'saved' } });
         query = {};
@@ -227,6 +234,16 @@ describe('setup values candidate binding', () => {
         const handler = (await import('../[pluginId]/setup-plan.get')).default;
         await expect(handler({} as never)).rejects.toMatchObject({ statusCode: 403 });
         expect(loadSetupStateMock).not.toHaveBeenCalled();
+    });
+
+    it('enforces the workspace runtime policy on member reads while allowing owner configuration', async () => {
+        query = { slot: 'current' };
+        runtimeEnabled = false;
+        role = 'editor';
+        const handler = (await import('../[pluginId]/setup-plan.get')).default;
+        await expect(handler({} as never)).rejects.toMatchObject({ statusCode: 403, data: { code: 'module-loader-disabled' } });
+        role = 'owner';
+        await expect(handler({} as never)).resolves.toMatchObject({ settings: { values: { token: 'saved' } } });
     });
 
     it('continues to return allowed runtime settings', async () => {

@@ -55,6 +55,12 @@ existing DOM and retain selections. Stale async results are rejected across sour
 language, theme, provider and lifecycle changes; the latest suffix stays escaped
 and visible while a useful completed prefix is highlighted.
 
+The host can select a Mermaid renderer through the component map. The built-in
+block accepts a trusted rendering callback, checks its identity before reusing
+cached SVG, and clears an old diagram when the policy changes. OR3 uses this
+hook for the assistant image policy in `app/utils/markdown/local-mermaid.mjs`.
+The browser regression is `tests/e2e/mermaid-resource-policy.spec.ts`.
+
 `CodeBlock.highlight({ code, language, theme })` is a trusted HTML-provider hook.
 The `streamdown-vue/shiki` entry exposes the shared DOM-free registry/highlighter
 and per-block `createStreamingHighlighter` for OR3's worker. Browser workers use

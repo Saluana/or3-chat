@@ -84,6 +84,14 @@ Nuxt also supports runtime overrides such as `NUXT_OPENROUTER_BASE_URL`,
 OR3/provider variables for source configuration so the resolver, wizard, and
 doctor see the same values.
 
+Source builds and prebuilt images read server credentials when the server
+starts. Supply the admin password and signing keys, instance AI keys, Convex
+admin key, Connect credentials, and encryption keys in the deployment
+environment. To run a Node build with the source checkout's environment file,
+use `node --env-file=.env .output/server/index.mjs`. Restart the same build
+to pick up credential changes. Hardcoded credential values in
+`config.or3cloud.ts` are excluded from the generated server.
+
 Server builds render every route, including `/`, `/documentation`, and
 `/openrouter-callback`, on each request, so public runtime values such as
 `NUXT_PUBLIC_OPEN_ROUTER_BASE_URL` apply identically whichever URL a session

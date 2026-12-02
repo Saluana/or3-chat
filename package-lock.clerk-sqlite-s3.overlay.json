@@ -1,5 +1,5 @@
 {
-  "sha256": "d251981a120201d0348aa07320dd8b5faaa56829a6f2f33056295396cb3effef",
+  "sha256": "2f5414290ec772862f42a90cbe6916f1b55fa7800a4e493d92ec9c13016a6efc",
   "remove": [
     "node_modules/or3-provider-basic-auth",
     "node_modules/or3-provider-fs"
@@ -7,7 +7,7 @@
   "replace": {
     "": {
       "name": "or3-chat",
-      "version": null,
+      "version": "0.1.143",
       "hasInstallScript": true,
       "license": "GPL-3.0",
       "dependencies": {
@@ -33,9 +33,11 @@
         "@vueuse/core": "14.4.0",
         "ajv": "^8.20.0",
         "bcryptjs": "^3.0.3",
-        "cross-spawn": "^7.0.6",
+        "cross-spawn": "^7.1.2",
+        "css-tree": "3.2.1",
         "dexie": "~4.4.7",
         "dexie-export-import": "^4.4.2",
+        "dompurify": "3.4.17",
         "es-module-lexer": "3.0.5",
         "exsolve": "^1.2.0",
         "fflate": "^0.8.3",
@@ -44,6 +46,7 @@
         "katex": "^0.19.1",
         "lru-cache": "^11.5.2",
         "mammoth": "^1.13.0",
+        "mermaid": "11.17.2",
         "nuxt": "4.6.4",
         "or3-provider-clerk": "0.0.12",
         "or3-provider-s3": "0.0.15",

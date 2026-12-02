@@ -198,9 +198,11 @@
         "@vueuse/core": "14.4.0",
         "ajv": "^8.20.0",
         "bcryptjs": "^3.0.3",
-        "cross-spawn": "^7.0.6",
+        "cross-spawn": "^7.1.2",
+        "css-tree": "3.2.1",
         "dexie": "~4.4.7",
         "dexie-export-import": "^4.4.2",
+        "dompurify": "3.4.17",
         "es-module-lexer": "3.0.5",
         "exsolve": "^1.2.0",
         "fflate": "^0.8.3",
@@ -209,6 +211,7 @@
         "katex": "^0.19.1",
         "lru-cache": "^11.5.2",
         "mammoth": "^1.13.0",
+        "mermaid": "11.17.2",
         "nuxt": "4.6.4",
         "or3-provider-basic-auth": "0.0.21",
         "or3-provider-clerk": "0.0.12",
@@ -294,7 +297,8 @@
         "katex": "$katex",
         "@clerk/nuxt": "1.13.34",
         "postcss-selector-parser": "7.1.7",
-        "esbuild": "0.28.2"
+        "esbuild": "0.28.2",
+        "ws": "8.23.0"
     },
     "trustedDependencies": [
         "@parcel/watcher"

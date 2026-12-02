@@ -19,7 +19,7 @@
     "node": "^24.22.1"
   },
   "dependencies": {
-    "cross-spawn": "^7.0.6"
+    "cross-spawn": "^7.1.2"
   },
   "scripts": {
     "build": "node scripts/build-template.mjs",
