@@ -12,7 +12,7 @@ import { useHooks } from '~/core/hooks/useHooks';
 import { cleanGeneratedTitle, isMeaningfulTitleInput, TITLE_CONTENT_CHARS, TITLE_TIMEOUT_MS, type TitleRequest } from '~~/shared/titles/title';
 import type { Thread, Post } from '~/db/schema';
 
-type TitleTarget = { type: TitleRequest['type']; id: string; content: string; sourceMessage?: { id: string; clock: number } };
+type TitleTarget = { type: TitleRequest['type']; id: string; content: string; sourceMessageId?: string };
 
 /** Called only by explicit creation/send actions. Never mounted/watched/replayed on load. */
 export async function generateAutomaticTitle(db: Or3DB, target: TitleTarget): Promise<void> {
@@ -66,15 +66,19 @@ export async function generateAutomaticTitle(db: Or3DB, target: TitleTarget): Pr
         if (target.type === 'document' && (!snapshot || snapshot.deleted || snapshot.title_source !== 'generating' || snapshot.title !== fallback)) return;
         const documentUpdate = title && target.type === 'document' ? await prepareDocumentUpdate(snapshot as Post, { title }) : null;
         let updatedThread: Thread | undefined;
-        const written = await db.transaction('rw', getWriteTxTableNames(db, target.sourceMessage ? [table.name, 'messages'] : table.name), async () => {
+        const written = await db.transaction('rw', getWriteTxTableNames(db, target.sourceMessageId ? [table.name, 'messages'] : table.name), async () => {
             assertCurrent();
             if (hasPendingRename()) return false;
             const current = await table.get(target.id);
             if (!current || current.deleted || current.title_source !== 'generating' || current.title !== fallback) return false;
             if (documentUpdate && JSON.stringify(current) !== JSON.stringify(snapshot)) return false;
-            if (target.sourceMessage) {
-                const source = await db.messages.get(target.sourceMessage.id);
-                if (!source || source.deleted || source.thread_id !== target.id || source.clock !== target.sourceMessage.clock) title = null;
+            if (target.sourceMessageId) {
+                const source = await db.messages.get(target.sourceMessageId);
+                const data = source?.data;
+                if (!source || source.deleted || source.thread_id !== target.id || source.role !== 'user'
+                    || !data || typeof data !== 'object' || !('content' in data) || data.content !== target.content) {
+                    title = null;
+                }
             }
             const next = { ...(documentUpdate?.row ?? current), ...(title ? { title: documentUpdate?.row.title ?? title } : {}),
                 title_source: title ? 'generated' as const : 'failed' as const,

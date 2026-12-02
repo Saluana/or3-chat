@@ -2836,7 +2836,7 @@
     },
     {
       "source": "app/composables/index.ts",
-      "apiSha256": "b97a9ac0cf024a2554842a381c816373ba50feebc3715f9697f4cc561764135d",
+      "apiSha256": "94149509f862a9df68c0ae2a72a3970f5ea3baf425c2ef7074b884d9744bbeba",
       "runtime": "client",
       "publicPaths": [
         "~/composables"
@@ -2961,7 +2961,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useAiSettings.ts",
-              "line": 104,
+              "line": 106,
               "syntaxKind": "VariableDeclaration",
               "text": "AI_SETTINGS_STORAGE_KEY = LEGACY_STORAGE_KEY"
             }
@@ -2975,9 +2975,9 @@
           "declarations": [
             {
               "source": "app/composables/chat/useAiSettings.ts",
-              "line": 70,
+              "line": 71,
               "syntaxKind": "InterfaceDeclaration",
-              "text": "export interface AiSettingsV1 {\n    version: 1;\n    /** The fast model for titles, editor autocomplete and project memory; named for its original use. */\n    titleGenerationModel: string;\n    decisionModel: string;\n    masterSystemPrompt: string;\n    defaultModelMode: 'lastSelected' | 'fixed';\n    fixedModelId: string | null;\n    defaultModelVariant: OpenRouterModelVariant;\n    /** Null means the full advertised model capacity; values remain independent of model selection. */\n    maxContextTokens: number | null;\n    maxToolRounds: number | null;\n    defaultToolsEnabled: boolean;\n    experimentalToolRouting: boolean;\n    autoCompactContext: boolean;\n    /** Estimated context usage that triggers automatic compaction, in 10% steps. */\n    autoCompactThresholdPercent: number;\n}"
+              "text": "export interface AiSettingsV1 {\n    version: 1;\n    /** The fast model for titles, editor autocomplete and project memory; named for its original use. */\n    titleGenerationModel: string;\n    decisionModel: string;\n    masterSystemPrompt: string;\n    defaultModelMode: 'lastSelected' | 'fixed';\n    fixedModelId: string | null;\n    defaultModelVariant: OpenRouterModelVariant;\n    /** Null means the full advertised model capacity; values remain independent of model selection. */\n    maxContextTokens: number | null;\n    maxToolRounds: number | null;\n    defaultToolsEnabled: boolean;\n    defaultConnectorsEnabled: boolean;\n    experimentalToolRouting: boolean;\n    autoCompactContext: boolean;\n    /** Estimated context usage that triggers automatic compaction, in 10% steps. */\n    autoCompactThresholdPercent: number;\n}"
             }
           ]
         },
@@ -3029,7 +3029,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useAiSettings.ts",
-              "line": 90,
+              "line": 92,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface CapturedContextPreference {\n    readonly db: Or3DB;\n    readonly workspaceGeneration: number;\n    readonly maxContextTokens: number | null;\n    readonly maxToolRounds: number | null;\n    readonly experimentalToolRouting: boolean;\n    readonly decisionModel: string;\n    readonly fastModel: string;\n}"
             }
@@ -3303,9 +3303,9 @@
           "declarations": [
             {
               "source": "app/composables/chat/useAiSettings.ts",
-              "line": 106,
+              "line": 108,
               "syntaxKind": "VariableDeclaration",
-              "text": "DEFAULT_AI_SETTINGS: AiSettingsV1 = {\n    version: 1,\n    titleGenerationModel: DEFAULT_FAST_MODEL,\n    decisionModel: DEFAULT_OPENROUTER_DECISION_MODEL,\n    masterSystemPrompt: '',\n    defaultModelMode: 'lastSelected',\n    fixedModelId: null,\n    defaultModelVariant: DEFAULT_MODEL_VARIANT,\n    maxContextTokens: null,\n    maxToolRounds: null,\n    defaultToolsEnabled: false,\n    experimentalToolRouting: false,\n    autoCompactContext: false,\n    autoCompactThresholdPercent: 80,\n}"
+              "text": "DEFAULT_AI_SETTINGS: AiSettingsV1 = {\n    version: 1,\n    titleGenerationModel: DEFAULT_FAST_MODEL,\n    decisionModel: DEFAULT_OPENROUTER_DECISION_MODEL,\n    masterSystemPrompt: '',\n    defaultModelMode: 'lastSelected',\n    fixedModelId: null,\n    defaultModelVariant: DEFAULT_MODEL_VARIANT,\n    maxContextTokens: null,\n    maxToolRounds: null,\n    defaultToolsEnabled: DEFAULT_CHAT_TOOL_PREFERENCES.enabled,\n    defaultConnectorsEnabled: DEFAULT_CHAT_TOOL_PREFERENCES.connectorsEnabled,\n    experimentalToolRouting: true,\n    autoCompactContext: false,\n    autoCompactThresholdPercent: 80,\n}"
             }
           ]
         },
@@ -4193,7 +4193,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useAiSettings.ts",
-              "line": 102,
+              "line": 104,
               "syntaxKind": "VariableDeclaration",
               "text": "LEGACY_STORAGE_KEY = 'or3.ai.settings.v1'"
             }
@@ -4827,7 +4827,7 @@
               "source": "app/composables/notifications/useNotifications.ts",
               "line": 65,
               "syntaxKind": "InterfaceDeclaration",
-              "text": "export interface NotificationsComposable {\n    /** Ordered list of notifications for the active user. */\n    notifications: ComputedRef<Notification[]>;\n    /** Count of unread notifications for the active user. */\n    unreadCount: ComputedRef<number>;\n    /** Whether the notification list is still loading. */\n    loading: ComputedRef<boolean>;\n    /** Mark a notification as read. */\n    markRead: (id: string) => Promise<void>;\n    /** Mark all notifications as read. */\n    markAllRead: () => Promise<void>;\n    /** Soft delete all notifications. */\n    clearAll: () => Promise<number>;\n    /** Push a notification through the hooks system. */\n    push: (payload: NotificationCreatePayload) => Promise<void>;\n    /** Check if a thread is muted for notifications. */\n    isThreadMuted: (threadId: string) => boolean;\n    /** Mute notifications for a thread. */\n    muteThread: (threadId: string) => Promise<void>;\n    /** Unmute notifications for a thread. */\n    unmuteThread: (threadId: string) => Promise<void>;\n}"
+              "text": "export interface NotificationsComposable {\n    /** Ordered list of notifications for the active user. */\n    notifications: ComputedRef<Notification[]>;\n    /** Count of unread notifications for the active user. */\n    unreadCount: ComputedRef<number>;\n    /** Whether the notification list is still loading. */\n    loading: ComputedRef<boolean>;\n    /** Mark a notification as read. */\n    markRead: (id: string) => Promise<void>;\n    /** Mark every notification for a thread as read. */\n    markThreadRead: (threadId: string) => Promise<void>;\n    /** Mark all notifications as read. */\n    markAllRead: () => Promise<void>;\n    /** Soft delete all notifications. */\n    clearAll: () => Promise<number>;\n    /** Push a notification through the hooks system. */\n    push: (payload: NotificationCreatePayload) => Promise<void>;\n    /** Check if a thread is muted for notifications. */\n    isThreadMuted: (threadId: string) => boolean;\n    /** Mute notifications for a thread. */\n    muteThread: (threadId: string) => Promise<void>;\n    /** Unmute notifications for a thread. */\n    unmuteThread: (threadId: string) => Promise<void>;\n}"
             }
           ]
         },
@@ -5813,7 +5813,7 @@
               "resolvedReturnType": "AiSettingsV1",
               "declaration": {
                 "source": "app/composables/chat/useAiSettings.ts",
-                "line": 146,
+                "line": 149,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function sanitizeAiSettings(\n    input: unknown,\n    defaults: AiSettingsV1 = DEFAULT_AI_SETTINGS\n): AiSettingsV1;"
               }
@@ -5822,7 +5822,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useAiSettings.ts",
-              "line": 146,
+              "line": 149,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function sanitizeAiSettings(\n    input: unknown,\n    defaults: AiSettingsV1 = DEFAULT_AI_SETTINGS\n): AiSettingsV1;"
             }
@@ -6761,7 +6761,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/chat/useAiSettings.ts",
-                "line": 311,
+                "line": 317,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useAiSettings();"
               }
@@ -6770,7 +6770,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useAiSettings.ts",
-              "line": 311,
+              "line": 317,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useAiSettings();"
             }
@@ -7427,7 +7427,7 @@
               "resolvedReturnType": "NotificationsComposable",
               "declaration": {
                 "source": "app/composables/notifications/useNotifications.ts",
-                "line": 105,
+                "line": 107,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useNotifications(): NotificationsComposable;"
               }
@@ -7436,7 +7436,7 @@
           "declarations": [
             {
               "source": "app/composables/notifications/useNotifications.ts",
-              "line": 105,
+              "line": 107,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useNotifications(): NotificationsComposable;"
             }

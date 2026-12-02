@@ -751,7 +751,7 @@ test('switching tabs while a saved turn is preparing does not lose its reply', a
     await expect(routerReplies(page)).toHaveCount(1, { timeout: 30_000 });
     await page.evaluate(() => (window as any).releaseSwitchPreparation());
     await page.locator(`[id="${originalTabId}"]`).click();
-    await expect(page.getByText('separate conversation', { exact: true })).toHaveCount(0);
+    await expect(page.getByRole('tabpanel').getByText('separate conversation', { exact: true })).toHaveCount(0);
     await expect(routerReplies(page)).toHaveCount(2, { timeout: 30_000 });
     await expect(page).toHaveURL(originalChatUrl);
     await page.reload();

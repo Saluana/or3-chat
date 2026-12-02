@@ -1,6 +1,6 @@
 # Cloud credentials and the secret store
 
-Authenticated Cloud selects `@or3/secrets@0.1.2` by default. The managed single-host Docker installer provisions a separate vault container automatically. Installing the npm package alone does **not** initialize or start a vault. The standard build launcher excludes vault access during prerender; custody is required at application runtime. Static/local BYOK deployments keep their existing browser credential flow.
+Authenticated Cloud selects `@or3/secrets@0.1.3` by default. The managed single-host Docker installer provisions a separate vault container automatically. Installing the npm package alone does **not** initialize or start a vault. The standard build launcher excludes vault access during prerender; custody is required at application runtime. Static/local BYOK deployments keep their existing browser credential flow.
 
 The vault uses Bun 1.3.14, encrypted SQLite and a local Unix socket. It has no replication. Automatic provisioning supports one persistent Docker host, including multiple Node workers sharing that host's socket. Stateless serverless instances and independent hosts cannot share this vault. Use an appropriate replacement provider or explicitly disable it; a platform's Node preset alone does not establish persistent custody. Source launches offer local development provisioning, attachment to an existing service, or an explicit opt-out before Nuxt starts.
 

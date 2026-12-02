@@ -1,5 +1,5 @@
 {
-  "sha256": "290cfba8eb91470df8765b222d96600ccb547bca9ded772c9886808c1cc68819",
+  "sha256": "d251981a120201d0348aa07320dd8b5faaa56829a6f2f33056295396cb3effef",
   "remove": [
     "node_modules/or3-provider-basic-auth",
     "node_modules/or3-provider-fs"
@@ -16,7 +16,7 @@
         "@nuxt/ui": "4.13.0",
         "@openrouter/sdk": "^1.5.126",
         "@or3/plugin-sdk": "file:./packages/plugin-sdk",
-        "@or3/secrets": "0.1.2",
+        "@or3/secrets": "0.1.3",
         "@orama/orama": "^3.1.16",
         "@shikijs/langs": "4.6.0",
         "@tanstack/vue-virtual": "3.13.52",

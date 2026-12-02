@@ -852,18 +852,19 @@ describe('memory background job admission and lifecycle', () => {
 
     it('settles a cancelled dead worker from its last durable checkpoint without dispatching again', async () => {
         const now = Date.now();
-        const id = await createJob({ execution: execution('older iteration:') });
-        await memoryJobProvider.claimJob!(id, 'dead', now, now + 10);
-        await memoryJobProvider.updateJob(id, { contentChunk: 'durable checkpoint', reasoningChunk: 'durable reason', leaseOwner: 'dead' });
-        await memoryJobProvider.abortJob(id, 'user-1');
-        vi.spyOn(Date, 'now').mockReturnValue(now + 11);
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
         try {
+            const id = await createJob({ execution: execution('older iteration:') });
+            await memoryJobProvider.claimJob!(id, 'dead', now, now + 10);
+            await memoryJobProvider.updateJob(id, { contentChunk: 'durable checkpoint', reasoningChunk: 'durable reason', leaseOwner: 'dead' });
+            await memoryJobProvider.abortJob(id, 'user-1');
+            clock.mockReturnValue(now + 11);
             const recovered = await memoryJobProvider.claimJob!(id, 'recovery', now + 11, now + 60_000);
             const execute = vi.fn();
             await runClaimedBackgroundJob(recovered!, { provider: memoryJobProvider, encryptionKey: secret, execute });
             expect(execute).not.toHaveBeenCalled();
             expect(await memoryJobProvider.getJob(id, 'user-1')).toMatchObject({ status: 'aborted', content: 'durable checkpoint', reasoning: 'durable reason' });
-        } finally { vi.restoreAllMocks(); }
+        } finally { clock.mockRestore(); }
     });
 
     it('refuses to dispatch a recovered request with outstanding model-dispatch evidence', async () => {
