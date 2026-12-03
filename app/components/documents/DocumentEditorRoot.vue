@@ -42,6 +42,8 @@
             role="toolbar"
             :inert="editorLocked"
             aria-label="Document formatting"
+            @touchstart.passive="onToolbarTouchStart"
+            @touchmove="onToolbarTouchMove"
         >
             <div class="toolbar-primary-rail">
                 <USelect
@@ -196,7 +198,7 @@
         </Transition>
 
         <div class="editor-layout">
-            <main ref="editorScroll" class="editor-scroll" @mousedown="focusCanvas">
+            <main ref="editorScroll" class="editor-scroll" :class="{ 'editor-scroll--idle-agent': aiPanelState.status === 'idle' && !aiPanelState.proposal }" @mousedown="focusCanvas">
                 <article v-theme="'document.canvas'" class="document-canvas">
                     <UTextarea :disabled="editorLocked" id="document-title" :model-value="titleFieldValue" name="document-title" class="document-title-field" :ui="{ base: 'max-lg:text-[length:inherit]!' }" :rows="1" :maxrows="3" autoresize variant="none" maxlength="300" placeholder="Untitled" aria-label="Document title" @update:model-value="onTitleInput" @keydown.enter="onTitleEnter" />
                     <p class="document-byline">
@@ -216,19 +218,18 @@
                         </BubbleMenu>
                     </div>
 
-                    <div v-if="slashOpen && !editorLocked" ref="slashMenu" v-theme="'document.insert-menu'" class="slash-menu" role="listbox" aria-label="Insert block">
-                        <div class="slash-menu-header">
-                            <div class="slash-menu-label">Insert</div>
-                            <UButton :icon="icons.close" color="neutral" variant="ghost" size="xs" square aria-label="Close insert menu" @click="closeSlashMenu()" />
+                    <Teleport v-if="slashOpen && !editorLocked && editorViewActive" to="body" :disabled="!phoneMenuFrame">
+                        <div ref="slashMenu" v-theme="'document.insert-menu'" class="slash-menu" :class="{ 'slash-menu--viewport': phoneMenuFrame }" :style="phoneMenuStyle" role="listbox" aria-label="Insert block">
+                            <div class="slash-menu-header">
+                                <div class="slash-menu-label">Insert</div>
+                                <UButton :icon="icons.close" color="neutral" variant="ghost" size="xs" square aria-label="Close insert menu" @click="closeSlashMenu()" />
+                            </div>
+                            <UButton v-for="command in filteredSlashCommands" :key="command.id" color="neutral" variant="ghost" class="slash-command" role="option" @mousedown.prevent @click="runSlashCommand(command)">
+                                <span class="slash-command-icon"><UIcon :name="command.icon" /></span>
+                                <span class="slash-command-label">{{ command.label }}</span>
+                            </UButton>
                         </div>
-                        <UButton v-for="command in filteredSlashCommands" :key="command.id" color="neutral" variant="ghost" class="slash-command" role="option" @click="runSlashCommand(command)">
-                            <span class="slash-command-icon"><UIcon :name="command.icon" /></span>
-                            <span class="slash-command-copy"
-                                ><strong>{{ command.label }}</strong
-                                ><small>{{ command.description }}</small></span
-                            >
-                        </UButton>
-                    </div>
+                    </Teleport>
                 </article>
 
                 <div class="ai-composer-fade" aria-hidden="true" />
@@ -326,7 +327,8 @@ import AppModal from '~/components/ui/AppModal.vue';
 import { formatShortcut, isApplePlatform } from '~/utils/keyboard-shortcuts';
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, toRef, watch } from 'vue';
 import { useCachedViewActivity } from '~/composables/core/useCachedViewActivity';
-import { onClickOutside, useDebounceFn } from '@vueuse/core';
+import { useVisibleDialogFrame } from '~/composables/ui/useDialogViewport';
+import { onClickOutside, useDebounceFn, useMediaQuery } from '@vueuse/core';
 import { getSchema, isTextSelection, type ChainedCommands } from '@tiptap/core';
 import type { BubbleMenuPluginProps } from '@tiptap/extension-bubble-menu';
 import { downloadBlob } from '~/utils/download-blob';
@@ -463,6 +465,19 @@ const aiFocusNonce = ref(0);
 const aiComposerFocused = ref(false);
 const overflowOpen = ref(false);
 const slashMenu = ref<HTMLElement>();
+const touchPhone = useMediaQuery('(pointer: coarse) and (max-width: 959px)');
+const visibleFrame = useVisibleDialogFrame();
+const phoneMenuFrame = computed(() => {
+    const frame = visibleFrame.value;
+    return touchPhone.value && frame && frame.layoutHeight - frame.height > 120 ? frame : null;
+});
+const phoneMenuStyle = computed(() => {
+    const frame = phoneMenuFrame.value;
+    return frame ? {
+        '--menu-visible-top': `calc(${frame.top}px / var(--app-ui-zoom, 1))`,
+        '--menu-visible-height': `calc(${frame.height}px / var(--app-ui-zoom, 1))`,
+    } : undefined;
+});
 const imageInput = ref<HTMLInputElement>();
 const findInput = ref<{ inputRef?: HTMLInputElement | null }>();
 const findOpen = ref(false);
@@ -1382,10 +1397,43 @@ watch(findQuery, () => {
     findIndex.value = -1;
 });
 
+// Safari can pass a vertical drag on the horizontal rail to the page viewport.
+let toolbarTouch: { x: number; y: number } | undefined;
+function onToolbarTouchStart(event: TouchEvent) {
+    const touch = event.touches[0];
+    toolbarTouch = event.touches.length === 1 && touch
+        ? { x: touch.clientX, y: touch.clientY } : undefined;
+}
+function onToolbarTouchMove(event: TouchEvent) {
+    const touch = event.touches[0];
+    if (!toolbarTouch || event.touches.length !== 1 || !touch || !event.cancelable) return;
+    if (Math.abs(touch.clientY - toolbarTouch.y) > Math.abs(touch.clientX - toolbarTouch.x)) {
+        event.preventDefault();
+    }
+}
+
 function updateSlashMenuLimit(pane: HTMLElement) {
     // Measure the scroll area without changing which container sets editor breakpoints.
-    pane.style.setProperty('--document-slash-menu-limit', `${pane.clientHeight * 0.55}px`);
+    pane.style.setProperty('--document-pane-height', `${pane.clientHeight}px`);
 }
+
+const keepCaretInShrinkingPane = useDebounceFn((pane: HTMLElement, previousHeight: number) => {
+    const current = editor.value;
+    if (pane !== editorScroll.value || pane.clientHeight >= previousHeight || !current?.view.hasFocus() ||
+        !current.state.selection.empty || !window.matchMedia('(pointer: coarse)').matches) return;
+
+    const bounds = pane.getBoundingClientRect();
+    const scale = bounds.height / pane.clientHeight;
+    if (!Number.isFinite(scale) || scale <= 0) return;
+    const caret = current.view.coordsAtPos(current.state.selection.head);
+    // Leave the reader's scroll position alone if the caret was already offscreen.
+    if (caret.bottom <= bounds.bottom || caret.bottom > bounds.top + previousHeight * scale) return;
+    const obstruction = (phoneMenuFrame.value ? null : slashMenu.value) ?? pane.querySelector('.ai-composer-dock');
+    const rect = obstruction?.getBoundingClientRect();
+    const bottom = rect?.height ? Math.min(bounds.bottom, rect.top) : bounds.bottom;
+    const target = Math.max(bounds.top, bottom - (caret.bottom - caret.top) - 4 * scale);
+    pane.scrollTop += (caret.top - target) / scale;
+}, 100);
 
 watch(editorScroll, (pane, previousPane) => {
     if (previousPane) paneResizeObserver?.unobserve(previousPane);
@@ -1404,10 +1452,19 @@ onMounted(() => {
             paneWidthPx.value = root.getBoundingClientRect().width;
         };
         syncPaneWidth();
+        let previousPane: HTMLElement | undefined;
+        let previousHeight = 0;
         paneResizeObserver = new ResizeObserver((entries) => {
             if (entries.some(({ target }) => target === root)) syncPaneWidth();
             const pane = editorScroll.value;
-            if (pane && entries.some(({ target }) => target === pane)) updateSlashMenuLimit(pane);
+            if (pane && entries.some(({ target }) => target === pane)) {
+                updateSlashMenuLimit(pane);
+                if (pane === previousPane && pane.clientHeight < previousHeight) {
+                    void keepCaretInShrinkingPane(pane, previousHeight);
+                }
+                previousPane = pane;
+                previousHeight = pane.clientHeight;
+            }
         });
         paneResizeObserver.observe(root);
         if (editorScroll.value) paneResizeObserver.observe(editorScroll.value);
@@ -1423,6 +1480,7 @@ onBeforeUnmount(() => {
     pendingAutomaticRevision = undefined;
     stopWorkspaceSubscription();
     itemSubscription?.unsubscribe();
+    keepCaretInShrinkingPane.cancel();
     paneResizeObserver?.disconnect();
     paneResizeObserver = undefined;
     ai.abort();
@@ -1838,6 +1896,7 @@ async function onInspectorRestore(revision: CompleteDocumentRevision) {
 }
 
 function openAiForSelection() {
+    if (touchPhone.value && editor.value?.view.hasFocus()) editor.value.view.dom.blur();
     aiFocusNonce.value += 1;
 }
 

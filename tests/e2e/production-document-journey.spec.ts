@@ -772,7 +772,7 @@ test('document polish: slash insertion dismisses stale caret positions and still
     await expect(page.getByRole('listbox', { name: 'Insert block' })).toBeHidden();
     await page.keyboard.press('ArrowRight');
     await expect(page.getByRole('listbox', { name: 'Insert block' })).toBeVisible();
-    await page.getByRole('option', { name: 'Heading 1 Large section heading', exact: true }).click();
+    await page.getByRole('option', { name: 'Heading 1', exact: true }).click();
     await expect(body).toBeFocused();
     await page.keyboard.type('Section title');
     await expect(body.locator('h1')).toHaveText('Section title');

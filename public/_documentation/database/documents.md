@@ -8,6 +8,12 @@ retained history and shared file references. Chat validates native content with
 the same lazy extension/schema loader as the mounted editor, including enabled
 custom nodes.
 
+When rotating a phone while typing, the editor scrolls the active line back into
+view if the shorter pane would hide it. Type `/` to see commands by name. With a phone keyboard open, the insert menu
+can cover the top bars and scrolls if the commands exceed the available space.
+The idle agent input hides while you edit the title or body. Leave the field or
+choose **Edit selection with AI** to bring it back.
+
 Moving an open document to Trash hides its selection toolbar and disables editing
 without an editor error. Restoring it re-enables editing and the selection toolbar
 with the saved content intact.
