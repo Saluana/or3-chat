@@ -46,6 +46,7 @@ import {
     classifyFileBlob,
     classifyFileKind,
     normalizeFileMimeType,
+    resolveStoredFileKind,
     type FileKind,
 } from '~~/shared/files/file-kind';
 import { parseDocumentFileHashes } from '~/utils/documents/document-content';
@@ -150,9 +151,7 @@ function toFileEntity(meta: FileMeta): FileEntity {
     };
 }
 
-export function resolveStoredFileKind(meta: LegacyFileMetaInput): FileKind {
-    return meta.kind ?? classifyFileKind(meta.mime_type);
-}
+export { resolveStoredFileKind } from '~~/shared/files/file-kind';
 
 function applyFileEntityToMeta<
     T extends Record<string, unknown> & LegacyFileMetaInput,

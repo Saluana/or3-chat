@@ -1,6 +1,6 @@
 import { presentError } from '~~/shared/errors';
 import { reportError, err } from '~/utils/errors';
-import { changeFileRefRows, changeRefCount, createOrRefFileWithStatus, getFileBlob, notifyFileRefChanges, resolveStoredFileKind } from '~/db/files';
+import { changeFileRefRows, changeRefCount, createOrRefFileWithStatus, getFileBlob, notifyFileRefChanges } from '~/db/files';
 import { useHooks } from '~/core/hooks/useHooks';
 import { useRuntimeConfig } from '#imports';
 import type { FilesAttachInputPayload } from '~/core/hooks/hook-types';
@@ -16,7 +16,7 @@ import type { FileMeta } from '~/db/schema';
 import { FileOriginalUnavailableError, parseFileHashes } from '~/db/files-util';
 import { getWriteTxTableNames } from '~/db/util';
 import { FILE_CATALOG_POST_TYPE, isVisibleWorkspaceItem } from '~~/shared/posts/workspace-item';
-import { chatAudioFormat, classifyFileBlob } from '~~/shared/files/file-kind';
+import { chatAudioFormat, classifyFileBlob, resolveStoredFileKind } from '~~/shared/files/file-kind';
 
 const DEFAULT_MAX_FILE_SIZE_BYTES = 20 * 1024 * 1024;
 

@@ -69,6 +69,11 @@ export function classifyFileKind(
   return "file";
 }
 
+/** Persisted rows from before file-kind tracking are classified from their MIME. */
+export function resolveStoredFileKind(meta: { kind?: FileKind; mime_type?: string }): FileKind {
+  return meta.kind ?? classifyFileKind(meta.mime_type);
+}
+
 function hasAsciiAt(
   header: Uint8Array,
   offset: number,
