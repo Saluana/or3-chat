@@ -35,7 +35,8 @@ import {
 } from '~/utils/projects/context';
 import { relatedChatsNotice } from '~/utils/projects/related-chats';
 import { useRuntimeConfig, useToast } from '#imports';
-import { getLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
+import { getLocalWorkspaceSession, useLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
+import { useSessionContext } from '~/composables/auth/useSessionContext';
 import {
     addProjectUpload,
     addProjectDocument,
@@ -105,6 +106,9 @@ function clearExplorerSearch() {
 }
 const { projectId: id, returnTo, settingsRequest } = useProjectSidebar();
 const { setActivePage } = useActiveSidebarPage();
+const config = useRuntimeConfig().public;
+const localSession = useLocalWorkspaceSession();
+const { refresh: refreshSession } = useSessionContext({ autoLoad: false });
 const backIcon = useIcon('ui.chevron.left');
 const projectIcon = useIcon('sidebar.folder');
 const newProjectIcon = useIcon('sidebar.new_folder');
@@ -345,7 +349,14 @@ function discardSettings() {
     dirty.value = false;
 }
 let controller = new AbortController();
-let scope = captureProjectOperation(controller.signal);
+type ProjectScope = ReturnType<typeof captureProjectOperation>;
+let scope: ProjectScope | undefined;
+const connectionFailed = ref(false);
+const reconnecting = ref(false);
+function requireScope(): ProjectScope {
+    if (!scope) throw new Error('Project workspace is unavailable.');
+    return scope;
+}
 let subscription: { unsubscribe(): void } | undefined;
 let disposed = false;
 let active = true;
@@ -369,7 +380,7 @@ const projectListItems = computed(() =>
         ...entry,
         // The virtual slot runs as its window moves. Keep the UButton callback
         // stable so retained rows do not recompute forwarded link props.
-        onPin: () => run(() => setProjectPinned(scope, entry.project.id, !entry.pinned)),
+        onPin: () => run(() => setProjectPinned(requireScope(), entry.project.id, !entry.pinned)),
         heading:
             index === 0 || entries[index - 1]?.pinned !== entry.pinned
                 ? entry.pinned
@@ -409,26 +420,51 @@ function rememberDraft(projectId: string) {
         drafts.set(projectId, JSON.parse(JSON.stringify(captureDraft())));
     else drafts.delete(projectId);
 }
+// The auth snapshot can be expired or between workspaces even when it still
+// says authenticated. Never let a failed scope capture escape a Vue lifecycle.
+function openScope(): boolean {
+    scope = undefined;
+    connectionFailed.value = false;
+    const signedOut = config.ssrAuthEnabled && !getLocalWorkspaceSession()?.authenticated;
+    if (!signedOut) {
+        try {
+            scope = captureProjectOperation(controller.signal);
+            return true;
+        } catch {
+            connectionFailed.value = true;
+        }
+    }
+    clearTimeout(intakeRefresh);
+    readRevision++;
+    state.value = null;
+    projects.value = [];
+    projectsLoaded.value = false;
+    chats.value = [];
+    documents.value = [];
+    files.value = [];
+    allChats.value = [];
+    busy.value = false;
+    error.value = '';
+    releasePreview();
+    return false;
+}
+async function retryConnection() {
+    if (reconnecting.value) return;
+    reconnecting.value = true;
+    try {
+        if (config.ssrAuthEnabled) await refreshSession({ dedupe: 'defer' });
+    } catch {
+        // Keep the matching local authorization checks and offer another retry.
+    } finally {
+        reconnecting.value = false;
+    }
+    if (active && !disposed && !scope) connect();
+}
 function connect() {
     subscription?.unsubscribe();
     controller.abort();
     controller = new AbortController();
-    // The selected project can be cleared after sign-out but before this
-    // kept-alive page unmounts. Do not capture an unauthorized workspace.
-    if (useRuntimeConfig().public.ssrAuthEnabled && !getLocalWorkspaceSession()?.authenticated) {
-        state.value = null;
-        projects.value = [];
-        projectsLoaded.value = false;
-        chats.value = [];
-        documents.value = [];
-        files.value = [];
-        allChats.value = [];
-        busy.value = false;
-        error.value = '';
-        releasePreview();
-        return;
-    }
-    scope = captureProjectOperation(controller.signal);
+    if (!openScope()) return;
     state.value = null;
     busy.value = false;
     error.value = '';
@@ -472,7 +508,7 @@ function subscribePage() {
     clearTimeout(intakeRefresh);
     subscription?.unsubscribe();
     const revision = ++readRevision;
-    if (!active || disposed) return;
+    if (!active || disposed || !scope) return;
     const captured = scope;
     const projectId = id.value;
     const section = tab.value;
@@ -613,12 +649,8 @@ onDeactivated(() => {
 onActivated(() => {
     if (active) return;
     active = true;
-    if (useRuntimeConfig().public.ssrAuthEnabled && !getLocalWorkspaceSession()?.authenticated) {
-        connect();
-        return;
-    }
     controller = new AbortController();
-    scope = captureProjectOperation(controller.signal);
+    if (!openScope()) return;
     busy.value = false;
     subscribePage();
 });
@@ -634,6 +666,9 @@ watch(id, (_next, previous) => {
     connect();
 });
 connect();
+watch(localSession, () => {
+    if (active && !disposed && !scope) connect();
+});
 watch(settingsRequest, (requestedId) => {
     if (!requestedId) return;
     if (requestedId === id.value) tab.value = 'Settings';
@@ -648,7 +683,7 @@ onBeforeUnmount(() => {
     releasePreview();
 });
 async function run(action: () => Promise<unknown>) {
-    if (busy.value) return;
+    if (busy.value || !scope) return;
     const captured = scope;
     busy.value = true;
     error.value = '';
@@ -723,7 +758,7 @@ async function editInlineBrief() {
     await nextTick();
     inlineBriefEditor.value?.focus();
 }
-async function placeCreatedItem(origin: typeof scope, projectId: string, item: ExplorerItemRef, folder: ExplorerFolderRow) {
+async function placeCreatedItem(origin: ProjectScope, projectId: string, item: ExplorerItemRef, folder: ExplorerFolderRow) {
     try {
         await moveExplorerRows(origin, { kind: 'project', project_id: projectId },
             [{ row: { kind: 'item', item }, expected: null }], folder.id);
@@ -736,7 +771,7 @@ async function createInExplorer(kind: 'chat' | 'document', folder: ExplorerFolde
     await run(async () => {
         if (kind === 'chat') return newChat(folder);
         const projectId = id.value;
-        const origin = scope;
+        const origin = requireScope();
         const entry = await createDocumentEntry(projectId);
         if (!entry) return;
         origin.assertCurrent();
@@ -746,14 +781,14 @@ async function createInExplorer(kind: 'chat' | 'document', folder: ExplorerFolde
     });
 }
 function createAtProjectRoot(kind: 'chat' | 'document') {
-    if (busy.value || !scope.writable) return;
+    if (busy.value || !scope?.writable) return;
     if (kind === 'chat') void run(() => newChat());
     else if (documentsEnabled.value) emit('add-document-to-project-root', id.value);
 }
 async function newChat(folder?: ExplorerFolderRow) {
     const projectId = id.value;
-    scope.assertCurrent('write');
-    const captured = scope;
+    const captured = requireScope();
+    captured.assertCurrent('write');
     const thread = await createThreadInDb(
         captured.db,
         {
@@ -777,7 +812,7 @@ async function openChat(threadId: string) {
     if (result && !result.ok) throw new Error(result.error.message);
 }
 async function openActivity(item: UnifiedSidebarItem) {
-    scope.assertCurrent();
+    requireScope().assertCurrent();
     if (item.type === 'thread') return openChat(item.id);
     const result = await getPaletteHostContext()?.openDocument(
         item.id,
@@ -786,7 +821,7 @@ async function openActivity(item: UnifiedSidebarItem) {
     if (result && !result.ok) throw new Error(result.error.message);
 }
 async function addNote() {
-    const captured = scope;
+    const captured = requireScope();
     const projectId = id.value;
     const title = noteTitle.value;
     const text = noteText.value;
@@ -798,7 +833,7 @@ async function addNote() {
     sourceInput.value = '';
 }
 async function addSelectedDocument() {
-    const captured = scope;
+    const captured = requireScope();
     const projectId = id.value;
     const selected = documentId.value;
     await addProjectDocument(captured, projectId, selected);
@@ -806,7 +841,7 @@ async function addSelectedDocument() {
         sourceInput.value = '';
 }
 async function addSelectedFile() {
-    const captured = scope;
+    const captured = requireScope();
     const projectId = id.value;
     const selected = fileId.value;
     const destination = sourceDestination.value;
@@ -822,7 +857,7 @@ async function addSelectedFile() {
 }
 
 async function saveSettings() {
-    const captured = scope;
+    const captured = requireScope();
     const projectId = id.value;
     const draft = ProjectSettingsSchema.parse(settings.value);
     const expected = editRevision.value;
@@ -833,7 +868,7 @@ async function saveSettings() {
     dirty.value = JSON.stringify(settings.value) !== JSON.stringify(draft);
 }
 async function saveBrief() {
-    const captured = scope;
+    const captured = requireScope();
     const projectId = id.value;
     const brief = settings.value.brief;
     const expected = editRevision.value;
@@ -868,7 +903,7 @@ async function uploadFiles(event: Event) {
     });
 }
 function captureIntakeScope() {
-    scope.assertCurrent('write');
+    requireScope().assertCurrent('write');
     // An admitted extraction belongs to its captured workspace/project, not
     // the sidebar view. Workspace and permission changes still fence writes.
     return captureProjectOperation();
@@ -892,7 +927,7 @@ async function showRevision(
     previewText.value =
         revision.error ??
         'No extracted text. The original is available for download.';
-    const captured = scope;
+    const captured = requireScope();
     if (revision.text_hash) {
         const blob = await getFileBlob(revision.text_hash, captured.db);
         captured.assertCurrent();
@@ -909,7 +944,7 @@ async function showRevision(
     }
 }
 async function download(hash: string) {
-    const captured = scope;
+    const captured = requireScope();
     const blob = await getFileBlob(hash, captured.db);
     captured.assertCurrent();
     if (!blob) throw new Error('Original unavailable offline.');
@@ -923,7 +958,7 @@ async function download(hash: string) {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 async function addMemory() {
-    const captured = scope;
+    const captured = requireScope();
     const projectId = id.value;
     const text = memory.value;
     captured.assertCurrent('write');
@@ -940,7 +975,7 @@ async function addMemory() {
 async function saveMemoryEdit() {
     const edit = editingMemory.value;
     if (!edit) return;
-    const captured = scope;
+    const captured = requireScope();
     const projectId = id.value;
     const record = edit.record;
     const text = edit.text;
@@ -960,7 +995,7 @@ async function saveMemoryEdit() {
         editingMemory.value = null;
 }
 async function exclude(thread: Thread) {
-    const captured = scope;
+    const captured = requireScope();
     const projectId = id.value;
     const threadId = thread.id;
     const current = await readProjectWorkspace(captured.db, projectId);
@@ -1071,7 +1106,13 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
         >
             {{ error }}
         </p>
-        <template v-if="!id">
+        <div v-if="connectionFailed" class="px-3 py-2 text-sm">
+            <p role="alert">Could not open Projects. Your workspace may still be reconnecting.</p>
+            <UButton size="sm" variant="ghost" color="neutral" :loading="reconnecting" @click="retryConnection">
+                Try again
+            </UButton>
+        </div>
+        <template v-else-if="!id">
             <h1 class="sr-only">Projects</h1>
             <label
                 v-if="props.sidebarQuery === undefined"
@@ -1195,7 +1236,7 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                             :key="id"
                             :project-name="state.project.name"
                             :documents-enabled="documentsEnabled"
-                            :disabled="busy || !scope.writable"
+                            :disabled="busy || !scope?.writable"
                             @create="createAtProjectRoot"
                         />
                         <div v-if="!briefEditing" class="col-span-2 col-start-2 row-start-2 flex items-center gap-1">
@@ -1607,7 +1648,7 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                                     @change="
                                         run(() =>
                                             saveProjectSource(
-                                                scope,
+                                                requireScope(),
                                                 id,
                                                 {
                                                     ...source.value,
@@ -1747,7 +1788,7 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                                         @click="
                                             run(() =>
                                                 deleteProjectRecord(
-                                                    scope,
+                                                    requireScope(),
                                                     id,
                                                     source.row,
                                                 ),
@@ -1921,7 +1962,7 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                                             onSelect: () =>
                                                 run(() =>
                                                     deleteProjectRecord(
-                                                        scope,
+                                                        requireScope(),
                                                         id,
                                                         record.row,
                                                     ),
@@ -2384,7 +2425,7 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                                 @submit.prevent="
                                     run(() =>
                                         moveChatToProject(
-                                            scope,
+                                            requireScope(),
                                             existingChatId,
                                             id,
                                         ).then(notifyRelatedChats),
@@ -2486,7 +2527,7 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                                         @click="
                                             run(() =>
                                                 moveChatToProject(
-                                                    scope,
+                                                    requireScope(),
                                                     chat.id,
                                                     null,
                                                 ).then(notifyRelatedChats),
