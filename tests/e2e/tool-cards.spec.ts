@@ -24,7 +24,10 @@ async function scripted(page: Page) {
         ? last.content
         : JSON.stringify(last?.content);
     let data: string;
-    if (last?.role !== "tool" && text?.includes("Quiz please"))
+    if (last?.role !== "tool" && text?.includes("Quiz please")) {
+      expect(body.tools).toEqual(expect.arrayContaining([
+        expect.objectContaining({ function: expect.objectContaining({ name: "quiz_ask" }) }),
+      ]));
       data =
         sse({ role: "assistant", content: "Question before card. " }) +
         sse({
@@ -44,7 +47,7 @@ async function scripted(page: Page) {
           ],
         }) +
         sse({}, "tool_calls");
-    else
+    } else
       data =
         sse({
           role: "assistant",
@@ -121,6 +124,9 @@ test("quiz executes inline, sends an attributed answer, and persists the locked 
   await page.getByRole("button", { name: "Send message", exact: true }).click();
   const card = page.getByRole("group", { name: "Quiz", exact: true });
   await expect(card).toBeVisible();
+  const orderedReply = page.locator("[data-msg-id]").filter({ hasText: "Question before card." });
+  const orderedText = /Question before card\..*Capital of France\?.*Pick an answer above\./s;
+  await expect(orderedReply).toContainText(orderedText);
   await expect(card).toContainText("Capital of France?");
   await expect(
     page.getByText("Pick an answer above.", { exact: false }),
@@ -141,6 +147,8 @@ test("quiz executes inline, sends an attributed answer, and persists the locked 
     card.getByRole("button", { name: "Paris", exact: true }),
   ).toBeDisabled();
   await page.reload();
+  await expect(orderedReply).toContainText(orderedText, { timeout: 60000 });
+  await expect(card).toHaveCount(1);
   await expect(
     page
       .getByRole("group", { name: "Quiz", exact: true })

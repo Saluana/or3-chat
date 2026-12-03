@@ -1551,6 +1551,7 @@ export async function consumeBackgroundStreamWithTools(params: {
                             id: toolCall.id,
                             name: toolCall.function.name,
                             status: 'pending',
+                            text_offset: fullContent.length,
                             args: toolCall.function.arguments,
                             argument_fingerprint: fingerprint,
                         });

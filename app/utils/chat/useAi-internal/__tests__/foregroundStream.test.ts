@@ -699,6 +699,7 @@ describe('runForegroundStreamLoop', () => {
 
     it('keeps cumulative UI text but sends only the current iteration preamble', async () => {
         let iteration = 0;
+        const liveOffsets: unknown[] = [];
         openRouterStreamMock.mockImplementation(async function* () {
             iteration += 1;
             if (iteration <= 2) {
@@ -711,6 +712,7 @@ describe('runForegroundStreamLoop', () => {
                         function: { name: 'echo', arguments: '{}' },
                     },
                 };
+                liveOffsets.push(ctx.activeToolCalls.get(`call-${iteration}`)?.text_offset);
             } else {
                 yield { type: 'text', text: 'final' };
             }
@@ -741,6 +743,7 @@ describe('runForegroundStreamLoop', () => {
 
         await runForegroundStreamLoop(ctx);
 
+        expect(liveOffsets).toEqual([5, 11]);
         expect(ctx.tailAssistant.value.text).toBe('firstsecondfinal');
         expect(
             orMessages

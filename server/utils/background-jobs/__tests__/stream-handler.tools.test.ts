@@ -1275,7 +1275,18 @@ describe('background usage through terminal history', () => {
             response(undefined),
         ];
         vi.stubGlobal('fetch', vi.fn(async () => replies.shift()!));
-        await executeBackgroundJob(jobId, context, memoryJobProvider);
+        const events: unknown[] = [];
+        const dispose = registerJobStream(jobId, event => events.push(event));
+        try {
+            await executeBackgroundJob(jobId, context, memoryJobProvider);
+        } finally {
+            dispose();
+        }
+        expect(events).toContainEqual(expect.objectContaining({
+            type: 'status', status: 'streaming', tool_calls: expect.arrayContaining([
+                expect.objectContaining({ id: 'call-1', status: 'pending', text_offset: 10 }),
+            ]),
+        }));
         const { snapshot } = await terminal(jobId);
         expect(snapshot.content).toBe('Searching.answer');
         expect(snapshot.toolCalls).toEqual([

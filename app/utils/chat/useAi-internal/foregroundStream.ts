@@ -476,6 +476,7 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
                         id: toolCall.id,
                         name: toolCall.function.name,
                         status: 'loading',
+                        text_offset: current.text.length,
                         executionReceipt: previousReceipt,
                         args: toolCall.function.arguments,
                         fingerprint: toolCallFingerprint(

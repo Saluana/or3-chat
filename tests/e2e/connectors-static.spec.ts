@@ -623,6 +623,12 @@ test('Permissions · unlabelled actions ask first until allowed and approval res
     const request = (id: string): Reply => (route, body) => {
         const search = body.tools?.find(tool => tool.function?.description?.includes('Search Team Notes'));
         expect(search?.function?.name).toBeTruthy();
+        if (id === 'allow-once') return route.fulfill({
+            contentType: 'text/event-stream',
+            body: sseFrame({ content: 'I’ll check the notes first. ' }) + toolResponse([
+                { name: search!.function!.name, id, args: JSON.stringify({ query: 'Friday launch' }) },
+            ]),
+        });
         return call(search!.function!.name, id)(route, body);
     };
     const before = (await evidence.counts('before approval', 'unlabelled')).call;
@@ -662,16 +668,23 @@ test('Permissions · unlabelled actions ask first until allowed and approval res
     expect(evidence.requests).toHaveLength(initialRequests + 1);
     expect((await evidence.counts('while waiting', 'unlabelled')).call).toBe(before + 1);
     const reply = page.locator('[data-msg-id]').filter({ has: button(page, 'Allow once') });
+    await expect(reply).toContainText(/I’ll check the notes first\..*Allow once/s);
     const approvedReplyId = await reply.getAttribute('data-msg-id');
     await button(page, 'Allow once').click();
     await finished(page, allowedAnswer);
-    await expect(page.locator(`[data-msg-id="${approvedReplyId}"]`).getByText(allowedAnswer)).toBeVisible();
-    const source = page.locator(`[data-msg-id="${approvedReplyId}"] .connector-source summary`);
+    const approvedReply = page.locator(`[data-msg-id="${approvedReplyId}"]`);
+    const orderedText = /I’ll check the notes first\..*Searched Draft Notes.*I found the launch time in the approved search\./s;
+    await expect(approvedReply).toContainText(orderedText);
+    const source = approvedReply.locator('.connector-source summary');
     await expect(source).toBeVisible();
     await source.click();
     await expect(page.getByRole('link', { name: /Open .* in a new tab/ })).toBeVisible();
     const afterOnce = await evidence.counts('after allow once', 'unlabelled');
     expect(afterOnce.call).toBe(before + 2);
+    await page.reload();
+    await expect(approvedReply).toContainText(orderedText);
+    await expect(source).toHaveCount(1);
+    expect(await evidence.counts('after inline tool reload', 'unlabelled')).toEqual(afterOnce);
 
     const declinedAnswer = 'I left the service alone because you declined.';
     evidence.replies.push(request('decline'), assertToolResult('You declined this action.', declinedAnswer));

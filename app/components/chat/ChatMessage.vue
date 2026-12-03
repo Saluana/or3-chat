@@ -636,6 +636,9 @@
 
 <script setup lang="ts">
 import { policyString } from '~~/shared/config/operator-policy';
+import { assistantMessageParts } from '~/utils/chat/assistant-message-parts';
+import { toolCallForDisplay } from '~/utils/chat/tool-routing';
+import { resolveToolCard } from '~/composables/chat/tool-cards';
 import ChatToolBlock from './tool-cards/ChatToolBlock.vue';
 import ChatToolCardsEnd from './tool-cards/ChatToolCardsEnd.vue';
 import ThreadChildLinks from './ThreadChildLinks.vue';
@@ -973,11 +976,21 @@ const toolCardMessage = computed<ToolCardMessage>((previous) => {
         return previous;
     return { id, sourceThreadId, toolCards };
 });
-const orderedAssistantParts = computed(() =>
-    props.message.role === 'assistant' && Array.isArray(props.message.parts)
-        ? props.message.parts
-        : []
-);
+const inlineTimelineCalls = computed(() => (messageToolCalls.value ?? []).filter(raw => {
+    // Internal discovery calls and explicitly deferred plugin cards do
+    // not split the surrounding reply's Markdown into invisible blocks.
+    const call = toolCallForDisplay(raw);
+    if (!call) return false;
+    const binding = resolveToolCard(call.name);
+    return binding?.placement !== 'end' ||
+        (binding.renderWhile !== 'always' && call.status !== 'complete');
+}));
+const orderedAssistantParts = computed(() => {
+    const message = props.message;
+    if (message.role !== 'assistant') return [];
+    return Array.isArray(message.parts) && message.parts.length ? message.parts
+        : assistantMessageParts(message.text, inlineTimelineCalls.value, message.pending);
+});
 type OrderedAssistantBlock =
     | Extract<UiChatMessagePart, { type: 'text' }>
     | {
