@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 umask 077
-test "$(git rev-parse HEAD^)" = "$APP_SHA"
+git merge-base --is-ancestor "$APP_SHA" HEAD
+test -z "$(git diff --name-only "$APP_SHA" HEAD -- . ':!.github/staging-1127/**' ':!.github/workflows/staging-candidate-1127.yml')"
 root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
 ctx="$root/context"
 mkdir "$ctx" "$DATA"
-git archive "$APP_SHA" | tar -xf - -C "$ctx"
+# Preserve Git's tracked 0644/0755 modes; a private outer umask must
+# not make files copied into the non-root runtime image owner-only.
+git archive "$APP_SHA" | tar -xpf - -C "$ctx"
 git merge-base --is-ancestor "$SECURITY_SHA" "$APP_SHA"
 git init -q "$root/provider"
 git -C "$root/provider" remote add origin https://github.com/Saluana/or3-provider-clerk.git
@@ -62,6 +65,12 @@ docker buildx build --platform linux/amd64 --load --target runtime --tag "$IMAGE
 test "$(docker inspect --type image --format '{{.Os}}/{{.Architecture}}' "$IMAGE_TAG")" = linux/amd64
 docker run --rm --network none --entrypoint /nodejs/bin/node "$IMAGE_TAG" -e '
   const fs = require("node:fs");
+  if (!process.getuid()) throw new Error("Runtime must be non-root");
+  for (const file of [
+    "/app/shared/config/operator-config.mjs",
+    "/app/.output/server/index.mjs",
+  ]) fs.accessSync(file, fs.constants.R_OK);
+  console.log("Non-root runtime can read its packaged startup files");
   const proof = fs.readFileSync("/var/lib/dpkg/status.d/libzstd1", "utf8");
   if (!proof.includes("Version: 1.5.7+dfsg-1+deb13u1")) process.exit(1);
   const assets = "/app/.output/public/_nuxt";
@@ -83,6 +92,6 @@ jq -n --arg app "$APP_SHA" --arg clerk "$CLERK_SHA" --arg clerk_digest "$clerk_d
   --arg encrypted "$encrypted_sha" --arg run "$GITHUB_RUN_ID" \
   '{app_source:$app,clerk_source:$clerk,clerk_tarball_sha256:$clerk_digest,runtime_security_overlay:$security,
     image_id:$image,image_tag:$tag,platform:"linux/amd64",archive_sha256:$archive,encrypted_sha256:$encrypted,
-    github_run:$run,scan:"Trivy v0.70.0: zero HIGH/CRITICAL; no suppression",clerk_browser_marker_verified:true,
+    github_run:$run,scan:"Trivy v0.70.0: zero HIGH/CRITICAL; no suppression",runtime_nonroot_files_verified:true,clerk_browser_marker_verified:true,
     runtime_libzstd_inventory:"1.5.7+dfsg-1+deb13u1",runtime_credentials:"none",published:false}' >"$DATA/receipt.json"
 cat "$DATA/receipt.json"
