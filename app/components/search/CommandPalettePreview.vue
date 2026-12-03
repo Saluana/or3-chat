@@ -71,7 +71,7 @@
                 </div>
 
                 <p
-                    v-if="result.primaryAction.target.kind === 'sidebar-plugin' && result.subtitle"
+                    v-if="result.categoryId === 'plugin' && result.subtitle"
                     class="mt-3 whitespace-pre-line wrap-anywhere text-[13px] leading-relaxed text-[color:var(--md-on-surface)]"
                 >
                     {{ result.subtitle }}
