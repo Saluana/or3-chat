@@ -890,21 +890,8 @@ describe('portable test host contracts', () => {
         expect(host.renders).toHaveLength(0);
     });
 
-    it('allows an interview plugin to compose independent capture and playback controls and enforces the capture bounds', () => {
-        const host = createPortableTestHost();
-        const capture = ui.audioCapture({ id: 'interview', label: 'Interview microphone', saveMode: 'review',
-            filenameField: 'title', maxDurationMs: 90000, onSaved: 'transcript.attach' });
-        const nodes = [ui.textField('title', 'Interview title'), capture, ui.audioPlayer({ fileId: 'workspace-file-abc', label: 'Interview' })];
-        expect(validateRenderPayload({ nodes }).ok).toBe(true);
-        host.client.render({ nodes });
-        expect(host.renders).toHaveLength(1);
-        for (const invalid of [{ ...capture, maxDurationMs: 300001 }, { ...capture, onSaved: 'host.unrelated' }]) {
-            expect(validateRenderPayload({ nodes: [invalid] }).ok).toBe(false);
-            expect(() => host.client.render({ nodes: [invalid] })).toThrow();
-        }
-    });
-
     const agreementCases: ReadonlyArray<readonly [string, readonly PortableUiNode[]]> = [
+        ['a package-owned pane', [ui.pane({id:'demo', tree:{tag:'button',text:'Increment',events:{click:'increment'}}})]],
         ['a valid tree', [{ type: 'button', id: 'ok', label: 'Ok', action: 'plugin.ok' }]],
         [
             'an identifier with a slash',
@@ -976,16 +963,12 @@ describe('portable test host contracts', () => {
         expect(sdkRejected).toBe(!production.ok);
     });
 
-    it('rejects invalid keypad editing policies before dispatch in both runtimes', () => {
-        const keypad = { type: 'keypad', id: 'sample', label: 'Lookup', inputLabel: 'ID', columns: 2,
-            onChange: 'edit', onSubmit: 'find', keys: [{ text: 'Lab', label: 'Prefix', insert: 'LAB-' }] } as const;
-        for (const invalid of [
-            { ...keypad, afterSubmit: { prefix: 'LAB', continueWith: '-' } },
-            { ...keypad, keys: [{ text: 'Find', label: 'Submit', edit: 'submit', shortcut: 'Tab' }] },
-        ]) {
-            const view = { nodes: [invalid] } as unknown as { nodes: PortableUiNode[] };
+    it('refuses executable elements, navigation attributes and privileged polling in both pane validators', () => {
+        for (const tree of [{tag:'script'}, {tag:'button',attrs:{onclick:'run()'}}, {tag:'input',attrs:{src:'https://example.org'}},
+            {tag:'div',events:{poll:{action:'capture.start',then:'done'}}}]) {
+            const view = {nodes:[{type:'pane',id:'demo',tree}]} as unknown as {nodes:PortableUiNode[]};
             expect(validateRenderPayload(view).ok).toBe(false);
-            expect(() => assertValidPortableTestView(view, 'render')).toThrow(/keypad/i);
+            expect(() => assertValidPortableTestView(view, 'render')).toThrow(/pane/i);
         }
     });
 

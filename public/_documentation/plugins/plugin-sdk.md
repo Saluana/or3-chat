@@ -43,9 +43,8 @@ A namespace in the SDK type definitions does not prove the operation is supporte
 | `storage.get(key)`, `getRecord(key)`, `list(prefix?)`, `listPage(options?)` | `storage.read` | Yes | Yes |
 | `storage.set(key, value, options?)`, `delete(key)` | `storage.write` | Yes | Yes |
 | `render(view)`, `onRequest(method, handler)` | Live portable activation; downstream actions enforce their own grants | Yes | Use Vue/host registrations |
-| `ui.keypad(options)` | Feature `or3-portable-keypad-v2` | Yes | — |
-| `ui.audioCapture(options)` | `media.microphone.record` and feature `or3-portable-audio-files-v1` | Yes, from a user gesture | — |
-| `ui.audioPlayer({ fileId, label })` | `media.captures.play` and feature `or3-portable-audio-files-v1` | Yes, for a saved capture | — |
+| `ui.pane({ id, tree, stylesheet? })` | Feature `or3-isolated-pane-v1` | Package-defined UI and worker actions | Use Vue pane registrations |
+| Pane `events.media` capture / playback operations | `media.microphone.record` / `media.captures.play` | User controls in a mounted pane | — |
 | `media.listCaptures({ id?, limit? })` | `media.captures.metadata.read` | Yes, current workspace | — |
 | Dashboard `contributions.register()` with `ui.dashboard.card` | `ui.dashboard.register` | Host-rendered view only | Use a qualified host surface |
 | `ui.registerSidebar()`, `ui.registerPane()` | `ui.sidebar.register` / `ui.pane.register` | No generic adapter; host registers portable surfaces automatically | Yes |

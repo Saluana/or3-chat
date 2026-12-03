@@ -26,7 +26,7 @@
  * - RPC transport (see `host-rpc-broker`).
  */
 
-import { parsePortableAudio, parsePortableKeypad } from '@or3/plugin-sdk/ui';
+import { parsePortablePane } from '@or3/plugin-sdk/ui';
 import type { PortableBadge, PortableItem as SdkItem, PortableUiNode as SdkNode } from '@or3/plugin-sdk/ui';
 
 export type { PortableBadge } from '@or3/plugin-sdk/ui';
@@ -211,14 +211,14 @@ function childrenOf(raw: unknown): readonly unknown[] {
  */
 export function validatePortableUiNode(raw: unknown): PortableUiValidation {
     try {
-        return { ok: true, node: parseUiNode(raw) };
+        return { ok: true, node: parseUiNode(raw, true) };
     } catch (error) {
         if (!(error instanceof InvalidUiNode)) throw error;
         return { ok: false, code: 'ui-invalid-node', message: error.message };
     }
 }
 
-function parseUiNode(raw: unknown): PortableUiNode {
+function parseUiNode(raw: unknown, root = false): PortableUiNode {
     if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
         invalid('UI node must be an object');
     }
@@ -270,7 +270,7 @@ function parseUiNode(raw: unknown): PortableUiNode {
             ) {
                 invalid('column.width must be sm|md|lg|fill');
             }
-            const children = Array.from(childrenOf(value.children), parseUiNode);
+            const children = Array.from(childrenOf(value.children), child => parseUiNode(child));
             return {
                 type: 'column',
                 ...(value.width === undefined ? {} : { width: value.width }),
@@ -339,11 +339,11 @@ function parseUiNode(raw: unknown): PortableUiNode {
             if (value.direction !== 'row' && value.direction !== 'column') {
                 invalid('stack.direction must be row|column');
             }
-            const children = Array.from(childrenOf(value.children), parseUiNode);
+            const children = Array.from(childrenOf(value.children), child => parseUiNode(child));
             return { type: 'stack', direction: value.direction, children };
         }
         case 'box': {
-            const children = Array.from(childrenOf(value.children), parseUiNode);
+            const children = Array.from(childrenOf(value.children), child => parseUiNode(child));
             return { type: 'box', children };
         }
         case 'form': {
@@ -445,13 +445,10 @@ function parseUiNode(raw: unknown): PortableUiNode {
                 ...(onChange === undefined ? {} : { onChange }),
             };
         }
-        case 'audio.capture':
-        case 'audio.player':
-            try { return parsePortableAudio(value); }
-            catch (error) { return invalid(error instanceof Error ? error.message : 'Invalid audio control.'); }
-        case 'keypad':
-            try { return parsePortableKeypad(value); }
-            catch (error) { return invalid(error instanceof Error ? error.message : 'Invalid keypad.'); }
+        case 'pane':
+            if (!root) invalid('A pane must be the only root node in its view.');
+            try { return parsePortablePane(value); }
+            catch { return invalid('Invalid isolated pane description.'); }
         case 'swatch': {
             const color = hexColor(value.color, 'swatch.color');
             const label = boundedString(value.label, 'swatch.label', 256);

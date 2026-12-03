@@ -7,10 +7,7 @@
  * markup (markdown goes through the host sanitizer), and every interactive node
  * raises a host-mediated event.
  */
-import { defineAsyncComponent, computed, onBeforeUnmount, reactive, ref, useId, watch } from 'vue';
-const PortableKeypad = defineAsyncComponent(() => import('./PortableKeypad.vue'));
-const PortableAudioCapture = defineAsyncComponent(() => import('./PortableAudioCapture.vue'));
-const PortableAudioPlayer = defineAsyncComponent(() => import('./PortableAudioPlayer.vue'));
+import { computed, onBeforeUnmount, reactive, ref, useId, watch } from 'vue';
 import PortableWorkspace from './PortableWorkspace.vue';
 import {
     portableGradientCss,
@@ -97,8 +94,6 @@ const props = defineProps<{
      * tree refuses interaction, so a double click cannot start a second write.
      */
     readonly disabled?: boolean;
-    readonly captureAuthority?: () => void;
-    readonly playbackAuthority?: () => void;
     readonly liveUpdating?: boolean;
     readonly onLiveField?: (payload: PortableUiEvent) => void;
 }>();
@@ -142,8 +137,6 @@ const childTreeProps = computed(() => ({
     form: props.form,
     dirtyKeys: dirty.value,
     disabled: props.disabled,
-    captureAuthority: props.captureAuthority,
-    playbackAuthority: props.playbackAuthority,
     liveUpdating: props.liveUpdating,
     onLiveField: props.onLiveField,
     onUiEvent: (payload: PortableUiEvent) => emit('ui-event', payload),
@@ -170,7 +163,6 @@ function initialValue(node: PortableUiNode): string | boolean {
 
 function declaredValue(node: PortableUiNode): string | boolean | undefined {
     switch (node.type) {
-        case 'keypad':
         case 'field.text':
         case 'field.textarea':
         case 'field.select':
@@ -194,8 +186,7 @@ function syncFields(nodes: readonly PortableUiNode[]): void {
     const walk = (entries: readonly PortableUiNode[]): void => {
         for (const node of entries) {
             switch (node.type) {
-                case 'keypad':
-        case 'field.text':
+                case 'field.text':
                 case 'field.textarea':
                 case 'field.select':
                 case 'field.toggle':
@@ -243,7 +234,7 @@ watch(
 /** Field ids currently rendered under this instance (including nested nodes). */
 function collectFieldIds(entries: readonly PortableUiNode[], into: Set<string>): void {
     for (const node of entries) {
-        if (node.type === 'keypad' || node.type.startsWith('field.')) {
+        if (node.type.startsWith('field.')) {
             const id = (node as { id?: string }).id;
             if (id !== undefined) into.add(id);
             continue;
@@ -273,7 +264,7 @@ function replaceValues(next: Readonly<Record<string, string | boolean>>): void {
 function resetField(id: string): void {
     const find = (entries: readonly PortableUiNode[]): PortableUiNode | undefined => {
         for (const node of entries) {
-            if ((node.type === 'keypad' || node.type.startsWith('field.')) && (node as { id?: string }).id === id) {
+            if (node.type.startsWith('field.') && (node as { id?: string }).id === id) {
                 return node;
             }
             const children = childrenOf(node);
@@ -488,7 +479,7 @@ function collectFormValues(nodes: readonly PortableUiNode[]): Record<string, str
     const payload: Record<string, string | boolean> = {};
     const walk = (entries: readonly PortableUiNode[]): void => {
         for (const node of entries) {
-            if (node.type === 'keypad' || node.type.startsWith('field.')) {
+            if (node.type.startsWith('field.')) {
                 const id = (node as { id?: string }).id;
                 if (id !== undefined && id in values.value) payload[id] = values.value[id] ?? '';
                 continue;
@@ -562,12 +553,6 @@ function onButton(node: { readonly action: string }): void {
     emit('ui-event', { kind: 'action', action: node.action, values: payload });
 }
 
-function onKeypadAction(id: string, action: string): void {
-    clearTimeout(liveFieldTimers.get(id));
-    liveFieldTimers.delete(id);
-    onButton({ action });
-}
-
 defineExpose({ replaceValues, resetField });
 
 defineOptions({ name: 'PortableUiTree' });
@@ -597,19 +582,6 @@ defineOptions({ name: 'PortableUiTree' });
             :class="BADGE_TONE_CLASS[node.tone ?? 'neutral']"
             >{{ node.label }}</span
         >
-        <PortableKeypad v-else-if="node.type === 'keypad'" :node="node"
-            :model-value="String(values[node.id] ?? '')" :disabled="disabled" :live-updating="liveUpdating"
-            @edit="onTextFieldChange(node, $event)" @action="action => onKeypadAction(node.id, action)" />
-        <template v-else-if="node.type === 'audio.capture'">
-            <PortableAudioCapture v-if="captureAuthority" :node="node" :disabled="disabled" :assert-current="captureAuthority"
-                :filename="node.filenameField ? String(values[node.filenameField] ?? '') : undefined"
-                @saved="fileId => node.onSaved && emit('ui-event', {kind:'action', action:node.onSaved, values:{ ...values, [node.id]: fileId }})" />
-            <p v-else role="status" class="text-sm text-(--ui-text-muted)">Microphone capture is unavailable in this pane.</p>
-        </template>
-        <template v-else-if="node.type === 'audio.player'">
-            <PortableAudioPlayer v-if="playbackAuthority" :node="node" :disabled="disabled" :assert-current="playbackAuthority" />
-            <p v-else role="status" class="text-sm text-(--ui-text-muted)">Audio playback is unavailable in this pane.</p>
-        </template>
         <hr v-else-if="node.type === 'divider'" class="w-full border-(--ui-border)" />
         <PortableWorkspace
             v-else-if="node.type === 'columns' && node.layout === 'workspace'"
@@ -638,7 +610,6 @@ defineOptions({ name: 'PortableUiTree' });
         <div
             v-else-if="node.type === 'column'"
             class="portable-column flex min-w-0 flex-col gap-3"
-            :data-column-width="node.width ?? 'fill'"
             :style="COLUMN_BASIS[node.width ?? 'fill']"
         >
             <PortableUiTree :nodes="node.children" v-bind="childTreeProps" />
@@ -1304,13 +1275,6 @@ defineOptions({ name: 'PortableUiTree' });
        own row instead of being squeezed against the filter controls. */
     .portable-workspace .portable-stack[data-direction='row']:has(.portable-select) > .portable-column:first-child {
         flex: 1 1 100% !important;
-    }
-}
-/* A large column (26rem) and small column (12rem) wrap below this width. */
-@container (max-width: 39rem) {
-    .portable-column[data-column-width="lg"] + .portable-column[data-column-width="sm"] {
-        flex: 1 1 100% !important;
-        min-width: 0 !important;
     }
 }
 @container (max-width: 560px) {

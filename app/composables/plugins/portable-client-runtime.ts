@@ -1463,6 +1463,17 @@ export async function invokePortableUiEvent(
     });
 }
 
+/** Requests from a mounted pane can only reach the worker generation that rendered it. */
+export async function invokePortablePaneEvent(pluginId: string, payload: Record<string,unknown>, target: PortableUiEventTarget): Promise<void> {
+    const current = activations.get(pluginId);
+    if (!current?.runtime || current.status !== 'active' || current.workspaceId !== target.workspaceId ||
+        current.generation !== target.generation || current.packageDigest !== target.packageDigest) {
+        throw new Error('The plugin pane has closed.');
+    }
+    const response = await current.runtime.callPlugin('runtime.pane', payload);
+    if (!response.ok) throw new Error(response.message);
+}
+
 export function listPortableActivations(): readonly PortableActivation[] {
     return [...activations.values()].map((entry) => snapshot(entry.pluginId));
 }

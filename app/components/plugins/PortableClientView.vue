@@ -16,7 +16,7 @@ import AppModal from '~/components/ui/AppModal.vue';
  * the field values already typed here.
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { providePaneAudio } from '~/composables/plugins/portable-pane-audio';
+import PortablePaneFrame from './PortablePaneFrame.vue';
 import PortableUiTree from './PortableUiTree.vue';
 import { openPortablePane } from '~/composables/plugins/portable-pane';
 import { $fetch, navigateTo, useRoute, useToast } from '#imports';
@@ -33,7 +33,7 @@ import {
     type PreparedHostAction,
 } from '~/composables/plugins/usePortableHostActions';
 import { getDocumentInDb } from '~/db/documents';
-import { getActiveWorkspaceId, getWorkspaceDb } from '~/db/client';
+import { getWorkspaceDb } from '~/db/client';
 import {
     HOST_ACTIONS,
     HOST_ACTION_LABELS,
@@ -59,25 +59,6 @@ const toast = useToast();
 const route = useRoute();
 const activations = usePortableActivations();
 const hostActions = usePortableHostActions();
-// The microphone belongs to the visible pane. A routine worker restart can
-// keep the same pane, while source replacement and workspace switches revoke it.
-providePaneAudio();
-function mediaAuthority(grant: 'media.microphone.record' | 'media.captures.play') {
-    const pluginId = props.pluginId;
-    const source = getPortableClientSource(pluginId);
-    if (props.surface !== 'pane' || !source?.descriptor.effectiveGrants?.includes(grant)) return;
-    return () => {
-        const current = getPortableClientSource(pluginId);
-        if (firstActionCancelled || props.pluginId !== pluginId || !current
-            || current.workspaceId !== (getActiveWorkspaceId() ?? 'local') || current.workspaceId !== source.workspaceId
-            || current.descriptor.descriptorKey !== source.descriptor.descriptorKey
-            || !current.descriptor.effectiveGrants.includes(grant)) {
-            throw new Error('Audio access changed. Reopen the pane in its workspace.');
-        }
-    };
-}
-const captureAuthority = computed(() => mediaAuthority('media.microphone.record'));
-const playbackAuthority = computed(() => mediaAuthority('media.captures.play'));
 const activation = computed(() => activations.get(props.pluginId) ?? null);
 const busy = ref(false);
 const liveUpdating = ref(false);
@@ -826,11 +807,12 @@ async function forwardUiEvent(payload: PortableUiEvent, liveField?: true): Promi
                 :aria-busy="busy || activation.status !== 'active' || !activation.view"
                 data-testid="portable-plugin-view"
             >
-            <PortableUiTree
+            <PortablePaneFrame v-if="surface === 'pane' && activation.status === 'active' && renderNodes.length === 1 && renderNodes[0]?.type === 'pane'"
+                :key="[pluginId,activation.workspaceId,activation.generation,activation.descriptorKey,renderNodes[0].id].join(':')"
+                :plugin-id="pluginId" :target="activation" :node="renderNodes[0]" :title="getPortableClientSource(pluginId)?.descriptor.name ?? pluginId" />
+            <PortableUiTree v-else
                 ref="treeRef"
-                :key="captureAuthority || playbackAuthority ? getPortableClientSource(pluginId)?.descriptor.descriptorKey : pluginId"
-                :capture-authority="captureAuthority"
-                :playback-authority="playbackAuthority"
+                :key="pluginId"
                 :nodes="renderNodes"
                 :store="fieldStore"
                 :retained-dirty-keys="fieldDraft.dirty"

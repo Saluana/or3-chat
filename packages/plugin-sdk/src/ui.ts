@@ -1,3 +1,5 @@
+import type { PortablePane } from './pane';
+export { parsePortablePane, ISOLATED_PANE_FEATURE, type PortablePane, type PaneElement, type PaneMediaEvent } from './pane';
 /**
  * Typed author wrapper for the portable host-rendered UI primitives.
  *
@@ -45,163 +47,6 @@ export interface PortableTextareaField {
  * profile and call `context.features.require()` before rendering them.
  */
 export const PORTABLE_VISUAL_FEATURE = 'or3-portable-visual-v1';
-
-export const PORTABLE_KEYPAD_FEATURE = 'or3-portable-keypad-v2';
-export const PORTABLE_AUDIO_FILES_FEATURE = 'or3-portable-audio-files-v1';
-
-export interface PortableAudioCapture {
-    readonly type: 'audio.capture';
-    readonly id: string;
-    readonly label: string;
-    /** Optional text field in this view that supplies the saved filename. */
-    readonly filenameField?: string;
-    readonly defaultFilename?: string;
-    /** Action fired after a successful Files write. */
-    readonly onSaved?: string;
-    /** 1 second through 5 minutes. */
-    readonly maxDurationMs?: number;
-    /** Review mode lets the user explicitly save or discard the finished take. */
-    readonly saveMode?: 'automatic' | 'review';
-}
-
-export interface PortableAudioPlayer {
-    readonly type: 'audio.player';
-    readonly fileId: string;
-    readonly label: string;
-    readonly description?: string;
-}
-
-/** Validate the same bounded authoring contract in the installed renderer and SDK test host. */
-export function parsePortableAudio(node: Record<string, unknown>): PortableAudioCapture | PortableAudioPlayer {
-    function text(value: unknown, max: number, name: string) {
-        if (typeof value !== 'string' || !value.trim() || value.length > max) throw new Error(`Invalid audio ${name}.`);
-        return value;
-    }
-    function id(value: unknown, name: string) {
-        const key = text(value, 64, name);
-        if (!/^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$/.test(key) || key.startsWith('host.')) throw new Error(`Invalid audio ${name}.`);
-        return key;
-    }
-    const label = text(node.label, 200, 'label');
-    if (node.type === 'audio.player') return {
-        type: 'audio.player', fileId: text(node.fileId, 150, 'file ID'), label,
-        ...(node.description === undefined ? {} : { description: text(node.description, 512, 'description') }),
-    };
-    if (node.type !== 'audio.capture') throw new Error('Unknown audio control.');
-    const maxDurationMs = node.maxDurationMs;
-    if (maxDurationMs !== undefined && (typeof maxDurationMs !== 'number' || !Number.isInteger(maxDurationMs)
-        || maxDurationMs < 1000 || maxDurationMs > 300000)) throw new Error('Audio duration must be 1000–300000 milliseconds.');
-    const saveMode = node.saveMode;
-    if (saveMode !== undefined && saveMode !== 'automatic' && saveMode !== 'review') throw new Error('Invalid audio save mode.');
-    return {
-        type: 'audio.capture', id: id(node.id, 'capture ID'), label,
-        ...(typeof maxDurationMs === 'number' ? { maxDurationMs } : {}),
-        ...(saveMode === undefined ? {} : { saveMode }),
-        ...(node.filenameField === undefined ? {} : { filenameField: id(node.filenameField, 'filename field') }),
-        ...(node.onSaved === undefined ? {} : { onSaved: id(node.onSaved, 'saved action') }),
-        ...(node.defaultFilename === undefined ? {} : { defaultFilename: text(node.defaultFilename, 100, 'default filename') }),
-    };
-}
-
-export interface PortableKey {
-    readonly text: string;
-    readonly label: string;
-    readonly insert?: string;
-    readonly edit?: 'clear' | 'backspace' | 'submit';
-    readonly tone?: 'accent' | 'utility';
-    /** Insert after the selected text and keep the caret between both strings. */
-    readonly suffix?: string;
-    /** Optional KeyboardEvent.key binding while focus is inside this keypad. */
-    readonly shortcut?: string;
-}
-
-export interface PortableKeypad {
-    readonly type: 'keypad';
-    readonly id: string;
-    readonly label: string;
-    readonly value?: string;
-    readonly inputLabel: string;
-    readonly placeholder?: string;
-    readonly maxLength?: number;
-    /** Optional readout, separate from the editable value. */
-    readonly result?: string;
-    readonly copyable?: boolean;
-    readonly error?: string;
-    /** On the first insertion after submit, start fresh. Listed insertions use the supplied prefix. */
-    readonly afterSubmit?: { readonly prefix: string; readonly continueWith: readonly string[] };
-    readonly onChange: string;
-    readonly onSubmit: string;
-    readonly columns: number;
-    readonly keys: readonly PortableKey[];
-    readonly extra?: { readonly primaryLabel: string; readonly label: string; readonly keys: readonly PortableKey[] };
-    readonly option?: { readonly text: string; readonly label: string; readonly action: string };
-}
-
-/** Parse publisher data once for both host rendering and the portable test host. */
-export function parsePortableKeypad(node: Record<string, unknown>): PortableKeypad {
-    function text(value: unknown, length: number, field: string): string {
-        if (typeof value !== 'string' || value.length > length) throw new Error(`Invalid keypad ${field}.`);
-        return value;
-    }
-    function id(value: unknown): string {
-        if (typeof value !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,63}$/.test(value) || value.startsWith('host.')) {
-            throw new Error('Invalid keypad identifier or action.');
-        }
-        return value;
-    }
-    function record(value: unknown): Record<string, unknown> {
-        if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid keypad control.');
-        return value as Record<string, unknown>;
-    }
-    function keys(value: unknown, max: number): PortableKey[] {
-        if (!Array.isArray(value) || !value.length || value.length > max) throw new Error('Invalid keypad key count.');
-        return value.map(raw => {
-            const key = record(raw);
-            const face = { text: text(key.text, 16, 'key text'), label: text(key.label, 96, 'key label') };
-            if (!face.text.trim() || !face.label.trim()) throw new Error('A keypad key needs a label.');
-            const tone = key.tone;
-            if (tone !== undefined && tone !== 'accent' && tone !== 'utility') throw new Error('Invalid keypad key tone.');
-            if (key.shortcut !== undefined && key.shortcut !== 'Escape' && (typeof key.shortcut !== 'string' ||
-                key.shortcut.length !== 1 || /[\s\u0000-\u001f\u007f]/u.test(key.shortcut))) throw new Error('Invalid keypad shortcut.');
-            const shortcut = key.shortcut === undefined ? {} : { shortcut: key.shortcut };
-            const styled: PortableKey = { ...face, ...(tone ? { tone } : {}), ...shortcut };
-            if (key.insert !== undefined && key.edit === undefined && key.insert !== '') {
-                return { ...styled, insert: text(key.insert, 24, 'insertion'),
-                    ...(key.suffix === undefined ? {} : { suffix: text(key.suffix, 24, 'insertion suffix') }) };
-            }
-            if (key.insert === undefined && key.suffix === undefined && (key.edit === 'clear' || key.edit === 'backspace' || key.edit === 'submit')) {
-                return { ...styled, edit: key.edit };
-            }
-            throw new Error('Each keypad key needs one edit or insertion.');
-        });
-    }
-    const columns = node.columns;
-    if (typeof columns !== 'number' || !Number.isInteger(columns) || columns < 2 || columns > 6) throw new Error('Invalid keypad columns.');
-    const extra = node.extra === undefined ? undefined : record(node.extra);
-    const option = node.option === undefined ? undefined : record(node.option);
-    const maxLength = node.maxLength ?? 4096;
-    if (typeof maxLength !== 'number' || !Number.isInteger(maxLength) || maxLength < 1 || maxLength > 4096)
-        throw new Error('Invalid keypad input length.');
-    if (node.copyable !== undefined && typeof node.copyable !== 'boolean') throw new Error('Invalid keypad copy option.');
-    const after = node.afterSubmit === undefined ? undefined : record(node.afterSubmit);
-    let afterSubmit: PortableKeypad['afterSubmit'];
-    if (after) {
-        if (!Array.isArray(after.continueWith) || after.continueWith.length > 64) throw new Error('Invalid keypad continuation list.');
-        afterSubmit = { prefix: text(after.prefix, maxLength, 'continuation prefix'),
-            continueWith: after.continueWith.map(value => text(value, 24, 'continuation')) };
-    }
-    return { type: 'keypad', id: id(node.id), label: text(node.label, 96, 'label'), columns,
-        keys: keys(node.keys, 36), inputLabel: text(node.inputLabel, 96, 'input label'), maxLength,
-        ...(node.placeholder === undefined ? {} : { placeholder: text(node.placeholder, 160, 'placeholder') }),
-        ...(node.result === undefined ? {} : { result: text(node.result, 160, 'result') }),
-        ...(node.copyable === undefined ? {} : { copyable: node.copyable }),
-        ...(afterSubmit ? { afterSubmit } : {}), onChange: id(node.onChange), onSubmit: id(node.onSubmit),
-        ...(node.value === undefined ? {} : { value: text(node.value, maxLength, 'value') }),
-        ...(node.error === undefined ? {} : { error: text(node.error, 180, 'error') }),
-        ...(extra ? { extra: { primaryLabel: text(extra.primaryLabel, 96, 'primary label'), label: text(extra.label, 96, 'extra label'), keys: keys(extra.keys, 24) } } : {}),
-        ...(option ? { option: { text: text(option.text, 16, 'option text'), label: text(option.label, 96, 'option label'), action: id(option.action) } } : {}),
-    };
-}
 
 /** A 6-digit sRGB hex color such as `#3366cc`. The host rejects anything else. */
 export type PortableHexColor = string;
@@ -446,9 +291,7 @@ export type PortableUiNode =
           readonly ordered?: boolean;
       }
     | { readonly type: 'result'; readonly label: string; readonly text: string }
-    | PortableKeypad
-    | PortableAudioCapture
-    | PortableAudioPlayer
+    | PortablePane
     | PortableSwatch
     | PortableGradient
     | PortableShadow
@@ -472,9 +315,7 @@ export function definePortableUi(view: PortableUiView): PortableUiView {
 }
 
 export const ui = {
-    keypad: (options: Omit<PortableKeypad, 'type'>): PortableKeypad => ({ type: 'keypad', ...options }),
-    audioCapture: (options: Omit<PortableAudioCapture, 'type'>): PortableAudioCapture => ({ ...options, type: 'audio.capture' }),
-    audioPlayer: (options: Omit<PortableAudioPlayer, 'type'>): PortableAudioPlayer => ({ ...options, type: 'audio.player' }),
+    pane: (options: Omit<PortablePane, 'type'>): PortablePane => ({ ...options, type: 'pane' }),
     text: (text: string): PortableUiNode => ({ type: 'text', text }),
     heading: (
         text: string,

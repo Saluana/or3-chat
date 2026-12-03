@@ -1,4 +1,4 @@
-import { parsePortableAudio, parsePortableKeypad } from './ui';
+import { parsePortablePane } from './ui';
 import { parsePortableCaptureQuery } from './portable-media';
 import { notifyPluginListener } from './context-utils';
 import { getStoreMethodGrant } from './portable-store-grants';
@@ -1769,9 +1769,10 @@ export function assertValidPortableTestView(view: PortableUiView, source: string
                 }
                 break;
             }
-            case 'audio.capture':
-            case 'audio.player': parsePortableAudio(node); break;
-            case 'keypad': parsePortableKeypad(node); break;
+            case 'pane':
+                if (depth !== 1 || view.nodes.length !== 1 || node !== view.nodes[0] || source === 'contribute') fail('A pane must be the only root node in its view.');
+                parsePortablePane(node);
+                break;
             case 'swatch':
                 hexColor(node.color, 'swatch.color');
                 boundedString(node.label, 'swatch.label', 256);

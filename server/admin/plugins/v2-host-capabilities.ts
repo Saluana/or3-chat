@@ -82,13 +82,13 @@ export const OR3_PLUGIN_V2_GRANT_REGISTRY: readonly Or3PluginV2GrantQualificatio
         },
         { grant: 'media.microphone.record', status: 'qualified', trustModes: ['isolated-client'],
             reviewDescription: TRUSTED_PLUGIN_GRANT_DESCRIPTIONS['media.microphone.record'],
-            registration: { kind: 'adapter', module: 'app/components/plugins/PortableAudioCapture.vue', exportName: 'default' } },
+            registration: { kind: 'adapter', module: 'app/composables/plugins/portable-pane-media.ts', exportName: 'createPaneMedia' } },
         { grant: 'media.captures.metadata.read', status: 'qualified', trustModes: ['isolated-client'],
             reviewDescription: TRUSTED_PLUGIN_GRANT_DESCRIPTIONS['media.captures.metadata.read'],
             registration: { kind: 'rpc', methods: sdkMethodsForGrant('media.captures.metadata.read') } },
         { grant: 'media.captures.play', status: 'qualified', trustModes: ['isolated-client'],
             reviewDescription: TRUSTED_PLUGIN_GRANT_DESCRIPTIONS['media.captures.play'],
-            registration: { kind: 'adapter', module: 'app/composables/plugins/portable-recordings.ts', exportName: 'readRecordingAudio' } },
+            registration: { kind: 'adapter', module: 'app/composables/plugins/portable-pane-media.ts', exportName: 'createPaneMedia' } },
         { grant: 'tools.register.client', status: 'qualified', registration: {kind: 'test', id: 'portable-tools.workspace-grant-and-teardown'} },
         ...(['dashboard', 'command-palette'] as const).map((slot) => ({
             grant: `ui.${slot}.register`,
@@ -230,7 +230,7 @@ export const OR3_PLUGIN_V2_HOST_CAPABILITIES: PluginV2HostCapabilities = Object.
     supportedTrustModes: Object.freeze(['trusted-host', 'isolated-client'] as const),
     supportedGrants: Object.freeze(qualifiedGrants),
     grantTrustModes: Object.freeze(grantTrustModes),
-    supportedFeatures: Object.freeze(['or3-portable-client-v1', 'or3-portable-workspace-v1', 'or3-portable-visual-v1', 'or3-portable-keypad-v2', 'or3-portable-audio-files-v1', 'or3-trusted-ui-kit-v1', 'or3-trusted-host-v2', 'or3-trusted-chat-records-v1', 'or3-trusted-chat-origin-v1', 'or3-workspace-files-v1']),
+    supportedFeatures: Object.freeze(['or3-portable-client-v1', 'or3-portable-workspace-v1', 'or3-portable-visual-v1', 'or3-isolated-pane-v1', 'or3-trusted-ui-kit-v1', 'or3-trusted-host-v2', 'or3-trusted-chat-records-v1', 'or3-trusted-chat-origin-v1', 'or3-workspace-files-v1']),
 });
 
 /**
