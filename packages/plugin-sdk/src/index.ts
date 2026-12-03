@@ -137,8 +137,10 @@ export type {
     PluginSecretRecord,
     PluginSecretValidation,
 } from './secret-schema';
-export { definePortableUi, PORTABLE_VISUAL_FEATURE, ui } from './ui';
+export { definePortableUi, parsePortableKeypad, PORTABLE_AUDIO_RECORDER_FEATURE, PORTABLE_KEYPAD_FEATURE, PORTABLE_VISUAL_FEATURE, ui } from './ui';
 export type {
+    PortableKey,
+    PortableKeypad,
     PortableBadge,
     PortableButton,
     PortableColorField,

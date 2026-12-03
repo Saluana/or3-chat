@@ -16,7 +16,7 @@ import type { FileMeta } from '~/db/schema';
 import { FileOriginalUnavailableError, parseFileHashes } from '~/db/files-util';
 import { getWriteTxTableNames } from '~/db/util';
 import { FILE_CATALOG_POST_TYPE, isVisibleWorkspaceItem } from '~~/shared/posts/workspace-item';
-import { classifyFileBlob } from '~~/shared/files/file-kind';
+import { chatAudioFormat, classifyFileBlob } from '~~/shared/files/file-kind';
 
 const DEFAULT_MAX_FILE_SIZE_BYTES = 20 * 1024 * 1024;
 
@@ -38,16 +38,24 @@ export function getMaxFileBytes(): number {
     return DEFAULT_MAX_FILE_SIZE_BYTES;
 }
 
-export function classifyKind(mime: string): 'image' | 'pdf' | null {
+export type ChatAttachmentKind = 'image' | 'pdf' | 'audio';
+
+export function storedChatAttachmentKind(meta: FileMeta): ChatAttachmentKind | null {
+    const kind = resolveStoredFileKind(meta);
+    return kind === 'file' ? (chatAudioFormat(meta.mime_type) ? 'audio' : null) : kind;
+}
+
+export function classifyKind(mime: string): ChatAttachmentKind | null {
     if (mime.startsWith('image/')) return 'image';
     if (mime === 'application/pdf') return 'pdf';
+    if (chatAudioFormat(mime)) return 'audio';
     return null;
 }
 
 export function validateFile(
     file: File
 ):
-    | { ok: true; kind: 'image' | 'pdf' }
+    | { ok: true; kind: ChatAttachmentKind }
     | { ok: false; code: 'ERR_FILE_VALIDATION'; message: string } {
     const mime = file.type || '';
     const kind = classifyKind(mime);
@@ -94,7 +102,7 @@ export interface StoredAttachmentReference {
     hash?: string;
     workspaceId: string;
     generation: number;
-    kind?: 'image' | 'pdf';
+    kind?: ChatAttachmentKind;
 }
 
 const preparedStoredAttachment = Symbol('preparedStoredAttachment');
@@ -117,11 +125,11 @@ async function assertStoredAttachment(stored: StoredAttachment): Promise<FileMet
     const post = await scope.db.posts.get(reference.id);
     const meta = await scope.db.file_meta.get(stored.meta.hash);
     scope.assertCurrent('write');
-    const kind = meta && resolveStoredFileKind(meta);
+    const kind = meta && storedChatAttachmentKind(meta);
     if (!post || post.postType !== FILE_CATALOG_POST_TYPE || !isVisibleWorkspaceItem(post)
         || parseFileHashes(post.file_hashes).join() !== stored.meta.hash
         || (reference.hash && reference.hash !== stored.meta.hash)
-        || !meta || meta.deleted || kind !== stored.meta.kind || meta.mime_type !== stored.meta.mime_type
+        || !meta || meta.deleted || kind !== storedChatAttachmentKind(stored.meta) || meta.mime_type !== stored.meta.mime_type
         || meta.size_bytes !== stored.meta.size_bytes || stored.file.size !== meta.size_bytes)
         throw new Error('That saved file is unavailable or has changed.');
     return meta;
@@ -146,10 +154,10 @@ export async function loadStoredAttachment(input: StoredAttachmentSource, owner:
     const hash = parseFileHashes((source.row as { file_hashes?: string | null }).file_hashes)[0];
     const meta = hash ? await scope.db.file_meta.get(hash) : undefined;
     scope.assertCurrent('write'); owner.assertCurrent();
-    const kind = meta && resolveStoredFileKind(meta);
-    if (!meta || meta.deleted || (kind !== 'image' && kind !== 'pdf')
+    const kind = meta && storedChatAttachmentKind(meta);
+    if (!meta || meta.deleted || !kind
         || (reference.hash && reference.hash !== meta.hash) || (reference.kind && reference.kind !== kind))
-        throw new Error('This file is not a supported image or PDF.');
+        throw new Error('This file is not a supported image, PDF or audio file.');
     const blob = await getFileBlob(meta.hash, scope.db, {
         localOnly: typeof navigator !== 'undefined' && navigator.onLine === false,
     });
@@ -157,9 +165,9 @@ export async function loadStoredAttachment(input: StoredAttachmentSource, owner:
     if (!blob) throw new FileOriginalUnavailableError();
     const file = new File([blob], meta.name, { type: meta.mime_type });
     const classification = await classifyFileBlob(file);
-    if (classification.kind !== kind) throw new Error('This file is not a supported image or PDF.');
+    if (classification.kind !== (kind === 'audio' ? 'file' : kind)) throw new Error('This file is not a supported image, PDF or audio file.');
     const stored: StoredAttachment = {
-        [preparedStoredAttachment]: true, reference: { ...reference }, scope, file, meta: { ...meta, kind },
+        [preparedStoredAttachment]: true, reference: { ...reference }, scope, file, meta,
     };
     await assertStoredAttachment(stored); owner.assertCurrent();
     return stored;
@@ -230,7 +238,7 @@ export async function persistAttachment(att: AttachmentLike, owner?: AttachmentI
             name: att.name,
             mime: att.mime || att.file.type || '',
             size: att.file.size,
-            kind: (att.kind === 'pdf' ? 'pdf' : 'image') as 'image' | 'pdf',
+            kind: att.kind === 'audio' ? 'file' : att.kind === 'pdf' ? 'pdf' : 'image',
         };
 
         const filtered = await hooks.applyFilters(
@@ -260,8 +268,9 @@ export async function persistAttachment(att: AttachmentLike, owner?: AttachmentI
         try {
             assertLocalOrigin();
             scope?.assertCurrent('write');
-            if (meta.kind !== 'image' && meta.kind !== 'pdf') {
-                throw err('ERR_FILE_VALIDATION', 'This file is not a supported image or PDF.', {
+            const chatKind = storedChatAttachmentKind(meta);
+            if (!chatKind) {
+                throw err('ERR_FILE_VALIDATION', 'This file is not a supported image, PDF or audio file.', {
                     tags: { domain: 'files', stage: 'persist', name: att.name },
                 });
             }
@@ -281,7 +290,7 @@ export async function persistAttachment(att: AttachmentLike, owner?: AttachmentI
             att.meta = meta;
             att.name = created ? meta.name : filtered.name;
             att.mime = meta.mime_type;
-            att.kind = meta.kind;
+            att.kind = chatKind;
             att.error = undefined;
             att.status = 'ready';
         } catch (error) {

@@ -286,3 +286,7 @@ SPDX identifier or expression. Reviewed marketplace releases require it; the
 host must not infer it from the presence of a LICENSE file.
 
 Portable plugins can declare `libraryCategory` in their V2 manifest to group their installed tools in the workspace plugin library. Supported values are `design`, `data`, `developer`, `text`, `utilities`, `business`, `social`, and `other`. Omitting it places the tool in Other. The marketplace listing keeps its own category.
+
+### Keypads and audio recorders
+
+Declare the required feature in the portable profile. `or3-portable-keypad-v1` enables `ui.keypad(options)` with keyboard and touch input. `or3-portable-audio-recorder-v1` enables `ui.audioRecorder()` for a user-initiated microphone capture into workspace Files. Request `media.microphone.record` for the recorder and `recordings.metadata.read` for a tool marked `recordingMetadata: true`. Set `requiresChatOptIn: true` on tools that need an explicit per-chat selection. See [the authoring guide](../../public/_documentation/plugins/add-features.md#keypads-and-microphone-recording).

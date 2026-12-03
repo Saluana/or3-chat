@@ -80,6 +80,12 @@ export const OR3_PLUGIN_V2_GRANT_REGISTRY: readonly Or3PluginV2GrantQualificatio
             reviewDescription:
                 TRUSTED_PLUGIN_GRANT_DESCRIPTIONS['chat.tool.card.embed'],
         },
+        { grant: 'media.microphone.record', status: 'qualified', trustModes: ['isolated-client'],
+            reviewDescription: TRUSTED_PLUGIN_GRANT_DESCRIPTIONS['media.microphone.record'],
+            registration: { kind: 'adapter', module: 'app/components/plugins/PortableAudioRecorder.vue', exportName: 'default' } },
+        { grant: 'recordings.metadata.read', status: 'qualified', trustModes: ['isolated-client'],
+            reviewDescription: TRUSTED_PLUGIN_GRANT_DESCRIPTIONS['recordings.metadata.read'],
+            registration: { kind: 'adapter', module: 'app/composables/plugins/portable-recordings.ts', exportName: 'listRecordings' } },
         { grant: 'tools.register.client', status: 'qualified', registration: {kind: 'test', id: 'portable-tools.workspace-grant-and-teardown'} },
         ...(['dashboard', 'command-palette'] as const).map((slot) => ({
             grant: `ui.${slot}.register`,
@@ -221,7 +227,7 @@ export const OR3_PLUGIN_V2_HOST_CAPABILITIES: PluginV2HostCapabilities = Object.
     supportedTrustModes: Object.freeze(['trusted-host', 'isolated-client'] as const),
     supportedGrants: Object.freeze(qualifiedGrants),
     grantTrustModes: Object.freeze(grantTrustModes),
-    supportedFeatures: Object.freeze(['or3-portable-client-v1', 'or3-portable-workspace-v1', 'or3-portable-visual-v1', 'or3-trusted-ui-kit-v1', 'or3-trusted-host-v2', 'or3-trusted-chat-records-v1', 'or3-trusted-chat-origin-v1', 'or3-workspace-files-v1']),
+    supportedFeatures: Object.freeze(['or3-portable-client-v1', 'or3-portable-workspace-v1', 'or3-portable-visual-v1', 'or3-portable-keypad-v1', 'or3-portable-audio-recorder-v1', 'or3-trusted-ui-kit-v1', 'or3-trusted-host-v2', 'or3-trusted-chat-records-v1', 'or3-trusted-chat-origin-v1', 'or3-workspace-files-v1']),
 });
 
 /**

@@ -35,7 +35,7 @@ import { parseFileHashes } from '~/db/files-util';
 import { captureChatMediaScope } from '~/utils/chat/media-scope';
 import { waitForToolResultSync } from '~/utils/chat/tool-result-sync';
 import { fetchBoundedBlob } from '~/utils/fetch-bounded-blob';
-import { isSupportedRasterMimeType } from '~~/shared/files/file-kind';
+import { chatAudioFormat, isSupportedRasterMimeType } from '~~/shared/files/file-kind';
 
 /**
  * Purpose:
@@ -82,7 +82,8 @@ export interface ORContentPartFile {
 export type ORContentPart =
     | ORContentPartText
     | ORContentPartImageUrl
-    | ORContentPartFile;
+    | ORContentPartFile
+    | { type: 'input_audio'; input_audio: { data: string; format: 'wav' | 'mp3' } };
 
 /**
  * Purpose:
@@ -421,6 +422,8 @@ export interface BuildOptions {
      * become a short text note instead of parts the provider would reject.
      */
     acceptsImageInput?: boolean;
+    /** Only send samples when the selected model advertises audio input. */
+    acceptsAudioInput?: boolean;
     signal?: AbortSignal;
     debug?: boolean; // verbose logging
 }
@@ -589,10 +592,36 @@ export async function buildOpenRouterMessages(
 ): Promise<ORMessage[]> {
     const media: MediaHydration = { scope: captureChatMediaScope(undefined, opts.signal), signal: opts.signal, cache: new Map() };
     media.scope.assertCurrent();
+    // Stored user turns retain hashes after the transient attachment parts are gone.
+    // Classify them before the image limit so recordings never displace a photo.
+    const prepared = [];
+    for (const message of messages) {
+        if (message.role !== 'user' || !message.file_hashes) {
+            prepared.push(message);
+            continue;
+        }
+        const content: ChatContentPart[] = typeof message.content === 'string'
+            ? [{ type: 'text', text: message.content }] : [...(message.content ?? [])];
+        const files = new Set(content.filter(part => part.type === 'file').map(part => part.data));
+        const candidates: string[] = [];
+        for (const hash of new Set(parseFileHashes(message.file_hashes))) {
+            if (files.has(hash)) continue;
+            if (/^(https?:|data:|blob:)/i.test(hash)) { candidates.push(hash); continue; }
+            const { getFileMeta } = await getFilesMod();
+            const meta = await getFileMeta(hash, media.scope.db);
+            media.scope.assertCurrent();
+            if (meta && !meta.deleted && chatAudioFormat(meta.mime_type)) {
+                content.push({ type: 'file', data: hash, mediaType: meta.mime_type, name: meta.name });
+            } else if (!meta || meta.deleted || meta.kind === 'image') {
+                candidates.push(hash);
+            }
+        }
+        prepared.push({ ...message, content, file_hashes: JSON.stringify(candidates) });
+    }
     const acceptsImages = opts.acceptsImageInput !== false;
     // A text-only model gets a note for every omitted image, not just the
     // newest ones a vision model would receive.
-    const { selected, inlineImageCandidates } = await selectOpenRouterImageCandidates(messages,
+    const { selected, inlineImageCandidates } = await selectOpenRouterImageCandidates(prepared,
         acceptsImages ? opts : { ...opts, maxImageInputs: Number.POSITIVE_INFINITY });
     media.scope.assertCurrent();
 
@@ -606,8 +635,8 @@ export async function buildOpenRouterMessages(
 
     // Build ORMessage array preserving original order
     const orMessages: ORMessage[] = [];
-    for (let i = 0; i < messages.length; i++) {
-        const m = messages[i];
+    for (let i = 0; i < prepared.length; i++) {
+        const m = prepared[i];
         if (!m) continue;
         const toolText = async (text: string) => {
             if (m.role !== 'tool' || !parseToolResultArtifact(text)) return text;
@@ -620,61 +649,71 @@ export async function buildOpenRouterMessages(
         };
         const parts: ORContentPart[] = [];
         let hasTextPart = false;
-        if (Array.isArray(m.content)) {
-            for (const part of m.content) {
-                if (part.type === 'text') {
-                    parts.push({ type: 'text', text: await toolText(part.text || '') });
-                    hasTextPart = true;
+        const content: readonly ChatContentPart[] = typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : (m.content ?? []);
+        for (const part of content) {
+            if (part.type === 'text') {
+                parts.push({ type: 'text', text: await toolText(part.text || '') });
+                hasTextPart = true;
+                continue;
+            }
+            if (part.type === 'file') {
+                const mediaType =
+                    part.mediaType ||
+                    part.mime ||
+                    'application/octet-stream';
+                const isPdf = mediaType === 'application/pdf';
+                const filename =
+                    part.filename ||
+                    part.name ||
+                    (isPdf ? 'document.pdf' : 'file');
+                const audioFormat = chatAudioFormat(mediaType);
+                if (mediaType.startsWith('audio/') && (!audioFormat || !opts.acceptsAudioInput)) {
+                    parts.push({ type: 'text', text: `[Audio attachment: ${filename}. Audio was not sent to this model.]` });
                     continue;
                 }
-                if (part.type === 'file') {
-                    const mediaType =
-                        part.mediaType ||
-                        part.mime ||
-                        'application/octet-stream';
-                    const isPdf = mediaType === 'application/pdf';
-                    const filename =
-                        part.filename ||
-                        part.name ||
-                        (isPdf ? 'document.pdf' : 'file');
-                    let fileData = await hydrateFileData(
-                        part.data,
-                        mediaType,
-                        filename,
-                        i,
-                        media
-                    );
-                    if (
-                        isPdf &&
-                        !fileData.startsWith('data:application/pdf')
-                    ) {
-                        // Normalize pdf data URL mime prefix if possible
-                        if (fileData.startsWith('data:')) {
-                            fileData = fileData.replace(
-                                /^data:[^;]+/,
-                                'data:application/pdf'
-                            );
-                        }
+                let fileData = await hydrateFileData(
+                    part.data,
+                    mediaType,
+                    filename,
+                    i,
+                    media
+                );
+                if (audioFormat) {
+                    const comma = fileData.indexOf(',');
+                    const prefix = /^data:([^;,]+);base64$/i.exec(fileData.slice(0, comma));
+                    if (!prefix || chatAudioFormat(prefix[1]) !== audioFormat || !hasUsableDataUrl(fileData)) {
+                        throw new AttachmentHydrationError({ filename, messageIndex: i, reason: 'invalid' });
                     }
-                    if (/^data:|^https?:/i.test(fileData)) {
-                        parts.push({
-                            type: 'file',
-                            file: { filename, file_data: fileData },
-                        });
-                    } else {
-                        // `hydrateFileData` should already reject this case;
-                        // keep a typed guard if a future ref type is added.
-                        throw new AttachmentHydrationError({
-                            filename,
-                            messageIndex: i,
-                            reason: 'unsupported',
-                        });
+                    parts.push({ type: 'input_audio', input_audio: { format: audioFormat, data: fileData.slice(comma + 1) } });
+                    continue;
+                }
+                if (
+                    isPdf &&
+                    !fileData.startsWith('data:application/pdf')
+                ) {
+                    // Normalize pdf data URL mime prefix if possible
+                    if (fileData.startsWith('data:')) {
+                        fileData = fileData.replace(
+                            /^data:[^;]+/,
+                            'data:application/pdf'
+                        );
                     }
                 }
+                if (/^data:|^https?:/i.test(fileData)) {
+                    parts.push({
+                        type: 'file',
+                        file: { filename, file_data: fileData },
+                    });
+                } else {
+                    // `hydrateFileData` should already reject this case;
+                    // keep a typed guard if a future ref type is added.
+                    throw new AttachmentHydrationError({
+                        filename,
+                        messageIndex: i,
+                        reason: 'unsupported',
+                    });
+                }
             }
-        } else if (typeof m.content === 'string') {
-            parts.push({ type: 'text', text: await toolText(m.content) });
-            hasTextPart = true;
         }
         if (!hasTextPart) {
             parts.push({ type: 'text', text: '' });

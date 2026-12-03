@@ -1298,7 +1298,7 @@ type UploadedImage = {
     status: 'pending' | 'ready' | 'error';
     error?: string;
     mime: string;
-    kind: 'image' | 'pdf';
+    kind: 'image' | 'pdf' | 'audio';
 };
 
 type ChatInputSendPayload = {

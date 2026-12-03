@@ -47,6 +47,8 @@ export type PluginGrant =
     | 'activity.register'
     | 'documents.read'
     | 'documents.write'
+    | 'media.microphone.record'
+    | 'recordings.metadata.read'
     | 'tools.register.client'
     | 'tools.register.server'
     | 'tools.model.register'

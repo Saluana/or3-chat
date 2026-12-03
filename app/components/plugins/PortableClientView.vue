@@ -32,7 +32,7 @@ import {
     type PreparedHostAction,
 } from '~/composables/plugins/usePortableHostActions';
 import { getDocumentInDb } from '~/db/documents';
-import { getWorkspaceDb } from '~/db/client';
+import { getActiveWorkspaceId, getWorkspaceDb } from '~/db/client';
 import {
     HOST_ACTIONS,
     HOST_ACTION_LABELS,
@@ -58,6 +58,22 @@ const toast = useToast();
 const route = useRoute();
 const activations = usePortableActivations();
 const hostActions = usePortableHostActions();
+// The microphone belongs to the visible pane. A routine worker restart can
+// keep the same pane, while source replacement and workspace switches revoke it.
+const recorderAuthority = computed(() => {
+    const pluginId = props.pluginId;
+    const source = getPortableClientSource(pluginId);
+    if (props.surface !== 'pane' || !source?.descriptor.effectiveGrants?.includes('media.microphone.record')) return;
+    return () => {
+        const current = getPortableClientSource(pluginId);
+        if (firstActionCancelled || props.pluginId !== pluginId || !current
+            || current.workspaceId !== (getActiveWorkspaceId() ?? 'local') || current.workspaceId !== source.workspaceId
+            || current.descriptor.descriptorKey !== source.descriptor.descriptorKey
+            || !current.descriptor.effectiveGrants.includes('media.microphone.record')) {
+            throw new Error('Microphone access changed. Reopen the recorder in its workspace.');
+        }
+    };
+});
 const activation = computed(() => activations.get(props.pluginId) ?? null);
 const busy = ref(false);
 const liveUpdating = ref(false);
@@ -808,7 +824,8 @@ async function forwardUiEvent(payload: PortableUiEvent, liveField?: true): Promi
             >
             <PortableUiTree
                 ref="treeRef"
-                :key="pluginId"
+                :key="recorderAuthority ? getPortableClientSource(pluginId)?.descriptor.descriptorKey : pluginId"
+                :recorder-authority="recorderAuthority"
                 :nodes="renderNodes"
                 :store="fieldStore"
                 :retained-dirty-keys="fieldDraft.dirty"

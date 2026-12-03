@@ -67,7 +67,7 @@ A `BuildImageCandidate` has `hash`, `role`, and `messageIndex`. Policies apply t
 
 ## Attachment hydration
 
-Local hashes load file metadata and blobs. Only metadata classified as an image with a supported raster MIME becomes an image part. Generic files with image-looking MIME remain files. Non-image hashes are excluded from image candidates; their content must be represented by file parts.
+Local hashes load file metadata and blobs. Only metadata classified as an image with a supported raster MIME becomes an image part. Generic files with image-looking MIME remain files. Non-image hashes are excluded from image candidates. Saved user audio is reconstructed from its workspace file hash.
 
 Supported raster data URLs can pass through after validation. Image-like remote URLs are fetched and checked by response MIME. Remote/blob fetch hydration has an eight-second timeout and a 5 MiB blob-size cap; failures do not produce a usable image. Local hash and binary hydration do not use that remote-fetch cap. Base64 encoding increases payload size, so upstream file/request limits still matter.
 
@@ -80,3 +80,9 @@ Hydrated references are cached in memory for the current workspace-scoped messag
 Attachment preparation can throw `AttachmentHydrationError` with `code: 'ATTACHMENT_HYDRATION_FAILED'`, `messageIndex`, optional filename, and a reason: `missing`, `unsupported`, `unavailable`, `invalid`, or `not-image`. It does **not** silently drop an attachment that failed hydration and proceed with a changed request.
 
 The native composer shows **Attachment could not be read** if preparation fails and keeps the draft text and attachments. The shared error code is `ERR_ATTACHMENT_HYDRATION_FAILED` and the notice guides the user to remove or reattach the file. See `app/core/auth/openrouter-build.ts` for the source contracts and [chat types](/documentation/types/chat-types) for internal message shapes.
+
+## Audio input
+
+Attach a WAV or MP3 in the composer, or select **Ask in chat** on its Files entry. The model catalog must list `audio` under `architecture.input_modalities`. For an eligible model the builder sends an `input_audio` part containing the original base64 samples and the `wav` or `mp3` format. This works for a recorded WAV and for a supported audio file imported separately. Text remains the default output modality.
+
+When a draft contains audio, the composer prompts for a compatible model. If chat history containing a recording is replayed to a text-only model, OR3 includes a short filename notice and keeps the recording in Files. An unavailable original fails preparation for an audio-capable model so the user can recover the file or remove the attachment.

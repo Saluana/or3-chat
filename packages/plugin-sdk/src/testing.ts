@@ -1,3 +1,4 @@
+import { parsePortableKeypad } from './ui';
 import { notifyPluginListener } from './context-utils';
 import { getStoreMethodGrant } from './portable-store-grants';
 import type {
@@ -1765,6 +1766,8 @@ export function assertValidPortableTestView(view: PortableUiView, source: string
                 }
                 break;
             }
+            case 'audio.recorder': break;
+            case 'keypad': parsePortableKeypad(node); break;
             case 'swatch':
                 hexColor(node.color, 'swatch.color');
                 boundedString(node.label, 'swatch.label', 256);

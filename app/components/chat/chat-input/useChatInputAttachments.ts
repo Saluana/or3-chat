@@ -329,8 +329,8 @@ export function useChatInputAttachments(
         reset: resetFileDialog,
     } = useFileDialog({
         accept: options.onTextFile
-            ? 'image/*,application/pdf,.txt,.md,.csv'
-            : 'image/*,application/pdf',
+            ? 'image/*,application/pdf,audio/wav,audio/x-wav,audio/mpeg,.wav,.mp3,.txt,.md,.csv'
+            : 'image/*,application/pdf,audio/wav,audio/x-wav,audio/mpeg,.wav,.mp3',
         multiple: true,
     });
 
@@ -349,7 +349,7 @@ export function useChatInputAttachments(
             types.some(
                 (type) =>
                     type.startsWith('image/') ||
-                    type === 'application/pdf' ||
+                    type === 'application/pdf' || type.startsWith('audio/') ||
                     type === 'Files'
             ),
     });

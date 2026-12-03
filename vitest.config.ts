@@ -93,6 +93,9 @@ export default defineConfig({
                 rootDir,
                 'packages/plugin-sdk/src/host.ts'
             ),
+            '@or3/plugin-sdk/cards/vue': path.resolve(rootDir, 'packages/plugin-sdk/src/cards-vue.ts'),
+            '@or3/plugin-sdk/cards': path.resolve(rootDir, 'packages/plugin-sdk/src/cards.ts'),
+            '@or3/plugin-sdk': path.resolve(rootDir, 'packages/plugin-sdk/src/index.ts'),
             '#imports': path.resolve(rootDir, 'tests/stubs/nuxt-imports.ts'),
             '#build/nuxt-icon-client-bundle': path.resolve(rootDir, 'tests/stubs/nuxt-icon-client-bundle.ts'),
             '#build/or3/bundled-plugin-catalog': path.resolve(

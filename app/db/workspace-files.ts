@@ -90,7 +90,7 @@ async function notify(post: Post, events: readonly PluginFileLifecycle[] = []): 
 
 /** Atomically establish ownership without renaming an existing catalog entry. */
 export async function catalogWorkspaceFile(scope: WorkspaceOperationScope, hash: string,
-    options: { text?: ExtractedText; restore?: boolean; expected?: Post } = {}) {
+    options: { text?: ExtractedText; restore?: boolean; expected?: Post; recordingDurationMs?: number } = {}) {
     scope.assertCurrent('write');
     const id = workspaceFileId(hash);
     const meta = await scope.db.file_meta.get(hash);
@@ -105,7 +105,8 @@ export async function catalogWorkspaceFile(scope: WorkspaceOperationScope, hash:
     const state = workspaceItemMetadata(existing?.meta);
     mergeWorkspaceItemMetadata(existing?.meta, state ?? { version: 1, trashed_at: null });
     const restored = !!existing && (existing.deleted || state?.trashed_at != null) && options.restore === true;
-    if (existing && ((!restored && !options.text) || (existing.deleted && !options.restore))) {
+    const markingRecording = options.recordingDurationMs !== undefined && state?.recording_duration_ms === undefined;
+    if (existing && ((!restored && !options.text && !markingRecording) || (existing.deleted && !options.restore))) {
         await notify(existing);
         scope.assertCurrent();
         return { post: existing, duplicate: true, restored: false };
@@ -113,7 +114,8 @@ export async function catalogWorkspaceFile(scope: WorkspaceOperationScope, hash:
     const text = options.text ?? { text: existing?.content ?? '', coverage: state?.text?.coverage ?? 'none', indexed_bytes: state?.text?.indexed_bytes ?? 0 };
     const post = PostSchema.parse({ ...(existing ?? {}), id, title: existing?.title ?? meta.name,
         postType: FILE_CATALOG_POST_TYPE, content: text.text, file_hashes: JSON.stringify([hash]),
-        meta: mergeWorkspaceItemMetadata(existing?.meta, { version: 1,
+        meta: mergeWorkspaceItemMetadata(existing?.meta, { ...state, version: 1,
+            ...(markingRecording ? { recording_duration_ms: options.recordingDurationMs } : {}),
             trashed_at: restored ? null : state?.trashed_at ?? null,
             text: { coverage: text.coverage, indexed_bytes: text.indexed_bytes } }),
         created_at: existing?.created_at ?? nowSec(), updated_at: nowSec(), deleted: false, clock: nextClock(existing?.clock) });
@@ -149,7 +151,7 @@ export async function catalogWorkspaceFile(scope: WorkspaceOperationScope, hash:
 }
 
 export async function importWorkspaceFile(scope: WorkspaceOperationScope, blob: Blob, name: string,
-    options: { onDirectUpload?(): void } = {}) {
+    options: { onDirectUpload?(): void; recordingDurationMs?: number } = {}) {
     scope.assertCurrent('write');
     if (!name.trim()) throw new Error('Enter a filename.');
     const filtered = await useHooks().applyFilters('files.attach:filter:input', {
@@ -157,6 +159,9 @@ export async function importWorkspaceFile(scope: WorkspaceOperationScope, blob: 
     });
     scope.assertCurrent('write');
     if (filtered === false) throw new Error('File upload was rejected by policy.');
+    if (options.recordingDurationMs !== undefined && filtered.file !== blob) {
+        throw new Error('A file filter changed the recording. The original could not be saved.');
+    }
     blob = filtered.file; name = filtered.name;
     if (!name.trim()) throw new Error('Enter a filename.');
     const text = await extractWorkspaceFileText(blob, name);
@@ -168,7 +173,7 @@ export async function importWorkspaceFile(scope: WorkspaceOperationScope, blob: 
         scope.assertCurrent('write');
         const existing = await scope.db.posts.get(workspaceFileId(meta.hash));
         scope.assertCurrent('write');
-        return await catalogWorkspaceFile(scope, meta.hash, { restore: true, ...(!existing ? { text } : {}) });
+        return await catalogWorkspaceFile(scope, meta.hash, { restore: true, recordingDurationMs: options.recordingDurationMs, ...(!existing ? { text } : {}) });
     } finally { await changeRefCount(meta.hash, -1, scope.db); }
 }
 

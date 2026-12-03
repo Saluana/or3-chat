@@ -47,6 +47,11 @@ async function fingerprintMessages(messages: readonly CountableChatMessage[]): P
             if (part.type === 'image_url') {
                 const image = content.image_url as { url?: string } | undefined;
                 content.image_url = { ...image, url: await reference(image?.url) };
+            } else if (part.type === 'input_audio') {
+                const audio = content.input_audio as { data?: string; format?: string } | undefined;
+                if (audio?.data && !audio.data.startsWith('sha256:')) {
+                    content.input_audio = { ...audio, data: await reference(`data:audio/${audio.format};base64,${audio.data}`) };
+                }
             } else if (part.type === 'file') {
                 const file = content.file as { file_data?: string } | undefined;
                 content.file = { ...file, file_data: await reference(file?.file_data) };

@@ -708,10 +708,10 @@ function fileToDataUrl(file: File) {
 }
 async function addAttachment(file: File) {
     const validation = validateFile(file);
-    if (!validation.ok) {
+    if (!validation.ok || validation.kind === 'audio') {
         toast.add({
             title: 'Could not add file',
-            description: validation.message,
+            description: validation.ok ? 'Choose an image or PDF for this document.' : validation.message,
             color: 'warning',
         });
         return;

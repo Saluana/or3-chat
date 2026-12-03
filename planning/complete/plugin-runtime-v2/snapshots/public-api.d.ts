@@ -4261,6 +4261,8 @@ export interface RegisteredTool {
     available?: (context: ToolAvailabilityContext) => boolean;
     ownerPluginId?: string;
     chatOptInKey?: string;
+    /** Requires this tool to be enabled explicitly in each chat. */
+    requiresChatOptIn?: boolean;
     workflowPolicy?: WorkflowToolRegistrationPolicy;
     timeoutMs?: number;
     /** Removes this exact registration; returns false after replacement/disposal. */
@@ -4281,10 +4283,13 @@ export interface RegisterOptions {
     available?: (context: ToolAvailabilityContext) => boolean;
     /** Host-owned tools that require a positive chat grant independent of the master switch. */
     chatOptInKey?: string;
+    /** Requires this tool to be enabled explicitly in each chat. */
+    requiresChatOptIn?: boolean;
     workflowPolicy?: WorkflowToolRegistrationPolicy;
     /** Host-owned long-running tools may opt into a longer bounded timeout. */
     timeoutMs?: number;
 }
+export declare function isChatToolSelected(tool: RegisteredTool, preferences: ChatToolPreferences): boolean;
 /**
  * `ToolRegistryState`
  *

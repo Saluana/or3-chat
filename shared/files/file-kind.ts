@@ -27,6 +27,17 @@ export const SUPPORTED_RASTER_MIME_TYPES = [
 export type SupportedRasterMimeType =
   (typeof SUPPORTED_RASTER_MIME_TYPES)[number];
 
+/** Chat sends the original audio bytes in the provider's native input_audio part. */
+export function chatAudioFormat(mime?: string | null): 'wav' | 'mp3' | undefined {
+  switch (mime?.toLowerCase().trim()) {
+    case 'audio/wav':
+    case 'audio/wave':
+    case 'audio/x-wav': return 'wav';
+    case 'audio/mpeg':
+    case 'audio/mp3': return 'mp3';
+  }
+}
+
 export const DEFAULT_FILE_MIME_TYPE = "application/octet-stream";
 
 const RASTER_HEADER_BYTES = 12;

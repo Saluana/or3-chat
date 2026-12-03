@@ -49,6 +49,7 @@ export const DEFAULT_STORAGE_ALLOWED_MIME_TYPES = [
     'image/gif',
     'image/webp',
     'application/pdf',
+    'audio/wav', 'audio/x-wav', 'audio/wave', 'audio/mpeg', 'audio/mp3',
     'text/plain',
     'text/markdown',
     // Project knowledge accepts these; without them their originals never upload.

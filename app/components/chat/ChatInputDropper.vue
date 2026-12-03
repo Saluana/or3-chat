@@ -316,10 +316,10 @@
                     {{ image.name }}
                 </div>
             </div>
-            <!-- PDFs -->
+            <!-- Document and audio attachments -->
             <div
-                v-for="pdf in pdfAttachments"
-                :key="pdf.key"
+                v-for="file in fileAttachments"
+                :key="file.key"
                 :class="[
                     'chat-input-attachment-pdf-container relative group aspect-square overflow-hidden flex items-center justify-center bg-(--md-surface-container-low) p-2 text-center',
                     attachmentPdfContainerProps?.class || '',
@@ -335,22 +335,22 @@
                     class="chat-input-attachment-pdf-inner flex flex-col items-center justify-center w-full h-full"
                 >
                     <span
-                        class="chat-input-attachment-pdf-inner-label text-[10px] font-semibold tracking-wide uppercase bg-black text-white px-1 py-0.5 rounded mb-1"
-                        >PDF</span
+                        class="chat-input-attachment-pdf-inner-label text-[10px] font-semibold tracking-wide uppercase bg-(--ui-bg-accented) text-(--ui-text) px-1 py-0.5 rounded mb-1"
+                        >{{ file.kind === 'audio' ? 'Audio' : 'PDF' }}</span
                     >
                     <span
-                        :id="`${attachmentNameId}-${pdf.index}`"
+                        :id="`${attachmentNameId}-${file.index}`"
                         class="chat-input-attachment-pdf-inner-name text-[11px] leading-snug line-clamp-2 px-1 wrap-break-word"
-                        :title="pdf.name"
-                        >{{ pdf.name }}</span
+                        :title="file.name"
+                        >{{ file.name }}</span
                     >
                 </div>
                 <UButton
                     v-bind="attachmentRemoveBtnProps"
-                    @click="removeImage(pdf.index)"
+                    @click="removeImage(file.index)"
                     :disabled="loading"
-                    aria-label="Remove PDF"
-                    :aria-describedby="`${attachmentNameId}-${pdf.index}`"
+                    :aria-label="file.kind === 'audio' ? 'Remove audio' : 'Remove PDF'"
+                    :aria-describedby="`${attachmentNameId}-${file.index}`"
                 />
             </div>
             <!-- Large Text Blocks -->
@@ -431,7 +431,7 @@
 import { holdLeavingPosition, makeLeavingInert } from '~/utils/motion';
 import { policyString } from '~~/shared/config/operator-policy';
 import { useCachedViewActivity } from '~/composables/core/useCachedViewActivity';
-import { acceptsImageInput, findToolCapableAlternative, formatModelName, formatPerMillion } from '~/utils/modelCatalog';
+import { acceptsAudioInput, acceptsImageInput, findToolCapableAlternative, formatModelName, formatPerMillion } from '~/utils/modelCatalog';
 import { modelPrices } from '~~/shared/ai/model-catalog';
 import { isModelHidden } from '~~/shared/ai/workspace-models';
 import { useWorkspaceModels } from '~/composables/chat/useWorkspaceModels';
@@ -1417,7 +1417,7 @@ function holdLeavingAttachment(element: Element) {
 }
 
 const attachmentNameId = useId();
-const { imageAttachments, pdfAttachments } =
+const { imageAttachments, fileAttachments } =
     useChatAttachmentDisplay(uploadedImages);
 
 // hiddenFileInput removed
@@ -1510,7 +1510,9 @@ const toolsAcknowledged = ref(false);
 const compatibilityTools = useChatToolPreferences({ threadId: () => props.threadId, draftId: () => promptOwnerId.value });
 const compatibilityModel = computed(() => previewModels.resolveKnownModel(selectedModel.value).model);
 const hasImageAttachments = computed(() => attachments.value.some(file => file.kind === 'image'));
-const modelCannotReadAttachments = computed(() =>
+const hasAudioAttachments = computed(() => attachments.value.some(file => file.kind === 'audio'));
+const modelCannotReadAudio = computed(() => hasAudioAttachments.value && !acceptsAudioInput(compatibilityModel.value));
+const modelCannotReadAttachments = computed(() => modelCannotReadAudio.value ||
     hasImageAttachments.value && !acceptsImageInput(compatibilityModel.value));
 const compatibilityConnectors = useChatConnectors({ threadId: () => props.threadId, draftId: () => promptOwnerId.value }, compatibilityTools);
 const projectToolSettings = useChatProjectToolSettings(() => props.threadId);
@@ -1572,6 +1574,7 @@ function findModelOffer(eligible: (modelId: string) => boolean) {
     if (!blocked.length || !current || !inputActive.value || signInRequired.value || viewOnly.value) return;
     return findToolCapableAlternative(previewModels.catalog.value, current, model => {
         if (!eligible(model.id) || !canAdmitTurnModel(model) || isModelHidden(workspaceModelPolicy.value, model.id)
+            || (hasAudioAttachments.value && !acceptsAudioInput(model))
             || (hasImageAttachments.value && !model.architecture?.input_modalities?.includes('image'))) return false;
         const tools = effectiveToolsFor(model.id);
         return blocked.every(name => tools.some(tool => tool.function.name === name));
@@ -1634,6 +1637,7 @@ const toolCompatibilityMessage = computed(() => {
     return `${name} can’t use ${blockedToolsLabel.value}.${toolModelOffer.value ? ` ${toolModelOfferName.value} can.` : ''}`;
 });
 const modelCompatibilityMessage = computed(() => {
+    if (modelCannotReadAudio.value) return 'Choose a model with audio input to listen to this recording, or remove it to send the message.';
     if (!modelCannotReadAttachments.value) return toolCompatibilityMessage.value;
     return toolCompatibilityMessage.value
         ? `This model can’t read these images. ${toolCompatibilityMessage.value}`

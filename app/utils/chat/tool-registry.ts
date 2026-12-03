@@ -90,6 +90,8 @@ export interface RegisteredTool {
     available?: (context: ToolAvailabilityContext) => boolean;
     ownerPluginId?: string;
     chatOptInKey?: string;
+    /** Requires this tool to be enabled explicitly in each chat. */
+    requiresChatOptIn?: boolean;
     workflowPolicy?: WorkflowToolRegistrationPolicy;
     timeoutMs?: number;
     /** Removes this exact registration; returns false after replacement/disposal. */
@@ -108,9 +110,15 @@ export interface RegisterOptions {
     available?: (context: ToolAvailabilityContext) => boolean;
     /** Host-owned tools that require a positive chat grant independent of the master switch. */
     chatOptInKey?: string;
+    /** Requires this tool to be enabled explicitly in each chat. */
+    requiresChatOptIn?: boolean;
     workflowPolicy?: WorkflowToolRegistrationPolicy;
     /** Host-owned long-running tools may opt into a longer bounded timeout. */
     timeoutMs?: number;
+}
+
+export function isChatToolSelected(tool: RegisteredTool, preferences: ChatToolPreferences): boolean {
+    return preferences.tools[tool.definition.function.name] ?? !tool.requiresChatOptIn;
 }
 
 const TOOL_STORAGE_KEY = 'or3.tools.enabled';
@@ -350,6 +358,7 @@ export function useToolRegistry() {
             available: opts.available,
             ownerPluginId: opts.ownerPluginId,
             chatOptInKey: opts.ownerPluginId ? undefined : opts.chatOptInKey,
+            requiresChatOptIn: opts.requiresChatOptIn,
             workflowPolicy: opts.workflowPolicy,
             timeoutMs: opts.ownerPluginId ? DEFAULT_TIMEOUT_MS : (opts.timeoutMs ?? DEFAULT_TIMEOUT_MS),
             _owner: owner,
@@ -437,7 +446,7 @@ export function useToolRegistry() {
             .filter(tool => {
                 const selected = tool.chatOptInKey
                     ? preferences?.connectorsEnabled !== false && preferences?.tools[tool.chatOptInKey] === true
-                    : preferences ? preferences.enabled && preferences.tools[tool.definition.function.name] !== false : tool.enabled.value;
+                    : preferences ? preferences.enabled && isChatToolSelected(tool, preferences) : !tool.requiresChatOptIn && tool.enabled.value;
                 return selected && isToolAvailable(tool, context);
             })
             .map((tool) => {
@@ -493,10 +502,10 @@ export function useToolRegistry() {
                 const preferences = await readChatToolPreferences(chatDb, context.threadId);
                 return preferences.connectorsEnabled !== false && preferences.tools[tool.chatOptInKey] === true;
             }
-            if (admission?.ignoreGlobalEnabled) return true;
-            if (!context?.threadId) return tool.enabled.value;
+            if (admission?.ignoreGlobalEnabled && !tool.requiresChatOptIn) return true;
+            if (!context?.threadId) return !tool.requiresChatOptIn && tool.enabled.value;
             const preferences = await readChatToolPreferences(chatDb, context.threadId);
-            return preferences.enabled && preferences.tools[toolName] !== false;
+            return preferences.enabled && isChatToolSelected(tool, preferences);
         };
         try {
             if (!await isEnabled()) {

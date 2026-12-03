@@ -285,3 +285,11 @@ singletons, never app aliases or Nuxt auto-imports. Rebuild before packing and
 verify that disabling removes every registration while retaining saved data.
 
 See [Interactive tool cards](/documentation/plugins/tool-cards) for cards attached to tool calls, state, chat actions, embeds and browser qualification.
+
+## Keypads and microphone recording
+
+For a calculator-style editor, require `or3-portable-keypad-v1` and return `ui.keypad(options)` from your pane. The host renders the expression, result, accessible keys and optional secondary layout. The worker owns evaluation and history. Use the same evaluator in your chat tool so keyboard input, buttons and model calls agree. Declare `requiresChatOptIn: true` on a tool to require an explicit selection in each chat.
+
+For recording, require `or3-portable-audio-recorder-v1`, request `media.microphone.record`, and render `ui.audioRecorder()`. The host requests the microphone on a user gesture, captures a maximum of five minutes per clip, and saves a mono WAV in the current writable workspace. Serve the host over HTTPS or localhost. Closing the pane ends an unfinished capture. The recorder offers retry and download if saving fails.
+
+A client tool can declare `recordingMetadata: true` with the `recordings.metadata.read` and `tools.register.client` grants. The host enforces chat opt-in and returns up to 20 recent active recordings, or one by workspace file ID. The result contains ID, name, creation time, duration, MIME type and size. To share the sound itself, the user selects **Ask in chat** on the recording in Files and chooses a model with audio input.
