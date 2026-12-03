@@ -633,6 +633,7 @@ export interface ThemePlugin {
     current: Ref<string>;
     activeTheme: Ref<string>;
     resolversVersion: Ref<number>;
+    setTemplateWorkspace?: (workspace: string | null, base: string | null, isValid: () => boolean) => Promise<void>;
     setActiveTheme: (themeName: string, isValid?: () => boolean) => Promise<void>;
     getResolver: (themeName: string) => RuntimeResolver | null;
     loadTheme: (themeName: string) => Promise<CompiledTheme | null>;

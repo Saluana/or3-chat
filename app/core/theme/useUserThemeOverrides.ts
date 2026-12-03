@@ -41,6 +41,7 @@ interface StoreState {
     light: Ref<UserThemeOverrides>;
     dark: Ref<UserThemeOverrides>;
     activeMode: Ref<'light' | 'dark'>;
+    templateWorkspace?: string;
     loaded: boolean;
     revision: number;
     commitQueued: boolean;
@@ -82,11 +83,11 @@ function detectModeFromHtml(): 'light' | 'dark' {
         : 'light';
 }
 
-function loadFromStorage(mode: 'light' | 'dark'): UserThemeOverrides | null {
+function loadFromStorage(mode: 'light' | 'dark', workspace?: string): UserThemeOverrides | null {
     if (!isBrowser()) return null;
     try {
         const key = mode === 'light' ? STORAGE_KEY_LIGHT : STORAGE_KEY_DARK;
-        const raw = localStorage.getItem(key);
+        const raw = localStorage.getItem(workspace ? key + ':' + workspace : key);
         if (!raw) return null;
         const parsed: unknown = JSON.parse(raw);
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -102,8 +103,9 @@ function loadFromStorage(mode: 'light' | 'dark'): UserThemeOverrides | null {
 function persist(store: StoreState): void {
     if (!isBrowser()) return;
     try {
-        localStorage.setItem(STORAGE_KEY_LIGHT, JSON.stringify(store.light.value));
-        localStorage.setItem(STORAGE_KEY_DARK, JSON.stringify(store.dark.value));
+        const suffix = store.templateWorkspace ? ':' + store.templateWorkspace : '';
+        localStorage.setItem(STORAGE_KEY_LIGHT + suffix, JSON.stringify(store.light.value));
+        localStorage.setItem(STORAGE_KEY_DARK + suffix, JSON.stringify(store.dark.value));
     } catch (error) {
         if (error instanceof DOMException && error.name === 'QuotaExceededError') {
             store.toast?.add?.({
@@ -284,6 +286,16 @@ export function useUserThemeOverrides() {
     }
 
     return {
+        setWorkspacePalette(workspace: string | undefined, appearance?: {light:Record<string,string>;dark:Record<string,string>}) {
+            if (store.templateWorkspace === workspace) return;
+            persist(store);
+            store.templateWorkspace = workspace;
+            for (const mode of ['light','dark'] as const) {
+                const base = createEmpty();
+                if (appearance) base.colors = { enabled: true, ...appearance[mode] };
+                store[mode].value = loadFromStorage(mode,workspace) ?? base;
+            }
+        },
         overrides: current,
         light: store.light,
         dark: store.dark,

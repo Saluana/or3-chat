@@ -107,6 +107,11 @@
                 />
             </div>
 
+            <section v-if="workspace.templateSharing !== undefined" class="section-card flex items-center justify-between">
+                <h2 class="font-medium">Workspace template sharing</h2>
+                <USwitch :model-value="workspace.templateSharing" aria-label="Allow workspace template sharing" :disabled="updatingSharing" @update:model-value="setTemplateSharing" />
+            </section>
+
             <ChatLimitsSettings v-if="!workspace.deleted" :workspace-id="workspace.id" />
             <WorkspaceModelsSettings v-if="!workspace.deleted" :workspace-id="workspace.id" />
             <FileCacheSettings v-if="!workspace.deleted" :workspace-id="workspace.id" />
@@ -259,6 +264,7 @@ import type { WorkspaceSummary, WorkspaceMemberInfo } from '~/types/global';
 interface Workspace extends WorkspaceSummary {
     members?: WorkspaceMemberInfo[];
     guestAccessEnabled: boolean;
+    templateSharing?: boolean;
     pluginProvisioningRepairs?: Array<{ pluginId: string | null; operationId: string | null; message: string }>;
 }
 
@@ -278,6 +284,7 @@ const isRestoring = ref(false);
 const isLoadingInvites = ref(false);
 const isCreatingInvite = ref(false);
 const isAddingMember = ref(false);
+const updatingSharing = ref(false);
 const isUpdatingGuestAccess = ref(false);
 const memberActionUserId = ref<string | null>(null);
 const newMemberIdentifier = ref('');
@@ -378,6 +385,13 @@ async function addMember() {
         });
         newMemberIdentifier.value = '';
         toast.add({ title: 'Member added', color: 'success' });
+        await refreshWorkspace();
+    });
+}
+
+async function setTemplateSharing(enabled: boolean) {
+    await runChange(updatingSharing, 'update template sharing', async () => {
+        await $fetch(`/api/admin/workspaces/${workspaceId.value}/template-sharing`, {...adminPost, body:{enabled}});
         await refreshWorkspace();
     });
 }

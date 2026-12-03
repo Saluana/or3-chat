@@ -665,7 +665,7 @@
                     "category": "Providers",
                     "categoryOrder": 2,
                     "order": 8,
-                    "summary": "Basic Auth credentials, first-boot account readiness, sign-in and registration dialogs, invitation codes, session-preserving refusals, and provider-isolated recovery."
+                    "summary": "Basic Auth credentials, first-boot account readiness, sign-in and registration dialogs, invitation codes, session-preserving refusals, provider-isolated recovery, and publishing workspace signup templates with SQLite."
                 },
                 {
                     "name": "provider-sqlite.md",

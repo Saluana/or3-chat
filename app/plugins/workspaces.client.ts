@@ -18,6 +18,11 @@ export default defineNuxtPlugin(() => {
             component: async () =>
                 await import('./workspaces/WorkspaceManager.vue'),
         }] : []),
+        ...(cloud && runtimeConfig.public.authProvider === 'basic-auth' && runtimeConfig.public.sync?.provider === 'sqlite' ? [{
+            id: 'template-setup', title: 'Share as template', icon: 'i-lucide-share-2',
+            description: 'Share this workspace as a template.',
+            component: () => import('~/components/dashboard/templates/WorkspaceTemplateEditor.vue'),
+        }] : []),
         // Only include backup page if backup feature is enabled
         ...(backupEnabled
             ? [

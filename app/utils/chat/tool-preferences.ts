@@ -51,17 +51,24 @@ export async function readChatToolPreferenceSnapshot(db: Or3DB, threadId?: strin
                 tools: saved.tools, automaticConnectorGrants });
         } catch { return snapshot(disabled); }
     }
-    const { row: defaults } = await getKvRecordByName('ai_settings', db);
+    const [{row: defaults}, {row: template}] = await Promise.all([
+        getKvRecordByName('ai_settings', db), getKvRecordByName('template-tools', db),
+    ]);
     try {
         const saved = defaults?.value ? JSON.parse(defaults.value) as {
             defaultToolsEnabled?: unknown;
             defaultConnectorsEnabled?: unknown;
         } | null : null;
+        const excluded: unknown = template?.value && !template.deleted ? JSON.parse(template.value) : [];
+        const tools: Record<string,boolean> = Object.create(null);
+        if (Array.isArray(excluded)) for (const name of excluded) {
+            if (typeof name === 'string') tools[name] = false;
+        }
         return snapshot({
             enabled: typeof saved?.defaultToolsEnabled === 'boolean' ? saved.defaultToolsEnabled : DEFAULT_CHAT_TOOL_PREFERENCES.enabled,
             connectorsEnabled: typeof saved?.defaultConnectorsEnabled === 'boolean'
                 ? saved.defaultConnectorsEnabled : DEFAULT_CHAT_TOOL_PREFERENCES.connectorsEnabled,
-            tools: {},
+            tools,
         });
     } catch { return snapshot(disabled); }
 }

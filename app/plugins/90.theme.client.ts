@@ -411,6 +411,7 @@ export default defineNuxtPlugin(async (nuxtApp) => {
      *
      * This switches the active theme and persists the selection.
      */
+    let templateWorkspace: string | null = null;
     const setActiveTheme = async (themeName: string, isValid?: () => boolean) => {
         if (isValid && !isValid()) return;
         const transaction = activationCoordinator.begin();
@@ -507,9 +508,13 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         }
 
         activeTheme.value = target;
-        localStorage.setItem(activeThemeStorageKey, target);
-        void selectionRepository.setSelectedTheme(target);
-        writeActiveThemeCookie(target);
+        if (templateWorkspace) {
+            localStorage.setItem(activeThemeStorageKey + ':' + templateWorkspace, target);
+        } else {
+            localStorage.setItem(activeThemeStorageKey, target);
+            void selectionRepository.setSelectedTheme(target);
+            writeActiveThemeCookie(target);
+        }
         iconRegistry.setActiveTheme(target);
 
         // Loaded compiled themes remain cached; visual resources are managed separately.
@@ -603,6 +608,12 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         // Refined theme system API (for theme variants)
         activeTheme, // Reactive ref to active theme name
         resolversVersion, // Bumps whenever a theme finishes applying
+        async setTemplateWorkspace(workspace, base, isValid) {
+            if (!workspace && !templateWorkspace) return;
+            templateWorkspace = workspace;
+            const key = workspace ? activeThemeStorageKey + ':' + workspace : activeThemeStorageKey;
+            await setActiveTheme(localStorage.getItem(key) || base || DEFAULT_THEME, isValid);
+        },
         setActiveTheme, // Function to switch themes
         getResolver, // Function to get resolver for a theme
         loadTheme, // Function to dynamically load a theme

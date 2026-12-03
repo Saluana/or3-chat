@@ -1,0 +1,34 @@
+import { useUserThemeOverrides } from '~/core/theme/useUserThemeOverrides';
+import { useSessionContext } from '~/composables/auth/useSessionContext';
+import type { ThemePlugin } from '~/theme/_shared/types';
+export default defineNuxtPlugin((app) => {
+    const config = useRuntimeConfig().public;
+    if (!config.ssrAuthEnabled || config.authProvider !== 'basic-auth' || config.sync?.provider !== 'sqlite')
+        return;
+    const theme = app.$theme as ThemePlugin;
+    const prefs = useUserThemeOverrides(),
+        session = useSessionContext().data;
+    const defaults = useState('workspace-template-appearance-revision', () => 0);
+    watch(
+        [() => session.value?.session?.workspace?.id, defaults],
+        async ([workspace], _, invalidate) => {
+            let current = true;
+            invalidate(() => {
+                current = false;
+            });
+            // Restore local preferences immediately when leaving a templated workspace.
+            prefs.setWorkspacePalette(undefined);
+            await theme.setTemplateWorkspace?.(null, null, () => current);
+            if (!current || !workspace) return;
+            try {
+                const data = await $fetch('/api/workspace-templates/defaults');
+                if (!current || data.workspace !== workspace || !data.appearance) return;
+                prefs.setWorkspacePalette(workspace, data.appearance);
+                await theme.setTemplateWorkspace?.(workspace, data.appearance.base, () => current);
+            } catch (e) {
+                if (current) console.warn('[templates] Could not load workspace appearance', e);
+            }
+        },
+        { immediate: true },
+    );
+});

@@ -2,13 +2,13 @@
 
 ## Overview
 
-Use one template format, two publishing surfaces and one short-link route. Deliver sharing and signup attribution first. Add optional rewards behind hosted billing as a second release.
+Use the existing workspace dashboard for all publishing. Give the public page its own cover, copy and included capabilities. Deliver sharing and signup attribution first, followed by optional hosted rewards.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    Admin[Admin template creator] --> T[Published template]
+    Admin[Site-approved themes and official slugs] --> Owner
     Owner[Share as template] --> T
     T --> Link["/s/slug"]
     Link --> New[New signup]
@@ -22,15 +22,16 @@ flowchart LR
 
 ## Components and Interfaces
 
-- **Publisher (R1).** Put the official creator in the admin dashboard. In workspace settings expose **Share as template** to owners. Reuse the same editor and preview. Store ownership and official status from the server session. Reserve unsuffixed slugs for admins. Authorize the source workspace, validate selected plugin releases against site policy and allow only registered palette colors and explicitly selected plain-text prompts. Start with zero selected prompts. Share exactly the reviewed snapshot. Disable and unpublish stop future uses.
-- **Landing page (R2).** A GET on `/s/:slug` displays the template title and included tools. Carry the slug through the normal signup or sign-in flow in that tab. After a successful new registration, configure the first owned workspace automatically. An existing session or successful sign-in displays **Create workspace** and **Cancel**. Recheck publication on submission. A public link never grants membership in the source workspace.
-- **Workspace setup (R2, R3).** Reuse the personal workspace created through `server/auth/session.ts` for new accounts. On existing-account confirmation, extend the existing create flow in `server/api/workspaces/index.post.ts` and switch through `server/api/workspaces/active.post.ts`. Persist a unique request ID and target atomically with workspace creation so a retry returns the same workspace. Both paths use `server/workspaces/provisioning.ts`, normal plugin approval and repair handling, a workspace-scoped Blank palette, and create-only prompt posts with stable IDs. Recover incomplete setup even if the target workspace already exists.
+- **Publisher (R1).** Add **Share as template** to the existing workspace controls. Use native dashboard typography and components. First review the setup from the current workspace. Group selectable plugins, tools, eligible connector presets, appearance and prompts, showing dependent tools under their plugin to avoid duplicate choices. Then edit the public page. Preview the full text of selected prompts before publishing. Resolve publisher identity, owner permissions, official slug rights, release eligibility and connector identities on the server. Keep admin controls for advanced theme availability, official links and moderation.
+- **Public page editor (R1).** Start with the workspace name and included items. Let the creator upload an optional dedicated cover image, set a public byline, write a benefit headline and optional introduction, and reorder featured capabilities. Show useful default descriptions from public catalog metadata when available. Owners can rewrite them in their own words. Keep setup disclosures such as “Connect your own calendar” separate from editable copy. Validate image type and size and serve a dedicated public rendition. Use an approved theme color when there is no cover.
+- **Landing page (R2).** Use the [mobile concept](mockups/workspace-first/03-public-link.png) as the public-page reference. Render the same page in preview and at `/s/:slug`. Lead with the cover, title, byline and headline. Follow with benefit-led entries drawn only from included items, with remaining items in an expandable list when needed. Provide one primary **Use this workspace** action and a secondary sign-in link. Preserve the selected template through auth. New accounts open their first configured workspace. Existing users confirm creation of a separate one. Recheck publication on submission.
+- **Workspace setup (R2, R3).** Use the existing first-workspace, create-workspace and switch-workspace paths. Bind each request to one target and resume interrupted setup against it. Verify plugin and tool dependencies, apply the approved base theme plus portable appearance overrides, and create native prompts once. Copy eligible public connector preset identities. Each recipient authorizes their own connections and actions.
 - **Referral attribution (R4).** On successful new registration, resolve the published link server-side and record its creator alongside the template assignment. Signing in only resumes the template flow. Reopening a link, changing a template, or clicking another creator's link later cannot change the referring creator.
 - **Hosted rewards (R4, phase two).** Consume verified, reconciled hosted-billing payment facts. Qualify the first nonzero subscription payment once per referred account after the operator's published holding period. Start with one account storage bonus per qualifying referral, using the existing allowance mechanism. Track each grant independently so reversals affect only that referral. Use creator-only aggregate counts and status. Set reward amount, duration, refund rules and program budget before enabling it.
 
 ## Data Models
 
-- **Template** holds a unique slug, publishing owner, official or community designation, publication status, title and allowlisted snapshot. Publishing replaces the snapshot for subsequent uses.
+- **Template** holds the slug, publisher, publication status, validated setup snapshot and public page fields. Featured entries reference included item IDs. Publish the setup and page atomically. Unpublish removes public access to the page and its managed cover.
 - **Template use** binds an account and use request to a frozen payload, target workspace and setup progress. New signup persists its pending assignment with account creation. Existing-account confirmation uses a per-confirmation key so a later intentional creation can produce another copy.
 - **Referral** has a unique referred account, immutable creator and originating template. In the billing module, a reward references that referral, qualifying payment and bonus grant. Unique referral and payment keys prevent double awards.
 
@@ -40,7 +41,7 @@ Reject unpublished links, unauthorized edits and official slug collisions. Offer
 
 ## Testing Strategy
 
-Use the existing Basic Auth + SQLite Playwright setup. Publish one official and one community template from a workspace containing private fixtures. Inspect the public response and created copies for leakage. Exercise new signup, sign-in, already-signed-in confirm and cancel, two tabs, duplicate submissions, unpublishing, workspace switching and interrupted setup. Verify tools open, both palette modes apply and independent prompts remain editable. Save a trace and a first-open screenshot. For rewards, use hosted billing's test-mode harness for first payment, duplicate delivery, renewal, refunds and disputes. Verify one bonus and the resulting account allowance.
+Use the existing Basic Auth + SQLite browser journeys. Check mobile and desktop preview against the published page, with and without a cover, including long descriptions and changed selections. Verify unpublished edits stay private, removing a plugin drops its featured entry, and connectors require the recipient’s own credentials. Cover normal signup, sign-in, confirm/cancel, retries, workspace isolation and unpublish. Save a trace and first-open screenshot. Qualify rewards in the hosted billing test harness.
 
 ## Design Decisions
 
@@ -48,7 +49,7 @@ The public slug selects a snapshot, and community template ownership identifies 
 
 ## Risks & Mitigations
 
-- Prevent accidental disclosure through a field allowlist and a preview of the exact shared text. Exclude theme backgrounds that reference workspace files.
+- Allow only explicitly public landing assets, metadata and reviewed capability descriptions. Test that private workspace file references, connector credentials and unselected prompt text never appear in the public response.
 - Scope appearance to the target workspace and load it again on workspace switch. Check both workspaces in one browser.
 - Bind signup intent to the registration that created the account. Recheck the active account on existing-user confirmation.
 - Verify publisher ownership, new-account attribution and paid eligibility on the server. Keep reward amounts under operator control. Hold suspicious or disputed grants for review.

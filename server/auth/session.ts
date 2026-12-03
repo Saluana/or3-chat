@@ -494,7 +494,10 @@ async function resolveSessionContextAttempt(
         const { workspaceId, workspaceName, created } =
             signupWorkspace ?? await store.getOrCreateDefaultWorkspace(userId);
 
-        if (created) {
+        // A template supplies its selected plugins during setup in place of site defaults.
+        const templateAssigned = created && providerSession.provider === 'basic-auth' && storeId === 'sqlite'
+            && (await import('../workspace-templates/store')).bindFirstTemplateWorkspace(providerSession.user.id, workspaceId);
+        if (created && !templateAssigned) {
             try {
                 const provisioning = await provisionWorkspaceDefaults(event, workspaceId, { ownerUserId: userId, name: workspaceName });
                 if (provisioning.warnings.length) {

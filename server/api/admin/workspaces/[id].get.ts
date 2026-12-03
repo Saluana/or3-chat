@@ -4,6 +4,8 @@
  * Purpose:
  * Retrieves detailed information about a specific workspace from the super admin perspective.
  */
+import { templateHostEnabled } from '../../../workspace-templates/access';
+import { templateDb } from '../../../workspace-templates/store';
 import { defineEventHandler, getRouterParam, createError } from 'h3';
 import { requireAdminApiContext } from '../../../admin/api';
 import {
@@ -80,6 +82,7 @@ export default defineEventHandler(async (event) => {
 
     return {
         ...workspace,
+        templateSharing: templateHostEnabled(event) ? !templateDb().prepare('SELECT 1 FROM template_blocks WHERE source=?').get(workspaceId) : undefined,
         members,
         guestAccessEnabled: guestAccessValue === 'true',
         pluginProvisioningRepairs,

@@ -171,3 +171,11 @@ another provider's session behavior.
 - [Accounts and access](/documentation/cloud/auth-system)
 
 New signup invitations use eight-character codes, displayed as `K7MP-4X9Q`, with clickable links still available. Lowercase, spaces, and the dash are accepted. The host checks the keyed code hash, intended email, expiry, and pending status before credentials are created, and repeats validation during atomic acceptance. Older signed links still work. A replacement code passed through **Already registered? Sign in** uses the same checks before handing off to the canonical session.
+
+## Share a workspace template
+
+On a Basic Auth deployment using SQLite, open **Dashboard → Workspaces → Share as template** from a workspace you own. Choose the appearance, plugins, tools, public connector presets and saved prompts to include. Use **Continue to publishing** to add a cover, byline, headline and featured capabilities. Preview the page, publish it and copy its link.
+
+A visitor who registers through the link opens their configured first workspace. Someone with an existing account confirms before OR3 creates a separate workspace. Only the selected configuration travels with the template. Chats, documents, uploaded files, API keys and connector sessions stay in their original workspace. Recipients can edit their copy independently.
+
+Owners signed in to the site admin dashboard can publish official short links such as `/s/landscaping`. Owner links include a workspace-specific suffix. The publisher can update or unpublish a link and see their signup count. Site admins can disable sharing under **Admin → Workspaces** for the source workspace. Referral counts track new registrations.

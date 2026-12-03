@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { isAbsolute, resolve, sep } from 'node:path';
 import { tmpdir } from 'node:os';
-import { readFile } from 'node:fs/promises';
+import { cp, readFile } from 'node:fs/promises';
 import { randomUUID, createHash } from 'node:crypto';
 import { defaultProjectSettings, PROJECT_POST_TYPES } from '../../shared/projects/workspace';
 
@@ -118,6 +118,341 @@ test.describe('OR3 Cloud Auth Integration', () => {
 // This profile intentionally has no personal credential vault. Use the
 // workspace controls, not the OpenRouter onboarding dialog, as readiness.
 if (process.env.OR3_WORKSPACE_CLOUD_E2E === 'true') {
+    test('workspace cloud profile publishes and uses a workspace template', async ({
+        page,
+        browser,
+    }, info) => {
+        test.setTimeout(120_000);
+        await page.setViewportSize({width:1536,height:1024});
+        const origin = new URL(info.project.use.baseURL!).origin;
+        const headers = { origin, 'x-or3-cloud-intent': 'mutation' };
+        const profile = process.env.OR3_WORKSPACE_CLOUD_E2E_DIR!;
+        expect(isAbsolute(profile) && profile.includes('/or3-workspace-cloud-e2e-')).toBe(true);
+        const pluginId = 'sample.legacy-v1';
+        await cp(
+            resolve('tests/plugin-runtime/v2-conformance/legacy-v1'),
+            resolve(profile, 'extensions/plugins', pluginId),
+            { recursive: true },
+        );
+        const login = await page.request.post('/api/basic-auth/sign-in', {
+            headers,
+            data: {
+                email: process.env.OR3_BASIC_AUTH_BOOTSTRAP_EMAIL,
+                password: process.env.OR3_BASIC_AUTH_BOOTSTRAP_PASSWORD,
+            },
+        });
+        expect(login.ok(), await login.text()).toBe(true);
+        const owner = (await (await page.request.get('/api/auth/session')).json()).session;
+        const admin = await browser.newContext({ baseURL: origin });
+        const adminHeaders = { ...headers, 'x-or3-admin-intent': 'admin' };
+        try {
+            expect(
+                (
+                    await admin.request.post('/api/admin/auth/login', {
+                        headers: adminHeaders,
+                        data: {
+                            username: process.env.OR3_ADMIN_USERNAME,
+                            password: process.env.OR3_ADMIN_PASSWORD,
+                        },
+                    })
+                ).ok(),
+            ).toBe(true);
+            await expect
+                .poll(
+                    async () =>
+                        (
+                            await admin.request.post('/api/admin/plugins/workspace-enable', {
+                                headers: adminHeaders,
+                                data: { workspaceId: owner.workspace.id, pluginId, enabled: true },
+                            })
+                        ).status(),
+                    { timeout: 20_000 },
+                )
+                .toBe(200);
+        } finally {
+            await admin.close();
+        }
+        await page.goto('/chat');
+        await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
+        await page
+            .locator('#dashboard-sidebar, #dashboard-plugin-grid')
+            .getByRole('button', { name: 'Workspaces', exact: true })
+            .click();
+        await page.getByRole('button', { name: /Share as template/ }).click();
+        await page.getByRole('button', { name: /^Appearance/ }).click();
+        await expect(page.getByText('What should I pack?')).toBeVisible();
+        await page.getByRole('combobox', { name: 'Preview color mode' }).click();
+        await page.getByRole('option', { name: 'Dark', exact: true }).click();
+        await expect(page.locator('.dark > .palette-preview')).toBeVisible();
+        await page.getByRole('combobox', { name: 'Preview color mode' }).click();
+        await page.getByRole('option', { name: 'Light', exact: true }).click();
+        await expect(page.getByRole('listbox')).toHaveCount(0);
+        await info.attach('template-appearance-picker', {
+            body: await page.screenshot({animations:'disabled'}),
+            contentType: 'image/png',
+        });
+        await page.getByRole('button', { name: 'Done', exact: true }).click();
+        await page.getByRole('button', { name: /^Tools/ }).click();
+        await page.getByRole('combobox', { name: 'Sort items' }).click();
+        await page.getByRole('option', { name: 'Selected first' }).click();
+        await page.getByRole('textbox', { name: 'Search tools' }).fill('missing tool');
+        await expect(page.getByText('No matching items.')).toBeVisible();
+        await page.getByRole('button', { name: 'Done', exact: true }).click();
+        await page.getByRole('button', { name: 'Continue to publishing' }).click();
+        await expect(page.getByRole('heading', { name: 'Publish template' })).toBeVisible();
+        await page.getByLabel('Title', { exact: true }).fill('Cedar & Stone');
+        await page.getByLabel('Headline', { exact: true }).fill('Quote the job. Plan the visit.');
+        for (const field of await page.getByLabel('Feature description', { exact: true }).all())
+            await field.fill('Plan the next job.');
+        await page.locator('input[type=file]').setInputFiles(resolve('public/lock-page/desktop-sky.webp'));
+        await expect(page.getByRole('button', { name: 'Remove cover' })).toBeVisible();
+        await page.getByLabel('Public link slug').fill('landscaping');
+        await page.getByRole('button', { name: 'Publish', exact: true }).click();
+        await expect(page.getByRole('button', { name: 'Copy link' })).toBeVisible();
+        await info.attach('template-publisher', { body: await page.screenshot(), contentType: 'image/png' });
+        const sourceEditor = await (await page.request.get('/api/workspace-templates/editor')).json();
+        const cover = sourceEditor.previous.page.cover;
+        expect(cover).toMatch(/^data:image\/webp;base64,/);
+        const connector = await page.request.post('/api/connectors', {
+            headers: {
+                ...headers,
+                'x-or3-account': JSON.stringify([owner.provider, owner.user.id, owner.workspace.id]),
+            },
+            data: {
+                operation: 'add',
+                name: 'Microsoft Learn',
+                url: 'https://learn.microsoft.com/api/mcp',
+                signIn: 'none',
+            },
+        });
+        expect(connector.ok(), await connector.text()).toBe(true);
+        const service = await connector.json();
+        const appearance = { base: 'blank', light: { primary: '#598251' }, dark: { primary: '#9bbe91' } };
+        const publish = await page.request.post('/api/workspace-templates/publish', {
+            headers,
+            data: {
+                workspaceId: owner.workspace.id,
+                slug: 'landscaping',
+                setup: {
+                    appearance,
+                    plugins: [pluginId],
+                    connectors: [service.id],
+                    tools: [{ name: 'estimate', included: false }],
+                    prompts: [{ id: 'estimate', title: 'Estimate', text: 'Private setup instructions' }],
+                },
+                page: {
+                    title: 'Cedar & Stone',
+                    byline: 'Northline Landscapes',
+                    headline: 'Quote the job. Plan the visit.',
+                    intro: '',
+                    cover,
+                    features: [
+                        {
+                            key: 'prompts/estimate',
+                            title: 'Build an estimate',
+                            description: 'Price plants, labor and materials.',
+                        },
+                    ],
+                },
+            },
+        });
+        expect(publish.ok(), await publish.text()).toBe(true);
+        const { slug } = await publish.json();
+        const guest = await browser.newContext({ baseURL: origin });
+        try {
+            const landing = await guest.newPage();
+            await landing.setViewportSize({ width: 390, height: 844 });
+            const publicPage = await guest.request.get('/api/workspace-templates/public/' + slug);
+            expect(await publicPage.text()).not.toContain('Private setup instructions');
+            await landing.goto('/s/' + slug);
+            await expect(landing.getByRole('heading', { name: 'Cedar & Stone' })).toBeVisible();
+            await expect(landing.getByRole('button', { name: 'Use this workspace' })).toBeEnabled();
+            await info.attach('published-landing', {
+                body: await landing.screenshot(),
+                contentType: 'image/png',
+            });
+            await landing.getByRole('button', { name: 'Use this workspace' }).click();
+            await expect(landing.getByPlaceholder('you@example.com')).toBeVisible({ timeout: 15_000 });
+            await landing
+                .getByPlaceholder('you@example.com')
+                .fill('template-' + randomUUID() + '@example.test');
+            await landing.getByRole('button', { name: 'Continue with email' }).click();
+            const form = landing.getByRole('dialog');
+            await form.getByLabel('Password', { exact: true }).fill('DisposableTemplate!123');
+            await form.getByLabel('Confirm password', { exact: true }).fill('DisposableTemplate!123');
+            await form.getByRole('button', { name: 'Create account', exact: true }).click();
+            await expect(landing).toHaveURL(/\/chat$/, { timeout: 35_000 });
+            await expect
+                .poll(() =>
+                    landing.evaluate(() =>
+                        getComputedStyle(document.documentElement).getPropertyValue('--md-primary').trim(),
+                    ),
+                )
+                .toBe('#598251');
+            const recipientWorkspaces = await (await guest.request.get('/api/workspaces')).json();
+            expect(recipientWorkspaces.workspaces).toHaveLength(1);
+            expect(await (await guest.request.get('/api/workspace-templates/defaults')).json()).toMatchObject(
+                { appearance },
+            );
+            expect(await (await page.request.get('/api/workspace-templates/editor')).json()).toMatchObject({
+                referrals: 1,
+            });
+            const first = recipientWorkspaces.workspaces[0];
+            expect(first.name).toBe('Cedar & Stone');
+            const snapshot = await guest.request.post('/api/sync/snapshot', {
+                headers,
+                data: {
+                    scope: { workspaceId: first.id },
+                    historyIncarnation: null,
+                    historyIncarnationCapability: 'incarnation-v1',
+                    unavailableRecordCapability: 'unavailable-v1',
+                    workspaceItemCapability: 'v1',
+                    fileKindCapability: 'v1',
+                    pageSize: 100,
+                },
+            });
+            expect(snapshot.ok(), await snapshot.text()).toBe(true);
+            const { items } = await snapshot.json();
+            expect(items).toContainEqual(
+                expect.objectContaining({
+                    payload: expect.objectContaining({ title: 'Estimate', post_type: 'prompt' }),
+                }),
+            );
+            expect(items).toContainEqual(
+                expect.objectContaining({
+                    payload: expect.objectContaining({ name: 'template-tools', value: '["estimate"]' }),
+                }),
+            );
+            const ownEditor = await guest.request.get('/api/workspace-templates/editor');
+            const recipientEditor = await ownEditor.json();
+            expect(recipientEditor.plugins).toContainEqual(expect.objectContaining({ id: pluginId }));
+            expect(recipientEditor.connectors).toContainEqual(
+                expect.objectContaining({
+                    label: 'Microsoft Learn',
+                    id: expect.not.stringMatching(service.id),
+                }),
+            );
+            await page.goto('about:blank');
+            await page.context().clearCookies();
+            await page.goto('/s/' + slug);
+            await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+            const signIn = page
+                .getByRole('dialog')
+                .filter({ has: page.getByRole('heading', { name: 'Welcome back' }) });
+            await signIn
+                .getByLabel('Email', { exact: true })
+                .fill(process.env.OR3_BASIC_AUTH_BOOTSTRAP_EMAIL!);
+            await signIn
+                .getByLabel('Password', { exact: true })
+                .fill(process.env.OR3_BASIC_AUTH_BOOTSTRAP_PASSWORD!);
+            await signIn.getByRole('button', { name: 'Sign in', exact: true }).click();
+            await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+            expect((await (await page.request.get('/api/auth/session')).json()).session.workspace.id).toBe(
+                owner.workspace.id,
+            );
+            await page.getByRole('button', { name: 'Use this workspace' }).click();
+            const creation = page.waitForResponse(
+                (response) =>
+                    response.url().endsWith('/api/workspace-templates/use') &&
+                    response.request().postDataJSON()?.action === 'create',
+            );
+            await page.getByRole('button', { name: 'Create workspace', exact: true }).click();
+            const { target, requestId } = await (await creation).json();
+            await expect(page).toHaveURL(/\/chat$/, { timeout: 35_000 });
+            expect(
+                (await (await page.request.get('/api/auth/session')).json()).session.workspace.id,
+            ).not.toBe(owner.workspace.id);
+            await info.attach('template-first-open', {
+                body: await page.screenshot(),
+                contentType: 'image/png',
+            });
+            const replay = await page.request.post('/api/workspace-templates/use', {
+                headers,
+                data: { slug, requestId, account: owner.user.id, action: 'create' },
+            });
+            expect(await replay.json()).toMatchObject({ target, requestId });
+            await page.goto('about:blank');
+            await page.request.post('/api/workspaces/active', { headers, data: { id: owner.workspace.id } });
+            const managementHeaders = { ...headers, 'x-or3-admin-intent': 'admin' };
+            const moderation = '/api/admin/workspaces/' + owner.workspace.id + '/template-sharing';
+            expect(
+                (
+                    await guest.request.post(moderation, {
+                        headers: managementHeaders,
+                        data: { enabled: false },
+                    })
+                ).ok(),
+            ).toBe(false);
+            expect(
+                (
+                    await page.request.post('/api/admin/auth/login', {
+                        headers: managementHeaders,
+                        data: {
+                            username: process.env.OR3_ADMIN_USERNAME,
+                            password: process.env.OR3_ADMIN_PASSWORD,
+                        },
+                    })
+                ).ok(),
+            ).toBe(true);
+            expect(
+                (
+                    await page.request.post(moderation, {
+                        headers: managementHeaders,
+                        data: { enabled: false },
+                    })
+                ).ok(),
+            ).toBe(true);
+            expect((await guest.request.get('/api/workspace-templates/public/' + slug)).status()).toBe(404);
+            expect(
+                (
+                    await page.request.post(moderation, {
+                        headers: managementHeaders,
+                        data: { enabled: true },
+                    })
+                ).ok(),
+            ).toBe(true);
+            const removed = await page.request.post('/api/workspace-templates/unpublish', {
+                headers: managementHeaders,
+                data: { workspaceId: owner.workspace.id },
+            });
+            expect(removed.ok()).toBe(true);
+            expect((await guest.request.get('/api/workspace-templates/public/' + slug)).status()).toBe(404);
+            const original = await (await page.request.get('/api/workspace-templates/editor')).json();
+            expect(original.official).toBe(true);
+            const official = await page.request.post('/api/workspace-templates/publish', {
+                headers: managementHeaders,
+                data: {
+                    workspaceId: owner.workspace.id,
+                    slug: 'landscaping',
+                    setup: { appearance, plugins: [], tools: [], connectors: [], prompts: [] },
+                    page: {
+                        title: 'Landscaping',
+                        headline: 'Plan a site visit',
+                        cover: null,
+                        byline: '',
+                        intro: '',
+                        features: [],
+                    },
+                },
+            });
+            expect(await official.json()).toEqual({ slug: 'landscaping' });
+            await info.attach('workspace-template-verification', {
+                contentType: 'application/json',
+                body: JSON.stringify({
+                    communitySlug: slug,
+                    officialSlug: 'landscaping',
+                    signupWorkspaceCount: recipientWorkspaces.workspaces.length,
+                    repeatedConfirmationTarget: target,
+                    referrals: 1,
+                    promptCopied: true,
+                    connectorCopied: true,
+                }),
+            });
+        } finally {
+            await guest.close();
+        }
+    });
+
     test('workspace cloud profile explains rejected webhook destinations safely', async ({ page }, info) => {
         const origin = new URL(info.project.use.baseURL!).origin;
         const registered = await page.request.post('/api/basic-auth/register', {
