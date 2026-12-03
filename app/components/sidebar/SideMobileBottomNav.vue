@@ -440,6 +440,7 @@ import { useThemeOverrides } from '~/composables/useThemeResolver';
 import { useIcon } from '~/composables/useIcon';
 import AppIcon from '~/components/ui/AppIcon.vue';
 import { useOr3Config } from '~/composables/useOr3Config';
+import { LIBRARY_PAGE_ID, useRailLayout } from '~/composables/sidebar/useRailLayout';
 import {
     projectProfileItems,
     resolvedWorkspaceProfile,
@@ -634,6 +635,7 @@ const { listSidebarPages } = useSidebarPages();
 const { activePageId, setActivePage } = useActiveSidebarPage();
 const { openProjectsSidebar } = useProjectSidebar();
 
+const railLayout = useRailLayout();
 const projectedPages = computed(() => {
     void resolvedWorkspaceProfile.value;
     return projectProfileItems(
@@ -657,7 +659,18 @@ const orderedPages = computed(() => {
         'sidebar-docs',
         'sidebar-projects-home',
     ]);
-    return projectedPages.value.filter((page) => !hiddenPages.has(page.id));
+    // Unpinned plugins live in the plugin library.
+    const pins = new Set(railLayout.pins.value);
+    const pages = projectedPages.value.filter((page) =>
+        !hiddenPages.has(page.id) && (!page.pluginId || pins.has(page.id)));
+    // The plugin library and pinned plugins follow the profile's pages.
+    const shown = new Set(pages.map((page) => page.id));
+    const all = new Map(listSidebarPages.value.map((page) => [page.id, page]));
+    for (const id of [LIBRARY_PAGE_ID, ...railLayout.pins.value]) {
+        const page = all.get(id);
+        if (page && !shown.has(id)) pages.push(page);
+    }
+    return pages;
 });
 
 const toast = useToast();

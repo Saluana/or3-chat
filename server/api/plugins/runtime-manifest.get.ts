@@ -34,6 +34,7 @@ import { createModuleV2RuntimePolicy } from '../../../shared/plugins/module-v2-r
 import type { Or3ExtensionManifestV2 } from '../../admin/extensions/types';
 import { evaluateSelectedPackageRuntimeEligibility } from '../../admin/plugins/package-runtime-eligibility';
 import { OR3_PLUGIN_V2_HOST_CAPABILITIES } from '../../admin/plugins/v2-host-capabilities';
+import { bundledPluginIconName } from '../../admin/plugins/plugin-icon-name';
 import {
     PluginPackageClientEntryError,
     readPackageClientEntry,
@@ -385,6 +386,7 @@ export default defineEventHandler(
                 }
                 }
 
+                const iconName = await bundledPluginIconName(manifest.iconName);
                 const identity: PluginDescriptorIdentity = {
                     id: catalog.pluginId,
                     version: manifest.version,
@@ -408,6 +410,8 @@ export default defineEventHandler(
                                   : ('image/webp' as const),
                           },
                       }),
+                    ...(iconName === undefined ? {} : { iconName }),
+                    ...(manifest.libraryCategory === undefined ? {} : { libraryCategory: manifest.libraryCategory }),
                     authoritySha256: eligibility.grants.authoritySha256 ? parseSha256(eligibility.grants.authoritySha256) : null,
                     policyRevision: createPluginPolicyRevision(
                         access.effectivePolicy,

@@ -204,6 +204,20 @@ async function dispatch(
                           message: 'Workspace tab host unavailable',
                       },
                   };
+        case 'sidebar-plugin':
+            if (target.pinned !== undefined) {
+                return host.setSidebarPluginPinned?.(target.pageId, target.pinned)
+                    ?? { ok: false, error: { code: 'navigation-failed', message: 'Sidebar pinning is unavailable' } };
+            }
+            return host.openSidebarPlugin
+                ? host.openSidebarPlugin(target.pageId)
+                : {
+                      ok: false,
+                      error: {
+                          code: 'navigation-failed',
+                          message: 'Plugin navigation is unavailable',
+                      },
+                  };
         case 'command':
             return host.executeCommand(target.commandId);
         default: {

@@ -284,3 +284,5 @@ OR3 repository for the full rule set.
 The V2 manifest supports optional `license` metadata containing the publisher’s
 SPDX identifier or expression. Reviewed marketplace releases require it; the
 host must not infer it from the presence of a LICENSE file.
+
+Portable plugins can declare `libraryCategory` in their V2 manifest to group their installed tools in the workspace plugin library. Supported values are `design`, `data`, `developer`, `text`, `utilities`, `business`, `social`, and `other`. Omitting it places the tool in Other. The marketplace listing keeps its own category.

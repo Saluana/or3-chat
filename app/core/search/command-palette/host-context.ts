@@ -1,5 +1,6 @@
 import { getGlobalMultiPaneApi } from '~/utils/multiPaneApi';
 import { closeSidebarIfMobile } from '~/utils/sidebarLayoutApi';
+import { openSidebarPlugin, sidebarPluginPages } from '~/composables/sidebar/useActiveSidebarPage';
 import {
     useDashboardNavigation,
     type DashboardNavigationResult,
@@ -20,6 +21,7 @@ import type {
 } from './types';
 
 export interface PaletteHostContextDeps {
+    rail?: ReturnType<typeof import('~/composables/sidebar/useRailLayout').useRailLayout>;
     expandSidebar?: () => void | Promise<void>;
     activateDefaultSidebarPage?: () => void | Promise<void>;
     openImageLibraryPage?: () => void | Promise<void>;
@@ -258,6 +260,22 @@ export function createPaletteHostContext(
                     error
                 );
             }
+        },
+
+        isSidebarPluginPinned: (pageId) => deps.rail?.pins.value.includes(pageId) ?? false,
+        setSidebarPluginPinned(pageId, pinned) {
+            if (!deps.rail || !sidebarPluginPages.value.some((page) => page.id === pageId)) {
+                return failure('not-found', 'This plugin is no longer available');
+            }
+            if (pinned) deps.rail.pin(pageId);
+            else deps.rail.unpin(pageId);
+            return { ok: true, closeOnSuccess: false };
+        },
+
+        async openSidebarPlugin(pageId) {
+            return await openSidebarPlugin(pageId)
+                ? { ok: true }
+                : failure('navigation-failed', 'This plugin could not be opened');
         },
 
         async revealProject(projectId) {

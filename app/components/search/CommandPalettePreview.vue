@@ -71,7 +71,14 @@
                 </div>
 
                 <p
-                    v-if="preview?.unavailable"
+                    v-if="result.primaryAction.target.kind === 'sidebar-plugin' && result.subtitle"
+                    class="mt-3 whitespace-pre-line wrap-anywhere text-[13px] leading-relaxed text-[color:var(--md-on-surface)]"
+                >
+                    {{ result.subtitle }}
+                </p>
+
+                <p
+                    v-else-if="preview?.unavailable"
                     class="mt-2.5 rounded-[var(--md-border-radius)] border border-[color:var(--md-border-color)] bg-[color:var(--md-surface-variant)]/25 px-2.5 py-2 text-[11.5px] text-[color:var(--md-on-surface-variant)]"
                 >
                     Preview unavailable. This result can still be opened.

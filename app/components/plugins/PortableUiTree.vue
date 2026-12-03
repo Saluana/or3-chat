@@ -94,6 +94,8 @@ const props = defineProps<{
      * tree refuses interaction, so a double click cannot start a second write.
      */
     readonly disabled?: boolean;
+    readonly liveUpdating?: boolean;
+    readonly onLiveField?: (payload: PortableUiEvent) => void;
 }>();
 
 const emit = defineEmits<{ (event: 'ui-event', payload: PortableUiEvent): void }>();
@@ -135,6 +137,8 @@ const childTreeProps = computed(() => ({
     form: props.form,
     dirtyKeys: dirty.value,
     disabled: props.disabled,
+    liveUpdating: props.liveUpdating,
+    onLiveField: props.onLiveField,
     onUiEvent: (payload: PortableUiEvent) => emit('ui-event', payload),
 }));
 /** Field ids seen in the last render, so removed fields release their state. */
@@ -327,18 +331,23 @@ function onTextFieldChange(
         if (dragging) return;
         clearTimeout(pending);
     }
-    liveFieldTimers.set(
-        node.id,
-        setTimeout(() => {
-            liveFieldTimers.delete(node.id);
-            if (props.disabled) return;
-            emit('ui-event', {
-                kind: 'action',
-                action,
-                values: props.form ? collectFormValues(props.form.nodes) : { ...values.value },
-            });
-        }, dragging ? DRAG_FIELD_INTERVAL_MS : LIVE_FIELD_DELAY_MS)
-    );
+    const send = () => {
+        liveFieldTimers.delete(node.id);
+        if (props.liveUpdating) {
+            // Keep the latest edit locally until the preceding update completes.
+            liveFieldTimers.set(node.id, setTimeout(send, LIVE_FIELD_DELAY_MS));
+            return;
+        }
+        if (props.disabled || !Object.hasOwn(values.value, node.id)) return;
+        const payload: PortableUiEvent = {
+            kind: 'action',
+            action,
+            values: props.form ? collectFormValues(props.form.nodes) : { ...values.value },
+        };
+        if (props.onLiveField) props.onLiveField(payload);
+        else emit('ui-event', payload);
+    };
+    liveFieldTimers.set(node.id, setTimeout(send, dragging ? DRAG_FIELD_INTERVAL_MS : LIVE_FIELD_DELAY_MS));
 }
 
 /** Last valid color per field, so an unfinished hex never repaints the picker black. */
@@ -712,7 +721,7 @@ defineOptions({ name: 'PortableUiTree' });
                 :aria-label="node.label || node.placeholder || node.id"
                 :aria-describedby="node.description ? fieldDescriptionId(node.id) : undefined"
                 :required="node.required"
-                :disabled="disabled"
+                :disabled="disabled && !liveUpdating"
                 :icon="node.search ? 'i-lucide-search' : undefined"
                 :type="node.date ? 'date' : node.search ? 'search' : undefined"
                 class="w-full"
@@ -732,7 +741,7 @@ defineOptions({ name: 'PortableUiTree' });
                 :rows="node.rows ?? 4"
                 :aria-describedby="node.description ? fieldDescriptionId(node.id) : undefined"
                 :required="node.required"
-                :disabled="disabled"
+                :disabled="disabled && !liveUpdating"
                 class="w-full"
                 @update:model-value="(value: unknown) => onTextFieldChange(node, value)"
             />
@@ -783,7 +792,7 @@ defineOptions({ name: 'PortableUiTree' });
                     class="portable-color-picker"
                     :value="pickerValue(node.id)"
                     :aria-label="`Pick ${node.label}`"
-                    :disabled="disabled"
+                    :disabled="disabled && !liveUpdating"
                     @input="(event: Event) => onTextFieldChange(node, inputValue(event), true)"
                 />
                 <UInput
@@ -792,7 +801,7 @@ defineOptions({ name: 'PortableUiTree' });
                     :model-value="values[node.id] as unknown as string"
                     :aria-describedby="node.description ? fieldDescriptionId(node.id) : undefined"
                     :aria-invalid="String(values[node.id] ?? '').trim() !== '' && !portableHexValue(values[node.id]) ? 'true' : undefined"
-                    :disabled="disabled"
+                    :disabled="disabled && !liveUpdating"
                     autocomplete="off"
                     spellcheck="false"
                     class="min-w-0 flex-1"
@@ -816,7 +825,7 @@ defineOptions({ name: 'PortableUiTree' });
                     :value="rangeValue(node)"
                     :aria-label="node.label"
                     :aria-valuetext="`${values[node.id] ?? ''}${node.unit ?? ''}`"
-                    :disabled="disabled"
+                    :disabled="disabled && !liveUpdating"
                     @input="(event: Event) => onTextFieldChange(node, inputValue(event), true)"
                 />
                 <span class="portable-range-number">
@@ -825,7 +834,7 @@ defineOptions({ name: 'PortableUiTree' });
                         :data-portable-field="node.id"
                         :model-value="values[node.id] as unknown as string"
                         :aria-describedby="node.description ? fieldDescriptionId(node.id) : undefined"
-                        :disabled="disabled"
+                        :disabled="disabled && !liveUpdating"
                         inputmode="decimal"
                         autocomplete="off"
                         class="w-full"
@@ -1221,7 +1230,7 @@ defineOptions({ name: 'PortableUiTree' });
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ui-text) 14%, transparent);
 }
 .portable-sample {
-    margin: 0;
+    margin-block: 0;
     padding: 18px 20px;
     border-radius: 12px;
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ui-text) 12%, transparent);

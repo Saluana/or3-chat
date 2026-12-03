@@ -16,6 +16,7 @@ export type PaletteCategoryId =
     | 'setting'
     | 'dashboard'
     | 'tab'
+    | 'plugin'
     | (string & {});
 
 export interface PaletteCategory {
@@ -62,6 +63,7 @@ export type PaletteActionTarget =
     | { kind: 'dashboard'; pluginId: string; pageId?: string }
     | { kind: 'image'; hash: string }
     | { kind: 'workspace-tab'; tabId: string }
+    | { kind: 'sidebar-plugin'; pageId: string; pinned?: boolean }
     | {
           kind: 'command';
           commandId: string;
@@ -271,6 +273,9 @@ export interface PaletteHostContext {
     ): Promise<PaletteActionResult>;
     openImage(hash: string): Promise<PaletteActionResult>;
     openWorkspaceTab?(tabId: string): Promise<PaletteActionResult>;
+    isSidebarPluginPinned?(pageId: string): boolean;
+    setSidebarPluginPinned?(pageId: string, pinned: boolean): PaletteActionResult;
+    openSidebarPlugin?(pageId: string): Promise<PaletteActionResult>;
     executeCommand(commandId: string): Promise<PaletteActionResult>;
     canOpenNewPane(): boolean;
 }
@@ -371,6 +376,13 @@ export const CORE_PALETTE_CATEGORIES: readonly PaletteCategory[] = [
         aliases: ['tab', 'tabs'],
         icon: 'i-lucide-panels-top-left',
         order: 15,
+    },
+    {
+        id: 'plugin',
+        label: 'Plugins',
+        aliases: ['plugin', 'plugins'],
+        icon: 'i-lucide-blocks',
+        order: 14,
     },
 ] as const;
 

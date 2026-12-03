@@ -5,19 +5,24 @@
             (typeof attrs.id === 'string' ? attrs.id : null) ??
             'bottom-nav-root'
         "
-        class="bottomnav-root w-[63.5px] bg-transparent px-1 flex flex-col items-center justify-between"
+        :class="only ? 'flex flex-col items-center' : 'bottomnav-root w-[63.5px] bg-transparent px-1 flex flex-col items-center justify-between'"
     >
         <!-- Visual separator between app navigation and personal section -->
         <div
+            v-if="!only"
             class="w-[40px] h-[var(--md-border-width-subtle,var(--md-border-width,1px))] bg-[var(--md-border-color)]/50 my-1 sb-bottom-border"
         />
 
         <!-- Auth Button (Clerk SSR or OpenRouter) - placed above user info -->
-        <component :is="sidebarAuthButtonComponent" />
+        <component
+            :is="sidebarAuthButtonComponent"
+            v-if="!only || only === 'connections' || (only === 'account' && !authButtonOverridden)"
+            v-bind="only && !authButtonOverridden ? { part: only } : {}"
+        />
 
         <!-- MY INFO (OpenRouter only - hidden in SSR auth mode) -->
         <UPopover
-            v-if="!isSsrAuthEnabled"
+            v-if="!isSsrAuthEnabled && (!only || only === 'info')"
             :content="{
                 side: 'right',
             }"
@@ -76,6 +81,7 @@ import { useNuxtApp, useRuntimeConfig } from '#imports';
 import { useButtonOverrides } from '~/composables/useTypedThemeOverrides';
 import { useIcon } from '~/composables/useIcon';
 import SidebarAuthButton from '~/components/sidebar/SidebarAuthButton.vue';
+import { CORE_APP_COMPONENT_DEFAULTS } from '~/theme/_shared/theme-components-registry';
 
 const iconUser = useIcon('sidebar.user');
 const iconActivity = useIcon('sidebar.activity');
@@ -89,6 +95,15 @@ const sidebarAuthButtonComponent = computed(
         themePlugin?.activeComponents?.value?.['sidebar-auth-button'] ??
         SidebarAuthButton
 );
+/**
+ * The rail renders the footer in separately movable parts. A theme's own
+ * auth button is drawn whole under the connections part.
+ */
+const props = defineProps<{ only?: 'connections' | 'account' | 'info' }>();
+const only = computed(() => props.only);
+const authButtonOverridden = computed(() =>
+    sidebarAuthButtonComponent.value !== SidebarAuthButton &&
+    sidebarAuthButtonComponent.value !== CORE_APP_COMPONENT_DEFAULTS['sidebar-auth-button']);
 const modelCatalogModalComponent = computed(
     () =>
         themePlugin?.activeComponents?.value?.['model-catalog-modal'] ??

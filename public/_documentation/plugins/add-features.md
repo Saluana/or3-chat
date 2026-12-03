@@ -36,6 +36,13 @@ Add `or3-portable-workspace-v1` to `authoringConfig.features`. Navigation is
 shown in the sidebar; `nodes` is the workspace content. The host supplies the
 pane, sidebar registration, and dashboard entry. `navigation.open:` actions
 also open or focus the plugin's workspace tab after the plugin handles them.
+Installed plugins are listed in the plugin library (the rail's Plugins button,
+or More → Plugins on phones) and appear on the side rail only when the user pins
+them. When the navigation has exactly one entry, the sidebar would only repeat
+that link, so opening the plugin from the library or its pin opens or focuses
+its tab directly. Two or more entries, or no navigation, open the plugin's
+sidebar; the library marks such plugins with a chevron. Set `libraryCategory`
+in the manifest to choose the plugin's library group.
 
 For a main view and inspector, use a `columns` node with `layout: 'workspace'`
 and `column` children. The content and inspector scroll separately; on a narrow

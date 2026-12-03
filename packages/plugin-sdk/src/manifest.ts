@@ -75,6 +75,14 @@ export interface PluginManifestV2 {
     readonly description?: string;
     /** Package-relative path to a validated static PNG or WebP app icon. */
     readonly icon?: string;
+    /** Host-bundled Lucide icon such as `lucide:braces`, drawn in the active theme's colors. */
+    readonly iconName?: string;
+    /**
+     * Category for the installed-plugin library picker: `design`, `data`,
+     * `developer`, `text`, `utilities`, `business`, `social` or `other`.
+     * Separate from a marketplace listing's `category`. Omitted means Other.
+     */
+    readonly libraryCategory?: 'design' | 'data' | 'developer' | 'text' | 'utilities' | 'business' | 'social' | 'other';
     /** Publisher-declared SPDX license identifier or expression. */
     readonly license?: string;
     readonly capabilities?: readonly string[];

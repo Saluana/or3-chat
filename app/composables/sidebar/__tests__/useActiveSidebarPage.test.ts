@@ -18,13 +18,6 @@ vi.mock('../useSidebarPages', () => ({
 }));
 vi.mock('~/core/hooks/useHooks', () => ({ useHooks: () => ({ doAction }) }));
 vi.mock('~/state/global', () => ({ isMobile: ref(false) }));
-vi.mock('~/core/workspace-profiles/projection', () => ({
-    resolvedWorkspaceProfile: ref({ id: 'test', navigation: {
-        items: ['sidebar-home', 'sidebar-chats', 'sidebar-docs'], hidden: [],
-    }, mobile: { bottomNavigation: ['sidebar-home'] } }),
-    workspaceProfileDefaultPage: () => 'sidebar-home',
-}));
-
 const { useActiveSidebarPage, __resetActiveSidebarPageForTests } = await import('../useActiveSidebarPage');
 const { useProjectSidebar } = await import('../useProjectSidebar');
 function page(id: string, hooks: Partial<RegisteredSidebarPage> = {}): RegisteredSidebarPage {
