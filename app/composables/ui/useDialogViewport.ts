@@ -5,7 +5,7 @@ export type DialogLayout = 'center' | 'workspace' | 'fullscreen' | 'palette';
 
 // Teleported dialogs live outside the application frame. Safari changes the
 // visual viewport when its keyboard opens without changing 100dvh.
-const useVisibleDialogFrame = createSharedComposable(() => {
+export const useVisibleDialogFrame = createSharedComposable(() => {
     const frame = shallowRef<{ height: number; top: number; width: number; layoutHeight: number } | null>(null);
     let pending: number | undefined;
     const update = () => {

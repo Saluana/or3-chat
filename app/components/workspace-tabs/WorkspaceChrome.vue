@@ -269,6 +269,7 @@ defineExpose({ openTabSwitcher });
     padding-bottom: var(--or3-chrome-pad-block);
 }
 .workspace-chrome-mobile-row {
+    touch-action: pan-x pinch-zoom;
     display: flex;
     align-items: center;
     justify-content: space-between;

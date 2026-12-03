@@ -263,14 +263,34 @@
 .selection-menu { display: flex; gap: 0.12rem; padding: 0.3rem; border: var(--md-border-width) solid var(--md-border-color); border-radius: var(--md-border-radius-large, var(--md-border-radius)); background: var(--md-surface); box-shadow: 0 10px 30px rgb(0 0 0 / 16%); }
 .selection-menu button { width: 2.25rem; height: 2.25rem; display: grid; place-items: center; border-radius: var(--md-border-radius-small, var(--md-border-radius)); }
 .selection-menu button:hover, .selection-menu button.active { color: var(--md-primary); background: var(--md-primary-container); }
-.slash-menu { position: sticky; z-index: 20; bottom: 6rem; width: min(21rem, calc(100vw - 2rem)); max-height: 25rem; overflow-y: auto; margin: 1rem 0; padding: 0.4rem; border: var(--md-border-width) solid var(--md-border-color); border-radius: var(--md-border-radius-large, var(--md-border-radius)); background: var(--md-surface); box-shadow: 0 18px 50px rgb(0 0 0 / 18%); }
+.slash-menu { position: sticky; z-index: 20; bottom: 6rem; width: min(21rem, 100%); max-height: min(25rem, calc(var(--document-pane-height, 100vh) * .55)); overflow-y: auto; margin: 1rem 0; padding: 0.4rem; border: var(--md-border-width) solid var(--md-border-color); border-radius: var(--md-border-radius-large, var(--md-border-radius)); background: var(--md-surface); box-shadow: 0 18px 50px rgb(0 0 0 / 18%); }
+@media (pointer: coarse) {
+    .editor-toolbar, .toolbar-primary-rail { touch-action: pan-x pinch-zoom; }
+    .editor-scroll:focus-within { scroll-behavior: auto; }
+    /* Leave a line above the sticky menu and its bottom offset in a short pane. */
+    .slash-menu { max-height: max(4rem, min(25rem, calc(var(--document-pane-height, 100vh) * .55), calc(var(--document-pane-height, 100vh) - 8.5rem))); }
+}
+@media (pointer: coarse) and (max-width: 959px) {
+    .editor-scroll--idle-agent:has(.document-canvas :deep(:is(.ProseMirror, #document-title):focus)) > :is(.ai-composer-dock, .ai-composer-fade) { display: none; }
+}
+.slash-menu--viewport {
+    position: fixed;
+    z-index: 60;
+    inset: auto max(0.75rem, env(safe-area-inset-right)) auto max(0.75rem, env(safe-area-inset-left));
+    top: calc(var(--menu-visible-top) + var(--menu-visible-height) - 0.5rem);
+    transform: translateY(-100%);
+    width: auto;
+    max-width: 24rem;
+    max-height: calc(var(--menu-visible-height) - max(1rem, env(safe-area-inset-top)) - 0.5rem);
+    margin: 0 auto;
+    overscroll-behavior: contain;
+}
 .slash-menu-header { position: sticky; z-index: 1; top: -0.4rem; display: flex; align-items: center; justify-content: space-between; padding: 0.35rem 0.2rem 0.2rem; background: var(--md-surface); }
 .slash-menu-label { padding: 0.3rem 0.45rem; color: var(--md-on-surface-variant); font-size: 0.65rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
 .slash-menu .slash-menu-header button { width: 2rem; min-height: 2rem; display: grid; grid-template-columns: 1fr; place-items: center; gap: 0; padding: 0; border-radius: var(--md-border-radius-small, var(--md-border-radius)); }
 .slash-command { width: 100%; min-height: 2.75rem; justify-content: flex-start; border-radius: var(--md-border-radius-small, var(--md-border-radius)); }
 .slash-command-icon { width: 2rem; height: 2rem; flex: 0 0 auto; display: grid; place-items: center; border: var(--md-border-width) solid var(--md-border-color); border-radius: var(--md-border-radius-small, var(--md-border-radius)); }
-.slash-command-copy { min-width: 0; display: grid; text-align: left; }
-.slash-menu small { color: var(--md-on-surface-variant); font-size: 0.67rem; }
+.slash-command-label { min-width: 0; text-align: start; font-weight: 500; }
 .link-dialog-actions { width: 100%; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 0.5rem; }
 .link-dialog-actions > span { flex: 1; }
 .table-dialog-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
