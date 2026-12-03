@@ -1206,6 +1206,42 @@ test('opening the docked inspector preserves desktop editor typography and spaci
 test.describe('touch document controls', () => {
     test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
 
+    test('keeps the caret visible after consecutive phone pane shrinks', async ({ page }) => {
+        await page.goto('/__or3-document-journey-test');
+        const body = page.getByRole('textbox', { name: 'Document body' });
+        await expect(body).toBeVisible();
+        expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+        const original = await body.evaluate(async element => {
+            const { editor } = element as HTMLElement & { editor: Editor };
+            const pane = element.closest<HTMLElement>('.editor-scroll')!;
+            const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+            editor.commands.setContent(Array.from({ length: 40 }, (_, index) => `<p>Line ${index + 1}</p>`).join(''));
+            pane.style.height = '690px';
+            await frame();
+            await frame();
+            const upper = pane.getBoundingClientRect().top;
+            const line = Array.from(element.querySelectorAll('p')).find(node => node.getBoundingClientRect().top > upper + 480)!;
+            editor.commands.setTextSelection(editor.view.posAtDOM(line, 0) + 1);
+            editor.view.dom.focus({ preventScroll: true });
+            pane.scrollTop = 0;
+            await frame();
+            const bottom = editor.view.coordsAtPos(editor.state.selection.head).bottom - pane.getBoundingClientRect().top;
+            const before = { bottom, height: pane.clientHeight };
+            pane.style.height = `${Math.floor(bottom) - 30}px`;
+            await frame();
+            await frame();
+            pane.style.height = `${Math.floor(bottom) - 110}px`;
+            return before;
+        });
+        expect(original.bottom).toBeLessThan(original.height);
+        await expect(body).toBeFocused();
+        await expect.poll(() => body.evaluate(element => {
+            const { editor } = element as HTMLElement & { editor: Editor };
+            const pane = element.closest('.editor-scroll')!;
+            return editor.view.coordsAtPos(editor.state.selection.head).bottom <= pane.getBoundingClientRect().bottom;
+        })).toBe(true);
+    });
+
     test('tapping a task while reading keeps the document body unfocused', async ({ page }) => {
         await page.goto('/__or3-document-journey-test');
         const body = page.getByRole('textbox', { name: 'Document body' });

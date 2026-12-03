@@ -1422,7 +1422,12 @@ function updateSlashMenuLimit(pane: HTMLElement) {
     pane.style.setProperty('--document-pane-height', `${pane.clientHeight}px`);
 }
 
-const keepCaretInShrinkingPane = useDebounceFn((pane: HTMLElement, previousHeight: number) => {
+let caretResizeStart: { pane: HTMLElement; height: number } | undefined;
+const keepCaretInShrinkingPane = useDebounceFn(() => {
+    const start = caretResizeStart;
+    caretResizeStart = undefined;
+    if (!start) return;
+    const { pane, height: previousHeight } = start;
     const current = editor.value;
     if (pane !== editorScroll.value || pane.clientHeight >= previousHeight || !current?.view.hasFocus() ||
         !current.state.selection.empty || !window.matchMedia('(pointer: coarse)').matches) return;
@@ -1442,6 +1447,8 @@ const keepCaretInShrinkingPane = useDebounceFn((pane: HTMLElement, previousHeigh
 
 watch(editorScroll, (pane, previousPane) => {
     if (previousPane) paneResizeObserver?.unobserve(previousPane);
+    keepCaretInShrinkingPane.cancel();
+    caretResizeStart = undefined;
     if (!pane) return;
     updateSlashMenuLimit(pane);
     paneResizeObserver?.observe(pane);
@@ -1465,7 +1472,9 @@ onMounted(() => {
             if (pane && entries.some(({ target }) => target === pane)) {
                 updateSlashMenuLimit(pane);
                 if (pane === previousPane && pane.clientHeight < previousHeight) {
-                    void keepCaretInShrinkingPane(pane, previousHeight);
+                    // A rotation or keyboard resize can report several intermediate heights.
+                    caretResizeStart ??= { pane, height: previousHeight };
+                    void keepCaretInShrinkingPane();
                 }
                 previousPane = pane;
                 previousHeight = pane.clientHeight;
