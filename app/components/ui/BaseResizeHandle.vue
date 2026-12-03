@@ -31,7 +31,7 @@
         <slot name="indicator" :hovered="isHovered" :focused="isFocused">
             <div
                 :class="[
-                    'resize-handle-base__indicator absolute inset-y-0 my-auto rounded-full transition-all duration-200 pointer-events-none',
+                    'resize-handle-base__indicator absolute inset-y-0 my-auto rounded-full transition-[background-color,opacity,box-shadow] pointer-events-none',
                     indicatorPositionClass,
                     indicatorSizeClass,
                     isHovered || isFocused

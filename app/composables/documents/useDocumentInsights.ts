@@ -1,3 +1,4 @@
+import { motionScrollBehavior } from '~/utils/motion';
 import { computed, onScopeDispose, readonly, ref, toValue, watch, type MaybeRefOrGetter, type Ref } from 'vue';
 import { useEventListener } from '@vueuse/core';
 import type { Editor } from '@tiptap/vue-3';
@@ -222,7 +223,7 @@ export function useDocumentInsights(
         viewport.scrollTo({
             top: viewport.scrollTop + heading.getBoundingClientRect().top
                 - viewport.getBoundingClientRect().top - viewport.clientTop - 24,
-            behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+            behavior: motionScrollBehavior(),
         });
     }
 

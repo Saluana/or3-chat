@@ -477,6 +477,47 @@ describe('dashboard plugin registry', () => {
             expect(nav.state.view).toBe('page');
         });
 
+        it('keeps the current page while a single-page plugin loads or fails', async () => {
+            const current = { name: 'CurrentPage', render: () => null };
+            const next = { name: 'NextPage', render: () => null };
+            let rejectFirst!: (error: Error) => void;
+            const first = new Promise<never>((_, reject) => { rejectFirst = reject; });
+            let resolveRetry!: (component: typeof next) => void;
+            const retry = new Promise<typeof next>((resolve) => { resolveRetry = resolve; });
+            const loadNext = vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(retry);
+            registerDashboardPlugin({
+                id: 'test:nav-current',
+                icon: 'i',
+                label: 'Current',
+                pages: [{ id: 'main', title: 'Main', component: current }],
+            });
+            registerDashboardPlugin({
+                id: 'test:nav-next',
+                icon: 'i',
+                label: 'Next',
+                pages: [{ id: 'other', title: 'Other', component: loadNext }],
+            });
+            const nav = useDashboardNavigation();
+            await nav.openPlugin('test:nav-current');
+
+            const opening = nav.openPlugin('test:nav-next');
+            expect(nav.state.loadingPage).toBe(true);
+            expect(nav.state.activePageId).toBe('main');
+            expect(nav.resolvedPageComponent.value).toBe(current);
+
+            rejectFirst(new Error('Chunk unavailable'));
+            await expect(opening).resolves.toMatchObject({ ok: false, error: { code: 'resolve-error' } });
+            expect(nav.state.loadingPage).toBe(false);
+            expect(nav.resolvedPageComponent.value).toBe(current);
+
+            const retrying = nav.openPlugin('test:nav-next');
+            expect(nav.state.activePluginId).toBe('test:nav-current');
+            resolveRetry(next);
+            await expect(retrying).resolves.toEqual({ ok: true });
+            expect(nav.state.activePageId).toBe('other');
+            expect(nav.resolvedPageComponent.value).toBe(next);
+        });
+
         it('ignores a slow page resolution after a newer page wins', async () => {
             let resolveFirst!: (value: unknown) => void;
             let resolveSecond!: (value: unknown) => void;

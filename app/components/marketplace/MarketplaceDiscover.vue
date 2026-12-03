@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { makeLeavingInert } from '~/utils/motion';
 import { formatDate } from '~/utils/date';
 import ToolCardAuthorityReview from '~/components/plugins/ToolCardAuthorityReview.vue';
 import { describePluginGrant } from '~~/shared/plugins/grant-description';
@@ -10,7 +11,7 @@ import { describePluginGrant } from '~~/shared/plugins/grant-description';
  * install authority gets a copyable administrator request instead of a
  * misleading action.
  */
-import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { shallowRef, computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter, useRuntimeConfig, useToast } from '#imports';
 import ConfirmDialog from '~/components/admin/ConfirmDialog.vue';
 import { getCachedSessionContext } from '~/composables/auth/useSessionContext';
@@ -65,7 +66,17 @@ const linkWorkspaceMismatch = ref(false);
 
 const pendingUninstall = ref<{ pluginId: string; version: string; digest: string; workspaceId: string | null } | null>(null);
 const pendingRollback = ref<MarketplaceRollbackReview | null>(null);
+const leavingRollback = shallowRef<typeof pendingRollback.value>(null);
+watch(pendingRollback, (next, previous) => {
+    leavingRollback.value = next ? null : previous;
+}, { flush: 'sync' });
+const displayedRollback = computed(() => pendingRollback.value ?? leavingRollback.value);
 const rollbackOpen = computed({ get: () => pendingRollback.value !== null, set: (open: boolean) => { if (!open) pendingRollback.value = null; } });
+const leavingUninstall = shallowRef<typeof pendingUninstall.value>(null);
+watch(pendingUninstall, (next, previous) => {
+    leavingUninstall.value = next ? null : previous;
+}, { flush: 'sync' });
+const displayedUninstall = computed(() => pendingUninstall.value ?? leavingUninstall.value);
 const uninstallOpen = computed({ get: () => pendingUninstall.value !== null, set: (open: boolean) => { if (!open) pendingUninstall.value = null; } });
 function requestUninstall(pluginId: string): void {
     if (installed.stale.value) return;
@@ -945,7 +956,8 @@ function blockActionLabel(block: { action: string }): string | null {
             :description="catalog.notice.value"
         />
 
-        <div v-if="selectedPluginId" class="flex flex-col gap-5 rounded-lg border border-(--ui-border) p-5" data-testid="marketplace-detail">
+        <Transition name="or3-reveal" @before-leave="makeLeavingInert">
+        <div v-if="selectedPluginId" :key="selectedPluginId" class="flex flex-col gap-5 rounded-lg border border-(--ui-border) p-5" data-testid="marketplace-detail">
             <div class="flex items-start justify-between gap-4">
                 <div>
                     <h3 class="text-lg font-medium">{{ detailName }}</h3>
@@ -1219,6 +1231,7 @@ function blockActionLabel(block: { action: string }): string | null {
                 </template>
             </div>
 
+            <Transition name="or3-reveal" @before-leave="makeLeavingInert">
             <div v-if="showInstallStatus && install.status.value" class="flex flex-col gap-3 text-sm" data-testid="marketplace-install-status">
                 <div class="flex items-center gap-2">
                     <UBadge color="neutral" variant="subtle">{{ install.status.value.status }}</UBadge>
@@ -1328,14 +1341,17 @@ function blockActionLabel(block: { action: string }): string | null {
                     </UButton>
                 </div>
             </div>
+            </Transition>
             <p v-if="install.error.value" role="alert" class="text-sm">{{ install.error.value }}</p>
         </div>
+
+        </Transition>
 
         <!-- Keep the previous results on screen while a new term loads, so typing
              does not flash the catalog away and back on every keystroke. -->
         <div
             v-if="catalog.loading.value && catalog.cards.value.length === 0"
-            class="text-sm text-(--ui-text-muted)"
+            class="or3-loading-delay text-sm text-(--ui-text-muted)"
         >
             Loading plugins…
         </div>
@@ -1375,18 +1391,18 @@ function blockActionLabel(block: { action: string }): string | null {
         </nav>
     </div>
 
-    <ConfirmDialog v-model="uninstallOpen" title="Remove plugin from this instance?"
-        :message="pendingUninstall ? pendingUninstall.pluginId + ' ' + pendingUninstall.version + ' will stop in every workspace. Its data is retained. To stop it only here, cancel and choose Disable.' : ''"
+    <ConfirmDialog v-model="uninstallOpen" @after-leave="leavingUninstall = null" title="Remove plugin from this instance?"
+        :message="displayedUninstall ? displayedUninstall.pluginId + ' ' + displayedUninstall.version + ' will stop in every workspace. Its data is retained. To stop it only here, cancel and choose Disable.' : ''"
         confirm-text="Remove from every workspace" danger @confirm="uninstallSelectedPlugin" />
-    <ConfirmDialog v-model="rollbackOpen" title="Restore previous version for every enabled workspace?"
-        :message="pendingRollback ? `${pendingRollback.pluginId}: ${pendingRollback.currentVersion} → ${pendingRollback.previousVersion}. This changes the shared selected code for ${pendingRollback.enabledWorkspaces} enabled workspace(s). Saved data and workspace choices remain.` : ''"
-        :important-note="pendingRollback ? `Previous package: ${pendingRollback.previousDigest}. The server checks every enabled workspace again before changing selection.` : ''"
+    <ConfirmDialog v-model="rollbackOpen" @after-leave="leavingRollback = null" title="Restore previous version for every enabled workspace?"
+        :message="displayedRollback ? `${displayedRollback.pluginId}: ${displayedRollback.currentVersion} → ${displayedRollback.previousVersion}. This changes the shared selected code for ${displayedRollback.enabledWorkspaces} enabled workspace(s). Saved data and workspace choices remain.` : ''"
+        :important-note="displayedRollback ? `Previous package: ${displayedRollback.previousDigest}. The server checks every enabled workspace again before changing selection.` : ''"
         note-tone="warning" confirm-text="Restore previous version" @confirm="rollbackSelectedPlugin">
         <template #details>
-            <details v-if="pendingRollback?.enabledWorkspaceIds?.length" class="mt-3 min-w-0 text-xs">
-                <summary>Workspaces affected ({{ pendingRollback.enabledWorkspaces }})</summary>
+            <details v-if="displayedRollback?.enabledWorkspaceIds?.length" class="mt-3 min-w-0 text-xs">
+                <summary>Workspaces affected ({{ displayedRollback.enabledWorkspaces }})</summary>
                 <ul class="mt-2 max-h-40 overflow-y-auto break-all pl-4 list-disc">
-                    <li v-for="id in pendingRollback.enabledWorkspaceIds" :key="id">{{ id }}</li>
+                    <li v-for="id in displayedRollback.enabledWorkspaceIds" :key="id">{{ id }}</li>
                 </ul>
             </details>
         </template>

@@ -24,7 +24,7 @@
                             </span>
                             <div class="h-1.5 w-24 overflow-hidden rounded-full bg-[var(--md-border-color)]">
                                 <div
-                                    class="h-full rounded-full bg-[var(--md-primary)] transition-all duration-300"
+                                    class="h-full rounded-full bg-[var(--md-primary)] transition-[width] duration-200 ease-out"
                                     :style="{ width: progressPercent + '%' }"
                                 />
                             </div>

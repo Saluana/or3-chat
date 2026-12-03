@@ -1,4 +1,5 @@
 .document-ai-composer {
+    position: relative;
     display: grid;
     gap: 0.5rem;
     width: 100%;
@@ -9,6 +10,13 @@
     border-radius: var(--chat-composer-border-radius, var(--md-border-radius-large, var(--md-border-radius)));
     backdrop-filter: blur(18px);
 }
+.review-bar.or3-reveal-leave-active {
+    position: absolute;
+    inset-inline: 0.75rem;
+    bottom: 0.5rem;
+    pointer-events: none;
+}
+
 .composer-row {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
@@ -277,7 +285,7 @@
     height: 100%;
     border-radius: inherit;
     background: var(--md-primary);
-    transition: width max(180ms, var(--app-motion-duration-medium, 180ms))
+    transition: width var(--app-motion-duration-medium, 200ms)
         var(--app-motion-easing-standard, ease);
 }
 .review-bar-actions {
@@ -511,11 +519,11 @@
     border-radius: var(--md-border-radius);
     background: color-mix(in oklab, var(--md-surface), transparent 2%);
     transition:
-        border-color max(180ms, var(--app-motion-duration-medium, 180ms))
+        border-color var(--app-motion-duration-medium, 200ms)
             var(--app-motion-easing-standard, ease),
-        background-color max(180ms, var(--app-motion-duration-medium, 180ms))
+        background-color var(--app-motion-duration-medium, 200ms)
             var(--app-motion-easing-standard, ease),
-        box-shadow max(180ms, var(--app-motion-duration-medium, 180ms))
+        box-shadow var(--app-motion-duration-medium, 200ms)
             var(--app-motion-easing-standard, ease);
 }
 .quick-action-row:hover:not(.is-editing) {
@@ -696,10 +704,9 @@
     flex: 0 0 auto;
     border-radius: 50%;
     background: currentColor;
-    animation: pulse max(1s, var(--app-motion-duration-slow, 1s)) infinite
-        var(--app-motion-easing-standard, ease);
+    animation: document-ai-dot-pulse 1s ease infinite;
 }
-@keyframes pulse {
+@keyframes document-ai-dot-pulse {
     50% {
         opacity: 0.3;
         transform: scale(0.7);

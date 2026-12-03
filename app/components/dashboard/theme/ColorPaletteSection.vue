@@ -752,14 +752,14 @@ const { copy: copyToClipboard } = useClipboard({ legacy: true });
     background: var(--md-on-primary);
     border-radius: 50%;
     transform: translateY(-50%);
-    transition: left var(--app-motion-duration-fast, 120ms)
-        var(--app-motion-easing-standard, ease);
+    transition: translate var(--app-motion-duration-fast, 100ms)
+        var(--app-motion-easing-standard, cubic-bezier(0, 0, 0.2, 1));
 }
 .palette-toggle input:checked + .palette-toggle-track {
     background: var(--theme-editor-accent);
 }
 .palette-toggle input:checked + .palette-toggle-track .palette-toggle-thumb {
-    left: 1.18rem;
+    translate: 1.02rem 0;
 }
 .palette-toggle input:focus-visible + .palette-toggle-track {
     outline: var(--app-focus-ring-width, 2px) solid

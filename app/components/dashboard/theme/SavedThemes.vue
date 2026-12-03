@@ -48,7 +48,7 @@
             <li
                 v-for="preset in presets"
                 :key="preset.id"
-                class="saved-theme-card"
+                class="saved-theme-card transition-[background-color,border-color,color,box-shadow]"
                 :class="{ active: preset.id === activeId, unavailable: !hasBaseTheme(preset.baseTheme) }"
             >
                 <UButton
@@ -403,9 +403,6 @@ function menuItems(preset: SavedTheme) {
     background: var(--md-surface);
     border: max(var(--md-border-width, 0px), 1px) solid var(--md-border-color);
     border-radius: var(--md-border-radius);
-    transition:
-        background-color var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease),
-        border-color var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease);
 }
 .saved-theme-card:not(.unavailable):hover {
     background: var(--md-surface-hover, var(--md-surface-container-high, var(--md-surface)));

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, ref, shallowRef, watch } from 'vue';
 import { useResizeObserver } from '@vueuse/core';
 import type { PortableUiNode } from '~~/shared/plugins/isolation/ui-primitives';
 
@@ -29,6 +29,15 @@ const drawerOpen = computed({
     get: () => narrow.value && !!props.inspector && open.value,
     set: (value: boolean) => { open.value = value; },
 });
+const drawerInspector = shallowRef<PortableUiNode>();
+watch([drawerOpen, () => props.inspector], ([visible, inspector]) => {
+    if (visible) drawerInspector.value = inspector;
+}, { immediate: true });
+
+function releaseInspector() {
+    if (!drawerOpen.value) drawerInspector.value = undefined;
+}
+
 let returnFocus: HTMLElement | null = null;
 function rememberFocus(event: FocusEvent) {
     if (event.target instanceof HTMLElement) returnFocus = event.target;
@@ -49,15 +58,16 @@ function restoreFocus(event: Event) {
                 variant="soft" class="self-end" @click="open = true">Open details</UButton>
         </div>
         <aside v-if="inspector && !narrow" class="portable-workspace-inspector portable-column" aria-label="Details">
-            <slot name="inspector" />
+            <slot name="inspector" :inspector="inspector" />
         </aside>
-        <USlideover v-if="narrow && inspector" v-model:open="drawerOpen" title="Details"
+        <USlideover v-if="(narrow && inspector) || drawerInspector" v-model:open="drawerOpen" title="Details"
+            @after:leave="releaseInspector"
             :content="{ onCloseAutoFocus: restoreFocus }"
             :ui="{ content: 'w-[min(calc(100vw/var(--app-ui-zoom,1)),400px)] max-w-full', body: 'p-0 sm:p-0', header: 'py-3 min-h-0' }">
             <template #content>
                 <div class="portable-workspace-inspector portable-workspace-drawer portable-column">
                     <slot name="notices" />
-                    <slot name="inspector" />
+                    <slot name="inspector" :inspector="drawerInspector" />
                 </div>
             </template>
         </USlideover>

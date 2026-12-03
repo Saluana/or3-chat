@@ -15,7 +15,7 @@
         @resize-keydown="onResizeKeydown"
     >
         <div
-            class="absolute top-1/2 left-1/2 z-30 -translate-x-1/2 -translate-y-1/2 invisible opacity-0 transition-opacity duration-150 group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100"
+            class="absolute top-1/2 left-1/2 z-30 -translate-x-1/2 -translate-y-1/2 invisible opacity-0 transition-[opacity,visibility] group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100"
         >
             <UTooltip :delay-duration="0" text="Swap left and right panes">
                 <UButton

@@ -12,19 +12,29 @@
         <FatalErrorBoundary>
             <!-- Use NuxtLayout to avoid warning when layouts/ are present -->
             <NuxtLayout>
-                <NuxtPage :transition="false" :keepalive="{ max: 3 }" />
+                <NuxtPage :transition="pageTransition" :keepalive="{ max: 3 }" />
             </NuxtLayout>
         </FatalErrorBoundary>
     </UApp>
 </template>
 <script setup lang="ts">
 import { hasDelegatedChatJobs } from '~/utils/chat/delegated-chat-runtime';
-import { defineAsyncComponent, resolveComponent } from 'vue';
+import { defineAsyncComponent, resolveComponent, shallowRef, watch } from 'vue';
 const LazyDelegatedChatHost = defineAsyncComponent(() => import('~/components/chat/DelegatedChatHost.vue'));
 const delegationActive = computed(hasDelegatedChatJobs);
 // Apply initial theme class to <html> so CSS variables cascade app-wide
 const nuxtApp = useNuxtApp();
 const runtimeConfig = useRuntimeConfig();
+const pageTransition = shallowRef<false | { name: string }>(false);
+const router = useRouter();
+watch(router.currentRoute, (destination, previous) => {
+    const fromSignIn = previous.name === 'welcome' || previous.name === 'admin-login';
+    const toSignIn = destination.name === 'welcome' || destination.name === 'admin-login';
+    pageTransition.value = (fromSignIn || toSignIn) && destination.name !== previous.name
+        ? { name: 'or3-sign-in-page' }
+        : false;
+}, { flush: 'sync' });
+
 const billingBanner = runtimeConfig.public.hostedBillingEnabled === true
     ? resolveComponent('HostedBillingBanner') : null;
 const appName = computed(

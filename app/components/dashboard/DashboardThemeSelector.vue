@@ -213,8 +213,8 @@ const themeButtonProps = computed(() => {
     color: var(--md-on-surface) !important;
     background: var(--md-surface) !important;
     border-color: var(--md-primary) !important;
-    /* Themes may set these widths to 0; the selected card still needs an outline. */
-    border-width: max(var(--md-border-width-strong, 0px), 1px);
+    /* The inset ring marks the selection without changing the card's border
+       geometry, and still shows when a theme sets border widths to 0. */
     box-shadow: inset 0 0 0 max(var(--md-border-width, 0px), 1px) var(--md-primary);
 }
 .theme-option-btn:hover {

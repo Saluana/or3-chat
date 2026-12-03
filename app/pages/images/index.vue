@@ -226,7 +226,6 @@ function setActiveView(view: ImageLibraryView) {
     activeView.value = view;
     selectionMode.value = false;
     clearSelection();
-    selected.value = null;
     showViewer.value = false;
 }
 
@@ -272,7 +271,6 @@ function removeHashesFromState(hashes: string[]): void {
     }
     selectedHashes.value = nextSelected;
     if (selected.value && removal.has(selected.value.hash)) {
-        selected.value = null;
         showViewer.value = false;
     }
 }
@@ -662,6 +660,7 @@ const searchInputProps = computed(() => ({
             @rename="handleRename"
             @delete="deleteSingle"
             @restore="restoreSingle"
+            @after-leave="selected = null"
         />
     </div>
 </template>

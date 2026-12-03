@@ -85,7 +85,9 @@
                     </UButton>
                 </div>
 
-                <div v-if="showSkeleton" class="space-y-2">
+                <div class="or3-view-stack">
+                <Transition name="or3-reveal" @before-leave="makeLeavingInert">
+                <div v-if="showSkeleton" class="or3-loading-delay space-y-2">
                     <div v-for="i in 3" :key="i" class="h-12 bg-[var(--md-surface-container-highest)] rounded animate-pulse" />
                 </div>
 
@@ -129,11 +131,14 @@
                 <div v-else class="text-center py-8 text-sm opacity-50">
                     No accounts have been granted administrator access. The server's own admin sign-in isn't listed here.
                 </div>
+                </Transition>
+                </div>
             </div>
         </div>
 </template>
 
 <script setup lang="ts">
+import { makeLeavingInert } from '~/utils/motion';
 import { formatDate } from '~/utils/date';
 import { refDebounced } from '@vueuse/core';
 import { ADMIN_HEADERS } from '~/composables/admin/useAdminExtensions';

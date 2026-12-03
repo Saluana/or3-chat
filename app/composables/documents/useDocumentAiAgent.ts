@@ -1,3 +1,4 @@
+import { motionScrollBehavior } from '~/utils/motion';
 import { emitWorkspaceAction } from '~/core/hooks/workspace-actions';
 import { getActiveWorkspaceId } from '~/db/client';
 import { createRuntimeUuid } from '~~/shared/runtime-id';
@@ -1271,7 +1272,7 @@ export function useDocumentAiAgent(options: {
                 const node = editor.view.dom.querySelector(
                     `[data-hunk-id="${CSS.escape(hunkId)}"]`,
                 );
-                node?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+                node?.scrollIntoView({ block: 'center', behavior: motionScrollBehavior() });
             });
         });
     }

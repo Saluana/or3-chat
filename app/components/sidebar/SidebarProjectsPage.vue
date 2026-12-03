@@ -1630,7 +1630,7 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                                     <option value="off">Do not use</option>
                                 </select></label
                             >
-                            <details class="project-source-details">
+                            <details class="or3-details project-source-details">
                                 <summary
                                     class="project-muted text-xs cursor-pointer"
                                 >
@@ -2086,7 +2086,7 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                                 v-for="group in toolGroups"
                                 :key="group.label"
                                 :open="!!toolQuery.trim()"
-                                class="project-tool-group"
+                                class="or3-details project-tool-group"
                             >
                                 <summary
                                     class="project-tool-summary"
@@ -2186,7 +2186,7 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                                     </div>
                                     <details
                                         v-if="supportsRepositories(tool)"
-                                        class="project-repository-details mt-2 ml-6.5 text-xs"
+                                        class="or3-details project-repository-details mt-2 ml-6.5 text-xs"
                                     >
                                         <summary
                                             class="project-muted cursor-pointer py-1"
@@ -2285,7 +2285,7 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                             <details
                                 v-if="unavailableTools.length"
                                 :open="!!toolQuery.trim()"
-                                class="project-unavailable-tools project-tool-group"
+                                class="or3-details project-unavailable-tools project-tool-group"
                             >
                                 <summary
                                     class="project-tool-summary text-xs font-medium"
@@ -2715,6 +2715,9 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
 }
 .project-tool-summary::-webkit-details-marker {
     display: none;
+}
+.project-disclosure-icon {
+    transition: transform var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, var(--ease-out));
 }
 .project-tool-group[open] > summary .project-disclosure-icon {
     transform: rotate(90deg);

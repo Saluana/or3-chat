@@ -1129,7 +1129,7 @@
     },
     {
       "source": "app/composables/dashboard/useDashboardPlugins.ts",
-      "apiSha256": "17e7a0f3b7fa7416e9ad60da3e49def417c4e4c7553fd4fc340feca2f5d2d5b4",
+      "apiSha256": "bd97b870ecdccc8b56664cc9ad4374014508ab1d063cd531cdeac912e46c68f0",
       "runtime": "client",
       "publicPaths": [
         "~/composables/dashboard/useDashboardPlugins"
@@ -1602,7 +1602,7 @@
               "resolvedReturnType": "DashboardNavigationController",
               "declaration": {
                 "source": "app/composables/dashboard/useDashboardPlugins.ts",
-                "line": 820,
+                "line": 821,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useDashboardNavigation(\n    options: UseDashboardNavigationOptions = {}\n): DashboardNavigationController;"
               }
@@ -1611,7 +1611,7 @@
           "declarations": [
             {
               "source": "app/composables/dashboard/useDashboardPlugins.ts",
-              "line": 820,
+              "line": 821,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useDashboardNavigation(\n    options: UseDashboardNavigationOptions = {}\n): DashboardNavigationController;"
             }
@@ -2836,7 +2836,7 @@
     },
     {
       "source": "app/composables/index.ts",
-      "apiSha256": "67d16e916a2ff2248f02e284f543d06b212bfb7482e8b9535f2b1d990898dabb",
+      "apiSha256": "7c6ce0125efb52984b3c7a3c544d9c8956261560ac213c406d480389b5d65f63",
       "runtime": "client",
       "publicPaths": [
         "~/composables"
@@ -3429,7 +3429,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentAiAgent.ts",
-              "line": 110,
+              "line": 111,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface DocumentAiEstimateRequest {\n    prompt: string;\n    scope: DocumentAiScope;\n    references: DocumentAiContextReference[];\n}"
             }
@@ -3443,7 +3443,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentAiAgent.ts",
-              "line": 94,
+              "line": 95,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface DocumentAiProposal {\n    documentId: string;\n    candidate: JSONContent;\n    diff: DocumentAiDiffSummary;\n    operations: DocumentAiOperation[];\n    hunks: DocumentAiHunk[];\n    snapshot: DocumentAiFrozenSnapshot;\n    requestVersion: number;\n    /** Content is applied; acceptance retries only its local save. */\n    applied?: boolean;\n    prompt: string;\n    scope: DocumentAiScope;\n}"
             }
@@ -3499,7 +3499,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentAiAgent.ts",
-              "line": 116,
+              "line": 117,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface DocumentAiSubmission extends DocumentAiEstimateRequest {\n    attachments: DocumentAiAttachment[];\n}"
             }
@@ -3569,7 +3569,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentInsights.ts",
-              "line": 7,
+              "line": 8,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface DocumentOutlineItem {\n    id: string;\n    level: 1 | 2 | 3;\n    text: string;\n    position: number;\n}"
             }
@@ -3583,7 +3583,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentInsights.ts",
-              "line": 14,
+              "line": 15,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface DocumentStats {\n    words: number;\n    characters: number;\n    blocks: number;\n    readingMinutes: number;\n    serializedBytes: number;\n}"
             }
@@ -5669,7 +5669,7 @@
               "resolvedReturnType": "DocumentAiScope",
               "declaration": {
                 "source": "app/composables/documents/useDocumentAiAgent.ts",
-                "line": 127,
+                "line": 128,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function resolveAutomaticDocumentAiScope(editor: Editor): DocumentAiScope;"
               }
@@ -5678,7 +5678,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentAiAgent.ts",
-              "line": 127,
+              "line": 128,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function resolveAutomaticDocumentAiScope(editor: Editor): DocumentAiScope;"
             }
@@ -5721,7 +5721,7 @@
               "resolvedReturnType": "number",
               "declaration": {
                 "source": "app/composables/documents/useDocumentAiAgent.ts",
-                "line": 131,
+                "line": 132,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function resolveDocumentAiCursorBlockIndex(\n    editor: Editor,\n    snapshot: DocumentAiFrozenSnapshot,\n): number;"
               }
@@ -5730,7 +5730,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentAiAgent.ts",
-              "line": 131,
+              "line": 132,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function resolveDocumentAiCursorBlockIndex(\n    editor: Editor,\n    snapshot: DocumentAiFrozenSnapshot,\n): number;"
             }
@@ -5905,7 +5905,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/documents/useDocumentAiAgent.ts",
-                "line": 172,
+                "line": 173,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function seedEditableContext(\n    editor: Editor,\n    snapshot: DocumentAiFrozenSnapshot,\n    scope: DocumentAiScope,\n    chunkWordLimit: number,\n);"
               }
@@ -5914,7 +5914,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentAiAgent.ts",
-              "line": 172,
+              "line": 173,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function seedEditableContext(\n    editor: Editor,\n    snapshot: DocumentAiFrozenSnapshot,\n    scope: DocumentAiScope,\n    chunkWordLimit: number,\n);"
             }
@@ -6865,7 +6865,7 @@
               "resolvedReturnType": "DashboardNavigationController",
               "declaration": {
                 "source": "app/composables/dashboard/useDashboardPlugins.ts",
-                "line": 820,
+                "line": 821,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useDashboardNavigation(\n    options: UseDashboardNavigationOptions = {}\n): DashboardNavigationController;"
               }
@@ -6874,7 +6874,7 @@
           "declarations": [
             {
               "source": "app/composables/dashboard/useDashboardPlugins.ts",
-              "line": 820,
+              "line": 821,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useDashboardNavigation(\n    options: UseDashboardNavigationOptions = {}\n): DashboardNavigationController;"
             }
@@ -7009,7 +7009,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/documents/useDocumentAiAgent.ts",
-                "line": 304,
+                "line": 305,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useDocumentAiAgent(options: {\n    editor: Ref<Editor | null>;\n    documentId: Ref<string>;\n    title: Ref<string>;\n    contentVersion: Ref<number>;\n    persistCurrent: () => Promise<void>;\n    readOnly?: Readonly<Ref<boolean>>;\n});"
               }
@@ -7018,7 +7018,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentAiAgent.ts",
-              "line": 304,
+              "line": 305,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useDocumentAiAgent(options: {\n    editor: Ref<Editor | null>;\n    documentId: Ref<string>;\n    title: Ref<string>;\n    contentVersion: Ref<number>;\n    persistCurrent: () => Promise<void>;\n    readOnly?: Readonly<Ref<boolean>>;\n});"
             }
@@ -7087,7 +7087,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/documents/useDocumentInsights.ts",
-                "line": 41,
+                "line": 42,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useDocumentInsights(\n    editor: Ref<Editor | null>,\n    enabled: MaybeRefOrGetter<boolean> = true,\n    viewport?: MaybeRefOrGetter<HTMLElement | null | undefined>,\n);"
               }
@@ -7096,7 +7096,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentInsights.ts",
-              "line": 41,
+              "line": 42,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useDocumentInsights(\n    editor: Ref<Editor | null>,\n    enabled: MaybeRefOrGetter<boolean> = true,\n    viewport?: MaybeRefOrGetter<HTMLElement | null | undefined>,\n);"
             }

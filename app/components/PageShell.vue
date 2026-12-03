@@ -515,7 +515,7 @@ import type { ThemePlugin } from '~/plugins/90.theme.client';
 import type { PanePluginApi } from '~/plugins/pane-plugin-api.client';
 import { usePageShellTheme } from '~/composables/core/usePageShellTheme';
 import { CORE_APP_COMPONENT_DEFAULTS } from '~/theme/_shared/theme-components-registry';
-import { prefetchWhenIdle } from '~/utils/prefetch-when-idle';
+import { loadAsyncComponent, prefetchWhenIdle } from '~/utils/prefetch-when-idle';
 import {
     validateDbRecordWithRetry,
     type ValidationStatus,
@@ -538,6 +538,7 @@ import {
     useDashboardNavigation,
 } from '~/composables/dashboard/useDashboardPlugins';
 import {
+    coreSettingsPageLoaders,
     createCoreDashboardItems,
     registerCoreDashboardPages,
 } from '~/core/dashboard/core-items';
@@ -999,17 +1000,6 @@ useHookEffect('db.documents.update:action:after', () =>
 );
 
 const themePlugin = useNuxtApp().$theme as ThemePlugin | undefined;
-// Warm the command palette once the workspace is restored. Chat message
-// rendering and math load when ChatContainer needs to display history.
-if (import.meta.client && props.routeSync) {
-    const stopPrefetchWatch = watch(hasSyncedInitial, (ready) => {
-        if (!ready) return;
-        stopPrefetchWatch();
-        prefetchWhenIdle([
-            () => import('~/components/search/CommandPalette.vue'),
-        ]);
-    });
-}
 const {
     sidebarExpandedComponent,
     sidebarCollapsedComponent,
@@ -1022,6 +1012,24 @@ const {
     headerActionButtonProps,
     paneCloseButtonProps,
 } = usePageShellTheme(themePlugin);
+
+// Warm frequently opened surfaces once the workspace is restored.
+if (import.meta.client && props.routeSync) {
+    const stopPrefetchWatch = watch(hasSyncedInitial, (ready) => {
+        if (!ready) return;
+        stopPrefetchWatch();
+        prefetchWhenIdle([
+            () => import('~/components/search/CommandPalette.vue'),
+            ...(dashboardEnabled.value
+                ? [
+                    () => loadAsyncComponent(dashboardModalComponent.value),
+                    coreSettingsPageLoaders.appearance,
+                    coreSettingsPageLoaders.ai,
+                ]
+                : []),
+        ]);
+    });
+}
 
 const {
     paneContainerRef,
@@ -2406,9 +2414,10 @@ async function consumeDashboardDeepLink(): Promise<void> {
 }
 
 async function openDashboardPage(pluginId: string, pageId: string) {
+    if (!dashboardEnabled.value) return;
+    const opening = dashboardNavigation.openPage(pluginId, pageId);
     setDashboardOpen(true);
-    await nextTick();
-    await dashboardNavigation.openPage(pluginId, pageId);
+    await opening;
 }
 
 async function openImageLibraryPage() {

@@ -767,15 +767,16 @@ export async function resolveDashboardPluginPageComponent(
 ): Promise<Component | undefined> {
     const key = `${pluginId}:${pageId}`;
     const pageComponentCache = getPageComponentCache();
-    if (pageComponentCache.has(key)) return pageComponentCache.get(key);
     const page = getDashboardPluginPage(pluginId, pageId);
     if (!page) return;
+    if (pageComponentCache.has(key)) return pageComponentCache.get(key);
     let comp: Component | AsyncComponentLoader = page.component;
     if (isReactive(comp)) {
         comp = toRaw(comp);
     }
     if (isAsyncLoader(comp)) {
         const loaded = await comp();
+        if (getDashboardPluginPage(pluginId, pageId) !== page) return;
         // Handle both { default: Component } and direct Component returns
         comp = (typeof loaded === 'object' && 'default' in loaded ? loaded.default : loaded) as Component;
         const isDev =
@@ -899,12 +900,16 @@ export function useDashboardNavigation(
             });
         }
 
+        const pages = listDashboardPluginPages(pluginId);
+        if (pages.length === 1) {
+            return openPage(pluginId, pages[0]!.id);
+        }
+
         state.activePluginId = pluginId;
         state.activePageId = null;
         state.loadingPage = false;
         resolved.value = null;
 
-        const pages = listDashboardPluginPages(pluginId);
         if (!pages.length) {
             try {
                 await plugin.handler?.({ id: pluginId });
@@ -926,10 +931,6 @@ export function useDashboardNavigation(
                     cause,
                 });
             }
-        }
-
-        if (pages.length === 1) {
-            return openPage(pluginId, pages[0]!.id);
         }
 
         state.view = 'page';
@@ -957,16 +958,13 @@ export function useDashboardNavigation(
             });
         }
 
-        state.view = 'page';
-        state.activePluginId = pluginId;
-        state.activePageId = pageId;
-        state.loadingPage = true;
-        resolved.value = null;
-
         const page = getDashboardPluginPage(pluginId, pageId);
         if (!page) {
             state.loadingPage = false;
-            state.activePageId = null;
+            if (state.view === 'dashboard') {
+                state.view = 'page';
+                state.activePluginId = pluginId;
+            }
             return setError({
                 code: 'missing-page',
                 pluginId,
@@ -975,6 +973,8 @@ export function useDashboardNavigation(
             });
         }
 
+        // Keep the visible page or landing list until the new view can render.
+        state.loadingPage = true;
         try {
             const component = await resolveDashboardPluginPageComponent(
                 pluginId,
@@ -984,8 +984,7 @@ export function useDashboardNavigation(
                 return { ok: true };
             }
             state.loadingPage = false;
-            if (!component) {
-                state.activePageId = null;
+            if (!component || getDashboardPluginPage(pluginId, pageId) !== page) {
                 return setError({
                     code: 'resolve-error',
                     pluginId,
@@ -993,6 +992,9 @@ export function useDashboardNavigation(
                     message: `Dashboard page "${pageId}" failed to load`,
                 });
             }
+            state.view = 'page';
+            state.activePluginId = pluginId;
+            state.activePageId = pageId;
             resolved.value = component;
             return { ok: true };
         } catch (cause) {
@@ -1000,7 +1002,6 @@ export function useDashboardNavigation(
                 return { ok: true };
             }
             state.loadingPage = false;
-            state.activePageId = null;
             return setError({
                 code: 'resolve-error',
                 pluginId,
@@ -1014,6 +1015,7 @@ export function useDashboardNavigation(
     const goBack = () => {
         navigationRuntime.generation++;
         clearError();
+        state.loadingPage = false;
         if (state.view === 'dashboard') return;
         const pluginId = state.activePluginId;
         if (!pluginId) {
@@ -1025,7 +1027,6 @@ export function useDashboardNavigation(
             const pages = listDashboardPluginPages(pluginId);
             state.activePageId = null;
             resolved.value = null;
-            state.loadingPage = false;
             if (pages.length <= 1) {
                 reset();
             }

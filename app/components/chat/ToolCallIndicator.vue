@@ -8,7 +8,7 @@
             v-bind="isExpandable ? detailsProps : undefined"
             :data-expandable="isExpandable ? 'true' : 'false'"
             :class="[
-                'tool-call-indicator-details text-sm text-[var(--md-on-surface-variant)]',
+                'or3-details tool-call-indicator-details text-sm text-[var(--md-on-surface-variant)]',
                 detailsProps?.class ?? '',
             ]"
             @toggle="onToggle"
@@ -38,7 +38,7 @@
                 <UIcon
                     v-if="isExpandable"
                     name="i-lucide-chevron-down"
-                    class="tool-call-chevron size-4 shrink-0 transition-transform"
+                    class="tool-call-chevron size-4 shrink-0 transition-transform duration-200"
                 />
             </component>
 
@@ -50,7 +50,7 @@
                     :is="toolCalls.length > 1 ? 'details' : 'div'"
                     v-for="(call, index) in detailedCalls"
                     :key="call.id || `tool-detail-${index}`"
-                    class="tool-call-detail min-w-0 text-xs"
+                    class="or3-details tool-call-detail min-w-0 text-xs"
                     @toggle="onToggle"
                 >
                     <summary v-if="toolCalls.length > 1" class="flex min-w-0 cursor-pointer items-center gap-2">

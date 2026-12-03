@@ -82,7 +82,7 @@
             </div>
         </section>
 
-        <details class="min-w-0 rounded-[var(--md-sys-shape-corner-medium,12px)] border border-[var(--md-outline-variant)] bg-[var(--md-surface)]">
+        <details class="or3-details min-w-0 rounded-[var(--md-sys-shape-corner-medium,12px)] border border-[var(--md-outline-variant)] bg-[var(--md-surface)]">
             <summary class="cursor-pointer px-4 py-3 text-sm font-medium">Advanced source plugins and development admission</summary>
             <div class="space-y-4 border-t border-[var(--md-outline-variant)] p-4">
         <PluginDevelopmentAdmission v-if="workspaceScope && selectedWorkspaceId" :key="selectedWorkspaceId" :workspace-id="selectedWorkspaceId" />
@@ -156,7 +156,7 @@
                 <span class="font-mono">{{ configuredPluginModules.join(', ') }}</span>
             </div>
 
-            <div v-if="pending" class="space-y-4 animate-pulse">
+            <div v-if="pending" class="or3-loading-delay animate-pulse space-y-4">
                 <div class="h-10 bg-[var(--md-surface-container-highest)] rounded w-full"></div>
                 <div class="h-24 bg-[var(--md-surface-container-highest)] rounded w-full"></div>
                 <div class="h-24 bg-[var(--md-surface-container-highest)] rounded w-full"></div>
@@ -325,7 +325,7 @@
                             {{ statusFor(packagePlugin).label }}
                         </UBadge>
                     </div>
-                    <details class="mt-2 text-xs opacity-75">
+                    <details class="or3-details mt-2 text-xs opacity-75">
                         <summary class="cursor-pointer">Technical details</summary>
                         <dl class="mt-2 grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
                             <dt>Selected digest</dt><dd class="break-all">{{ packagePlugin.pointer?.current?.packageDigest ?? 'none' }}</dd>
@@ -436,7 +436,7 @@
             </div>
         </div>
 
-        <details class="rounded-[var(--md-sys-shape-corner-medium,12px)] border border-[var(--md-outline-variant)] bg-[var(--md-surface)]">
+        <details class="or3-details rounded-[var(--md-sys-shape-corner-medium,12px)] border border-[var(--md-outline-variant)] bg-[var(--md-surface)]">
             <summary class="cursor-pointer px-4 py-3 text-sm font-medium">
                 Advanced runtime diagnostics
             </summary>
@@ -458,6 +458,7 @@
 </template>
 
 <script setup lang="ts">
+import { motionScrollBehavior } from '~/utils/motion';
 import { describePluginGrant } from '~~/shared/plugins/grant-description';
 import { ADMIN_HEADERS, type ExtensionItem } from '~/composables/admin/useAdminExtensions';
 import { useAdminSession } from '~/composables/admin/useAdminData';
@@ -744,7 +745,7 @@ const plugins = computed(
 const v2Packages = computed(() => pageData.value?.packagePlugins ?? []);
 const chatWorkspaceId = computed(() => getCachedSessionContext()?.workspace?.id ?? null);
 function focusSiteCatalog() {
-    document.getElementById('site-plugin-catalog')?.scrollIntoView({ behavior: 'smooth' });
+    document.getElementById('site-plugin-catalog')?.scrollIntoView({ behavior: motionScrollBehavior() });
     (document.querySelector('#site-plugin-catalog input') as HTMLInputElement | null)?.focus();
 }
 const rolloutPluginId = ref<string | null>(null);

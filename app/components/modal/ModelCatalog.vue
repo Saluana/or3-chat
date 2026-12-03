@@ -829,36 +829,3 @@ onMounted(() => {
 });
 </script>
 
-<style scoped>
-.mc-overlay-left-enter-active,
-.mc-overlay-left-leave-active {
-    transition: opacity var(--app-motion-duration-medium, 0.18s)
-        var(--app-motion-easing-standard, ease);
-}
-.mc-overlay-left-enter-from,
-.mc-overlay-left-leave-to {
-    opacity: 0;
-}
-.mc-overlay-left-enter-active .mc-panel,
-.mc-overlay-left-leave-active .mc-panel {
-    transition: transform var(--app-motion-duration-medium, 0.18s)
-        var(--app-motion-easing-standard, ease);
-}
-.mc-overlay-left-enter-from .mc-panel,
-.mc-overlay-left-leave-to .mc-panel {
-    transform: translateX(-100%);
-}
-.mc-overlay-right-enter-active,
-.mc-overlay-right-leave-active {
-    transition:
-        opacity var(--app-motion-duration-medium, 0.18s)
-            var(--app-motion-easing-standard, ease),
-        transform var(--app-motion-duration-medium, 0.18s)
-            var(--app-motion-easing-standard, ease);
-}
-.mc-overlay-right-enter-from,
-.mc-overlay-right-leave-to {
-    opacity: 0;
-    transform: translateX(24px);
-}
-</style>

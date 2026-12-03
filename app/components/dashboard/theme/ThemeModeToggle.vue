@@ -14,29 +14,31 @@
         <div class="theme-mode-control" role="group" aria-labelledby="theme-section-mode" aria-describedby="theme-mode-help">
             <button
                 type="button"
-                class="theme-mode-option"
+                class="theme-mode-option transition-colors"
                 :class="activeMode === 'light' ? 'active' : ''"
                 :aria-pressed="activeMode === 'light'"
                 @click="selectMode('light')"
             >
                 <UIcon
-                    v-if="activeMode === 'light'"
                     :name="hoistedUiCheckIcon"
-                    class="h-4 w-4"
+                    class="h-4 w-4 transition-opacity"
+                    :class="{ 'opacity-0': activeMode !== 'light' }"
+                    aria-hidden="true"
                 />
                 Light
             </button>
             <button
                 type="button"
-                class="theme-mode-option"
+                class="theme-mode-option transition-colors"
                 :class="activeMode === 'dark' ? 'active' : ''"
                 :aria-pressed="activeMode === 'dark'"
                 @click="selectMode('dark')"
             >
                 <UIcon
-                    v-if="activeMode === 'dark'"
                     :name="hoistedUiCheckIcon"
-                    class="h-4 w-4"
+                    class="h-4 w-4 transition-opacity"
+                    :class="{ 'opacity-0': activeMode !== 'dark' }"
+                    aria-hidden="true"
                 />
                 Dark
             </button>

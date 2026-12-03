@@ -55,10 +55,10 @@ export default defineTheme({
         ringOffset: '2px',
     },
     motion: {
-        durationFast: '150ms',
+        durationFast: '100ms',
         durationMedium: '200ms',
-        durationSlow: '300ms',
-        easingStandard: 'ease',
+        durationSlow: '200ms',
+        easingStandard: 'cubic-bezier(0, 0, 0.2, 1)',
     },
     elevation: {
         low: '2px 2px 0 0 var(--md-surface-variant)',

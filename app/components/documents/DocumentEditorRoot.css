@@ -171,13 +171,14 @@
 .toolbar-overflow button { min-height: 2.5rem; display: flex; align-items: center; gap: 0.6rem; padding: 0.45rem 0.6rem; border-radius: var(--md-border-radius-small, var(--md-border-radius)); text-align: left; font-size: 0.78rem; }
 .toolbar-overflow button:hover { background: var(--md-surface-container); }
 
+.document-find-disclosure { flex: none; }
 .find-bar { z-index: 9; display: flex; align-items: center; gap: 0.35rem; padding: 0.45rem 0.75rem; border-bottom: var(--md-border-width-subtle, var(--md-border-width)) solid var(--md-border-color); background: var(--md-surface-container-low); }
 .find-input { width: min(12rem, 24vw); flex: 0 0 auto; }
 .find-bar span { min-width: 4.2rem; color: var(--md-on-surface-variant); font-size: 0.7rem; text-align: center; }
 .find-bar button { min-width: 2.25rem; min-height: 2.25rem; padding: 0.35rem; border-radius: var(--md-border-radius-small, var(--md-border-radius)); font-size: 0.72rem; }
 .find-bar button:hover { background: var(--md-surface-container); }
 .table-toolbar { z-index: 9; min-height: 2.85rem; display: flex; align-items: center; gap: 0.2rem; overflow-x: auto; padding: 0.35rem max(0.65rem, calc((100% - var(--editor-canvas)) / 2)); border-bottom: var(--md-border-width-subtle, var(--md-border-width)) solid var(--md-border-color); background: color-mix(in oklab, var(--md-primary-container), var(--md-surface) 86%); scrollbar-width: thin; }
-.table-toolbar-enter-active, .table-toolbar-leave-active { overflow: hidden; transition: max-height max(220ms, var(--app-motion-duration-slow, 220ms)) var(--app-motion-easing-standard, cubic-bezier(0.4, 0, 0.2, 1)), opacity max(160ms, var(--app-motion-duration-medium, 160ms)) var(--app-motion-easing-standard, ease), transform max(220ms, var(--app-motion-duration-slow, 220ms)) var(--app-motion-easing-standard, cubic-bezier(0.4, 0, 0.2, 1)), padding-block max(220ms, var(--app-motion-duration-slow, 220ms)) var(--app-motion-easing-standard, ease); }
+.table-toolbar-enter-active, .table-toolbar-leave-active { overflow: hidden; transition: max-height var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, cubic-bezier(0.4, 0, 0.2, 1)), opacity var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, ease), transform var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, cubic-bezier(0.4, 0, 0.2, 1)), padding-block var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, ease); }
 .table-toolbar-enter-from, .table-toolbar-leave-to { max-height: 0; padding-block: 0; opacity: 0; transform: translateY(-0.35rem); }
 .table-toolbar-enter-to, .table-toolbar-leave-from { max-height: 3.2rem; opacity: 1; transform: translateY(0); }
 
@@ -288,10 +289,10 @@
 .inspector-backdrop { display: none; }
 .document-inspector { flex: 0 0 320px; }
 .document-inspector-placeholder { visibility: hidden; pointer-events: none; }
-.document-inspector-enter-active, .document-inspector-leave-active { overflow: hidden; transition: flex-basis max(240ms, var(--app-motion-duration-slow, 240ms)) var(--app-motion-easing-standard, cubic-bezier(0.4, 0, 0.2, 1)), min-width max(240ms, var(--app-motion-duration-slow, 240ms)) var(--app-motion-easing-standard, cubic-bezier(0.4, 0, 0.2, 1)), width max(240ms, var(--app-motion-duration-slow, 240ms)) var(--app-motion-easing-standard, cubic-bezier(0.4, 0, 0.2, 1)), opacity max(180ms, var(--app-motion-duration-medium, 180ms)) var(--app-motion-easing-standard, ease), transform max(240ms, var(--app-motion-duration-slow, 240ms)) var(--app-motion-easing-standard, cubic-bezier(0.4, 0, 0.2, 1)); }
+.document-inspector-enter-active, .document-inspector-leave-active { overflow: hidden; transition: flex-basis var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, cubic-bezier(0.4, 0, 0.2, 1)), min-width var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, cubic-bezier(0.4, 0, 0.2, 1)), width var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, cubic-bezier(0.4, 0, 0.2, 1)), opacity var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, ease), transform var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, cubic-bezier(0.4, 0, 0.2, 1)); }
 .document-inspector-enter-from, .document-inspector-leave-to { width: 0 !important; min-width: 0 !important; flex-basis: 0 !important; opacity: 0; transform: translateX(1rem); }
 .document-inspector-enter-to, .document-inspector-leave-from { opacity: 1; transform: translateX(0); }
-.inspector-backdrop-enter-active, .inspector-backdrop-leave-active { transition: opacity 180ms ease; }
+.inspector-backdrop-enter-active, .inspector-backdrop-leave-active { transition: opacity var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, cubic-bezier(0, 0, 0.2, 1)); }
 .inspector-backdrop-enter-from, .inspector-backdrop-leave-to { opacity: 0; }
 
 @container (min-width: 720px) and (max-width: 1119px) {
@@ -340,7 +341,7 @@
 }
 .document-inspector-enter-active,
 .document-inspector-leave-active {
-    transition: transform max(260ms, var(--app-motion-duration-slow, 260ms)) var(--app-motion-easing-standard, cubic-bezier(0.4, 0, 0.2, 1));
+    transition: transform var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, cubic-bezier(0.4, 0, 0.2, 1));
 }
 .document-inspector-enter-from,
 .document-inspector-leave-to {

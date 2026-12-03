@@ -44,9 +44,10 @@
             <template #default="{ item, index }">
                 <div
                     :key="messageKey(item) || index"
-                    :class="CHAT_MESSAGE_ROW_CLASS"
+                    :class="[CHAT_MESSAGE_ROW_CLASS, { 'or3-new-content': enteringMessageKeys.has(messageKey(item)) }]"
                     :data-msg-id="item.id"
                     :data-stream-id="item.stream_id"
+                    @animationend.self="onMessageArrivalEnd($event, item)"
                 >
                     <ChatMessageHost
                         :renderer="readyMessageRenderer ?? messageRenderer"
@@ -76,7 +77,7 @@
              placeholder in place instead of dropping in from the top. -->
         <div
             v-else-if="!emptyAppearance"
-            class="chat-message-list flex-1 min-h-0 px-4 pt-7 flex flex-col justify-end"
+            class="or3-loading-delay chat-message-list flex-1 min-h-0 px-4 pt-7 flex flex-col justify-end"
             :style="{ ...scrollParentStyle, paddingBottom: `${bottomPad}px` }"
             aria-hidden="true"
         >
@@ -123,17 +124,27 @@
                     'relative',
                 ]"
             >
-                <div
-                    class="absolute bottom-full left-0 right-0 mb-2 flex justify-center pointer-events-none transition-opacity duration-200"
-                    :style="{ opacity: scrollToBottomOpacity }"
-                    v-show="!atBottom && isScrollable && distanceFromBottom > 1"
+                <Transition name="or3-fade">
+                <div v-show="scrollToBottomVisible"
+                    class="absolute bottom-full left-0 right-0 mb-2 flex justify-center pointer-events-none"
+                    :inert="!scrollToBottomVisible"
                 >
-                    <UButton
-                        v-bind="scrollToBottomButtonProps"
-                        @click="scrollToBottom"
-                        class="pointer-events-auto chat-scroll-to-bottom"
-                    />
+                    <!-- The distance fade lives on an inner layer so it cannot
+                         override the wrapper's enter fade. -->
+                    <div
+                        class="transition-opacity duration-200"
+                        :style="{ opacity: scrollToBottomOpacity }"
+                    >
+                        <UButton
+                            v-bind="scrollToBottomButtonProps"
+                            @click="scrollToBottom"
+                            class="chat-scroll-to-bottom"
+                            :class="{ 'pointer-events-auto': scrollToBottomVisible }"
+                        />
+                    </div>
                 </div>
+                </Transition>
+                <Transition name="or3-reveal">
                 <div
                     v-if="retryPending && !loading"
                     role="status"
@@ -144,6 +155,7 @@
                         Preparing retry…
                     </span>
                 </div>
+                </Transition>
                 <component
                     :is="
                         resolveCoreChatComponent(
@@ -178,6 +190,7 @@
 
 <script setup lang="ts">
 import { presentError } from '~~/shared/errors';
+import { disclosureMotionDuration } from '~/utils/motion';
 import { delegatedChatController } from '~/utils/chat/delegated-chat-runtime';
 import { provideToolCardFrameBudget } from '~/composables/chat/tool-card-frame-budget';
 import {
@@ -838,6 +851,44 @@ const stableMessageIdentities = computed(() => {
     return identities;
 });
 const allMessages = shallowRef<UiChatMessage[]>([]);
+const enteringMessageKeys = shallowRef<ReadonlySet<string>>(new Set());
+let messageEntryTimer: ReturnType<typeof setTimeout> | undefined;
+
+function animateMessages(keys: string[]) {
+    if (!keys.length) return;
+    const duration = disclosureMotionDuration();
+    if (!duration) return;
+    clearTimeout(messageEntryTimer);
+    enteringMessageKeys.value = new Set([...enteringMessageKeys.value, ...keys]);
+    // The first turn may have to mount the virtual scroller before it paints.
+    messageEntryTimer = setTimeout(() => {
+        enteringMessageKeys.value = new Set();
+    }, duration + 1_000);
+}
+
+function onMessageArrivalEnd(event: AnimationEvent, message: UiChatMessage) {
+    if (event.animationName !== 'or3-content-enter') return;
+    const key = messageKey(message);
+    if (!enteringMessageKeys.value.has(key)) return;
+    const remaining = new Set(enteringMessageKeys.value);
+    remaining.delete(key);
+    enteringMessageKeys.value = remaining;
+}
+
+watch([currentThreadId, allMessages], ([threadId, rows], [previousThread, previous]) => {
+    if (threadId !== previousThread) {
+        clearTimeout(messageEntryTimer);
+        enteringMessageKeys.value = new Set();
+        // The first send binds the draft pane to its newly created thread.
+        if (previousThread || !inputLoading.value) return;
+    }
+    const oldTail = previous.at(-1);
+    const anchor = oldTail ? rows.findLastIndex(row => messageKey(row) === messageKey(oldTail)) : -1;
+    if (oldTail && anchor < 0) return;
+    if (!oldTail && !inputLoading.value && !streamingActive.value) return;
+    animateMessages(rows.slice(anchor + 1).map(messageKey));
+});
+onBeforeUnmount(() => clearTimeout(messageEntryTimer));
 const retryTargetId = computed(() => {
     const rows = allMessages.value;
     const latest = rows.findLastIndex(row => row.role === 'user');
@@ -1109,6 +1160,7 @@ const scrollToBottomButtonProps = computed(() => ({
     ...scrollToBottomOverrides.value,
 }));
 
+const scrollToBottomVisible = computed(() => !atBottom.value && isScrollable.value && distanceFromBottom.value > 1);
 const scrollToBottomOpacity = computed(() => {
     // DOM height can grow before the virtualizer's measurement catches up.
     // Its bottom state remains authoritative while following that growth.
@@ -1117,7 +1169,7 @@ const scrollToBottomOpacity = computed(() => {
 });
 
 function scrollToBottom() {
-    scroller.value?.scrollToBottom?.({ smooth: true });
+    scroller.value?.scrollToBottom?.({ smooth: disclosureMotionDuration() > 0 });
 }
 
 function onScrollState(s: { atBottom: boolean; stick: boolean }) {
@@ -1425,7 +1477,10 @@ function onSend(payload: ChatInputSendPayload) {
     const activeChat = chat.value;
     if (!activeChat) return;
     const originTabId = props.tabId;
+    const originWorkspace = getWorkspaceGeneration();
     const sendToken = {};
+    const ownsSendMotion = () => props.tabId === originTabId && getWorkspaceGeneration() === originWorkspace &&
+        (!currentThreadId.value || currentThreadId.value === activeChat.threadId.value);
     if (originTabId) tabSendTokens.set(originTabId, sendToken);
     if (!activeChat.threadId.value) newThreadOriginTabId = originTabId;
     const result = activeChat.send({
@@ -1441,11 +1496,21 @@ function onSend(payload: ChatInputSendPayload) {
         context_hashes,
         inspectLossyRequest: payload.inspectLossyRequest,
         lossyConfirmation: payload.lossyConfirmation,
+        onUserPersisted: (id) => {
+            if (ownsSendMotion()) animateMessages([id]);
+        },
     });
-    payload.registerResult(
-        result,
-        waitForDurableSendAcceptance(activeChat, result)
-    );
+    const acceptance = waitForDurableSendAcceptance(activeChat, result);
+    payload.registerResult(result, acceptance);
+    void acceptance.then((accepted) => {
+        if (!ownsSendMotion() || (accepted.status !== 'accepted' && accepted.status !== 'complete')) return;
+        const id = accepted.assistantMessageId;
+        if (!id) return;
+        const row = allMessages.value.find(message => message.id === id);
+        animateMessages([row ? messageKey(row) : id]);
+    }, () => {
+        // The send result and composer own error handling.
+    });
     const finishTabSend = () => {
         if (!originTabId || tabSendTokens.get(originTabId) !== sendToken) return;
         tabSendTokens.delete(originTabId);

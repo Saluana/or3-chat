@@ -1,4 +1,4 @@
-import { reactive, computed, nextTick } from 'vue';
+import { reactive, computed } from 'vue';
 
 export type ConfirmOptions = {
     title: string;
@@ -29,7 +29,6 @@ export function useConfirmDialog() {
                 // Dismissal via UModal X button or overlay click
                 state.resolve?.(false);
                 state.resolve = null;
-                state.options = null;
             }
             state.isOpen = val;
         },
@@ -48,14 +47,16 @@ export function useConfirmDialog() {
         state.resolve?.(true);
         state.isOpen = false;
         state.resolve = null;
-        state.options = null;
     }
 
     function onCancel() {
         state.resolve?.(false);
         state.isOpen = false;
         state.resolve = null;
-        state.options = null;
+    }
+
+    function afterLeave() {
+        if (!state.isOpen) state.options = null;
     }
 
     return {
@@ -64,5 +65,6 @@ export function useConfirmDialog() {
         confirm,
         onConfirm,
         onCancel,
+        afterLeave,
     };
 }

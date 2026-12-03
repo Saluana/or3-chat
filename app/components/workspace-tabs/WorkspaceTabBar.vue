@@ -24,6 +24,13 @@
             @keydown="onKeydown"
             @scroll.passive="measureOverflow"
         >
+            <TransitionGroup
+                name="or3-reveal"
+                move-class="workspace-tab-no-move"
+                @before-leave="beginTabLeave"
+                @after-enter="measureOverflow"
+                @after-leave="measureOverflow"
+            >
             <div
                 v-for="(tab, index) in tabs"
                 :key="tab.id"
@@ -95,6 +102,7 @@
                     <UIcon :name="closeIcon" />
                 </button>
             </div>
+            </TransitionGroup>
         </div>
         <UPopover
             v-if="hiddenStart || hiddenEnd"
@@ -181,6 +189,7 @@
 </template>
 
 <script setup lang="ts">
+import { disclosureMotionDuration, makeLeavingInert, motionScrollBehavior } from '~/utils/motion';
 import { computed, nextTick, onBeforeUnmount, ref, watch, type ComponentPublicInstance } from 'vue';
 import type { WorkspaceTab, WorkspaceTabStatus } from '~/core/workspace-tabs/types';
 import {
@@ -406,6 +415,7 @@ function onPointerDown(event: PointerEvent, tabId: string): void {
     ) {
         return;
     }
+    for (const animation of settlingTabs) animation.cancel();
     const stripElement = strip.value;
     const startIndex = props.tabs.findIndex((tab) => tab.id === tabId);
     if (!stripElement || startIndex < 0) return;
@@ -499,12 +509,60 @@ function finishDrag(pointerId?: number): void {
     if (current.phase !== 'idle' && pointerId === current.pointerId) {
         current.owner.releasePointerCapture?.(pointerId);
     }
+    const settle = current.phase === 'dragging' && pointerId !== undefined
+        ? captureTabSettle()
+        : undefined;
     dragState.value = { phase: 'idle' };
+    if (settle) void nextTick(settle);
     if (autoScrollFrame !== null) cancelAnimationFrame(autoScrollFrame);
     autoScrollFrame = null;
     window.removeEventListener('pointermove', onWindowPointerMove);
     window.removeEventListener('pointerup', onWindowPointerUp);
     window.removeEventListener('pointercancel', onWindowPointerCancel);
+}
+
+/** A closing tab shrinks from its real width, so neighbours slide without overshooting. */
+function beginTabLeave(element: Element) {
+    makeLeavingInert(element);
+    if (element instanceof HTMLElement) element.style.maxWidth = `${element.offsetWidth}px`;
+}
+
+const settlingTabs = new Set<Animation>();
+
+function captureTabSettle() {
+    const duration = disclosureMotionDuration();
+    if (!duration || !strip.value || typeof strip.value.animate !== 'function') return;
+    const easing = getComputedStyle(strip.value).getPropertyValue('--app-motion-easing-standard').trim() || 'cubic-bezier(0, 0, 0.2, 1)';
+    const tabs = [...tabElements].map(([id, element]) => ({
+        id,
+        element,
+        left: element.getBoundingClientRect().left,
+        transition: element.style.transition,
+    }));
+    // The reorder and the drag-preview transform disappear in the same Vue patch.
+    for (const tab of tabs) tab.element.style.transition = 'none';
+    return () => {
+        const offsets = tabs.map(tab => {
+            const element = tabElements.get(tab.id);
+            if (!element || element !== tab.element || !element.offsetWidth) return 0;
+            const rect = element.getBoundingClientRect();
+            return (tab.left - rect.left) / (rect.width / element.offsetWidth || 1);
+        });
+        tabs.forEach((tab, index) => {
+            tab.element.style.transition = tab.transition;
+            const offset = offsets[index] ?? 0;
+            if (Math.abs(offset) < 0.5 || dragState.value.phase !== 'idle') return;
+            const animation = tab.element.animate(
+                [{ translate: `${offset}px 0` }, { translate: '0 0' }],
+                { duration, easing }
+            );
+            settlingTabs.add(animation);
+            void animation.finished.then(
+                () => settlingTabs.delete(animation),
+                () => settlingTabs.delete(animation)
+            );
+        });
+    };
 }
 
 function measureDragGeometry(
@@ -686,6 +744,7 @@ watch(() => props.tabs.length, () => nextTick(measureOverflow));
 
 onBeforeUnmount(() => {
     overflowObserver?.disconnect();
+    for (const animation of settlingTabs) animation.cancel();
     finishDrag();
     if (typeof window !== 'undefined') {
         window.removeEventListener('blur', onWindowBlur);
@@ -786,12 +845,7 @@ watch(
             element?.scrollIntoView({
                 block: 'nearest',
                 inline: 'nearest',
-                behavior:
-                    typeof window !== 'undefined' &&
-                    typeof window.matchMedia === 'function' &&
-                    window.matchMedia('(prefers-reduced-motion: reduce)').matches
-                        ? 'auto'
-                        : 'smooth',
+                behavior: motionScrollBehavior(),
             });
         });
     },
@@ -889,6 +943,7 @@ watch(
 .workspace-tab-overflow-item:hover { background: var(--md-surface-hover); }
 .workspace-tab-overflow-item.is-active { background: var(--md-surface-variant); font-weight: 500; }
 .workspace-tab-bar {
+    position: relative;
     display: flex;
     align-items: center;
     gap: var(--or3-chrome-item-gap);
@@ -916,6 +971,30 @@ watch(
     margin-inline-end: 0;
     transition: transform var(--app-motion-duration-fast, 0.14s)
         var(--app-motion-easing-standard, ease);
+}
+.workspace-tab-bar > .workspace-tab-wrap.or3-reveal-enter-active,
+.workspace-tab-bar > .workspace-tab-wrap.or3-reveal-leave-active {
+    overflow: hidden;
+    min-width: 0;
+    transition-property: opacity, max-width, margin-inline-start;
+    transition-duration: var(--app-motion-duration-medium, 200ms);
+    transition-timing-function: var(--app-motion-easing-standard, var(--ease-out));
+}
+/* Tabs open and close like browser tabs: the tab grows from or shrinks to
+   nothing in place, so neighbours slide instead of jumping. The gap goes with
+   it, so the strip never measures a tab that is already gone. */
+.workspace-tab-bar > .workspace-tab-wrap.or3-reveal-enter-from,
+.workspace-tab-bar > .workspace-tab-wrap.or3-reveal-leave-to {
+    /* Overrides the closing tab's measured width (see beginTabLeave). */
+    max-width: 0 !important;
+    /* Pulling the start edge keeps the shrinking tab inside the strip. */
+    margin-inline-start: calc(-1 * var(--or3-chrome-item-gap, 0px));
+    opacity: 0;
+    translate: none;
+}
+
+.workspace-tab-wrap.workspace-tab-no-move {
+    transition: none;
 }
 .workspace-tab {
     display: flex;
@@ -1001,17 +1080,17 @@ watch(
 .workspace-tab-status.is-streaming,
 .workspace-tab-status.is-loading,
 .workspace-tab-status.is-saving {
-    animation: workspace-tab-pulse var(--app-motion-duration-slow, 1s)
-        var(--app-motion-easing-standard, ease-in-out) infinite alternate;
+    animation: workspace-tab-pulse 1s
+        ease-in-out infinite alternate;
 }
 /* Quick tab switches finish before this delay, so the dot does not blink.
    or3-loading-reveal is defined in main.css. */
 .workspace-tab-status.is-loading,
 .workspace-tab-status.is-saving {
     animation:
-        or3-loading-reveal 160ms ease-out 180ms backwards,
-        workspace-tab-pulse var(--app-motion-duration-slow, 1s)
-            var(--app-motion-easing-standard, ease-in-out) 180ms infinite alternate;
+        or3-loading-reveal var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, var(--ease-out)) 180ms backwards,
+        workspace-tab-pulse 1s
+            ease-in-out 180ms infinite alternate;
 }
 .workspace-tab-status.is-error {
     background: var(--md-error, #ba1a1a);
@@ -1029,6 +1108,9 @@ watch(
     border-radius: var(--or3-tab-close-radius);
     color: var(--md-on-surface-variant);
     opacity: 0.68;
+    transition-property: background-color, color, opacity;
+    transition-duration: var(--app-motion-duration-fast, 100ms);
+    transition-timing-function: var(--app-motion-easing-standard, var(--ease-out));
 }
 .workspace-tab-close:hover {
     opacity: 1;

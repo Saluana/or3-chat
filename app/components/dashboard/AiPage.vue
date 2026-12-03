@@ -12,6 +12,9 @@
             >AI Settings</UButton
         >
 
+        <div class="or3-view-stack min-w-0">
+        <Transition name="or3-reveal" @before-leave="makeLeavingInert">
+        <div :key="view" class="flex min-w-0 flex-col gap-5">
         <template v-if="view === 'root'">
             <section class="dashboard-list-group" aria-labelledby="ai-group-chat">
                 <h3 id="ai-group-chat" class="dashboard-list-heading">Chat</h3>
@@ -161,12 +164,19 @@
                             placeholder="Search by name, id, or description"
                             v-model="searchQuery"
                             :disabled="modelsBusy"
-                        />
+                        >
+                            <template v-if="modelResultsBusy" #trailing>
+                                <span class="inline-flex or3-loading-delay" aria-hidden="true">
+                                    <UIcon :name="modelLoadingIcon" class="size-4 animate-spin" />
+                                </span>
+                            </template>
+                        </UInput>
                         <div
                             id="dashboard-ai-model-results"
                             class="ai-model-results"
                             role="listbox"
                             aria-label="Model results"
+                            :aria-busy="modelResultsBusy"
                         >
                             <UButton
                                 v-for="m in limitedResults"
@@ -187,13 +197,10 @@
                                 }}</span>
                             </UButton>
                             <div
-                                v-if="!limitedResults.length && !modelsBusy"
+                                v-if="!limitedResults.length && !modelResultsBusy"
                                 class="text-xs opacity-70 px-1 py-2"
                             >
                                 No results
-                            </div>
-                            <div v-if="modelsBusy" class="text-xs opacity-70 px-1 py-2">
-                                Loading…
                             </div>
                         </div>
                     </div>
@@ -331,12 +338,16 @@
             </p>
             <p v-if="contextError" id="ai-max-context-error" class="dashboard-list-footnote text-error" role="alert">{{ contextError }}</p>
         </section>
+        </div>
+        </Transition>
+        </div>
     </div>
 </template>
 
 <script setup lang="ts">
 const hoistedUiChevronLeftIcon = useIcon('ui.chevron.left');
 
+import { makeLeavingInert } from '~/utils/motion';
 import { ref, computed, watch, onMounted, onBeforeUnmount, inject, nextTick } from 'vue';
 import { useIcon } from '#imports';
 import ConnectorDefaultSetting from './ConnectorDefaultSetting.vue';
@@ -566,6 +577,8 @@ onBeforeUnmount(() => {
 // Models
 const { catalog, fetchModels } = useModelStore();
 const modelSearch = useModelSearch(catalog);
+const modelLoadingIcon = useIcon('ui.loading');
+const catalogPending = ref(true);
 // Bridge query through a computed to ensure the native input always binds a string
 const searchQuery = computed({
     get: () => String(modelSearch.query.value || ''),
@@ -575,6 +588,9 @@ const searchQuery = computed({
 });
 const modelsBusy = computed(() => modelSearch.busy.value);
 const limitedResults = computed(() => modelSearch.results.value.slice(0, 100));
+const modelResultsBusy = computed(
+    () => modelsBusy.value || (catalogPending.value && !catalog.value.length)
+);
 const startingModelLabel = computed(() => {
     if (settings.value.defaultModelMode !== 'fixed') return 'Last selected';
     const id = settings.value.fixedModelId;
@@ -633,6 +649,8 @@ onMounted(async () => {
         await fetchModels();
     } catch {
         // Silent; UI shows empty results
+    } finally {
+        catalogPending.value = false;
     }
 });
 
@@ -715,6 +733,7 @@ const masterPromptTextareaProps = computed(() => {
     display: flex;
     flex-direction: column;
     gap: 2px;
+    min-height: 2.5rem;
     max-height: 16rem;
     overflow: auto;
     padding: 4px;

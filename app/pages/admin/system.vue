@@ -19,7 +19,7 @@
         <ClientOnly>
             <div
                 v-if="pending || !status"
-                class="grid grid-cols-1 gap-6 animate-pulse md:grid-cols-2"
+                class="grid grid-cols-1 gap-6 or3-loading-delay animate-pulse md:grid-cols-2"
             >
                 <div class="h-64 rounded-[var(--md-sys-shape-corner-medium,12px)] bg-[var(--md-surface-container-highest)]" />
                 <div class="h-64 rounded-[var(--md-sys-shape-corner-medium,12px)] bg-[var(--md-surface-container-highest)]" />
@@ -105,7 +105,7 @@
             </template>
 
             <template #fallback>
-                <div class="grid grid-cols-1 gap-6 animate-pulse md:grid-cols-2">
+                <div class="grid grid-cols-1 gap-6 or3-loading-delay animate-pulse md:grid-cols-2">
                     <div class="h-64 rounded-[var(--md-sys-shape-corner-medium,12px)] bg-[var(--md-surface-container-highest)]" />
                     <div class="h-64 rounded-[var(--md-sys-shape-corner-medium,12px)] bg-[var(--md-surface-container-highest)]" />
                 </div>
@@ -115,6 +115,7 @@
 </template>
 
 <script setup lang="ts">
+import { motionScrollBehavior } from '~/utils/motion';
 import { ADMIN_HEADERS } from '~/composables/admin/useAdminExtensions';
 import { useAdminSystemStatus } from '~/composables/admin/useAdminData';
 import { useServerRestart } from '~/composables/admin/useServerRestart';
@@ -261,7 +262,7 @@ async function runProviderAction(action: {
         await nextTick();
         const resultElement = document.getElementById('provider-action-result');
         resultElement?.focus({ preventScroll: true });
-        resultElement?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        resultElement?.scrollIntoView({ behavior: motionScrollBehavior(), block: 'start' });
     } catch (error: unknown) {
         toast.add({
             title: 'Action failed',

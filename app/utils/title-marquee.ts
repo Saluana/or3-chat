@@ -1,3 +1,4 @@
+import { disclosureMotionDuration } from '~/utils/motion';
 import type { Directive } from 'vue';
 
 const START_DELAY_MS = 450;
@@ -53,8 +54,7 @@ export function attachTitleMarquee(el: HTMLElement): TitleMarquee {
     const start = () => {
         stop();
         active = true;
-        const media = window as Partial<Pick<Window, 'matchMedia'>>;
-        if (media.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+        if (!disclosureMotionDuration()) return;
         timer = window.setTimeout(() => {
             timer = undefined;
             const distance = el.scrollWidth - el.clientWidth;

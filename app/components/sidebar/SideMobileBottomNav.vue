@@ -124,7 +124,7 @@
         </button>
 
         <UModal
-            v-model:open="moreOpen"
+            :open="moreOpen"
             fullscreen
             :title="infoOpen ? 'About OR3' : 'More'"
             description="Manage your workspace and account."
@@ -132,11 +132,16 @@
             :transition="false"
             :overlay="false"
             :ui="{ content: 'more-sheet-dialog bg-transparent! border-0! ring-0! p-0! divide-y-0! z-[80]!' }"
+            @update:open="(open) => (open ? (moreOpen = true) : closeMore())"
         >
             <template #content>
+                <!-- The modal's own transition is off: the sheet slides itself
+                     in here, and every dismissal slides it out via dismissSheet. -->
+                <Transition name="more-sheet" appear :duration="200">
                 <div
                     v-if="moreOpen"
                     class="more-sheet-root"
+                    :class="{ 'is-dragging': isDragging }"
                 >
                     <button
                         type="button"
@@ -408,6 +413,7 @@
                     </div>
                 </div>
             </div>
+                </Transition>
             </template>
         </UModal>
         <ConfirmDialog
@@ -422,6 +428,7 @@
 </template>
 
 <script setup lang="ts">
+import { disclosureMotionDuration } from '~/utils/motion';
 import { computed, provide, ref, watch } from 'vue';
 import { useBottomSheetDrag } from '~/composables/ui/useBottomSheetDrag';
 import { useDialogFocus } from '~/composables/ui/useDialogFocus';
@@ -560,13 +567,13 @@ useHead(() => ({
 const moreDialogContent = useDialogFocus(undefined, () => 'fullscreen');
 const infoOpen = ref(false);
 const sheetPanelRef = ref<HTMLElement | null>(null);
-const dismissByDrag = ref(false);
+const dismissing = ref(false);
 const {
     offset: dragY,
     isDragging,
     handleProps: sheetHandleProps,
     reset: resetSheetDrag,
-} = useBottomSheetDrag(moreOpen, () => { void dismissSheetByDrag(); });
+} = useBottomSheetDrag(moreOpen, () => { void dismissSheet(); });
 
 const panelStyle = computed(() => {
     if (dragY.value <= 0 && !isDragging.value) return undefined;
@@ -576,32 +583,33 @@ const panelStyle = computed(() => {
 });
 
 const backdropStyle = computed(() => {
+    if (dismissing.value) return { '--more-sheet-backdrop-opacity': '0' };
     if (dragY.value <= 0) return undefined;
     const height = sheetPanelRef.value?.offsetHeight || 480;
     const progress = Math.min(1, dragY.value / height);
     return {
-        opacity: String(Math.max(0.15, 1 - progress * 0.85)),
+        '--more-sheet-backdrop-opacity': String(Math.max(0.15, 1 - progress * 0.85)),
     };
 });
 
-async function dismissSheetByDrag() {
-    dismissByDrag.value = true;
+/** Slides the sheet off-screen, then closes it. Used for drags, taps and Escape. */
+async function dismissSheet() {
+    if (dismissing.value) return;
+    dismissing.value = true;
     const height = sheetPanelRef.value?.offsetHeight || window.innerHeight;
     dragY.value = height;
-    await new Promise<void>((resolve) => {
-        window.setTimeout(resolve, 230);
-    });
+    // Wait for the sheet's settle transition, which reduced motion removes.
+    const duration = disclosureMotionDuration();
+    await new Promise<void>((resolve) => window.setTimeout(resolve, duration && duration + 30));
     moreOpen.value = false;
     infoOpen.value = false;
     dragY.value = 0;
-    dismissByDrag.value = false;
+    dismissing.value = false;
 }
 
 function closeMore() {
-    if (dismissByDrag.value) return;
-    resetSheetDrag();
-    moreOpen.value = false;
-    infoOpen.value = false;
+    if (!moreOpen.value) return;
+    void dismissSheet();
 }
 
 watch(moreOpen, (open) => {
@@ -892,9 +900,26 @@ const createItemProps = computed(() => {
     padding: 0;
     margin: 0;
     cursor: pointer;
+    background: transparent;
+}
+
+/* The scrim lives on a pseudo-element: themes pin a focused button's own
+   opacity, and the dialog focuses this button on open. */
+.more-sheet-backdrop::before {
+    content: '';
+    position: absolute;
+    inset: 0;
     background: rgb(0 0 0 / 0.4);
     backdrop-filter: blur(2px);
     -webkit-backdrop-filter: blur(2px);
+    opacity: var(--more-sheet-backdrop-opacity, 1);
+    /* Follows the finger while dragging; eases on release and dismissal. */
+    transition: opacity var(--app-motion-duration-medium, 200ms)
+        var(--app-motion-easing-standard, cubic-bezier(0, 0, 0.2, 1));
+}
+
+.more-sheet-root.is-dragging .more-sheet-backdrop::before {
+    transition: none;
 }
 
 .more-sheet-panel {
@@ -987,28 +1012,20 @@ const createItemProps = computed(() => {
     touch-action: pan-y;
 }
 
-.more-sheet-enter-active,
-.more-sheet-leave-active {
+.more-sheet-enter-active {
     pointer-events: none;
 }
 
-.more-sheet-enter-active .more-sheet-backdrop,
-.more-sheet-leave-active .more-sheet-backdrop {
-    transition: opacity 180ms ease;
-}
-
-.more-sheet-enter-from .more-sheet-backdrop,
-.more-sheet-leave-to .more-sheet-backdrop {
+.more-sheet-enter-from .more-sheet-backdrop::before {
     opacity: 0;
 }
 
-.more-sheet-enter-active .more-sheet-panel,
-.more-sheet-leave-active .more-sheet-panel {
-    transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+.more-sheet-enter-active .more-sheet-panel {
+    transition: transform var(--app-motion-duration-medium, 200ms)
+        var(--app-motion-easing-standard, cubic-bezier(0, 0, 0.2, 1));
 }
 
-.more-sheet-enter-from .more-sheet-panel,
-.more-sheet-leave-to .more-sheet-panel {
+.more-sheet-enter-from .more-sheet-panel {
     transform: translateY(100%);
 }
 

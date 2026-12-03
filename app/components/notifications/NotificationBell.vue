@@ -1,5 +1,5 @@
 <template>
-    <UPopover v-model:open="open" :content="popoverContent">
+    <UPopover v-model:open="open" :content="popoverContent" :ui="popoverUi">
         <UTooltip
             id="tooltip-notifications"
             :delay-duration="0"
@@ -19,13 +19,16 @@
                                 :name="iconBell"
                                 :class="compact ? 'h-5 w-5' : 'h-[24px] w-[24px]'"
                             />
+                            <Transition name="or3-reveal">
                             <span
                                 v-if="unreadCount > 0"
+                                :key="Math.min(unreadCount, 10)"
                                 class="notification-badge absolute -top-1 -right-1.5 flex h-[15px] min-w-[15px] items-center justify-center rounded-full px-1 text-[10px] font-semibold leading-none"
                                 :aria-label="`${unreadCount} unread notifications`"
                             >
                                 {{ unreadCount > 9 ? '9+' : unreadCount }}
                             </span>
+                            </Transition>
                         </span>
                     </span>
                 </template>
@@ -80,6 +83,10 @@ watch(
 );
 
 provide(NOTIFICATION_POPOVER_CLOSE_KEY, closePopover);
+
+const popoverUi = {
+    content: 'data-[state=open]:animate-[fade-in_100ms_var(--ease-out)] data-[state=closed]:animate-[fade-out_100ms_var(--ease-out)]',
+};
 
 const popoverContent = computed(() => ({
     side: props.popoverSide,

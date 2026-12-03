@@ -40,6 +40,8 @@
             />
         </div>
 
+        <div class="or3-view-stack flex min-h-0 flex-1 flex-col">
+        <Transition name="or3-reveal" @before-leave="makeLeavingInert">
         <div
             v-if="loading && !runs.length"
             class="flex-1 space-y-3 overflow-hidden px-3 py-4"
@@ -70,7 +72,7 @@
             </p>
         </div>
 
-        <div v-else class="min-h-0 flex-1 space-y-1 overflow-y-auto p-2">
+        <TransitionGroup v-else tag="div" name="or3-reveal" class="relative min-h-0 flex-1 space-y-1 overflow-y-auto p-2" @before-leave="holdLeavingPosition">
             <button
                 v-for="run in runs"
                 :key="`${run.sourceId}:${run.id}`"
@@ -110,11 +112,14 @@
                     </time>
                 </div>
             </button>
+        </TransitionGroup>
+        </Transition>
         </div>
     </section>
 </template>
 
 <script setup lang="ts">
+import { holdLeavingPosition, makeLeavingInert } from '~/utils/motion';
 import { activityStatusLabel } from "~/core/activity/display";
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import {

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { makeLeavingInert } from '~/utils/motion';
 import { computed, shallowRef, watch } from 'vue';
 import { useIcon } from '~/composables/useIcon';
 import type { ToolCardContext } from '@or3/plugin-sdk/cards';
@@ -50,7 +51,7 @@ const shieldIcon = useIcon('ui.shield');
 </script>
 
 <template>
-    <section class="connector-approval" :aria-label="`${target.service} · ${target.action}`">
+    <section class="connector-approval or3-new-content" :aria-label="`${target.service} · ${target.action}`">
         <header class="flex items-start gap-2.5">
             <UIcon :name="shieldIcon" class="mt-0.5 size-4 shrink-0 text-(--md-on-surface-variant)" aria-hidden="true" />
             <div class="min-w-0 flex-1">
@@ -77,6 +78,7 @@ const shieldIcon = useIcon('ui.shield');
                 </dd>
             </div>
         </dl>
+        <Transition name="or3-reveal" @before-leave="makeLeavingInert">
         <div v-if="review && !review.decision" class="grid gap-2">
             <div role="group" aria-label="Tool approval" class="flex flex-wrap gap-2">
                 <UButton size="xs" label="Allow once" :disabled="!available" @click="review.choose('once')" />
@@ -90,6 +92,7 @@ const shieldIcon = useIcon('ui.shield');
                     : 'Always allow remembers this tool for your chats.' }}
             </p>
         </div>
+        </Transition>
     </section>
 </template>
 

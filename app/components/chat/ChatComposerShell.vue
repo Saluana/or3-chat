@@ -48,11 +48,11 @@ defineExpose({ rootElement });
     0 1px 3px rgb(0 0 0 / 4%),
     0 4px 12px -4px rgb(0 0 0 / 6%);
   transition:
-    border-color max(250ms, var(--app-motion-duration-medium, 250ms))
+    border-color var(--app-motion-duration-medium, 200ms)
       var(--app-motion-easing-standard, ease),
-    box-shadow max(350ms, var(--app-motion-duration-slow, 350ms))
+    box-shadow var(--app-motion-duration-medium, 200ms)
       var(--app-motion-easing-standard, cubic-bezier(0.4, 0, 0.2, 1)),
-    transform max(200ms, var(--app-motion-duration-medium, 200ms))
+    transform var(--app-motion-duration-medium, 200ms)
       var(--app-motion-easing-standard, ease);
 }
 

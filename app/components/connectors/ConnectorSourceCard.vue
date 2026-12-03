@@ -90,7 +90,7 @@ async function openSource(url: string) {
     <p v-if="failed" class="connector-source connector-source-unavailable text-sm text-[var(--md-on-surface-variant)]">
         {{ connectorError || 'This connector couldn’t complete the request.' }}
     </p>
-    <details v-else-if="source || excerpt" class="connector-source text-sm text-[var(--md-on-surface-variant)]">
+    <details v-else-if="source || excerpt" class="or3-details connector-source text-sm text-[var(--md-on-surface-variant)]">
         <summary class="connector-source-summary">
             <UIcon :name="searched ? icons.search : icons.plug" class="size-4 shrink-0" aria-hidden="true" />
             <span class="min-w-0 truncate leading-5" :title="summary">{{ summary }}</span>
@@ -181,7 +181,7 @@ async function openSource(url: string) {
 }
 
 .connector-source-chevron {
-    transition: transform var(--app-motion-duration-fast, 100ms) var(--app-motion-easing-standard, ease);
+    transition: transform var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, ease);
 }
 
 .connector-source[open] .connector-source-chevron {

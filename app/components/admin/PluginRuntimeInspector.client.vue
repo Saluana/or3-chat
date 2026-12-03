@@ -47,7 +47,7 @@
 
         <details
             v-if="managerV2Enabled"
-            class="rounded-[var(--md-border-radius-small)] border-[length:var(--md-border-width)] border-[var(--md-outline-variant)] p-3 text-xs"
+            class="or3-details rounded-[var(--md-border-radius-small)] border-[length:var(--md-border-width)] border-[var(--md-outline-variant)] p-3 text-xs"
         >
             <summary class="cursor-pointer font-medium">
                 Manager-canary records ({{ managerV2Records.length }})
@@ -88,7 +88,7 @@
             <details
                 v-for="record in records"
                 :key="`${record.descriptor.id}:${record.generation}`"
-                class="rounded-[var(--md-border-radius-small)] border-[length:var(--md-border-width)] border-[var(--md-outline-variant)] p-3 text-xs"
+                class="or3-details rounded-[var(--md-border-radius-small)] border-[length:var(--md-border-width)] border-[var(--md-outline-variant)] p-3 text-xs"
             >
                 <summary class="cursor-pointer font-medium">
                     {{ record.descriptor.id }} · generation
@@ -153,7 +153,7 @@
         </p>
 
         <details
-            class="rounded-[var(--md-border-radius-small)] border-[length:var(--md-border-width)] border-[var(--md-outline-variant)] p-3 text-xs"
+            class="or3-details rounded-[var(--md-border-radius-small)] border-[length:var(--md-border-width)] border-[var(--md-outline-variant)] p-3 text-xs"
             open
         >
             <summary class="cursor-pointer font-medium">
@@ -225,7 +225,7 @@
         </details>
 
         <details
-            class="rounded-[var(--md-border-radius-small)] border-[length:var(--md-border-width)] border-[var(--md-outline-variant)] p-3 text-xs"
+            class="or3-details rounded-[var(--md-border-radius-small)] border-[length:var(--md-border-width)] border-[var(--md-outline-variant)] p-3 text-xs"
         >
             <summary class="cursor-pointer font-medium">
                 Shadow divergences ({{ divergences.length }})
