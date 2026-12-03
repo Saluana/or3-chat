@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { Blob as NodeBlob, File as NodeFile } from 'node:buffer';
-import { computed, defineComponent, nextTick, ref, shallowRef } from 'vue';
+import { computed, defineComponent, nextTick, ref, shallowRef, type AppConfig } from 'vue';
 import { mount, type VueWrapper } from '@vue/test-utils';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import Dexie from 'dexie';
@@ -66,7 +66,7 @@ beforeEach(async () => {
     wrapper = mountProjectHost();
 });
 
-function mountProjectHost(onError?: ReturnType<typeof vi.fn>) {
+function mountProjectHost(onError?: AppConfig['errorHandler']) {
     const Host = defineComponent({ components: { SidebarProjectsPage }, setup: () => ({ visible }),
         template: '<KeepAlive><SidebarProjectsPage v-if="visible" /></KeepAlive>' });
     return mount(Host, { global: { config: { errorHandler: onError }, stubs: {
