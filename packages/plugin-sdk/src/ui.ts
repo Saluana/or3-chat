@@ -1,3 +1,5 @@
+import type { PortablePane } from './pane';
+export { parsePortablePane, ISOLATED_PANE_FEATURE, type PortablePane, type PaneElement, type PaneMediaEvent } from './pane';
 /**
  * Typed author wrapper for the portable host-rendered UI primitives.
  *
@@ -289,6 +291,7 @@ export type PortableUiNode =
           readonly ordered?: boolean;
       }
     | { readonly type: 'result'; readonly label: string; readonly text: string }
+    | PortablePane
     | PortableSwatch
     | PortableGradient
     | PortableShadow
@@ -312,6 +315,7 @@ export function definePortableUi(view: PortableUiView): PortableUiView {
 }
 
 export const ui = {
+    pane: (options: Omit<PortablePane, 'type'>): PortablePane => ({ ...options, type: 'pane' }),
     text: (text: string): PortableUiNode => ({ type: 'text', text }),
     heading: (
         text: string,

@@ -1,3 +1,4 @@
+import { ui } from '../../packages/plugin-sdk/src/ui';
 import { describe, expect, it, vi } from 'vitest';
 import {
     createPortablePlugin,
@@ -855,6 +856,28 @@ async function activatePortable(
 }
 
 describe('portable test host contracts', () => {
+    it('exposes bounded capture metadata only with the reviewed grant', async () => {
+        const capture = { id: 'clip', name: 'Note.wav', size: 512, createdAt: 10, durationMs: 15, mimeType: 'audio/wav' };
+        for (const approved of [false, true]) {
+            const host = createPortableTestHost({
+                approvedGrants: approved ? ['media.captures.metadata.read'] : [],
+                captures: [capture, { ...capture, id: 'newer', createdAt: 11 }],
+            });
+            const plugin = createPortablePlugin({ manifest: portableManifest(), async setup(context) {
+                const recent = await context.media.listCaptures({ limit: 1 });
+                if (!approved) {
+                    expect(recent).toMatchObject({ ok: false, error: { code: 'permission-denied' } });
+                    return;
+                }
+                expect(recent).toMatchObject({ ok: true, value: [{ id: 'newer' }] });
+                expect(await context.media.listCaptures({ id: 'clip' })).toEqual({ ok: true, value: [capture] });
+                expect(await context.media.listCaptures({ limit: 21 })).toMatchObject({ ok: false, error: { code: 'invalid-input' } });
+            } }, { client: host.client, bootstrap: host.bootstrap });
+            await plugin.ready;
+            if (!approved) expect(host.calls).toHaveLength(0);
+        }
+    });
+
     it('refuses to record an invalid render instead of hiding the contract error', () => {
         const invalid = {
             nodes: [
@@ -868,6 +891,7 @@ describe('portable test host contracts', () => {
     });
 
     const agreementCases: ReadonlyArray<readonly [string, readonly PortableUiNode[]]> = [
+        ['a package-owned pane', [ui.pane({id:'demo', tree:{tag:'button',text:'Increment',events:{click:'increment'}}})]],
         ['a valid tree', [{ type: 'button', id: 'ok', label: 'Ok', action: 'plugin.ok' }]],
         [
             'an identifier with a slash',
@@ -937,6 +961,15 @@ describe('portable test host contracts', () => {
             sdkRejected = true;
         }
         expect(sdkRejected).toBe(!production.ok);
+    });
+
+    it('refuses executable elements, navigation attributes and privileged polling in both pane validators', () => {
+        for (const tree of [{tag:'script'}, {tag:'button',attrs:{onclick:'run()'}}, {tag:'input',attrs:{src:'https://example.org'}},
+            {tag:'div',events:{poll:{action:'capture.start',then:'done'}}}]) {
+            const view = {nodes:[{type:'pane',id:'demo',tree}]} as unknown as {nodes:PortableUiNode[]};
+            expect(validateRenderPayload(view).ok).toBe(false);
+            expect(() => assertValidPortableTestView(view, 'render')).toThrow(/pane/i);
+        }
     });
 
     it('refuses an unavailable capability like an unregistered production method', async () => {

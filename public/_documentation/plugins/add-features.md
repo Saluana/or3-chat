@@ -285,3 +285,61 @@ singletons, never app aliases or Nuxt auto-imports. Rebuild before packing and
 verify that disabling removes every registration while retaining saved data.
 
 See [Interactive tool cards](/documentation/plugins/tool-cards) for cards attached to tool calls, state, chat actions, embeds and browser qualification.
+
+## Package-owned isolated panes
+
+Choose an isolated pane when a package needs its own responsive layout, controls, and keyboard interactions. Add `or3-isolated-pane-v1` to the portable profile's required features and use the same isolated worker entry point as an ordinary portable plugin. The worker owns UI state, emits a tree of elements and a stylesheet, and handles named actions. OR3 patches the validated elements inside a script-disabled frame. Changing the layout or behavior requires rebuilding only your package.
+
+This counter is a complete setup callback. Its only dependency is the public SDK.
+
+```ts
+import { ISOLATED_PANE_FEATURE, ui, type PortablePluginContext } from '@or3/plugin-sdk';
+
+export function setup(context: PortablePluginContext) {
+    context.features.require(ISOLATED_PANE_FEATURE);
+    let count = 0;
+    function render() {
+        context.render({ title: 'Counter', nodes: [ui.pane({
+            id: 'counter',
+            stylesheet: 'main { padding: 1rem; color: var(--ui-text) } button { color: var(--ui-primary) }',
+            tree: { tag: 'main', children: [
+                { tag: 'h2', text: 'Counter' },
+                { tag: 'output', attrs: { 'aria-live': 'polite' }, text: String(count) },
+                { tag: 'button', text: 'Add one', events: { click: 'increment' } },
+            ] },
+        })] });
+    }
+    context.onRequest('runtime.pane', ({ id, action }) => {
+        if (id !== 'counter' || action !== 'increment') throw new Error('Unknown action');
+        count++;
+        render();
+    });
+    render();
+}
+```
+
+Use one pane node as the complete view. Supply sidebar navigation separately through the existing `navigation` array. Each element has a `tag`, optional stable sibling `key`, plain `attrs`, and either `text` or `children`. Use keys for reorderable rows and editable fields. The validator supports structural elements, headings, lists, labels, native buttons and single-line inputs. It rejects executable elements, HTML strings as markup, event-handler attributes, and resource URLs. Styles apply only to the frame. Use semantic `--ui-*` and `--md-*` tokens, and use media queries against the pane width, including split-screen layouts. Stylesheets are limited to 24,576 characters, trees to 256 elements and 10 nested levels. The existing whole-view wire budgets also apply.
+
+Bind `events.click`, `events.input`, or a key such as `events.keys.Enter` to a worker action name. The `runtime.pane` handler receives `{ id, action, payload }`. The payload includes `fields` and `selections` indexed by input name (or ID). An input event also carries `field`, `value`, `selectionStart`, and `selectionEnd`. A mapped key sends `key` and consumes the native key event. A worker can set a text input's numeric `caret` attribute when inserting text, or set `select: true` on a newly displayed input to let the user copy its contents.
+
+### Saving audio and playing workspace captures
+
+The worker requests permission in its manifest. Its pane attaches a media operation to a control. Start, open for playback, and download also ask for confirmation from the host when the user clicks. The browser may separately prompt for microphone access. Capture requires HTTPS or localhost and a writable workspace. The host owns the device, file transactions, and playback stream. The plugin owns its buttons, timer, recording library, names, error display, and chat tools.
+
+```ts
+const record = {
+    tag: 'button', text: 'Record interview',
+    events: { media: {
+        action: 'capture.start',
+        payload: { maxDurationMs: 90000, saveMode: 'automatic' },
+        fields: { filename: 'interviewName' },
+        then: 'capture.result',
+    } },
+};
+```
+
+The host sends the named completion action to `runtime.pane` with a `PluginResult` in `payload.result`. Check `result.ok` and surface refusals to the user. With `media.microphone.record`, a pane can start, pause, resume, stop and inspect a capture. In review mode the user can save or discard the take. A failed save can be retried or downloaded. In automatic mode, stopping or reaching the configured limit saves the file. The maximum is five minutes. With `media.captures.play`, use `playback.open` with a capture ID, then pause, resume, seek, check status or close. The SDK exports `PaneMediaOperations`, `PaneCaptureStatus`, and `PanePlaybackStatus` for the payloads and responses. Closing the pane releases its device and playback resources.
+
+For live progress add `events.poll: { action: 'capture.status', intervalMs: 250, then: 'capture.tick' }` to a visible element while active. Removing it cancels the timer. Only capture and playback status can be polled. With `media.captures.metadata.read`, the worker can also call `context.media.listCaptures({ limit: 10 })` or look up one workspace file with `{ id }`. Results contain file ID, name, MIME type, byte size, creation time and duration in milliseconds. The default and maximum list size is 20. The same call works inside an explicitly enabled chat tool. A user shares audio with a compatible model by attaching the saved file from Files.
+
+Use `createPortableTestHost` from `@or3/plugin-sdk/testing` to validate a rendered tree and invoke its worker handlers. Use an installed browser fixture to verify focus, mobile layout, theme changes, actual permissions, Files persistence and playback. Custom Vue components that require executing in the host page still use the separate reviewed trusted-host contract.

@@ -118,6 +118,7 @@ const pluginSdkSourceAliases: Record<string, string> = hasPluginSdkSource
               'cards-react.ts'
           ),
           '@or3/plugin-sdk/cards': resolve(pluginSdkSourceRoot, 'cards.ts'),
+          '@or3/plugin-sdk/ui': resolve(pluginSdkSourceRoot, 'ui.ts'),
           '@or3/plugin-sdk/host': resolve(pluginSdkSourceRoot, 'host.ts'),
           '@or3/plugin-sdk/package-tree': resolve(
               pluginSdkSourceRoot,

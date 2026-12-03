@@ -531,6 +531,7 @@
 </template>
 
 <script setup lang="ts">
+import { isChatToolSelected } from '~/utils/chat/tool-registry';
 import { makeLeavingInert } from '~/utils/motion';
 import ChatMemorySettings from './ChatMemorySettings.vue';
 import { isMicrosoftLearn, microsoftLearn } from '~/utils/connectors/preset';
@@ -673,7 +674,7 @@ const openAiSelected = computed(() => isOpenAiModel(selectedModel.value));
 const registeredTools = computed(() =>
     toolRegistry.listTools.value.filter(tool => !tool.chatOptInKey).map((tool) => ({
         definition: tool.definition,
-        enabledValue: toolPreferences.preferences.value.tools[tool.definition.function.name] !== false,
+        enabledValue: isChatToolSelected(tool, toolPreferences.preferences.value),
         name: tool.definition.function.name,
         openRouterOnly: openAiSelected.value && isOpenRouterOnlyTool(tool.definition.function.name),
     }))

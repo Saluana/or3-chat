@@ -9,7 +9,8 @@ import { admitChatContext, type ContextAdmission, type CountableChatMessage } fr
 import { useChatToolPreferences } from './useChatToolPreferences';
 import { readChatToolPreferences } from '~/utils/chat/tool-preferences';
 import { useToolRegistry } from '~/utils/chat/tool-registry';
-import { isSupportedRasterMimeType } from '~~/shared/files/file-kind';
+import { acceptsAudioInput, acceptsVideoInput } from '~/utils/modelCatalog';
+import { chatAudioFormat, isChatVideoMime, isSupportedRasterMimeType } from '~~/shared/files/file-kind';
 import { parseFileHashes } from '~/db/files-util';
 import { encodeProviderRequest } from '~~/shared/ai/provider-body';
 
@@ -21,7 +22,7 @@ export function useContextPreview(options: {
     model: MaybeRefOrGetter<string>;
     text: MaybeRefOrGetter<string>;
     extraText?: MaybeRefOrGetter<string>;
-    attachments?: MaybeRefOrGetter<readonly { kind: 'image' | 'pdf'; hash?: string; name: string; meta?: { width?: number; height?: number } }[]>;
+    attachments?: MaybeRefOrGetter<readonly { kind: 'image' | 'pdf' | 'audio' | 'video'; hash?: string; name: string; mime?: string; meta?: { width?: number; height?: number } }[]>;
     promptSelection?: MaybeRefOrGetter<string | null | undefined>;
     revision?: MaybeRefOrGetter<unknown>;
     reasoning?: MaybeRefOrGetter<import('~/utils/chat/openrouterStream').OpenRouterReasoningConfig | undefined>;
@@ -78,6 +79,13 @@ export function useContextPreview(options: {
             const settings = { ...preferences.settings.value };
             const revisionValue = toValue(options.revision);
             const revision: unknown[] = Array.isArray(revisionValue) ? Array.from<unknown>(revisionValue) : [revisionValue];
+            const readiness = await models.resolveContextModel(model, { signal }); if (!current()) return;
+            if (!readiness.ok) { state.value = { pending: false, admission: readiness }; return; }
+            const catalogModel = models.catalog.value.find((row) => row.id === readiness.modelId)
+                ?? models.favoriteModels.value.find((row) => row.id === readiness.modelId);
+            const audioInput = acceptsAudioInput(catalogModel);
+            const videoInput = acceptsVideoInput(catalogModel);
+            revision.push(audioInput, videoInput);
             const cached = historyBase;
             const matches = !bypassCache && cached && cached.db === db && cached.generation === generation
                 && cached.threadId === threadId && Object.is(cached.promptSelection, promptSelection)
@@ -90,16 +98,24 @@ export function useContextPreview(options: {
                     ? projectTranscriptForOpenRouter(storedMessagesToCanonicalTranscript(projection.messages)) : [];
                 const messages: CountableChatMessage[] = history.map(({ role, content, name, tool_call_id, tool_calls }) =>
                     ({ role, content, name, tool_call_id, tool_calls }));
-                // PDF replay is independent of the image selection limit. Keep its
-                // cost unknown without loading or counting the encoded file bytes.
+                // File costs are unknown until the provider measures them. Use stored hashes in this preview.
                 for (const [index, message] of history.entries()) {
                     for (const hash of parseFileHashes(message.file_hashes)) {
                         const meta = await db.file_meta.get(hash);
                         if (!current()) return;
-                        if (meta?.mime_type !== 'application/pdf') continue;
+                        if (!meta || meta.deleted) continue;
+                        const format = message.role === 'user' && chatAudioFormat(meta.mime_type);
+                        const video = message.role === 'user' && isChatVideoMime(meta.mime_type);
+                        if (!format && !video && meta.mime_type !== 'application/pdf') continue;
+                        const part = format
+                            ? audioInput ? { type: 'input_audio', input_audio: { format, data: hash } }
+                                : { type: 'text', text: `[Audio attachment: ${meta.name}. Audio was not sent to this model.]` }
+                            : video ? videoInput ? { type: 'video_url', video_url: { url: hash } }
+                                : { type: 'text', text: `[Video attachment: ${meta.name}. Video was not sent to this model.]` }
+                            : { type: 'file', file: { filename: meta.name, file_data: hash } };
                         const row = messages[index]; if (!row) continue;
                         row.content = [...(typeof row.content === 'string' ? [{ type: 'text', text: row.content }]
-                            : row.content ?? []), { type: 'file', file: { filename: meta.name, file_data: hash } }];
+                            : row.content ?? []), part];
                     }
                 }
                 // Match native replay's selection policy without loading media or invoking send filters.
@@ -136,12 +152,10 @@ export function useContextPreview(options: {
             if (text || attachments.length) messages.push({ role: 'user', content: [
                 { type: 'text', text }, ...attachments.map((file) => file.kind === 'image'
                     ? { type: 'image_url', image_url: { url: file.hash }, width: file.meta?.width, height: file.meta?.height }
-                    : { type: 'file', file: { filename: file.name, file_data: file.hash } }),
+                    : file.kind === 'video' ? { type: 'video_url', video_url: { url: file.hash } }
+                    : file.kind === 'audio' ? { type: 'input_audio', input_audio: { format: chatAudioFormat(file.mime), data: file.hash } }
+                        : { type: 'file', file: { filename: file.name, file_data: file.hash } }),
             ] });
-            const readiness = await models.resolveContextModel(model, { signal }); if (!current()) return;
-            if (!readiness.ok) { state.value = { pending: false, admission: readiness }; return; }
-            const catalogModel = models.catalog.value.find((row) => row.id === readiness.modelId)
-                ?? models.favoriteModels.value.find((row) => row.id === readiness.modelId);
             const enabled = openRouterToolCapability(catalogModel) !== 'unsupported'
                 ? tools.getEnabledDefinitions({ workspaceId: getActiveWorkspaceId(), threadId: threadId ?? null }, await readChatToolPreferences(db, threadId, toValue(options.draftId))) : [];
             const definitions = isBackgroundStreamingEnabled() ? enabled : enabled.filter((tool) => tool.runtime !== 'server');

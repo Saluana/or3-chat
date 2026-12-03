@@ -329,6 +329,24 @@ describe('message file ref_count integrity', () => {
         expect(enabled.content).toBe('explicit text');
         expect((await db.file_meta.get(TEST_HASH))?.ref_count).toBe(1);
     });
+    it('retains recording metadata when an ordinary import wins the catalog race', async () => {
+        const { catalogWorkspaceFile } = await import('../workspace-files');
+        const { workspaceItemMetadata } = await import('~~/shared/posts/workspace-item');
+        const db = getDb();
+        const scope = { db, workspaceId, generation: 0, subject: null,
+            signal: new AbortController().signal, writable: true, assertCurrent: () => {} };
+        await db.file_meta.put({ ...fileMeta(), name: 'note.wav', kind: 'file', mime_type: 'audio/wav' });
+        let concurrent = false;
+        hooks.doAction.mockImplementation(async name => {
+            if (name !== 'workspace.files:action:before' || concurrent) return;
+            concurrent = true;
+            await catalogWorkspaceFile(scope, TEST_HASH);
+        });
+        const saved = await catalogWorkspaceFile(scope, TEST_HASH, { recordingDurationMs: 1200 });
+        expect(workspaceItemMetadata((await db.posts.get(saved.post.id))?.meta)?.recording_duration_ms).toBe(1200);
+        expect((await db.file_meta.get(TEST_HASH))?.ref_count).toBe(1);
+    });
+
     it('rejects catalog intake through the existing attachment policy before persisting bytes', async () => {
         const { importWorkspaceFile } = await import('../workspace-files');
         const db = getDb();

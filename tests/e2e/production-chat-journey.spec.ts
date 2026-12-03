@@ -2785,13 +2785,15 @@ test.describe('production chat journey', () => {
         await (await chooser).setFiles(fixturePng);
         await expect(page.getByRole('button', { name: 'Remove image', exact: true })).toBeVisible();
         await input.fill('journey:describe the new image');
-        // Until the image is saved, Send only says files are still uploading; send again as a person would.
-        const guidance = page.getByText("Plain fixture model can't read images. Choose a model that accepts images, or remove the image to send this message.", { exact: true });
-        await expect(async () => {
-            await page.getByRole('button', { name: 'Send message', exact: true }).click();
-            await expect(guidance).toBeVisible({ timeout: 1_000 });
-        }).toPass({ timeout: 15_000 });
+        const sendButton = page.getByRole('button', { name: 'Send message', exact: true });
+        const warning = page.getByRole('button', { name: 'Attachment compatibility' });
+        await expect(page.getByText('Attachment needs another model', { exact: true })).toBeVisible();
+        await expect(sendButton).toBeDisabled();
+        await input.press('Enter');
+        await warning.click();
+        await expect(page.getByRole('dialog').getByText(/can’t read images/)).toBeVisible();
         await expect(page.getByRole('button', { name: 'Choose model', exact: true })).toBeVisible();
+        await page.keyboard.press('Escape');
         await expect(input).toHaveText('journey:describe the new image');
         expect(await requests()).toHaveLength(1);
         const path = info.outputPath('text-only-model-image-guidance.png');
@@ -2800,7 +2802,17 @@ test.describe('production chat journey', () => {
 
         // Removing the image clears the guidance; the text-only turn then succeeds.
         await page.getByRole('button', { name: 'Remove image', exact: true }).click();
-        await expect(page.getByText(/can't read images/)).toHaveCount(0);
+        await expect(warning).toHaveCount(0);
+        await expect(sendButton).toBeEnabled();
+        const videoChooser = page.waitForEvent('filechooser');
+        await page.getByRole('button', { name: 'Add attachments', exact: true }).click();
+        await (await videoChooser).setFiles({ name: 'clip.webm', mimeType: 'video/webm', buffer: Buffer.from([0x1a, 0x45, 0xdf, 0xa3]) });
+        await expect(sendButton).toBeDisabled();
+        await warning.click();
+        await expect(page.getByRole('dialog').getByText(/can’t read video/)).toBeVisible();
+        await page.keyboard.press('Escape');
+        await page.getByRole('button', { name: 'Remove video' }).click();
+        await expect(warning).toHaveCount(0);
         await page.getByRole('button', { name: 'Send message', exact: true }).click();
         await expect(page.getByText('Hello from deterministic stream.', { exact: true })).toHaveCount(2, { timeout: 30_000 });
         expect((await requests()).every((request) => !request.partTypes.includes('image_url'))).toBe(true);

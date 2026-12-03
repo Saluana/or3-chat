@@ -1,4 +1,6 @@
+export type { PaneMediaOperations, PaneCaptureStatus, PanePlaybackStatus } from './pane-media';
 export type { PluginToolCallActionMap, PluginToolCallOrigin, PluginWorkspaceActionMap, PluginLifecycleActionMap, PluginTurnToolScope } from './contracts';
+export type { PortableAudioCaptureMetadata, PortableCaptureQuery, PortableMediaClient } from './portable-media';
 export { defineOr3Plugin } from './contracts';
 export { pluginError, pluginOk } from './results';
 export type { PluginSavedFile, PluginFileOperation, PluginFileLifecycle, PluginFilesCatalogClient, PluginFileAction } from './workspace-files';
@@ -137,8 +139,11 @@ export type {
     PluginSecretRecord,
     PluginSecretValidation,
 } from './secret-schema';
-export { definePortableUi, PORTABLE_VISUAL_FEATURE, ui } from './ui';
+export { definePortableUi, parsePortablePane, ISOLATED_PANE_FEATURE, PORTABLE_VISUAL_FEATURE, ui } from './ui';
 export type {
+    PortablePane,
+    PaneElement,
+    PaneMediaEvent,
     PortableBadge,
     PortableButton,
     PortableColorField,
@@ -182,6 +187,7 @@ export {
 export type {
     CreatePortablePluginOptions,
     PortableBootstrapPayload,
+    PortablePluginDefinition,
     PortablePluginContext,
     PortablePluginHandle,
 } from './portable-runtime';

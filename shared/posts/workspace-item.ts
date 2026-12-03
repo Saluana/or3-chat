@@ -4,6 +4,7 @@ export const FILE_CATALOG_POST_TYPE = 'or3:file';
 export interface WorkspaceItemMetadata {
     version: 1;
     trashed_at: number | null;
+    recording_duration_ms?: number;
     text?: { coverage: 'full' | 'prefix' | 'none'; indexed_bytes: number };
 }
 

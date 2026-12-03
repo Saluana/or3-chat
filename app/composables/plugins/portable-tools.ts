@@ -65,27 +65,38 @@ export async function registerPortableTools(pluginId: string): Promise<() => voi
         if (!/^[a-zA-Z0-9_]{1,64}$/.test(checked.value.function.name)) {
             throw discoveryError('invalid-tool-name', 'Invalid tool name.');
         }
-        return {type:'function' as const,function:{name:checked.value.function.name,description:checked.value.function.description,parameters:checked.value.function.parameters}};
+        const { name, description, parameters } = checked.value.function;
+        const definition = { type: 'function' as const, function: { name, description, parameters } };
+        const requiresChatOptIn = (raw as { requiresChatOptIn?: unknown }).requiresChatOptIn === true;
+        return { definition, requiresChatOptIn };
     });
     if (!stillCurrent()) return () => {};
     const handles: { dispose(): unknown }[] = [];
     try {
-        for (const definition of definitions)
-            handles.push(
-                useToolRegistry().registerTool(
-                    { ...definition, runtime: 'client', ui: {label: definition.function.name.slice(prefix.length).replaceAll('_', ' '), category: source.descriptor.name, defaultEnabled: false} },
-                    async (args) => {
-                if (!stillCurrent()) throw new Error('The plugin workspace or version changed.');
-                const result = await invokePortableToolRequest(pluginId, 'runtime.tool', {name:definition.function.name,args});
-                return JSON.stringify(result);
-            },
-                    {
-                        runtime: 'client',
-                        ownerPluginId: pluginId,
-                        available: () => stillCurrent(),
-                    }
-                )
-            );
+        for (const { definition, requiresChatOptIn } of definitions) {
+            const name = definition.function.name;
+            handles.push(useToolRegistry().registerTool(
+                { ...definition, runtime: 'client', ui: {
+                    label: name.slice(prefix.length).replaceAll('_', ' '),
+                    category: source.descriptor.name,
+                    defaultEnabled: false,
+                } },
+                async (args, context) => {
+                    if (!stillCurrent()) throw new Error('The plugin workspace or version changed.');
+                    if (context.workspaceId !== null && context.workspaceId !== source.workspaceId) throw new Error('This tool belongs to another workspace.');
+                    await context.assertToolAuthorized?.();
+                    if (!stillCurrent()) throw new Error('The plugin workspace or version changed.');
+                    const result = await invokePortableToolRequest(pluginId, 'runtime.tool', { name, args });
+                    await context.assertToolAuthorized?.();
+                    if (!stillCurrent()) throw new Error('The plugin workspace or version changed.');
+                    return JSON.stringify(result);
+                },
+                {
+                    runtime: 'client', ownerPluginId: pluginId, requiresChatOptIn,
+                    available: stillCurrent,
+                }
+            ));
+        }
     } catch (error) {
         for (const handle of handles) handle.dispose();
         throw error;

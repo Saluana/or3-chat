@@ -12,8 +12,8 @@
   },
   "coverage": {
     "moduleCount": 39,
-    "exportCount": 614,
-    "callableExportCount": 287,
+    "exportCount": 615,
+    "callableExportCount": 288,
     "nuxtAutoImportCount": 310
   },
   "behaviorProfiles": [
@@ -11920,7 +11920,7 @@
     },
     {
       "source": "app/utils/chat/tool-registry.ts",
-      "apiSha256": "8f5165707b94684bb96bc36d963080beb9c7f7587167afd8641f62aaec4f46c0",
+      "apiSha256": "6ff5054317c5195941705cd58ceb6196bb757601f8a58a8b424e3ad2524eabfc",
       "runtime": "client",
       "publicPaths": [
         "~/utils/chat/tool-registry"
@@ -11962,6 +11962,32 @@
           ]
         },
         {
+          "name": "isChatToolSelected",
+          "kind": "value",
+          "nuxtAutoImport": false,
+          "signatures": [
+            {
+              "signature": "(tool: RegisteredTool, preferences: ChatToolPreferences): boolean",
+              "declaredReturnType": "boolean",
+              "resolvedReturnType": "boolean",
+              "declaration": {
+                "source": "app/utils/chat/tool-registry.ts",
+                "line": 120,
+                "syntaxKind": "FunctionDeclaration",
+                "text": "export function isChatToolSelected(tool: RegisteredTool, preferences: ChatToolPreferences): boolean;"
+              }
+            }
+          ],
+          "declarations": [
+            {
+              "source": "app/utils/chat/tool-registry.ts",
+              "line": 120,
+              "syntaxKind": "FunctionDeclaration",
+              "text": "export function isChatToolSelected(tool: RegisteredTool, preferences: ChatToolPreferences): boolean;"
+            }
+          ]
+        },
+        {
           "name": "LegacyToolHandler",
           "kind": "type",
           "nuxtAutoImport": false,
@@ -11985,7 +12011,7 @@
               "source": "app/utils/chat/tool-registry.ts",
               "line": 84,
               "syntaxKind": "InterfaceDeclaration",
-              "text": "export interface RegisteredTool {\n    definition: ExtendedToolDefinition;\n    handler: ContextualToolHandler;\n    enabled: Ref<boolean>;\n    lastError: Ref<string | null>;\n    runtime: ToolRuntime;\n    available?: (context: ToolAvailabilityContext) => boolean;\n    ownerPluginId?: string;\n    chatOptInKey?: string;\n    workflowPolicy?: WorkflowToolRegistrationPolicy;\n    timeoutMs?: number;\n    /** Removes this exact registration; returns false after replacement/disposal. */\n    dispose: () => boolean;\n    _owner: symbol;\n    _stopWatcher: () => void;\n}"
+              "text": "export interface RegisteredTool {\n    definition: ExtendedToolDefinition;\n    handler: ContextualToolHandler;\n    enabled: Ref<boolean>;\n    lastError: Ref<string | null>;\n    runtime: ToolRuntime;\n    available?: (context: ToolAvailabilityContext) => boolean;\n    ownerPluginId?: string;\n    chatOptInKey?: string;\n    /** Requires this tool to be enabled explicitly in each chat. */\n    requiresChatOptIn?: boolean;\n    workflowPolicy?: WorkflowToolRegistrationPolicy;\n    timeoutMs?: number;\n    /** Removes this exact registration; returns false after replacement/disposal. */\n    dispose: () => boolean;\n    _owner: symbol;\n    _stopWatcher: () => void;\n}"
             }
           ]
         },
@@ -11997,9 +12023,9 @@
           "declarations": [
             {
               "source": "app/utils/chat/tool-registry.ts",
-              "line": 102,
+              "line": 104,
               "syntaxKind": "InterfaceDeclaration",
-              "text": "export interface RegisterOptions {\n    ownerPluginId?: string;\n    override?: boolean; // allow replacing an existing tool\n    enabled?: boolean; // explicit initial enabled state\n    runtime?: ToolRuntime;\n    /** Optional origin gate, checked both before advertising and before execution. */\n    available?: (context: ToolAvailabilityContext) => boolean;\n    /** Host-owned tools that require a positive chat grant independent of the master switch. */\n    chatOptInKey?: string;\n    workflowPolicy?: WorkflowToolRegistrationPolicy;\n    /** Host-owned long-running tools may opt into a longer bounded timeout. */\n    timeoutMs?: number;\n}"
+              "text": "export interface RegisterOptions {\n    ownerPluginId?: string;\n    override?: boolean; // allow replacing an existing tool\n    enabled?: boolean; // explicit initial enabled state\n    runtime?: ToolRuntime;\n    /** Optional origin gate, checked both before advertising and before execution. */\n    available?: (context: ToolAvailabilityContext) => boolean;\n    /** Host-owned tools that require a positive chat grant independent of the master switch. */\n    chatOptInKey?: string;\n    /** Requires this tool to be enabled explicitly in each chat. */\n    requiresChatOptIn?: boolean;\n    workflowPolicy?: WorkflowToolRegistrationPolicy;\n    /** Host-owned long-running tools may opt into a longer bounded timeout. */\n    timeoutMs?: number;\n}"
             }
           ]
         },
@@ -12011,7 +12037,7 @@
           "declarations": [
             {
               "source": "app/utils/chat/tool-registry.ts",
-              "line": 101,
+              "line": 103,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface ToolAvailabilityContext { workspaceId: string | null; threadId: string | null }"
             }
@@ -12039,7 +12065,7 @@
           "declarations": [
             {
               "source": "app/utils/chat/tool-registry.ts",
-              "line": 125,
+              "line": 133,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface ToolRegistryState {\n    tools: Map<string, RegisteredTool>;\n    storageHydrated: boolean;\n    pendingEnabledStates?: Record<string, boolean>;\n    persistDebounceTimer: NodeJS.Timeout | null;\n}"
             }
@@ -12070,7 +12096,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/utils/chat/tool-registry.ts",
-                "line": 271,
+                "line": 279,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useToolRegistry();"
               }
@@ -12079,7 +12105,7 @@
           "declarations": [
             {
               "source": "app/utils/chat/tool-registry.ts",
-              "line": 271,
+              "line": 279,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useToolRegistry();"
             }
@@ -12089,7 +12115,7 @@
     },
     {
       "source": "app/utils/chat/tools-public.ts",
-      "apiSha256": "fd6ef88dc32aeec0ce16b761a75c3f00cac001fd2b8ea02727891e343aa5930a",
+      "apiSha256": "1689fbcb73081637d58a408bfc444dc6f1f4f726593c2de58ceff2030fe48a0a",
       "runtime": "client",
       "publicPaths": [
         "~/utils/chat/tools-public"
@@ -12150,7 +12176,7 @@
               "source": "app/utils/chat/tool-registry.ts",
               "line": 84,
               "syntaxKind": "InterfaceDeclaration",
-              "text": "export interface RegisteredTool {\n    definition: ExtendedToolDefinition;\n    handler: ContextualToolHandler;\n    enabled: Ref<boolean>;\n    lastError: Ref<string | null>;\n    runtime: ToolRuntime;\n    available?: (context: ToolAvailabilityContext) => boolean;\n    ownerPluginId?: string;\n    chatOptInKey?: string;\n    workflowPolicy?: WorkflowToolRegistrationPolicy;\n    timeoutMs?: number;\n    /** Removes this exact registration; returns false after replacement/disposal. */\n    dispose: () => boolean;\n    _owner: symbol;\n    _stopWatcher: () => void;\n}"
+              "text": "export interface RegisteredTool {\n    definition: ExtendedToolDefinition;\n    handler: ContextualToolHandler;\n    enabled: Ref<boolean>;\n    lastError: Ref<string | null>;\n    runtime: ToolRuntime;\n    available?: (context: ToolAvailabilityContext) => boolean;\n    ownerPluginId?: string;\n    chatOptInKey?: string;\n    /** Requires this tool to be enabled explicitly in each chat. */\n    requiresChatOptIn?: boolean;\n    workflowPolicy?: WorkflowToolRegistrationPolicy;\n    timeoutMs?: number;\n    /** Removes this exact registration; returns false after replacement/disposal. */\n    dispose: () => boolean;\n    _owner: symbol;\n    _stopWatcher: () => void;\n}"
             }
           ]
         },
@@ -12249,7 +12275,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/utils/chat/tool-registry.ts",
-                "line": 271,
+                "line": 279,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useToolRegistry();"
               }
@@ -12258,7 +12284,7 @@
           "declarations": [
             {
               "source": "app/utils/chat/tool-registry.ts",
-              "line": 271,
+              "line": 279,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useToolRegistry();"
             }

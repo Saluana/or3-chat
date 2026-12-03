@@ -24,7 +24,7 @@ import { useToolRegistry } from '~/utils/chat/tool-registry';
 import { CHAT_CONFIGURATION_CHANGED, hasConnectorGrant, readChatToolPreferences, readChatToolPreferenceSnapshot } from '~/utils/chat/tool-preferences';
 import { placeHistoryTools } from '~/utils/chat/history-placement';
 import { inferMimeFromUrl } from '~/utils/chat/files';
-import { acceptsImageInput, unsupportedImageInputMessage } from '~/utils/modelCatalog';
+import { acceptsAudioInput, acceptsVideoInput, acceptsImageInput, unsupportedImageInputMessage } from '~/utils/modelCatalog';
 import { useAiSettings } from '~/composables/chat/useAiSettings';
 import { toolsWithToolRouting } from '~~/shared/chat/tool-routing';
 import { missingConnectorKeys, withDefaultDraftConnectorGrants } from '~/composables/connectors/useConnectors';
@@ -460,6 +460,16 @@ export function createTurnPreparation(ports: {
         if (!imageInput && parts.some((part) => part.type === 'image'))
             return early({ status: 'rejected', requestId, reason: 'unsupported_input',
                 error: unsupportedImageInputMessage(budgetModelMeta.name) });
+        const videoInput = acceptsVideoInput(budgetModelMeta);
+        if (!videoInput && parts.some(part => part.type === 'file' && part.mediaType?.startsWith('video/'))) {
+            return early({ status: 'rejected', requestId, reason: 'unsupported_input',
+                error: `${budgetModelMeta.name} cannot read video. Choose a video-input model or remove the video.` });
+        }
+        const audioInput = acceptsAudioInput(budgetModelMeta);
+        if (!audioInput && parts.some(part => part.type === 'file' && part.mediaType?.startsWith('audio/'))) {
+            return early({ status: 'rejected', requestId, reason: 'unsupported_input',
+                error: `${budgetModelMeta.name} cannot listen to audio. Choose an audio-input model or remove the recording.` });
+        }
         if (requestScope.threadId && initialProjectId) {
             const { buildProjectContext, captureProjectOperation } = await import('~/utils/projects/context');
             requestScope.projectContext = await buildProjectContext(
@@ -483,7 +493,7 @@ export function createTurnPreparation(ports: {
         let orMessages = await buildOpenRouterMessagesForSend({ effectiveMessages: sanitizedEffectiveMessages,
             assistantHashes, prevAssistantId: prevAssistant?.id, contextHashes: context_hashes,
             fileHashes: Array.isArray(file_hashes) ? file_hashes : [], maxImageInputs: maxChatModelImages, imageInclusionPolicy: 'all',
-            acceptsImageInput: imageInput, signal: preparationSignal,
+            acceptsImageInput: imageInput, acceptsAudioInput: audioInput, acceptsVideoInput: videoInput, signal: preparationSignal,
             toolRouting: capturedPreference.experimentalToolRouting });
         // Only the composer text passed through the outgoing filter. Model
         // messages may also contain merged project context and pasted blocks.

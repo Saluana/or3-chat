@@ -365,7 +365,7 @@
                     "category": "Developer reference",
                     "categoryOrder": 1,
                     "order": 2,
-                    "summary": "Translate shared message content into the compatible OpenRouter hook format, preserve tool calls, select images, recover from a failed attachment read, and preserve the draft if preparation fails."
+                    "summary": "Translate shared message content into the compatible OpenRouter hook format, preserve tool calls, select images, send audio and video to compatible models, explain incompatible attachments beside Send, recover from a failed attachment read, and preserve the draft if preparation fails."
                 }
             ]
         },
@@ -937,7 +937,7 @@
                     "category": "Building plugins",
                     "categoryOrder": 2,
                     "order": 1,
-                    "summary": "Recipes for workspace UI, storage, chat tools, document context, approved model calls, and trusted-host commands."
+                    "summary": "Build package-owned isolated panes, style responsive elements, handle worker events, capture and play audio, use workspace storage, and add opt-in chat tools."
                 },
                 {
                     "name": "publish.md",
@@ -964,7 +964,7 @@
                     "category": "Reference",
                     "categoryOrder": 3,
                     "order": 1,
-                    "summary": "Use the SDK to build plugins with host UI, storage, networking, hooks, and other capabilities."
+                    "summary": "Find supported SDK operations and permissions for host UI, package-owned isolated panes, microphone capture, playback, capture metadata, storage, networking, and hooks."
                 },
                 {
                     "name": "plugin-sdk-cli.md",

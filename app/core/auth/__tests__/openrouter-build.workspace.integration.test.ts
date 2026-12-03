@@ -49,6 +49,40 @@ async function fixture(kind: 'image' | 'file') {
     return { id, db, hash, input };
 }
 describe('provider attachment ownership with real workspace stores', () => {
+    it('sends a saved voice clip as native audio only for an audio-input model', async () => {
+        const { id, db } = await workspaceFixture();
+        setActiveWorkspaceDb(id);
+        const hash = crypto.randomUUID().replaceAll('-', '');
+        const wav = 'UklGRiYAAABXQVZFZm10IBAAAAABAAEAgD4AAAB9AAACABAAZGF0YQIAAAAAAA==';
+        const bytes = Uint8Array.from(atob(wav), character => character.charCodeAt(0));
+        await db.file_meta.put(FileMetaSchema.parse({ hash, name: 'Note.wav', kind: 'file',
+            mime_type: 'audio/wav', size_bytes: bytes.length, ref_count: 1, clock: 1, created_at: 1, updated_at: 1 }));
+        await db.file_blobs.put({ hash, blob: new NativeBlob([bytes], { type: 'audio/wav' }) as unknown as Blob });
+        const message = [{ role: 'user' as const, content: [{ type: 'file', data: hash, mediaType: 'audio/wav', name: 'Note.wav' }] }];
+        const capable = await buildOpenRouterMessages(message, { acceptsAudioInput: true });
+        expect(capable[0]?.content).toContainEqual({ type: 'input_audio', input_audio: { data: wav, format: 'wav' } });
+        await db.file_blobs.delete(hash);
+        const fallback = await buildOpenRouterMessages(message);
+        expect(fallback[0]?.content).toContainEqual({ type: 'text', text: expect.stringContaining('Note.wav') });
+        expect(JSON.stringify(fallback)).not.toContain(wav);
+    });
+
+    it('replays a stored MP4 only when the new model accepts video', async () => {
+        const { id, db } = await workspaceFixture();
+        setActiveWorkspaceDb(id);
+        const hash = crypto.randomUUID().replaceAll('-', '');
+        const bytes = Uint8Array.from([0, 0, 0, 12, 102, 116, 121, 112, 105, 115, 111, 109]);
+        await db.file_meta.put(FileMetaSchema.parse({ hash, name: 'Clip.mp4', kind: 'file',
+            mime_type: 'video/mp4', size_bytes: bytes.length, ref_count: 1, clock: 1, created_at: 1, updated_at: 1 }));
+        await db.file_blobs.put({ hash, blob: new NativeBlob([bytes], { type: 'video/mp4' }) as unknown as Blob });
+        const message = [{ role: 'user' as const, content: 'Describe this', file_hashes: JSON.stringify([hash]) }];
+        const capable = await buildOpenRouterMessages(message, { acceptsVideoInput: true });
+        expect(capable[0]?.content).toContainEqual({ type: 'video_url', video_url: { url: 'data:video/mp4;base64,AAAADGZ0eXBpc29t' } });
+        await db.file_blobs.delete(hash);
+        const fallback = await buildOpenRouterMessages(message);
+        expect(fallback[0]?.content).toContainEqual({ type: 'text', text: '[Video attachment: Clip.mp4. Video was not sent to this model.]' });
+    });
+
     it.each(['abort', 'workspace'] as const)('fences a retained tool result awaiting sync after %s', async change => {
         const a = await workspaceFixture(); const b = await workspaceFixture(); setActiveWorkspaceDb(a.id);
         const storage = await prepareToolResultStorage('private tool bytes', { threadId: 'thread', parentAssistantId: 'assistant', callId: 'call' });

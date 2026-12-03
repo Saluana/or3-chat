@@ -1,3 +1,5 @@
+import { parsePortablePane } from './ui';
+import { parsePortableCaptureQuery } from './portable-media';
 import { notifyPluginListener } from './context-utils';
 import { getStoreMethodGrant } from './portable-store-grants';
 import type {
@@ -1489,6 +1491,8 @@ export interface PortableTestCall {
 export type PortableTestResponse = unknown | ((params: Readonly<Record<string, unknown>>) => unknown);
 
 export interface PortableTestHostOptions {
+    /** Workspace-visible capture metadata to return from the mediated media API. */
+    readonly captures?: readonly import('./portable-media').PortableAudioCaptureMetadata[];
     readonly approvedGrants?: readonly PluginGrant[];
     readonly supportedFeatures?: readonly string[];
     readonly pluginId?: string;
@@ -1765,6 +1769,10 @@ export function assertValidPortableTestView(view: PortableUiView, source: string
                 }
                 break;
             }
+            case 'pane':
+                if (depth !== 1 || view.nodes.length !== 1 || node !== view.nodes[0] || source === 'contribute') fail('A pane must be the only root node in its view.');
+                parsePortablePane(node);
+                break;
             case 'swatch':
                 hexColor(node.color, 'swatch.color');
                 boundedString(node.label, 'swatch.label', 256);
@@ -2253,6 +2261,19 @@ export function createPortableTestHost(options: PortableTestHostOptions = {}): P
                             ? { values: cloneTestValue(Object.fromEntries(store.entries())) }
                             : { entries }) as T,
                     };
+                }
+            }
+            if (method === 'media.listCaptures') {
+                if (!options.approvedGrants?.includes('media.captures.metadata.read')) {
+                    return { ok: false, code: 'grant-denied', message: 'Capture metadata access was not approved.' };
+                }
+                try {
+                    const { id, limit = 20 } = parsePortableCaptureQuery(params);
+                    const rows = [...(options.captures ?? [])].filter(row => id === undefined || row.id === id)
+                        .sort((a, b) => b.createdAt - a.createdAt).slice(0, limit);
+                    return { ok: true, result: structuredClone(rows) as T };
+                } catch (error) {
+                    return { ok: false, code: 'invalid-input', message: (error as Error).message };
                 }
             }
             const configured = responses[method];

@@ -21,8 +21,11 @@ it('registers disabled client tools, runs in the sandbox, and disposes them',asy
  const [def,handler]=mocks.register.mock.calls[0]!;
  expect(def).toMatchObject({runtime:'client',ui:{category:'OR3 Tasks',defaultEnabled:false}});
  mocks.call.mockResolvedValue({lists:[]});
- expect(await handler({query:'work'})).toBe('{"lists":[]}');
+ await expect(handler({query:'work'}, {workspaceId:'another'})).rejects.toThrow('another workspace');
+ const assertToolAuthorized = vi.fn();
+ expect(await handler({query:'work'}, {workspaceId:'one', assertToolAuthorized})).toBe('{"lists":[]}');
  expect(mocks.call).toHaveBeenLastCalledWith('or3sal.tasks','runtime.tool',{name:definition.function.name,args:{query:'work'}});
+ expect(assertToolAuthorized).toHaveBeenCalledTimes(2);
  dispose();expect(mocks.dispose).toHaveBeenCalledOnce();
 });
 it('refuses execution after a workspace or descriptor change',async()=>{

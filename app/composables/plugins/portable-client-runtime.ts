@@ -831,18 +831,42 @@ export async function activatePortableClient(
         workspaceId,
         generation,
         grants,
-        services: createPortableSettingsServices(
-            pluginId,
-            descriptor.artifact.packageDigest,
-            minted.activationId,
-            {
-                // Settings-only plugins get the same lifecycle handling as
-                // remote capabilities: a refused save stops this activation.
-                onActivationStale: (code) =>
-                    markPortableClientActivationStale(pluginId, epoch, generation, code),
+        services: {
+            ...createPortableSettingsServices(
+                pluginId,
+                descriptor.artifact.packageDigest,
+                minted.activationId,
+                {
+                    // Settings-only plugins get the same lifecycle handling as
+                    // remote capabilities: a refused save stops this activation.
+                    onActivationStale: (code) =>
+                        markPortableClientActivationStale(pluginId, epoch, generation, code),
+                },
+                workspaceId
+            ),
+            media: {
+                async listCaptures(params, rpc) {
+                    const { parsePortableCaptureQuery } = await import('~~/packages/plugin-sdk/src/portable-media');
+                    const { captureRecordingScope, listRecordings } = await import('./portable-recordings');
+                    const { id, limit } = parsePortableCaptureQuery(params);
+                    const scope = captureRecordingScope(() => {
+                        rpc.signal.throwIfAborted();
+                        const source = getPortableClientSource(pluginId);
+                        if (!holdsActivationEpoch(pluginId, epoch) || rpc.workspaceId !== workspaceId
+                            || source?.workspaceId !== workspaceId || source.descriptor.descriptorKey !== descriptor.descriptorKey
+                            || !source.descriptor.effectiveGrants.includes('media.captures.metadata.read')) {
+                            throw Object.assign(new Error('Capture metadata access changed.'), { rpcCode: 'permission-denied' });
+                        }
+                    });
+                    if (scope.workspaceId !== workspaceId || (rpc.userId && rpc.userId !== scope.subject)) {
+                        throw Object.assign(new Error('The originating workspace changed.'), { rpcCode: 'stale-context' });
+                    }
+                    const captures = await listRecordings(scope, id, limit);
+                    scope.assertCurrent();
+                    return captures;
+                },
             },
-            workspaceId
-        ),
+        },
         methods: createRemoteCapabilityMethods({
             transport,
             session: () => ({ activationId }),
@@ -1437,6 +1461,17 @@ export async function invokePortableUiEvent(
     return await current.runtime.callPlugin(PORTABLE_UI_EVENT_REQUEST, {
         ...payload,
     });
+}
+
+/** Requests from a mounted pane can only reach the worker generation that rendered it. */
+export async function invokePortablePaneEvent(pluginId: string, payload: Record<string,unknown>, target: PortableUiEventTarget): Promise<void> {
+    const current = activations.get(pluginId);
+    if (!current?.runtime || current.status !== 'active' || current.workspaceId !== target.workspaceId ||
+        current.generation !== target.generation || current.packageDigest !== target.packageDigest) {
+        throw new Error('The plugin pane has closed.');
+    }
+    const response = await current.runtime.callPlugin('runtime.pane', payload);
+    if (!response.ok) throw new Error(response.message);
 }
 
 export function listPortableActivations(): readonly PortableActivation[] {

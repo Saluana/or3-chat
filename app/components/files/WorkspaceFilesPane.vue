@@ -1090,13 +1090,12 @@ async function askInChat(row: Post) {
         if (sourceKind === 'file') {
             const hash = parseFileHashes((current.row as Post).file_hashes)[0];
             const meta = hash ? await origin.db.file_meta.get(hash) : undefined;
-            const { resolveStoredFileKind } = await import('~/db/files');
+            const { storedChatAttachmentKind, loadStoredAttachment } = await import('~/components/chat/file-upload-utils');
             assertCurrent();
             if (!meta || meta.deleted) throw new Error('That saved file is unavailable.');
-            const kind = resolveStoredFileKind(meta);
-            if (kind === 'image' || kind === 'pdf') {
+            const kind = storedChatAttachmentKind(meta);
+            if (kind) {
                 failureMessage = 'This file could not be attached. Try again from Files.';
-                const { loadStoredAttachment } = await import('~/components/chat/file-upload-utils');
                 attachment = await loadStoredAttachment({
                     id: row.id, hash: meta.hash, kind, workspaceId: origin.workspaceId, generation: origin.generation,
                 }, { signal: origin.signal, assertCurrent });

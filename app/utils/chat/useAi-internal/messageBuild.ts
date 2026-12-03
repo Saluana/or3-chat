@@ -164,6 +164,8 @@ export type BuildOpenRouterMessagesParams = {
      * metadata keeps images (the provider decides).
      */
     acceptsImageInput?: boolean;
+    acceptsAudioInput?: boolean;
+    acceptsVideoInput?: boolean;
     toolRouting?: boolean;
 };
 
@@ -386,6 +388,8 @@ export async function buildOpenRouterMessagesForSend(
             maxImageInputs,
             imageInclusionPolicy,
             acceptsImageInput,
+            acceptsAudioInput: params.acceptsAudioInput,
+            acceptsVideoInput: params.acceptsVideoInput,
             signal: params.signal,
             debug: false,
         }

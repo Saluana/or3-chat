@@ -16,6 +16,7 @@ import AppModal from '~/components/ui/AppModal.vue';
  * the field values already typed here.
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import PortablePaneFrame from './PortablePaneFrame.vue';
 import PortableUiTree from './PortableUiTree.vue';
 import { openPortablePane } from '~/composables/plugins/portable-pane';
 import { $fetch, navigateTo, useRoute, useToast } from '#imports';
@@ -806,7 +807,10 @@ async function forwardUiEvent(payload: PortableUiEvent, liveField?: true): Promi
                 :aria-busy="busy || activation.status !== 'active' || !activation.view"
                 data-testid="portable-plugin-view"
             >
-            <PortableUiTree
+            <PortablePaneFrame v-if="surface === 'pane' && activation.status === 'active' && renderNodes.length === 1 && renderNodes[0]?.type === 'pane'"
+                :key="[pluginId,activation.workspaceId,activation.generation,activation.descriptorKey,renderNodes[0].id].join(':')"
+                :plugin-id="pluginId" :target="activation" :node="renderNodes[0]" :title="getPortableClientSource(pluginId)?.descriptor.name ?? pluginId" />
+            <PortableUiTree v-else
                 ref="treeRef"
                 :key="pluginId"
                 :nodes="renderNodes"

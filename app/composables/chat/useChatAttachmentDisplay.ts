@@ -20,9 +20,9 @@ export function useChatAttachmentDisplay(
                 displayIndex,
             }))
     );
-    const pdfAttachments = computed(() =>
-        indexed.value.filter((attachment) => attachment.kind === 'pdf')
+    const fileAttachments = computed(() =>
+        indexed.value.filter((attachment) => attachment.kind !== 'image')
     );
 
-    return { imageAttachments, pdfAttachments };
+    return { imageAttachments, fileAttachments };
 }

@@ -344,6 +344,16 @@ export function acceptsImageInput(
     return !Array.isArray(inputs) || inputs.length === 0 || inputs.includes('image');
 }
 
+export function acceptsAudioInput(model: { architecture?: { input_modalities?: unknown } | null } | null | undefined): boolean {
+    const modalities = model?.architecture?.input_modalities;
+    return Array.isArray(modalities) && modalities.includes('audio');
+}
+
+export function acceptsVideoInput(model: Parameters<typeof acceptsAudioInput>[0]): boolean {
+    const modalities = model?.architecture?.input_modalities;
+    return Array.isArray(modalities) && modalities.includes('video');
+}
+
 export function unsupportedImageInputMessage(modelName: string): string {
     return `${modelName} can't read images. Choose a model that accepts images, or remove the image to send this message.`;
 }

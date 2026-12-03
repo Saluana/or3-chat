@@ -63,6 +63,7 @@ export type IsolatedWorkerFactory = (input: {
 }) => IsolatedWorkerMessagePort;
 
 export interface WorkerSdkBridgeServices {
+    readonly media?: { listCaptures: HostRpcHandler };
     readonly hooks?: {
         onAction?: HostRpcHandler;
         onFilter?: HostRpcHandler;
@@ -189,6 +190,7 @@ function buildLogicMethodSpecs(
             handler,
         });
     };
+    add('media.listCaptures', services.media?.listCaptures);
     add('hooks.onAction', services.hooks?.onAction);
     add('hooks.onFilter', services.hooks?.onFilter);
     add('storage.get', services.storage?.get);
@@ -237,6 +239,9 @@ export function validateRenderPayload(payload: Readonly<Record<string, unknown>>
         if (!validated.ok) return { ok: false, reason: validated.message };
         nodes.push(validated.node);
     }
+    if (nodes.some((node, i) => node.type === 'pane' && (i !== 0 || rawNodes.length !== 1))) {
+        return { ok: false, reason: 'A pane must be the only root node in its view.' };
+    }
     const metrics = validateUiTreeBudgets({ type: 'box', children: nodes });
     if (!metrics.ok) return { ok: false, reason: metrics.message };
     return {
@@ -273,6 +278,7 @@ export function validateContributionPayload(
     }
     const rendered = validateRenderPayload(payload);
     if (!rendered.ok) return rendered;
+    if (rendered.nodes.some(node => node.type === 'pane')) return { ok: false, reason: 'A pane requires its own surface.' };
     return {
         ok: true,
         contribution: Object.freeze({
