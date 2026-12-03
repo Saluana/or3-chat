@@ -36,6 +36,7 @@ function wav(blocks: ArrayBuffer[], frames: number): CapturedVoice {
 /** Call from a user gesture. Aborting also stops a stream from a late permission dialog. */
 export async function startVoiceCapture(options: {
     processorUrl: string;
+    maxDurationMs?: number;
     signal: AbortSignal;
     onLevel(peak: number, durationMs: number): void;
     onEnd(clip: CapturedVoice | null, reason: CaptureEnd): void;
@@ -100,10 +101,10 @@ export async function startVoiceCapture(options: {
         const track = stream?.getAudioTracks()[0];
         if (!track || track.readyState === 'ended') throw new Error('The microphone disconnected before recording began.');
         source = context.createMediaStreamSource(stream!);
-        node = new AudioWorkletNode(context, 'or3-voice-recorder', {
+        node = new AudioWorkletNode(context, 'or3-pcm-capture', {
             channelCount: 1,
             channelCountMode: 'explicit',
-            processorOptions: { rate: RATE, maxFrames: MAX_FRAMES },
+            processorOptions: { rate: RATE, maxFrames: Math.min(MAX_FRAMES, Math.max(RATE, Math.round((options.maxDurationMs ?? 300000) * RATE / 1000))) },
         });
         node.port.onmessage = ({ data }) => {
             if (closed) return;

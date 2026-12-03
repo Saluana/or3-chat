@@ -937,7 +937,7 @@
                     "category": "Building plugins",
                     "categoryOrder": 2,
                     "order": 1,
-                    "summary": "Build plugin fields, keypads and microphone recorders, use workspace storage and document context, and add opt-in chat tools and approved model calls."
+                    "summary": "Compose custom keypad editors, audio capture controls and saved-file players, query capture metadata, use workspace storage, and add opt-in chat tools."
                 },
                 {
                     "name": "publish.md",
@@ -964,7 +964,7 @@
                     "category": "Reference",
                     "categoryOrder": 3,
                     "order": 1,
-                    "summary": "Use the SDK to build plugins with host UI, storage, networking, hooks, and other capabilities."
+                    "summary": "Find supported SDK operations and permissions for host UI, custom keypads, microphone capture, playback, capture metadata, storage, networking, and hooks."
                 },
                 {
                     "name": "plugin-sdk-cli.md",

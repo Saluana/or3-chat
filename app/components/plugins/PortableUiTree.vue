@@ -9,7 +9,8 @@
  */
 import { defineAsyncComponent, computed, onBeforeUnmount, reactive, ref, useId, watch } from 'vue';
 const PortableKeypad = defineAsyncComponent(() => import('./PortableKeypad.vue'));
-const PortableAudioRecorder = defineAsyncComponent(() => import('./PortableAudioRecorder.vue'));
+const PortableAudioCapture = defineAsyncComponent(() => import('./PortableAudioCapture.vue'));
+const PortableAudioPlayer = defineAsyncComponent(() => import('./PortableAudioPlayer.vue'));
 import PortableWorkspace from './PortableWorkspace.vue';
 import {
     portableGradientCss,
@@ -96,7 +97,8 @@ const props = defineProps<{
      * tree refuses interaction, so a double click cannot start a second write.
      */
     readonly disabled?: boolean;
-    readonly recorderAuthority?: () => void;
+    readonly captureAuthority?: () => void;
+    readonly playbackAuthority?: () => void;
     readonly liveUpdating?: boolean;
     readonly onLiveField?: (payload: PortableUiEvent) => void;
 }>();
@@ -140,7 +142,8 @@ const childTreeProps = computed(() => ({
     form: props.form,
     dirtyKeys: dirty.value,
     disabled: props.disabled,
-    recorderAuthority: props.recorderAuthority,
+    captureAuthority: props.captureAuthority,
+    playbackAuthority: props.playbackAuthority,
     liveUpdating: props.liveUpdating,
     onLiveField: props.onLiveField,
     onUiEvent: (payload: PortableUiEvent) => emit('ui-event', payload),
@@ -597,9 +600,15 @@ defineOptions({ name: 'PortableUiTree' });
         <PortableKeypad v-else-if="node.type === 'keypad'" :node="node"
             :model-value="String(values[node.id] ?? '')" :disabled="disabled" :live-updating="liveUpdating"
             @edit="onTextFieldChange(node, $event)" @action="action => onKeypadAction(node.id, action)" />
-        <template v-else-if="node.type === 'audio.recorder'">
-            <PortableAudioRecorder v-if="recorderAuthority" :assert-current="recorderAuthority" />
-            <p v-else role="status" class="text-sm text-(--ui-text-muted)">Recording is unavailable in this pane.</p>
+        <template v-else-if="node.type === 'audio.capture'">
+            <PortableAudioCapture v-if="captureAuthority" :node="node" :disabled="disabled" :assert-current="captureAuthority"
+                :filename="node.filenameField ? String(values[node.filenameField] ?? '') : undefined"
+                @saved="fileId => node.onSaved && emit('ui-event', {kind:'action', action:node.onSaved, values:{ ...values, [node.id]: fileId }})" />
+            <p v-else role="status" class="text-sm text-(--ui-text-muted)">Microphone capture is unavailable in this pane.</p>
+        </template>
+        <template v-else-if="node.type === 'audio.player'">
+            <PortableAudioPlayer v-if="playbackAuthority" :node="node" :disabled="disabled" :assert-current="playbackAuthority" />
+            <p v-else role="status" class="text-sm text-(--ui-text-muted)">Audio playback is unavailable in this pane.</p>
         </template>
         <hr v-else-if="node.type === 'divider'" class="w-full border-(--ui-border)" />
         <PortableWorkspace
@@ -629,6 +638,7 @@ defineOptions({ name: 'PortableUiTree' });
         <div
             v-else-if="node.type === 'column'"
             class="portable-column flex min-w-0 flex-col gap-3"
+            :data-column-width="node.width ?? 'fill'"
             :style="COLUMN_BASIS[node.width ?? 'fill']"
         >
             <PortableUiTree :nodes="node.children" v-bind="childTreeProps" />
@@ -1296,10 +1306,9 @@ defineOptions({ name: 'PortableUiTree' });
         flex: 1 1 100% !important;
     }
 }
-/* The keypad (26rem), side column (12rem), and gap (1rem) wrap below
-   this width. Let the side panel occupy its new row. */
+/* A large column (26rem) and small column (12rem) wrap below this width. */
 @container (max-width: 39rem) {
-    .portable-column:has(> [data-portable-keypad]) + .portable-column {
+    .portable-column[data-column-width="lg"] + .portable-column[data-column-width="sm"] {
         flex: 1 1 100% !important;
         min-width: 0 !important;
     }

@@ -11,18 +11,17 @@ Existing External Agents 0.1.1 data needs the Cloud 0.1.77 cutover migration bef
 
 `defineOr3Plugin({ manifest, setup })` defines a package. Trusted-host entries
 export that definition; the reviewed host supplies `setup(context)`. Portable
-entries wrap it with `createPortablePlugin(definition)`, which waits for the
-host's bootstrap and supplies a mediated `PortablePluginContext`.
+entries can pass `{ manifest, setup }` directly to `createPortablePlugin()`. Its setup callback receives the typed `PortablePluginContext` after the host bootstraps the worker.
 
 ```js
-import { createPortablePlugin, defineOr3Plugin, definePortableUi, ui } from '@or3/plugin-sdk';
+import { createPortablePlugin, definePortableUi, ui } from '@or3/plugin-sdk';
 // manifest is your complete exported package manifest.
-export default createPortablePlugin(defineOr3Plugin({
+export default createPortablePlugin({
     manifest,
     setup(context) {
         context.render(definePortableUi({ nodes: [ui.text('Hello')] }));
     },
-}));
+});
 ```
 
 Identity, workspace, generation, features, and grants come from the host.
@@ -44,6 +43,10 @@ A namespace in the SDK type definitions does not prove the operation is supporte
 | `storage.get(key)`, `getRecord(key)`, `list(prefix?)`, `listPage(options?)` | `storage.read` | Yes | Yes |
 | `storage.set(key, value, options?)`, `delete(key)` | `storage.write` | Yes | Yes |
 | `render(view)`, `onRequest(method, handler)` | Live portable activation; downstream actions enforce their own grants | Yes | Use Vue/host registrations |
+| `ui.keypad(options)` | Feature `or3-portable-keypad-v2` | Yes | — |
+| `ui.audioCapture(options)` | `media.microphone.record` and feature `or3-portable-audio-files-v1` | Yes, from a user gesture | — |
+| `ui.audioPlayer({ fileId, label })` | `media.captures.play` and feature `or3-portable-audio-files-v1` | Yes, for a saved capture | — |
+| `media.listCaptures({ id?, limit? })` | `media.captures.metadata.read` | Yes, current workspace | — |
 | Dashboard `contributions.register()` with `ui.dashboard.card` | `ui.dashboard.register` | Host-rendered view only | Use a qualified host surface |
 | `ui.registerSidebar()`, `ui.registerPane()` | `ui.sidebar.register` / `ui.pane.register` | No generic adapter; host registers portable surfaces automatically | Yes |
 | `workspace.id`, `workspace.onChange(listener)` | `workspace.read` for the listener | Yes | Yes |

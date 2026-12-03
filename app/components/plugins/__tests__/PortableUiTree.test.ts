@@ -62,6 +62,26 @@ afterEach(() => {
 });
 
 describe('PortableUiTree host renderer (4.5)', () => {
+    it('uses the package’s keypad labels, insertion suffixes, shortcuts and submit behavior', async () => {
+        const wrapper = mountTree([{ type: 'keypad', id: 'sample', label: 'Sample lookup', inputLabel: 'Sample ID',
+            columns: 2, onChange: 'changed', onSubmit: 'lookup', afterSubmit: { prefix: 'LAB', continueWith: ['-'] },
+            keys: [{ text: 'Tag', label: 'Wrap tag', insert: '[', suffix: ']' },
+                { text: '-', label: 'Add qualifier', insert: '-' }, { text: 'Find', label: 'Find sample', edit: 'submit', shortcut: '#' }] }]);
+        await vi.waitFor(() => expect(wrapper.find('[data-portable-field="sample"]').exists()).toBe(true));
+        const input = wrapper.get<HTMLInputElement>('[data-portable-field="sample"]');
+        expect(wrapper.get('label').text()).toBe('Sample ID');
+        expect(wrapper.find('output').exists()).toBe(false);
+        await input.setValue('A12');
+        input.element.setSelectionRange(0, 3);
+        await wrapper.get('[aria-label="Wrap tag"]').trigger('click');
+        expect(input.element.value).toBe('[A12]');
+        await input.trigger('keydown', { key: '#' });
+        expect(wrapper.emitted('ui-event')?.flat()).toContainEqual(expect.objectContaining({ action: 'lookup', values: { sample: '[A12]' } }));
+        await wrapper.get('[aria-label="Add qualifier"]').trigger('click');
+        expect(input.element.value).toBe('LAB-');
+        wrapper.unmount();
+    });
+
     it('moves the inspector into a dismissible drawer without losing edits on resize', async () => {
         const wrapper = mountTree([{ type: 'columns', layout: 'workspace', children: [
             { type: 'column', children: [{ type: 'text', text: 'Task list' }] },

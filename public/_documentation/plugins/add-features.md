@@ -288,8 +288,35 @@ See [Interactive tool cards](/documentation/plugins/tool-cards) for cards attach
 
 ## Keypads and microphone recording
 
-For a calculator-style editor, require `or3-portable-keypad-v1` and return `ui.keypad(options)` from your pane. The host renders the expression, result, accessible keys and optional secondary layout. The worker owns evaluation and history. Use the same evaluator in your chat tool so keyboard input, buttons and model calls agree. Declare `requiresChatOptIn: true` on a tool to require an explicit selection in each chat.
+For a text editor with a custom keypad, require `or3-portable-keypad-v2` in the manifest and call `context.features.require(PORTABLE_KEYPAD_FEATURE)` in setup. Import the constant and `ui` from `@or3/plugin-sdk`. For example, a package that looks up sample IDs can render this input:
 
-For recording, require `or3-portable-audio-recorder-v1`, request `media.microphone.record`, and render `ui.audioRecorder()`. The host requests the microphone on a user gesture, captures a maximum of five minutes per clip, and saves a mono WAV in the current writable workspace. Serve the host over HTTPS or localhost. Closing the pane ends an unfinished capture. The recorder offers retry and download if saving fails.
+```ts
+ui.keypad({
+    id: 'sample', label: 'Sample lookup', inputLabel: 'Sample ID', value: sampleId,
+    maxLength: 24, columns: 2, onChange: 'preview', onSubmit: 'lookup',
+    keys: [
+        { text: 'LAB-', label: 'Insert lab prefix', insert: 'LAB-' },
+        { text: 'Find', label: 'Find sample', edit: 'submit' },
+    ],
+})
+```
 
-A client tool can declare `recordingMetadata: true` with the `recordings.metadata.read` and `tools.register.client` grants. The host enforces chat opt-in and returns up to 20 recent active recordings, or one by workspace file ID. The result contains ID, name, creation time, duration, MIME type and size. To share the sound itself, the user selects **Ask in chat** on the recording in Files and chooses a model with audio input.
+Handle `runtime.ui-event` for the named actions and read the current text at `values.sample`. Edits update the local field immediately. Add `result` for a readout, `copyable` for its copy control, or `extra: { primaryLabel, label, keys }` for a second key layout. A key can surround selected text with `insert` and `suffix`, or bind one printable keyboard character or Escape through `shortcut`. Enter submits from the input. The default behavior preserves the draft after submission. To start a new draft on the next insertion, supply `afterSubmit: { prefix, continueWith }` in each render. Only insertions listed in `continueWith` start from the supplied prefix. The package computes that prefix and owns its validation, preview, and submission rules.
+
+Require `or3-portable-audio-files-v1` for `ui.audioCapture` and `ui.audioPlayer`. A capture control needs the `media.microphone.record` grant and a user gesture in an open pane. The host records mono WAV into the current writable workspace. Pass a text field ID as `filenameField`, an optional fallback filename, and a maximum from 1,000 to 300,000 milliseconds. With `saveMode: 'automatic'`, stopping the capture saves the file. With `'review'`, the user can save or discard the take. A failed write offers retry and local download. An optional `onSaved` action receives the saved workspace file ID under the capture control's ID in `values`.
+
+```js
+ui.column(
+    ui.textField('name', 'Interview title'),
+    ui.audioCapture({ id: 'interview', label: 'Interview microphone', filenameField: 'name',
+        defaultFilename: 'Interview', maxDurationMs: 90000, saveMode: 'review', onSaved: 'interview.saved' }),
+)
+```
+
+Use `ui.audioPlayer({ fileId, label, description })` with `media.captures.play` for playback of a saved capture after an explicit user click. The host owns audio bytes and media URLs. Build the rest of the pane with ordinary portable headings, fields, buttons and layouts. Capture requires HTTPS or localhost.
+
+With the `media.captures.metadata.read` grant, isolated plugins can call `context.media.listCaptures({ limit: 10 })` or look up one saved capture by passing `{ id }`. Check the returned `PluginResult` before using its value. Each row includes the workspace file ID, filename, MIME type, size in bytes, creation time in Unix milliseconds and duration in milliseconds. The default and maximum list size is 20. Rows belong to the active workspace and exclude trashed files. The metadata grant does not provide sample bytes.
+
+A chat tool can use the same API in its ordinary `runtime.tool` handler. Request `tools.register.client` and set `requiresChatOptIn: true` on its tool definition to require an explicit per-chat selection. A user can attach the original sound from Files to a model with audio input.
+
+To exercise this outside OR3 Chat, import `createPortableTestHost` from `@or3/plugin-sdk/testing` and provide `captures`, `approvedGrants` and `supportedFeatures`. The fixture uses the same query limits and permission rules as the host. Install the finished package on a host that advertises its required features to verify real microphone access, playback and saving to Files.

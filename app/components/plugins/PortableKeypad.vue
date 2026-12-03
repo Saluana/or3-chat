@@ -21,6 +21,8 @@ const narrow = ref(false);
 useResizeObserver(surface, ([entry]) => {
     if (entry) narrow.value = entry.contentRect.width < 490;
 });
+const allKeys = computed(() => [...props.node.keys, ...(props.node.extra?.keys ?? [])]);
+const suffixes = computed(() => allKeys.value.flatMap(key => key.suffix ? [key.suffix] : []));
 const copied = ref('');
 const submitted = ref<string>();
 const editingLocked = computed(() => props.disabled && !props.liveUpdating);
@@ -41,27 +43,27 @@ function submit() {
 
 function edit(value: string, caret: number) {
     submitted.value = undefined;
-    if (value.length > 512) return;
+    if (value.length > (props.node.maxLength ?? 4096)) return;
     emit('edit', value);
     nextTick(() => input.value?.setSelectionRange(caret, caret));
 }
 
-function insert(text: string, continues: boolean, pairParenthesis = false) {
+function insert(text: string, suffix?: string) {
     let value = props.modelValue;
     let start = input.value?.selectionStart ?? value.length;
     let end = input.value?.selectionEnd ?? start;
-    if (submitted.value !== undefined && !props.node.error) {
-        value = continues ? props.node.result : '';
-        if (value.startsWith('-')) value = '(' + value + ')';
+    const after = props.node.afterSubmit;
+    if (after && submitted.value !== undefined && !props.node.error) {
+        value = after.continueWith.includes(text) ? after.prefix : '';
         start = end = value.length;
     }
-    if (text === ')' && start === end && value[start] === ')') {
-        input.value?.setSelectionRange(start + 1, start + 1);
+    if (suffixes.value.includes(text) && start === end && value.startsWith(text, start)) {
+        input.value?.setSelectionRange(start + text.length, start + text.length);
         return;
     }
-    if (pairParenthesis && text.endsWith('(')) {
+    if (suffix) {
         const selection = value.slice(start, end);
-        const enclosed = text + selection + ')';
+        const enclosed = text + selection + suffix;
         edit(value.slice(0, start) + enclosed + value.slice(end), start + (selection ? enclosed.length : text.length));
         return;
     }
@@ -74,16 +76,17 @@ function backspace() {
     const end = input.value?.selectionEnd ?? value.length;
     const start = input.value?.selectionStart ?? end;
     const from = start === end ? Math.max(0, start - 1) : start;
-    const pair = start === end && value[from] === '(' && value[end] === ')';
-    edit(value.slice(0, from) + value.slice(pair ? end + 1 : end), from);
+    const pair = start === end && allKeys.value.find(key => key.insert && key.suffix
+        && value.slice(0, start).endsWith(key.insert) && value.startsWith(key.suffix, end));
+    edit(value.slice(0, from) + value.slice(end + (pair ? pair.suffix!.length : 0)), from);
 }
 
-function press(key: Key, fromExtra: boolean) {
+function press(key: Key, fromExtra = false) {
     if (editingLocked.value) return;
     if (key.edit === 'submit') submit();
     else if (key.edit === 'clear') edit('', 0);
     else if (key.edit === 'backspace') backspace();
-    else if (key.insert !== undefined) insert(key.insert, key.tone === 'operator', true);
+    else if (key.insert !== undefined) insert(key.insert, key.suffix);
     if (fromExtra && narrow.value) {
         advanced.value = false;
         nextTick(() => surface.value?.focus({ preventScroll: true }));
@@ -93,24 +96,27 @@ function press(key: Key, fromExtra: boolean) {
 function keyboard(event: KeyboardEvent) {
     if (editingLocked.value || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
     const field = event.target === input.value;
-    if (event.key === 'Escape') {
+    const bound = allKeys.value.find(key => key.shortcut === event.key);
+    if (bound) {
         event.preventDefault();
-        edit('', 0);
-    } else if (event.key === '=' || (event.key === 'Enter' && (field || event.target === surface.value))) {
+        press(bound);
+    } else if (event.key === 'Enter' && (field || event.target === surface.value)) {
         event.preventDefault();
         submit();
     } else if (event.key === 'Backspace' && !field) {
         event.preventDefault();
         backspace();
-    } else if (/^[a-z0-9.,()+*/%^!−×÷π-]$/iu.test(event.key) && (!field || submitted.value !== undefined || event.key === ')')) {
+    } else if (event.key.length === 1 && event.key !== ' ' &&
+        (!field || submitted.value !== undefined || suffixes.value.includes(event.key))) {
         event.preventDefault();
-        insert(event.key, /^[+*/%^!−×÷-]$/u.test(event.key));
+        insert(event.key);
         if (!field) input.value?.focus({ preventScroll: true });
     }
 }
 
 async function copy() {
     try {
+        if (!props.node.copyable || props.node.result === undefined) return;
         await navigator.clipboard.writeText(props.node.result);
         copied.value = 'Copied';
     } catch {
@@ -126,13 +132,13 @@ async function copy() {
         <header class="keypad-heading">
             <h2>{{ node.label }}</h2>
             <div v-if="node.extra" class="keypad-modes" role="group" aria-label="Keypad mode">
-                <button type="button" :aria-pressed="!advanced" @click="advanced = false">Standard</button>
+                <button type="button" :aria-pressed="!advanced" @click="advanced = false">{{ node.extra.primaryLabel }}</button>
                 <button type="button" :aria-pressed="advanced" @click="advanced = true">{{ node.extra.label }}</button>
             </div>
         </header>
         <div class="keypad-screen">
             <div class="keypad-caption">
-                <label :for="fieldId">Expression</label>
+                <label :for="fieldId">{{ node.inputLabel }}</label>
                 <button v-if="node.option" class="keypad-option" type="button" :disabled="disabled"
                     :aria-label="node.option.label" :title="node.option.label"
                     @click="emit('action', node.option.action)">
@@ -141,8 +147,8 @@ async function copy() {
             </div>
             <div class="keypad-field">
                 <input :id="fieldId" ref="input" :value="modelValue" :disabled="editingLocked"
-                    type="text" :maxlength="512" spellcheck="false" autocomplete="off" autocapitalize="off"
-                    enterkeyhint="done" placeholder="Type or use the keypad" :aria-invalid="!!node.error"
+                    type="text" :maxlength="node.maxLength ?? 4096" spellcheck="false" autocomplete="off" autocapitalize="off"
+                    enterkeyhint="done" :placeholder="node.placeholder" :aria-invalid="!!node.error"
                     :aria-describedby="node.error ? fieldId + '-error' : undefined" :data-portable-field="node.id"
                     @pointerdown="submitted = undefined" @input="emit('edit', ($event.target as HTMLInputElement).value)" />
                 <button type="button" class="keypad-icon-button" :disabled="editingLocked || !modelValue"
@@ -150,10 +156,10 @@ async function copy() {
                     <UIcon name="i-lucide-delete" aria-hidden="true" />
                 </button>
             </div>
-            <div class="keypad-answer">
+            <div v-if="node.result !== undefined" class="keypad-answer">
                 <output :for="fieldId" aria-label="Result" aria-live="polite"
                     :class="{ compact: node.result.length > 12 }">{{ node.result }}</output>
-                <button class="keypad-icon-button" type="button" :disabled="!!node.error || node.result === '…'"
+                <button v-if="node.copyable !== undefined" class="keypad-icon-button" type="button" :disabled="!node.copyable"
                     :aria-label="copied || 'Copy result'" :title="copied || 'Copy result'" @click="copy">
                     <UIcon :name="copied === 'Copied' ? 'i-lucide-check' : 'i-lucide-copy'" aria-hidden="true" />
                 </button>
@@ -166,7 +172,7 @@ async function copy() {
                 class="keypad-grid" :class="{ 'keypad-functions': keys !== node.keys }"
                 :style="{ gridTemplateColumns: 'repeat(' + node.columns + ', minmax(0, 1fr))' }">
                 <button v-for="(key, index) in keys" :key="index" class="keypad-key" type="button"
-                    :data-tone="key.edit === 'submit' ? 'submit' : key.tone ?? 'number'"
+                    :data-tone="key.edit === 'submit' ? 'submit' : key.tone ?? 'neutral'"
                     :aria-label="key.label" :title="key.label === key.text ? undefined : key.label"
                     :disabled="key.edit === 'submit' ? disabled : editingLocked" @click="press(key, keys !== node.keys)">
                     {{ key.text }}
@@ -322,7 +328,7 @@ async function copy() {
     background: var(--ui-bg-muted);
     font-size: 1rem;
 }
-.keypad-key[data-tone=operator] {
+.keypad-key[data-tone=accent] {
     background: color-mix(in srgb, var(--ui-primary) 10%, var(--ui-bg));
     border-color: color-mix(in srgb, var(--ui-primary) 25%, var(--key-border));
     color: var(--ui-text);

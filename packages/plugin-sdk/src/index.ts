@@ -1,4 +1,5 @@
 export type { PluginToolCallActionMap, PluginToolCallOrigin, PluginWorkspaceActionMap, PluginLifecycleActionMap, PluginTurnToolScope } from './contracts';
+export type { PortableAudioCaptureMetadata, PortableCaptureQuery, PortableMediaClient } from './portable-media';
 export { defineOr3Plugin } from './contracts';
 export { pluginError, pluginOk } from './results';
 export type { PluginSavedFile, PluginFileOperation, PluginFileLifecycle, PluginFilesCatalogClient, PluginFileAction } from './workspace-files';
@@ -137,9 +138,11 @@ export type {
     PluginSecretRecord,
     PluginSecretValidation,
 } from './secret-schema';
-export { definePortableUi, parsePortableKeypad, PORTABLE_AUDIO_RECORDER_FEATURE, PORTABLE_KEYPAD_FEATURE, PORTABLE_VISUAL_FEATURE, ui } from './ui';
+export { definePortableUi, parsePortableKeypad, parsePortableAudio, PORTABLE_AUDIO_FILES_FEATURE, PORTABLE_KEYPAD_FEATURE, PORTABLE_VISUAL_FEATURE, ui } from './ui';
 export type {
     PortableKey,
+    PortableAudioCapture,
+    PortableAudioPlayer,
     PortableKeypad,
     PortableBadge,
     PortableButton,
@@ -184,6 +187,7 @@ export {
 export type {
     CreatePortablePluginOptions,
     PortableBootstrapPayload,
+    PortablePluginDefinition,
     PortablePluginContext,
     PortablePluginHandle,
 } from './portable-runtime';

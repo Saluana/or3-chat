@@ -1,4 +1,3 @@
-import { captureWorkspaceOperation, workspaceFilesAvailable, workspaceToolsAvailable } from '~/utils/chat/workspace-access';
 import { useToolRegistry } from '~/utils/chat/tools-public';
 import { validateToolDefinition } from '~~/shared/chat/tool-schema';
 import { getPortableClientSource, invokePortableToolRequest } from './portable-client-runtime';
@@ -68,16 +67,13 @@ export async function registerPortableTools(pluginId: string): Promise<() => voi
         }
         const { name, description, parameters } = checked.value.function;
         const definition = { type: 'function' as const, function: { name, description, parameters } };
-        const recordingMetadata = (raw as { recordingMetadata?: unknown }).recordingMetadata === true;
-        const requiresChatOptIn = recordingMetadata || (raw as { requiresChatOptIn?: unknown }).requiresChatOptIn === true;
-        return { definition, recordingMetadata, requiresChatOptIn };
+        const requiresChatOptIn = (raw as { requiresChatOptIn?: unknown }).requiresChatOptIn === true;
+        return { definition, requiresChatOptIn };
     });
     if (!stillCurrent()) return () => {};
     const handles: { dispose(): unknown }[] = [];
     try {
-        for (const { definition, recordingMetadata, requiresChatOptIn } of definitions) {
-            const canReadRecordings = () => stillCurrent() && getPortableClientSource(pluginId)?.descriptor.effectiveGrants.includes('recordings.metadata.read');
-            if (recordingMetadata && !canReadRecordings()) continue;
+        for (const { definition, requiresChatOptIn } of definitions) {
             const name = definition.function.name;
             handles.push(useToolRegistry().registerTool(
                 { ...definition, runtime: 'client', ui: {
@@ -87,28 +83,17 @@ export async function registerPortableTools(pluginId: string): Promise<() => voi
                 } },
                 async (args, context) => {
                     if (!stillCurrent()) throw new Error('The plugin workspace or version changed.');
-                    if (recordingMetadata) {
-                        if (!canReadRecordings()) throw new Error('Recording metadata access changed.');
-                        const scope = captureWorkspaceOperation(context);
-                        if (scope.workspaceId !== source.workspaceId) throw new Error('This tool belongs to another workspace.');
-                        const id = args.id;
-                        if (id !== undefined && (typeof id !== 'string' || !id || id.length > 150)) throw new Error('Invalid recording ID.');
-                        const { listRecordings } = await import('./portable-recordings');
-                        const recordings = await listRecordings(scope, id as string | undefined);
-                        await context.assertToolAuthorized?.();
-                        scope.assertCurrent();
-                        if (!canReadRecordings()) throw new Error('Recording metadata access changed.');
-                        const result = await invokePortableToolRequest(pluginId, 'runtime.tool', { name, args, recordings });
-                        scope.assertCurrent();
-                        if (!canReadRecordings()) throw new Error('Recording metadata access changed.');
-                        return JSON.stringify(result);
-                    }
-                    return JSON.stringify(await invokePortableToolRequest(pluginId, 'runtime.tool', { name, args }));
+                    if (context.workspaceId !== null && context.workspaceId !== source.workspaceId) throw new Error('This tool belongs to another workspace.');
+                    await context.assertToolAuthorized?.();
+                    if (!stillCurrent()) throw new Error('The plugin workspace or version changed.');
+                    const result = await invokePortableToolRequest(pluginId, 'runtime.tool', { name, args });
+                    await context.assertToolAuthorized?.();
+                    if (!stillCurrent()) throw new Error('The plugin workspace or version changed.');
+                    return JSON.stringify(result);
                 },
                 {
                     runtime: 'client', ownerPluginId: pluginId, requiresChatOptIn,
-                    available: context => stillCurrent() && (!recordingMetadata ||
-                        Boolean(canReadRecordings()) && workspaceToolsAvailable(context) && workspaceFilesAvailable()),
+                    available: stillCurrent,
                 }
             ));
         }

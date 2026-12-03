@@ -6,19 +6,13 @@ import { importWorkspaceFile } from '~/db/workspace-files';
 import { captureWorkspaceOperation, workspaceFilesAvailable, type WorkspaceOperationScope } from '~/utils/chat/workspace-access';
 import { FILE_CATALOG_POST_TYPE, workspaceItemMetadata } from '~~/shared/posts/workspace-item';
 
-export interface RecordingMetadata {
-    id: string;
-    name: string;
-    mimeType: string;
-    size: number;
-    createdAt: number;
-    durationMs: number;
-}
+import type { PortableAudioCaptureMetadata } from '@or3/plugin-sdk';
+export type RecordingMetadata = PortableAudioCaptureMetadata;
 
 export function captureRecordingScope(assertCurrent: () => void): WorkspaceOperationScope {
     assertCurrent();
     const scope = captureWorkspaceOperation({ subject: null, workspaceId: getActiveWorkspaceId() ?? 'local',
-        threadId: 'voice-recorder', messageId: null, requestId: 'recording', callId: 'recording',
+        threadId: 'portable-audio', messageId: null, requestId: 'recording', callId: 'recording',
         abortSignal: new AbortController().signal });
     const assertWorkspace = scope.assertCurrent;
     scope.assertCurrent = access => {
@@ -48,12 +42,12 @@ async function metadata(scope: WorkspaceOperationScope, post: Post): Promise<Rec
         createdAt: post.created_at * 1000, durationMs };
 }
 
-export async function listRecordings(scope: WorkspaceOperationScope, id?: string): Promise<RecordingMetadata[]> {
+export async function listRecordings(scope: WorkspaceOperationScope, id?: string, limit = 20): Promise<RecordingMetadata[]> {
     scope.assertCurrent();
     if (!workspaceFilesAvailable()) throw new Error('Files is unavailable in this workspace.');
     return scope.db.transaction('r', [scope.db.posts, scope.db.file_meta], async () => {
         const posts = id === undefined
-            ? await scope.db.posts.orderBy('created_at').reverse().filter(post => duration(post) !== undefined).limit(20).toArray()
+            ? await scope.db.posts.orderBy('created_at').reverse().filter(post => duration(post) !== undefined).limit(limit).toArray()
             : [await scope.db.posts.get(id)];
         const rows = await Promise.all(posts.map(post => post && metadata(scope, post)));
         scope.assertCurrent();

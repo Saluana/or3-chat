@@ -18,6 +18,7 @@ import {
 import { respondError, respondOk, RpcSession } from './rpc-session';
 
 export type HostRpcMethodGrant =
+    | 'media.captures.metadata.read'
     | 'hooks.register'
     | 'storage.read'
     | 'storage.write'
@@ -509,6 +510,7 @@ export class HostRpcBroker {
 
 /** Default method → grant map for V2 SDK logic bridges. */
 export const SDK_LOGIC_RPC_METHODS = {
+    'media.listCaptures': 'media.captures.metadata.read',
     'hooks.onAction': 'hooks.register',
     'hooks.onFilter': 'hooks.register',
     'storage.get': 'storage.read',

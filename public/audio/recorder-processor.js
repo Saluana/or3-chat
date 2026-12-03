@@ -1,6 +1,6 @@
 // A silent Web Audio sink. Convert the device's native sample rate to mono PCM
 // on the audio thread and transfer one small block to the host every 100 ms.
-class VoiceRecorderProcessor extends AudioWorkletProcessor {
+class PcmCaptureProcessor extends AudioWorkletProcessor {
     constructor({ processorOptions }) {
         super();
         this.rate = processorOptions.rate;
@@ -64,4 +64,4 @@ class VoiceRecorderProcessor extends AudioWorkletProcessor {
     }
 }
 
-registerProcessor('or3-voice-recorder', VoiceRecorderProcessor);
+registerProcessor('or3-pcm-capture', PcmCaptureProcessor);

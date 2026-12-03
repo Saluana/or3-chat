@@ -63,6 +63,7 @@ export type IsolatedWorkerFactory = (input: {
 }) => IsolatedWorkerMessagePort;
 
 export interface WorkerSdkBridgeServices {
+    readonly media?: { listCaptures: HostRpcHandler };
     readonly hooks?: {
         onAction?: HostRpcHandler;
         onFilter?: HostRpcHandler;
@@ -189,6 +190,7 @@ function buildLogicMethodSpecs(
             handler,
         });
     };
+    add('media.listCaptures', services.media?.listCaptures);
     add('hooks.onAction', services.hooks?.onAction);
     add('hooks.onFilter', services.hooks?.onFilter);
     add('storage.get', services.storage?.get);

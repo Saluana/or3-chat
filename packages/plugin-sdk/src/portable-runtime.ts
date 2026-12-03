@@ -28,6 +28,7 @@
  * - Trusted-host plugins (they receive a host-constructed context directly).
  */
 
+import type { PortableMediaClient, PortableCaptureQuery, PortableAudioCaptureMetadata } from './portable-media';
 import { notifyPluginListener, readonlySet } from './context-utils';
 import { STORE_METHOD_GRANTS, type StoreMethod } from './portable-store-grants';
 import type {
@@ -113,6 +114,7 @@ export interface CreatePortablePluginOptions {
  * surface.
  */
 export interface PortablePluginContext extends PluginContext {
+    readonly media: PortableMediaClient;
     render(view: PortableUiView): void;
     /**
      * Answer a host→plugin request. The host uses this for user interaction with
@@ -125,11 +127,16 @@ export interface PortablePluginContext extends PluginContext {
     ): () => void;
 }
 
+export interface PortablePluginDefinition<TManifest extends PluginManifestV2 = PluginManifestV2>
+    extends Omit<Or3PluginDefinition<TManifest>, 'setup'> {
+    setup(context: PortablePluginContext): void | Promise<void>;
+}
+
 export interface PortablePluginHandle<TManifest extends PluginManifestV2 = PluginManifestV2> {
     /** The definition, so a package entry can still export it directly. */
-    readonly definition: Or3PluginDefinition<TManifest>;
+    readonly definition: PortablePluginDefinition<TManifest>;
     readonly manifest: TManifest;
-    readonly setup: Or3PluginDefinition<TManifest>['setup'];
+    readonly setup: PortablePluginDefinition<TManifest>['setup'];
     /** Resolves once setup() has run, or rejects when activation failed. */
     readonly ready: Promise<void>;
     readonly context: () => PortablePluginContext | null;
@@ -248,7 +255,7 @@ function validEventPayload(name: PluginEventName, payload: unknown): boolean {
  * module and cannot await.
  */
 export function createPortablePlugin<const TManifest extends PluginManifestV2>(
-    definition: Or3PluginDefinition<TManifest>,
+    definition: PortablePluginDefinition<TManifest>,
     options: CreatePortablePluginOptions = {}
 ): PortablePluginHandle<TManifest> {
     const client = options.client ?? createPortableClient();
@@ -485,6 +492,13 @@ export function createPortablePlugin<const TManifest extends PluginManifestV2>(
             contributions: createContributions(grants),
             ...createStoreClients(grants),
             ...createClients(grants, bootstrap),
+            media: {
+                async listCaptures(query: PortableCaptureQuery = {}) {
+                    const denied = grantGuard(grants, 'media.captures.metadata.read');
+                    return denied ? { ok: false as const, error: denied }
+                        : call<readonly PortableAudioCaptureMetadata[]>(client, 'media.listCaptures', { ...query });
+                },
+            },
             onCleanup(callback: () => void | Promise<void>) {
                 cleanups.push(callback);
             },

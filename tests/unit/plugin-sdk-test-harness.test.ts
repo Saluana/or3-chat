@@ -1,3 +1,4 @@
+import { ui } from '../../packages/plugin-sdk/src/ui';
 import { describe, expect, it, vi } from 'vitest';
 import {
     createPortablePlugin,
@@ -855,6 +856,28 @@ async function activatePortable(
 }
 
 describe('portable test host contracts', () => {
+    it('exposes bounded capture metadata only with the reviewed grant', async () => {
+        const capture = { id: 'clip', name: 'Note.wav', size: 512, createdAt: 10, durationMs: 15, mimeType: 'audio/wav' };
+        for (const approved of [false, true]) {
+            const host = createPortableTestHost({
+                approvedGrants: approved ? ['media.captures.metadata.read'] : [],
+                captures: [capture, { ...capture, id: 'newer', createdAt: 11 }],
+            });
+            const plugin = createPortablePlugin({ manifest: portableManifest(), async setup(context) {
+                const recent = await context.media.listCaptures({ limit: 1 });
+                if (!approved) {
+                    expect(recent).toMatchObject({ ok: false, error: { code: 'permission-denied' } });
+                    return;
+                }
+                expect(recent).toMatchObject({ ok: true, value: [{ id: 'newer' }] });
+                expect(await context.media.listCaptures({ id: 'clip' })).toEqual({ ok: true, value: [capture] });
+                expect(await context.media.listCaptures({ limit: 21 })).toMatchObject({ ok: false, error: { code: 'invalid-input' } });
+            } }, { client: host.client, bootstrap: host.bootstrap });
+            await plugin.ready;
+            if (!approved) expect(host.calls).toHaveLength(0);
+        }
+    });
+
     it('refuses to record an invalid render instead of hiding the contract error', () => {
         const invalid = {
             nodes: [
@@ -865,6 +888,20 @@ describe('portable test host contracts', () => {
         const host = createPortableTestHost();
         expect(() => host.client.render(invalid)).toThrow(/button\.id/);
         expect(host.renders).toHaveLength(0);
+    });
+
+    it('allows an interview plugin to compose independent capture and playback controls and enforces the capture bounds', () => {
+        const host = createPortableTestHost();
+        const capture = ui.audioCapture({ id: 'interview', label: 'Interview microphone', saveMode: 'review',
+            filenameField: 'title', maxDurationMs: 90000, onSaved: 'transcript.attach' });
+        const nodes = [ui.textField('title', 'Interview title'), capture, ui.audioPlayer({ fileId: 'workspace-file-abc', label: 'Interview' })];
+        expect(validateRenderPayload({ nodes }).ok).toBe(true);
+        host.client.render({ nodes });
+        expect(host.renders).toHaveLength(1);
+        for (const invalid of [{ ...capture, maxDurationMs: 300001 }, { ...capture, onSaved: 'host.unrelated' }]) {
+            expect(validateRenderPayload({ nodes: [invalid] }).ok).toBe(false);
+            expect(() => host.client.render({ nodes: [invalid] })).toThrow();
+        }
     });
 
     const agreementCases: ReadonlyArray<readonly [string, readonly PortableUiNode[]]> = [
@@ -937,6 +974,19 @@ describe('portable test host contracts', () => {
             sdkRejected = true;
         }
         expect(sdkRejected).toBe(!production.ok);
+    });
+
+    it('rejects invalid keypad editing policies before dispatch in both runtimes', () => {
+        const keypad = { type: 'keypad', id: 'sample', label: 'Lookup', inputLabel: 'ID', columns: 2,
+            onChange: 'edit', onSubmit: 'find', keys: [{ text: 'Lab', label: 'Prefix', insert: 'LAB-' }] } as const;
+        for (const invalid of [
+            { ...keypad, afterSubmit: { prefix: 'LAB', continueWith: '-' } },
+            { ...keypad, keys: [{ text: 'Find', label: 'Submit', edit: 'submit', shortcut: 'Tab' }] },
+        ]) {
+            const view = { nodes: [invalid] } as unknown as { nodes: PortableUiNode[] };
+            expect(validateRenderPayload(view).ok).toBe(false);
+            expect(() => assertValidPortableTestView(view, 'render')).toThrow(/keypad/i);
+        }
     });
 
     it('refuses an unavailable capability like an unregistered production method', async () => {

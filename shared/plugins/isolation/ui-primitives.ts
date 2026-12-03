@@ -26,7 +26,7 @@
  * - RPC transport (see `host-rpc-broker`).
  */
 
-import { parsePortableKeypad } from '@or3/plugin-sdk/ui';
+import { parsePortableAudio, parsePortableKeypad } from '@or3/plugin-sdk/ui';
 import type { PortableBadge, PortableItem as SdkItem, PortableUiNode as SdkNode } from '@or3/plugin-sdk/ui';
 
 export type { PortableBadge } from '@or3/plugin-sdk/ui';
@@ -445,7 +445,10 @@ function parseUiNode(raw: unknown): PortableUiNode {
                 ...(onChange === undefined ? {} : { onChange }),
             };
         }
-        case 'audio.recorder': return { type: 'audio.recorder' };
+        case 'audio.capture':
+        case 'audio.player':
+            try { return parsePortableAudio(value); }
+            catch (error) { return invalid(error instanceof Error ? error.message : 'Invalid audio control.'); }
         case 'keypad':
             try { return parsePortableKeypad(value); }
             catch (error) { return invalid(error instanceof Error ? error.message : 'Invalid keypad.'); }
