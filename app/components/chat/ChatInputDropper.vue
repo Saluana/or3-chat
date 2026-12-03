@@ -247,21 +247,8 @@
 
                 <!-- Send / Stop Button -->
                 <div class="chat-input-bottom-controls-right flex items-center gap-1">
-                    <UPopover v-if="modelCannotReadAttachments && !streaming" v-model:open="attachmentWarningOpen" :content="{ side: 'top', align: 'end', sideOffset: 8 }">
-                        <UTooltip :text="attachmentWarningMessage" :disabled="isMobile || attachmentWarningOpen" :delay-duration="200"
-                            :content="{ side: 'top', align: 'end' }"
-                            :ui="{ content: 'h-auto max-w-60 px-3 py-2', text: 'whitespace-normal text-xs leading-relaxed' }">
-                            <UButton ref="attachmentWarningButton" type="button" square variant="ghost" color="warning"
-                                class="chat-input-compatibility-btn size-9 justify-center max-md:size-11" :icon="iconAttachmentWarning"
-                                aria-label="Attachment compatibility" />
-                        </UTooltip>
-                        <template #content>
-                            <div class="max-w-64 space-y-2 p-3">
-                                <p class="text-sm text-(--ui-text)">{{ attachmentWarningMessage }}</p>
-                                <UButton size="sm" variant="soft" color="neutral" @click.stop="attachmentWarningOpen = false; showModelCatalog = true">Choose model</UButton>
-                            </div>
-                        </template>
-                    </UPopover>
+                    <AttachmentCompatibilityPopover v-if="modelCannotReadAttachments && !streaming"
+                        ref="attachmentWarningButton" :title="attachmentWarningTitle" @choose-model="showModelCatalog = true" />
                     <div class="or3-view-stack">
                         <Transition name="or3-fade" @before-leave="makeLeavingInert">
                         <UButton
@@ -523,6 +510,7 @@ import type {
 import { useChatInputAttachments } from '~/components/chat/chat-input/useChatInputAttachments';
 import type { StoredAttachmentSource } from '~/components/chat/file-upload-utils';
 import { FileOriginalUnavailableError } from '~/db/files-util';
+import AttachmentCompatibilityPopover from './AttachmentCompatibilityPopover.vue';
 import ChatComposerShell from '~/components/chat/ChatComposerShell.vue';
 import ChatProjectChoice from '~/components/projects/ChatProjectChoice.vue';
 import ConnectorReadRecovery from '~/components/connectors/ConnectorReadRecovery.vue';
@@ -619,7 +607,6 @@ const streaming = computed(() => composerMounted.value && props.streaming);
 onMounted(() => { composerMounted.value = true; });
 
 const iconLoading = useIcon('ui.loading');
-const iconAttachmentWarning = useIcon('ui.warning');
 const iconNotice = useIcon('ui.info');
 const iconAttach = useIcon('chat.attach');
 const iconModelSettings = useIcon('chat.model.settings');
@@ -1541,16 +1528,15 @@ function unsupportedAttachment(kind: string) {
         || kind === 'image' && !acceptsImageInput(compatibilityModel.value);
 }
 const modelCannotReadAttachments = computed(() => attachments.value.some(file => unsupportedAttachment(file.kind)));
-const attachmentWarningMessage = computed(() => {
+const attachmentWarningTitle = computed(() => {
     const labels = { image: 'images', video: 'video', audio: 'audio' } as const;
     const kinds = Object.keys(labels) as (keyof typeof labels)[];
     const blocked = kinds.filter(kind => attachments.value.some(file => file.kind === kind) && unsupportedAttachment(kind));
     const media = new Intl.ListFormat('en', { type: 'disjunction' }).format(blocked.map(kind => labels[kind]));
-    return `This model can’t read ${media}. Choose another model or remove the attachment.`;
+    return `This model can’t read ${media}`;
 });
-const attachmentWarningOpen = ref(false);
-const attachmentWarningButton = ref<{ $el: HTMLElement } | null>(null);
-watch(modelCannotReadAttachments, blocked => { if (!blocked) attachmentWarningOpen.value = false; });
+const attachmentWarningMessage = computed(() => `${attachmentWarningTitle.value}. Switch models or remove the attachment to send.`);
+const attachmentWarningButton = ref<InstanceType<typeof AttachmentCompatibilityPopover> | null>(null);
 const compatibilityConnectors = useChatConnectors({ threadId: () => props.threadId, draftId: () => promptOwnerId.value }, compatibilityTools);
 const projectToolSettings = useChatProjectToolSettings(() => props.threadId);
 const workspaceModelPolicy = useWorkspaceModels().policy;
@@ -1687,7 +1673,7 @@ async function handleSend(decision: { inspectLossyRequest?: boolean; lossyConfir
     if (explicitText !== undefined) return result;
     // A blocked send moves keyboard focus to the notice's first way forward.
     if (result.status === 'rejected' && result.reason === 'client_limit' && modelCompatibilityMessage.value)
-        void nextTick(() => modelCannotReadAttachments.value ? attachmentWarningButton.value?.$el.focus() : compatibilityNotice.value?.querySelector('button')?.focus());
+        void nextTick(() => modelCannotReadAttachments.value ? attachmentWarningButton.value?.focus() : compatibilityNotice.value?.querySelector('button')?.focus());
     if ((result.status === 'rejected' || result.status === 'failed') && ['context_full', 'model_metadata_unavailable', 'invalid_context_limit', 'invalid_output_limit', 'unsupported_input'].includes(result.reason)) {
         sendBlock.value = result;
         if (result.status === 'rejected') lossyPreview.value = result.lossyPreview;
