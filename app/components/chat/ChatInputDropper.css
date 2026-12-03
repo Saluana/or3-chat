@@ -61,7 +61,7 @@ textarea::-webkit-scrollbar-thumb:hover {
     overscroll-behavior: contain;
 }
 
-.chat-input-bottom-controls-right > .or3-fade-leave-active {
+.chat-input-bottom-controls-right .or3-view-stack > .or3-fade-leave-active {
     position: absolute;
     inset: 0;
     pointer-events: none;

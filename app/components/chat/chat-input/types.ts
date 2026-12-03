@@ -10,7 +10,7 @@ export interface UploadedImage {
     error?: string;
     meta?: FileMeta;
     mime: string;
-    kind: 'image' | 'pdf' | 'audio';
+    kind: 'image' | 'pdf' | 'audio' | 'video';
 }
 
 export interface LargeTextBlock {

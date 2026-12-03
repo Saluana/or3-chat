@@ -708,7 +708,7 @@ function fileToDataUrl(file: File) {
 }
 async function addAttachment(file: File) {
     const validation = validateFile(file);
-    if (!validation.ok || validation.kind === 'audio') {
+    if (!validation.ok || validation.kind === 'audio' || validation.kind === 'video') {
         toast.add({
             title: 'Could not add file',
             description: validation.ok ? 'Choose an image or PDF for this document.' : validation.message,

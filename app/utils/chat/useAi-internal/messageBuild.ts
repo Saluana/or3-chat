@@ -165,6 +165,7 @@ export type BuildOpenRouterMessagesParams = {
      */
     acceptsImageInput?: boolean;
     acceptsAudioInput?: boolean;
+    acceptsVideoInput?: boolean;
     toolRouting?: boolean;
 };
 
@@ -388,6 +389,7 @@ export async function buildOpenRouterMessagesForSend(
             imageInclusionPolicy,
             acceptsImageInput,
             acceptsAudioInput: params.acceptsAudioInput,
+            acceptsVideoInput: params.acceptsVideoInput,
             signal: params.signal,
             debug: false,
         }

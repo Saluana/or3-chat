@@ -85,4 +85,6 @@ The native composer shows **Attachment could not be read** if preparation fails 
 
 Attach a WAV or MP3 in the composer, or select **Ask in chat** on its Files entry. The model catalog must list `audio` under `architecture.input_modalities`. For an eligible model the builder sends an `input_audio` part containing the original base64 samples and the `wav` or `mp3` format. This works for a recorded WAV and for a supported audio file imported separately. Text remains the default output modality.
 
+MP4 and WebM attachments use the native `video_url` part when the catalog lists `video` as an input. Uploading an image, recording or video that the selected model cannot read shows a warning toast. Send stays disabled while the incompatible file is attached. Hover or focus the warning icon beside Send, or tap it on mobile, for details. Switching to a compatible model or removing the file clears the warning.
+
 When a draft contains audio, the composer prompts for a compatible model. If chat history containing a recording is replayed to a text-only model, OR3 includes a short filename notice and keeps the recording in Files. An unavailable original fails preparation for an audio-capable model so the user can recover the file or remove the attachment.

@@ -35,7 +35,7 @@ import { parseFileHashes } from '~/db/files-util';
 import { captureChatMediaScope } from '~/utils/chat/media-scope';
 import { waitForToolResultSync } from '~/utils/chat/tool-result-sync';
 import { fetchBoundedBlob } from '~/utils/fetch-bounded-blob';
-import { chatAudioFormat, isSupportedRasterMimeType } from '~~/shared/files/file-kind';
+import { chatAudioFormat, isChatVideoMime, isSupportedRasterMimeType } from '~~/shared/files/file-kind';
 
 /**
  * Purpose:
@@ -83,6 +83,7 @@ export type ORContentPart =
     | ORContentPartText
     | ORContentPartImageUrl
     | ORContentPartFile
+    | { type: 'video_url'; video_url: { url: string } }
     | { type: 'input_audio'; input_audio: { data: string; format: 'wav' | 'mp3' } };
 
 /**
@@ -424,6 +425,7 @@ export interface BuildOptions {
     acceptsImageInput?: boolean;
     /** Only send samples when the selected model advertises audio input. */
     acceptsAudioInput?: boolean;
+    acceptsVideoInput?: boolean;
     signal?: AbortSignal;
     debug?: boolean; // verbose logging
 }
@@ -610,7 +612,7 @@ export async function buildOpenRouterMessages(
             const { getFileMeta } = await getFilesMod();
             const meta = await getFileMeta(hash, media.scope.db);
             media.scope.assertCurrent();
-            if (meta && !meta.deleted && chatAudioFormat(meta.mime_type)) {
+            if (meta && !meta.deleted && (chatAudioFormat(meta.mime_type) || isChatVideoMime(meta.mime_type))) {
                 content.push({ type: 'file', data: hash, mediaType: meta.mime_type, name: meta.name });
             } else if (!meta || meta.deleted || meta.kind === 'image') {
                 candidates.push(hash);
@@ -671,6 +673,10 @@ export async function buildOpenRouterMessages(
                     parts.push({ type: 'text', text: `[Audio attachment: ${filename}. Audio was not sent to this model.]` });
                     continue;
                 }
+                if (mediaType.startsWith('video/') && (!isChatVideoMime(mediaType) || !opts.acceptsVideoInput)) {
+                    parts.push({ type: 'text', text: `[Video attachment: ${filename}. Video was not sent to this model.]` });
+                    continue;
+                }
                 let fileData = await hydrateFileData(
                     part.data,
                     mediaType,
@@ -678,6 +684,13 @@ export async function buildOpenRouterMessages(
                     i,
                     media
                 );
+                if (isChatVideoMime(mediaType)) {
+                    if (!fileData.startsWith(`data:${mediaType};base64,`) || !hasUsableDataUrl(fileData)) {
+                        throw new AttachmentHydrationError({ filename, messageIndex: i, reason: 'invalid' });
+                    }
+                    parts.push({ type: 'video_url', video_url: { url: fileData } });
+                    continue;
+                }
                 if (audioFormat) {
                     const comma = fileData.indexOf(',');
                     const prefix = /^data:([^;,]+);base64$/i.exec(fileData.slice(0, comma));

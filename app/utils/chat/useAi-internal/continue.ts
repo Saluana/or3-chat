@@ -11,7 +11,7 @@ import { isOpenAiModel } from '~~/shared/openai/models';
 import { DEFAULT_CHAT_LIMITS, type ChatLimits } from '~~/shared/chat/chat-limits';
 import { resolveReasoningConfig } from '~~/shared/openrouter/reasoning';
 import type { OpenRouterModel } from '~~/shared/openrouter/types';
-import { acceptsAudioInput, acceptsImageInput } from '~/utils/modelCatalog';
+import { acceptsAudioInput, acceptsVideoInput, acceptsImageInput } from '~/utils/modelCatalog';
 /**
  * @module app/utils/chat/useAi-internal/continue.ts
  *
@@ -385,6 +385,7 @@ export async function continueMessageImpl(
             maxImageInputs: maxChatModelImages,
             imageInclusionPolicy: 'all',
             acceptsImageInput: acceptsImageInput(ctx.catalogModel?.(selection.requestModel)),
+            acceptsVideoInput: acceptsVideoInput(ctx.catalogModel?.(selection.requestModel)),
             acceptsAudioInput: acceptsAudioInput(ctx.catalogModel?.(selection.requestModel)),
         });
 

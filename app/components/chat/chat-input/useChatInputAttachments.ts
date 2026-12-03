@@ -12,6 +12,7 @@ import { reportError } from '~/utils/errors';
 import {
     getMaxFileBytes,
     validateFile,
+    classifyKind,
     persistAttachment,
     loadStoredAttachment,
 } from '~/components/chat/file-upload-utils';
@@ -282,7 +283,7 @@ export function useChatInputAttachments(
             const it = items[i];
             if (!it) continue;
             const mime = it.type || '';
-            if (mime.startsWith('image/') || mime === 'application/pdf') {
+            if (classifyKind(mime)) {
                 event.preventDefault();
                 handled = true;
                 const file = it.file;
@@ -290,7 +291,7 @@ export function useChatInputAttachments(
                 await processAttachment(
                     file,
                     file.name ||
-                        `pasted-${mime.startsWith('image/') ? 'image' : 'pdf'}-${Date.now()}.${mime === 'application/pdf' ? 'pdf' : 'png'}`,
+                        `pasted-${Date.now()}.${mime.split('/')[1]}`,
                     owner
                 );
             }
@@ -329,8 +330,8 @@ export function useChatInputAttachments(
         reset: resetFileDialog,
     } = useFileDialog({
         accept: options.onTextFile
-            ? 'image/*,application/pdf,audio/wav,audio/x-wav,audio/mpeg,.wav,.mp3,.txt,.md,.csv'
-            : 'image/*,application/pdf,audio/wav,audio/x-wav,audio/mpeg,.wav,.mp3',
+            ? 'image/*,video/mp4,video/webm,application/pdf,audio/wav,audio/x-wav,audio/mpeg,.wav,.mp3,.txt,.md,.csv'
+            : 'image/*,video/mp4,video/webm,application/pdf,audio/wav,audio/x-wav,audio/mpeg,.wav,.mp3',
         multiple: true,
     });
 
@@ -349,7 +350,7 @@ export function useChatInputAttachments(
             types.some(
                 (type) =>
                     type.startsWith('image/') ||
-                    type === 'application/pdf' || type.startsWith('audio/') ||
+                    type === 'application/pdf' || type.startsWith('audio/') || type.startsWith('video/') ||
                     type === 'Files'
             ),
     });

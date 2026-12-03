@@ -23,7 +23,7 @@
                 Remove and attach those files again.
             </p>
             <p v-if="toolPolicyError" role="alert" class="text-xs text-(--md-error)">{{ toolPolicyError }}</p>
-            <div v-if="sendBlock" role="status" aria-live="polite" class="space-y-2 text-xs">
+            <div v-if="sendBlock && !(sendBlock.reason === 'unsupported_input' && modelCannotReadAttachments)" role="status" aria-live="polite" class="space-y-2 text-xs">
                 <p>{{ sendBlock.error || 'Edit the request or choose a larger model.' }}</p>
                 <div class="flex flex-wrap gap-2">
                     <UButton v-if="sendBlock.reason !== 'unsupported_input'" size="xs" variant="soft" color="neutral" @click.stop="chatSettingsOpen = true">Chat memory</UButton>
@@ -44,19 +44,19 @@
                 </details>
             </div>
             <!-- A notice sits in its own panel above the draft, so it never reads as part of the message. -->
-            <div v-if="modelCompatibilityMessage" ref="compatibilityNotice" role="status" aria-live="polite" class="chat-composer-notice">
+            <div v-if="!modelCannotReadAttachments && toolCompatibilityMessage" ref="compatibilityNotice" role="status" aria-live="polite" class="chat-composer-notice">
                 <div class="flex items-start gap-2.5">
                     <UIcon :name="iconNotice" class="mt-px size-4 shrink-0 text-(--md-on-surface-variant)" aria-hidden="true" />
                     <div class="min-w-0 flex-1 space-y-0.5">
-                        <p class="text-(--md-on-surface)">{{ modelCompatibilityMessage }}</p>
+                        <p class="text-(--md-on-surface)">{{ toolCompatibilityMessage }}</p>
                         <p v-if="toolModelPriceChange" class="text-(--md-on-surface-variant)">{{ toolModelPriceChange }}</p>
                         <p v-if="toolModelBillingChange" class="text-(--md-on-surface-variant)">{{ toolModelBillingChange }}</p>
                     </div>
                 </div>
                 <div class="flex flex-wrap gap-2 ps-6.5">
                     <UButton v-if="toolModelOffer" size="xs" color="primary" @click.stop="resolveToolBlock(toolModelOffer.id)">Use {{ toolModelOfferName }} in this chat</UButton>
-                    <UButton v-if="!modelCannotReadAttachments" size="xs" variant="outline" color="neutral" @click.stop="resolveToolBlock()">Continue without {{ blockedToolsLabel }}</UButton>
-                    <UButton v-if="modelCannotReadAttachments || toolModelOffer" size="xs" variant="ghost" color="neutral" @click.stop="showModelCatalog = true">Choose model</UButton>
+                    <UButton size="xs" variant="outline" color="neutral" @click.stop="resolveToolBlock()">Continue without {{ blockedToolsLabel }}</UButton>
+                    <UButton v-if="toolModelOffer" size="xs" variant="ghost" color="neutral" @click.stop="showModelCatalog = true">Choose model</UButton>
                 </div>
             </div>
             <ChatConnectorKeyNotice :thread-id="props.threadId" :draft-id="promptOwnerId" @open="openConnectorSettings" />
@@ -246,40 +246,58 @@
                 </div>
 
                 <!-- Send / Stop Button -->
-                <div class="chat-input-bottom-controls-right or3-view-stack">
-                    <Transition name="or3-fade" @before-leave="makeLeavingInert">
-                    <UButton
-                        class="chat-input-send-btn"
-                        v-if="!streaming"
-                        key="send"
-                        v-bind="sendButtonProps"
-                        @click="handleSendClick"
-                        :disabled="
-                            sendBusy ||
-                            !!toolPolicyError ||
-                            viewOnly ||
-                            (!promptText.trim() &&
-                                uploadedImages.length === 0 &&
-                                largeTextBlocks.length === 0)
-                        "
-                        type="button"
-                        aria-label="Send message"
-                        :aria-busy="sendBusy"
-                    >
-                        <UIcon :name="sendBusy ? iconLoading : iconSend" class="w-4 h-4" :class="{ 'animate-spin': sendBusy }" aria-hidden="true" />
-                    </UButton>
-                    <UButton
-                        class="chat-input-stop-btn"
-                        v-else
-                        key="stop"
-                        v-bind="stopButtonProps"
-                        @click="emit('stop-stream')"
-                        type="button"
-                        aria-label="Stop generation"
-                    >
-                        <UIcon :name="iconStop" class="w-4 h-4" />
-                    </UButton>
-                    </Transition>
+                <div class="chat-input-bottom-controls-right flex items-center gap-1">
+                    <UPopover v-if="modelCannotReadAttachments && !streaming" v-model:open="attachmentWarningOpen" :content="{ side: 'top', align: 'end', sideOffset: 8 }">
+                        <UTooltip :text="attachmentWarningMessage" :disabled="isMobile || attachmentWarningOpen" :delay-duration="200"
+                            :content="{ side: 'top', align: 'end' }"
+                            :ui="{ content: 'h-auto max-w-60 px-3 py-2', text: 'whitespace-normal text-xs leading-relaxed' }">
+                            <UButton ref="attachmentWarningButton" type="button" square variant="ghost" color="warning"
+                                class="chat-input-compatibility-btn size-9 justify-center max-md:size-11" :icon="iconAttachmentWarning"
+                                aria-label="Attachment compatibility" />
+                        </UTooltip>
+                        <template #content>
+                            <div class="max-w-64 space-y-2 p-3">
+                                <p class="text-sm text-(--ui-text)">{{ attachmentWarningMessage }}</p>
+                                <UButton size="sm" variant="soft" color="neutral" @click.stop="attachmentWarningOpen = false; showModelCatalog = true">Choose model</UButton>
+                            </div>
+                        </template>
+                    </UPopover>
+                    <div class="or3-view-stack">
+                        <Transition name="or3-fade" @before-leave="makeLeavingInert">
+                        <UButton
+                            class="chat-input-send-btn"
+                            v-if="!streaming"
+                            key="send"
+                            v-bind="sendButtonProps"
+                            @click="handleSendClick"
+                            :disabled="
+                                modelCannotReadAttachments ||
+                                sendBusy ||
+                                !!toolPolicyError ||
+                                viewOnly ||
+                                (!promptText.trim() &&
+                                    uploadedImages.length === 0 &&
+                                    largeTextBlocks.length === 0)
+                            "
+                            type="button"
+                            aria-label="Send message"
+                            :aria-busy="sendBusy"
+                        >
+                            <UIcon :name="sendBusy ? iconLoading : iconSend" class="w-4 h-4" :class="{ 'animate-spin': sendBusy }" aria-hidden="true" />
+                        </UButton>
+                        <UButton
+                            class="chat-input-stop-btn"
+                            v-else
+                            key="stop"
+                            v-bind="stopButtonProps"
+                            @click="emit('stop-stream')"
+                            type="button"
+                            aria-label="Stop generation"
+                        >
+                            <UIcon :name="iconStop" class="w-4 h-4" />
+                        </UButton>
+                        </Transition>
+                    </div>
                 </div>
             </div>
         </div>
@@ -336,7 +354,7 @@
                 >
                     <span
                         class="chat-input-attachment-pdf-inner-label text-[10px] font-semibold tracking-wide uppercase bg-(--ui-bg-accented) text-(--ui-text) px-1 py-0.5 rounded mb-1"
-                        >{{ file.kind === 'audio' ? 'Audio' : 'PDF' }}</span
+                        >{{ file.kind === 'audio' ? 'Audio' : file.kind === 'video' ? 'Video' : 'PDF' }}</span
                     >
                     <span
                         :id="`${attachmentNameId}-${file.index}`"
@@ -349,7 +367,7 @@
                     v-bind="attachmentRemoveBtnProps"
                     @click="removeImage(file.index)"
                     :disabled="loading"
-                    :aria-label="file.kind === 'audio' ? 'Remove audio' : 'Remove PDF'"
+                    :aria-label="file.kind === 'audio' ? 'Remove audio' : file.kind === 'video' ? 'Remove video' : 'Remove PDF'"
                     :aria-describedby="`${attachmentNameId}-${file.index}`"
                 />
             </div>
@@ -431,7 +449,7 @@
 import { holdLeavingPosition, makeLeavingInert } from '~/utils/motion';
 import { policyString } from '~~/shared/config/operator-policy';
 import { useCachedViewActivity } from '~/composables/core/useCachedViewActivity';
-import { acceptsAudioInput, acceptsImageInput, findToolCapableAlternative, formatModelName, formatPerMillion } from '~/utils/modelCatalog';
+import { acceptsAudioInput, acceptsVideoInput, acceptsImageInput, findToolCapableAlternative, formatModelName, formatPerMillion } from '~/utils/modelCatalog';
 import { modelPrices } from '~~/shared/ai/model-catalog';
 import { isModelHidden } from '~~/shared/ai/workspace-models';
 import { useWorkspaceModels } from '~/composables/chat/useWorkspaceModels';
@@ -601,6 +619,7 @@ const streaming = computed(() => composerMounted.value && props.streaming);
 onMounted(() => { composerMounted.value = true; });
 
 const iconLoading = useIcon('ui.loading');
+const iconAttachmentWarning = useIcon('ui.warning');
 const iconNotice = useIcon('ui.info');
 const iconAttach = useIcon('chat.attach');
 const iconModelSettings = useIcon('chat.model.settings');
@@ -1011,7 +1030,12 @@ const {
 } = useChatInputAttachments({
     maxFiles: MAX_IMAGES,
     ownerKey: () => props.tabId ?? props.threadId,
-    onImageAdd: (attachment) => emit('image-add', attachment),
+    onImageAdd: (attachment) => {
+        emit('image-add', attachment);
+        if (unsupportedAttachment(attachment.kind)) {
+            toast.add({ id: 'attachment-compatibility', title: 'Attachment needs another model', description: attachmentWarningMessage.value, color: 'warning' });
+        }
+    },
     onImageRemove: (index) => emit('image-remove', index),
     onTextFile: async (file: File, owner) => {
         owner.assertCurrent();
@@ -1511,9 +1535,22 @@ const compatibilityTools = useChatToolPreferences({ threadId: () => props.thread
 const compatibilityModel = computed(() => previewModels.resolveKnownModel(selectedModel.value).model);
 const hasImageAttachments = computed(() => attachments.value.some(file => file.kind === 'image'));
 const hasAudioAttachments = computed(() => attachments.value.some(file => file.kind === 'audio'));
-const modelCannotReadAudio = computed(() => hasAudioAttachments.value && !acceptsAudioInput(compatibilityModel.value));
-const modelCannotReadAttachments = computed(() => modelCannotReadAudio.value ||
-    hasImageAttachments.value && !acceptsImageInput(compatibilityModel.value));
+function unsupportedAttachment(kind: string) {
+    return kind === 'audio' && !acceptsAudioInput(compatibilityModel.value)
+        || kind === 'video' && !acceptsVideoInput(compatibilityModel.value)
+        || kind === 'image' && !acceptsImageInput(compatibilityModel.value);
+}
+const modelCannotReadAttachments = computed(() => attachments.value.some(file => unsupportedAttachment(file.kind)));
+const attachmentWarningMessage = computed(() => {
+    const labels = { image: 'images', video: 'video', audio: 'audio' } as const;
+    const kinds = Object.keys(labels) as (keyof typeof labels)[];
+    const blocked = kinds.filter(kind => attachments.value.some(file => file.kind === kind) && unsupportedAttachment(kind));
+    const media = new Intl.ListFormat('en', { type: 'disjunction' }).format(blocked.map(kind => labels[kind]));
+    return `This model can’t read ${media}. Choose another model or remove the attachment.`;
+});
+const attachmentWarningOpen = ref(false);
+const attachmentWarningButton = ref<{ $el: HTMLElement } | null>(null);
+watch(modelCannotReadAttachments, blocked => { if (!blocked) attachmentWarningOpen.value = false; });
 const compatibilityConnectors = useChatConnectors({ threadId: () => props.threadId, draftId: () => promptOwnerId.value }, compatibilityTools);
 const projectToolSettings = useChatProjectToolSettings(() => props.threadId);
 const workspaceModelPolicy = useWorkspaceModels().policy;
@@ -1574,6 +1611,7 @@ function findModelOffer(eligible: (modelId: string) => boolean) {
     if (!blocked.length || !current || !inputActive.value || signInRequired.value || viewOnly.value) return;
     return findToolCapableAlternative(previewModels.catalog.value, current, model => {
         if (!eligible(model.id) || !canAdmitTurnModel(model) || isModelHidden(workspaceModelPolicy.value, model.id)
+            || (attachments.value.some(file => file.kind === 'video') && !acceptsVideoInput(model))
             || (hasAudioAttachments.value && !acceptsAudioInput(model))
             || (hasImageAttachments.value && !model.architecture?.input_modalities?.includes('image'))) return false;
         const tools = effectiveToolsFor(model.id);
@@ -1636,13 +1674,7 @@ const toolCompatibilityMessage = computed(() => {
     const name = compatibilityModel.value ? formatModelName(compatibilityModel.value.name) : 'This model';
     return `${name} can’t use ${blockedToolsLabel.value}.${toolModelOffer.value ? ` ${toolModelOfferName.value} can.` : ''}`;
 });
-const modelCompatibilityMessage = computed(() => {
-    if (modelCannotReadAudio.value) return 'Choose a model with audio input to listen to this recording, or remove it to send the message.';
-    if (!modelCannotReadAttachments.value) return toolCompatibilityMessage.value;
-    return toolCompatibilityMessage.value
-        ? `This model can’t read these images. ${toolCompatibilityMessage.value}`
-        : 'This model can’t read these images. Choose another model or remove the images.';
-});
+const modelCompatibilityMessage = computed(() => modelCannotReadAttachments.value ? attachmentWarningMessage.value : toolCompatibilityMessage.value);
 watch([selectedModel, () => props.threadId], () => { toolsAcknowledged.value = false; });
 watch([() => props.threadId, () => props.contextRevision, selectedModel, modelVariant,
     thinkingEnabled, reasoningEffort, promptText, stagedPromptId, promptSelectionRevision, aiSettings,
@@ -1655,7 +1687,7 @@ async function handleSend(decision: { inspectLossyRequest?: boolean; lossyConfir
     if (explicitText !== undefined) return result;
     // A blocked send moves keyboard focus to the notice's first way forward.
     if (result.status === 'rejected' && result.reason === 'client_limit' && modelCompatibilityMessage.value)
-        void nextTick(() => compatibilityNotice.value?.querySelector('button')?.focus());
+        void nextTick(() => modelCannotReadAttachments.value ? attachmentWarningButton.value?.$el.focus() : compatibilityNotice.value?.querySelector('button')?.focus());
     if ((result.status === 'rejected' || result.status === 'failed') && ['context_full', 'model_metadata_unavailable', 'invalid_context_limit', 'invalid_output_limit', 'unsupported_input'].includes(result.reason)) {
         sendBlock.value = result;
         if (result.status === 'rejected') lossyPreview.value = result.lossyPreview;

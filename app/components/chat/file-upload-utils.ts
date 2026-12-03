@@ -16,7 +16,7 @@ import type { FileMeta } from '~/db/schema';
 import { FileOriginalUnavailableError, parseFileHashes } from '~/db/files-util';
 import { getWriteTxTableNames } from '~/db/util';
 import { FILE_CATALOG_POST_TYPE, isVisibleWorkspaceItem } from '~~/shared/posts/workspace-item';
-import { chatAudioFormat, classifyFileBlob, resolveStoredFileKind } from '~~/shared/files/file-kind';
+import { chatAudioFormat, isChatVideoMime, classifyFileBlob, resolveStoredFileKind } from '~~/shared/files/file-kind';
 
 const DEFAULT_MAX_FILE_SIZE_BYTES = 20 * 1024 * 1024;
 
@@ -38,18 +38,22 @@ export function getMaxFileBytes(): number {
     return DEFAULT_MAX_FILE_SIZE_BYTES;
 }
 
-export type ChatAttachmentKind = 'image' | 'pdf' | 'audio';
+function classifyChatMedia(mime?: string): 'audio' | 'video' | null {
+    if (isChatVideoMime(mime)) return 'video';
+    return chatAudioFormat(mime) ? 'audio' : null;
+}
+
+export type ChatAttachmentKind = 'image' | 'pdf' | 'audio' | 'video';
 
 export function storedChatAttachmentKind(meta: FileMeta): ChatAttachmentKind | null {
     const kind = resolveStoredFileKind(meta);
-    return kind === 'file' ? (chatAudioFormat(meta.mime_type) ? 'audio' : null) : kind;
+    return kind === 'file' ? classifyChatMedia(meta.mime_type) : kind;
 }
 
 export function classifyKind(mime: string): ChatAttachmentKind | null {
     if (mime.startsWith('image/')) return 'image';
     if (mime === 'application/pdf') return 'pdf';
-    if (chatAudioFormat(mime)) return 'audio';
-    return null;
+    return classifyChatMedia(mime);
 }
 
 export function validateFile(
@@ -157,7 +161,7 @@ export async function loadStoredAttachment(input: StoredAttachmentSource, owner:
     const kind = meta && storedChatAttachmentKind(meta);
     if (!meta || meta.deleted || !kind
         || (reference.hash && reference.hash !== meta.hash) || (reference.kind && reference.kind !== kind))
-        throw new Error('This file is not a supported image, PDF or audio file.');
+        throw new Error('This file is not a supported image, PDF, audio or video file.');
     const blob = await getFileBlob(meta.hash, scope.db, {
         localOnly: typeof navigator !== 'undefined' && navigator.onLine === false,
     });
@@ -165,7 +169,7 @@ export async function loadStoredAttachment(input: StoredAttachmentSource, owner:
     if (!blob) throw new FileOriginalUnavailableError();
     const file = new File([blob], meta.name, { type: meta.mime_type });
     const classification = await classifyFileBlob(file);
-    if (classification.kind !== (kind === 'audio' ? 'file' : kind)) throw new Error('This file is not a supported image, PDF or audio file.');
+    if (classification.kind !== ((kind === 'audio' || kind === 'video') ? 'file' : kind)) throw new Error('This file is not a supported image, PDF, audio or video file.');
     const stored: StoredAttachment = {
         [preparedStoredAttachment]: true, reference: { ...reference }, scope, file, meta,
     };
@@ -238,7 +242,7 @@ export async function persistAttachment(att: AttachmentLike, owner?: AttachmentI
             name: att.name,
             mime: att.mime || att.file.type || '',
             size: att.file.size,
-            kind: att.kind === 'audio' ? 'file' : att.kind === 'pdf' ? 'pdf' : 'image',
+            kind: att.kind === 'audio' || att.kind === 'video' ? 'file' : att.kind === 'pdf' ? 'pdf' : 'image',
         };
 
         const filtered = await hooks.applyFilters(
@@ -270,7 +274,7 @@ export async function persistAttachment(att: AttachmentLike, owner?: AttachmentI
             scope?.assertCurrent('write');
             const chatKind = storedChatAttachmentKind(meta);
             if (!chatKind) {
-                throw err('ERR_FILE_VALIDATION', 'This file is not a supported image, PDF or audio file.', {
+                throw err('ERR_FILE_VALIDATION', 'This file is not a supported image, PDF, audio or video file.', {
                     tags: { domain: 'files', stage: 'persist', name: att.name },
                 });
             }

@@ -545,6 +545,10 @@ function forwardResize(payload: ResizePayload) {
     }
 }
 
+:deep(.blank2-chat-dropper:has(.chat-input-compatibility-btn) .chat-input-editor-container) {
+    padding-right: 6rem !important;
+}
+
 @keyframes blank-mobile-caret-blink {
     0%,
     45% {

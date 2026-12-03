@@ -9,8 +9,8 @@ import { admitChatContext, type ContextAdmission, type CountableChatMessage } fr
 import { useChatToolPreferences } from './useChatToolPreferences';
 import { readChatToolPreferences } from '~/utils/chat/tool-preferences';
 import { useToolRegistry } from '~/utils/chat/tool-registry';
-import { acceptsAudioInput } from '~/utils/modelCatalog';
-import { chatAudioFormat, isSupportedRasterMimeType } from '~~/shared/files/file-kind';
+import { acceptsAudioInput, acceptsVideoInput } from '~/utils/modelCatalog';
+import { chatAudioFormat, isChatVideoMime, isSupportedRasterMimeType } from '~~/shared/files/file-kind';
 import { parseFileHashes } from '~/db/files-util';
 import { encodeProviderRequest } from '~~/shared/ai/provider-body';
 
@@ -22,7 +22,7 @@ export function useContextPreview(options: {
     model: MaybeRefOrGetter<string>;
     text: MaybeRefOrGetter<string>;
     extraText?: MaybeRefOrGetter<string>;
-    attachments?: MaybeRefOrGetter<readonly { kind: 'image' | 'pdf' | 'audio'; hash?: string; name: string; mime?: string; meta?: { width?: number; height?: number } }[]>;
+    attachments?: MaybeRefOrGetter<readonly { kind: 'image' | 'pdf' | 'audio' | 'video'; hash?: string; name: string; mime?: string; meta?: { width?: number; height?: number } }[]>;
     promptSelection?: MaybeRefOrGetter<string | null | undefined>;
     revision?: MaybeRefOrGetter<unknown>;
     reasoning?: MaybeRefOrGetter<import('~/utils/chat/openrouterStream').OpenRouterReasoningConfig | undefined>;
@@ -84,7 +84,8 @@ export function useContextPreview(options: {
             const catalogModel = models.catalog.value.find((row) => row.id === readiness.modelId)
                 ?? models.favoriteModels.value.find((row) => row.id === readiness.modelId);
             const audioInput = acceptsAudioInput(catalogModel);
-            revision.push(audioInput);
+            const videoInput = acceptsVideoInput(catalogModel);
+            revision.push(audioInput, videoInput);
             const cached = historyBase;
             const matches = !bypassCache && cached && cached.db === db && cached.generation === generation
                 && cached.threadId === threadId && Object.is(cached.promptSelection, promptSelection)
@@ -104,10 +105,13 @@ export function useContextPreview(options: {
                         if (!current()) return;
                         if (!meta || meta.deleted) continue;
                         const format = message.role === 'user' && chatAudioFormat(meta.mime_type);
-                        if (!format && meta.mime_type !== 'application/pdf') continue;
+                        const video = message.role === 'user' && isChatVideoMime(meta.mime_type);
+                        if (!format && !video && meta.mime_type !== 'application/pdf') continue;
                         const part = format
                             ? audioInput ? { type: 'input_audio', input_audio: { format, data: hash } }
                                 : { type: 'text', text: `[Audio attachment: ${meta.name}. Audio was not sent to this model.]` }
+                            : video ? videoInput ? { type: 'video_url', video_url: { url: hash } }
+                                : { type: 'text', text: `[Video attachment: ${meta.name}. Video was not sent to this model.]` }
                             : { type: 'file', file: { filename: meta.name, file_data: hash } };
                         const row = messages[index]; if (!row) continue;
                         row.content = [...(typeof row.content === 'string' ? [{ type: 'text', text: row.content }]
@@ -148,6 +152,7 @@ export function useContextPreview(options: {
             if (text || attachments.length) messages.push({ role: 'user', content: [
                 { type: 'text', text }, ...attachments.map((file) => file.kind === 'image'
                     ? { type: 'image_url', image_url: { url: file.hash }, width: file.meta?.width, height: file.meta?.height }
+                    : file.kind === 'video' ? { type: 'video_url', video_url: { url: file.hash } }
                     : file.kind === 'audio' ? { type: 'input_audio', input_audio: { format: chatAudioFormat(file.mime), data: file.hash } }
                         : { type: 'file', file: { filename: file.name, file_data: file.hash } }),
             ] });

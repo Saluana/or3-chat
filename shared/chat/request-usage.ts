@@ -44,9 +44,9 @@ async function fingerprintMessages(messages: readonly CountableChatMessage[]): P
         const parts: Record<string, unknown>[] = [];
         for (const part of typeof message.content === 'string' ? [{ type: 'text', text: message.content }] : message.content ?? []) {
             const { width: _width, height: _height, ...content } = part as Record<string, unknown>;
-            if (part.type === 'image_url') {
-                const image = content.image_url as { url?: string } | undefined;
-                content.image_url = { ...image, url: await reference(image?.url) };
+            if (part.type === 'image_url' || part.type === 'video_url') {
+                const image = content[part.type] as { url?: string } | undefined;
+                content[part.type] = { ...image, url: await reference(image?.url) };
             } else if (part.type === 'input_audio') {
                 const audio = content.input_audio as { data?: string; format?: string } | undefined;
                 if (audio?.data && !audio.data.startsWith('sha256:')) {

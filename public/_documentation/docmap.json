@@ -365,7 +365,7 @@
                     "category": "Developer reference",
                     "categoryOrder": 1,
                     "order": 2,
-                    "summary": "Translate shared message content into the compatible OpenRouter hook format, preserve tool calls, select images, send WAV and MP3 to audio-capable models, recover from a failed attachment read, and preserve the draft if preparation fails."
+                    "summary": "Translate shared message content into the compatible OpenRouter hook format, preserve tool calls, select images, send audio and video to compatible models, explain incompatible attachments beside Send, recover from a failed attachment read, and preserve the draft if preparation fails."
                 }
             ]
         },

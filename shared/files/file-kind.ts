@@ -38,6 +38,11 @@ export function chatAudioFormat(mime?: string | null): 'wav' | 'mp3' | undefined
   }
 }
 
+export function isChatVideoMime(mime?: string | null): boolean {
+  const normalized = normalizeFileMimeType(mime);
+  return normalized === 'video/mp4' || normalized === 'video/webm';
+}
+
 export const DEFAULT_FILE_MIME_TYPE = "application/octet-stream";
 
 const RASTER_HEADER_BYTES = 12;
