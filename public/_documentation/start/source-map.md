@@ -36,6 +36,7 @@ For new source-owned UI, use the existing registry for that surface. Do not crea
 | Dashboard tiles and pages | `dashboard/useDashboardPlugins.ts` |
 | Pane apps | `core/usePaneApps.ts` |
 | Sidebar pages and environment | `sidebar/useSidebarPages.ts`, `registerSidebarPage.ts`, `useSidebarEnvironment.ts` |
+| Side rail order, pins and drag | `sidebar/useRailLayout.ts`, `useRailDrag.ts` |
 | Sidebar sections and footer actions | `sidebar/useSidebarSections.ts` |
 | Header and composer actions | `sidebar/useHeaderActions.ts`, `useComposerActions.ts` |
 | Message actions | `chat/useMessageActions.ts` |

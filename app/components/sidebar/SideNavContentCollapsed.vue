@@ -1,11 +1,14 @@
 <template>
     <div
         id="nav-collapsed-container"
+        ref="railRef"
+        @dragstart.prevent
+        :class="{ 'rail-is-dragging': drag.isDragging() }"
         class="flex min-w-[63.8px] max-w-[63.8px] flex-col h-full min-h-0 relative bg-[color:var(--md-surface)]/5 dark:bg-transparent backdrop-blur-xs"
     >
-        <div id="nav-top-section" class="px-1 py-2 flex min-h-0 flex-col space-y-2 overflow-y-auto overscroll-contain [&>*]:shrink-0">
+        <div id="nav-top-section" class="px-1 py-2 flex flex-1 min-h-0 flex-col space-y-2">
             <div
-                class="new-chat-wrapper flex items-center justify-center w-full pr-0.5"
+                class="new-chat-wrapper shrink-0 flex items-center justify-center w-full pr-0.5"
             >
                 <UPopover
                     v-model:open="createOpen"
@@ -57,97 +60,77 @@
             </div>
 
             <ClientOnly>
-                <div
+                <ul
                     id="nav-pages-section"
-                    class="pt-2 flex flex-col space-y-2 border-t-[length:var(--md-border-width-subtle,var(--md-border-width,1px))] border-t-[color:var(--md-border-color)]"
+                    ref="topScrollRef"
+                    class="rail-list flex-1 min-h-0 w-full overflow-y-auto overscroll-contain pt-2 border-t-[length:var(--md-border-width-subtle,var(--md-border-width,1px))] border-t-[color:var(--md-border-color)]"
+                    aria-label="Side rail"
                 >
-                    <UTooltip
-                        v-if="showHomePage"
-                        id="tooltip-home"
-                        :delay-duration="0"
-                        :content="{
-                            side: 'right',
-                        }"
-                        text="Home"
+                    <li
+                        v-for="item in topItems"
+                        :key="item.key"
+                        class="rail-item"
+                        :data-rail-key="item.key"
+                        :data-profile-navigation-group="item.kind === 'page' ? item.group : undefined"
+                        :style="drag.itemStyle(item.key)"
+                        @pointerdown="drag.onItemPointerDown($event, item.key)"
+                        @keydown="onItemKeydown($event, item)"
+                        @contextmenu="onItemContextMenu"
                     >
-                        <UButton
-                            v-bind="
-                                activeRailItem === DEFAULT_PAGE_ID
-                                    ? pageButtonActiveProps
-                                    : pageButtonProps
-                            "
-                            id="btn-home"
-                            class="flex items-center justify-center"
-                            :icon="iconPageHome"
-                            :aria-pressed="activeRailItem === DEFAULT_PAGE_ID"
-                            aria-label="Home"
-                            @click="() => handlePageSelect(DEFAULT_PAGE_ID)"
-                        />
-                    </UTooltip>
-                    <UTooltip
-                        v-if="dashboardEnabled"
-                        id="tooltip-dashboard"
-                        :delay-duration="0"
-                        :content="{
-                            side: 'right',
-                        }"
-                        text="Dashboard"
-                    >
-                        <UButton
-                            v-bind="
-                                activeRailItem === DASHBOARD_RAIL_ID
-                                    ? pageButtonActiveProps
-                                    : pageButtonProps
-                            "
-                            id="btn-dashboard"
-                            class="flex items-center justify-center"
-                            :icon="iconDashboard"
-                            :aria-pressed="activeRailItem === DASHBOARD_RAIL_ID"
-                            aria-label="Dashboard"
-                            @click="emit('toggle-dashboard')"
-                        />
-                    </UTooltip>
-                    <div
-                        v-for="group in orderedPageGroups"
-                        :key="`sidebar-page-group-${group.id}`"
-                        class="profile-navigation-group flex flex-col space-y-2"
-                        :data-profile-navigation-group="group.id"
-                    >
-                        <span class="sr-only">{{ group.label }}</span>
                         <UTooltip
-                            v-for="page in group.pages"
-                            :key="`sidebar-page-btn-${page.id}`"
-                            :content="{
-                                side: 'right',
-                            }"
+                            v-if="item.kind === 'home' || item.kind === 'dashboard' || item.kind === 'page'"
                             :delay-duration="0"
-                            :text="page.label"
-                            class="page-nav-item"
+                            :content="{ side: 'right' }"
+                            :text="item.label"
+                            :class="item.kind === 'page' ? 'page-nav-item' : undefined"
                         >
                             <UButton
-                                v-bind="
-                                    activeRailItem === page.id
-                                        ? pageButtonActiveProps
-                                        : pageButtonProps
-                                "
-                                :id="`btn-page-${page.id}`"
+                                v-bind="isActive(item) ? pageButtonActiveProps : pageButtonProps"
+                                :id="item.kind === 'page' ? `btn-page-${item.page.id}` : `btn-${item.kind}`"
                                 class="flex items-center justify-center"
-                                :aria-pressed="activeRailItem === page.id"
-                                :aria-label="page.label"
-                                @click="() => handlePageSelect(page.id)"
+                                :icon="item.kind === 'home' ? iconPageHome : item.kind === 'dashboard' ? iconDashboard : undefined"
+                                :aria-pressed="isActive(item)"
+                                :aria-label="item.label"
+                                aria-describedby="rail-reorder-hint"
+                                aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+                                @click="() => activateItem(item)"
                             >
                                 <AppIcon
-                                    :image="page.image"
-                                    :icon="page.id === 'sidebar-files' ? iconPageFiles : page.icon || iconPageDefault"
-                                    :class="page.image ? 'h-7 w-7' : 'h-5 w-5'"
+                                    v-if="item.kind === 'page'"
+                                    :image="item.page.image"
+                                    :icon="item.page.id === 'sidebar-files' ? iconPageFiles : item.page.icon || iconPageDefault"
+                                    :class="item.page.image ? 'h-7 w-7' : 'h-5 w-5'"
                                 />
                             </UButton>
                         </UTooltip>
-                    </div>
-                </div>
-                <!-- Server render: show the built-in rail items so the rail does
-                     not paint empty and pop in. Plugin pages follow these, so
-                     their late arrival shifts nothing above them. -->
+                        <UTooltip
+                            v-else-if="item.kind === 'footer-action'"
+                            :delay-duration="0"
+                            :text="item.label"
+                            class="footer-action-item"
+                        >
+                            <UButton
+                                :id="`btn-footer-${item.entry.action.id}`"
+                                size="md"
+                                variant="ghost"
+                                :color="(item.entry.action.color || 'neutral') as any"
+                                square
+                                :disabled="item.entry.disabled"
+                                class="theme-btn pointer-events-auto flex items-center justify-center gap-1"
+                                :ui="{ base: 'theme-btn' }"
+                                :aria-label="item.label"
+                                aria-describedby="rail-reorder-hint"
+                                @click="() => handleSidebarFooterAction(item.entry)"
+                            >
+                                <UIcon :name="item.entry.action.icon" class="footer-icon w-5 h-5" />
+                                <span v-if="item.entry.action.label" class="footer-label sr-only">
+                                    {{ item.entry.action.label }}
+                                </span>
+                            </UButton>
+                        </UTooltip>
+                        <SideBottomNav v-else :id="`bottom-nav-${item.kind}`" :only="item.kind" />
+                    </li>
+                </ul>
                 <template #fallback>
                     <div
                         class="pt-2 flex flex-col space-y-2 border-t-[length:var(--md-border-width-subtle,var(--md-border-width,1px))] border-t-[color:var(--md-border-color)]"
@@ -172,57 +155,101 @@
                 </template>
             </ClientOnly>
         </div>
-        <div class="sidebar-bottom-section">
-            <div
-                id="nav-footer-section"
-                v-if="sidebarFooterActions.length"
-                class="px-1 pb-2 flex flex-col space-y-2"
-            >
-                <UTooltip
-                    v-for="entry in sidebarFooterActions"
-                    :key="`sidebar-collapsed-footer-${entry.action.id}`"
-                    :delay-duration="0"
-                    :text="entry.action.tooltip || entry.action.label"
-                    class="footer-action-item"
-                >
-                    <UButton
-                        :id="`btn-footer-${entry.action.id}`"
-                        size="md"
-                        variant="ghost"
-                        :color="(entry.action.color || 'neutral') as any"
-                        square
-                        :disabled="entry.disabled"
-                        class="theme-btn pointer-events-auto flex items-center justify-center gap-1"
-                        :ui="{ base: 'theme-btn' }"
-                        :aria-label="
-                            entry.action.tooltip ||
-                            entry.action.label ||
-                            entry.action.id
-                        "
-                        @click="() => handleSidebarFooterAction(entry)"
-                    >
-                        <UIcon
-                            :name="entry.action.icon"
-                            class="footer-icon w-5 h-5"
-                        />
-                        <span
-                            v-if="entry.action.label"
-                            class="footer-label sr-only"
-                        >
-                            {{ entry.action.label }}
-                        </span>
-                    </UButton>
-                </UTooltip>
-            </div>
+        <div ref="footerScrollRef" class="sidebar-bottom-section">
             <ClientOnly>
-                <SideBottomNav id="bottom-nav" />
+                <!-- Themes style the footer through .bottomnav-root and .sb-bottom-border. -->
+                <div id="bottom-nav" class="bottomnav-root rail-bottom">
+                <div
+                    class="w-[40px] my-1 h-[var(--md-border-width-subtle,var(--md-border-width,1px))] bg-[var(--md-border-color)]/50 sb-bottom-border"
+                />
+                <ul id="nav-footer-section" class="rail-list" aria-label="Side rail footer">
+                    <li
+                        v-for="item in bottomItems"
+                        :key="item.key"
+                        class="rail-item"
+                        :data-rail-key="item.key"
+                        :data-profile-navigation-group="item.kind === 'page' ? item.group : undefined"
+                        :style="drag.itemStyle(item.key)"
+                        @pointerdown="drag.onItemPointerDown($event, item.key)"
+                        @keydown="onItemKeydown($event, item)"
+                        @contextmenu="onItemContextMenu"
+                    >
+                        <UTooltip
+                            v-if="item.kind === 'home' || item.kind === 'dashboard' || item.kind === 'page'"
+                            :delay-duration="0"
+                            :content="{ side: 'right' }"
+                            :text="item.label"
+                            :class="item.kind === 'page' ? 'page-nav-item' : undefined"
+                        >
+                            <UButton
+                                v-bind="isActive(item) ? pageButtonActiveProps : pageButtonProps"
+                                :id="item.kind === 'page' ? `btn-page-${item.page.id}` : `btn-${item.kind}`"
+                                class="flex items-center justify-center"
+                                :icon="item.kind === 'home' ? iconPageHome : item.kind === 'dashboard' ? iconDashboard : undefined"
+                                :aria-pressed="isActive(item)"
+                                :aria-label="item.label"
+                                aria-describedby="rail-reorder-hint"
+                                aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+                                @click="() => activateItem(item)"
+                            >
+                                <AppIcon
+                                    v-if="item.kind === 'page'"
+                                    :image="item.page.image"
+                                    :icon="item.page.id === 'sidebar-files' ? iconPageFiles : item.page.icon || iconPageDefault"
+                                    :class="item.page.image ? 'h-7 w-7' : 'h-5 w-5'"
+                                />
+                            </UButton>
+                        </UTooltip>
+                        <UTooltip
+                            v-else-if="item.kind === 'footer-action'"
+                            :delay-duration="0"
+                            :text="item.label"
+                            class="footer-action-item"
+                        >
+                            <UButton
+                                :id="`btn-footer-${item.entry.action.id}`"
+                                size="md"
+                                variant="ghost"
+                                :color="(item.entry.action.color || 'neutral') as any"
+                                square
+                                :disabled="item.entry.disabled"
+                                class="theme-btn pointer-events-auto flex items-center justify-center gap-1"
+                                :ui="{ base: 'theme-btn' }"
+                                :aria-label="item.label"
+                                aria-describedby="rail-reorder-hint"
+                                @click="() => handleSidebarFooterAction(item.entry)"
+                            >
+                                <UIcon :name="item.entry.action.icon" class="footer-icon w-5 h-5" />
+                                <span v-if="item.entry.action.label" class="footer-label sr-only">
+                                    {{ item.entry.action.label }}
+                                </span>
+                            </UButton>
+                        </UTooltip>
+                        <SideBottomNav v-else :id="`bottom-nav-${item.kind}`" :only="item.kind" />
+                    </li>
+                </ul>
+                </div>
             </ClientOnly>
         </div>
+        <div
+            v-if="dropSlot"
+            class="rail-drop-slot"
+            :style="{
+                top: `${dropSlot.top}px`,
+                left: `${dropSlot.left}px`,
+                width: `${dropSlot.size}px`,
+                height: `${dropSlot.size}px`,
+                borderRadius: dropSlot.radius,
+            }"
+            aria-hidden="true"
+        />
+        <span id="rail-reorder-hint" class="sr-only">Drag, or press Alt and an arrow key, to move.</span>
+        <span class="sr-only" aria-live="polite">{{ announcement }}</span>
     </div>
 </template>
 <script setup lang="ts">
-import { computed, inject, ref, type Ref } from 'vue';
-import { useToast, navigateTo } from '#imports';
+import { computed, inject, nextTick, ref, watchEffect, type Ref } from 'vue';
+import { useToast, navigateTo, useRuntimeConfig } from '#imports';
 import {
     useSidebarFooterActions,
     type SidebarFooterActionEntry,
@@ -242,6 +269,15 @@ import {
 } from '~/core/workspace-profiles/projection';
 import { isMobile } from '~/state/global';
 import { useViewOnlyAccess } from '~/composables/auth/useViewOnlyAccess';
+import type { RegisteredSidebarPage } from '~/composables/sidebar/useSidebarPages';
+import {
+    LIBRARY_PAGE_ID,
+    RAIL_SPACER,
+    railPageKey,
+    railVisibleKeys,
+    useRailLayout,
+} from '~/composables/sidebar/useRailLayout';
+import { useRailDrag } from '~/composables/sidebar/useRailDrag';
 
 const iconPlus = useIcon('ui.plus');
 const iconNewChat = useIcon('sidebar.new_chat');
@@ -401,8 +437,9 @@ const orderedPages = computed(() => {
         'sidebar-docs',
         'sidebar-projects-home',
     ]);
+    // Plugin pages live in the plugin library until pinned.
     const filtered = projectedPages.value.filter(
-        (page) => !hiddenPages.has(page.id)
+        (page) => !hiddenPages.has(page.id) && !page.pluginId
     );
 
     // The profile projector has already applied explicit order and append rules.
@@ -477,6 +514,137 @@ async function handleSidebarFooterAction(entry: SidebarFooterActionEntry) {
 const toast = useToast();
 const { openProjectsSidebar } = useProjectSidebar();
 
+type RailItem =
+    | { key: string; kind: 'home' | 'dashboard'; label: string }
+    | { key: string; kind: 'page'; label: string; page: RegisteredSidebarPage; group: string }
+    | { key: string; kind: 'footer-action'; label: string; entry: SidebarFooterActionEntry }
+    | { key: string; kind: 'connections' | 'account' | 'info'; label: string };
+
+const config = useRuntimeConfig();
+const ssrAuth = computed(() => config.public?.ssrAuthEnabled === true);
+const rail = useRailLayout();
+
+/** Every reorderable rail item; the "+" menu and the sidebar toggle stay fixed. */
+const railItems = computed(() => {
+    const items = new Map<string, RailItem>();
+    const add = (item: RailItem) => items.set(item.key, item);
+    if (showHomePage.value) add({ key: 'builtin:home', kind: 'home', label: 'Home' });
+    if (dashboardEnabled.value) add({ key: 'builtin:dashboard', kind: 'dashboard', label: 'Dashboard' });
+    for (const group of orderedPageGroups.value) {
+        for (const page of group.pages) add({ key: railPageKey(page.id), kind: 'page', label: page.label, page, group: group.id });
+    }
+    const pages = new Map(projectedPages.value.map((page) => [page.id, page]));
+    for (const id of rail.pins.value) {
+        const page = pages.get(id);
+        if (page?.pluginId) add({ key: railPageKey(id), kind: 'page', label: page.label, page, group: 'pinned' });
+    }
+    const top = [...items.keys()];
+    for (const entry of sidebarFooterActions.value) {
+        add({
+            key: `footer:action:${entry.action.id}`,
+            kind: 'footer-action',
+            label: entry.action.tooltip || entry.action.label || entry.action.id,
+            entry,
+        });
+    }
+    add({ key: 'footer:connections', kind: 'connections', label: 'Connections' });
+    if (ssrAuth.value) add({ key: 'footer:account', kind: 'account', label: 'Account' });
+    else add({ key: 'footer:info', kind: 'info', label: 'Account' });
+    const bottom = [...items.keys()].slice(top.length);
+    return { items, defaults: [...top, RAIL_SPACER, ...bottom] };
+});
+
+const arrangement = computed(() => rail.arrange(railItems.value.defaults));
+watchEffect(() => {
+    railVisibleKeys.value = arrangement.value;
+});
+const itemsFor = (keys: string[]) => keys.flatMap((key) => {
+    const item = railItems.value.items.get(key);
+    return item ? [item] : [];
+});
+const topItems = computed(() => itemsFor(arrangement.value.slice(0, arrangement.value.indexOf(RAIL_SPACER))));
+const bottomItems = computed(() => itemsFor(arrangement.value.slice(arrangement.value.indexOf(RAIL_SPACER) + 1)));
+
+const railRef = ref<HTMLElement | null>(null);
+const topScrollRef = ref<HTMLElement | null>(null);
+const footerScrollRef = ref<HTMLElement | null>(null);
+const announcement = ref('');
+const itemElement = (key: string) =>
+    railRef.value?.querySelector<HTMLElement>(`[data-rail-key="${CSS.escape(key)}"]`) ?? undefined;
+
+const drag = useRailDrag({
+    keys: () => arrangement.value,
+    element: itemElement,
+    rail: () => railRef.value,
+    topScroll: () => topScrollRef.value,
+    footerScroll: () => footerScrollRef.value,
+    commit(key, index, newPin) {
+        const label = railItems.value.items.get(key)?.label;
+        if (newPin) {
+            const pageId = key.slice('page:'.length);
+            rail.pin(pageId, arrangement.value, index);
+            const page = projectedPages.value.find((candidate) => candidate.id === pageId);
+            announcement.value = `${page?.label ?? 'Plugin'} pinned to the side rail`;
+            return;
+        }
+        const next = arrangement.value.filter((item) => item !== key);
+        next.splice(index, 0, key);
+        rail.setOrder(next);
+        if (label) announcement.value = describePosition(label, key, next);
+    },
+});
+const dropSlot = computed(() => drag.dropSlot());
+
+function describePosition(label: string, key: string, keys: readonly string[]): string {
+    const spacer = keys.indexOf(RAIL_SPACER);
+    const index = keys.indexOf(key);
+    const top = index < spacer;
+    const group = top ? keys.slice(0, spacer) : keys.slice(spacer + 1);
+    const position = top ? index + 1 : index - spacer;
+    return `${label} moved to position ${position} of ${group.length} in the ${top ? 'top' : 'bottom'} group`;
+}
+
+function onItemKeydown(event: KeyboardEvent, item: RailItem): void {
+    if (!event.altKey || event.ctrlKey || event.metaKey || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return;
+    event.preventDefault();
+    const keys = arrangement.value;
+    const from = keys.indexOf(item.key);
+    const to = from + (event.key === 'ArrowUp' ? -1 : 1);
+    if (from < 0 || to < 0 || to >= keys.length) {
+        announcement.value = `${item.label} is already at the ${to < 0 ? 'top' : 'bottom'} of the rail`;
+        return;
+    }
+    const next = [...keys];
+    [next[from], next[to]] = [next[to]!, next[from]!];
+    drag.settle(() => rail.setOrder(next), null);
+    announcement.value = describePosition(item.label, item.key, next);
+    void nextTick(() => {
+        itemElement(item.key)?.querySelector<HTMLElement>('button, [tabindex]:not([tabindex="-1"])')?.focus();
+    });
+}
+
+function onItemContextMenu(event: MouseEvent): void {
+    // A touch long press starts a drag rather than the browser menu.
+    if (drag.state.value) event.preventDefault();
+}
+
+const pluginPageIds = computed(() => new Set(projectedPages.value.filter((page) => page.pluginId).map((page) => page.id)));
+/** The library is selected while it, or a plugin opened from it and not pinned, owns the sidebar. */
+function isActive(item: RailItem): boolean {
+    if (item.kind === 'home') return activeRailItem.value === DEFAULT_PAGE_ID;
+    if (item.kind === 'dashboard') return activeRailItem.value === DASHBOARD_RAIL_ID;
+    if (item.kind !== 'page') return false;
+    const active = activeRailItem.value;
+    if (active === item.page.id) return true;
+    return !!active && item.page.id === LIBRARY_PAGE_ID && pluginPageIds.value.has(active) && !rail.pins.value.includes(active);
+}
+
+function activateItem(item: RailItem): void {
+    if (item.kind === 'dashboard') emit('toggle-dashboard');
+    else if (item.kind === 'home') void handlePageSelect(DEFAULT_PAGE_ID);
+    else if (item.kind === 'page') void handlePageSelect(item.page.id);
+}
+
 async function handlePageSelect(pageId: string) {
     // If selecting home, ensure we navigate to root if not already there
     if (pageId === DEFAULT_PAGE_ID) {
@@ -524,9 +692,75 @@ const emit = defineEmits<{
 </script>
 
 <style scoped>
+.rail-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+    padding-inline: 0;
+    list-style: none;
+}
+.rail-bottom {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    width: 63.5px;
+    padding: 0 4px calc(16px + env(safe-area-inset-bottom));
+}
+.rail-bottom > .rail-list {
+    width: 100%;
+}
+.rail-item {
+    display: flex;
+    justify-content: center;
+    touch-action: pan-y;
+    -webkit-touch-callout: none;
+    user-select: none;
+}
+/* A footer part with nothing to show (for example no auth adapter). */
+.rail-item:not(:has(button, a, [tabindex])) {
+    display: none;
+}
+.rail-is-dragging .rail-item {
+    transition: transform var(--app-motion-duration-fast, 160ms) var(--app-motion-easing-standard, cubic-bezier(0.2, 0, 0, 1));
+}
+.rail-is-dragging,
+.rail-is-dragging * {
+    cursor: grabbing;
+}
+.rail-drop-slot {
+    position: absolute;
+    box-sizing: border-box;
+    color: var(--md-on-surface);
+    z-index: 2;
+    border: var(--md-border-width, 1px) dashed var(--md-primary);
+    border-radius: var(--md-border-radius-small, var(--md-border-radius, 10px));
+    background: color-mix(in srgb, var(--md-primary) 10%, transparent);
+    pointer-events: none;
+}
+:global(.rail-drag-ghost) {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    border: var(--md-border-width, 1px) solid var(--md-border-color);
+    background: var(--md-surface);
+    color: var(--md-on-surface);
+    box-shadow: 0 8px 24px color-mix(in srgb, var(--md-on-surface) 22%, transparent);
+    opacity: 0.94;
+}
+@media (prefers-reduced-motion: reduce) {
+    .rail-is-dragging .rail-item {
+        transition: none;
+    }
+}
 /* Keep the footer anchored before client-only controls finish mounting. */
 .sidebar-bottom-section {
     margin-top: auto;
     flex-shrink: 0;
+    max-height: 50%;
+    overflow-y: auto;
+    overscroll-behavior: contain;
 }
 </style>

@@ -90,6 +90,10 @@ export interface PackageV2PluginDescriptor extends PluginDescriptorBase {
         readonly path: string;
         readonly mediaType: 'image/png' | 'image/webp';
     };
+    /** Host-bundled Lucide icon (`lucide:<name>`); rendered in the theme's text color. */
+    readonly iconName?: string;
+    /** Author-declared plugin library category; absent means Other. */
+    readonly libraryCategory?: 'design' | 'data' | 'developer' | 'text' | 'utilities' | 'business' | 'social' | 'other';
     /** Signed authority digest covered by the workspace review, when known. */
     readonly authoritySha256?: Sha256 | null;
     /**

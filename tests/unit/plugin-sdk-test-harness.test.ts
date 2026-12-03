@@ -915,6 +915,17 @@ describe('portable test host contracts', () => {
         ],
         ['a boolean value on a text field', [{ type: 'field.text', id: 'name', label: 'Name', value: true } as unknown as PortableUiNode]],
         ['a valid toggle', [{ type: 'field.toggle', id: 'on', label: 'On', value: true }]],
+        ['valid visual primitives', [
+            { type: 'field.color', id: 'c', label: 'C', value: '#f0', onChange: 'change' },
+            { type: 'field.range', id: 'r', label: 'R', min: 0, max: 10, step: 1, unit: 'px', value: '2' },
+            { type: 'swatch', color: '#3366CC', label: 'Base', textColor: '#ffffff' },
+            { type: 'gradient', label: 'G', angle: 90, stops: [{ color: '#ff0000' }, { color: '#0000ff', position: 100 }] },
+            { type: 'shadow', label: 'S', surface: 'dark', shadows: [{ x: 0, y: 4, blur: 12, spread: 0, color: '#000000', opacity: 0.2 }] },
+        ]],
+        ['a CSS string as a swatch color', [{ type: 'swatch', color: 'red;background:url(x)', label: 'x' }]],
+        ['a negative shadow blur', [{ type: 'shadow', label: 'S', shadows: [{ x: 0, y: 0, blur: -1, spread: 0, color: '#000000' }] }]],
+        ['a one-stop gradient', [{ type: 'gradient', label: 'G', angle: 0, stops: [{ color: '#000000' }] }]],
+        ['an empty range track', [{ type: 'field.range', id: 'r', label: 'R', min: 1, max: 1 }]],
     ];
 
     it.each(agreementCases)('agrees with production validation on %s', (_label, nodes) => {

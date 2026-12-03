@@ -547,8 +547,11 @@ import {
     useCommandPalette,
 } from '~/composables/search/useCommandPalette';
 import { useCommandPaletteShortcut } from '~/composables/search/useCommandPaletteShortcut';
+import { useRailLayout } from '~/composables/sidebar/useRailLayout';
+import { sidebarPluginPages } from '~/composables/sidebar/useActiveSidebarPage';
 import { createPaletteHostContext } from '~/core/search/command-palette/host-context';
 import { registerCorePaletteSources } from '~/core/search/command-palette/sources/register-core';
+import { SIDEBAR_PLUGIN_SOURCE_ID } from '~/core/search/command-palette/sources/sidebar-plugin-source';
 import { setWorkspaceTabPaletteProvider } from '~/core/search/command-palette/sources/workspace-tab-source';
 import {
     useSystemPromptsModal,
@@ -2337,6 +2340,7 @@ const {
     close: closeCommandPalette,
     getCoordinator: getPaletteCoordinator,
 } = useCommandPalette();
+const paletteRailLayout = useRailLayout();
 useCommandPaletteShortcut();
 // Kept-alive routes retain their watchers. Only the visible shell may render
 // the shared palette, otherwise a route redirect can open multiple dialogs.
@@ -2363,6 +2367,12 @@ let disposeWorkspaceResourceNavigation: (() => void) | null = null;
 let disposeSidebarLayout: (() => void) | null = null;
 let disposeCorePaletteCommands: (() => void) | null = null;
 let paletteHostActive = false;
+
+watch(sidebarPluginPages, () => {
+    if (paletteHostActive) {
+        void getPaletteCoordinator()?.refreshSources([SIDEBAR_PLUGIN_SOURCE_ID]);
+    }
+});
 
 watch(
     () =>
@@ -2458,6 +2468,7 @@ function activatePaletteHost(consumeDeepLink = true) {
     disposePaletteHostContext?.();
     disposePaletteHostContext = setPaletteHostContext(
         createPaletteHostContext({
+            rail: paletteRailLayout,
             expandSidebar,
             activateDefaultSidebarPage: () =>
                 sideNavExpandedRef.value?.activateDefaultPage?.(),

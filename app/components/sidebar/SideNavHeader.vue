@@ -2,37 +2,14 @@
     <div id="side-nav-content-header" class="side-nav-content-header pt-2 pb-2">
         <div class="flex w-full items-center gap-2">
             <div class="relative flex-1">
-                <UInput
-                    id="sidebar-search"
-                    ref="searchInputWrapper"
+                <SidebarSearchField
+                    ref="searchField"
                     v-model="sidebarQuery"
-                    v-bind="searchInputProps"
-                    name="sidebar-search"
+                    input-id="sidebar-search"
+                    placeholder="Filter by title…"
                     aria-label="Filter sidebar by title"
-                    class="w-full"
-                    @keydown.escape.prevent.stop="onEscapeClear"
                     @keydown.enter.prevent="searchEverything"
-                >
-                    <template #trailing>
-                        <UButton
-                            v-if="sidebarQuery.length > 0"
-                            v-bind="searchClearButtonProps"
-                            class="flex items-center justify-center p-0"
-                            aria-label="Clear input"
-                            @click="sidebarQuery = ''"
-                        />
-                        <button
-                            v-else-if="!isMobile"
-                            type="button"
-                            class="inline-flex items-center justify-center h-5 px-1.5 rounded-[var(--md-border-radius-small,0.375rem)] border-[length:var(--md-border-width)] border-[color:var(--md-border-color)] bg-[color:var(--md-surface-variant)] text-[10px] leading-none font-medium text-[color:var(--md-on-surface-variant)] select-none font-[system-ui,ui-sans-serif,sans-serif] transition-colors hover:border-[color:var(--md-primary)] hover:text-[color:var(--md-primary)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--md-primary)]/40"
-                            :title="`Search everything (${searchShortcutLabel})`"
-                            aria-label="Open command palette"
-                            @click="openCommandPalette"
-                        >
-                            {{ searchShortcutLabel }}
-                        </button>
-                    </template>
-                </UInput>
+                />
             </div>
         </div>
         <!-- The filter matches titles instantly; message and document text lives in the palette. -->
@@ -120,14 +97,12 @@
 import { ref, computed, watch, defineAsyncComponent } from 'vue';
 import { useProjectsCrud } from '~/composables/projects/useProjectsCrud';
 import { useCommandPalette } from '~/composables/search/useCommandPalette';
-import { useThemeOverrides } from '~/composables/useThemeResolver';
 import { useSidebarThemeProps } from '~/composables/sidebar/useSidebarThemeProps';
 import { createSidebarModalProps } from '~/components/sidebar/modalProps';
 import { useIcon } from '~/composables/useIcon';
-import { formatShortcut } from '~/utils/keyboard-shortcuts';
-import { isMobile } from '~/state/global';
 const SidebarAddToProjectModal = defineAsyncComponent(() => import('./SidebarAddToProjectModal.vue'));
 const SidebarCreateProjectModal = defineAsyncComponent(() => import('./SidebarCreateProjectModal.vue'));
+import SidebarSearchField from '~/components/sidebar/SidebarSearchField.vue';
 import SidebarRenameEntityModal from '~/components/sidebar/SidebarRenameEntityModal.vue';
 import SidebarRenameProjectModal from '~/components/sidebar/SidebarRenameProjectModal.vue';
 import type { Project } from '~/db';
@@ -154,7 +129,6 @@ const iconEdit = useIcon('ui.edit');
 const iconFolder = useIcon('sidebar.folder');
 const iconLoading = useIcon('ui.loading');
 const iconSearch = useIcon('sidebar.search');
-const iconClose = useIcon('ui.close');
 
 const props = defineProps<{
     sidebarQuery: string;
@@ -184,77 +158,24 @@ const { createProject: createProjectCrud, renameProject: renameProjectCrud } =
     useProjectsCrud();
 
 // Theme overrides for interactive elements
-const searchInputOverrides = useThemeOverrides({
-    component: 'input',
-    context: 'sidebar',
-    identifier: 'sidebar.search',
-    isNuxtUI: true,
-});
 
-const searchClearButtonOverrides = useThemeOverrides({
-    component: 'button',
-    context: 'sidebar',
-    identifier: 'sidebar.search-clear',
-    isNuxtUI: true,
-});
 
-const searchInputProps = computed(() => {
-    // Merge theme UI with component-specific UI
-    const themeUi = (searchInputOverrides.value as any)?.ui || {};
-    const componentUi = {
-        base: 'rounded-[var(--md-border-radius-small,var(--md-border-radius,0.75rem))] border-[length:var(--md-border-width)] border-[color:var(--md-border-color)] bg-[color:var(--md-surface)] shadow-[0_1px_2px_rgba(15,23,42,0.04)] placeholder:text-[color:var(--md-on-surface-variant)]/70 focus:border-[color:var(--md-primary)]/35 focus:ring-2 focus:ring-[color:var(--md-primary)]/10',
-        trailing: 'pr-1.5 gap-0',
-    };
-    const mergedUi = { ...componentUi, ...themeUi };
-
-    return {
-        leadingIcon: iconSearch.value,
-        size: 'md' as const,
-        variant: 'outline' as const,
-        ...(searchInputOverrides.value as any),
-        // Slot provides trailing content; don't also enable empty trailing-icon chrome.
-        trailingIcon: undefined,
-        placeholder: 'Filter by title…',
-        ui: mergedUi,
-    };
-});
 
 const commandPalette = useCommandPalette();
-const openCommandPalette = commandPalette.open;
 function searchEverything() {
     const text = sidebarQuery.value.trim();
     commandPalette.open();
     if (text) commandPalette.query.value = text;
 }
 
-const searchShortcutLabel = computed(() =>
-    import.meta.client ? formatShortcut('k') : '⌘K'
-);
 
-const searchClearButtonProps = computed(() => {
-    return {
-        color: 'neutral' as const,
-        variant: 'subtle' as const,
-        size: 'xs' as const,
-        icon: iconClose.value,
-        ...(searchClearButtonOverrides.value as any),
-    };
-});
 
 const { projectSelect: sidebarProjectSelectProps, formField: sidebarFormFieldProps } = useSidebarThemeProps();
 
 // Direct focus support for external callers
-const searchInputWrapper = ref<any | null>(null);
+const searchField = ref<{ focus: () => boolean } | null>(null);
 function focusSearchInput() {
-    // Access underlying input inside UInput component
-    const root: HTMLElement | null = (searchInputWrapper.value?.$el ||
-        searchInputWrapper.value) as HTMLElement | null;
-    if (!root) return false;
-    const input = root.querySelector('input') as HTMLInputElement | null;
-    if (!input) return false;
-    input.focus();
-    input.select?.();
-    return true;
+    return searchField.value?.focus() ?? false;
 }
 defineExpose({ focusSearchInput });
 
@@ -263,9 +184,6 @@ const sidebarQuery = computed({
     set: (value) => emit('update:sidebarQuery', value),
 });
 
-function onEscapeClear() {
-    if (sidebarQuery.value) sidebarQuery.value = '';
-}
 
 // ----- Actions: menu, rename, delete -----
 const showRenameModal = ref(false);

@@ -157,13 +157,15 @@ function scheduleCoordinatorIdleDispose(): void {
 
 function applySnapshot(snapshot: PaletteCoordinatorSnapshot): void {
     const previousActive = activeResult.value;
-    results.value = snapshot.results;
+    // Keep the last list and preview painted during the debounce. Workspace
+    // invalidation emits a settled empty snapshot, which clears both immediately.
+    if (!snapshot.loading || snapshot.results.length) results.value = snapshot.results;
     statuses.value = snapshot.statuses;
     parsedCategoryId.value = snapshot.categoryId;
     loading.value = snapshot.loading;
     if (
         pointerArmedKey.value &&
-        !snapshot.results.some((result) => result.key === pointerArmedKey.value)
+        !results.value.some((result) => result.key === pointerArmedKey.value)
     ) {
         pointerArmedKey.value = null;
         if (hoverLock.value === 'pointer') hoverLock.value = 'keyboard';
@@ -278,9 +280,20 @@ const activeResult = computed<PaletteResult | null>(() => {
     return flatResults.value.find((result) => result.key === key) ?? null;
 });
 
-const secondaryActions = computed<readonly PaletteAction[]>(
-    () => activeResult.value?.secondaryActions ?? []
-);
+const secondaryActions = computed<readonly PaletteAction[]>(() => {
+    const result = activeResult.value;
+    const actions = result?.secondaryActions ?? [];
+    const target = result?.primaryAction.target;
+    if (target?.kind !== 'sidebar-plugin' || !hostContext?.setSidebarPluginPinned) return actions;
+    const pinned = hostContext.isSidebarPluginPinned?.(target.pageId) ?? false;
+    return [{
+        id: `sidebar-pin:${target.pageId}`,
+        label: pinned ? 'Unpin from sidebar' : 'Pin to sidebar',
+        icon: pinned ? 'i-lucide-pin-off' : 'i-lucide-pin',
+        target: { kind: 'sidebar-plugin', pageId: target.pageId, pinned: !pinned },
+        closeOnSuccess: false,
+    }, ...actions];
+});
 
 const failedStatuses = computed(() =>
     statuses.value.filter((status) => status.state === 'error')
@@ -484,6 +497,8 @@ async function runAction(
     sourceId?: string,
     expectedPluginGeneration?: number
 ): Promise<void> {
+    // Rows from the previous query can still be painted while the next search runs.
+    if (loading.value) return;
     if (!hostContext) {
         errorMessage.value = 'Navigation is unavailable right now.';
         return;

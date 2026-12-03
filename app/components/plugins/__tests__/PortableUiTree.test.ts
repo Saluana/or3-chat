@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mount } from '@vue/test-utils';
+import { flushPromises, mount } from '@vue/test-utils';
 import { defineComponent, nextTick } from 'vue';
 import PortableUiTree from '../PortableUiTree.vue';
 import type { PortableUiNode } from '~~/shared/plugins/isolation/ui-primitives';
@@ -516,5 +516,74 @@ describe('PortableUiTree host renderer (4.5)', () => {
         const buttons = wrapper.findAll('button');
         expect(buttons[0]!.attributes('disabled')).toBeUndefined();
         expect(buttons[1]!.attributes('disabled')).toBeDefined();
+    });
+});
+
+describe('PortableUiTree visual primitives (or3-portable-visual-v1)', () => {
+    it('keeps the picker and hex field in step and raises the live action while dragging', async () => {
+        vi.useFakeTimers();
+        const wrapper = mountTree([{ type: 'field.color', id: 'start', label: 'Start color', value: '#ff0000', onChange: 'change' }]);
+        const picker = wrapper.find('input[type="color"]');
+        expect(picker.attributes('aria-label')).toBe('Pick Start color');
+        expect((picker.element as HTMLInputElement).value).toBe('#ff0000');
+
+        await picker.setValue('#00ff00');
+        await picker.setValue('#0000ff');
+        expect((wrapper.find('input[data-portable-field="start"]').element as HTMLInputElement).value).toBe('#0000ff');
+        await vi.advanceTimersByTimeAsync(40);
+        // Throttled, not debounced: one action carrying the latest value.
+        expect(wrapper.emitted('ui-event')).toEqual([[{ kind: 'action', action: 'change', values: { start: '#0000ff' } }]]);
+
+        // An unfinished hex keeps the last valid color in the picker.
+        await wrapper.find('input[data-portable-field="start"]').setValue('#00f0');
+        expect((wrapper.find('input[type="color"]').element as HTMLInputElement).value).toBe('#0000ff');
+        await wrapper.find('input[data-portable-field="start"]').setValue('#0f0');
+        expect((wrapper.find('input[type="color"]').element as HTMLInputElement).value).toBe('#00ff00');
+    });
+
+    it('pairs a slider with an exact number and clamps only the slider', async () => {
+        const wrapper = mountTree([{ type: 'field.range', id: 'blur', label: 'Blur', min: 0, max: 100, step: 1, unit: 'px', value: '12' }]);
+        const slider = wrapper.find('input[type="range"]');
+        expect(slider.attributes('aria-label')).toBe('Blur');
+        await slider.setValue('40');
+        expect((wrapper.find('input[data-portable-field="blur"]').element as HTMLInputElement).value).toBe('40');
+        await wrapper.find('input[data-portable-field="blur"]').setValue('240');
+        expect((wrapper.find('input[type="range"]').element as HTMLInputElement).value).toBe('100');
+    });
+
+    it('paints previews from validated values only', () => {
+        const wrapper = mountTree([
+            { type: 'gradient', label: 'Red to blue', angle: 90, stops: [{ color: '#ff0000' }, { color: '#0000ff' }] },
+            { type: 'shadow', label: 'Example card', surface: 'dark', shadows: [{ x: 0, y: 4, blur: 12, spread: 0, color: '#000000', opacity: 0.25 }] },
+            { type: 'swatch', color: '#ffffff', label: 'Sample', textColor: '#000000' },
+        ]);
+        const gradient = wrapper.find('[data-portable-gradient]');
+        expect(gradient.attributes('role')).toBe('img');
+        expect(gradient.attributes('aria-label')).toBe('Red to blue');
+        // The DOM normalizes hex to rgb(); the browser E2E checks computed styles.
+        expect(gradient.attributes('style')).toContain('linear-gradient(90deg, rgb(255, 0, 0), rgb(0, 0, 255))');
+        expect(wrapper.find('[data-portable-shadow-card]').attributes('style')).toContain('box-shadow: rgba(0, 0, 0, 0.25) 0px 4px 12px');
+        expect(wrapper.find('.portable-shadow-stage').attributes('data-surface')).toBe('dark');
+        expect(wrapper.find('[data-portable-sample]').text()).toContain('Sample');
+    });
+
+    it('copies a result or swatch with visible feedback', async () => {
+        const writeText = vi.fn().mockResolvedValue(undefined);
+        vi.stubGlobal('navigator', { clipboard: { writeText } });
+        const wrapper = mountTree([
+            { type: 'result', label: 'CSS declaration', text: 'box-shadow: 0 1px #000;' },
+            { type: 'swatch', color: '#3366cc', label: 'Base' },
+        ]);
+        await wrapper.find('[role="group"] button').trigger('click');
+        await flushPromises();
+        expect(writeText).toHaveBeenCalledWith('box-shadow: 0 1px #000;');
+        expect(wrapper.find('[role="group"] button').text()).toBe('Copied');
+
+        await wrapper.find('button.portable-swatch').trigger('click');
+        await flushPromises();
+        expect(writeText).toHaveBeenLastCalledWith('#3366cc');
+        expect(wrapper.find('button.portable-swatch').text()).toContain('Copied');
+        expect(wrapper.find('[role="group"] button').text()).toBe('Copy');
+        vi.unstubAllGlobals();
     });
 });

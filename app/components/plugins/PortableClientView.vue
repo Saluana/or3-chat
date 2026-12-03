@@ -60,6 +60,7 @@ const activations = usePortableActivations();
 const hostActions = usePortableHostActions();
 const activation = computed(() => activations.get(props.pluginId) ?? null);
 const busy = ref(false);
+const liveUpdating = ref(false);
 
 /** Draft ownership follows the runtime source rather than the mounted view. */
 const emptyDraft = { values: {}, dirty: new Set<string>() };
@@ -69,7 +70,7 @@ const fieldDraft = computed(() => {
         ? getPortableClientDraft(props.pluginId, workspaceId, props.surface ?? 'default')
         : emptyDraft;
 });
-const fieldStore = computed(() => fieldDraft.value.values);
+const fieldStore = computed<Record<string, string | boolean>>(() => fieldDraft.value.values);
 const treeRef = ref<{ replaceValues: (values: Record<string, string | boolean>) => void } | null>(
     null
 );
@@ -605,7 +606,7 @@ async function openHostDocument(documentId: string): Promise<void> {
     }
 }
 
-async function forwardUiEvent(payload: PortableUiEvent): Promise<void> {
+async function forwardUiEvent(payload: PortableUiEvent, liveField?: true): Promise<void> {
     // The retained tree is display-only until the new activation renders its
     // own view. Never send an old control into a replacement session.
     if (!activation.value?.view) return;
@@ -648,6 +649,8 @@ async function forwardUiEvent(payload: PortableUiEvent): Promise<void> {
         packageDigest: current.packageDigest,
         generation: current.generation,
     };
+    const fieldsAtDispatch = liveField ? { ...fieldStore.value } : null;
+    liveUpdating.value = liveField === true;
     busy.value = true;
     try {
         const response = await invokePortableUiEvent(pluginId, {
@@ -665,7 +668,14 @@ async function forwardUiEvent(payload: PortableUiEvent): Promise<void> {
         if (outcome.ok === false || outcome.result?.ok === false) {
             throw new Error(outcome.message ?? outcome.result?.message ?? 'The plugin could not complete this action.');
         }
-        applyFieldReplacement(response);
+        if (fieldsAtDispatch) {
+            const replacement = readFieldReplacement(response);
+            if (replacement) {
+                // A slow reply must not overwrite edits made after dispatch.
+                treeRef.value?.replaceValues(Object.fromEntries(Object.entries(replacement)
+                    .filter(([id]) => fieldStore.value[id] === fieldsAtDispatch[id])));
+            }
+        } else applyFieldReplacement(response);
         if (props.surface === 'sidebar' && payload.action.startsWith('navigation.open:')) {
             await openPortablePane(props.pluginId);
         }
@@ -677,6 +687,7 @@ async function forwardUiEvent(payload: PortableUiEvent): Promise<void> {
             color: 'error',
         });
     } finally {
+        liveUpdating.value = false;
         busy.value = false;
     }
 }
@@ -802,6 +813,8 @@ async function forwardUiEvent(payload: PortableUiEvent): Promise<void> {
                 :store="fieldStore"
                 :retained-dirty-keys="fieldDraft.dirty"
                 :disabled="locked || !activation.view"
+                :on-live-field="(payload) => forwardUiEvent(payload, true)"
+                :live-updating="liveUpdating && activation.status === 'active' && !!activation.view"
                 @ui-event="forwardUiEvent"
             />
             </div>

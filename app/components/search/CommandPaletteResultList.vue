@@ -128,7 +128,7 @@
                             >↵</span>
                         </span>
                     </template>
-                    <UIcon v-if="!['command', 'tab', 'setting', 'dashboard'].includes(row.result.categoryId)" :name="chevronIcon" class="h-4 w-4 shrink-0 text-[color:var(--md-on-surface-variant)] sm:hidden" aria-hidden="true" />
+                    <UIcon v-if="!['command', 'tab', 'setting', 'dashboard', 'plugin'].includes(row.result.categoryId)" :name="chevronIcon" class="h-4 w-4 shrink-0 text-[color:var(--md-on-surface-variant)] sm:hidden" aria-hidden="true" />
                 </li>
             </template>
         </ul>

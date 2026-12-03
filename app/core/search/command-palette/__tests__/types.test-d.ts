@@ -44,6 +44,7 @@ describe('palette domain type contracts', () => {
             | 'dashboard'
             | 'image'
             | 'workspace-tab'
+            | 'sidebar-plugin'
             | 'command'
         >();
     });

@@ -6,6 +6,19 @@ import type {
     PackageV2PluginDescriptor,
 } from './runtime-descriptor';
 
+/** Host-bundled Lucide icon named by a V2 manifest, such as `lucide:braces`. */
+export const PLUGIN_ICON_NAME_PATTERN = /^lucide:[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+/**
+ * Plugin library categories a V2 manifest may declare as `libraryCategory`.
+ * These group installed plugins in the workspace picker only; marketplace
+ * listings keep their own `category`. Undeclared plugins appear under Other.
+ */
+export const PLUGIN_LIBRARY_CATEGORIES = [
+    'design', 'data', 'developer', 'text', 'utilities', 'business', 'social', 'other',
+] as const;
+export type PluginLibraryCategory = (typeof PLUGIN_LIBRARY_CATEGORIES)[number];
+
 const Sha256Schema = z.string().regex(/^sha256-[a-f0-9]{64}$/);
 
 const BundledArtifactSchema = z
@@ -77,6 +90,8 @@ const PackageDescriptorSchema = z
             })
             .strict()
             .optional(),
+        iconName: z.string().regex(PLUGIN_ICON_NAME_PATTERN).optional(),
+        libraryCategory: z.enum(PLUGIN_LIBRARY_CATEGORIES).optional(),
         authoritySha256: Sha256Schema.nullable().optional(),
         workspaceId: z.string().min(1),
         policyRevision: z.string().min(1),
