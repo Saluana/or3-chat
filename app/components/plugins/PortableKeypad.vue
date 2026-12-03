@@ -52,6 +52,7 @@ function insert(text: string, continues: boolean, pairParenthesis = false) {
     let end = input.value?.selectionEnd ?? start;
     if (submitted.value !== undefined && !props.node.error) {
         value = continues ? props.node.result : '';
+        if (value.startsWith('-')) value = '(' + value + ')';
         start = end = value.length;
     }
     if (text === ')' && start === end && value[start] === ')') {

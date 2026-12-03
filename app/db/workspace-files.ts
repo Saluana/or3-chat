@@ -90,7 +90,7 @@ async function notify(post: Post, events: readonly PluginFileLifecycle[] = []): 
 
 /** Atomically establish ownership without renaming an existing catalog entry. */
 export async function catalogWorkspaceFile(scope: WorkspaceOperationScope, hash: string,
-    options: { text?: ExtractedText; restore?: boolean; expected?: Post; recordingDurationMs?: number } = {}) {
+    options: { text?: ExtractedText; restore?: boolean; expected?: Post; recordingDurationMs?: number } = {}): Promise<{ post: Post; duplicate: boolean; restored: boolean }> {
     scope.assertCurrent('write');
     const id = workspaceFileId(hash);
     const meta = await scope.db.file_meta.get(hash);
@@ -144,6 +144,11 @@ export async function catalogWorkspaceFile(scope: WorkspaceOperationScope, hash:
         scope.assertCurrent('write');
         return { post, duplicate: !!existing, restored, committed: true };
     });
+    // An ordinary import may have won the first insert. Apply the recorder's
+    // metadata to that exact revision through the usual policy and write checks.
+    if (!result.committed && markingRecording && workspaceItemMetadata(result.post.meta)?.recording_duration_ms === undefined) {
+        return catalogWorkspaceFile(scope, hash, { expected: result.post, recordingDurationMs: options.recordingDurationMs });
+    }
     await notifyFileRefChanges(referenceChanges);
     await notify(result.post, result.committed ? [event] : []);
     scope.assertCurrent();
