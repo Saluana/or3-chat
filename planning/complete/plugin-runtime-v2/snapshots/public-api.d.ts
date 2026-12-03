@@ -2864,8 +2864,10 @@ export interface SidebarPageDef {
     onActivate?: (ctx: SidebarActivateContext) => void | Promise<void>;
     /** Optional deactivation hook called when page becomes inactive */
     onDeactivate?: (ctx: SidebarActivateContext) => void | Promise<void>;
-    /** Optional plugin id used for workspace policy lookup. */
+    /** Optional plugin id used for workspace policy lookup. Plugin pages live in the plugin library until pinned. */
     pluginId?: string;
+    /** Plugin library category declared by the plugin's manifest; absent means Other. */
+    libraryCategory?: string;
     /** Optional access policy for this page. */
     access?: PluginGatePolicy;
 }
