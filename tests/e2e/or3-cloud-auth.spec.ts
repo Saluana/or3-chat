@@ -168,6 +168,19 @@ if (process.env.OR3_WORKSPACE_CLOUD_E2E === 'true') {
                 username: process.env.OR3_ADMIN_USERNAME, password: process.env.OR3_ADMIN_PASSWORD,
             } });
             expect(adminLogin.ok()).toBe(true);
+            // The dashboard workspace-admin path must call upsertExistingMember,
+            // not the instance-admin provisioning path.
+            const owner = (await (await page.request.get('/api/auth/session')).json()).session;
+            const grant = await page.request.post('/api/admin/admin-users/grant', {
+                headers: adminHeaders, data: { userId: owner.user.id },
+            });
+            expect(grant.ok(), await grant.text()).toBe(true);
+            expect((await page.request.post('/api/admin/auth/logout', { headers: adminHeaders })).ok()).toBe(true);
+            const ownerSwitch = await page.request.post('/api/workspaces/active', { headers, data: { id: workspaceId } });
+            expect(ownerSwitch.ok(), await ownerSwitch.text()).toBe(true);
+            expect(await (await page.request.get('/api/admin/auth/session')).json()).toMatchObject({
+                authenticated: true, kind: 'workspace_admin', workspace: { id: workspaceId },
+            });
             const admitted = await page.request.post('/api/admin/workspace/members/upsert', { headers: adminHeaders, data: {
                 workspaceId, provider: 'basic-auth', emailOrProviderId: memberSession.session.providerUserId, role: 'viewer',
             } });

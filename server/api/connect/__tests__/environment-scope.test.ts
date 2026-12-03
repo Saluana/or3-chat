@@ -162,7 +162,9 @@ describe('Connect environment workspace scope', () => {
             accountId: 'user-one',
             workspaceId: 'workspace-a',
         });
-        getHeaderMock.mockReset().mockReturnValue(`Bearer ${controlToken}`);
+        getHeaderMock.mockReset().mockImplementation((_event, name) =>
+            name === 'authorization' ? `Bearer ${controlToken}` : undefined
+        );
     });
 
     it('lists only the authenticated active workspace and labels the response', async () => {
@@ -293,6 +295,17 @@ describe('Connect environment workspace scope', () => {
             'lifecycle-claim-token',
             expect.any(Number)
         );
+    });
+
+    it.each([revokeHandler, removeHandler])('refuses oversized revocation envelopes before reading the body', async getHandler => {
+        getHeaderMock.mockImplementation((_event, name) => {
+            if (name === 'authorization') return `Bearer ${controlToken}`;
+            if (name === 'content-length') return '100000';
+        });
+        const handler = await getHandler();
+        await expect(handler(event)).rejects.toMatchObject({ statusCode: 413 });
+        expect(readBodyMock).not.toHaveBeenCalled();
+        expect(beginEnvironmentRevocationMock).not.toHaveBeenCalled();
     });
 
     it('cannot resolve or revoke a token under a different workspace', async () => {

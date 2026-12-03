@@ -15,7 +15,7 @@ import { assertDeploymentIdentity, DEPLOYMENT_ENV_KEYS, isVersion } from '../dep
 import { backupDirectory, deploymentPaths } from '../deployment/paths';
 import { lifecycleFaults } from '../lifecycle-faults';
 import { fileExists, readText, sha256File, writeSecure } from '../util/fs';
-import { remoteSource } from './remote';
+import { isSupportedS3BackupVersion, remoteSource } from './remote';
 import { backupHasVaultCoverage } from './vault';
 import { readAuthenticatedBackupConfig } from './config';
 
@@ -333,7 +333,7 @@ export async function readManifest(backupPath: string, authenticatedForDirectory
         !/^[a-f0-9]{64}$/.test(remote.sha256) || !/^[a-f0-9]{64}$/.test(remote.inventorySha256) ||
         !Number.isSafeInteger(remote.bytes) || remote.bytes < 1 || !Number.isSafeInteger(remote.objectCount) || remote.objectCount < 0 || remote.objectCount > 100_000 ||
         !Number.isSafeInteger(remote.payloadBytes) || remote.payloadBytes < 0 || remote.payloadBytes > remote.objectCount * 2 ** 30 ||
-        remote.providerVersion !== '0.0.15' || remote.kind === 's3-reference-v1' && (remote.bytes > 64 * 1024 * 1024 || remote.inventorySha256 !== remote.sha256)) {
+        !isSupportedS3BackupVersion(remote.providerVersion) || remote.kind === 's3-reference-v1' && (remote.bytes > 64 * 1024 * 1024 || remote.inventorySha256 !== remote.sha256)) {
       throw new Error(`Invalid backup manifest for ${manifest.backupId}: invalid S3 remote snapshot.`);
     }
     const source = remoteSource(config);

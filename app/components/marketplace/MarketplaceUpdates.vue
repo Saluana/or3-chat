@@ -730,7 +730,7 @@ async function activate(entry: {
             </p>
         </div>
         <h3 class="text-sm font-medium">Updates awaiting approval</h3>
-        <div v-if="installed.loading.value" class="text-sm text-(--ui-text-muted)">Loading…</div>
+        <div v-if="installed.loading.value" class="or3-loading-delay text-sm text-(--ui-text-muted)">Loading…</div>
         <div v-else-if="candidates.length === 0" class="text-sm text-(--ui-text-muted)">
             No reviewed release is staged right now. Use “Check for updates” to look for a newer
             version.

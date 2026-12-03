@@ -246,10 +246,12 @@
                 </div>
 
                 <!-- Send / Stop Button -->
-                <div class="chat-input-bottom-controls-right">
+                <div class="chat-input-bottom-controls-right or3-view-stack">
+                    <Transition name="or3-fade" @before-leave="makeLeavingInert">
                     <UButton
                         class="chat-input-send-btn"
                         v-if="!streaming"
+                        key="send"
                         v-bind="sendButtonProps"
                         @click="handleSendClick"
                         :disabled="
@@ -269,6 +271,7 @@
                     <UButton
                         class="chat-input-stop-btn"
                         v-else
+                        key="stop"
                         v-bind="stopButtonProps"
                         @click="emit('stop-stream')"
                         type="button"
@@ -276,14 +279,17 @@
                     >
                         <UIcon :name="iconStop" class="w-4 h-4" />
                     </UButton>
+                    </Transition>
                 </div>
             </div>
         </div>
 
         <!-- Attachment Thumbnails (Images + Large Text Blocks) -->
-        <div
-            v-if="uploadedImages.length > 0 || largeTextBlocks.length > 0"
-            class="chat-input-attachments mx-3.5 mb-3.5 grid gap-3"
+        <TransitionGroup
+            tag="div"
+            name="or3-reveal"
+            class="chat-input-attachments relative mx-3.5 mb-3.5 grid gap-3"
+            @before-leave="holdLeavingAttachment"
         >
             <!-- Images -->
             <div
@@ -387,7 +393,7 @@
                     aria-label="Remove text block"
                 />
             </div>
-        </div>
+        </TransitionGroup>
 
         <!-- Drag and Drop Overlay -->
         <div
@@ -422,6 +428,7 @@
 </template>
 
 <script setup lang="ts">
+import { holdLeavingPosition, makeLeavingInert } from '~/utils/motion';
 import { policyString } from '~~/shared/config/operator-policy';
 import { useCachedViewActivity } from '~/composables/core/useCachedViewActivity';
 import { acceptsImageInput, findToolCapableAlternative, formatModelName, formatPerMillion } from '~/utils/modelCatalog';
@@ -836,7 +843,7 @@ const chatSettingsSurfaceProps = computed(() => isMobile.value ? {
     class: 'chat-input-settings-popover',
     content: { side: 'top' as const, collisionPadding: 16 },
     ui: {
-        content: 'data-[state=open]:animate-[fade-in_170ms_ease-out] data-[state=closed]:animate-[fade-out_120ms_ease-in] motion-reduce:data-[state=open]:animate-none motion-reduce:data-[state=closed]:animate-none',
+        content: 'data-[state=open]:animate-[fade-in_100ms_var(--ease-out)] data-[state=closed]:animate-[fade-out_100ms_var(--ease-out)] motion-reduce:data-[state=open]:animate-none motion-reduce:data-[state=closed]:animate-none',
     },
 });
 // A breakpoint change replaces the overlay and its focus scope.
@@ -1403,6 +1410,11 @@ watch(
     () => scheduleDraftCapture(props.tabId),
     { deep: true }
 );
+
+function holdLeavingAttachment(element: Element) {
+    if (uploadedImages.value.length || largeTextBlocks.value.length) holdLeavingPosition(element);
+    else makeLeavingInert(element);
+}
 
 const attachmentNameId = useId();
 const { imageAttachments, pdfAttachments } =

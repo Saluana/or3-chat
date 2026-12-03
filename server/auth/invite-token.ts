@@ -69,6 +69,16 @@ export function hashInviteToken(token: string): string {
     return createHash('sha256').update(token).digest('hex');
 }
 
+/** Carry an explicit API selection through sign-in without upgrading an ordinary invitation cookie. */
+export function resolveTeamInviteSelectionCookie(
+    token: string, secret: string, cookie: string | undefined, explicit: boolean,
+): string | undefined {
+    if (!explicit && !cookie?.startsWith('team.')) return;
+    const signature = createHmac('sha256', secret).update('or3:team-selection:').update(token).digest('base64url');
+    const selected = `team.${signature}.${token}`;
+    if (explicit || (cookie && safeEqual(cookie, selected))) return selected;
+}
+
 export function createInviteToken(payload: InviteTokenPayload, secret: string): string {
     const encodedPayload = base64UrlEncode(JSON.stringify(payload));
     const signature = signPart(encodedPayload, secret);

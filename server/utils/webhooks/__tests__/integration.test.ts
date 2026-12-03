@@ -16,7 +16,14 @@ const openDatabases = new Set<InstanceType<typeof Database>>();
 
 function createStore(): WebhookStore {
     testRuntimeConfig.value.sync.provider = 'webhook-integration';
-    registerAuthWorkspaceStore({ id: 'webhook-integration', create: () => ({ getWorkspaceRole: async () => 'member' }) as unknown as AuthWorkspaceStore });
+    registerAuthWorkspaceStore({
+        id: 'webhook-integration',
+        create: () => ({
+            // Older providers check only the active workspace in getWorkspaceRole.
+            getWorkspaceRole: async () => null,
+            listUserWorkspaces: async () => [{ id: 'ws-1', role: 'viewer', isActive: false }],
+        }) as unknown as AuthWorkspaceStore,
+    });
     const db = new Database(':memory:');
     openDatabases.add(db);
     return createSqliteWebhookStore({ database: db });
@@ -157,6 +164,49 @@ describe('webhook integration flow', () => {
         expect(fetchImpl).toHaveBeenCalledTimes(1);
 
         bridge.stop();
+    });
+
+    it('queues and delivers personal notifications only to their owner, including retries from older versions', async () => {
+        const store = createStore();
+        const owner = await createStoredWebhook(store, { events: ['notification.created'] });
+        const peer = await createStoredWebhook(store, {
+            user_id: 'user-2', url: 'https://example.com/peer', events: ['notification.created'],
+        });
+        const delivered: string[] = [];
+        const dispatcher = createWebhookDispatcher(store, {
+            rateLimitPerMinute: 10, deliveryTimeoutMs: 1_000, blockPrivateIps: false,
+            encryptionKey: 'test-encryption-key', maxRetryHours: 1,
+            fetchImpl: async url => { delivered.push(url); return new Response('ok'); },
+        });
+        const hooks = createHooks<{
+            'notify:action:push': (notification: Record<string, string>) => void;
+        }>();
+        const bridge = createWebhookEventBridge(store, dispatcher, { hooks } as never);
+        bridge.start();
+        try {
+            await hooks.callHook('notify:action:push', { id: 'n1', workspaceId: 'ws-1', userId: 'user-1' });
+            await hooks.callHook('notify:action:push', { id: 'n2', workspace_id: 'ws-1' });
+            const ownerLogs = await store.getDeliveryLogs(owner.id, 0);
+            expect.soft(ownerLogs).toHaveLength(1);
+            expect.soft(await store.getDeliveryLogs(peer.id, 0)).toEqual([]);
+
+            // An older host stamped the subscriber on the envelope, even when
+            // the notification inside the payload belonged to someone else.
+            const { id: _id, ...previous } = ownerLogs.find(log => JSON.parse(log.request_payload).data.id === 'n1')!;
+            const envelope = JSON.parse(previous.request_payload);
+            await store.createDeliveryLog({
+                ...previous, event_id: 'older-delivery', webhook_id: peer.id, attempt: 2,
+                request_payload: JSON.stringify({ ...envelope, user_id: peer.user_id }),
+            });
+            await dispatcher.claimAndProcess();
+
+            expect.soft(delivered).toEqual([owner.url]);
+            const oldLog = (await store.getDeliveryLogs(peer.id, 0)).find(log => log.event_id === 'older-delivery');
+            expect(oldLog?.status).toBe('cancelled');
+        } finally {
+            bridge.stop();
+            dispatcher.stop();
+        }
     });
 
     it('delivers curated and custom admin webhooks with workspace filtering and signatures', async () => {

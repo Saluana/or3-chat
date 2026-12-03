@@ -1,6 +1,7 @@
 import { createError, defineEventHandler, getQuery, type H3Event } from 'h3';
 import { readLimitedJsonBody } from '../../utils/security/limited-json-body';
 import { z } from 'zod';
+import { canReceiveWebhookPayload } from '../../utils/webhooks/payload';
 import {
     buildWebhookTestPingPayload,
     recalculateWebhookHealth,
@@ -85,13 +86,13 @@ export function createWebhookLogsHandler<TContext extends RouteContext>(
     return defineEventHandler(async (event) => {
         const context = await scope.resolveContext(event);
         const webhookId = requireWebhookId(event);
-        await scope.resolveWebhook(context, webhookId);
+        const webhook = await scope.resolveWebhook(context, webhookId);
 
         const since = resolveWebhookLogSince(getQuery(event).since);
         const logs = await context.store.getDeliveryLogs(webhookId, since);
 
         return {
-            logs,
+            logs: logs.filter(log => canReceiveWebhookPayload(webhook, log.event_type, log.request_payload)),
         };
     });
 }

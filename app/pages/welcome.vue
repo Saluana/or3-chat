@@ -8,11 +8,15 @@
             :error-message="access.errorMessage"
         />
         <LockPageShell v-else>
-            <component
-                :is="lockPageComponent"
-                :access-reason="access.reason === 'session-rate-limited' ? 'session-error' : access.reason"
-                :error-message="access.errorMessage"
-            />
+            <div class="or3-view-stack">
+                <Transition name="or3-reveal" appear @before-leave="makeLeavingInert">
+                    <component
+                        :is="lockPageComponent"
+                        :access-reason="access.reason === 'session-rate-limited' ? 'session-error' : access.reason"
+                        :error-message="access.errorMessage"
+                    />
+                </Transition>
+            </div>
         </LockPageShell>
         <template #fallback>
             <LockPageShell />
@@ -26,6 +30,7 @@ definePageMeta({
 });
 
 import { computed } from 'vue';
+import { makeLeavingInert } from '~/utils/motion';
 import { navigateTo, useRoute } from '#imports';
 import DefaultLockPage from '~/components/lock-page/DefaultLockPage.vue';
 import LockPageShell from '~/components/lock-page/LockPageShell.vue';

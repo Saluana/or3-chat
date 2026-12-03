@@ -43,6 +43,7 @@ export async function probeRunsCapabilities(
                 Authorization: `Bearer ${token}`,
             },
             cache: 'no-store',
+            redirect: 'error',
             signal: controller.signal,
         });
         if (!response.ok) return { sessions: false, events: false };

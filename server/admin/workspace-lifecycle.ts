@@ -1,6 +1,7 @@
 import { createError, getRouterParam, type H3Event } from 'h3';
 import type { withAdminJournal } from './activity/journal';
 import type { AdminRequestContext } from './context';
+import { invalidateSharedSessionCacheForIdentity } from '../auth/session';
 import { getWorkspaceAccessStore } from './stores/registry';
 
 export async function changeWorkspaceDeletion(
@@ -15,9 +16,12 @@ export async function changeWorkspaceDeletion(
     }
 
     const store = getWorkspaceAccessStore(event);
-    const mutate = () => action === 'delete'
-        ? store.softDeleteWorkspace({ workspaceId, deletedAt: Date.now() })
-        : store.restoreWorkspace({ workspaceId });
+    const mutate = async () => {
+        if (action === 'delete') await store.softDeleteWorkspace({ workspaceId, deletedAt: Date.now() });
+        else await store.restoreWorkspace({ workspaceId });
+        // Membership of every affected principal changes before hooks or journaling finish.
+        invalidateSharedSessionCacheForIdentity({});
+    };
 
     const actorId = () => context.principal.kind === 'super_admin'
         ? context.principal.username

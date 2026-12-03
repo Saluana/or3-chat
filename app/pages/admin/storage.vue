@@ -23,7 +23,7 @@
             <UAlert v-if="error" color="error" title="Storage accounting unavailable" :description="`${error} Usage is unknown, not zero.`">
                 <template #actions><UButton color="neutral" variant="soft" @click="load">Try again</UButton></template>
             </UAlert>
-            <div v-else-if="!data" class="h-24 animate-pulse rounded-[var(--md-border-radius)] bg-[var(--md-surface-container-highest)]" role="status" aria-label="Loading storage" />
+            <div v-else-if="!data" class="or3-loading-delay animate-pulse h-24 rounded-[var(--md-border-radius)] bg-[var(--md-surface-container-highest)]" role="status" aria-label="Loading storage" />
 
             <template v-if="data">
                 <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">

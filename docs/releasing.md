@@ -34,9 +34,10 @@ gate from compatibility checks and from image publication:
   tests, Cloud package contracts, and plugin compatibility checks. It does not
   gate development images.
 - **Development image** runs after **Core checks** on trusted `or3-cloud`
-  pushes and manual dispatches. It builds one image, smoke-tests the exact
-  digest, and only then advances `ghcr.io/saluana/or3-chat:dev-<arch>`. It
-  never publishes npm packages or stable tags. See [Updating OR3](cloud-updates.md).
+  pushes and manual dispatches. It builds one image and smoke-tests its exact
+  digest. All branches can reuse the development build cache. Only `or3-cloud`
+  exports new layers to that cache. After its smoke passes, the branch advances
+  `ghcr.io/saluana/or3-chat:dev-<arch>`. [Updating OR3](cloud-updates.md)
 
 If `or3-cloud` branch protection is enabled, require **Checks / Core checks**.
 Pull requests deliberately run the workflow even when a path filter would skip
@@ -268,12 +269,14 @@ in `packages/create-or3-chat/first-party-versions.json` are already available
 on npm:
 
 ```bash
-npm view or3-provider-basic-auth@0.0.21 version
-npm view or3-provider-sqlite@0.0.32 version
+npm view or3-provider-basic-auth@0.0.22 version
+npm view or3-provider-sqlite@0.0.33 version
 npm view or3-provider-fs@0.0.18 version
 ```
 
 Run the relevant provider qualification in its own repository before tagging.
+Manual runs qualify the selected revision. Push the matching `v<version>` tag
+to publish the provider tarball. The OpenClaw bridge uses `openclaw-v<version>`.
 The VPS operator never installs those packages; they are compiled into the
 image during this release.
 
@@ -287,8 +290,10 @@ unpublished provider output cannot replace this check.
 
 ## Release
 
-After the candidate workflow succeeds, push the matching tag at that exact
-commit:
+After qualification succeeds, confirm its commit is in the history of
+`or3-cloud` or the protected release branch used for that run. Push the
+matching tag at that exact commit while the candidate's Actions artifact is
+available. The candidate workflow retains it for 30 days.
 
 ```bash
 git tag v<version>
@@ -297,7 +302,8 @@ git push origin v<version>
 
 The `Release OR3 Cloud` workflow then:
 
-1. finds evidence whose version and source SHA exactly match the tag;
+1. downloads the receipt and tarball from the successful candidate workflow for
+   the tagged commit and verifies the receipt's workflow run ID, version and source SHA.
 2. re-hashes the tarball, resolves the candidate digest, and verifies the image
    revision/version labels;
 3. promotes the exact qualified application and dashboard-operator manifest
@@ -376,6 +382,11 @@ and the npm tarball integrity exactly match the receipt. If npm accepted the
 package but reads return 404/ETARGET, wait for propagation; do not republish,
 change source, or reuse the version.
 
+Promotion checks both stable image tags before writing either one. A matching
+digest can be reused. GitHub Container Registry must confirm a tag's manifest
+is missing before the workflow creates it. Failed reads or conflicting digests
+stop promotion.
+
 The public images and npm package are complete when **Publish exact npm package**
 succeeds. A later **Post-publication dashboard lifecycle verification** failure
 means the artifacts were published but deployment verification failed; fix it
@@ -420,7 +431,8 @@ npm deprecate 'create-or3-chat@<0.1.12' 'Use npx @or3/cloud init; the creator is
 
 - Candidate source validation runs `release:prepare -- --version <version> --registry` once in a clean worktree.
 - The candidate workflow succeeds before the release tag exists.
-- The tag and candidate receipt contain the same source SHA and version.
+- The successful qualification run retains its candidate artifact. Its receipt
+  records that run's ID and the tag's source SHA and version.
 - `npm pack --dry-run` contains only the Cloud CLI and deployment assets.
 - The exact default provider versions exist on npm.
 - Recent scheduled **Extended validation** results are healthy; use an on-demand

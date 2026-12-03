@@ -23,7 +23,7 @@
  * - No package bytes are fetched before the descriptor is verified.
  */
 
-import { defineAsyncComponent, h } from 'vue';
+import { defineAsyncComponent, h, watch } from 'vue';
 import { useRuntimeConfig } from '#imports';
 import type { PluginRuntimeManifestResponse } from '~~/shared/plugins/runtime-manifest';
 import type { PackageV2PluginDescriptor } from '~~/shared/plugins/runtime-descriptor';
@@ -47,6 +47,11 @@ export function packageIconUrl(descriptor: PackageV2PluginDescriptor): string | 
         packageDigest: descriptor.artifact.packageDigest,
         entryPath: descriptor.icon.path,
     });
+}
+
+/** The plugin's declared Lucide icon, or the host's generic plugin icon. */
+export function packageIconName(descriptor: PackageV2PluginDescriptor, fallback: string): string {
+    return descriptor.iconName ? `i-${descriptor.iconName.replace(':', '-')}` : fallback;
 }
 
 export function isPortableClientDescriptor(
@@ -94,7 +99,7 @@ export function createSurfacePage(
     return {
         id: 'surface',
         title: descriptor.name,
-        icon: 'i-lucide-app-window',
+        icon: packageIconName(descriptor, 'i-lucide-app-window'),
         ...(image ? { image } : {}),
         ...(descriptor.description === undefined ? {} : { description: descriptor.description }),
         component: {
@@ -119,6 +124,8 @@ export default defineNuxtPlugin(async () => {
         {
             clearPortableSurfaceRegistrations,
             deactivatePortableClient,
+            ensurePortableClientActivation,
+            usePortableActivations,
             listPortableActivations,
             listPortableClientSources,
             removePortableClientSource,
@@ -126,13 +133,40 @@ export default defineNuxtPlugin(async () => {
             setPortableClientSource,
         },
         { registerPortableTools, toolDiscoveryCode },
-        { portablePaneId },
+        { openPortablePane, portablePaneId },
     ] = await Promise.all([
         import('~/composables/plugins/portable-tool-cards'),
         import('~/composables/plugins/portable-client-runtime'),
         import('~/composables/plugins/portable-tools'),
         import('~/composables/plugins/portable-pane'),
     ]);
+
+    /**
+     * Navigation entry count of the plugin's rendered view; a blocked plugin
+     * counts as 0 so its sidebar can explain the problem. Undefined means the
+     * plugin did not render within a short wait (starting can queue behind
+     * other plugins); the pane then opens and shows its own loading state.
+     */
+    const renderedNavigation = async (pluginId: string): Promise<number | undefined> => {
+        void ensurePortableClientActivation(pluginId).catch(() => {});
+        const live = usePortableActivations();
+        const count = () => {
+            const activation = live.get(pluginId);
+            if (activation?.view) return activation.view.navigation?.length ?? 0;
+            return activation?.status === 'blocked' ? 0 : undefined;
+        };
+        const known = count();
+        if (known !== undefined) return known;
+        return await new Promise((resolve) => {
+            const timer = setTimeout(() => { stop(); resolve(undefined); }, 3000);
+            const stop = watch(count, (value) => {
+                if (value === undefined) return;
+                clearTimeout(timer);
+                stop();
+                resolve(value);
+            });
+        });
+    };
 
     const registeredPages = new Set<string>();
     const surfaceDisposers = new Map<string, () => void>();
@@ -190,18 +224,36 @@ export default defineNuxtPlugin(async () => {
             if (registeredPages.has(pluginId)) continue;
             registeredPages.add(pluginId);
             const image = packageIconUrl(descriptor);
+            const icon = packageIconName(descriptor, 'i-lucide-app-window');
             const pane = usePaneApps().registerPaneApp({
                 id: portablePaneId(pluginId), label: descriptor.name,
-                icon: "i-lucide-app-window", pluginId,
+                icon, pluginId,
                 ...(image ? { image } : {}),
                 component: { render: () => h("div", {class:"h-full min-h-0 overflow-hidden"}, [h(PORTABLE_CLIENT_VIEW, {pluginId,surface:"pane"})]) },
             });
             const sidebar = registerSidebarPage({
                 id: portablePaneId(pluginId), label: descriptor.name,
-                icon: "i-lucide-app-window", pluginId,
+                icon, pluginId,
+                // The sidebar page description is capped at 200 characters.
+                ...(descriptor.description === undefined ? {} : { description: descriptor.description.slice(0, 200) }),
+                ...(descriptor.libraryCategory ? { libraryCategory: descriptor.libraryCategory } : {}),
                 ...(image ? { image } : {}),
                 component: { render: () => h("div", {class:"px-3 py-5"}, [h(PORTABLE_CLIENT_VIEW, {pluginId,surface:"sidebar"})]) },
                 usesDefaultHeader: false,
+                // A sidebar with a single navigation entry only repeats the
+                // pane, so the rail opens or focuses the pane directly. No
+                // navigation (the whole UI) or several entries keep the sidebar.
+                canActivate: async () => {
+                    const navigation = await renderedNavigation(pluginId);
+                    if (navigation !== undefined && navigation !== 1) return true;
+                    try {
+                        await openPortablePane(pluginId);
+                        return 'handled';
+                    } catch (error) {
+                        console.warn('[portable-clients] direct pane open failed', pluginId, error);
+                        return true;
+                    }
+                },
             });
             let disposeTools = () => {};
             let disposed = false;
@@ -253,7 +305,7 @@ export default defineNuxtPlugin(async () => {
             }
             registerDashboardPlugin({
                 id: `${DASHBOARD_PLUGIN_PREFIX}${pluginId}`,
-                icon: 'i-lucide-puzzle',
+                icon: packageIconName(descriptor, 'i-lucide-puzzle'),
                 ...(image ? { image } : {}),
                 label: descriptor.name,
                 ...(descriptor.description === undefined

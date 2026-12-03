@@ -1,5 +1,5 @@
 <template>
-    <AppModal v-model:open="isOpen" :title="title" :description="message">
+    <AppModal v-model:open="isOpen" :title="title" :description="message" @after:leave="emit('afterLeave')">
         <template #default>
             <p class="text-sm text-[var(--md-on-surface-variant)]">
                 {{ message }}
@@ -68,6 +68,7 @@ defineProps<{
 const emit = defineEmits<{
     confirm: [];
     cancel: [];
+    afterLeave: [];
 }>();
 
 function confirmAction() {

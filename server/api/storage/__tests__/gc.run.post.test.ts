@@ -6,7 +6,8 @@ const useRuntimeConfigMock = vi.fn();
 
 vi.mock('../../../utils/security/cloud-mutation', () => ({ requireCloudMutation: vi.fn() }));
 
-vi.mock('h3', () => ({
+vi.mock('h3', async (original) => ({
+    ...await original<typeof import('h3')>(),
     defineEventHandler: (handler: unknown) => handler,
     readBody: readBodyMock,
     createError: (opts: { statusCode: number; statusMessage?: string }) => {
@@ -89,6 +90,13 @@ describe('POST /api/storage/gc/run', () => {
                 gcCooldownMs: 60_000,
             },
         });
+    });
+
+    it('refuses oversized control metadata before buffering it', async () => {
+        const request = { context: {}, node: { req: { headers: { 'content-length': '1048576' } } } } as unknown as H3Event;
+        const route = (await import('../gc/run.post')).default;
+        await expect(route(request)).rejects.toMatchObject({ statusCode: 413 });
+        expect(readBodyMock).not.toHaveBeenCalled();
     });
 
     it('refuses GC when the adapter cannot coordinate physical deletion with canonical writes', async () => {

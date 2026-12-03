@@ -97,8 +97,6 @@ describe('DELETE /api/workspaces/:id', () => {
             workspaceId: 'ws-2',
         });
         expect(invalidateSharedSessionCacheForIdentityMock).toHaveBeenCalledWith({
-            provider: 'test-provider',
-            providerUserId: 'provider-user-1',
             storeId: 'test-sync',
         });
     });

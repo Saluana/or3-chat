@@ -44,8 +44,10 @@
                 />
             </div>
 
+            <div class="or3-view-stack">
+            <Transition name="or3-reveal" @before-leave="makeLeavingInert">
             <!-- Loading State -->
-            <div v-if="showSkeleton" class="space-y-4">
+            <div v-if="showSkeleton" class="or3-loading-delay space-y-4">
                 <div v-for="i in perPage" :key="i" class="h-20 bg-[var(--md-surface-container-highest)] rounded-[var(--md-border-radius)] animate-pulse" />
             </div>
 
@@ -127,10 +129,13 @@
                 <p class="text-lg font-medium opacity-70">No workspaces found</p>
                 <p class="text-sm opacity-50">Try adjusting your search or filters</p>
             </div>
+            </Transition>
+            </div>
         </div>
 </template>
 
 <script setup lang="ts">
+import { makeLeavingInert } from '~/utils/motion';
 import { formatDate } from '~/utils/date';
 import { refDebounced } from '@vueuse/core';
 import type { WorkspaceSummary } from '~/types/global';

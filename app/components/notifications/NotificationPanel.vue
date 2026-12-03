@@ -21,7 +21,8 @@
         </div>
 
         <!-- Notifications list -->
-        <div class="max-h-[min(22rem,60vh)] overflow-y-auto overscroll-contain">
+        <div class="or3-view-stack max-h-[min(22rem,60vh)] overflow-y-auto overscroll-contain">
+            <Transition name="or3-reveal" @before-leave="makeLeavingInert">
             <div v-if="loading" class="p-4 text-center or3-loading-delay">
                 <span class="text-xs text-[var(--md-on-surface-variant)] animate-pulse">
                     Loading…
@@ -39,7 +40,7 @@
                 </span>
             </div>
 
-            <template v-else>
+            <TransitionGroup v-else tag="div" name="or3-reveal" class="relative" @before-leave="holdLeavingPosition">
                 <NotificationsNotificationItem
                     v-for="group in groups"
                     :key="group.key"
@@ -50,7 +51,8 @@
                     :preview="previewFor(group.latest)"
                     :on-mark-read="() => markGroupRead(group)"
                 />
-            </template>
+            </TransitionGroup>
+            </Transition>
         </div>
 
         <!-- Footer: clear all, confirmed in place -->
@@ -85,6 +87,7 @@
 </template>
 
 <script setup lang="ts">
+import { holdLeavingPosition, makeLeavingInert } from '~/utils/motion';
 import { computed, ref, watch } from 'vue';
 import { getDb } from '~/db/client';
 import type { Notification } from '~/db/schema';

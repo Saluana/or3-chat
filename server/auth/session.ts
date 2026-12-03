@@ -33,6 +33,7 @@ import { recordSessionResolution, recordProviderError } from './metrics';
 import { CLERK_PROVIDER_ID } from '~~/shared/cloud/provider-ids';
 import { getDeploymentAdminChecker } from './deployment-admin';
 import {
+    clearRejectedTeamCookie,
     evaluateUnknownUserRegistration,
     INVITE_TOKEN_COOKIE,
     resolveRegistrationMode,
@@ -408,7 +409,8 @@ async function resolveSessionContextAttempt(
             if (registrationDecision.invite) {
                 const invite = registrationDecision.invite;
                 const signup = 'purpose' in invite.payload;
-                if (signup ? typeof store.acceptSignupInviteAndProvisionUser !== 'function' : typeof store.acceptInviteAndProvisionUser !== 'function') {
+                const acceptTeamInvite = invite.selectTeamWorkspace ? store.acceptInviteAndProvisionUser : store.acceptInviteWithPersonalWorkspace;
+                if (signup ? typeof store.acceptSignupInviteAndProvisionUser !== 'function' : typeof acceptTeamInvite !== 'function') {
                     throw createError({
                         statusCode: 503,
                         statusMessage: 'Auth store missing atomic invite provisioning capability.',
@@ -446,14 +448,18 @@ async function resolveSessionContextAttempt(
                         signupWorkspace = { workspaceId: current.id, workspaceName: current.name, created: false };
                     }
                 } else {
-                    const result = await store.acceptInviteAndProvisionUser!({
+                    const result = await acceptTeamInvite!.call(store, {
                         provider: providerSession.provider, providerUserId: providerSession.user.id,
                         email: providerEmail, displayName: providerSession.user.displayName,
                         workspaceId: invite.payload.workspaceId, tokenHash: invite.tokenHash,
                     });
-                    if (!result.ok) throw createError({ statusCode: 403, statusMessage: 'Invite token is invalid or expired.' });
+                    if (!result.ok) {
+                        clearRejectedTeamCookie(event, registrationMode, invite.token);
+                        throw createError({ statusCode: 403, statusMessage: 'Invite token is invalid or expired.' });
+                    }
                     userId = result.userId;
                     createdUser = result.createdUser;
+                    if (result.personalWorkspace) signupWorkspace = { ...result.personalWorkspace, created: true };
                 }
                 if (createdUser) {
                     try {

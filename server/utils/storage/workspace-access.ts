@@ -25,7 +25,7 @@ export async function requireStorageWorkspaceAccess(
     }
     for (let attempt = 0; attempt < 3; attempt++) {
         const revision = getAuthorizationRevision(session.provider ?? '', session.providerUserId ?? '', storeId);
-        const workspaces = await store.listUserWorkspaces(session.user.id).catch(() => {
+        const workspaces = await store.listUserWorkspaces(session.user.id, workspaceId).catch(() => {
             throw createError({ statusCode: 503, statusMessage: 'Workspace permissions unavailable' });
         });
         // A role observed before an invalidation cannot authorize a later URL.

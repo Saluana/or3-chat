@@ -137,11 +137,9 @@ export async function loadSetupState(input: LoadSetupStateInput): Promise<SetupS
         : null;
     // A blocked/inactive selection carries no path; it resolves to no state.
     const installed = selection !== null && selection.path !== null;
-    const current = await resolvePluginPackage(
-        input.pluginId,
-        EXTENSIONS_BASE_DIR,
-        'current'
-    );
+    const current = input.slot === 'current'
+        ? selection
+        : await resolvePluginPackage(input.pluginId, EXTENSIONS_BASE_DIR, 'current');
     const storedValues = installed
         ? await readSetupValuesSnapshot(input.event, input.workspaceId, input.pluginId, {
               packageDigest: selection.digest,

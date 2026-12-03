@@ -240,7 +240,7 @@ test('offline inspection accepts the installed provider migration history and re
   const db = new Database(path);
   try {
     const installed = JSON.parse(await readFile(new URL('../../../node_modules/or3-provider-sqlite/package.json', import.meta.url), 'utf8')) as { version: string };
-    const migrationCount = installed.version === '0.0.24' ? 28 : installed.version === '0.0.25' ? 29 : ['0.0.26', '0.0.27'].includes(installed.version) ? 31 : installed.version === '0.0.29' ? 32 : installed.version === '0.0.30' ? 33 : installed.version === '0.0.31' ? 36 : installed.version === '0.0.32' ? 37 : 0;
+    const migrationCount = installed.version === '0.0.24' ? 28 : installed.version === '0.0.25' ? 29 : ['0.0.26', '0.0.27'].includes(installed.version) ? 31 : installed.version === '0.0.29' ? 32 : installed.version === '0.0.30' ? 33 : installed.version === '0.0.31' ? 36 : ['0.0.32', '0.0.33'].includes(installed.version) ? 37 : 0;
     expect(migrationCount).toBeGreaterThan(0);
     expect(db.query('SELECT name FROM kysely_migration ORDER BY name').all())
       .toEqual(HISTORY_MIGRATIONS.slice(0, migrationCount).map(name => ({ name })));
@@ -342,8 +342,8 @@ test('offline inspection validates immutable generation bindings and their archi
 });
 
 test('offline inspection refuses unsupported versions, ambiguous archives and scratch exhaustion', () => {
-  expect(() => assertInspectionProfile({ contract: 1, sqlite: '0.0.32', filesystem: '0.0.18' })).not.toThrow();
-  for (const profile of [{ contract: 2, sqlite: '0.0.32', filesystem: '0.0.18' }, { contract: 1, sqlite: '0.0.27', filesystem: '0.0.18' }, { contract: 1, sqlite: '0.0.32', filesystem: '0.0.16' }]) expect(() => assertInspectionProfile(profile)).toThrow('Unsupported');
+  expect(() => assertInspectionProfile({ contract: 1, sqlite: '0.0.33', filesystem: '0.0.18' })).not.toThrow();
+  for (const profile of [{ contract: 2, sqlite: '0.0.33', filesystem: '0.0.18' }, { contract: 1, sqlite: '0.0.27', filesystem: '0.0.18' }, { contract: 1, sqlite: '0.0.33', filesystem: '0.0.16' }]) expect(() => assertInspectionProfile(profile)).toThrow('Unsupported');
   const entry = '-rw------- nonroot/nonroot 4096 2026-10-11 10:16:23 ./sync.sqlite\n';
   expect(() => readBackupInventory(entry + entry)).toThrow('Duplicate');
   expect(() => readBackupInventory(entry.replace('./sync.sqlite', '../sync.sqlite'))).toThrow('Unsafe');
@@ -1789,8 +1789,9 @@ test('S3 backup capture orders summary, transfer and offline verification', asyn
   await writeFile(join(dir, 'data.tgz'), 'fixture-local-archive', { mode: 0o600 });
   const env = { ...fixture.env, NUXT_PUBLIC_STORAGE_PROVIDER: 's3', OR3_STORAGE_S3_ENDPOINT: 'https://storage.example.invalid', OR3_STORAGE_S3_REGION: 'us-east-1', OR3_STORAGE_S3_BUCKET: 'fixture-bucket', OR3_STORAGE_S3_KEY_PREFIX: '/prefix/', OR3_STORAGE_S3_ACCESS_KEY_ID: 'fixture-id', OR3_STORAGE_S3_SECRET_ACCESS_KEY: 'fixture-secret' };
   await inProcess(fixture, async () => {
+    await fixture.configure({ s3Summary: { contract: 2, references: 1, payloadBytes: 23, providerVersion: '0.0.16' } });
     const result = await captureRemoteSnapshot(fixture.directory, fixture.state, env, dir);
-    expect(result).toMatchObject({ kind: 's3-copy-v1', file: 'remote-objects.tar', objectCount: 1, payloadBytes: 23, inventorySha256: 'c'.repeat(64), source: { endpointOrigin: 'https://storage.example.invalid', bucket: 'fixture-bucket', keyPrefix: 'prefix/' } });
+    expect(result).toMatchObject({ kind: 's3-copy-v1', providerVersion: '0.0.16', file: 'remote-objects.tar', objectCount: 1, payloadBytes: 23, inventorySha256: 'c'.repeat(64), source: { endpointOrigin: 'https://storage.example.invalid', bucket: 'fixture-bucket', keyPrefix: 'prefix/' } });
     expect(result.sha256).toBe(sha256('fixture-remote-archive'));
     expect(result.bytes).toBe(Buffer.byteLength('fixture-remote-archive'));
     const trace = await fixture.traceText();
@@ -1823,7 +1824,7 @@ test('S3 safety snapshot derives and verifies an offline reference inventory', a
   const env = { ...fixture.env, NUXT_PUBLIC_STORAGE_PROVIDER: 's3', OR3_STORAGE_S3_ENDPOINT: 'https://storage.example.invalid', OR3_STORAGE_S3_REGION: 'us-east-1', OR3_STORAGE_S3_BUCKET: 'fixture-bucket', OR3_STORAGE_S3_KEY_PREFIX: '/prefix/', OR3_STORAGE_S3_ACCESS_KEY_ID: 'fixture-id', OR3_STORAGE_S3_SECRET_ACCESS_KEY: 'fixture-secret' };
   await inProcess(fixture, async () => {
     const result = await captureRemoteInventory(fixture.directory, fixture.state, env, dir);
-    expect(result).toMatchObject({ kind: 's3-reference-v1', file: 'remote-inventory.json', objectCount: 1, payloadBytes: 23, inventorySha256: sha256('fixture-remote-inventory') });
+    expect(result).toMatchObject({ kind: 's3-reference-v1', providerVersion: '0.0.15', file: 'remote-inventory.json', objectCount: 1, payloadBytes: 23, inventorySha256: sha256('fixture-remote-inventory') });
     expect(result.sha256).toBe(sha256('fixture-remote-inventory'));
     const trace = await fixture.traceText();
     expect(trace.indexOf('remote-objects.mjs inventory')).toBeLessThan(trace.indexOf('remote-objects.mjs verify-inventory'));

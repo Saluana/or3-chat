@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils';
+import { nextTick } from 'vue';
 import { makeMeta } from './test-utils';
 import type { FileMeta } from '~/db/schema';
 import { setActiveWorkspaceDb, evictWorkspaceDb } from '~/db/client';
@@ -67,6 +68,7 @@ describe('ImageViewer preview cache reuse', () => {
                 stubs: {
                     UModal: {
                         name: 'ModalStub',
+                        emits: ['after:leave'],
                         template: '<div><slot /><slot name="content" /></div>',
                     },
                     UButton: true,
@@ -80,7 +82,12 @@ describe('ImageViewer preview cache reuse', () => {
         return wrapper;
     }
 
-    it('keeps successive originals visible and evicts them after closing', async () => {
+    async function finishModalLeave(wrapper: VueWrapper) {
+        wrapper.getComponent({ name: 'ModalStub' }).vm.$emit('after:leave');
+        await nextTick();
+    }
+
+    it('keeps successive originals visible until the modal finishes closing', async () => {
         const revoked = vi.fn();
         stubObjectUrl(vi.fn((blob: Blob) => `blob:${blob.size}`), revoked);
         factory.getFileBlob.mockImplementation(async (hash: string) => new Blob([hash]));
@@ -90,11 +97,21 @@ describe('ImageViewer preview cache reuse', () => {
         await wrapper.setProps({ modelValue: false });
         await wrapper.setProps({ modelValue: true, meta: makeMeta('second-image') });
         await flushPromises();
+        await finishModalLeave(wrapper);
         expect(wrapper.get('img').attributes('src')).toBe('blob:12');
+        expect(wrapper.emitted('afterLeave')).toBeUndefined();
         expect(revoked).toHaveBeenCalledWith('blob:5');
+
         await wrapper.setProps({ modelValue: false });
+        expect(wrapper.get('img').attributes('src')).toBe('blob:12');
         const cache = (await import('~/composables/core/usePreviewCache')).useSharedPreviewCache();
         await cache.ensure('third', async () => ({ url: 'blob:third' }));
+        expect(revoked).not.toHaveBeenCalledWith('blob:12');
+
+        await finishModalLeave(wrapper);
+        expect(wrapper.find('img').exists()).toBe(false);
+        expect(wrapper.emitted('afterLeave')).toHaveLength(1);
+        await cache.ensure('fourth', async () => ({ url: 'blob:fourth' }));
         expect(revoked).toHaveBeenCalledWith('blob:12');
     });
 
@@ -115,6 +132,7 @@ describe('ImageViewer preview cache reuse', () => {
         expect(second.get('img').attributes('src')).toBe('blob:4');
         expect(revoked).not.toHaveBeenCalledWith('blob:4');
         await second.setProps({ modelValue: false });
+        await finishModalLeave(second);
         const cache = (await import('~/composables/core/usePreviewCache')).useSharedPreviewCache();
         cache.evictIfNeeded();
         expect(revoked).toHaveBeenCalledWith('blob:4');
@@ -139,7 +157,7 @@ describe('ImageViewer preview cache reuse', () => {
         expect(createObjectURL).toHaveBeenCalledTimes(1);
 
         await wrapper.setProps({ modelValue: false, meta: null });
-        await flushPromises();
+        await finishModalLeave(wrapper);
 
         await wrapper.setProps({ modelValue: true, meta });
         await flushPromises();

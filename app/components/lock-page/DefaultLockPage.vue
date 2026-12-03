@@ -18,6 +18,8 @@
 
         <!-- Auth surface -->
         <ClientOnly>
+            <div class="or3-view-stack">
+            <Transition name="or3-reveal" @before-leave="makeLeavingInert">
             <!-- Provider authentication can succeed while OR3 registration
                  rejects the identity. Keep account switching reachable. -->
             <div v-if="authUiComponent" class="space-y-3">
@@ -55,6 +57,8 @@
                 </UButton>
             </div>
 
+            </Transition>
+            </div>
             <template #fallback>
                 <div class="h-12 rounded-(--md-border-radius) bg-(--md-surface-variant)/40 animate-pulse" />
             </template>
@@ -81,6 +85,7 @@
 </template>
 
 <script setup lang="ts">
+import { makeLeavingInert } from '~/utils/motion';
 import { computed } from 'vue';
 import { useRoute, useRuntimeConfig } from '#imports';
 import { resolveAuthUiAdapter } from '~/core/auth-ui/registry';

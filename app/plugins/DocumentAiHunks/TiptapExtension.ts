@@ -1,3 +1,4 @@
+import { motionScrollBehavior } from '~/utils/motion';
 import { Extension, type JSONContent } from '@tiptap/core';
 import { DOMSerializer, Fragment, type Schema } from '@tiptap/pm/model';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
@@ -143,7 +144,7 @@ function buildReviewCard(
     onDiscard: ((id: string) => void) | null,
 ): HTMLElement {
     const root = document.createElement('div');
-    root.className = 'document-ai-hunk is-active';
+    root.className = 'document-ai-hunk is-active or3-new-content';
     root.dataset.hunkId = hunk.id;
     root.contentEditable = 'false';
 
@@ -194,7 +195,7 @@ function buildReviewCard(
             toggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
             if (expanded) {
                 // Keep Accept/Reject in view after the card grows.
-                root.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+                root.scrollIntoView({ block: 'nearest', behavior: motionScrollBehavior() });
             }
         });
         toggle.setAttribute('aria-expanded', 'false');

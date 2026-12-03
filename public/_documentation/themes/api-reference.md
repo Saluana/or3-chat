@@ -186,6 +186,10 @@ The generated variables are:
 | Motion | `--app-motion-duration-fast`, `--app-motion-duration-medium`, `--app-motion-duration-slow`, `--app-motion-easing-standard` |
 | Elevation | `--app-elevation-low`, `--app-elevation-medium`, `--app-elevation-high` |
 
+Blank, Retro, and Cyberpunk use 100 ms for control feedback and 200 ms for
+disclosures and most surfaces. The medium and slow tokens both resolve to
+200 ms. Enter and leave use the same `cubic-bezier(0, 0, 0.2, 1)` easing.
+
 The globally user-controlled `--app-focus-ring-width` is separate from the
 theme DSL and is constrained to 1–4px.
 

@@ -107,6 +107,12 @@ can target `textarea#sidebar.project-settings.instructions` and `.repositories`,
 `selectmenu#sidebar.project-settings.model`, `input#sidebar.project-settings.tool-search`,
 `select#sidebar.project-settings.permission`, `switch#sidebar.project-settings.memory`,
 and `button#sidebar.project-settings.save`, `.discard`, `.action`, or `.remove`.
+
+The plugin library reuses the sidebar's controls: its search field takes the
+same `input#sidebar.search` override as Home's title filter, inside the same
+`#nav-header` frame, and its compact category menu takes
+`selectmenu#sidebar.project-select`. Side rail items keep `#nav-pages-section`,
+`#nav-footer-section`, `.bottomnav-root` and `.sb-bottom-border`.
 The retro theme uses its surface, border, radius, control-height and elevation tokens
 for these controls, tool category panels and the save footer.
 

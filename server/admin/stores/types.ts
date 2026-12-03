@@ -103,6 +103,8 @@ export interface WorkspaceAccessStore {
         role: 'owner' | 'editor' | 'viewer';
         provider?: string;
     }): Promise<void>;
+    /** Assign membership only to an already enrolled account, without provisioning a new identity. */
+    upsertExistingMember?(input: Parameters<WorkspaceAccessStore['upsertMember']>[0]): Promise<void>;
     /** Changes the role of an existing workspace member. */
     setMemberRole(input: {
         workspaceId: string;

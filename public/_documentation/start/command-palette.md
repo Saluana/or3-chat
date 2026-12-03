@@ -2,7 +2,7 @@
 
 The command palette is the fastest way to move around OR3. It searches the full
 workspace — chats, documents, projects, system prompts, images, saved files,
-dashboard pages, and plugin records — and runs commands without leaving the
+dashboard pages, installed plugins, and plugin records — and runs commands without leaving the
 keyboard. Saved-file text coverage is bounded and shown in the results.
 
 ## Opening it
@@ -24,8 +24,11 @@ Type to search. Results are grouped by category and ordered by relevance, with
 the most recently updated items winning ties. Matching text is shown as a
 snippet under each row, so you can tell *why* something matched.
 
-Changing the query immediately retires the previous results. During the search
-debounce, Enter cannot execute a command belonging to the old query.
+Results stay visible while you type and update when the next search finishes.
+During that interval, Enter cannot execute an action from the previous query.
+
+Select a plugin to read its full description in the preview. Choose **Pin to sidebar** beneath **Open plugin** to add its
+icon to the side rail. Pinned plugins offer **Unpin from sidebar** in the same place.
 
 Renames, edits, replacements, and deletions refresh search even when record counts
 or timestamps stay the same. The selected preview refreshes with its source.
@@ -48,6 +51,7 @@ Search includes content as well as titles. Coverage depends on the source:
 | Images | File names and captions |
 | Files | Saved-file names and bounded indexed text; prefix/filename coverage is disclosed |
 | Dashboard | Page titles and descriptions |
+| Plugins | Available plugin names, descriptions, and library categories |
 | Commands | Command labels, descriptions, and keywords |
 
 With an empty query the palette shows recent items plus available commands, so
@@ -64,6 +68,7 @@ project: marketing
 prompt: roleplay
 image: garden
 file: notes
+plugin: gradient
 cmd: theme
 ```
 
@@ -96,7 +101,7 @@ document, project, prompt, image, file, or plugin record dismisses the keyboard
 and opens a preview in a bottom slideover. The preview and its actions scroll
 independently. Drag the handle down or close the slideover to return to the same query and list position;
 tap the result again to preview it again. Its **Open** action navigates to it.
-Commands, open tabs, settings, and dashboard entries run on the first tap.
+Commands, open tabs, settings, dashboard entries, and installed plugins open on the first tap.
 The background stays fixed while search is open. With the iOS keyboard visible,
 swipes scroll the results or category filters without panning the page behind them.
 Flicks continue smoothly after release and stop when you touch again or reach
@@ -117,6 +122,11 @@ actions. The palette closes after a successful action unless the action opts out
 Prompt results open the selected prompt directly in edit mode. The
 **Open system prompts** and **New system prompt** commands open the library home
 and a fresh editor respectively.
+
+To launch a plugin, search for its name and press **Enter** on its result under
+**Plugins**. Any plugin available in the library can be launched here, even when
+unpinned. A tool with one destination opens its tab or focuses that tab if
+already open. Plugins with their own sidebar open it so you can pick a destination.
 
 If an action fails, the palette stays open, keeps your active result, and shows
 a recoverable error message so you can retry or pick something else. If you

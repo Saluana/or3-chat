@@ -4,7 +4,7 @@
         <ClientOnly>
             <Or3Scroll
                 ref="scrollAreaRef"
-                :items="combinedItems"
+                :items="visibleRows"
                 :item-key="(item) => item.key"
                 :estimate-height="40"
                 :overscan="600"
@@ -95,12 +95,17 @@
                         v-else-if="item.type === 'pinned-header'"
                         class="mt-1 time-group-header pinned-header"
                         label="Pinned"
-                        :collapsed="pinnedCollapsed"
-                        @toggle="pinnedCollapsed = !pinnedCollapsed"
+                        :collapsed="isGroupCollapsed('pinned')"
+                        @toggle="toggleGroup('pinned')"
                     />
                     <SidebarFamilyItem
                         v-else-if="item.type === 'pinned-item'"
                         class="mb-0.5"
+                        :class="{
+                            'or3-list-enter': entering.has(item.key) || groupMotion.get('pinned') === 'entering',
+                            'or3-list-leave': leaving.has(item.key) || groupMotion.get('pinned') === 'leaving',
+                        }"
+                        :inert="leaving.has(item.key) || groupMotion.get('pinned') === 'leaving'"
                         :item="item.item"
                         :active="allActiveIds.includes(item.item.id)"
                         time-display=""
@@ -115,7 +120,7 @@
                         v-else-if="item.type === 'time-group-header'"
                         class="mt-1 time-group-header"
                         :label="item.label"
-                        :collapsed="collapsedGroups.has(item.groupKey)"
+                        :collapsed="isGroupCollapsed(item.groupKey)"
                         @toggle="toggleGroup(item.groupKey)"
                     />
 
@@ -129,8 +134,10 @@
                         :time-display="item.timeDisplay"
                         :class="[
                             'mb-0.5',
-                            collapsingGroups.has(item.groupKey) && 'is-exiting',
+                            (leaving.has(item.key) || groupMotion.get(item.groupKey) === 'leaving') && 'or3-list-leave',
+                            (entering.has(item.key) || groupMotion.get(item.groupKey) === 'entering') && 'or3-list-enter',
                         ]"
+                        :inert="leaving.has(item.key) || groupMotion.get(item.groupKey) === 'leaving'"
                         @select="() => onItemSelected(item.item)"
                         @rename="() => onItemRename(item.item)"
                         @delete="() => onItemDelete(item.item)"
@@ -332,7 +339,10 @@
 
 <script setup lang="ts">
 import { policyNumber } from '../../../shared/config/operator-policy';
-import { ref, computed, reactive, onUnmounted } from 'vue';
+import { ref, computed } from 'vue';
+import { useSidebarRowMotion } from '~/composables/sidebar/useSidebarRowMotion';
+import { getWorkspaceGeneration } from '~/db/client';
+import { useSidebarGroupDisclosure } from '~/composables/sidebar/useSidebarGroupDisclosure';
 import type { Component } from 'vue';
 
 // Component name for KeepAlive matching
@@ -458,29 +468,7 @@ const bottomNavRef = ref<HTMLElement | null>(null);
 const projectsCollapsed = ref(false);
 const homeProjects = computed(() => props.displayProjects.slice(0, policyNumber('workspaceDefaults.navigation.recentProjects', 5)));
 
-// Time grouping state
-const collapsedGroups = reactive(new Set<string>());
-const collapsingGroups = reactive(new Set<string>()); // Groups that are animating out
-const pendingTimeouts = new Set<ReturnType<typeof setTimeout>>();
-
-const COLLAPSE_ANIMATION_DURATION = 200; // ms
-
-function toggleGroup(groupKey: string) {
-    if (collapsedGroups.has(groupKey)) {
-        // Expanding: just remove from collapsed
-        collapsedGroups.delete(groupKey);
-    } else {
-        // Collapsing: add to collapsing first (triggers exit animation)
-        collapsingGroups.add(groupKey);
-        // After animation, actually collapse
-        const timeoutId = setTimeout(() => {
-            collapsingGroups.delete(groupKey);
-            collapsedGroups.add(groupKey);
-            pendingTimeouts.delete(timeoutId);
-        }, COLLAPSE_ANIMATION_DURATION);
-        pendingTimeouts.add(timeoutId);
-    }
-}
+const { collapsedGroups, groupMotion, isGroupCollapsed, toggleGroup } = useSidebarGroupDisclosure<string>();
 
 // Config and feature flags (must be declared before usePaginatedSidebarItems)
 const or3Config = useOr3Config();
@@ -490,7 +478,6 @@ const documentsEnabled = computed(() => or3Config.features.documents.enabled);
 // Paginated items
 const sidebarQuery = computed(() => props.sidebarQuery.trim());
 const { items: pinnedItems } = usePinnedItems();
-const pinnedCollapsed = ref(false);
 const pinnedIds = computed(() => {
     const ids = { thread: new Set<string>(), document: new Set<string>() };
     for (const item of pinnedItems.value) ids[item.type].add(item.id);
@@ -645,7 +632,7 @@ const combinedItems = computed(() => {
     // Pinned chats and documents sit under projects
     if (visiblePinnedItems.value.length > 0) {
         result.push({ key: 'pinned-header', type: 'pinned-header' });
-        if (!pinnedCollapsed.value) {
+        if (!collapsedGroups.has('pinned')) {
             for (const item of visiblePinnedItems.value) {
                 result.push({ key: `pinned-${item.type}-${item.id}`, type: 'pinned-item', item });
             }
@@ -687,6 +674,13 @@ const combinedItems = computed(() => {
     return result;
 });
 
+const { visibleRows, entering, leaving } = useSidebarRowMotion(
+    combinedItems,
+    () => !loading.value && `${getWorkspaceGeneration()}:${sidebarQuery.value}`,
+    row => row.type === 'pinned-item' ? 'pinned' : row.type === 'time-group-item' ? row.groupKey : undefined,
+    isGroupCollapsed
+);
+
 function onItemSelected(item: UnifiedSidebarItem) {
     if (item.type === 'thread') emit('select-thread', item.id);
     else emit('select-document', item.id);
@@ -713,10 +707,6 @@ defineExpose({
     bottomNavRef,
 });
 
-onUnmounted(() => {
-    pendingTimeouts.forEach(clearTimeout);
-    pendingTimeouts.clear();
-});
 </script>
 
 <style scoped>

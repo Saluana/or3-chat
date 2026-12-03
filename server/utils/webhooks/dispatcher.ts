@@ -3,7 +3,7 @@ import { webhookHasCurrentAccess } from './membership';
 import { randomUUID } from 'node:crypto';
 import { fetch as undiciFetch } from 'undici';
 import { decryptSecret } from './crypto';
-import { buildWebhookPayload } from './payload';
+import { buildWebhookPayload, canReceiveWebhookPayload } from './payload';
 import { checkWebhookRateLimit } from './rate-limit';
 import { buildDeliveryHeaders, signPayload } from './signing';
 import { createSsrfSafeAgent } from './ssrf-safe-agent';
@@ -327,7 +327,11 @@ export function createWebhookDispatcher(
         log: Awaited<ReturnType<WebhookStore['claimPendingDeliveries']>>[number]
     ): Promise<void> {
         const webhook = await store.getWebhook(log.webhook_id);
-        if (!webhook || !webhook.enabled || !await webhookHasCurrentAccess(store, webhook)) {
+        if (
+            !webhook?.enabled ||
+            !canReceiveWebhookPayload(webhook, log.event_type, log.request_payload) ||
+            !await webhookHasCurrentAccess(store, webhook)
+        ) {
             await store.updateDeliveryLog(log.id, {
                 status: 'cancelled',
                 next_retry_at: null,
@@ -428,7 +432,11 @@ export function createWebhookDispatcher(
     return {
         async enqueue(job) {
             const webhook = await store.getWebhook(job.webhookId);
-            if (!webhook || !webhook.enabled || !await webhookHasCurrentAccess(store, webhook)) return;
+            if (
+                !webhook?.enabled ||
+                !canReceiveWebhookPayload(webhook, job.eventType, job.payload) ||
+                !await webhookHasCurrentAccess(store, webhook)
+            ) return;
             await store.createDeliveryLog({
                 webhook_id: job.webhookId,
                 event_id: job.eventId,

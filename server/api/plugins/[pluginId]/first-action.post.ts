@@ -9,10 +9,8 @@ import { evaluateReviewedPluginGrant } from '~~/shared/plugins/grant-review';
 import { resolvePluginPackage } from '../../../utils/plugins/setup/discovery';
 import { resolveConnectionService } from '../../../utils/plugins/connections/resolve';
 import { loadSetupState } from '../../../utils/plugins/setup/state';
-import {
-    getRetainedSelectionAuthority,
-    latestRetainedSelectionAuthority,
-} from '../../../utils/plugins/setup/selection-authority-registry';
+import { getRetainedSelectionAuthority } from '../../../utils/plugins/setup/selection-authority-registry';
+import { requireRuntimeSetupAccess } from '../../../utils/plugins/setup/runtime-access';
 import { readLimitedJsonBody } from '../../../utils/security/limited-json-body';
 import { requirePluginMutation } from '../../../utils/plugins/connections/api-context';
 
@@ -65,6 +63,10 @@ export default defineEventHandler(async (event) => {
             ? body.generation
             : undefined;
 
+    const selected = await resolvePluginPackage(pluginId, EXTENSIONS_BASE_DIR, 'current');
+    const { selection: installed, packagePath, manifest } = await requireRuntimeSetupAccess(
+        event, workspaceId, selected, 'first-action'
+    );
     const { service, durable } = resolveConnectionService();
     const state = await loadSetupState({
         event,
@@ -77,18 +79,8 @@ export default defineEventHandler(async (event) => {
         // The running plugin's handoff reads the selected version, never a
         // candidate that is still waiting for promotion.
         slot: 'current',
+        selection: installed,
     });
-    if (!state.installed) {
-        if (state.selection?.status === 'blocked') {
-            throw createError({
-                statusCode: 409,
-                statusMessage:
-                    'This plugin package is blocked; its selected version could not be verified.',
-                data: { code: 'plugin-package-blocked', issues: state.selection.issues },
-            });
-        }
-        throw createError({ statusCode: 404, statusMessage: 'Plugin is not installed' });
-    }
     if (!state.plan) {
         throw createError({
             statusCode: 409,
@@ -100,10 +92,9 @@ export default defineEventHandler(async (event) => {
     // code, so a release that reads documents needs an approved review before
     // this route mints one. Unselected reads (no handle) and unapproved writes
     // (host action executor) fail on their own boundaries too.
-    const installed = await resolvePluginPackage(pluginId, EXTENSIONS_BASE_DIR, 'current');
-    if (installed?.path && installed.digest) {
+    if ('manifestVersion' in manifest && manifest.manifestVersion === 2) {
         const candidate = await packageGrantCandidate({
-            packagePath: installed.path,
+            packagePath,
             packageDigest: installed.digest,
         });
         if (candidate.requestedGrants.includes('documents.read')) {
@@ -142,10 +133,9 @@ export default defineEventHandler(async (event) => {
     // Only a live activation can resolve a handle; the host page supplies the
     // generation it is running, otherwise the most recent activation for this
     // plugin is used.
-    const authority =
-        generation === undefined
-            ? latestRetainedSelectionAuthority(pluginId, workspaceId)
-            : getRetainedSelectionAuthority(pluginId, workspaceId, generation);
+    const authority = getRetainedSelectionAuthority(
+        { pluginId, workspaceId, userId, packageDigest: installed.digest }, generation
+    );
     if (!authority) {
         return {
             status: 'pending-activation',

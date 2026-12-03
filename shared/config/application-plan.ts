@@ -92,7 +92,6 @@ export function buildApplicationPlan(input: {
         or3CloudConfig.admin,
     );
     const convexUrl = or3CloudConfig.sync.convex?.url || '';
-    const convexAdminKey = or3CloudConfig.sync.convex?.adminKey || '';
     const appName = or3Config.site.name;
     const isProductionJourneyTestHarnessEnabled =
         env.OR3_PRODUCTION_JOURNEY_TEST_HARNESS === 'true';
@@ -187,7 +186,7 @@ export function buildApplicationPlan(input: {
          *
          * Deliberately never read from the build environment: a prebuilt image must
          * take it from the runtime override `NUXT_ADMIN_PLUGIN_CONNECTION_SECRET`
-         * (translated from `OR3_PLUGIN_CONNECTION_SECRET` by the container entrypoint)
+         * (also accepted as `OR3_PLUGIN_CONNECTION_SECRET` at server startup)
          * so the key is not baked into an image layer.
          */
         pluginConnectionSecret: '',
@@ -215,8 +214,8 @@ export function buildApplicationPlan(input: {
         // Admin auth configuration (server-only, never expose secrets to client)
         auth: {
             username: or3CloudConfig.admin?.auth?.username ?? '',
-            password: or3CloudConfig.admin?.auth?.password ?? '',
-            jwtSecret: or3CloudConfig.admin?.auth?.jwtSecret ?? '',
+            password: '',
+            jwtSecret: '',
             jwtExpiry: or3CloudConfig.admin?.auth?.jwtExpiry || '24h',
             deletedWorkspaceRetentionDays:
                 or3CloudConfig.admin?.auth?.deletedWorkspaceRetentionDays !==
@@ -245,16 +244,15 @@ export function buildApplicationPlan(input: {
         blockPrivateIps:
             or3CloudConfig.webhooks?.blockPrivateIps ??
             DEFAULT_WEBHOOKS_BLOCK_PRIVATE_IPS,
-        encryptionKey: or3CloudConfig.webhooks?.encryptionKey ?? '',
+        encryptionKey: '',
         maxRetryHours: or3CloudConfig.webhooks?.maxRetryHours ?? 1,
         logRetentionHours: or3CloudConfig.webhooks?.logRetentionHours ?? 72,
     };
 
     const runtimeConfig = {
         secrets: { provider: effectiveSsrAuthEnabled ? 'or3-secrets' : '', socketPath: '', tokenFile: '', namespace: 'or3', vaultId: '', serviceUid: '' },
-        // Server-only env variables (auto-mapped from NUXT_*)
-        openrouterApiKey:
-            or3CloudConfig.services.llm?.openRouter?.instanceApiKey || '',
+        // Nitro serializes private defaults too. Credentials are supplied at server startup.
+        openrouterApiKey: '',
         openrouterBaseUrl: isProductionJourneyTestHarnessEnabled
             ? productionJourneyOpenRouterBaseUrl
             : or3CloudConfig.services.llm?.openRouter?.baseUrl ||
@@ -264,7 +262,7 @@ export function buildApplicationPlan(input: {
         openrouterRequireUserKey:
             or3CloudConfig.services.llm?.openRouter?.requireUserKey ?? false,
         // Direct OpenAI chat models (`@openai/…`); personal keys use the secret store.
-        openaiApiKey: env.OR3_OPENAI_API_KEY || '',
+        openaiApiKey: '',
         openaiBaseUrl: env.OR3_OPENAI_BASE_URL || 'https://api.openai.com/v1',
         clerkSecretKey: '', // Auto-mapped from NUXT_CLERK_SECRET_KEY
         auth: {
@@ -277,7 +275,7 @@ export function buildApplicationPlan(input: {
                 or3CloudConfig.auth.sessionProvisioningFailure ?? 'throw',
             lockPage: lockPageConfig,
             invite: {
-                tokenSecret: env.OR3_AUTH_INVITE_TOKEN_SECRET,
+                tokenSecret: '',
                 tokenTtlSeconds: env.OR3_AUTH_INVITE_TOKEN_TTL_SECONDS
                     ? Number(env.OR3_AUTH_INVITE_TOKEN_TTL_SECONDS)
                     : 7 * 24 * 60 * 60,
@@ -288,7 +286,7 @@ export function buildApplicationPlan(input: {
             enabled: effectiveSyncEnabled,
             provider: or3CloudConfig.sync.provider,
             convexUrl,
-            convexAdminKey,
+            convexAdminKey: '',
         },
         connect: {
             enabled: effectiveConnectEnabled,
@@ -300,12 +298,12 @@ export function buildApplicationPlan(input: {
             provider: connectProvider,
             relayProvider: connectRelayProvider,
             publicURL: env.OR3_CONNECT_PUBLIC_URL || '',
-            encryptionKey: env.OR3_CONNECT_ENCRYPTION_KEY || '',
+            encryptionKey: '',
             maxComputers: env.OR3_CONNECT_MAX_COMPUTERS ?? '3',
             cloudflare: {
                 accountId: env.OR3_CONNECT_CLOUDFLARE_ACCOUNT_ID || '',
                 zoneId: env.OR3_CONNECT_CLOUDFLARE_ZONE_ID || '',
-                apiToken: env.OR3_CONNECT_CLOUDFLARE_API_TOKEN || '',
+                apiToken: '',
                 hostnameSuffix: env.OR3_CONNECT_HOSTNAME_SUFFIX || '',
             },
         },
@@ -372,8 +370,7 @@ export function buildApplicationPlan(input: {
             // retrievable for a full day instead of minutes so returning
             // clients and reattachment can still recover the result.
             completedJobRetentionMs: 24 * 60 * 60 * 1000,
-            encryptionKey:
-                or3CloudConfig.backgroundStreaming?.encryptionKey ?? '',
+            encryptionKey: '',
         },
         public: {
             storageCapacityWarningPercent,
@@ -405,15 +402,7 @@ export function buildApplicationPlan(input: {
                 allowUserOverride:
                     or3CloudConfig.services.llm?.openRouter
                         ?.allowUserOverride ?? true,
-                // The server only lends the instance key to signed-in sessions
-                // (stream.post.ts requires can()), so don't advertise it to
-                // local/static clients that could never use it; they'd skip the
-                // key prompt and every send would fail with "sign in".
-                hasInstanceKey:
-                    effectiveSsrAuthEnabled &&
-                    Boolean(
-                        or3CloudConfig.services.llm?.openRouter?.instanceApiKey,
-                    ),
+                hasInstanceKey: false,
                 requireUserKey:
                     or3CloudConfig.services.llm?.openRouter?.requireUserKey ??
                     false,
@@ -424,7 +413,7 @@ export function buildApplicationPlan(input: {
             },
             // Like OpenRouter's flag: only signed-in sessions can use the instance key.
             openai: {
-                hasInstanceKey: effectiveSsrAuthEnabled && Boolean(env.OR3_OPENAI_API_KEY),
+                hasInstanceKey: false,
             },
             storage: {
                 enabled: effectiveStorageEnabled,

@@ -1,6 +1,7 @@
 import { checkExplorerPage } from '../../utils/sync/explorer-capability';
 import { EXPLORER_CAPABILITY } from '~~/shared/explorer/sync-contract';
-import { createError, defineEventHandler, getHeader, getQuery, getRequestURL, sendStream, setResponseHeader } from 'h3';
+import { createError, defineEventHandler, getHeader, getQuery, sendStream, setResponseHeader } from 'h3';
+import { useNitroApp } from 'nitropack/runtime';
 import { Readable } from 'node:stream';
 import { createHash } from 'node:crypto';
 import { mkdtemp, rm, open } from 'node:fs/promises';
@@ -119,13 +120,20 @@ export default defineEventHandler(async event => {
                     response = await storage!.readBackupFile(event, { workspaceId, hash, storageId: row.storage_id });
                 } else {
                     const grant = await storage!.presignDownload(event, { workspaceId, hash, storageId: row.storage_id, disposition: 'attachment' });
-                    const origin = getRequestURL(event);
-                    const url = new URL(grant.url, origin);
                     const headers = new Headers(grant.headers);
-                    if (url.origin === origin.origin) {
-                        for (const key of ['cookie', 'authorization']) { const value = getHeader(event, key); if (value) headers.set(key, value); }
+                    const options = { headers, redirect: 'error' as const, signal: AbortSignal.timeout(120_000) };
+                    if (grant.url.startsWith('/') && !grant.url.startsWith('//') && !grant.url.includes('\\')) {
+                        // Root-relative grants target the local app. The incoming Host never chooses a socket.
+                        for (const key of ['cookie', 'authorization']) {
+                            const value = getHeader(event, key);
+                            if (value) headers.set(key, value);
+                        }
+                        response = await useNitroApp().localFetch(grant.url, options);
+                    } else {
+                        const url = new URL(grant.url);
+                        if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error('Invalid storage grant URL.');
+                        response = await fetch(url, options);
                     }
-                    response = await fetch(url, { headers, redirect: 'error', signal: AbortSignal.timeout(120_000) });
                 }
                 if (!response.ok || !response.body) throw new Error('An original file is unavailable.');
                 yield header({ type: 'file', hash, size });

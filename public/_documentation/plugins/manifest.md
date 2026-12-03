@@ -60,6 +60,8 @@ same thing as the application's package version.
 | `settings.version`, `.schema` | Positive settings version and optional package-relative schema path |
 | `stateCompatibility` | Written state version, readable minimum/maximum, and rollback policy |
 | `icon` | Optional validated package-relative PNG/WebP |
+| `iconName` | Optional host-bundled Lucide icon such as `lucide:braces` |
+| `libraryCategory` | Optional plugin library group: `design`, `data`, `developer`, `text`, `utilities`, `business`, `social` or `other` |
 | `integrity.package` | Optional canonical `sha256-…` tree identity managed by packing; do not invent a hash |
 | `capabilities` | Optional metadata; not a replacement for `requestedGrants` |
 
@@ -125,7 +127,9 @@ declaring a provider name does not create it. See [Connections](/documentation/p
 
 The generator adds `or3-portable-client-v1` to required features and aligns
 `settings.schema` with the descriptor. Add `or3-portable-workspace-v1` when your
-package relies on navigation and workspace layout features.
+package relies on navigation and workspace layout features, and
+`or3-portable-visual-v1` when it renders color or range fields, swatches,
+gradient or shadow previews.
 
 ### First-action samples
 
@@ -143,6 +147,25 @@ bytes. SVG, remote URLs, data URLs, animation, unsafe paths, and symlinks are
 refused. Optimize before packing; the host does not rewrite signed bytes. The
 host serves the accepted icon from the authorized digest-addressed package
 and falls back to its normal icon if loading fails.
+
+For a glyph that follows the active theme, declare `"iconName": "lucide:braces"`
+instead. Pick any [Lucide](https://icones.js.org/collection/lucide) name. The
+host draws it from its own icon bundle in the rail, tabs and dashboard, using
+the theme's text color, so nothing is fetched remotely. A name the host's Lucide
+set does not contain is ignored and the default plugin icon appears. When both
+fields are present, the `icon` image is shown and `iconName` is the fallback.
+
+## Plugin library category
+
+Installed plugins appear in the workspace's plugin library, grouped by category,
+until the user pins them to the side rail. Declare the group with
+`"libraryCategory": "data"`. Supported values are `design`, `data`,
+`developer`, `text`, `utilities`, `business`, `social` and `other`; admission
+rejects any other value. Without the field the plugin is listed under Other.
+The host never guesses a category from the plugin's name.
+
+This is separate from a marketplace listing's `category`, which describes the
+listing in the marketplace and keeps its own values.
 
 ## Trusted server routes
 

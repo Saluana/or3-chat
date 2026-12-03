@@ -67,7 +67,7 @@ User webhooks expose curated workspace-level events:
 | `document.created` | A new document is created. |
 | `document.updated` | An existing document is updated. |
 | `document.deleted` | A document is soft-deleted. |
-| `notification.created` | A notification is pushed. |
+| `notification.created` | The webhook owner receives a personal notification in this workspace. |
 
 ---
 
@@ -526,6 +526,8 @@ Both the user dashboard and admin panel show delivery logs for each webhook, inc
 - Error message (for failures)
 - Duration in milliseconds
 - Attempt count
+
+User webhook history includes personal notifications only when the notification owner and workspace match the registration. Delivery workers apply the same rule to pending retries, including entries written by earlier versions.
 
 Logs are retained for the configured `OR3_WEBHOOKS_LOG_RETENTION_HOURS` (default: 72 hours) and automatically purged after that.
 

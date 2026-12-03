@@ -99,7 +99,9 @@
 
 	/* Sidebar items — subtle glow on hover */
 	.unified-sb-item {
-		@apply transition-all ease-in-out duration-150;
+		transition-property: color, background-color, border-color, box-shadow, opacity, transform, translate;
+		transition-duration: var(--app-motion-duration-fast, 100ms);
+		transition-timing-function: var(--app-motion-easing-standard, cubic-bezier(0, 0, 0.2, 1));
 		margin-bottom: 8px;
 		border-radius: 2px;
 	}
@@ -188,7 +190,7 @@
 
 	/* Page link buttons — (#8) corner bracket HUD targeting effect */
 	.page-link-btn {
-		@apply transition-all ease-in-out duration-150 p-3 backdrop-blur border-[length:var(--md-border-width)] border-[color:var(--md-border-color)] rounded-[2px] flex items-center gap-3 w-full text-left hover:cursor-pointer hover:bg-primary/5 active:bg-primary/10;
+		@apply transition-[color,background-color,border-color,box-shadow] p-3 backdrop-blur border-[length:var(--md-border-width)] border-[color:var(--md-border-color)] rounded-[2px] flex items-center gap-3 w-full text-left hover:cursor-pointer hover:bg-primary/5 active:bg-primary/10;
 		position: relative;
 	}
 
@@ -281,7 +283,9 @@
 
 	/* Chat input — neon glow on focus (#1 Neon input glow pulse) */
 	.chat-input-main {
-		@apply transition-all! ease-in-out! duration-150!;
+		transition-property: border-color, box-shadow;
+		transition-duration: var(--app-motion-duration-fast, 100ms);
+		transition-timing-function: var(--app-motion-easing-standard, cubic-bezier(0, 0, 0.2, 1));
 		box-shadow: 0 0 4px color-mix(in srgb, var(--md-primary) 8%, transparent),
 			0 1px 3px rgba(0, 0, 0, 0.15);
 	}

@@ -11,20 +11,6 @@ not install the Clerk, Convex or S3 providers, so the template build leaves
 those providers' patches out. The Docker build likewise removes the patches for
 the providers its profile prunes before applying the rest.
 
-## or3-provider-s3 0.0.15
-
-Server-side requests previously had no connection or response timeout. A hung
-Hippius HEAD or commit-marker write could outlive the browser's commit deadline,
-causing the transfer queue to upload the whole file again. The patch sets a
-2-second connection timeout, a throwing 5-second response timeout, and standard
-SDK retry mode with three attempts per operation. Direct browser transfers are
-unchanged. Conditional marker replay already verifies writes with lost responses.
-
-The same fix lives in the provider source. Its `s3-transport.test.ts` exercises
-the real SDK against a local HTTP server: transient HEAD stalls, lost marker
-acknowledgements, persistent stalls, and non-retryable access denials. Remove
-this patch after upgrading to a qualified provider release containing the fix.
-
 ## @nuxt/icon 2.6.3
 
 Nuxt Icon resolves collection names without sorting shared application config.
@@ -54,6 +40,12 @@ handling, and grammar-state incremental code highlighting. Code updates patch
 existing DOM and retain selections. Stale async results are rejected across source,
 language, theme, provider and lifecycle changes; the latest suffix stays escaped
 and visible while a useful completed prefix is highlighted.
+
+The host can select a Mermaid renderer through the component map. The built-in
+block accepts a trusted rendering callback, checks its identity before reusing
+cached SVG, and clears an old diagram when the policy changes. OR3 uses this
+hook for the assistant image policy in `app/utils/markdown/local-mermaid.mjs`.
+The browser regression is `tests/e2e/mermaid-resource-policy.spec.ts`.
 
 `CodeBlock.highlight({ code, language, theme })` is a trusted HTML-provider hook.
 The `streamdown-vue/shiki` entry exposes the shared DOM-free registry/highlighter

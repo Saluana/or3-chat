@@ -117,11 +117,10 @@ const toggleButtonProps = computed(() => {
     height: 8px;
     border-radius: 50%;
     background: var(--md-primary);
-    animation: pulse var(--app-motion-duration-slow, 1.2s) infinite
-        var(--app-motion-easing-standard, ease-in-out);
+    animation: reasoning-dot-pulse 1.2s ease-in-out infinite;
 }
 
-@keyframes pulse {
+@keyframes reasoning-dot-pulse {
     0%,
     100% {
         opacity: 0.25;

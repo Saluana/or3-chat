@@ -11,7 +11,7 @@
         <AdminAttention />
 
         <!-- Loading Skeleton -->
-        <div v-if="pending" class="space-y-6 animate-pulse">
+        <div v-if="pending" class="or3-loading-delay animate-pulse space-y-6">
             <div class="h-8 w-32 bg-[var(--md-surface-container-highest)] rounded"></div>
             <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
                 <div v-for="i in 4" :key="i" class="h-24 rounded-[var(--md-sys-shape-corner-medium,12px)] bg-[var(--md-surface-container-highest)]"></div>

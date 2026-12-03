@@ -24,10 +24,12 @@ import { useHooks } from '~/core/hooks/useHooks';
 import type { UseMultiPaneApi } from '~/composables/core/useMultiPane';
 import type { PanePluginApi } from '~/plugins/pane-plugin-api.client';
 import {
+    projectProfileItems,
     resolvedWorkspaceProfile,
     workspaceProfileDefaultPage,
 } from '~/core/workspace-profiles/projection';
 import { isMobile } from '~/state/global';
+import { getGlobalSidebarLayoutApi } from '~/utils/sidebarLayoutApi';
 
 /**
  * Default page ID used when no specific page is requested or available.
@@ -87,11 +89,20 @@ export function __resetActiveSidebarPageForTests(): void {
     g.__or3ActiveSidebarPageState = createActiveSidebarPageState();
 }
 
+const { listSidebarPages } = useSidebarPages();
+
+/** Plugin destinations available in the current workspace, regardless of pinning. */
+export const sidebarPluginPages = computed(() =>
+    projectProfileItems('navigation', listSidebarPages.value).filter((page) => page.pluginId)
+);
+
 function profileSidebarPageIds() {
     const profile = resolvedWorkspaceProfile.value;
-    const ids = isMobile.value
+    const navigation = isMobile.value
         ? profile.mobile.bottomNavigation
         : profile.navigation.items;
+    // Unpinned plugin destinations remain reachable from the library and palette.
+    const ids = [...new Set([...navigation, ...sidebarPluginPages.value.map((page) => page.id)])];
     // Projects is an inline Home destination, not a rail/bottom-navigation item.
     if (
         ids.includes(DEFAULT_PAGE_ID) &&
@@ -202,6 +213,17 @@ export async function setActiveSidebarPage(id: string): Promise<boolean> {
         });
         return false;
     }
+}
+
+/** Launch a plugin from the library or search with the appropriate sidebar state. */
+export async function openSidebarPlugin(pageId: string): Promise<boolean> {
+    if (!sidebarPluginPages.value.some((page) => page.id === pageId)) return false;
+    if (!await setActiveSidebarPage(pageId)) return false;
+
+    const sidebar = getGlobalSidebarLayoutApi();
+    if (g.__or3ActiveSidebarPageState?.activePageId.value === pageId) sidebar?.expand();
+    else sidebar?.closeSidebarIfMobile();
+    return true;
 }
 
 /**

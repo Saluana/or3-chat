@@ -118,6 +118,9 @@ It requires no OR3 account, relay, or Connect configuration.
 - Device codes expire after ten minutes and can be redeemed only once. The
   long device secret is the authority; the readable phrase prevents approving
   the wrong terminal, while authenticated lookup attempts are rate limited.
+- Device approval, denial and revocation use the same 8 KiB JSON control
+  envelope limit as device registration. Authenticated readiness probes contact the
+  paired URL directly and reject redirects.
 - Device/control secrets are stored as domain-separated hashes.
 - Credentials persisted by any Connect store are encrypted with AES-256-GCM
   before they reach the provider.

@@ -515,7 +515,7 @@ import type { ThemePlugin } from '~/plugins/90.theme.client';
 import type { PanePluginApi } from '~/plugins/pane-plugin-api.client';
 import { usePageShellTheme } from '~/composables/core/usePageShellTheme';
 import { CORE_APP_COMPONENT_DEFAULTS } from '~/theme/_shared/theme-components-registry';
-import { prefetchWhenIdle } from '~/utils/prefetch-when-idle';
+import { loadAsyncComponent, prefetchWhenIdle } from '~/utils/prefetch-when-idle';
 import {
     validateDbRecordWithRetry,
     type ValidationStatus,
@@ -538,6 +538,7 @@ import {
     useDashboardNavigation,
 } from '~/composables/dashboard/useDashboardPlugins';
 import {
+    coreSettingsPageLoaders,
     createCoreDashboardItems,
     registerCoreDashboardPages,
 } from '~/core/dashboard/core-items';
@@ -546,8 +547,11 @@ import {
     useCommandPalette,
 } from '~/composables/search/useCommandPalette';
 import { useCommandPaletteShortcut } from '~/composables/search/useCommandPaletteShortcut';
+import { useRailLayout } from '~/composables/sidebar/useRailLayout';
+import { sidebarPluginPages } from '~/composables/sidebar/useActiveSidebarPage';
 import { createPaletteHostContext } from '~/core/search/command-palette/host-context';
 import { registerCorePaletteSources } from '~/core/search/command-palette/sources/register-core';
+import { SIDEBAR_PLUGIN_SOURCE_ID } from '~/core/search/command-palette/sources/sidebar-plugin-source';
 import { setWorkspaceTabPaletteProvider } from '~/core/search/command-palette/sources/workspace-tab-source';
 import {
     useSystemPromptsModal,
@@ -999,17 +1003,6 @@ useHookEffect('db.documents.update:action:after', () =>
 );
 
 const themePlugin = useNuxtApp().$theme as ThemePlugin | undefined;
-// Warm the command palette once the workspace is restored. Chat message
-// rendering and math load when ChatContainer needs to display history.
-if (import.meta.client && props.routeSync) {
-    const stopPrefetchWatch = watch(hasSyncedInitial, (ready) => {
-        if (!ready) return;
-        stopPrefetchWatch();
-        prefetchWhenIdle([
-            () => import('~/components/search/CommandPalette.vue'),
-        ]);
-    });
-}
 const {
     sidebarExpandedComponent,
     sidebarCollapsedComponent,
@@ -1022,6 +1015,24 @@ const {
     headerActionButtonProps,
     paneCloseButtonProps,
 } = usePageShellTheme(themePlugin);
+
+// Warm frequently opened surfaces once the workspace is restored.
+if (import.meta.client && props.routeSync) {
+    const stopPrefetchWatch = watch(hasSyncedInitial, (ready) => {
+        if (!ready) return;
+        stopPrefetchWatch();
+        prefetchWhenIdle([
+            () => import('~/components/search/CommandPalette.vue'),
+            ...(dashboardEnabled.value
+                ? [
+                    () => loadAsyncComponent(dashboardModalComponent.value),
+                    coreSettingsPageLoaders.appearance,
+                    coreSettingsPageLoaders.ai,
+                ]
+                : []),
+        ]);
+    });
+}
 
 const {
     paneContainerRef,
@@ -2329,6 +2340,7 @@ const {
     close: closeCommandPalette,
     getCoordinator: getPaletteCoordinator,
 } = useCommandPalette();
+const paletteRailLayout = useRailLayout();
 useCommandPaletteShortcut();
 // Kept-alive routes retain their watchers. Only the visible shell may render
 // the shared palette, otherwise a route redirect can open multiple dialogs.
@@ -2355,6 +2367,12 @@ let disposeWorkspaceResourceNavigation: (() => void) | null = null;
 let disposeSidebarLayout: (() => void) | null = null;
 let disposeCorePaletteCommands: (() => void) | null = null;
 let paletteHostActive = false;
+
+watch(sidebarPluginPages, () => {
+    if (paletteHostActive) {
+        void getPaletteCoordinator()?.refreshSources([SIDEBAR_PLUGIN_SOURCE_ID]);
+    }
+});
 
 watch(
     () =>
@@ -2406,9 +2424,10 @@ async function consumeDashboardDeepLink(): Promise<void> {
 }
 
 async function openDashboardPage(pluginId: string, pageId: string) {
+    if (!dashboardEnabled.value) return;
+    const opening = dashboardNavigation.openPage(pluginId, pageId);
     setDashboardOpen(true);
-    await nextTick();
-    await dashboardNavigation.openPage(pluginId, pageId);
+    await opening;
 }
 
 async function openImageLibraryPage() {
@@ -2449,6 +2468,7 @@ function activatePaletteHost(consumeDeepLink = true) {
     disposePaletteHostContext?.();
     disposePaletteHostContext = setPaletteHostContext(
         createPaletteHostContext({
+            rail: paletteRailLayout,
             expandSidebar,
             activateDefaultSidebarPage: () =>
                 sideNavExpandedRef.value?.activateDefaultPage?.(),

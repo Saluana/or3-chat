@@ -18,6 +18,7 @@ import { createImagePaletteSource } from './image-source';
 import { createPluginPostPaletteSource } from './plugin-post-source';
 import { createProjectPaletteSource } from './project-source';
 import { createPromptPaletteSource } from './prompt-source';
+import { createSidebarPluginPaletteSource } from './sidebar-plugin-source';
 import { createWorkspaceTabPaletteSource } from './workspace-tab-source';
 import { createFilePaletteSource } from './file-source';
 
@@ -37,6 +38,7 @@ export function registerCorePaletteSources(options?: {
     if (!registered) {
         registered = true;
         handles.push(registerPaletteSource(createCommandPaletteSource()));
+        handles.push(registerPaletteSource(createSidebarPluginPaletteSource()));
         handles.push(registerPaletteSource(createChatPaletteSource()));
         if (isFeatureEnabled('documents')) {
             handles.push(registerPaletteSource(createDocumentPaletteSource()));

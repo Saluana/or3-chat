@@ -37,7 +37,7 @@
                 isDragging || isResizeSettling
                     ? 'md:transition-none!'
                     : initialized
-                        ? 'md:transition-[width] md:duration-200 md:ease-out'
+                        ? 'md:transition-[width] md:duration-[var(--app-motion-duration-medium,200ms)] md:ease-[var(--app-motion-easing-standard,var(--ease-out))]'
                         : '',
             ]"
             :style="sidebarStyle"
@@ -67,7 +67,7 @@
                     id="sidebar-container-expanded"
                     :class="[
                         'relative flex-1 min-w-0 min-h-0',
-                        collapsed || expanding
+                        collapsed || resizingSidebarBody
                             ? 'overflow-hidden'
                             : 'overflow-auto overscroll-contain',
                     ]"
@@ -78,8 +78,9 @@
                     <!-- While expanding, the content keeps its final width and is clipped,
                          so text does not re-wrap on every frame of the width transition. -->
                     <div
-                        :class="collapsed ? 'invisible absolute inset-y-0 start-0' : 'flex-1 h-full'"
-                        :style="collapsed || expanding ? { width: `calc(${width}px - var(--md-border-width, 0px))` } : undefined"
+                        class="sidebar-expanded-body transition-opacity duration-200"
+                        :class="collapsed ? 'sidebar-expanded-body--collapsed absolute inset-y-0 start-0' : 'flex-1 h-full'"
+                        :style="collapsed || resizingSidebarBody ? { width: `calc(${width}px - var(--md-border-width, 0px))` } : undefined"
                         :inert="collapsed"
                     >
                         <slot name="sidebar-expanded">
@@ -97,10 +98,11 @@
                             </div>
                         </slot>
                     </div>
+                    <Transition name="or3-fade" @before-leave="makeLeavingInert">
                     <div
                         v-if="collapsed"
                         id="sidebar-container-collapsed"
-                        class="flex-1 h-full"
+                        class="relative flex-1 h-full"
                     >
                         <slot name="sidebar-collapsed">
                             <div class="p-3 space-y-2 text-sm opacity-80">
@@ -117,6 +119,7 @@
                             </div>
                         </slot>
                     </div>
+                    </Transition>
                 </div>
             </div>
 
@@ -167,6 +170,7 @@
 </template>
 
 <script setup lang="ts">
+import { disclosureMotionDuration, makeLeavingInert } from '~/utils/motion';
 import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick, provide, type CSSProperties } from 'vue';
 import { useResizeObserver, useEventListener, useMediaQuery } from '@vueuse/core';
 import SidebarHeader from './sidebar/SidebarHeader.vue';
@@ -494,15 +498,16 @@ function toggleCollapse() {
     collapsed.value = !collapsed.value;
 }
 
-// True for the duration of the desktop expand transition (duration-200).
-const expanding = ref(false);
-let expandTimer: ReturnType<typeof setTimeout> | undefined;
-watch(collapsed, (value, previous) => {
-    clearTimeout(expandTimer);
-    expanding.value = !value && previous && isDesktop.value && initialized.value;
-    if (expanding.value) expandTimer = setTimeout(() => { expanding.value = false; }, 220);
+// Keep text at its expanded width until the sidebar finishes clipping it.
+const resizingSidebarBody = ref(false);
+let sidebarBodyTimer: ReturnType<typeof setTimeout> | undefined;
+watch(collapsed, () => {
+    clearTimeout(sidebarBodyTimer);
+    const duration = isDesktop.value && initialized.value ? disclosureMotionDuration() : 0;
+    resizingSidebarBody.value = duration > 0;
+    if (duration) sidebarBodyTimer = setTimeout(() => { resizingSidebarBody.value = false; }, duration + 34);
 });
-onBeforeUnmount(() => clearTimeout(expandTimer));
+onBeforeUnmount(() => clearTimeout(sidebarBodyTimer));
 
 // Resize logic (desktop only)
 const isDragging = ref(false);
@@ -832,5 +837,15 @@ aside {
 aside > *:not(.resize-handle-layer) {
     position: relative;
     z-index: 1;
+}
+.sidebar-expanded-body--collapsed {
+    opacity: 0;
+}
+
+#sidebar-container-collapsed.or3-fade-leave-active {
+    position: absolute;
+    inset: 0;
+    width: v-bind('props.collapsedWidth + "px"');
+    pointer-events: none;
 }
 </style>

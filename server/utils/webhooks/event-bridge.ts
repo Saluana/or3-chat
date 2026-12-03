@@ -1,5 +1,5 @@
 import type { NitroApp } from 'nitropack';
-import { buildWebhookPayload } from './payload';
+import { buildWebhookPayload, canReceiveWebhookPayload } from './payload';
 import type { WebhookDispatcher } from './dispatcher';
 import type { WebhookStore } from './store/types';
 
@@ -183,8 +183,9 @@ export function createWebhookEventBridge(
             return;
         }
 
+        const source = { workspace_id: workspaceId, data: primaryPayload };
         await enqueueWithConcurrency(webhooks, ENQUEUE_CONCURRENCY, async (webhook) => {
-            if (!webhook.enabled) {
+            if (!webhook.enabled || !canReceiveWebhookPayload(webhook, eventType, source)) {
                 return;
             }
 

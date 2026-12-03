@@ -498,7 +498,7 @@ defineExpose({ ensureUrl });
                         @click="view(m)"
                     >
                         <img
-                            class="w-full h-auto [transition:opacity_300ms_ease-out,filter_400ms_ease-out,transform_200ms_ease] motion-reduce:transition-none group-hover:scale-[1.02] group-focus-within:scale-[1.02]"
+                            class="w-full h-auto [transition:opacity_300ms_ease-out,filter_400ms_ease-out,scale_200ms_var(--ease-out)] motion-reduce:transition-none group-hover:scale-[1.02] group-focus-within:scale-[1.02]"
                             :class="state.loadedByHash[m.hash] ? 'opacity-100 blur-none' : 'opacity-0 blur-md'"
                             :src="state.urlByHash[m.hash]"
                             :alt="m.name"

@@ -46,8 +46,6 @@ export default defineEventHandler(async (event) => {
 
     // Deleting a workspace can change the active workspace assignment.
     invalidateSharedSessionCacheForIdentity({
-        provider: session.provider,
-        providerUserId: session.providerUserId,
         storeId:
             (useRuntimeConfig(event).sync as { provider?: string } | undefined)?.provider ||
             (useRuntimeConfig(event).public as { sync?: { provider?: string } }).sync?.provider ||

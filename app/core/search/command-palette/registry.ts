@@ -74,6 +74,7 @@ const RESERVED_SOURCE_IDS = new Set([
     'image',
     'dashboard',
     'workspace-tab',
+    'sidebar-plugin',
 ]);
 const RESERVED_COMMAND_IDS = new Set([
     'new-chat',

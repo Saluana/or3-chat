@@ -7,7 +7,7 @@
  * list filters the same entries down to those with a recorded candidate so a
  * release is reviewed, health-checked and activated through the same services.
  */
-import { computed, inject, onMounted, ref, watch } from 'vue';
+import { shallowRef, computed, inject, onMounted, ref, watch } from 'vue';
 import ConfirmDialog from '~/components/admin/ConfirmDialog.vue';
 import { useRoute, useRouter, useToast } from '#imports';
 import { MarketplaceRefreshError, marketplacePluginDeepLink, useMarketplaceInstalled } from '~/composables/marketplace/useMarketplace';
@@ -32,6 +32,11 @@ const hasCurrentWorkspace = computed(() => !installed.stale.value &&
     (sessionWorkspaceId.value === null || sessionWorkspaceId.value === installed.workspaceId.value));
 
 const pendingUninstall = ref<{ pluginId: string; version: string; digest: string; workspaceId: string | null } | null>(null);
+const leavingUninstall = shallowRef<typeof pendingUninstall.value>(null);
+watch(pendingUninstall, (next, previous) => {
+    leavingUninstall.value = next ? null : previous;
+}, { flush: 'sync' });
+const displayedUninstall = computed(() => pendingUninstall.value ?? leavingUninstall.value);
 const uninstallOpen = computed({ get: () => pendingUninstall.value !== null, set: (open: boolean) => { if (!open) pendingUninstall.value = null; } });
 function requestUninstall(pluginId: string): void {
     if (!hasCurrentWorkspace.value) return;
@@ -352,7 +357,7 @@ async function apiGet<T>(url: string): Promise<T> {
 
         <section v-if="!installed.error.value || installed.packages.value.length > 0" class="flex flex-col gap-4" data-testid="marketplace-installed">
             <p class="text-sm text-(--ui-text-muted)">Packages are installed once for this OR3 site. Enable or disable each plugin for the current workspace.</p>
-            <div v-if="installed.loading.value" class="text-sm text-(--ui-text-muted)">Loading…</div>
+            <div v-if="installed.loading.value" class="or3-loading-delay text-sm text-(--ui-text-muted)">Loading…</div>
             <div v-else-if="!installed.error.value && installed.packages.value.length === 0" class="text-sm text-(--ui-text-muted)">
                 No packages are installed yet. Browse the marketplace to add one.
             </div>
@@ -474,7 +479,7 @@ async function apiGet<T>(url: string): Promise<T> {
             Advanced package operations and raw uploads remain on the admin plugins page.
         </p>
     </div>
-    <ConfirmDialog v-model="uninstallOpen" title="Remove plugin from this instance?"
-        :message="pendingUninstall ? pendingUninstall.pluginId + ' ' + pendingUninstall.version + ' will stop in every workspace. Its data is retained. To stop it only here, cancel and choose Disable.' : ''"
+    <ConfirmDialog v-model="uninstallOpen" @after-leave="leavingUninstall = null" title="Remove plugin from this instance?"
+        :message="displayedUninstall ? displayedUninstall.pluginId + ' ' + displayedUninstall.version + ' will stop in every workspace. Its data is retained. To stop it only here, cancel and choose Disable.' : ''"
         confirm-text="Remove from every workspace" danger @confirm="uninstall" />
 </template>

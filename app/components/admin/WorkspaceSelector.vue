@@ -6,7 +6,7 @@
     >
         <template #default>
             <div class="space-y-3">
-                <div v-if="pending" class="space-y-3">
+                <div v-if="pending" class="or3-loading-delay space-y-3">
                     <div
                         v-for="i in 3"
                         :key="i"
@@ -37,7 +37,7 @@
                         v-for="workspace in workspaces"
                         :key="workspace.id"
                         type="button"
-                        class="group flex w-full items-center gap-3 p-4 text-left rounded-[var(--md-border-radius)] border-[length:var(--md-border-width)] border-[var(--md-outline-variant)] bg-[var(--md-surface-container-low)] hover:bg-[var(--md-surface-container)] transition-all focus:outline-none focus:ring-2 focus:ring-[var(--md-primary)]"
+                        class="group flex w-full items-center gap-3 p-4 text-left rounded-[var(--md-border-radius)] border-[length:var(--md-border-width)] border-[var(--md-outline-variant)] bg-[var(--md-surface-container-low)] hover:bg-[var(--md-surface-container)] transition-colors focus:outline-none focus:ring-2 focus:ring-[var(--md-primary)]"
                         @click="selectAndClose(workspace)"
                     >
                         <div

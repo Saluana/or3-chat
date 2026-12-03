@@ -5,8 +5,9 @@
  * independently validate any backend storage identifier against the canonical
  * workspace/hash-derived identifier and treat an absent object as success.
  */
+import { readLimitedJsonBody, STORAGE_CONTROL_BODY_LIMIT_BYTES } from '../../utils/security/limited-json-body';
 import { requireCloudMutation } from '../../utils/security/cloud-mutation';
-import { createError, defineEventHandler, readBody } from 'h3';
+import { createError, defineEventHandler } from 'h3';
 import { z } from 'zod';
 import { requireCan } from '../../auth/can';
 import { resolveSessionContext } from '../../auth/session';
@@ -28,15 +29,16 @@ export default defineEventHandler(async (event) => {
 
     requireCloudMutation(event);
 
-    const body = BodySchema.safeParse(await readBody(event));
-    if (!body.success) {
-        throw createError({ statusCode: 400, statusMessage: 'Invalid request' });
-    }
-
     const session = await resolveSessionContext(event);
     if (!session.authenticated || !session.user) {
         throw createError({ statusCode: 401, statusMessage: 'Unauthorized' });
     }
+
+    const body = BodySchema.safeParse(await readLimitedJsonBody(event, STORAGE_CONTROL_BODY_LIMIT_BYTES));
+    if (!body.success) {
+        throw createError({ statusCode: 400, statusMessage: 'Invalid request' });
+    }
+
     requireCan(session, 'workspace.write', {
         kind: 'workspace',
         id: body.data.workspace_id,

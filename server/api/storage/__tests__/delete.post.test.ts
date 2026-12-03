@@ -5,7 +5,8 @@ import { requireCloudMutation } from '../../../utils/security/cloud-mutation';
 const readBodyMock = vi.fn();
 vi.mock('../../../utils/security/cloud-mutation', () => ({ requireCloudMutation: vi.fn() }));
 
-vi.mock('h3', () => ({
+vi.mock('h3', async (original) => ({
+    ...await original<typeof import('h3')>(),
     defineEventHandler: (handler: unknown) => handler,
     readBody: readBodyMock,
     createError: (opts: { statusCode: number; statusMessage?: string }) =>
@@ -85,6 +86,13 @@ describe('POST /api/storage/delete', () => {
         const route = await handler();
         await expect(route(event)).rejects.toMatchObject({statusCode: 409});
         expect(deleteObjectMock).not.toHaveBeenCalled();
+    });
+
+    it('refuses oversized control metadata before buffering it', async () => {
+        const request = { context: {}, node: { req: { headers: { 'content-length': '1048576' } } } } as unknown as H3Event;
+        const route = await handler();
+        await expect(route(request)).rejects.toMatchObject({ statusCode: 413 });
+        expect(readBodyMock).not.toHaveBeenCalled();
     });
 
     it('refuses deletion without canonical storage queries', async () => {

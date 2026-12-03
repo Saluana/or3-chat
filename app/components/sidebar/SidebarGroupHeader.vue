@@ -16,7 +16,7 @@
             </span>
             <UIcon
                 :name="iconChevronRight"
-                class="w-3.5 h-3.5 shrink-0 text-[color:var(--md-on-surface-variant)]/70 group-hover:text-[color:var(--md-on-surface)] transition-all duration-200 sb-group-header-icon"
+                class="w-3.5 h-3.5 shrink-0 text-[color:var(--md-on-surface-variant)]/70 group-hover:text-[color:var(--md-on-surface)] transition-[rotate,color] duration-200 sb-group-header-icon"
                 :class="!collapsed ? 'rotate-90' : ''"
             />
         </button>

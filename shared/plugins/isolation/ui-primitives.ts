@@ -9,6 +9,9 @@
  * Behavior:
  * - A closed set of primitives: layout, text, sanitized markdown, links,
  *   form fields, tables/lists, progress, buttons and open-document/open-pane.
+ * - Visual primitives (`or3-portable-visual-v1`): color and range fields,
+ *   swatches, gradient and shadow previews. They carry only hex colors and
+ *   bounded numbers; the host builds the CSS from those validated values.
  * - Validation rejects functions, component handles, unknown node types and
  *   oversized values with actionable codes.
  * - Markdown is rendered through a first-party sanitizer that escapes every
@@ -37,6 +40,14 @@ export const PORTABLE_UI_MAX_BADGES = 4;
 export const PORTABLE_UI_MAX_ITEM_CHILDREN = 50;
 
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/;
+
+/** Visual primitives draw only these validated values; nothing else reaches CSS. */
+const HEX_COLOR = /^#[0-9a-f]{6}$/i;
+export const PORTABLE_UI_MAX_GRADIENT_STOPS = 8;
+export const PORTABLE_UI_MAX_SHADOW_LAYERS = 4;
+/** Pixel bound for shadow offsets, blur and spread. */
+export const PORTABLE_UI_MAX_SHADOW_PX = 500;
+const RANGE_LIMIT = 1_000_000;
 
 /**
  * Closed presentation tokens. A plugin names an intent ("warning") or an accent
@@ -136,6 +147,24 @@ function optionalToken<T extends string>(
     const match = choices.find((choice) => choice === value);
     if (match === undefined) invalid(`${field} must be one of ${choices.join('|')}`);
     return match;
+}
+
+function hexColor(value: unknown, field: string): string {
+    if (typeof value !== 'string' || !HEX_COLOR.test(value)) {
+        invalid(`${field} must be a 6-digit hex color such as #3366cc`);
+    }
+    return value.toLowerCase();
+}
+
+function boundedNumber(value: unknown, field: string, min: number, max: number): number {
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) {
+        invalid(`${field} must be a number from ${min} to ${max}`);
+    }
+    return value;
+}
+
+function optionalAction(value: unknown, field: string): string | undefined {
+    return value === undefined ? undefined : boundedId(value, field);
 }
 
 /** Rebuild the bounded inline pills of one row, dropping unknown keys. */
@@ -365,6 +394,7 @@ function parseUiNode(raw: unknown): PortableUiNode {
                     ...(onChange === undefined ? {} : { onChange }),
                 };
             }
+            const textareaChange = optionalAction(value.onChange, 'field.textarea.onChange');
             const rows =
                 value.rows === undefined
                     ? undefined
@@ -377,6 +407,96 @@ function parseUiNode(raw: unknown): PortableUiNode {
                 ...(description === undefined ? {} : { description }),
                 ...(rows === undefined ? {} : { rows }),
                 ...(required === undefined ? {} : { required }),
+                ...(textareaChange === undefined ? {} : { onChange: textareaChange }),
+            };
+        }
+        case 'field.color': {
+            const id = boundedId(value.id, 'field.id');
+            const label = boundedString(value.label, 'field.label', 512);
+            // The typed value may be unfinished; the renderer only paints a valid hex.
+            const fieldValue = optionalString(value.value, 'field.value', 64);
+            const description = optionalString(value.description, 'field.description');
+            const onChange = optionalAction(value.onChange, 'field.color.onChange');
+            return {
+                type: 'field.color', id, label,
+                ...(fieldValue === undefined ? {} : { value: fieldValue }),
+                ...(description === undefined ? {} : { description }),
+                ...(onChange === undefined ? {} : { onChange }),
+            };
+        }
+        case 'field.range': {
+            const id = boundedId(value.id, 'field.id');
+            const label = boundedString(value.label, 'field.label', 512);
+            const min = boundedNumber(value.min, 'field.range.min', -RANGE_LIMIT, RANGE_LIMIT);
+            const max = boundedNumber(value.max, 'field.range.max', -RANGE_LIMIT, RANGE_LIMIT);
+            if (max <= min) invalid('field.range.max must be greater than min');
+            const step = value.step === undefined ? undefined : boundedNumber(value.step, 'field.range.step', Number.MIN_VALUE, max - min);
+            const unit = optionalString(value.unit, 'field.range.unit', 8);
+            const fieldValue = optionalString(value.value, 'field.value', 64);
+            const description = optionalString(value.description, 'field.description');
+            const onChange = optionalAction(value.onChange, 'field.range.onChange');
+            return {
+                type: 'field.range', id, label, min, max,
+                ...(step === undefined ? {} : { step }),
+                ...(unit === undefined ? {} : { unit }),
+                ...(fieldValue === undefined ? {} : { value: fieldValue }),
+                ...(description === undefined ? {} : { description }),
+                ...(onChange === undefined ? {} : { onChange }),
+            };
+        }
+        case 'swatch': {
+            const color = hexColor(value.color, 'swatch.color');
+            const label = boundedString(value.label, 'swatch.label', 256);
+            const description = optionalString(value.description, 'swatch.description', 512);
+            const textColor = value.textColor === undefined ? undefined : hexColor(value.textColor, 'swatch.textColor');
+            return {
+                type: 'swatch', color, label,
+                ...(description === undefined ? {} : { description }),
+                ...(textColor === undefined ? {} : { textColor }),
+            };
+        }
+        case 'gradient': {
+            const label = boundedString(value.label, 'gradient.label', 512);
+            const angle = boundedNumber(value.angle, 'gradient.angle', -RANGE_LIMIT, RANGE_LIMIT);
+            if (!Array.isArray(value.stops) || value.stops.length < 2 || value.stops.length > PORTABLE_UI_MAX_GRADIENT_STOPS) {
+                invalid(`gradient.stops requires 2 to ${PORTABLE_UI_MAX_GRADIENT_STOPS} stops`);
+            }
+            const stops = value.stops.map((stop: unknown) => {
+                if (typeof stop !== 'object' || stop === null) invalid('gradient.stops entries must be objects');
+                const record = stop as Record<string, unknown>;
+                const color = hexColor(record.color, 'gradient.stop.color');
+                const position = record.position === undefined ? undefined : boundedNumber(record.position, 'gradient.stop.position', 0, 100);
+                return { color, ...(position === undefined ? {} : { position }) };
+            });
+            return { type: 'gradient', label, angle: ((angle % 360) + 360) % 360, stops };
+        }
+        case 'shadow': {
+            const label = boundedString(value.label, 'shadow.label', 256);
+            const description = optionalString(value.description, 'shadow.description', 512);
+            const surface = optionalToken(value.surface, 'shadow.surface', ['theme', 'light', 'dark'] as const);
+            if (!Array.isArray(value.shadows) || value.shadows.length < 1 || value.shadows.length > PORTABLE_UI_MAX_SHADOW_LAYERS) {
+                invalid(`shadow.shadows requires 1 to ${PORTABLE_UI_MAX_SHADOW_LAYERS} layers`);
+            }
+            const limit = PORTABLE_UI_MAX_SHADOW_PX;
+            const shadows = value.shadows.map((layer: unknown) => {
+                if (typeof layer !== 'object' || layer === null) invalid('shadow.shadows entries must be objects');
+                const record = layer as Record<string, unknown>;
+                if (record.inset !== undefined && typeof record.inset !== 'boolean') invalid('shadow.inset must be boolean');
+                const opacity = record.opacity === undefined ? undefined : boundedNumber(record.opacity, 'shadow.opacity', 0, 1);
+                return {
+                    x: boundedNumber(record.x, 'shadow.x', -limit, limit),
+                    y: boundedNumber(record.y, 'shadow.y', -limit, limit),
+                    blur: boundedNumber(record.blur, 'shadow.blur', 0, limit),
+                    spread: boundedNumber(record.spread, 'shadow.spread', -limit, limit),
+                    color: hexColor(record.color, 'shadow.color'),
+                    ...(opacity === undefined ? {} : { opacity }),
+                    ...(record.inset === true ? { inset: true } : {}),
+                };
+            });
+            return {
+                type: 'shadow', label, shadows,
+                ...(description === undefined ? {} : { description }),
+                ...(surface === undefined ? {} : { surface }),
             };
         }
         case 'field.select': {
@@ -603,6 +723,41 @@ export function renderSanitizedMarkdown(markdown: string): string {
             return `<p>${renderInline(block)}</p>`;
         })
         .join('');
+}
+
+const cssNumber = (value: number): string => String(Math.round(value * 100) / 100);
+
+/** `rgb()` for a validated hex color and opacity. */
+function rgbCss(hex: string, opacity = 1): string {
+    const [red, green, blue] = [1, 3, 5].map((offset) => Number.parseInt(hex.slice(offset, offset + 2), 16));
+    return opacity >= 1 ? hex : `rgb(${red} ${green} ${blue} / ${cssNumber(opacity)})`;
+}
+
+/**
+ * Host-built CSS for a validated gradient node. Every token comes from numbers
+ * and hex colors the validator already checked, so nothing publisher-authored
+ * reaches the style attribute verbatim.
+ */
+export function portableGradientCss(node: { readonly angle: number; readonly stops: readonly { readonly color: string; readonly position?: number }[] }): string {
+    const stops = node.stops.map((stop) => (stop.position === undefined ? stop.color : `${stop.color} ${cssNumber(stop.position)}%`));
+    return `linear-gradient(${cssNumber(node.angle)}deg, ${stops.join(', ')})`;
+}
+
+/** Host-built `box-shadow` value for validated shadow layers. */
+export function portableShadowCss(layers: readonly { readonly x: number; readonly y: number; readonly blur: number; readonly spread: number; readonly color: string; readonly opacity?: number; readonly inset?: boolean }[]): string {
+    return layers.map((layer) => [
+        layer.inset ? 'inset' : '',
+        `${cssNumber(layer.x)}px ${cssNumber(layer.y)}px ${cssNumber(layer.blur)}px ${cssNumber(layer.spread)}px`,
+        rgbCss(layer.color, layer.opacity),
+    ].filter(Boolean).join(' ')).join(', ');
+}
+
+/** The 6-digit lowercase form of a typed `#rgb`/`#rrggbb` value, or null. */
+export function portableHexValue(value: unknown): string | null {
+    const match = typeof value === 'string' ? /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(value.trim()) : null;
+    if (!match) return null;
+    const digits = match[1]!.toLowerCase();
+    return `#${digits.length === 3 ? digits.replace(/./g, (digit) => digit.repeat(2)) : digits}`;
 }
 
 /** Host-mediated events a rendered tree can raise. */

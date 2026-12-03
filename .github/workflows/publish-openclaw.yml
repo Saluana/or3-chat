@@ -3,11 +3,6 @@ name: Release @or3/openclaw
 on:
   workflow_dispatch:
     inputs:
-      publish:
-        description: Publish the qualified @or3/openclaw tarball
-        required: true
-        type: boolean
-        default: false
       version:
         description: Exact package version to qualify (must match package.json)
         required: true
@@ -27,7 +22,6 @@ on:
 
 permissions:
   contents: read
-  id-token: write
 
 jobs:
   qualify:
@@ -54,14 +48,16 @@ jobs:
           package_version="$(node -p 'require("./package.json").version')"
           if [[ "$GITHUB_REF" == refs/tags/openclaw-v* ]]; then
             test "$package_version" = "${GITHUB_REF_NAME#openclaw-v}"
-          elif [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+          fi
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
             test "$package_version" = "$DISPATCH_VERSION"
           fi
-          if [[ "$GITHUB_REF" == refs/tags/openclaw-v* || "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
-            if npm view "@or3/openclaw@$package_version" version >/dev/null 2>&1; then
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/tags/openclaw-v* ]]; then
+            if output="$(npm view "@or3/openclaw@$package_version" version 2>&1)"; then
               echo "@or3/openclaw@$package_version is already published" >&2
               exit 1
             fi
+            grep -Eq 'E404|404 Not Found' <<<"$output" || { echo "$output" >&2; exit 1; }
           fi
       - run: npm pack --ignore-scripts --dry-run
       - name: Run bridge tests
@@ -76,6 +72,30 @@ jobs:
           node -e 'const p=require("./package.json"); if (p.name !== "@or3/openclaw" || !p.version) process.exit(1)'
       - name: Pack the release artifact
         run: npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP"
-      - name: Publish
-        if: startsWith(github.ref, 'refs/tags/openclaw-v') || inputs.publish
-        run: npm publish "$RUNNER_TEMP"/or3-openclaw-*.tgz --access public
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/openclaw-v')
+        with:
+          name: openclaw-package
+          path: ${{ runner.temp }}/or3-openclaw-*.tgz
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/openclaw-v')
+    needs: qualify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: openclaw-package
+          path: ${{ runner.temp }}/openclaw-package
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24.22.1"
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - run: npm install --global npm@11.5.1
+      - name: Publish the qualified tarball
+        run: npm publish "$RUNNER_TEMP/openclaw-package/or3-openclaw-${GITHUB_REF_NAME#openclaw-v}.tgz" --ignore-scripts --access public --provenance

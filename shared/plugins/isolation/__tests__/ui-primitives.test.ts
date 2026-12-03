@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { ui } from '@or3/plugin-sdk/ui';
 import {
     PORTABLE_UI_MAX_ITEMS,
+    portableGradientCss,
+    portableHexValue,
+    portableShadowCss,
     renderSanitizedMarkdown,
     validatePortableUiNode,
     type PortableUiNode,
@@ -178,4 +181,64 @@ it('validates task-like item controls without accepting publisher markup or inva
  expect(validatePortableUiNode({type:'item',id:'task-1',label:'<script>x</script>',action:'toggle',checked:false,deleteAction:'remove'})).toMatchObject({ok:true,node:{type:'item',checked:false,deleteAction:'remove'}});
  expect(validatePortableUiNode({type:'item',id:'task-1',label:'Task',action:'toggle',checked:'yes'})).toMatchObject({ok:false});
  expect(validatePortableUiNode({type:'heading',text:'Tasks',level:8})).toMatchObject({ok:false});
+});
+
+describe('visual primitives (or3-portable-visual-v1)', () => {
+    const accepted = (raw: unknown): PortableUiNode => {
+        const result = validatePortableUiNode(raw);
+        if (!result.ok) throw new Error(result.message);
+        return result.node;
+    };
+    const rejected = (raw: unknown): string => {
+        const result = validatePortableUiNode(raw);
+        expect(result.ok).toBe(false);
+        return result.ok ? '' : result.message;
+    };
+
+    it('accepts the typed builders and normalizes colors and angles', () => {
+        expect(accepted(ui.swatch('#FF0000', 'Start', { textColor: '#FFFFFF' }))).toEqual({
+            type: 'swatch', color: '#ff0000', label: 'Start', textColor: '#ffffff',
+        });
+        expect(accepted(ui.gradient('Preview', 450, [{ color: '#FF0000' }, { color: '#0000ff', position: 100 }]))).toEqual({
+            type: 'gradient', label: 'Preview', angle: 90, stops: [{ color: '#ff0000' }, { color: '#0000ff', position: 100 }],
+        });
+        expect(accepted(ui.shadow('Card', [{ x: 0, y: 4, blur: 12, spread: 0, color: '#000000', opacity: 0.25, inset: false }], { surface: 'light' })))
+            .toEqual({ type: 'shadow', label: 'Card', surface: 'light', shadows: [{ x: 0, y: 4, blur: 12, spread: 0, color: '#000000', opacity: 0.25 }] });
+        expect(accepted(ui.colorField('start', 'Start color', { value: '#f0', onChange: 'change' }))).toMatchObject({ type: 'field.color', value: '#f0' });
+        expect(accepted(ui.range('blur', 'Blur', { min: 0, max: 100, step: 1, unit: 'px', value: '12', onChange: 'change' })))
+            .toEqual({ type: 'field.range', id: 'blur', label: 'Blur', min: 0, max: 100, step: 1, unit: 'px', value: '12', onChange: 'change' });
+        expect(accepted({ type: 'field.textarea', id: 'text', label: 'Text', onChange: 'change' })).toMatchObject({ onChange: 'change' });
+    });
+
+    it('refuses anything that is not a bare hex color or a bounded number', () => {
+        for (const color of ['red', '#fff', '#ff0000;background:url(https://x)', 'var(--ui-primary)', '#ff0000 0%, url(x)', 'expression(alert(1))', 7]) {
+            expect(rejected({ type: 'swatch', color, label: 'x' })).toContain('hex color');
+            expect(rejected({ type: 'gradient', label: 'x', angle: 0, stops: [{ color }, { color: '#000000' }] })).toContain('hex color');
+            expect(rejected({ type: 'shadow', label: 'x', shadows: [{ x: 0, y: 0, blur: 0, spread: 0, color }] })).toContain('hex color');
+        }
+        expect(rejected({ type: 'swatch', color: '#000000', label: 'x', textColor: 'white' })).toContain('hex color');
+        const layer = { x: 0, y: 4, blur: 12, spread: 0, color: '#000000' };
+        for (const bad of [{ blur: -1 }, { x: 1e9 }, { y: '4px' }, { spread: Number.NaN }, { opacity: 2 }, { inset: 'yes' }]) {
+            expect(rejected({ type: 'shadow', label: 'x', shadows: [{ ...layer, ...bad }] })).toMatch(/must be/);
+        }
+        expect(rejected({ type: 'shadow', label: 'x', shadows: Array(5).fill(layer) })).toContain('1 to 4 layers');
+        expect(rejected({ type: 'shadow', label: 'x', shadows: [layer], surface: 'url(x)' })).toContain('surface');
+        expect(rejected({ type: 'gradient', label: 'x', angle: 0, stops: [{ color: '#000000' }] })).toContain('2 to 8 stops');
+        expect(rejected({ type: 'gradient', label: 'x', angle: '90deg', stops: [{ color: '#000000' }, { color: '#ffffff' }] })).toContain('gradient.angle');
+        expect(rejected({ type: 'gradient', label: 'x', angle: 0, stops: [{ color: '#000000', position: 101 }, { color: '#ffffff' }] })).toContain('position');
+        expect(rejected({ type: 'field.range', id: 'r', label: 'R', min: 5, max: 5 })).toContain('greater than min');
+        expect(rejected({ type: 'field.range', id: 'r', label: 'R', min: 0, max: 5, unit: 'pixels!!!' })).toContain('unit');
+        expect(rejected({ type: 'field.color', id: 'c', label: 'C', onChange: 'not an id' })).toContain('onChange');
+    });
+
+    it('builds CSS only from validated tokens', () => {
+        expect(portableGradientCss({ angle: 90, stops: [{ color: '#ff0000' }, { color: '#0000ff', position: 62.5 }] }))
+            .toBe('linear-gradient(90deg, #ff0000, #0000ff 62.5%)');
+        expect(portableShadowCss([
+            { x: 0, y: 4, blur: 12, spread: 0, color: '#000000', opacity: 0.25 },
+            { x: -1, y: 0, blur: 0, spread: 2, color: '#3366cc', inset: true },
+        ])).toBe('0px 4px 12px 0px rgb(0 0 0 / 0.25), inset -1px 0px 0px 2px #3366cc');
+        expect(portableHexValue(' #3B8 ')).toBe('#33bb88');
+        expect(portableHexValue('#3b82')).toBeNull();
+    });
 });

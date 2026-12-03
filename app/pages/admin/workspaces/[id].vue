@@ -1,5 +1,5 @@
 <template>
-    <div v-if="showSkeleton" class="space-y-4">
+    <div v-if="showSkeleton" class="or3-loading-delay space-y-4">
             <div class="h-32 bg-[var(--md-surface-container-highest)] rounded-[var(--md-border-radius)] animate-pulse" />
             <div class="h-64 bg-[var(--md-surface-container-highest)] rounded-[var(--md-border-radius)] animate-pulse" />
         </div>

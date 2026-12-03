@@ -10,6 +10,7 @@
         >
             <div
                 class="mb-5! flex size-12 items-center justify-center rounded-[var(--md-border-radius)] bg-[var(--md-primary-container)] text-[var(--md-on-primary-container)]"
+                :class="{ 'or3-loading-delay': loading }"
                 aria-hidden="true"
             >
                 <UIcon

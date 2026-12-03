@@ -19,7 +19,7 @@
                     :key="link.to"
                     :to="link.to"
                     :aria-current="isActive(link.to) ? 'page' : undefined"
-                    class="flex items-center gap-3 px-3 text-sm font-medium rounded-[var(--md-border-radius-small,var(--md-sys-shape-corner-small,4px))] transition-all duration-200 hover:bg-[var(--md-primary)]/10 focus:outline-none focus:ring-2 focus:ring-[var(--md-primary)] focus:ring-offset-2 focus:ring-offset-[var(--md-surface-container)] group relative"
+                    class="flex items-center gap-3 px-3 text-sm font-medium rounded-[var(--md-border-radius-small,var(--md-sys-shape-corner-small,4px))] transition-colors hover:bg-[var(--md-primary)]/10 focus:outline-none focus:ring-2 focus:ring-[var(--md-primary)] focus:ring-offset-2 focus:ring-offset-[var(--md-surface-container)] group relative"
                     :class="[
                         isActive(link.to)
                             ? 'bg-[var(--md-primary)]/15 text-[var(--md-primary)] shadow-sm'
@@ -31,8 +31,8 @@
                     <UIcon
                         v-if="link.icon"
                         :name="link.icon"
-                        class="w-5 h-5 flex-shrink-0"
-                        :class="isActive(link.to) ? 'text-[var(--md-primary)]' : 'opacity-70 group-hover:opacity-100'"
+                        class="w-5 h-5 flex-shrink-0 transition-opacity"
+                        :class="isActive(link.to) ? '' : 'opacity-70 group-hover:opacity-100'"
                     />
 
                     <span v-if="!(isDesktop && collapsed)" class="flex-1" :class="isDesktop ? 'truncate' : ''">

@@ -1,6 +1,6 @@
 <template>
     <UPopover
-        v-if="!isSsrAuthEnabled || allowUserOverride"
+        v-if="(!isSsrAuthEnabled || allowUserOverride) && part !== 'account'"
         v-model:open="menuOpen"
         :content="{ side: 'right', align: 'end', sideOffset: 8 }"
     >
@@ -135,7 +135,7 @@
         </template>
     </UPopover>
     <UTooltip
-        v-if="isSsrAuthEnabled"
+        v-if="isSsrAuthEnabled && part !== 'connections'"
         text="Account"
         :delay-duration="0"
         :content="{ side: 'right' }"
@@ -156,6 +156,10 @@
 
 <script lang="ts" setup>
 import { computed, onMounted, ref, watch } from 'vue';
+
+/** Renders only the connections or account control, so the rail can place them separately. */
+const props = defineProps<{ part?: 'connections' | 'account' }>();
+const part = computed(() => props.part);
 import { useRuntimeConfig } from '#imports';
 import { state } from '~/state/global';
 import { useUserApiKey } from '~/core/auth/useUserApiKey';

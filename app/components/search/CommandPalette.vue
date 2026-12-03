@@ -56,7 +56,7 @@
                             @click="toggleResultActions"
                         >{{ actionTrayOpen ? 'Results' : 'Actions' }}</UButton>
                         <UIcon
-                            v-if="loading"
+                            v-if="loading && !groups.length"
                             :name="loadingIcon"
                             class="h-3.5 w-3.5 shrink-0 animate-spin text-[color:var(--md-on-surface-variant)]"
                             aria-hidden="true"
@@ -80,7 +80,7 @@
                     </div>
                     <button
                         type="button"
-                        class="or3-palette-cancel flex h-11 shrink-0 items-center justify-center px-1 text-[15px] text-[color:var(--md-on-surface)] sm:hidden"
+                        class="or3-palette-cancel transition-colors hover:text-(--md-primary) flex h-11 shrink-0 items-center justify-center px-1 text-[15px] text-[color:var(--md-on-surface)] sm:hidden"
                         aria-label="Close search"
                         data-test="command-palette-close"
                         @click="close()"
@@ -94,7 +94,7 @@
                 />
 
                 <!-- Results + preview -->
-                <div class="or3-palette-results-layout flex min-h-0 flex-1 flex-col lg:flex-row">
+                <div :aria-busy="loading" :inert="loading" class="or3-palette-results-layout flex min-h-0 flex-1 flex-col lg:flex-row">
                     <CommandPaletteResultList
                         :groups="groups"
                         :statuses="statuses"
@@ -602,7 +602,7 @@ async function onActivateResult(key: string): Promise<void> {
     }
     const result = flatResults.value.find(entry => entry.key === key);
     if (!result) return;
-    if (['command', 'tab', 'setting', 'dashboard'].includes(result.categoryId)) {
+    if (['command', 'tab', 'setting', 'dashboard', 'plugin'].includes(result.categoryId)) {
         await runAction(result.primaryAction, result.sourceId, result.pluginGeneration);
         return;
     }
