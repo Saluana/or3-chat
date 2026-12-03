@@ -1,5 +1,6 @@
 import type { PluginRuntimeManifestResponse } from '~~/shared/plugins/runtime-manifest';
 import { watch } from 'vue';
+import { useOfflineWorkspace } from '~/composables/auth/offline-workspace';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
 import { WorkspacePluginCoordinator } from '~~/shared/plugins/workspace-plugin-coordinator';
 import { installWorkspacePluginCoordinator } from '~/composables/plugins/workspace-plugin-coordinator';
@@ -9,12 +10,15 @@ export default defineNuxtPlugin((nuxtApp) => {
     const config = useRuntimeConfig();
     if (config.public.ssrAuthEnabled !== true || config.public.admin?.pluginRuntimeLoaderEnabled === false) return;
     const session = useSessionContext();
+    const offline = useOfflineWorkspace();
     const coordinator = new WorkspacePluginCoordinator({
         fetchManifest: (signal) => $fetch<PluginRuntimeManifestResponse>('/api/plugins/runtime-manifest', { cache: 'no-store', signal }),
         onError: (error) => console.error('[workspace-plugins] reconciliation failed', error),
     });
     installWorkspacePluginCoordinator(coordinator);
     const context = () => {
+        const disconnected = offline.value;
+        if (disconnected) return { workspaceId: disconnected.workspaceId, sessionKey: disconnected.userId, offline: true };
         const current = session.data.value?.session;
         return {
             workspaceId: current?.authenticated ? current.workspace?.id ?? null : null,
@@ -30,6 +34,7 @@ export default defineNuxtPlugin((nuxtApp) => {
         stopWatcher = watch([
             () => context().workspaceId,
             () => context().sessionKey,
+            () => context().offline,
             () => session.data.value?.session?.role,
             () => session.data.value?.session?.authorizationRevision,
             () => JSON.stringify([...(session.data.value?.session?.entitlements ?? [])].sort()),

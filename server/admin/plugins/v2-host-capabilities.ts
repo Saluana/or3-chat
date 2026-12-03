@@ -1,3 +1,4 @@
+import { PORTABLE_FILE_GRANTS, PORTABLE_FILES_FEATURE } from '@or3/plugin-sdk';
 import { TRUSTED_PLUGIN_GRANT_DESCRIPTIONS } from '../../../shared/plugins/grant-description';
 import type { PluginV2HostCapabilities } from '../../../shared/plugins/v2-compatibility';
 import {
@@ -89,6 +90,16 @@ export const OR3_PLUGIN_V2_GRANT_REGISTRY: readonly Or3PluginV2GrantQualificatio
         { grant: 'media.captures.play', status: 'qualified', trustModes: ['isolated-client'],
             reviewDescription: TRUSTED_PLUGIN_GRANT_DESCRIPTIONS['media.captures.play'],
             registration: { kind: 'adapter', module: 'app/composables/plugins/portable-pane-media.ts', exportName: 'createPaneMedia' } },
+        ...Object.values(PORTABLE_FILE_GRANTS).map(grant => ({
+            grant,
+            status: 'qualified' as const,
+            trustModes: ['isolated-client'] as const,
+            reviewDescription: TRUSTED_PLUGIN_GRANT_DESCRIPTIONS[grant],
+            registration: { kind: 'adapter' as const, module: 'app/composables/plugins/portable-client-runtime.ts', exportName: 'bindPortableFileRequests' },
+        })),
+        { grant: 'recordings.metadata.read', status: 'qualified', trustModes: ['isolated-client'],
+            reviewDescription: TRUSTED_PLUGIN_GRANT_DESCRIPTIONS['recordings.metadata.read'],
+            registration: { kind: 'adapter', module: 'app/composables/plugins/portable-recordings.ts', exportName: 'listRecordings' } },
         { grant: 'tools.register.client', status: 'qualified', registration: {kind: 'test', id: 'portable-tools.workspace-grant-and-teardown'} },
         ...(['dashboard', 'command-palette'] as const).map((slot) => ({
             grant: `ui.${slot}.register`,
@@ -230,7 +241,7 @@ export const OR3_PLUGIN_V2_HOST_CAPABILITIES: PluginV2HostCapabilities = Object.
     supportedTrustModes: Object.freeze(['trusted-host', 'isolated-client'] as const),
     supportedGrants: Object.freeze(qualifiedGrants),
     grantTrustModes: Object.freeze(grantTrustModes),
-    supportedFeatures: Object.freeze(['or3-portable-client-v1', 'or3-portable-workspace-v1', 'or3-portable-visual-v1', 'or3-isolated-pane-v1', 'or3-trusted-ui-kit-v1', 'or3-trusted-host-v2', 'or3-trusted-chat-records-v1', 'or3-trusted-chat-origin-v1', 'or3-workspace-files-v1']),
+    supportedFeatures: Object.freeze(['or3-portable-client-v1', 'or3-portable-workspace-v1', 'or3-portable-visual-v1', 'or3-portable-keypad-v1', 'or3-portable-audio-recorder-v1', 'or3-isolated-pane-v1', PORTABLE_FILES_FEATURE, 'or3-trusted-ui-kit-v1', 'or3-trusted-host-v2', 'or3-trusted-chat-records-v1', 'or3-trusted-chat-origin-v1', 'or3-workspace-files-v1']),
 });
 
 /**

@@ -18,7 +18,8 @@ import { toolCardManifestProblems } from '../../../packages/plugin-sdk/src/tool-
 import { z } from 'zod';
 import { valid, validRange } from 'semver';
 import { PluginGatePolicySchema } from '~~/shared/plugins/access-policy';
-import { PLUGIN_ICON_NAME_PATTERN, PLUGIN_LIBRARY_CATEGORIES } from '~~/shared/plugins/descriptor-resolver';
+import { PLUGIN_ICON_NAME_PATTERN } from '../../../packages/plugin-sdk/src/manifest';
+import { PLUGIN_LIBRARY_CATEGORY_INPUTS } from '~~/shared/plugins/library-categories';
 
 /**
  * Purpose:
@@ -355,6 +356,7 @@ export const Or3ExtensionManifestV2Schema = z
     .object({
         ...Or3ExtensionManifestFields,
         kind: z.literal('plugin'),
+        worksOffline: z.boolean().optional(),
         // Publisher-declared metadata signed by the registry; never infer it
         // from the presence of LICENSE or the host's own license.
         license: z.string().min(1).max(128)
@@ -367,8 +369,8 @@ export const Or3ExtensionManifestV2Schema = z
             .regex(PLUGIN_ICON_NAME_PATTERN, 'Plugin iconName must be a Lucide icon name such as lucide:braces')
             .optional(),
         // Installed-plugin library grouping; separate from marketplace listing.category.
-        libraryCategory: z.enum(PLUGIN_LIBRARY_CATEGORIES, {
-            message: `Plugin libraryCategory must be one of: ${PLUGIN_LIBRARY_CATEGORIES.join(', ')}`,
+        libraryCategory: z.enum(PLUGIN_LIBRARY_CATEGORY_INPUTS, {
+            message: `Plugin libraryCategory must be one of: ${PLUGIN_LIBRARY_CATEGORY_INPUTS.join(', ')}`,
         }).optional(),
         engines: z
             .object({

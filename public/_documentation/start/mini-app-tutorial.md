@@ -90,6 +90,8 @@ A sidebar page changes sidebar content. A pane app supplies a workspace pane mod
 
 For a trusted source sidebar entry that navigates to a workspace tab, its
 `canActivate` callback may return `'handled'` after the navigation succeeds.
+If the callback waits for data, check `ctx.isCurrent()` before opening the tab.
+A newer sidebar selection or a replaced page registration cancels the pending launch.
 This completes activation while preserving the existing sidebar page. Return
 `false` to deny activation, or throw the navigation error so the user can see
 why it failed. Files uses this contract to reuse or open its lazy workspace tab.

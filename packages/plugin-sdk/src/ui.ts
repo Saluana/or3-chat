@@ -1,5 +1,7 @@
 import type { PortablePane } from './pane';
 export { parsePortablePane, ISOLATED_PANE_FEATURE, type PortablePane, type PaneElement, type PaneMediaEvent } from './pane';
+import type { PortableFileOperation } from './portable-files';
+
 /**
  * Typed author wrapper for the portable host-rendered UI primitives.
  *
@@ -47,6 +49,78 @@ export interface PortableTextareaField {
  * profile and call `context.features.require()` before rendering them.
  */
 export const PORTABLE_VISUAL_FEATURE = 'or3-portable-visual-v1';
+export const PORTABLE_KEYPAD_FEATURE = 'or3-portable-keypad-v1';
+export const PORTABLE_AUDIO_RECORDER_FEATURE = 'or3-portable-audio-recorder-v1';
+
+export interface PortableKey {
+    readonly text: string;
+    readonly label: string;
+    readonly insert?: string;
+    readonly edit?: 'clear' | 'backspace' | 'submit';
+    readonly tone?: 'operator' | 'utility';
+}
+
+export interface PortableKeypad {
+    readonly type: 'keypad';
+    readonly id: string;
+    readonly label: string;
+    readonly value?: string;
+    readonly result: string;
+    readonly error?: string;
+    readonly onChange: string;
+    readonly onSubmit: string;
+    readonly columns: number;
+    readonly keys: readonly PortableKey[];
+    readonly extra?: { readonly label: string; readonly keys: readonly PortableKey[] };
+    readonly option?: { readonly text: string; readonly label: string; readonly action: string };
+}
+
+/** Parse publisher data once for both host rendering and the portable test host. */
+export function parsePortableKeypad(node: Record<string, unknown>): PortableKeypad {
+    function text(value: unknown, length: number, field: string): string {
+        if (typeof value !== 'string' || value.length > length) throw new Error(`Invalid keypad ${field}.`);
+        return value;
+    }
+    function id(value: unknown): string {
+        if (typeof value !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,63}$/.test(value) || value.startsWith('host.')) {
+            throw new Error('Invalid keypad identifier or action.');
+        }
+        return value;
+    }
+    function record(value: unknown): Record<string, unknown> {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid keypad control.');
+        return value as Record<string, unknown>;
+    }
+    function keys(value: unknown, max: number): PortableKey[] {
+        if (!Array.isArray(value) || !value.length || value.length > max) throw new Error('Invalid keypad key count.');
+        return value.map(raw => {
+            const key = record(raw);
+            const face = { text: text(key.text, 16, 'key text'), label: text(key.label, 96, 'key label') };
+            if (!face.text.trim() || !face.label.trim()) throw new Error('A keypad key needs a label.');
+            const tone = key.tone;
+            if (tone !== undefined && tone !== 'operator' && tone !== 'utility') throw new Error('Invalid keypad key tone.');
+            const styled = tone ? { ...face, tone } as const : face;
+            if (key.insert !== undefined && key.edit === undefined && key.insert !== '') {
+                return { ...styled, insert: text(key.insert, 24, 'insertion') };
+            }
+            if (key.insert === undefined && (key.edit === 'clear' || key.edit === 'backspace' || key.edit === 'submit')) {
+                return { ...styled, edit: key.edit };
+            }
+            throw new Error('Each keypad key needs one edit or insertion.');
+        });
+    }
+    const columns = node.columns;
+    if (typeof columns !== 'number' || !Number.isInteger(columns) || columns < 2 || columns > 6) throw new Error('Invalid keypad columns.');
+    const extra = node.extra === undefined ? undefined : record(node.extra);
+    const option = node.option === undefined ? undefined : record(node.option);
+    return { type: 'keypad', id: id(node.id), label: text(node.label, 96, 'label'), columns,
+        keys: keys(node.keys, 36), result: text(node.result, 80, 'result'), onChange: id(node.onChange), onSubmit: id(node.onSubmit),
+        ...(node.value === undefined ? {} : { value: text(node.value, 512, 'value') }),
+        ...(node.error === undefined ? {} : { error: text(node.error, 180, 'error') }),
+        ...(extra ? { extra: { label: text(extra.label, 96, 'extra label'), keys: keys(extra.keys, 24) } } : {}),
+        ...(option ? { option: { text: text(option.text, 16, 'option text'), label: text(option.label, 96, 'option label'), action: id(option.action) } } : {}),
+    };
+}
 
 /** A 6-digit sRGB hex color such as `#3366cc`. The host rejects anything else. */
 export type PortableHexColor = string;
@@ -275,6 +349,8 @@ export type PortableUiNode =
       }
     | PortableFormField
     | PortableButton
+    | ({ readonly type: 'file-picker' } & PortableFileOperation)
+    | { readonly type: 'file-download'; readonly id: string }
     | PortableProgress
     | {
           readonly type: 'table';
@@ -292,6 +368,8 @@ export type PortableUiNode =
       }
     | { readonly type: 'result'; readonly label: string; readonly text: string }
     | PortablePane
+    | PortableKeypad
+    | { readonly type: 'audio.recorder' }
     | PortableSwatch
     | PortableGradient
     | PortableShadow
@@ -316,6 +394,8 @@ export function definePortableUi(view: PortableUiView): PortableUiView {
 
 export const ui = {
     pane: (options: Omit<PortablePane, 'type'>): PortablePane => ({ ...options, type: 'pane' }),
+    keypad: (options: Omit<PortableKeypad, 'type'>): PortableKeypad => ({ type: 'keypad', ...options }),
+    audioRecorder: (): PortableUiNode => ({ type: 'audio.recorder' }),
     text: (text: string): PortableUiNode => ({ type: 'text', text }),
     heading: (
         text: string,
@@ -414,6 +494,8 @@ export const ui = {
         action: string,
         options: Omit<PortableButton, 'type' | 'id' | 'label' | 'action'> = {}
     ): PortableButton => ({ type: 'button', id, label, action, ...options }),
+    filePicker: (options: PortableFileOperation): PortableUiNode => ({ type: 'file-picker', ...options }),
+    fileDownload: (id: string): PortableUiNode => ({ type: 'file-download', id }),
     progress: (value: number, options: { readonly max?: number; readonly label?: string } = {}): PortableProgress => ({
         type: 'progress',
         value,

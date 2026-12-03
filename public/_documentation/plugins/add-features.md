@@ -52,7 +52,9 @@ selection, rather than providing independent per-list tabs.
 Use stable field IDs. A render preserves typed values; return `fieldValues` from
 an interaction to replace them intentionally. Changing the view `key` resets
 field state. Text fields and text areas can declare `onChange` for debounced live
-results; select fields dispatch their declared action immediately. Keep lists and
+results. Select fields dispatch their declared action immediately. Field actions
+must name a plugin handler. Use an explicit button for reserved `host.*` actions.
+Pending edits stop dispatching when the activation ends. Keep lists and
 results bounded. Every `result` block gets a host **Copy** button with visible and
 announced feedback.
 
@@ -343,3 +345,11 @@ The host sends the named completion action to `runtime.pane` with a `PluginResul
 For live progress add `events.poll: { action: 'capture.status', intervalMs: 250, then: 'capture.tick' }` to a visible element while active. Removing it cancels the timer. Only capture and playback status can be polled. With `media.captures.metadata.read`, the worker can also call `context.media.listCaptures({ limit: 10 })` or look up one workspace file with `{ id }`. Results contain file ID, name, MIME type, byte size, creation time and duration in milliseconds. The default and maximum list size is 20. The same call works inside an explicitly enabled chat tool. A user shares audio with a compatible model by attaching the saved file from Files.
 
 Use `createPortableTestHost` from `@or3/plugin-sdk/testing` to validate a rendered tree and invoke its worker handlers. Use an installed browser fixture to verify focus, mobile layout, theme changes, actual permissions, Files persistence and playback. Custom Vue components that require executing in the host page still use the separate reviewed trusted-host contract.
+
+## Keypads and microphone recording
+
+For a calculator-style editor, require `or3-portable-keypad-v1` and return `ui.keypad(options)` from your pane. The host renders the expression, result, accessible keys and optional secondary layout. The worker owns evaluation and history. Use the same evaluator in your chat tool so keyboard input, buttons and model calls agree. Declare `requiresChatOptIn: true` on a tool to require an explicit selection in each chat.
+
+For recording, require `or3-portable-audio-recorder-v1`, request `media.microphone.record`, and render `ui.audioRecorder()`. The host requests the microphone on a user gesture, captures a maximum of five minutes per clip, and saves a mono WAV in the current writable workspace. Serve the host over HTTPS or localhost. Closing the pane ends an unfinished capture. The recorder offers retry and download if saving fails.
+
+A client tool can declare `recordingMetadata: true` with the `recordings.metadata.read` and `tools.register.client` grants. The host enforces chat opt-in and returns up to 20 recent active recordings, or one by workspace file ID. The result contains ID, name, creation time, duration, MIME type and size. To share the sound itself, the user selects **Ask in chat** on the recording in Files and chooses a model with audio input.

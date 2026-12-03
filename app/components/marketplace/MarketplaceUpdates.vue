@@ -645,6 +645,10 @@ async function activate(entry: {
                     :to="marketplacePluginDeepLink('', entry.pluginId, entry.latestVersion ?? undefined, undefined, installed.workspaceId.value ?? undefined)">
                     View plugin details
                 </UButton>
+                <details v-if="entry.release?.releaseNotes" class="text-sm text-(--ui-text-muted)">
+                    <summary class="cursor-pointer">Release notes</summary>
+                    <p class="mt-2 whitespace-pre-wrap break-words">{{ entry.release.releaseNotes }}</p>
+                </details>
                 <p class="text-xs text-(--ui-text-muted)">
                     This shared update affects {{ entry.release?.affectedWorkspaces?.toLocaleString() ?? 'an unknown number of' }} enabled workspace(s).
                     After a successful update, the current {{ entry.installedVersion }} version is the restore target, subject to the rollback safety check.

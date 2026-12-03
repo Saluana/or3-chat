@@ -378,3 +378,27 @@ The unauthenticated endpoint forwards `status.details`, warning messages, and ca
 **Evidence:** Source-traced from the public response to the first-party adapter fields. HTTP 200 for liveness is documented and is not being reported as a defect.
 
 **Fix:** Return a small allowlisted public health shape with availability and stable error codes. Keep paths, URLs, and raw exception text in authenticated diagnostics/server logs.
+
+## 27 — [P1] Live plugin fields could invoke reserved host actions
+
+PR #420. The render validator accepted `host.*` in field change handlers. Editing a field could invoke a host command that calls for an explicit button press. The host and SDK test harness now reject reserved names on all five live field types. [Field validation](shared/plugins/isolation/ui-primitives.ts#L169)
+
+## 28 — [P1] A pending field edit could reach a different workspace
+
+PR #420. The renderer kept its debounce timer when the plugin activation changed. A search typed in one workspace could reach the plugin in the next workspace. The renderer now cancels field timers on activation changes, including a restart in the same workspace. [Portable UI tree](app/components/plugins/PortableUiTree.vue#L313)
+
+## 29 — [P2] A rejected team invitation could block open signup on retry
+
+PR #416. After a signing-key rotation, registration rejected a saved team invitation but compared the decoded token against the wrapped cookie when trying to clear it. Each retry sent the stale cookie again. Registration now reads and clears the same token representation. [Registration policy](server/auth/registration.ts#L66)
+
+## 30 — [P2] More could open Home when someone selected Plugins
+
+PR #420. The mobile menu offered the plugin library, but the activation code omitted it when the profile listed only core pages in bottom navigation. Selecting Plugins could report success and open Home. The activation code now includes the library when the workspace makes it available. [Sidebar activation](app/composables/sidebar/useActiveSidebarPage.ts#L95)
+
+## 31 — [P2] A slow plugin launch could override a later navigation choice
+
+PR #420. After waiting for a plugin to start, its sidebar guard opened a tab even if the user had already chosen another page. The guard now checks that the selection and page registration are current and respects a cancelled tab open. [Portable plugin navigation](app/plugins/portable-clients.client.ts#L249)
+
+## 32 — [P2] Mobile More lists destinations hidden by the workspace profile
+
+PR #420. Fixed. Mobile More now checks workspace navigation visibility before appending the library and pinned plugins. A component test covers a hidden library, a hidden pinned plugin, and a visible pinned plugin. [Mobile More menu](app/components/sidebar/SideMobileBottomNav.vue#L668)

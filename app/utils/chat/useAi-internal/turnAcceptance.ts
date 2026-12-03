@@ -34,6 +34,7 @@ export async function acceptUserTurn(input: {
     sendMessagesParams: SendMessageParams;
     admissionThreadId: string;
     newPromptSelection: string;
+    firstTurnPromptId?: string;
     toolDraftId: string | undefined;
     reviewedToolRevision: number;
     chatToolPreferences: ChatToolPreferences;
@@ -57,7 +58,7 @@ export async function acceptUserTurn(input: {
     getActivePaneContext: () => PaneContext | null;
     paneBindingOwnedByView?: boolean;
 }): Promise<{ result: SendResult } | { userDbMsg: Awaited<ReturnType<typeof appendTurnMessagesToDb>>[0]; assistantDbMsg: StoredMessage; requestThreadId: string; stopAcceptanceHeartbeat: () => void; connectorDraftTransferred?: boolean }> {
-    const { requestScope, content, outgoing, sendMessagesParams, admissionThreadId, newPromptSelection,
+    const { requestScope, content, outgoing, sendMessagesParams, admissionThreadId, newPromptSelection, firstTurnPromptId,
         toolDraftId, reviewedToolRevision, chatToolPreferences, workspaceGeneration, preparationSignal, persistedUserText, parts, files, file_hashes,
         contextOmission, initialProjectId, projectAttachmentScope, projectExtractionScope, resolveChatProject } = input;
     const { messages, rawMessages } = ports.view;
@@ -66,6 +67,11 @@ export async function acceptUserTurn(input: {
     const db = requestScope.originDb;
     const isValid = () => getDb() === db && getWorkspaceGeneration() === workspaceGeneration
         && !requestScope.cancelled && !preparationSignal.aborted;
+    const assertCurrent = () => {
+        preparationSignal.throwIfAborted();
+        if (!isValid()) throw new Error('The draft conversation changed before save.');
+    };
+    const selectOnExistingThread = requestScope.threadId ? firstTurnPromptId : undefined;
     const connectorDraft = !requestScope.threadId && hasConnectorGrant(chatToolPreferences);
     let connectorDraftTransferred: boolean | undefined;
     if (!connectorDraft) {
@@ -105,6 +111,16 @@ export async function acceptUserTurn(input: {
     }
     let threadToSave = requestScope.threadId;
     let pendingThread: Awaited<ReturnType<typeof prepareThreadCreate>> | undefined;
+    async function clearDraftToolPreferences() {
+        const draftKey = chatToolPreferenceKey(undefined, toolDraftId);
+        const { row: draftTools, revision } = await getKvRecordByName(draftKey, db);
+        if (!draftTools?.value || revision !== reviewedToolRevision) return;
+        try { await setKvByName(draftKey, null, db, { isValid, ifClock: revision }); }
+        catch (error) {
+            // Leave a concurrent draft edit intact.
+            if (!(error instanceof Error && 'rpcCode' in error && error.rpcCode === 'conflict')) throw error;
+        }
+    }
     if (!threadToSave) {
         const threadInput = {
             id: admissionThreadId,
@@ -112,16 +128,11 @@ export async function acceptUserTurn(input: {
             title_source: 'temporary' as const,
             last_message_at: nowSec(),
             parent_thread_id: null,
-            system_prompt_id: newPromptSelection || null,
+            system_prompt_id: firstTurnPromptId ?? (newPromptSelection || null),
         };
         const threadContext = { hooks, limits: ports.limits };
-        if (connectorDraft) {
-            pendingThread = await prepareThreadCreate(db, threadInput, { ...threadContext, requireAbsent: true,
-                assertCurrent: () => {
-                    preparationSignal.throwIfAborted();
-                    if (!isValid()) throw new Error('The draft conversation changed before save.');
-                },
-            });
+        if (connectorDraft || firstTurnPromptId) {
+            pendingThread = await prepareThreadCreate(db, threadInput, { ...threadContext, requireAbsent: true, assertCurrent });
             threadToSave = pendingThread.value.id;
         } else {
             threadToSave = (await createThreadInDb(db, threadInput, threadContext)).id;
@@ -130,22 +141,10 @@ export async function acceptUserTurn(input: {
             return { result: { status: 'aborted', requestId, reason: 'aborted' } };
         }
         // A later new draft in this tab inherits the dashboard default.
-        if (!connectorDraft) {
-            const draftKey = chatToolPreferenceKey(undefined, toolDraftId);
-            const { row: draftTools, revision } = await getKvRecordByName(draftKey, requestScope.originDb);
-            if (draftTools?.value && revision === reviewedToolRevision) {
-                try {
-                    await setKvByName(draftKey, null, requestScope.originDb, {
-                        isValid,
-                        ifClock: revision,
-                    });
-                } catch (error) {
-                    // Leave a concurrent draft edit intact.
-                    if (!(error instanceof Error && 'rpcCode' in error && error.rpcCode === 'conflict')) throw error;
-                }
-            }
+        if (!pendingThread) {
+            await clearDraftToolPreferences();
+            await bindThread(threadToSave);
         }
-        if (!connectorDraft) await bindThread(threadToSave);
     }
     const requestThreadId = threadToSave;
     const handoff = connectorDraft ? await prepareDraftConnectorHandoff(db, {
@@ -177,8 +176,9 @@ export async function acceptUserTurn(input: {
     }, { replace: sendMessagesParams.retryReplacement, newThread: pendingThread, admitToolPreferences: handoff ? async threadId => {
         if (threadId !== requestThreadId) throw new Error('The draft conversation changed before save.');
         connectorDraftTransferred = await handoff.commit();
-    } : undefined, onCommitted: (user, assistant) => {
-        if (connectorDraft) void bindThread(requestThreadId);
+    } : undefined, firstTurnPrompt: selectOnExistingThread ? { id: selectOnExistingThread, assertCurrent } : undefined,
+    onCommitted: (user, assistant) => {
+        if (pendingThread) void bindThread(requestThreadId);
         if (sendMessagesParams.retryReplacement && requestScope.ownsView()) {
             const replaced = new Set(sendMessagesParams.retryReplacement.map(row => row.id));
             rawMessages.value = rawMessages.value.filter(row => !row.id || !replaced.has(row.id));
@@ -209,6 +209,9 @@ export async function acceptUserTurn(input: {
     });
     if (!committed) return { result: { status: 'rejected', requestId, reason: 'unavailable', error: CHAT_CONFIGURATION_CHANGED } };
     const [userDbMsg, assistantDbMsg] = committed;
+    if (pendingThread && !connectorDraft) await clearDraftToolPreferences().catch(error => {
+        if (import.meta.dev) console.warn('[useChat] First turn committed; draft preference cleanup failed', errorDiagnostics(error));
+    });
     await handoff?.afterCommit().catch(error => {
         if (import.meta.dev) console.warn('[useChat] Tool preferences committed; notification failed', errorDiagnostics(error));
     });

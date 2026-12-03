@@ -9,6 +9,7 @@ import type { ChatMessage, ContentPart, SendMessageParams, SendResult, ToolDefin
 import type { WorkspaceOperationScope } from '~/utils/chat/workspace-access';
 import type { prepareLossyRequest, confirmLossyRequest } from '~/utils/chat/lossy-request';
 import { getDb, getWorkspaceGeneration } from '~/db/client';
+import { getThreadSystemPrompt } from '~/db/threads';
 import { newId } from '~/db/util';
 import { serializeFileHashes } from '~/db/files-util';
 import { normalizeFileUrl } from './files';
@@ -32,6 +33,7 @@ import { isConnectorToolName } from '~/utils/connectors/connector-result';
 import { useModelStore } from '~/composables/chat/useModelStore';
 import { resolveDefaultModel } from '~/core/auth/models-service';
 import { DEFAULT_PROMPT_SELECTION } from '~/utils/chat/prompt-utils';
+import { selectFirstMessagePrompt } from '~/utils/chat/prompt-routing';
 import { presentError } from '~~/shared/errors';
 import { ChatContextAdmissionError, type ContextRequestPolicy } from '~~/shared/chat/context-budget';
 import { resolveReasoningConfig } from '~~/shared/openrouter/reasoning';
@@ -409,6 +411,7 @@ export function createTurnPreparation(ports: {
         let canonicalHistory = sendMessagesParams.historyOverride ?? rawMessages.value.slice();
         let measuredUsage: unknown;
         let sourceFingerprint: string | undefined;
+        let firstTurnCanSelectPrompt = !preparationThreadId && newPromptSelection === DEFAULT_PROMPT_SELECTION;
         if (preparationThreadId) {
             try {
                 let projection = await resolveThreadProjection(preparationThreadId, requestScope.originDb);
@@ -420,6 +423,9 @@ export function createTurnPreparation(ports: {
                     projection = await resolveThreadProjection(preparationThreadId, requestScope.originDb);
                 }
                 sourceFingerprint = requestHistoryFingerprint(projection);
+                const segment = projection.segments.at(-1);
+                firstTurnCanSelectPrompt = !!segment && !segment.rows.length && !segment.thread.parent_thread_id
+                    && !segment.thread.forked && (!segment.thread.system_prompt_id || segment.thread.system_prompt_id === DEFAULT_PROMPT_SELECTION);
                 for (let i = projection.messages.length - 1; i >= 0; i--) {
                     const row = projection.messages[i]!;
                     if (row.role !== 'assistant') continue;
@@ -480,8 +486,22 @@ export function createTurnPreparation(ports: {
         const contextPolicy: ContextRequestPolicy = Object.freeze({ model: readiness.metadata,
             userMaxContextTokens: capturedPreference.maxContextTokens, source: readiness.source,
             requestedCompletionTokens: sendMessagesParams.maxCompletionTokens, measuredUsage });
-        const systemMessage = await buildSystemPromptMessage({ threadId: preparationThreadId,
-            promptSelection: newPromptSelection, activePromptContent: taskPrompt,
+        let firstTurnPromptId: string | undefined;
+        if (capturedPreference.experimentalPromptSelection && firstTurnCanSelectPrompt && persistedUserText
+            && !sendMessagesParams.retryReplacement && !sendMessagesParams.historyOverride) {
+            if (!ownsPreparation()) return early({ status: 'aborted', requestId, reason: 'aborted' });
+            try {
+                const selection = preparationThreadId ? await getThreadSystemPrompt(preparationThreadId) : newPromptSelection;
+                if (!selection || selection === DEFAULT_PROMPT_SELECTION) {
+                    firstTurnPromptId = await selectFirstMessagePrompt({ request: persistedUserText, masterPrompt,
+                        apiKey: effectiveApiKey.value, workspaceId: requestScope.workspaceId, preference: capturedPreference,
+                        signal: preparationSignal, isCurrent: ownsPreparation });
+                }
+            } catch { /* An unavailable decision leaves the default selection in place. */ }
+            if (!ownsPreparation()) return early({ status: 'aborted', requestId, reason: 'aborted' });
+        }
+        const systemMessage = await buildSystemPromptMessage({ threadId: firstTurnPromptId ? undefined : preparationThreadId,
+            promptSelection: firstTurnPromptId ?? newPromptSelection, activePromptContent: taskPrompt,
             masterPrompt });
         const candidateUser: ChatMessage = { role: 'user', content: parts,
             file_hashes: file_hashes.length ? serializeFileHashes(file_hashes) : undefined };
@@ -615,7 +635,7 @@ export function createTurnPreparation(ports: {
             error: 'Review the listed omissions before sending this one request.' });
         return { done: false as const,
             turn: { requestId, content, sendMessagesParams, workspaceGeneration, toolDraftId, reviewedToolRevision, preparationSignal,
-                ownsPreparation, newPromptSelection, outgoing, admissionThreadId, files, file_hashes, parts,
+                ownsPreparation, newPromptSelection, firstTurnPromptId, outgoing, admissionThreadId, files, file_hashes, parts,
                 persistedUserText, contextOmission },
             project: { resolveChatProject, initialProjectId, projectAttachmentScope, projectExtractionScope },
             hookState: { preparationHookNames, ownsFilterChain, preparationErrors, recordPreparationFilter,

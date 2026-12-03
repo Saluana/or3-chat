@@ -31,6 +31,8 @@ import { satisfies } from 'semver';
 import type { Sha256 } from '../runtime-descriptor';
 import type { EffectiveAuthority } from '../authority/effective-authority';
 
+export const RELEASE_RUNTIME_KINDS = ['client-only', 'server-only', 'client-server'] as const;
+
 /** Pinned schema of the signed release metadata this host accepts. */
 export interface ReleaseMetadataDocument {
     readonly schemaVersion: 1;
@@ -46,6 +48,8 @@ export interface ReleaseMetadataDocument {
     readonly profile: string;
     readonly engines: { readonly or3: string; readonly pluginApi: string };
     readonly features: readonly string[];
+    readonly runtimeKind?: (typeof RELEASE_RUNTIME_KINDS)[number];
+    readonly worksOffline?: boolean;
     readonly requestedGrants: readonly string[];
     /** Complete signed authority descriptor, when published by the registry. */
     readonly authority?: EffectiveAuthority;
@@ -186,6 +190,12 @@ export function parseReleaseMetadata(input: unknown): ParseReleaseMetadataResult
         if (!Array.isArray(input[field]) || input[field].some((entry) => typeof entry !== 'string')) {
             at(field, 'must be an array of strings');
         }
+    }
+    if (input.runtimeKind !== undefined && !RELEASE_RUNTIME_KINDS.some((kind) => kind === input.runtimeKind)) {
+        at('runtimeKind', 'must describe the client and server entries');
+    }
+    if (input.worksOffline !== undefined && typeof input.worksOffline !== 'boolean') {
+        at('worksOffline', 'must be a boolean');
     }
     if (input.authority !== undefined) {
         const authority = input.authority;

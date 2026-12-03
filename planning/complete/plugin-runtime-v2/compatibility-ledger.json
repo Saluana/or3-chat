@@ -2836,7 +2836,7 @@
     },
     {
       "source": "app/composables/index.ts",
-      "apiSha256": "7c6ce0125efb52984b3c7a3c544d9c8956261560ac213c406d480389b5d65f63",
+      "apiSha256": "bb8a22056724313dac1ff03bc3617d13760cfdaa9d3d2302f11305ac77376a1d",
       "runtime": "client",
       "publicPaths": [
         "~/composables"
@@ -2961,7 +2961,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useAiSettings.ts",
-              "line": 106,
+              "line": 108,
               "syntaxKind": "VariableDeclaration",
               "text": "AI_SETTINGS_STORAGE_KEY = LEGACY_STORAGE_KEY"
             }
@@ -2977,7 +2977,7 @@
               "source": "app/composables/chat/useAiSettings.ts",
               "line": 71,
               "syntaxKind": "InterfaceDeclaration",
-              "text": "export interface AiSettingsV1 {\n    version: 1;\n    /** The fast model for titles, editor autocomplete and project memory; named for its original use. */\n    titleGenerationModel: string;\n    decisionModel: string;\n    masterSystemPrompt: string;\n    defaultModelMode: 'lastSelected' | 'fixed';\n    fixedModelId: string | null;\n    defaultModelVariant: OpenRouterModelVariant;\n    /** Null means the full advertised model capacity; values remain independent of model selection. */\n    maxContextTokens: number | null;\n    maxToolRounds: number | null;\n    defaultToolsEnabled: boolean;\n    defaultConnectorsEnabled: boolean;\n    experimentalToolRouting: boolean;\n    autoCompactContext: boolean;\n    /** Estimated context usage that triggers automatic compaction, in 10% steps. */\n    autoCompactThresholdPercent: number;\n}"
+              "text": "export interface AiSettingsV1 {\n    version: 1;\n    /** The fast model for titles, editor autocomplete and project memory; named for its original use. */\n    titleGenerationModel: string;\n    decisionModel: string;\n    masterSystemPrompt: string;\n    defaultModelMode: 'lastSelected' | 'fixed';\n    fixedModelId: string | null;\n    defaultModelVariant: OpenRouterModelVariant;\n    /** Null means the full advertised model capacity; values remain independent of model selection. */\n    maxContextTokens: number | null;\n    maxToolRounds: number | null;\n    defaultToolsEnabled: boolean;\n    defaultConnectorsEnabled: boolean;\n    experimentalToolRouting: boolean;\n    experimentalPromptSelection: boolean;\n    autoCompactContext: boolean;\n    /** Estimated context usage that triggers automatic compaction, in 10% steps. */\n    autoCompactThresholdPercent: number;\n}"
             }
           ]
         },
@@ -3029,9 +3029,9 @@
           "declarations": [
             {
               "source": "app/composables/chat/useAiSettings.ts",
-              "line": 92,
+              "line": 93,
               "syntaxKind": "InterfaceDeclaration",
-              "text": "export interface CapturedContextPreference {\n    readonly db: Or3DB;\n    readonly workspaceGeneration: number;\n    readonly maxContextTokens: number | null;\n    readonly maxToolRounds: number | null;\n    readonly experimentalToolRouting: boolean;\n    readonly decisionModel: string;\n    readonly fastModel: string;\n}"
+              "text": "export interface CapturedContextPreference {\n    readonly db: Or3DB;\n    readonly workspaceGeneration: number;\n    readonly maxContextTokens: number | null;\n    readonly maxToolRounds: number | null;\n    readonly experimentalToolRouting: boolean;\n    readonly experimentalPromptSelection: boolean;\n    readonly decisionModel: string;\n    readonly fastModel: string;\n}"
             }
           ]
         },
@@ -3303,9 +3303,9 @@
           "declarations": [
             {
               "source": "app/composables/chat/useAiSettings.ts",
-              "line": 108,
+              "line": 110,
               "syntaxKind": "VariableDeclaration",
-              "text": "DEFAULT_AI_SETTINGS: AiSettingsV1 = {\n    version: 1,\n    titleGenerationModel: DEFAULT_FAST_MODEL,\n    decisionModel: DEFAULT_OPENROUTER_DECISION_MODEL,\n    masterSystemPrompt: '',\n    defaultModelMode: 'lastSelected',\n    fixedModelId: null,\n    defaultModelVariant: DEFAULT_MODEL_VARIANT,\n    maxContextTokens: null,\n    maxToolRounds: null,\n    defaultToolsEnabled: DEFAULT_CHAT_TOOL_PREFERENCES.enabled,\n    defaultConnectorsEnabled: DEFAULT_CHAT_TOOL_PREFERENCES.connectorsEnabled,\n    experimentalToolRouting: true,\n    autoCompactContext: false,\n    autoCompactThresholdPercent: 80,\n}"
+              "text": "DEFAULT_AI_SETTINGS: AiSettingsV1 = {\n    version: 1,\n    titleGenerationModel: DEFAULT_FAST_MODEL,\n    decisionModel: DEFAULT_OPENROUTER_DECISION_MODEL,\n    masterSystemPrompt: '',\n    defaultModelMode: 'lastSelected',\n    fixedModelId: null,\n    defaultModelVariant: DEFAULT_MODEL_VARIANT,\n    maxContextTokens: null,\n    maxToolRounds: null,\n    defaultToolsEnabled: DEFAULT_CHAT_TOOL_PREFERENCES.enabled,\n    defaultConnectorsEnabled: DEFAULT_CHAT_TOOL_PREFERENCES.connectorsEnabled,\n    experimentalToolRouting: true,\n    experimentalPromptSelection: false,\n    autoCompactContext: false,\n    autoCompactThresholdPercent: 80,\n}"
             }
           ]
         },
@@ -4193,7 +4193,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useAiSettings.ts",
-              "line": 104,
+              "line": 106,
               "syntaxKind": "VariableDeclaration",
               "text": "LEGACY_STORAGE_KEY = 'or3.ai.settings.v1'"
             }
@@ -5813,7 +5813,7 @@
               "resolvedReturnType": "AiSettingsV1",
               "declaration": {
                 "source": "app/composables/chat/useAiSettings.ts",
-                "line": 149,
+                "line": 152,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function sanitizeAiSettings(\n    input: unknown,\n    defaults: AiSettingsV1 = DEFAULT_AI_SETTINGS\n): AiSettingsV1;"
               }
@@ -5822,7 +5822,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useAiSettings.ts",
-              "line": 149,
+              "line": 152,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function sanitizeAiSettings(\n    input: unknown,\n    defaults: AiSettingsV1 = DEFAULT_AI_SETTINGS\n): AiSettingsV1;"
             }
@@ -6761,7 +6761,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/chat/useAiSettings.ts",
-                "line": 317,
+                "line": 322,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useAiSettings();"
               }
@@ -6770,7 +6770,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useAiSettings.ts",
-              "line": 317,
+              "line": 322,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useAiSettings();"
             }
@@ -9587,7 +9587,7 @@
     },
     {
       "source": "app/composables/sidebar/useSidebarPages.ts",
-      "apiSha256": "e1236568d65bd0c9087600efb9a7e6f2df691a7adcb7be4162cb4f7f58ddd04e",
+      "apiSha256": "c71a720b6f4b91ff9773bdbc97043c0ff3495dd0e39eb8ec15bdac2c0aaf8995",
       "runtime": "client",
       "publicPaths": [
         "~/composables/sidebar",
@@ -9609,7 +9609,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useSidebarPages.ts",
-              "line": 147,
+              "line": 149,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type RegisteredSidebarPage = SidebarPageDef;"
             }
@@ -9625,7 +9625,7 @@
               "source": "app/composables/sidebar/useSidebarPages.ts",
               "line": 119,
               "syntaxKind": "InterfaceDeclaration",
-              "text": "export interface SidebarActivateContext {\n    /** The page being activated/deactivated */\n    page: SidebarPageDef;\n    /** The previously active page, or null if this is the first activation */\n    previousPage: SidebarPageDef | null;\n    /** Whether the sidebar is currently collapsed */\n    isCollapsed: boolean;\n    /** API for managing panes in the multi-pane system */\n    multiPane: UseMultiPaneApi;\n    /** API for pane plugin operations */\n    panePluginApi: PanePluginApi;\n}"
+              "text": "export interface SidebarActivateContext {\n    /** Check before starting navigation after an asynchronous guard has waited. */\n    isCurrent: () => boolean;\n    /** The page being activated/deactivated */\n    page: SidebarPageDef;\n    /** The previously active page, or null if this is the first activation */\n    previousPage: SidebarPageDef | null;\n    /** Whether the sidebar is currently collapsed */\n    isCollapsed: boolean;\n    /** API for managing panes in the multi-pane system */\n    multiPane: UseMultiPaneApi;\n    /** API for pane plugin operations */\n    panePluginApi: PanePluginApi;\n}"
             }
           ]
         },
@@ -9668,7 +9668,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/sidebar/useSidebarPages.ts",
-                "line": 313,
+                "line": 315,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useSidebarPages();"
               }
@@ -9677,7 +9677,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useSidebarPages.ts",
-              "line": 313,
+              "line": 315,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useSidebarPages();"
             }

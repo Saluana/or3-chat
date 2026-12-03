@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { computed, defineComponent, h, ref, type Ref } from 'vue';
+import { computed, defineComponent, h, ref, shallowReactive, type Ref } from 'vue';
 import { mount } from '@vue/test-utils';
 import type { RegisteredSidebarPage } from '../useSidebarPages';
 
-const pages = new Map<string, RegisteredSidebarPage>();
+const pages = shallowReactive(new Map<string, RegisteredSidebarPage>());
 const state = new Map<string, Ref<unknown>>();
 const doAction = vi.fn(async (_name: string, _payload: unknown) => undefined);
 vi.mock('#imports', () => ({ useState: <T>(key: string, init: () => T): Ref<T> => {
@@ -18,7 +18,8 @@ vi.mock('../useSidebarPages', () => ({
 }));
 vi.mock('~/core/hooks/useHooks', () => ({ useHooks: () => ({ doAction }) }));
 vi.mock('~/state/global', () => ({ isMobile: ref(false) }));
-const { useActiveSidebarPage, __resetActiveSidebarPageForTests } = await import('../useActiveSidebarPage');
+const { useActiveSidebarPage, setActiveSidebarPage, __resetActiveSidebarPageForTests } = await import('../useActiveSidebarPage');
+const { isMobile } = await import('~/state/global');
 const { useProjectSidebar } = await import('../useProjectSidebar');
 function page(id: string, hooks: Partial<RegisteredSidebarPage> = {}): RegisteredSidebarPage {
     return { id, label: id, icon: 'test', component: defineComponent(() => () => h('div')), ...hooks } as RegisteredSidebarPage;
@@ -26,6 +27,7 @@ function page(id: string, hooks: Partial<RegisteredSidebarPage> = {}): Registere
 
 describe('sidebar page transitions', () => {
     beforeEach(() => {
+        isMobile.value = false;
         vi.stubGlobal('process', { ...process, client: true });
         doAction.mockClear();
         state.clear();
@@ -37,6 +39,14 @@ describe('sidebar page transitions', () => {
         __resetActiveSidebarPageForTests();
     });
     afterEach(() => vi.unstubAllGlobals());
+
+    it('opens the plugin library from More when the mobile profile only lists the core pages', async () => {
+        isMobile.value = true;
+        const id = 'sidebar-plugin-library';
+        pages.set(id, page(id));
+        expect(await setActiveSidebarPage(id)).toBe(true);
+        expect(localStorage.getItem('or3-active-sidebar-page')).toBe(id);
+    });
 
     it.each(['admission', 'activation-failure'] as const)('keeps the latest selection when an earlier %s settles late', async phase => {
         let release!: () => void;

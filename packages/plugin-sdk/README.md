@@ -192,13 +192,22 @@ in the existing sidebar and the main tree in a workspace tab. The bounded
 and an independently scrolling inspector. Below 760px, the inspector uses the
 host's accessible modal slide-out instead of stacking below the content.
 `field.text`, `field.textarea` and `field.select` can declare a bounded
-`onChange` action: typing is debounced and select changes dispatch immediately
-with the current form values. Every `result` block gets a host Copy button.
+`onChange` action. Typing is debounced and select changes dispatch immediately
+with the current form values. Field handlers use plugin action names. Reserve
+`host.*` actions for buttons. Every `result` block gets a host Copy button.
 Hosts advertising `or3-portable-visual-v1` (`PORTABLE_VISUAL_FEATURE`) also
 render `ui.colorField`, `ui.range`, `ui.swatch`, `ui.gradient` and `ui.shadow`
 from hex colors and bounded numbers only; require the feature before using them. Host theme tokens, focus styles and touch sizing apply automatically,
 without publisher CSS or DOM access. See the host's `plugins/add-features`
 documentation for the complete surface and permission-gated tool contract.
+
+Require `or3-portable-files-v1` (`PORTABLE_FILES_FEATURE`) for
+`ui.filePicker({ accept, multiple })` and `ui.fileDownload(id)`. These controls
+use approved host file grants and the bounded `PORTABLE_FILE_METHODS` request
+protocol. The host transfers up to 20 MiB total across at most 10 inputs.
+Local selection and download remain available in an already-loaded activation
+when the verified workspace goes offline. See the host's `plugins/plugin-sdk`
+file controls section for the request and grant contract.
 
 The package installs an `or3-plugin` binary that works with no OR3 checkout and
 no private path aliases:
@@ -285,8 +294,15 @@ The V2 manifest supports optional `license` metadata containing the publisher’
 SPDX identifier or expression. Reviewed marketplace releases require it; the
 host must not infer it from the presence of a LICENSE file.
 
-Portable plugins can declare `libraryCategory` in their V2 manifest to group their installed tools in the workspace plugin library. Supported values are `design`, `data`, `developer`, `text`, `utilities`, `business`, `social`, and `other`. Omitting it places the tool in Other. The marketplace listing keeps its own category.
+V2 manifests can declare `"worksOffline": true` when the plugin's core features
+keep working if the browser loses its connection after OR3 and the plugin have
+loaded and required setup is complete. Installation and fresh offline loads are
+outside the claim. Marketplace grants the badge only for an explicit `true`.
+
+Portable plugins can declare `libraryCategory` in their V2 manifest to group their installed tools in the workspace plugin library. Use `research`, `writing`, `developer-tools`, `automation`, `data`, `design`, `utilities`, `business`, `social`, `images`, `pdf`, or `other`. Omitting the field places the tool in Other. Existing manifests using `text` or `developer` appear under Writing or Developer Tools respectively. The marketplace listing sets its own category from the same list.
 
 ### Keypads and audio recorders
+
+Declare the required feature in the portable profile. `or3-portable-keypad-v1` enables `ui.keypad(options)` with keyboard and touch input. `or3-portable-audio-recorder-v1` enables `ui.audioRecorder()` for a user-initiated microphone capture into workspace Files. Request `media.microphone.record` for the recorder and `recordings.metadata.read` for a tool marked `recordingMetadata: true`. Set `requiresChatOptIn: true` on tools that need an explicit per-chat selection. See [the authoring guide](../../public/_documentation/plugins/add-features.md#keypads-and-microphone-recording).
 
 Require `or3-isolated-pane-v1` to ship a package-owned interface. Use `ui.pane({ id, tree, stylesheet })`, handle `runtime.pane` in the isolated worker, and use semantic theme tokens. The host validates the tree and patches it in a script-disabled frame. Audio capture, playback and metadata each have a separate reviewed permission. See [the working example and media contract](../../public/_documentation/plugins/add-features.md#package-owned-isolated-panes).

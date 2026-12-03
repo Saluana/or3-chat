@@ -21,6 +21,7 @@ import PortableUiTree from './PortableUiTree.vue';
 import { openPortablePane } from '~/composables/plugins/portable-pane';
 import { $fetch, navigateTo, useRoute, useToast } from '#imports';
 import {
+    bindPortableFileRequests,
     ensurePortableClientActivation,
     getPortableClientSource,
     getPortableClientDraft,
@@ -33,7 +34,7 @@ import {
     type PreparedHostAction,
 } from '~/composables/plugins/usePortableHostActions';
 import { getDocumentInDb } from '~/db/documents';
-import { getWorkspaceDb } from '~/db/client';
+import { getActiveWorkspaceId, getWorkspaceDb } from '~/db/client';
 import {
     HOST_ACTIONS,
     HOST_ACTION_LABELS,
@@ -44,6 +45,14 @@ import {
 } from '~/utils/plugins/portable-host-actions';
 import type { PortableUiNode } from '~~/shared/plugins/isolation/ui-primitives';
 import type { PortableUiEvent } from '~~/shared/plugins/isolation/ui-primitives';
+
+import { PORTABLE_FILE_COUNT, PORTABLE_FILE_GRANTS } from '@or3/plugin-sdk';
+import { PORTABLE_FILE_METHODS, type PortableFileOperation } from '@or3/plugin-sdk';
+import { withPortableFileTransfer, readPortableFileExport } from '~/composables/plugins/portable-file-transfer';
+import { listPortableWorkspaceFiles, readPortableWorkspaceFiles } from '~/composables/plugins/portable-workspace-files';
+import { captureWorkspaceOperation, workspaceFilesAvailable } from '~/utils/chat/workspace-access';
+import { downloadBlob } from '~/utils/download-blob';
+import { useOfflineWorkspace } from '~/composables/auth/offline-workspace';
 
 const props = defineProps<{ readonly pluginId: string; readonly surface?: 'sidebar' | 'pane' }>();
 
@@ -60,6 +69,22 @@ const route = useRoute();
 const activations = usePortableActivations();
 const hostActions = usePortableHostActions();
 const activation = computed(() => activations.get(props.pluginId) ?? null);
+// The microphone belongs to the visible pane. A routine worker restart can
+// keep the same pane, while source replacement and workspace switches revoke it.
+const recorderAuthority = computed(() => {
+    const pluginId = props.pluginId;
+    const source = getPortableClientSource(pluginId);
+    if (props.surface !== 'pane' || !source?.descriptor.effectiveGrants?.includes('media.microphone.record')) return;
+    return () => {
+        const current = getPortableClientSource(pluginId);
+        if (firstActionCancelled || props.pluginId !== pluginId || !current
+            || current.workspaceId !== (getActiveWorkspaceId() ?? 'local') || current.workspaceId !== source.workspaceId
+            || current.descriptor.descriptorKey !== source.descriptor.descriptorKey
+            || !current.descriptor.effectiveGrants.includes('media.microphone.record')) {
+            throw new Error('Microphone access changed. Reopen the recorder in its workspace.');
+        }
+    };
+});
 const busy = ref(false);
 const liveUpdating = ref(false);
 
@@ -607,10 +632,100 @@ async function openHostDocument(documentId: string): Promise<void> {
     }
 }
 
+const offlineWorkspace = useOfflineWorkspace();
+const fileAccess = computed(() => {
+    const grants = activation.value?.approvedGrants ?? [];
+    return {
+        local: grants.includes(PORTABLE_FILE_GRANTS.local),
+        workspace: !offlineWorkspace.value && grants.includes(PORTABLE_FILE_GRANTS.workspace) && workspaceFilesAvailable(),
+        download: grants.includes(PORTABLE_FILE_GRANTS.download),
+    };
+});
+
+type FileUiEvent = Extract<PortableUiEvent, { kind: 'local-files' | 'workspace-files' | 'file-download' }>;
+const picker = ref<PortableFileOperation | null>(null);
+const fileChoices = ref<Awaited<ReturnType<typeof listPortableWorkspaceFiles>>>([]);
+const selectedFiles = ref<string[]>([]);
+const fileQuery = ref('');
+const fileError = ref('');
+
+async function runFileEvent(event: FileUiEvent, workspaceIds?: string[]): Promise<void> {
+    const target = activation.value;
+    if (!target || locked.value) return;
+    busy.value = true;
+    fileError.value = '';
+    try {
+        const grant = event.kind === 'local-files' ? PORTABLE_FILE_GRANTS.local
+            : event.kind === 'workspace-files' ? PORTABLE_FILE_GRANTS.workspace : PORTABLE_FILE_GRANTS.download;
+        const { request, assertCurrent: assertActivation } = bindPortableFileRequests(props.pluginId, target, grant);
+        const assertCurrent = () => {
+            if (firstActionCancelled || props.pluginId !== target.pluginId) throw new Error('The plugin pane closed.');
+            assertActivation();
+        };
+        if (event.kind === 'file-download') {
+            const file = await readPortableFileExport(request, event.id, assertCurrent);
+            assertCurrent();
+            downloadBlob(file, file.name);
+            return;
+        }
+        const operation = event.operation;
+        async function send(files: readonly File[], source: 'local' | 'workspace', check = assertCurrent) {
+            await withPortableFileTransfer(request, source, files, operation, async id => {
+                check();
+                if (await request(PORTABLE_FILE_METHODS.select, { id, source }) !== true) {
+                    throw new Error('The tool could not use these files.');
+                }
+            }, check, id => request(PORTABLE_FILE_METHODS.discard, { id }));
+        }
+        if (event.kind === 'local-files') {
+            await send(event.files, 'local');
+            return;
+        }
+        const scope = captureWorkspaceOperation({
+            workspaceId: target.workspaceId, subject: null, threadId: 'portable-files',
+            messageId: null, callId: target.pluginId, requestId: target.pluginId,
+            abortSignal: new AbortController().signal,
+        });
+        const check = () => { assertCurrent(); scope.assertCurrent(); };
+        if (workspaceIds) {
+            const files = await readPortableWorkspaceFiles(scope, workspaceIds, operation);
+            await send(files, 'workspace', check);
+            picker.value = null;
+            return;
+        }
+        const choices = await listPortableWorkspaceFiles(scope, operation, fileQuery.value);
+        check();
+        fileChoices.value = choices;
+        selectedFiles.value = [];
+        picker.value = operation;
+    } catch (error) {
+        if (!firstActionCancelled) fileError.value = error instanceof Error ? error.message : 'The file request failed.';
+    } finally {
+        busy.value = false;
+    }
+}
+
+function toggleWorkspaceFile(id: string, checked: boolean) {
+    if (!checked) selectedFiles.value = selectedFiles.value.filter(selected => selected !== id);
+    else if (!picker.value?.multiple) selectedFiles.value = [id];
+    else if (selectedFiles.value.length < PORTABLE_FILE_COUNT) selectedFiles.value.push(id);
+}
+
+watch(() => activation.value?.epoch, () => {
+    picker.value = null;
+    fileError.value = '';
+    fileQuery.value = '';
+});
+
 async function forwardUiEvent(payload: PortableUiEvent, liveField?: true): Promise<void> {
     // The retained tree is display-only until the new activation renders its
     // own view. Never send an old control into a replacement session.
     if (!activation.value?.view) return;
+    if (payload.kind === 'local-files' || payload.kind === 'file-download' || payload.kind === 'workspace-files') {
+        if (payload.kind === 'workspace-files' && !picker.value) fileQuery.value = '';
+        await runFileEvent(payload);
+        return;
+    }
     if (payload.kind === 'open-document') {
         await openHostDocument(payload.documentId);
         return;
@@ -807,15 +922,48 @@ async function forwardUiEvent(payload: PortableUiEvent, liveField?: true): Promi
                 :aria-busy="busy || activation.status !== 'active' || !activation.view"
                 data-testid="portable-plugin-view"
             >
+            <p v-if="fileError && !picker" role="alert" class="shrink-0 text-sm text-error">{{ fileError }}</p>
+            <AppModal
+                v-if="picker"
+                :open="true"
+                title="Choose workspace files"
+                @update:open="open => { if (!open && !busy) { picker = null; fileError = ''; } }"
+            >
+                <form class="flex gap-2" @submit.prevent="runFileEvent({ kind: 'workspace-files', operation: picker })">
+                    <UInput v-model="fileQuery" class="min-w-0 flex-1" aria-label="Search saved files" placeholder="Search saved files" />
+                    <UButton type="submit" color="neutral" variant="soft" :disabled="busy">Search</UButton>
+                </form>
+                <ul v-if="fileChoices.length" class="mt-4 max-h-[40vh] space-y-2 overflow-auto">
+                    <li v-for="file in fileChoices" :key="file.id" class="break-all">
+                        <UCheckbox
+                            :label="file.name"
+                            :model-value="selectedFiles.includes(file.id)"
+                            :disabled="busy || (picker.multiple && selectedFiles.length >= PORTABLE_FILE_COUNT && !selectedFiles.includes(file.id))"
+                            @update:model-value="checked => toggleWorkspaceFile(file.id, checked === true)"
+                        />
+                    </li>
+                </ul>
+                <p v-else class="mt-4 text-sm text-muted">No matching saved files.</p>
+                <p v-if="fileError" role="alert" class="mt-2 text-sm text-error">{{ fileError }}</p>
+                <template #footer>
+                    <UButton :disabled="!selectedFiles.length || busy" :loading="busy" @click="runFileEvent({ kind: 'workspace-files', operation: picker }, selectedFiles)">
+                        Use selected files
+                    </UButton>
+                </template>
+            </AppModal>
             <PortablePaneFrame v-if="surface === 'pane' && activation.status === 'active' && renderNodes.length === 1 && renderNodes[0]?.type === 'pane'"
                 :key="[pluginId,activation.workspaceId,activation.generation,activation.descriptorKey,renderNodes[0].id].join(':')"
                 :plugin-id="pluginId" :target="activation" :node="renderNodes[0]" :title="getPortableClientSource(pluginId)?.descriptor.name ?? pluginId" />
             <PortableUiTree v-else
                 ref="treeRef"
-                :key="pluginId"
+                :key="recorderAuthority && renderNodes.length === 1 && renderNodes[0]?.type === 'audio.recorder'
+                    ? getPortableClientSource(pluginId)?.descriptor.descriptorKey : `${pluginId}:${activation.generation}`"
                 :nodes="renderNodes"
+                :activation-id="activation.activationId"
+                :file-access="fileAccess"
                 :store="fieldStore"
                 :retained-dirty-keys="fieldDraft.dirty"
+                :recorder-authority="recorderAuthority"
                 :disabled="locked || !activation.view"
                 :on-live-field="(payload) => forwardUiEvent(payload, true)"
                 :live-updating="liveUpdating && activation.status === 'active' && !!activation.view"
@@ -847,6 +995,7 @@ async function forwardUiEvent(payload: PortableUiEvent, liveField?: true): Promi
                     </h4>
                     <PortableUiTree
                         :nodes="contribution.nodes"
+                        :activation-id="activation.activationId"
                         :store="fieldStore"
                         :disabled="locked"
                         @ui-event="forwardUiEvent"

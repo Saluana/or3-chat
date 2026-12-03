@@ -127,6 +127,9 @@ To launch a plugin, search for its name and press **Enter** on its result under
 **Plugins**. Any plugin available in the library can be launched here, even when
 unpinned. A tool with one destination opens its tab or focuses that tab if
 already open. Plugins with their own sidebar open it so you can pick a destination.
+On mobile, **More → Plugins** opens the library even when the workspace profile
+lists just a few pages in its bottom navigation. More omits the library and any
+pinned plugins that the workspace profile hides.
 
 If an action fails, the palette stays open, keeps your active result, and shows
 a recoverable error message so you can retry or pick something else. If you

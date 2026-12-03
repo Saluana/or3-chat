@@ -1,3 +1,4 @@
+import { getOfflineWorkspace } from '~/composables/auth/offline-workspace';
 /**
  * @module app/composables/plugins/portable-client-runtime
  *
@@ -58,7 +59,8 @@ import {
 import { requestWorkspacePluginReconcile } from './workspace-plugin-coordinator';
 import { resolvePackageDescriptor } from '~~/shared/plugins/descriptor-resolver';
 import { getKvByName, getKvRecordByName, setKvByName, tombstoneKvByName } from '~/db/kv';
-import { getDb } from '~/db/client';
+import { getActiveWorkspaceId, getDb, getWorkspaceGeneration } from '~/db/client';
+import { PORTABLE_FILE_GRANTS, PORTABLE_FILE_METHODS } from '@or3/plugin-sdk';
 import type { Kv } from '~/db/schema';
 
 export type PortableActivationStatus =
@@ -1517,6 +1519,49 @@ function snapshotOf(entry: InternalActivation): PortableActivation {
         crashed: entry.crashed,
         startedAt: entry.startedAt,
     });
+}
+
+/** Keep every file request bound to the activation and workspace that authorized it. */
+export function bindPortableFileRequests(
+    pluginId: string,
+    target: PortableUiEventTarget,
+    grant: (typeof PORTABLE_FILE_GRANTS)[keyof typeof PORTABLE_FILE_GRANTS],
+) {
+    const origin = activations.get(pluginId);
+    const workspaceGeneration = getWorkspaceGeneration();
+    const requiresConnection = grant === PORTABLE_FILE_GRANTS.workspace || grant === PORTABLE_FILE_GRANTS.save;
+    function assertCurrent(discard = false) {
+        if (requiresConnection && !discard && (getOfflineWorkspace() || navigator.onLine === false)) {
+            throw new Error('Connect to use workspace files.');
+        }
+        const current = activations.get(pluginId);
+        if (!origin?.runtime || current?.epoch !== origin.epoch || current.status !== 'active'
+            || current.generation !== target.generation || current.workspaceId !== target.workspaceId
+            || current.packageDigest !== target.packageDigest || !current.approvedGrants.includes(grant)
+            || (getActiveWorkspaceId() ?? 'local') !== target.workspaceId || getWorkspaceGeneration() !== workspaceGeneration) {
+            throw new Error('The file grant or plugin session is unavailable. Open the tool and try again.');
+        }
+    }
+    assertCurrent();
+    const runtime = origin!.runtime!;
+    const allowed: readonly string[] = grant === PORTABLE_FILE_GRANTS.download || grant === PORTABLE_FILE_GRANTS.save
+        ? [PORTABLE_FILE_METHODS.export]
+        : [PORTABLE_FILE_METHODS.begin, PORTABLE_FILE_METHODS.chunk, PORTABLE_FILE_METHODS.discard,
+            ...(grant === PORTABLE_FILE_GRANTS.workspace ? ['runtime.tool'] : []),
+            PORTABLE_FILE_METHODS.select];
+    return {
+        assertCurrent,
+        request: async (method: string, params: Record<string, unknown>) => {
+            assertCurrent(method === PORTABLE_FILE_METHODS.discard);
+            if (!allowed.includes(method) || (method === 'runtime.tool' && !origin!.approvedGrants.includes('tools.register.client'))) {
+                throw new Error('The file grant does not allow this request.');
+            }
+            const response = await runtime.callPlugin(method, params);
+            assertCurrent(method === PORTABLE_FILE_METHODS.discard);
+            if (!response.ok) throw new Error(response.message);
+            return response.result;
+        },
+    };
 }
 
 /** Chat tool calls stay inside the approved sandbox and its storage authority. */

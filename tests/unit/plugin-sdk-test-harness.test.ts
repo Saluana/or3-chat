@@ -1,4 +1,3 @@
-import { ui } from '../../packages/plugin-sdk/src/ui';
 import { describe, expect, it, vi } from 'vitest';
 import {
     createPortablePlugin,
@@ -17,7 +16,7 @@ import {
 } from '../../packages/plugin-sdk/src/testing';
 import { validatePluginChatMessage } from '../../packages/plugin-sdk/src/chat-schema';
 import { validateRenderPayload } from '../../shared/plugins/isolation/worker-runtime';
-import type { PortableUiNode } from '../../packages/plugin-sdk/src/ui';
+import { ui, type PortableUiNode } from '../../packages/plugin-sdk/src/ui';
 
 function manifest(
     requestedGrants: readonly PluginGrant[] = [],
@@ -888,6 +887,18 @@ describe('portable test host contracts', () => {
         const host = createPortableTestHost();
         expect(() => host.client.render(invalid)).toThrow(/button\.id/);
         expect(host.renders).toHaveLength(0);
+    });
+
+    it.each([
+        ui.textField('name', 'Name', { onChange: 'host.reserved' }),
+        ui.textarea('notes', 'Notes', { onChange: 'host.reserved' }),
+        ui.colorField('color', 'Color', { onChange: 'host.reserved' }),
+        ui.range('scale', 'Scale', { min: 0, max: 10, onChange: 'host.reserved' }),
+        ui.select('filter', 'Filter', [{ label: 'All', value: 'all' }], { onChange: 'host.reserved' }),
+    ])('reserves host actions for explicit controls in $type', field => {
+        const view = { nodes: [field] };
+        expect(validateRenderPayload(view)).toMatchObject({ ok: false });
+        expect(() => assertValidPortableTestView(view, 'render')).toThrow(/onChange/);
     });
 
     const agreementCases: ReadonlyArray<readonly [string, readonly PortableUiNode[]]> = [

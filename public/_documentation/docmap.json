@@ -23,7 +23,7 @@
                     "category": "Start here",
                     "categoryOrder": 0,
                     "order": 1,
-                    "summary": "Connect OpenRouter, choose a model for each chat through settings or desktop favorites, inspect settings while streaming, send a message, change the default-on plugin and connector settings and use per-chat group switches, pin chats and documents on Home, and understand draft and system-prompt recovery and saved work."
+                    "summary": "Connect OpenRouter, choose a model, send a message, enable decision-model system prompt selection, configure per-chat plugin and connector switches, pin chats and documents, and recover drafts and saved work."
                 },
                 {
                     "name": "command-palette.md",
@@ -32,7 +32,7 @@
                     "category": "Start here",
                     "categoryOrder": 0,
                     "order": 2,
-                    "summary": "Search workspace records and saved-file excerpts, launch installed plugins, navigate by keyboard, and preview results with workspace-scoped action feedback."
+                    "summary": "Search workspace records and saved-file excerpts, launch plugins visible in the workspace profile, navigate by keyboard, and preview results with workspace-scoped action feedback."
                 },
                 {
                     "name": "projects.md",
@@ -68,7 +68,7 @@
                     "category": "Development",
                     "categoryOrder": 1,
                     "order": 2,
-                    "summary": "Register trusted source UI with owned lifecycle cleanup."
+                    "summary": "Register trusted source UI, check pending sidebar navigation, and release registrations on teardown."
                 },
                 {
                     "name": "source-map.md",
@@ -910,7 +910,7 @@
                     "category": "Using plugins",
                     "categoryOrder": 1,
                     "order": 0,
-                    "summary": "Install shared plugins and upload V2 candidates to an explicit workspace; separate Instance and Workspace controls."
+                    "summary": "Browse the site catalog, review offline support, listing media and version notes, and manage plugins in Instance and Workspace controls."
                 },
                 {
                     "name": "library.md",
@@ -937,7 +937,7 @@
                     "category": "Building plugins",
                     "categoryOrder": 2,
                     "order": 1,
-                    "summary": "Build package-owned isolated panes, style responsive elements, handle worker events, capture and play audio, use workspace storage, and add opt-in chat tools."
+                    "summary": "Build package-owned isolated panes, style responsive elements and render host keypads, handle worker events, capture and play audio, use workspace storage, and add opt-in chat tools."
                 },
                 {
                     "name": "publish.md",
@@ -955,7 +955,7 @@
                     "category": "Reference",
                     "categoryOrder": 3,
                     "order": 0,
-                    "summary": "Complete package manifest, field contracts, generated policy/setup descriptors, runtime restrictions, icons, and server routes."
+                    "summary": "Package manifest fields, post-load offline support, library categories, app icons, policy and setup descriptors, and server routes."
                 },
                 {
                     "name": "plugin-sdk.md",
@@ -964,7 +964,7 @@
                     "category": "Reference",
                     "categoryOrder": 3,
                     "order": 1,
-                    "summary": "Find supported SDK operations and permissions for host UI, package-owned isolated panes, microphone capture, playback, capture metadata, storage, networking, and hooks."
+                    "summary": "Find supported SDK operations and permissions for host UI, package-owned isolated panes, microphone capture, playback, capture metadata, file transfers, chat file references, storage, networking, and hooks."
                 },
                 {
                     "name": "plugin-sdk-cli.md",

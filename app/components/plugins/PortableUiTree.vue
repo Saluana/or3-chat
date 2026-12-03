@@ -7,7 +7,9 @@
  * markup (markdown goes through the host sanitizer), and every interactive node
  * raises a host-mediated event.
  */
-import { computed, onBeforeUnmount, reactive, ref, useId, watch } from 'vue';
+import { defineAsyncComponent, computed, onBeforeUnmount, reactive, ref, useId, watch } from 'vue';
+const PortableKeypad = defineAsyncComponent(() => import('./PortableKeypad.vue'));
+const PortableAudioRecorder = defineAsyncComponent(() => import('./PortableAudioRecorder.vue'));
 import PortableWorkspace from './PortableWorkspace.vue';
 import {
     portableGradientCss,
@@ -94,7 +96,10 @@ const props = defineProps<{
      * tree refuses interaction, so a double click cannot start a second write.
      */
     readonly disabled?: boolean;
+    readonly activationId?: string | null;
     readonly liveUpdating?: boolean;
+    readonly recorderAuthority?: () => void;
+    readonly fileAccess?: { local: boolean; workspace: boolean; download: boolean };
     readonly onLiveField?: (payload: PortableUiEvent) => void;
 }>();
 
@@ -137,7 +142,10 @@ const childTreeProps = computed(() => ({
     form: props.form,
     dirtyKeys: dirty.value,
     disabled: props.disabled,
+    activationId: props.activationId,
     liveUpdating: props.liveUpdating,
+    recorderAuthority: props.recorderAuthority,
+    fileAccess: props.fileAccess,
     onLiveField: props.onLiveField,
     onUiEvent: (payload: PortableUiEvent) => emit('ui-event', payload),
 }));
@@ -163,6 +171,7 @@ function initialValue(node: PortableUiNode): string | boolean {
 
 function declaredValue(node: PortableUiNode): string | boolean | undefined {
     switch (node.type) {
+        case 'keypad':
         case 'field.text':
         case 'field.textarea':
         case 'field.select':
@@ -186,6 +195,7 @@ function syncFields(nodes: readonly PortableUiNode[]): void {
     const walk = (entries: readonly PortableUiNode[]): void => {
         for (const node of entries) {
             switch (node.type) {
+                case 'keypad':
                 case 'field.text':
                 case 'field.textarea':
                 case 'field.select':
@@ -234,7 +244,7 @@ watch(
 /** Field ids currently rendered under this instance (including nested nodes). */
 function collectFieldIds(entries: readonly PortableUiNode[], into: Set<string>): void {
     for (const node of entries) {
-        if (node.type.startsWith('field.')) {
+        if ((node.type === 'keypad' || node.type.startsWith('field.'))) {
             const id = (node as { id?: string }).id;
             if (id !== undefined) into.add(id);
             continue;
@@ -264,7 +274,7 @@ function replaceValues(next: Readonly<Record<string, string | boolean>>): void {
 function resetField(id: string): void {
     const find = (entries: readonly PortableUiNode[]): PortableUiNode | undefined => {
         for (const node of entries) {
-            if (node.type.startsWith('field.') && (node as { id?: string }).id === id) {
+            if ((node.type === 'keypad' || node.type.startsWith('field.')) && (node as { id?: string }).id === id) {
                 return node;
             }
             const children = childrenOf(node);
@@ -300,9 +310,14 @@ const LIVE_FIELD_DELAY_MS = 200;
 /** Pending live-field timers, so teardown never leaves one behind. */
 const liveFieldTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
-onBeforeUnmount(() => {
+function clearLiveFieldTimers() {
     for (const timer of liveFieldTimers.values()) clearTimeout(timer);
     liveFieldTimers.clear();
+}
+
+watch(() => props.activationId, clearLiveFieldTimers);
+onBeforeUnmount(() => {
+    clearLiveFieldTimers();
     if (copyTimer !== undefined) clearTimeout(copyTimer);
 });
 
@@ -479,7 +494,7 @@ function collectFormValues(nodes: readonly PortableUiNode[]): Record<string, str
     const payload: Record<string, string | boolean> = {};
     const walk = (entries: readonly PortableUiNode[]): void => {
         for (const node of entries) {
-            if (node.type.startsWith('field.')) {
+            if ((node.type === 'keypad' || node.type.startsWith('field.'))) {
                 const id = (node as { id?: string }).id;
                 if (id !== undefined && id in values.value) payload[id] = values.value[id] ?? '';
                 continue;
@@ -553,6 +568,26 @@ function onButton(node: { readonly action: string }): void {
     emit('ui-event', { kind: 'action', action: node.action, values: payload });
 }
 
+function openLocalPicker(id: string) {
+    const input = document.getElementById(id);
+    if (input instanceof HTMLInputElement && !input.disabled) input.click();
+}
+
+function selectLocalFiles(event: Event, operation: import('@or3/plugin-sdk').PortableFileOperation) {
+    const input = event.currentTarget as HTMLInputElement;
+    const files = Array.from(input.files ?? []);
+    input.value = '';
+    if (files.length && !props.disabled && props.fileAccess?.local) {
+        emit('ui-event', { kind: 'local-files', operation, files });
+    }
+}
+
+function onKeypadAction(id: string, action: string): void {
+    clearTimeout(liveFieldTimers.get(id));
+    liveFieldTimers.delete(id);
+    onButton({ action });
+}
+
 defineExpose({ replaceValues, resetField });
 
 defineOptions({ name: 'PortableUiTree' });
@@ -582,6 +617,13 @@ defineOptions({ name: 'PortableUiTree' });
             :class="BADGE_TONE_CLASS[node.tone ?? 'neutral']"
             >{{ node.label }}</span
         >
+        <PortableKeypad v-else-if="node.type === 'keypad'" :node="node"
+            :model-value="String(values[node.id] ?? '')" :disabled="disabled" :live-updating="liveUpdating"
+            @edit="onTextFieldChange(node, $event)" @action="action => onKeypadAction(node.id, action)" />
+        <template v-else-if="node.type === 'audio.recorder'">
+            <PortableAudioRecorder v-if="recorderAuthority" :assert-current="recorderAuthority" />
+            <p v-else role="status" class="text-sm text-(--ui-text-muted)">Recording is unavailable in this pane.</p>
+        </template>
         <hr v-else-if="node.type === 'divider'" class="w-full border-(--ui-border)" />
         <PortableWorkspace
             v-else-if="node.type === 'columns' && node.layout === 'workspace'"
@@ -943,6 +985,59 @@ defineOptions({ name: 'PortableUiTree' });
             <p v-if="node.label" class="text-xs opacity-70">{{ node.label }}</p>
         </div>
 
+        <div v-else-if="node.type === 'file-picker'" class="flex flex-wrap items-center gap-2">
+            <template v-if="fileAccess?.local">
+                <input
+                    :id="fieldDomId(`files-${index}`)"
+                    type="file"
+                    class="hidden"
+                    :accept="node.accept.join(',')"
+                    :multiple="node.multiple"
+                    :disabled="disabled"
+                    aria-label="Choose local files"
+                    @change="selectLocalFiles($event, node)"
+                >
+                <UButton
+                    label="Choose local files"
+                    icon="i-lucide-folder-open"
+                    color="neutral"
+                    variant="soft"
+                    size="sm"
+                    type="button"
+                    :disabled="disabled"
+                    @click="openLocalPicker(fieldDomId(`files-${index}`))"
+                />
+            </template>
+            <UButton
+                v-if="fileAccess?.workspace"
+                label="Choose workspace files"
+                icon="i-lucide-cloud"
+                color="neutral"
+                variant="soft"
+                size="sm"
+                type="button"
+                :disabled="disabled"
+                @click="emit('ui-event', { kind: 'workspace-files', operation: node })"
+            />
+            <p v-if="!fileAccess?.local && !fileAccess?.workspace" class="text-sm text-muted">
+                This plugin has no approved file input in this workspace.
+            </p>
+        </div>
+
+        <div v-else-if="node.type === 'file-download'">
+            <UButton
+                v-if="fileAccess?.download"
+                label="Download"
+                icon="i-lucide-download"
+                color="primary"
+                size="sm"
+                type="button"
+                :disabled="disabled"
+                @click="emit('ui-event', { kind: 'file-download', id: node.id })"
+            />
+            <p v-else class="text-sm text-muted">This plugin has no approved download permission.</p>
+        </div>
+
         <div v-else-if="node.type === 'button'" class="flex">
             <UButton
                 :color="node.variant === 'danger' ? 'error' : node.variant === 'primary' ? 'primary' : 'neutral'"
@@ -1275,6 +1370,14 @@ defineOptions({ name: 'PortableUiTree' });
        own row instead of being squeezed against the filter controls. */
     .portable-workspace .portable-stack[data-direction='row']:has(.portable-select) > .portable-column:first-child {
         flex: 1 1 100% !important;
+    }
+}
+/* The keypad (26rem), side column (12rem), and gap (1rem) wrap below
+   this width. Let the side panel occupy its new row. */
+@container (max-width: 39rem) {
+    .portable-column:has(> [data-portable-keypad]) + .portable-column {
+        flex: 1 1 100% !important;
+        min-width: 0 !important;
     }
 }
 @container (max-width: 560px) {

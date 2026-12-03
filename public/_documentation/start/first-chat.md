@@ -20,6 +20,10 @@ The input clears once your message is saved, without waiting for the model to re
 
 Choose the system prompt for this chat in **Settings**. For an unsent chat, the selection is saved with its draft and restored after reload when browser storage is available. While sending, the send control shows progress, then becomes **Stop generation** while the response streams.
 
+**Automatic system prompts** is off by default. Turn it on in **Dashboard → Settings → Experimental**. In a new chat using **Default**, OR3 asks the model configured under **AI Settings → Decision model** to choose among the saved prompts, the workspace default, and no system prompt. The decision provider receives excerpts of the first message, up to 512 recently updated saved prompts, and the master prompt. If the decision is unavailable, the chat uses the workspace default.
+
+The selection applies to the first reply and is saved for follow-up messages. The model can select **Disabled**, which omits the saved and master system prompts. Choosing a specific prompt or **Disabled** before sending takes precedence. You can change the selection anytime in chat **Settings**.
+
 You can open **Settings** while a response streams to inspect the current setup and chat memory. Controls that cannot change during generation remain disabled until it finishes.
 
 Plugins and ready connectors start enabled in new chats. In **Settings**, use the switch beside

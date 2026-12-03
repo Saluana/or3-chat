@@ -63,9 +63,13 @@ function isBootstrapOwner(input: {
 /** Holds an invite link's token between opening the link and signing up. */
 export const INVITE_TOKEN_COOKIE = 'or3_invite_token';
 
+function getInviteTokenFromCookie(event: H3Event): string | undefined {
+    return getCookie(event, INVITE_TOKEN_COOKIE)?.trim().replace(/^team\.[A-Za-z0-9_-]{43}\./, '');
+}
+
 /** Release a rejected browser link so an open signup can be retried without it. */
 export function clearRejectedTeamCookie(event: H3Event, mode: RegistrationMode, token: string): void {
-    if (mode === 'open' && getCookie(event, INVITE_TOKEN_COOKIE) === token) {
+    if (mode === 'open' && getInviteTokenFromCookie(event) === token) {
         deleteCookie(event, INVITE_TOKEN_COOKIE, { path: '/' });
     }
 }
@@ -76,10 +80,8 @@ export function getInviteTokenFromEvent(event: H3Event): string | null {
         return headerToken.trim();
     }
 
-    const cookieToken = getCookie(event, INVITE_TOKEN_COOKIE);
-    if (cookieToken && cookieToken.trim()) {
-        return cookieToken.trim().replace(/^team\.[A-Za-z0-9_-]{43}\./, '');
-    }
+    const cookieToken = getInviteTokenFromCookie(event);
+    if (cookieToken) return cookieToken;
 
     const query = getQuery(event);
     const queryToken = query.invite;

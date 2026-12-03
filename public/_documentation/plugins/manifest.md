@@ -50,6 +50,7 @@ same thing as the application's package version.
 | `name`, `description` | Display name and optional description |
 | `version` | Semantic release version; a published version's bytes are immutable |
 | `license` | Optional bounded SPDX license identifier or expression; declare it for publication |
+| `worksOffline` | Optional boolean that describes [use after loading](#offline-use) |
 | `engines.or3`, `engines.pluginApi` | Supported host/API semantic version ranges |
 | `runtime.client` | Package-relative JavaScript entry, `format: 'esm'`, and isolation mode |
 | `runtime.server` | Optional trusted server entry/routes; forbidden for the portable profile |
@@ -61,13 +62,25 @@ same thing as the application's package version.
 | `stateCompatibility` | Written state version, readable minimum/maximum, and rollback policy |
 | `icon` | Optional validated package-relative PNG/WebP |
 | `iconName` | Optional host-bundled Lucide icon such as `lucide:braces` |
-| `libraryCategory` | Optional plugin library group: `design`, `data`, `developer`, `text`, `utilities`, `business`, `social` or `other` |
+| `libraryCategory` | Optional [plugin library category](#plugin-library-category) |
 | `integrity.package` | Optional canonical `sha256-…` tree identity managed by packing; do not invent a hash |
 | `capabilities` | Optional metadata; not a replacement for `requestedGrants` |
 
 The type vocabulary includes `isolated-server`, but the current production host
 does not advertise it. A syntactically valid manifest can still be refused for
 unsupported runtime, feature, permission, or browser.
+
+## Offline use
+
+Set `"worksOffline": true` when the plugin's core features keep working if the
+browser loses its connection after OR3 and the plugin have loaded and any required
+setup is complete. Core actions must work without reaching the OR3 server, a model
+provider, or another remote service. Installation, setup, and launching or reloading
+OR3 while offline are outside the claim.
+
+Marketplace shows **Works offline** only for an explicit `true`. You can set the
+field to `false` or omit it. The runtime label comes from the manifest's client
+entry and server entry or route handlers.
 
 ## Generate policy and setup
 
@@ -129,7 +142,9 @@ The generator adds `or3-portable-client-v1` to required features and aligns
 `settings.schema` with the descriptor. Add `or3-portable-workspace-v1` when your
 package relies on navigation and workspace layout features, and
 `or3-portable-visual-v1` when it renders color or range fields, swatches,
-gradient or shadow previews.
+gradient or shadow previews. Use `or3-portable-files-v1` for the host-mediated
+file picker and download. See [Portable file controls](/documentation/plugins/plugin-sdk#portable-file-controls)
+for file grants and limits.
 
 ### First-action samples
 
@@ -159,13 +174,14 @@ fields are present, the `icon` image is shown and `iconName` is the fallback.
 
 Installed plugins appear in the workspace's plugin library, grouped by category,
 until the user pins them to the side rail. Declare the group with
-`"libraryCategory": "data"`. Supported values are `design`, `data`,
-`developer`, `text`, `utilities`, `business`, `social` and `other`; admission
-rejects any other value. Without the field the plugin is listed under Other.
-The host never guesses a category from the plugin's name.
+`"libraryCategory": "data"`. The canonical values are `research`, `writing`,
+`developer-tools`, `automation`, `data`, `design`, `utilities`, `business`,
+`social`, `images`, `pdf`, and `other`. Omit the field to group the plugin under
+Other. Installed packages that declare `text` or `developer` appear under Writing
+or Developer Tools respectively. Use the canonical names in new manifests.
 
-This is separate from a marketplace listing's `category`, which describes the
-listing in the marketplace and keeps its own values.
+Marketplace discovery uses the same categories and reads the listing's own
+`category`. Publishers can choose a listing category independently.
 
 ## Trusted server routes
 

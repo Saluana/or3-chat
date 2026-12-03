@@ -1,4 +1,4 @@
-import { parsePortablePane } from './ui';
+import { parsePortableKeypad, parsePortablePane } from './ui';
 import { parsePortableCaptureQuery } from './portable-media';
 import { notifyPluginListener } from './context-utils';
 import { getStoreMethodGrant } from './portable-store-grants';
@@ -1634,6 +1634,11 @@ export function assertValidPortableTestView(view: PortableUiView, source: string
         }
         return value;
     };
+    const validateFieldChange = (value: unknown, field: string): void => {
+        if (value !== undefined && boundedId(value, field).startsWith('host.')) {
+            fail(`${field} must name a plugin action`);
+        }
+    };
     /**
      * Per-collection cap only. The whole-tree item budget is counted once, by
      * the generic `visitData` pass over the node's fields, exactly like the
@@ -1759,7 +1764,7 @@ export function assertValidPortableTestView(view: PortableUiView, source: string
                 boundedString(node.label, 'field.label', 512);
                 if (node.value !== undefined) boundedString(node.value, 'field.value', 64);
                 if (node.description !== undefined) boundedString(node.description, 'field.description');
-                if (node.onChange !== undefined) boundedId(node.onChange, `${type}.onChange`);
+                validateFieldChange(node.onChange, `${type}.onChange`);
                 if (type === 'field.range') {
                     const min = boundedNumber(node.min, 'field.range.min', -1e6, 1e6);
                     const max = boundedNumber(node.max, 'field.range.max', -1e6, 1e6);
@@ -1773,6 +1778,8 @@ export function assertValidPortableTestView(view: PortableUiView, source: string
                 if (depth !== 1 || view.nodes.length !== 1 || node !== view.nodes[0] || source === 'contribute') fail('A pane must be the only root node in its view.');
                 parsePortablePane(node);
                 break;
+            case 'audio.recorder': break;
+            case 'keypad': parsePortableKeypad(node); break;
             case 'swatch':
                 hexColor(node.color, 'swatch.color');
                 boundedString(node.label, 'swatch.label', 256);
@@ -1911,9 +1918,7 @@ export function assertValidPortableTestView(view: PortableUiView, source: string
                 if (type === 'field.text' && node.search !== undefined && typeof node.search !== 'boolean') {
                     fail('field.search must be boolean');
                 }
-                if ((type === 'field.select' || type === 'field.textarea') && node.onChange !== undefined) {
-                    boundedId(node.onChange, `${type}.onChange`);
-                }
+                if (type !== 'field.toggle') validateFieldChange(node.onChange, `${type}.onChange`);
                 if (type === 'field.select') {
                     const options = boundedItems(node.options, 'field.select options', TEST_UI_MAX_OPTIONS);
                     if (options.length === 0) fail('field.select requires options');

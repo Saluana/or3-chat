@@ -861,14 +861,14 @@ export function useChat(
                 && getWorkspaceGeneration() === admittedWorkspaceGeneration;
         }
         const { content, sendMessagesParams, workspaceGeneration, toolDraftId, reviewedToolRevision, preparationSignal,
-            newPromptSelection, outgoing, admissionThreadId, files, file_hashes, parts,
+            newPromptSelection, firstTurnPromptId, outgoing, admissionThreadId, files, file_hashes, parts,
             persistedUserText, contextOmission } = preparation.turn;
         const { resolveChatProject, initialProjectId, projectAttachmentScope, projectExtractionScope } = preparation.project;
         const { chatToolPreferences } = preparation.model;
         const cloud = cloudMode.value;
         requestScope.diagnosticCheckpoint = 'save_message';
         const accepted = await acceptUserTurn({ requestScope, content, outgoing, sendMessagesParams,
-            admissionThreadId, newPromptSelection, toolDraftId, reviewedToolRevision, chatToolPreferences, workspaceGeneration, preparationSignal,
+            admissionThreadId, newPromptSelection, firstTurnPromptId, toolDraftId, reviewedToolRevision, chatToolPreferences, workspaceGeneration, preparationSignal,
             cloud,
             persistedUserText, parts, files, file_hashes, contextOmission, initialProjectId,
             projectAttachmentScope, projectExtractionScope, resolveChatProject }, {

@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { constants, promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { PLUGIN_ICON_NAME_PATTERN } from '../../../packages/plugin-sdk/src/manifest';
+import { RELEASE_RUNTIME_KINDS } from '~~/shared/plugins/acquisition/release-metadata';
 import { EXTENSIONS_BASE_DIR } from '../extensions/paths';
 import { ImmutablePluginPackageStore } from './package-store';
 
@@ -12,11 +14,16 @@ const Release = z.object({
     version: z.string().min(1).max(64),
     packageTreeSha256: Sha256,
     authoritySha256: Sha256,
+    runtimeKind: z.enum(RELEASE_RUNTIME_KINDS).optional(),
+    worksOffline: z.boolean().optional(),
     display: z.object({
         name: z.string().min(1).max(160),
         summary: z.string().max(500),
         publisherName: z.string().max(160),
         category: z.string().max(64),
+        iconName: z.string().max(80).regex(PLUGIN_ICON_NAME_PATTERN).optional(),
+        iconUrl: z.string().max(2048).optional(),
+        iconGlyph: z.string().max(16).optional(),
         tags: z.array(z.string().max(64)).max(3),
     }).strict(),
 }).strict();

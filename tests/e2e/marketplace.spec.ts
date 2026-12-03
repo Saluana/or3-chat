@@ -51,6 +51,7 @@ const PUBLISHED = {
                 summary: 'Summarise the document you are reading.',
                 publisher: { namespace: 'or3', displayName: 'OR3', official: true },
                 price: { kind: 'free' },
+                latestRelease: { version: '1.0.0', runtimeKind: 'client-only', worksOffline: true },
             },
         ],
     },
@@ -143,6 +144,10 @@ async function stubMarketplace(
             body: JSON.stringify(PUBLISHED),
         })
     );
+    await page.route('https://media.example.test/workspace.png', (route) => route.fulfill({
+        contentType: 'image/svg+xml',
+        body: '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"><rect width="40" height="30" fill="navy"/></svg>',
+    }));
     await page.route('**/api/plugins/marketplace/or3.sample-utility', (route) =>
         route.fulfill({
             status: 200,
@@ -153,7 +158,12 @@ async function stubMarketplace(
                     pluginId: 'or3.sample-utility',
                     name: 'Sample Utility',
                     summary: 'Summarise the document you are reading.',
-                    releases: [{ version: '1.0.0' }],
+                    listing: {
+                        screenshotUrls: ['https://media.example.test/workspace.png', 'javascript:alert(1)'],
+                        youtubeUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+                        sourceUrl: 'https://github.com/acme/sample-utility',
+                    },
+                    releases: [{ version: '1.0.0', releaseNotes: 'Adds document summaries.', runtimeKind: 'client-only', worksOffline: true }],
                 },
             }),
         })
@@ -237,6 +247,33 @@ test.describe('marketplace journeys', () => {
         await expect(page.getByTestId('marketplace-configure')).toBeVisible({ timeout: 5_000 });
     });
 
+    test('Discover displays release runtime and only badges an explicit offline claim', async ({ page }) => {
+        await stubMarketplace(page, { role: 'owner' });
+        const [sample] = PUBLISHED.catalog.items;
+        await page.route('**/api/plugins/marketplace/catalog*', (route) => route.fulfill({
+            json: { configured: true, catalog: { total: 4, items: [
+                sample,
+                { ...sample, pluginId: 'or3.server', name: 'Server Utility', latestRelease: { runtimeKind: 'server-only', worksOffline: false } },
+                { ...sample, pluginId: 'or3.combined', name: 'Combined Utility', latestRelease: { runtimeKind: 'client-server', worksOffline: 'true' } },
+                { ...sample, pluginId: 'or3.legacy', name: 'Legacy Utility', latestRelease: { version: '1.0.0' } },
+            ] } },
+        }));
+        await openMarketplaceDirect(page);
+
+        const cards = page.getByTestId('marketplace-card');
+        const card = cards.filter({ hasText: 'Sample Utility' });
+        await expect(card.getByText('Client only', { exact: true })).toBeVisible();
+        await expect(card.getByText('Works offline', { exact: true })).toBeVisible();
+        await expect(cards.filter({ hasText: 'Server Utility' }).getByText('Server only', { exact: true })).toBeVisible();
+        await expect(cards.filter({ hasText: 'Combined Utility' }).getByText('Client + server', { exact: true })).toBeVisible();
+        await expect(cards.getByText('Works offline', { exact: true })).toHaveCount(1);
+
+        await card.click();
+        const detail = page.getByTestId('marketplace-detail');
+        await expect(detail.getByText('Client only', { exact: true })).toBeVisible();
+        await expect(detail.getByText('Works offline', { exact: true })).toBeVisible();
+    });
+
     test('an owner can browse and sees the exact reason an install is blocked', async ({ page }) => {
         await page.setViewportSize({ width: 1440, height: 900 });
         await stubMarketplace(page, { role: 'owner' });
@@ -254,7 +291,8 @@ test.describe('marketplace journeys', () => {
         await search.press('Enter');
 
         await page.getByTestId('marketplace-card').first().click();
-        const profile = page.getByTestId('marketplace-detail').getByText('or3-portable-client-v1', { exact: true });
+        const detail = page.getByTestId('marketplace-detail');
+        const profile = detail.getByText('or3-portable-client-v1', { exact: true });
         await expect(profile).not.toBeVisible();
         await page.getByTestId('marketplace-detail').getByText('Technical details', { exact: true }).click();
         await expect(profile).toBeVisible();
@@ -272,6 +310,34 @@ test.describe('marketplace journeys', () => {
         await closeDetails.focus();
         await closeDetails.press('Enter');
         await expect(search).toBeFocused();
+    });
+
+    test('a shopper can filter by category and review listing media and release notes', async ({ page }) => {
+        await stubMarketplace(page, { role: 'owner' });
+        await openMarketplaceDirect(page);
+
+        const discover = page.getByTestId('marketplace-discover');
+        const search = discover.getByRole('textbox', { name: 'Search the marketplace' });
+        await search.fill('sample');
+        await search.press('Enter');
+
+        await page.getByRole('button', { name: 'Marketplace category' }).click();
+        const filtered = page.waitForRequest((request) =>
+            request.url().includes('/api/plugins/marketplace/catalog?') &&
+            new URL(request.url()).searchParams.get('category') === 'utilities'
+        );
+        await page.getByRole('option', { name: 'Utilities' }).click();
+        expect(new URL((await filtered).url()).searchParams.get('search')).toBe('sample');
+
+        await page.getByTestId('marketplace-card').first().click();
+        const detail = page.getByTestId('marketplace-detail');
+        await expect(detail.getByRole('img', { name: 'Sample Utility screenshot 1' })).toBeVisible();
+        await expect(detail.getByRole('img', { name: /screenshot/ })).toHaveCount(1);
+        await expect(detail.locator('iframe[title="Sample Utility video demo"]')).toHaveAttribute('src', 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ');
+        await expect(detail.getByRole('link', { name: 'Watch on YouTube' })).toHaveAttribute('href', 'https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+        await expect(detail.getByRole('link', { name: 'Source repository' })).toHaveAttribute('href', 'https://github.com/acme/sample-utility');
+        await detail.getByText('Release notes', { exact: true }).click();
+        await expect(detail.getByText('Adds document summaries.')).toBeVisible();
     });
 
     test('a member gets a copyable administrator request instead of an install action', async ({
@@ -536,6 +602,7 @@ test.describe('marketplace journeys', () => {
         const enabledWorkspaceSha256 = `sha256-${'e'.repeat(64)}`;
         const proposed = { ...PREFLIGHT_INSTALLABLE.release, version: '2.0.0',
             requestedGrants: ['settings.read'], approvalRequired: true,
+            releaseNotes: 'Adds workspace preferences.',
             affectedWorkspaces: 1000, enabledWorkspaceSha256,
             addedAccess: [{ kind: 'grant-added', detail: 'settings.read' }],
             authority: { trust: 'isolated-client', grants: ['settings.read'], features: [], engines: [],
@@ -572,6 +639,8 @@ test.describe('marketplace journeys', () => {
         await expect(page.getByTestId('marketplace-updates')).toBeVisible({ timeout: 30_000 });
         await page.getByTestId('marketplace-update-check').click();
         await expect(page.getByTestId('marketplace-update-available')).toContainText('1,000 enabled workspace', { timeout: 10_000 });
+        await page.getByTestId('marketplace-update-available').getByText('Release notes', { exact: true }).click();
+        await expect(page.getByText('Adds workspace preferences.')).toBeVisible();
         await page.getByTestId('marketplace-update-grant-approve').check();
         await page.getByTestId('marketplace-update-review').click();
         await expect.poll(() => approvalBody).not.toBeNull();

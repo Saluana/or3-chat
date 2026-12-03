@@ -506,6 +506,7 @@ export interface MarketplaceUpdateCheckPlugin {
         readonly authority?: EffectiveAuthority;
         readonly publishedAt: string;
         readonly profile?: string;
+        readonly releaseNotes?: string;
         readonly approvalRequired: boolean;
         readonly affectedWorkspaces: number;
         readonly enabledWorkspaceSha256: string;

@@ -587,6 +587,29 @@ describe('PortableClientView host actions', () => {
 });
 
 describe('portable surface recovery', () => {
+    it.each([
+        { workspaceId: 'ws-2', generation: 1 },
+        { workspaceId: 'ws-1', generation: 2 },
+    ])('drops pending field actions when the activation changes to $workspaceId generation $generation', async (replacement) => {
+        vi.useFakeTimers();
+        const view = { title: null, nodes: [{ type: 'field.textarea' as const, id: 'query', label: 'Search', onChange: 'search' }] };
+        activations.set('sample.plugin', { ...activation({ view }), activationId: 'original' });
+        invokeMock.mockResolvedValue({ ok: true });
+        const wrapper = mount(PortableClientView, { props: { pluginId: 'sample.plugin', surface: 'pane' }, global });
+        try {
+            await wrapper.get('textarea').setValue('previous search');
+            activations.set('sample.plugin', { ...activation({ ...replacement, view }), activationId: 'replacement' });
+            await vi.advanceTimersByTimeAsync(250);
+            expect(invokeMock).not.toHaveBeenCalled();
+            await wrapper.get('textarea').setValue('current search');
+            await vi.advanceTimersByTimeAsync(250);
+            expect(invokeMock).toHaveBeenCalledWith('sample.plugin', { action: 'search', values: { query: 'current search' } }, expect.objectContaining(replacement));
+        } finally {
+            wrapper.unmount();
+            vi.useRealTimers();
+        }
+    });
+
     it('shows the main view in the sidebar when the plugin has no navigation tree', () => {
         activations.set('sample.plugin', activation({
             view: { title: null, nodes: [{ type: 'text', text: 'My tasks' }], navigation: [] },

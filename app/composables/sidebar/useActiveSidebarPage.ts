@@ -16,6 +16,7 @@
 import { computed, ref, watch, onMounted, onUnmounted } from 'vue';
 import { useLocalStorage } from '@vueuse/core';
 import { useSidebarPages } from './useSidebarPages';
+import { LIBRARY_PAGE_ID } from './useRailLayout';
 import type {
     RegisteredSidebarPage,
     SidebarActivateContext,
@@ -91,18 +92,20 @@ export function __resetActiveSidebarPageForTests(): void {
 
 const { listSidebarPages } = useSidebarPages();
 
-/** Plugin destinations available in the current workspace, regardless of pinning. */
-export const sidebarPluginPages = computed(() =>
-    projectProfileItems('navigation', listSidebarPages.value).filter((page) => page.pluginId)
+const libraryDestinations = computed(() =>
+    projectProfileItems('navigation', listSidebarPages.value).filter((page) => page.pluginId || page.id === LIBRARY_PAGE_ID)
 );
+
+/** Plugin destinations available in the current workspace, regardless of pinning. */
+export const sidebarPluginPages = computed(() => libraryDestinations.value.filter((page) => page.pluginId));
 
 function profileSidebarPageIds() {
     const profile = resolvedWorkspaceProfile.value;
     const navigation = isMobile.value
         ? profile.mobile.bottomNavigation
         : profile.navigation.items;
-    // Unpinned plugin destinations remain reachable from the library and palette.
-    const ids = [...new Set([...navigation, ...sidebarPluginPages.value.map((page) => page.id)])];
+    // More can open the library even when a mobile profile lists only core pages.
+    const ids = [...new Set([...navigation, ...libraryDestinations.value.map((page) => page.id)])];
     // Projects is an inline Home destination, not a rail/bottom-navigation item.
     if (
         ids.includes(DEFAULT_PAGE_ID) &&
@@ -150,6 +153,7 @@ export async function setActiveSidebarPage(id: string): Promise<boolean> {
     const currentPage = getSidebarPage(currentPageId);
     const previousPageIdSnapshot = activePageId.value;
     const ctx: SidebarActivateContext = {
+        isCurrent: () => isCurrent() && getSidebarPage(nextPage.id) === nextPage,
         page: nextPage,
         previousPage: currentPage || null,
         isCollapsed: false,

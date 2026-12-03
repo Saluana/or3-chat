@@ -2,6 +2,9 @@ import { createError, defineEventHandler, getRouterParam, setResponseHeader } fr
 import { requireCan, requireSession } from '../../../auth/can';
 import { resolveSessionContext } from '../../../auth/session';
 import { readCatalogEntry } from '../../../utils/plugins/marketplace/service';
+import { marketplaceListing } from '~~/shared/plugins/marketplace-display';
+import { acquisitionConfig } from '../../../utils/plugins/acquisition/config';
+import { bundledPluginIconName } from '../../../admin/plugins/plugin-icon-name';
 import { approvedSiteRelease } from '../../../admin/plugins/site-policy-service';
 
 /** One published plugin's public detail, proxied through the local server. */
@@ -29,7 +32,18 @@ export default defineEventHandler(async (event) => {
                 (release as { version?: unknown }).version === policy.approvedRelease.version)
             : [];
         if (releases.length !== 1) throw createError({ statusCode: 404, statusMessage: 'The approved release is unavailable.' });
-        return { configured: true, entry: { ...entry, releases, latestRelease: releases[0] } };
+        const listing = entry.listing as Record<string, unknown> | undefined;
+        const media = marketplaceListing(listing, acquisitionConfig().registryOrigin);
+        const iconName = await bundledPluginIconName(media.iconName);
+        return {
+            configured: true,
+            entry: {
+                ...entry,
+                listing: { ...listing, ...media, iconName, manifestIcon: undefined },
+                releases,
+                latestRelease: releases[0],
+            },
+        };
     } catch (error) {
         if (error && typeof error === 'object' && 'statusCode' in error) throw error;
         throw createError({

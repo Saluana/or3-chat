@@ -5,7 +5,7 @@ import {
     validateInviteRegistration,
     resolveRegistrationMode,
 } from '../../server/auth/registration';
-import { createInviteToken } from '../../server/auth/invite-token';
+import { createInviteToken, resolveTeamInviteSelectionCookie } from '../../server/auth/invite-token';
 
 vi.mock('#imports', () => ({
     useRuntimeConfig: () => ({
@@ -80,13 +80,14 @@ describe('auth registration policy', () => {
         expect(decision.allowed).toBe(true);
     });
 
-    it('expires a retained invite signed before key rotation so open signup can retry', async () => {
+    it.each(['link', 'selected workspace'] as const)('expires a retained %s invite after key rotation so open signup can retry', async (kind) => {
         const token = createInviteToken(
             { workspaceId: 'team', email: 'test@example.com', exp: Math.floor(Date.now() / 1000) + 3600 },
             'previous-invite-secret',
         );
         const event = makeEvent();
-        event.node.req.headers.cookie = `or3_invite_token=${token}`;
+        const cookie = kind === 'link' ? token : resolveTeamInviteSelectionCookie(token, 'previous-invite-secret', undefined, true);
+        event.node.req.headers.cookie = `or3_invite_token=${cookie}`;
         const setHeader = vi.fn();
         event.node.res = { getHeader: vi.fn(), setHeader } as unknown as H3Event['node']['res'];
         const input = { event, store: mockStore as any, mode: 'open' as const, email: 'test@example.com' };

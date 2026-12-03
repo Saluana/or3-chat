@@ -117,6 +117,8 @@ export interface SidebarPageContext {
  * - Does not allow registration-time mutations
  */
 export interface SidebarActivateContext {
+    /** Check before starting navigation after an asynchronous guard has waited. */
+    isCurrent: () => boolean;
     /** The page being activated/deactivated */
     page: SidebarPageDef;
     /** The previously active page, or null if this is the first activation */

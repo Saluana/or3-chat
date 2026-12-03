@@ -412,4 +412,36 @@ describe('SideMobileBottomNav', () => {
             true
         );
     });
+
+    it('respects profile visibility for the library and pinned destinations in More', async () => {
+        const hiddenId = 'profile-hidden-tool';
+        const libraryId = 'sidebar-plugin-library';
+        const tool = { ...defaultMockPages[0]!, id: hiddenId, label: 'Tool', pluginId: 'example.tool' };
+        const visible = { ...tool, id: 'visible-tool', label: 'Visible tool' };
+        mockListSidebarPages.value.push(tool, visible, { ...defaultMockPages[0]!, id: libraryId, label: 'Plugins' });
+        setResolvedWorkspaceProfile(resolveWorkspaceProfile(
+            {
+                schemaVersion: 1, id: 'restricted-menu', label: 'Restricted menu',
+                navigation: { hidden: [hiddenId, libraryId] },
+                mobile: { bottomNavigation: ['test-page-1'] },
+            },
+            { ...DEFAULT_WORKSPACE_PROFILE_INVENTORY, navigation: mockListSidebarPages.value },
+            { maxDesktopPanes: 3, mobilePolicy: 'single-pane' },
+        ));
+        const { useRailLayout } = await import('~/composables/sidebar/useRailLayout');
+        const rail = useRailLayout();
+        rail.pin(hiddenId);
+        rail.pin(visible.id);
+        const wrapper = mountComponent();
+        try {
+            await openMoreSheet(wrapper);
+            expect(wrapper.find('#mobile-nav-page-' + hiddenId).exists()).toBe(false);
+            expect(wrapper.find('#mobile-nav-page-' + libraryId).exists()).toBe(false);
+            expect(wrapper.get('#mobile-nav-page-' + visible.id).text()).toContain('Visible tool');
+        } finally {
+            wrapper.unmount();
+            rail.unpin(hiddenId);
+            rail.unpin(visible.id);
+        }
+    });
 });

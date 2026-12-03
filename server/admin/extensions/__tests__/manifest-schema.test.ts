@@ -55,6 +55,26 @@ function validV2Manifest(overrides: Record<string, unknown> = {}) {
 }
 
 describe('extension manifest version dispatch', () => {
+    it('accepts an optional boolean offline declaration without coercion', () => {
+        expect(Or3ExtensionManifestV2Schema.parse(validV2Manifest())).not.toHaveProperty('worksOffline');
+        for (const worksOffline of [true, false]) {
+            expect(Or3ExtensionManifestV2Schema.parse(validV2Manifest({ worksOffline })).worksOffline).toBe(worksOffline);
+        }
+        for (const worksOffline of ['true', 1, null, {}]) {
+            const result = Or3ExtensionManifestV2Schema.safeParse(validV2Manifest({ worksOffline }));
+            expect(result.error?.issues).toContainEqual(expect.objectContaining({ path: ['worksOffline'] }));
+        }
+    });
+
+    it('admits canonical library categories and preserves legacy manifest values', () => {
+        for (const libraryCategory of ['research', 'writing', 'developer-tools', 'automation', 'data', 'design', 'utilities', 'business', 'social', 'images', 'pdf', 'other', 'text', 'developer']) {
+            expect(
+                Or3ExtensionManifestV2Schema.parse(validV2Manifest({ libraryCategory })).libraryCategory
+            ).toBe(libraryCategory);
+        }
+        expect(Or3ExtensionManifestV2Schema.safeParse(validV2Manifest({ libraryCategory: 'unknown' })).success).toBe(false);
+    });
+
     it('accepts only safe PNG or WebP icon paths for V2 packages', () => {
         expect(
             Or3ExtensionManifestV2Schema.parse(

@@ -103,19 +103,26 @@ import { railPageKey, useRailLayout } from '~/composables/sidebar/useRailLayout'
 import { startLibraryRailDrag } from '~/composables/sidebar/useRailDrag';
 import { useSidebarThemeProps } from '~/composables/sidebar/useSidebarThemeProps';
 import { isMobile } from '~/state/global';
+import { normalizePluginLibraryCategory, PLUGIN_LIBRARY_CATEGORIES, PLUGIN_LIBRARY_CATEGORY_LABELS } from '~~/shared/plugins/library-categories';
 
+const categoryIcons = {
+    research: 'i-lucide-search',
+    writing: 'i-lucide-type',
+    'developer-tools': 'i-lucide-code',
+    automation: 'i-lucide-workflow',
+    data: 'i-lucide-database',
+    design: 'i-lucide-shapes',
+    utilities: 'i-lucide-wrench',
+    business: 'i-lucide-briefcase',
+    social: 'i-lucide-at-sign',
+    images: 'i-lucide-image',
+    pdf: 'i-lucide-file-text',
+    other: 'i-lucide-puzzle',
+};
 const CATEGORY_DEFS = [
     { id: 'all', label: 'All plugins', icon: 'i-lucide-layout-grid' },
-    { id: 'design', label: 'Design', icon: 'i-lucide-shapes' },
-    { id: 'data', label: 'Data', icon: 'i-lucide-database' },
-    { id: 'developer', label: 'Developer', icon: 'i-lucide-code' },
-    { id: 'text', label: 'Text', icon: 'i-lucide-type' },
-    { id: 'utilities', label: 'Utilities', icon: 'i-lucide-wrench' },
-    { id: 'business', label: 'Business', icon: 'i-lucide-briefcase' },
-    { id: 'social', label: 'Social', icon: 'i-lucide-at-sign' },
-    { id: 'other', label: 'Other', icon: 'i-lucide-puzzle' },
+    ...PLUGIN_LIBRARY_CATEGORIES.map((id) => ({ id, label: PLUGIN_LIBRARY_CATEGORY_LABELS[id], icon: categoryIcons[id] })),
 ] as const;
-const KNOWN = new Set<string>(CATEGORY_DEFS.map((category) => category.id));
 
 const { activePageId } = useActiveSidebarPage();
 const rail = useRailLayout();
@@ -129,8 +136,8 @@ const announcement = ref('');
 /** Installed plugin pages the workspace allows, by name. */
 const items = computed(() => [...sidebarPluginPages.value].sort((a, b) => a.label.localeCompare(b.label)));
 
-function categoryOf(page: RegisteredSidebarPage): string {
-    return page.libraryCategory && KNOWN.has(page.libraryCategory) ? page.libraryCategory : 'other';
+function categoryOf(page: RegisteredSidebarPage) {
+    return normalizePluginLibraryCategory(page.libraryCategory) ?? 'other';
 }
 
 const { projectSelect } = useSidebarThemeProps();

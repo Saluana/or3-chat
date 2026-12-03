@@ -72,7 +72,7 @@ async function save(model: unknown) {
             :model-value="settings.decisionModel" :disabled="busy" class="w-full"
             aria-describedby="decision-model-about" @update:model-value="save" />
         <p id="decision-model-about" class="dashboard-list-footnote">
-            Makes quick yes-or-no calls for project memory and smart tool selection.
+            Makes quick choices for project memory, smart tool selection, and automatic system prompts.
             <template v-if="openAi">Set by your OpenAI fast model.</template>
             <UButton v-else-if="!isDefault" variant="link" color="neutral" class="decision-reset" :disabled="busy"
                 label="Use the default" @click="save(DEFAULT_OPENROUTER_DECISION_MODEL)" />

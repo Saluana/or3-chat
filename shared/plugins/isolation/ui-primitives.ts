@@ -26,10 +26,12 @@
  * - RPC transport (see `host-rpc-broker`).
  */
 
-import { parsePortablePane } from '@or3/plugin-sdk/ui';
-import type { PortableBadge, PortableItem as SdkItem, PortableUiNode as SdkNode } from '@or3/plugin-sdk/ui';
+import {
+    portableFileOperation, parsePortableKeypad, parsePortablePane, type PortableFileOperation, type PortableBadge,
+    type PortableItem as SdkItem, type PortableUiNode as SdkNode,
+} from '@or3/plugin-sdk';
 
-export type { PortableBadge } from '@or3/plugin-sdk/ui';
+export type { PortableBadge } from '@or3/plugin-sdk';
 
 export const PORTABLE_UI_MAX_TEXT_BYTES = 8 * 1024;
 export const PORTABLE_UI_MAX_ITEMS = 200;
@@ -164,8 +166,11 @@ function boundedNumber(value: unknown, field: string, min: number, max: number):
     return value;
 }
 
-function optionalAction(value: unknown, field: string): string | undefined {
-    return value === undefined ? undefined : boundedId(value, field);
+function fieldChangeAction(value: unknown, field: string): string | undefined {
+    if (value === undefined) return;
+    const action = boundedId(value, field);
+    if (action.startsWith('host.')) invalid(`${field} must name a plugin action`);
+    return action;
 }
 
 /** Rebuild the bounded inline pills of one row, dropping unknown keys. */
@@ -381,7 +386,7 @@ function parseUiNode(raw: unknown, root = false): PortableUiNode {
             const required = value.required === undefined ? undefined : value.required === true;
             if (value.type === 'field.text') {
                 const placeholder = optionalString(value.placeholder, 'field.placeholder');
-                const onChange = value.onChange === undefined ? undefined : boundedId(value.onChange, 'field.text.onChange');
+                const onChange = fieldChangeAction(value.onChange, 'field.text.onChange');
                 return {
                     type: 'field.text',
                     id,
@@ -395,7 +400,7 @@ function parseUiNode(raw: unknown, root = false): PortableUiNode {
                     ...(onChange === undefined ? {} : { onChange }),
                 };
             }
-            const textareaChange = optionalAction(value.onChange, 'field.textarea.onChange');
+            const textareaChange = fieldChangeAction(value.onChange, 'field.textarea.onChange');
             const rows =
                 value.rows === undefined
                     ? undefined
@@ -417,7 +422,7 @@ function parseUiNode(raw: unknown, root = false): PortableUiNode {
             // The typed value may be unfinished; the renderer only paints a valid hex.
             const fieldValue = optionalString(value.value, 'field.value', 64);
             const description = optionalString(value.description, 'field.description');
-            const onChange = optionalAction(value.onChange, 'field.color.onChange');
+            const onChange = fieldChangeAction(value.onChange, 'field.color.onChange');
             return {
                 type: 'field.color', id, label,
                 ...(fieldValue === undefined ? {} : { value: fieldValue }),
@@ -435,7 +440,7 @@ function parseUiNode(raw: unknown, root = false): PortableUiNode {
             const unit = optionalString(value.unit, 'field.range.unit', 8);
             const fieldValue = optionalString(value.value, 'field.value', 64);
             const description = optionalString(value.description, 'field.description');
-            const onChange = optionalAction(value.onChange, 'field.range.onChange');
+            const onChange = fieldChangeAction(value.onChange, 'field.range.onChange');
             return {
                 type: 'field.range', id, label, min, max,
                 ...(step === undefined ? {} : { step }),
@@ -449,6 +454,10 @@ function parseUiNode(raw: unknown, root = false): PortableUiNode {
             if (!root) invalid('A pane must be the only root node in its view.');
             try { return parsePortablePane(value); }
             catch { return invalid('Invalid isolated pane description.'); }
+        case 'audio.recorder': return { type: 'audio.recorder' };
+        case 'keypad':
+            try { return parsePortableKeypad(value); }
+            catch (error) { return invalid(error instanceof Error ? error.message : 'Invalid keypad.'); }
         case 'swatch': {
             const color = hexColor(value.color, 'swatch.color');
             const label = boundedString(value.label, 'swatch.label', 256);
@@ -525,7 +534,7 @@ function parseUiNode(raw: unknown, root = false): PortableUiNode {
             }
             const fieldValue = optionalString(value.value, 'field.value');
             const description = optionalString(value.description, 'field.description');
-            const onChange = value.onChange === undefined ? undefined : boundedId(value.onChange, 'field.select.onChange');
+            const onChange = fieldChangeAction(value.onChange, 'field.select.onChange');
             return {
                 type: 'field.select',
                 id,
@@ -638,6 +647,15 @@ function parseUiNode(raw: unknown, root = false): PortableUiNode {
                 ...(label === undefined ? {} : { label }),
             };
         }
+        case 'file-picker': {
+            try {
+                return { type: 'file-picker', ...portableFileOperation(value) };
+            } catch (error) {
+                return invalid(error instanceof Error ? error.message : 'Invalid file picker.');
+            }
+        }
+        case 'file-download':
+            return { type: 'file-download', id: boundedId(value.id, 'file-download.id') };
         case 'button': {
             const icons = ['plus', 'search', 'settings', 'x', 'trash-2', 'check', 'undo-2'] as const;
             if (value.icon !== undefined && !icons.includes(value.icon as typeof icons[number])) invalid('Invalid button icon');
@@ -773,5 +791,8 @@ export type PortableUiEvent =
           readonly formId?: string;
           readonly values: Readonly<Record<string, string | boolean>>;
       }
+    | { readonly kind: 'local-files'; readonly operation: PortableFileOperation; readonly files: readonly File[] }
+    | { readonly kind: 'workspace-files'; readonly operation: PortableFileOperation }
+    | { readonly kind: 'file-download'; readonly id: string }
     | { readonly kind: 'open-document'; readonly documentId: string }
     | { readonly kind: 'open-pane'; readonly paneId: string };

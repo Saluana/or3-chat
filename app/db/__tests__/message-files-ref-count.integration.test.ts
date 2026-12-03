@@ -329,6 +329,32 @@ describe('message file ref_count integrity', () => {
         expect(enabled.content).toBe('explicit text');
         expect((await db.file_meta.get(TEST_HASH))?.ref_count).toBe(1);
     });
+    it('lists a compatible saved file even after a hundred incompatible entries', async () => {
+        const { listPortableWorkspaceFiles } = await import('~/composables/plugins/portable-workspace-files');
+        const { FILE_CATALOG_POST_TYPE } = await import('~~/shared/posts/workspace-item');
+        const { workspaceFileId } = await import('../workspace-files');
+        const db = getDb();
+        const scope = { db, workspaceId, generation: 0, subject: null,
+            signal: new AbortController().signal, writable: true, assertCurrent: () => {} };
+        const metas = Array.from({ length: 101 }, (_, index) => ({
+            ...fileMeta('sha256:' + index.toString(16).padStart(64, '0')),
+            mime_type: index === 100 ? 'application/pdf' : 'text/plain', kind: 'file' as const,
+        }));
+        await db.file_meta.bulkPut(metas);
+        await db.posts.bulkPut(metas.map(meta => ({ id: workspaceFileId(meta.hash), title: meta.name,
+            postType: FILE_CATALOG_POST_TYPE, file_hashes: JSON.stringify([meta.hash]), content: '',
+            deleted: false, created_at: 1, updated_at: 1, clock: 1 })));
+        const { testRuntimeConfig } = await import('~~/tests/setup');
+        const previous = testRuntimeConfig.value.public.ssrAuthEnabled;
+        testRuntimeConfig.value.public.ssrAuthEnabled = false;
+        try {
+            const files = await listPortableWorkspaceFiles(scope, { multiple: false, accept: ['application/pdf'] }, '');
+            expect(files.map(file => file.hash)).toEqual([metas[100]!.hash]);
+        } finally {
+            testRuntimeConfig.value.public.ssrAuthEnabled = previous;
+        }
+    });
+
     it('retains recording metadata when an ordinary import wins the catalog race', async () => {
         const { catalogWorkspaceFile } = await import('../workspace-files');
         const { workspaceItemMetadata } = await import('~~/shared/posts/workspace-item');

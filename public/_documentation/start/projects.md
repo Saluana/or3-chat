@@ -66,7 +66,7 @@ The project brief is edited inline on Project Home. Memory shows saved memories 
 
 OR3 also captures clear, durable project information automatically after completed chat responses. It batches three completed exchanges or waits ten seconds of inactivity. A classification check uses a 0.8 save threshold and the project name and brief to decide whether extraction is worthwhile; the configured fast model then produces short memories backed by user messages. Directly stated recurring preferences and project constraints can be remembered without asking explicitly. General questions, one-time requests, unchosen ideas and assistant suggestions without user approval are skipped. Memory analysis groups recent messages within a 240 KiB text budget (roughly 60K English tokens), so long messages can be included; messages beyond the available budget can still be omitted.
 
-Choose the model that classifies memories in **Dashboard → Settings → AI Settings → Decision model**. This preference also applies to smart tool selection. When the fast model uses a direct OpenAI connection, both features use GPT-6 Luna through OpenAI Decisions.
+Choose the model that classifies memories in **Dashboard → Settings → AI Settings → Decision model**. This preference also applies to smart tool selection and [automatic system prompts](/documentation/start/first-chat). When the fast model uses a direct OpenAI connection, these features use GPT-6 Luna through OpenAI Decisions.
 
 Automatic capture runs separately from sending, requires credentials for the configured fast model, and does not run while the browser is closed. It does not backfill old conversations.
 

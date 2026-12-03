@@ -2,6 +2,8 @@
 import { makeLeavingInert } from '~/utils/motion';
 import { formatDate } from '~/utils/date';
 import ToolCardAuthorityReview from '~/components/plugins/ToolCardAuthorityReview.vue';
+import { PLUGIN_LIBRARY_CATEGORIES, PLUGIN_LIBRARY_CATEGORY_LABELS } from '~~/shared/plugins/library-categories';
+import { marketplaceListing, marketplaceReleaseNotes, marketplaceRuntimeLabel, marketplaceWorksOffline } from '~~/shared/plugins/marketplace-display';
 import { describePluginGrant } from '~~/shared/plugins/grant-description';
 /**
  * Dashboard > Marketplace > Discover.
@@ -16,6 +18,7 @@ import { useRoute, useRouter, useRuntimeConfig, useToast } from '#imports';
 import ConfirmDialog from '~/components/admin/ConfirmDialog.vue';
 import { getCachedSessionContext } from '~/composables/auth/useSessionContext';
 import MarketplaceFailure from './MarketplaceFailure.vue';
+import MarketplaceCatalogIcon from './MarketplaceCatalogIcon.vue';
 import {
     acquisitionDiagnosticReport,
     acquisitionFailureHelp,
@@ -55,6 +58,10 @@ const route = useRoute();
 const router = useRouter();
 const catalog = useMarketplaceCatalog();
 const catalogPage = ref(1);
+const categoryItems = [
+    { value: 'all', label: 'All categories' },
+    ...PLUGIN_LIBRARY_CATEGORIES.map((value) => ({ value, label: PLUGIN_LIBRARY_CATEGORY_LABELS[value] })),
+];
 const catalogPageCount = computed(() => Math.max(1, Math.ceil(catalog.total.value / 24)));
 const detail = useMarketplaceDetail();
 const preflight = useMarketplacePreflight();
@@ -166,6 +173,11 @@ function onSearchInput(): void {
         catalogPage.value = 1;
         void catalog.load({ page: 1 });
     }, 300);
+}
+
+function changeCategory(value: string): void {
+    catalog.category.value = value === 'all' ? null : value;
+    applySearchNow();
 }
 
 function clearSearch(): void {
@@ -323,6 +335,21 @@ const summary = computed(() => {
     const entry = detail.entry.value;
     return entry && typeof entry.summary === 'string' ? entry.summary : '';
 });
+
+function listingOf(entry: Record<string, unknown> | null) {
+    return entry?.listing as Record<string, unknown> | undefined;
+}
+
+const listing = computed(() => marketplaceListing(listingOf(detail.entry.value)));
+const listedRelease = computed(() => {
+    const entry = detail.entry.value;
+    const version = resolveLatestVersion(entry);
+    const releases = entry?.releases;
+    if (!version || !Array.isArray(releases)) return;
+    return releases.find((release) => release?.version === version);
+});
+const releaseNotes = computed(() => marketplaceReleaseNotes(listedRelease.value));
+const runtimeLabel = computed(() => marketplaceRuntimeLabel(listedRelease.value));
 
 const canRequestFromAdmin = computed(
     () => account.checked.value && !account.canInstall.value
@@ -911,6 +938,14 @@ function blockActionLabel(block: { action: string }): string | null {
                 data-testid="marketplace-search-clear"
                 @click="clearSearch"
             />
+            <USelectMenu
+                :model-value="catalog.category.value ?? 'all'"
+                :items="categoryItems"
+                value-key="value"
+                :search-input="false"
+                aria-label="Marketplace category"
+                @update:model-value="changeCategory"
+            />
             <UButton
                 v-if="!catalog.error.value"
                 color="neutral"
@@ -959,9 +994,16 @@ function blockActionLabel(block: { action: string }): string | null {
         <Transition name="or3-reveal" @before-leave="makeLeavingInert">
         <div v-if="selectedPluginId" :key="selectedPluginId" class="flex flex-col gap-5 rounded-lg border border-(--ui-border) p-5" data-testid="marketplace-detail">
             <div class="flex items-start justify-between gap-4">
-                <div>
-                    <h3 class="text-lg font-medium">{{ detailName }}</h3>
-                    <p class="mt-1 text-sm text-(--ui-text-muted)">{{ summary }}</p>
+                <div class="flex min-w-0 items-start gap-3">
+                    <MarketplaceCatalogIcon :listing="listingOf(detail.entry.value)" class="mt-1 size-5" />
+                    <div>
+                        <h3 class="text-lg font-medium">{{ detailName }}</h3>
+                        <p class="mt-1 text-sm text-(--ui-text-muted)">{{ summary }}</p>
+                        <div v-if="runtimeLabel || marketplaceWorksOffline(listedRelease)" class="mt-2 flex flex-wrap gap-2">
+                            <UBadge v-if="runtimeLabel" color="neutral" variant="subtle">{{ runtimeLabel }}</UBadge>
+                            <UBadge v-if="marketplaceWorksOffline(listedRelease)" color="neutral" variant="subtle">Works offline</UBadge>
+                        </div>
+                    </div>
                 </div>
                 <UButton
                     color="neutral"
@@ -972,6 +1014,40 @@ function blockActionLabel(block: { action: string }): string | null {
                 />
             </div>
 
+            <ul v-if="listing.screenshots.length" class="grid grid-cols-1 gap-3 sm:grid-cols-2" aria-label="Plugin screenshots">
+                <li v-for="({ url, alt }, index) in listing.screenshots" :key="url" class="min-w-0">
+                    <a :href="url" target="_blank" rel="noopener noreferrer" class="block rounded-lg">
+                        <img
+                            :src="url"
+                            :alt="alt || `${detailName} screenshot ${index + 1}`"
+                            class="aspect-video w-full rounded-lg border border-(--ui-border) object-contain"
+                            loading="lazy"
+                            decoding="async"
+                            referrerpolicy="no-referrer"
+                        />
+                    </a>
+                </li>
+            </ul>
+            <iframe
+                v-if="listing.youtubeEmbedUrl"
+                :src="listing.youtubeEmbedUrl"
+                :title="`${detailName} video demo`"
+                class="aspect-video w-full rounded-lg border border-(--ui-border)"
+                loading="lazy"
+                referrerpolicy="strict-origin-when-cross-origin"
+                allow="encrypted-media; picture-in-picture; fullscreen"
+                allowfullscreen
+            />
+            <div v-if="listing.youtubeUrl || listing.sourceUrl" class="flex flex-wrap gap-2">
+                <UButton v-if="listing.youtubeUrl" :to="listing.youtubeUrl" external target="_blank" rel="noopener noreferrer"
+                    size="sm" color="neutral" variant="soft" icon="i-lucide-play">Watch on YouTube</UButton>
+                <UButton v-if="listing.sourceUrl" :to="listing.sourceUrl" external target="_blank" rel="noopener noreferrer"
+                    size="sm" color="neutral" variant="soft" icon="i-lucide-code">Source repository</UButton>
+            </div>
+            <details v-if="releaseNotes" class="text-sm text-(--ui-text-muted)">
+                <summary class="cursor-pointer">Release notes</summary>
+                <p class="mt-2 whitespace-pre-wrap break-words">{{ releaseNotes }}</p>
+            </details>
             <dl v-if="selectedRelease" class="grid grid-cols-2 gap-x-6 gap-y-2 text-sm">
                 <dt class="text-(--ui-text-muted)">Version</dt>
                 <dd>{{ selectedRelease.version }}</dd>
@@ -1356,7 +1432,7 @@ function blockActionLabel(block: { action: string }): string | null {
             Loading plugins…
         </div>
         <div v-else-if="catalog.cards.value.length === 0 && catalog.configured.value && !catalog.error.value && !catalog.notice.value" class="text-sm text-(--ui-text-muted)">
-            {{ catalog.search.value.trim() ? 'No site-approved plugins matched this search.' : 'No plugins are available for this site yet. A site administrator can approve releases in Admin > Plugins.' }}
+            {{ catalog.search.value.trim() || catalog.category.value ? 'No site-approved plugins matched these filters.' : 'No plugins are available for this site yet. A site administrator can approve releases in Admin > Plugins.' }}
         </div>
         <ul
             v-else
@@ -1374,10 +1450,17 @@ function blockActionLabel(block: { action: string }): string | null {
                     data-testid="marketplace-card"
                     @click="openDetail(pluginIdOf(card))"
                 >
-                    <span class="font-medium">{{ card.name }}</span>
+                    <span class="flex items-center gap-2 font-medium">
+                        <MarketplaceCatalogIcon :listing="listingOf(card)" class="size-4" />
+                        {{ card.name }}
+                    </span>
                     <span class="text-xs text-(--ui-text-muted)">{{ card.summary }}</span>
-                    <span class="text-xs text-(--ui-text-muted)">
-                        {{ publisherName(card) }}
+                    <span class="flex flex-wrap items-center gap-2 text-xs text-(--ui-text-muted)">
+                        <span>{{ publisherName(card) }}</span>
+                        <UBadge v-if="marketplaceRuntimeLabel(card.latestRelease)" color="neutral" variant="subtle">
+                            {{ marketplaceRuntimeLabel(card.latestRelease) }}
+                        </UBadge>
+                        <UBadge v-if="marketplaceWorksOffline(card.latestRelease)" color="neutral" variant="subtle">Works offline</UBadge>
                     </span>
                 </button>
             </li>

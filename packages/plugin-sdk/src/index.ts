@@ -108,6 +108,8 @@ export type {
     PluginClientIsolation,
     PluginDependencyV2,
     PluginGrant,
+    PluginLibraryCategory,
+    PluginLibraryCategoryInput,
     PluginManifestV2,
     PluginServerRouteMethod,
     PluginTrustMode,
@@ -139,11 +141,13 @@ export type {
     PluginSecretRecord,
     PluginSecretValidation,
 } from './secret-schema';
-export { definePortableUi, parsePortablePane, ISOLATED_PANE_FEATURE, PORTABLE_VISUAL_FEATURE, ui } from './ui';
+export { definePortableUi, parsePortableKeypad, PORTABLE_AUDIO_RECORDER_FEATURE, PORTABLE_KEYPAD_FEATURE, parsePortablePane, ISOLATED_PANE_FEATURE, PORTABLE_VISUAL_FEATURE, ui } from './ui';
 export type {
     PortablePane,
     PaneElement,
     PaneMediaEvent,
+    PortableKey,
+    PortableKeypad,
     PortableBadge,
     PortableButton,
     PortableColorField,
@@ -197,3 +201,11 @@ export type {
     PortableHostResult,
 } from './portable';
 export { getPluginServerContext, type PluginServerContext } from './server';
+
+export {
+    PORTABLE_FILES_FEATURE, PORTABLE_FILE_GRANTS, PORTABLE_FILE_METHODS,
+    PORTABLE_FILE_LIMIT, PORTABLE_FILE_COUNT, PORTABLE_FILE_CHUNK,
+    acceptsPortableFile, portableFileOperation, portableFileMetadata, portableFileBatch,
+    encodePortableFileChunk, decodePortableFileChunk,
+    type PortableFileOperation, type PortableFileMetadata,
+} from './portable-files';

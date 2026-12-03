@@ -37,6 +37,10 @@ export type PluginGrant =
     | 'secrets.read'
     | 'secrets.write'
     | 'secrets.use'
+    | 'files.import.local'
+    | 'files.read.workspace'
+    | 'files.export.local'
+    | 'files.export.workspace'
     | 'files.pick'
     | 'files.read'
     | 'files.write'
@@ -50,6 +54,7 @@ export type PluginGrant =
     | 'media.microphone.record'
     | 'media.captures.metadata.read'
     | 'media.captures.play'
+    | 'recordings.metadata.read'
     | 'tools.register.client'
     | 'tools.register.server'
     | 'tools.model.register'
@@ -68,6 +73,17 @@ export interface PluginDependencyV2 {
     readonly features?: readonly string[];
 }
 
+/** Host-bundled Lucide icon named by a V2 manifest, such as `lucide:braces`. */
+export const PLUGIN_ICON_NAME_PATTERN = /^lucide:[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+export const PLUGIN_LIBRARY_CATEGORIES = [
+    'research', 'writing', 'developer-tools', 'automation', 'data', 'design',
+    'utilities', 'business', 'social', 'images', 'pdf', 'other',
+] as const;
+
+export type PluginLibraryCategory = (typeof PLUGIN_LIBRARY_CATEGORIES)[number];
+export type PluginLibraryCategoryInput = PluginLibraryCategory | 'text' | 'developer';
+
 export interface PluginManifestV2 {
     readonly toolCards?: readonly PluginToolCardManifestEntry[];
     readonly manifestVersion: 2;
@@ -76,16 +92,17 @@ export interface PluginManifestV2 {
     readonly name: string;
     readonly version: string;
     readonly description?: string;
+    /** Whether the plugin's core features work without a connection after OR3 and the plugin have loaded. */
+    readonly worksOffline?: boolean;
     /** Package-relative path to a validated static PNG or WebP app icon. */
     readonly icon?: string;
     /** Host-bundled Lucide icon such as `lucide:braces`, drawn in the active theme's colors. */
     readonly iconName?: string;
     /**
-     * Category for the installed-plugin library picker: `design`, `data`,
-     * `developer`, `text`, `utilities`, `business`, `social` or `other`.
-     * Separate from a marketplace listing's `category`. Omitted means Other.
+     * Category for the installed-plugin library. Omitted means Other.
+     * The host groups legacy `text` under Writing and `developer` under Developer Tools.
      */
-    readonly libraryCategory?: 'design' | 'data' | 'developer' | 'text' | 'utilities' | 'business' | 'social' | 'other';
+    readonly libraryCategory?: PluginLibraryCategoryInput;
     /** Publisher-declared SPDX license identifier or expression. */
     readonly license?: string;
     readonly capabilities?: readonly string[];

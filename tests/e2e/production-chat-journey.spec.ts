@@ -9,6 +9,146 @@ test.skip(
 
 const chatPage = '/__or3-chat-journey-test';
 
+test('the decision model chooses a saved, default, or disabled system prompt for the first message', async ({ page }, info) => {
+    test.setTimeout(120_000);
+    page.setDefaultTimeout(12_000);
+    const decisions: { request: string; criteria: Record<string, string>; choice: string }[] = [];
+    await page.route('**/api/alpha/decisions', async route => {
+        const { model, state, questions } = route.request().postDataJSON() as {
+            model: string; state: { request: string }; questions: { system_prompt?: { criteria: Record<string, string> } };
+        };
+        if (!questions.system_prompt) return route.fulfill({ status: 503 });
+        const { criteria } = questions.system_prompt;
+        const request = state.request;
+        const choice = request.includes('bypass the template') ? 'promptless'
+            : request.includes('unknown choice') ? 'unlisted_prompt'
+            : request.includes('outage') ? Object.keys(criteria).find(key => criteria[key]!.includes('Ops playbook'))!
+            : 'default';
+        decisions.push({ request, criteria, choice });
+        await route.fulfill({ json: { model, usage: { input_tokens: 12, output_tokens: 1 },
+            answers: { system_prompt: { type: 'choice', choice, probabilities: { [choice]: 1 } } } } });
+    });
+    await page.goto(`${chatPage}?workspace=1&turns=1`);
+    await expect(page.getByRole('textbox', { name: 'Message input' })).toBeVisible({ timeout: 60_000 });
+    await page.evaluate(async () => {
+        const postsStore = 'current_posts';
+        const fixtureDocument = localStorage.getItem('or3:e2e:workspace-document');
+        if (!fixtureDocument) throw new Error('The workspace fixture document is missing.');
+        for (const { name } of await indexedDB.databases()) {
+            if (!name?.startsWith('or3-db')) continue;
+            const db = await new Promise<IDBDatabase>((resolve, reject) => {
+                const request = indexedDB.open(name);
+                request.onsuccess = () => resolve(request.result);
+                request.onerror = () => reject(request.error);
+            });
+            try {
+                if (!db.objectStoreNames.contains(postsStore)) continue;
+                const hasFixture = await new Promise<boolean>((resolve, reject) => {
+                    const request = db.transaction(postsStore).objectStore(postsStore).getKey(fixtureDocument);
+                    request.onsuccess = () => resolve(request.result !== undefined);
+                    request.onerror = () => reject(request.error);
+                });
+                if (!hasFixture) continue;
+                await new Promise<void>((resolve, reject) => {
+                    const tx = db.transaction([postsStore, 'current_kv'], 'readwrite');
+                    tx.oncomplete = () => resolve();
+                    tx.onabort = () => reject(tx.error);
+                    const timestamp = Math.floor(Date.now() / 1000);
+                    for (const [id, title, tag, text] of [
+                        ['incident-prompt', 'Ops playbook', 'incident response', 'Use the incident checklist.'],
+                        ['frontend-prompt', 'Frontend review', 'css refactor', 'Check the cascade.'],
+                    ]) {
+                        tx.objectStore(postsStore).put({ id, title, postType: 'prompt', created_at: timestamp, updated_at: timestamp,
+                            deleted: false, clock: 1, meta: JSON.stringify({ tags: [tag] }),
+                            content: JSON.stringify({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] }) });
+                    }
+                    tx.objectStore('current_kv').put({ id: 'default-prompt-fixture', name: 'default_system_prompt_id',
+                        value: 'frontend-prompt', created_at: timestamp, updated_at: timestamp, deleted: false, clock: 1 });
+                });
+                return;
+            } finally {
+                db.close();
+            }
+        }
+        throw new Error('The fixture workspace database is missing.');
+    });
+    await page.reload();
+
+    const openExperiment = async () => {
+        await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
+        const dashboard = page.getByRole('dialog').filter({ has: page.getByRole('button', { name: 'Close dashboard' }) });
+        await dashboard.getByRole('button', { name: 'Settings', exact: true }).click();
+        await dashboard.getByRole('button', { name: 'Experimental', exact: true }).click();
+        return dashboard.getByRole('switch', { name: 'Automatic system prompts', exact: true });
+    };
+    const sendAndReadSystem = async (message: string) => {
+        await send(page, message);
+        const lastRequest = () => page.evaluate(() => {
+            const requests = JSON.parse(localStorage.getItem('or3:e2e:turn-requests') ?? '[]') as { role: string; text: string }[][];
+            return requests.at(-1) ?? [];
+        });
+        await expect.poll(async () => (await lastRequest()).findLast(({ role }) => role === 'user')?.text).toContain(message);
+        await expect(page.getByRole('button', { name: 'Stop generation' })).toHaveCount(0);
+        return (await lastRequest()).filter(({ role }) => role === 'system').map(({ text }) => text);
+    };
+    const setting = await openExperiment();
+    await expect(setting).toBeEnabled();
+    await expect(setting).toHaveAttribute('aria-checked', 'false');
+    await page.getByRole('button', { name: 'Close dashboard' }).click();
+    expect(await sendAndReadSystem('How do we bring the service back after the outage?')).toEqual(['Check the cascade.']);
+    expect(decisions).toHaveLength(0);
+
+    await (await openExperiment()).click();
+    await expect(setting).toHaveAttribute('aria-checked', 'true');
+    await page.getByRole('button', { name: 'Close dashboard' }).click();
+    expect(await sendAndReadSystem('Review this css refactor now.')).toEqual(['Check the cascade.']);
+    expect(decisions).toHaveLength(0);
+
+    await page.getByRole('button', { name: 'New chat', exact: true }).first().click();
+    expect(await sendAndReadSystem('Help us recover from a service outage.')).toEqual(['Use the incident checklist.']);
+    expect(decisions).toHaveLength(1);
+    expect(decisions[0]?.criteria).toMatchObject({ default: expect.stringContaining('Frontend review'), promptless: expect.any(String) });
+    expect(Object.values(decisions[0]!.criteria)).toEqual(expect.arrayContaining([
+        expect.stringContaining('Use the incident checklist.'), expect.stringContaining('css refactor'),
+    ]));
+    await page.reload();
+    const followUp = await sendAndReadSystem('Now review this css refactor.');
+    expect(followUp).toContain('Use the incident checklist.');
+    expect(followUp).not.toContain('Check the cascade.');
+    expect(decisions).toHaveLength(1);
+
+    await page.getByRole('button', { name: 'New chat', exact: true }).first().click();
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByRole('button', { name: 'System prompt for this chat', exact: true }).click();
+    await page.getByRole('button', { name: /Disabled Send no system prompt/ }).click();
+    await page.getByRole('button', { name: 'Switch to no system prompt', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'System prompt for this chat', exact: true })).toContainText('Disabled');
+    await page.getByRole('button', { name: 'Close chat settings', exact: true }).click();
+    expect(await sendAndReadSystem('Draft an outage response for Friday.')).toEqual([]);
+    expect(decisions).toHaveLength(1);
+
+    await page.getByRole('button', { name: 'New chat', exact: true }).first().click();
+    expect(await sendAndReadSystem('Use the normal instructions here.')).toEqual(['Check the cascade.']);
+    await page.getByRole('button', { name: 'New chat', exact: true }).first().click();
+    expect(await sendAndReadSystem('For this chat, bypass the template.')).toEqual([]);
+    await page.reload();
+    expect(await sendAndReadSystem('Can we discuss the outage now?')).toEqual([]);
+    await page.getByRole('button', { name: 'New chat', exact: true }).first().click();
+    expect(await sendAndReadSystem('Simulate an unknown choice.')).toEqual(['Check the cascade.']);
+    expect(decisions.map(({ choice }) => choice)).toEqual([expect.stringMatching(/^prompt_\d+$/), 'default', 'promptless', 'unlisted_prompt']);
+
+    await page.getByRole('button', { name: 'Open project Workspace fixture project', exact: true }).click();
+    await page.getByRole('button', { name: 'New in Workspace fixture project', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'New chat', exact: true }).click();
+    expect(await sendAndReadSystem('Help this project recover from an outage.')).toContain('Use the incident checklist.');
+    expect(decisions).toHaveLength(5);
+
+    await info.attach('first-message-system-prompts', {
+        body: JSON.stringify({ decisions, requests: await page.evaluate(() => JSON.parse(localStorage.getItem('or3:e2e:turn-requests') ?? '[]')) }),
+        contentType: 'application/json',
+    });
+});
+
 test('disconnected welcome keeps editor history and loads settings on first opening', async ({ page }, info) => {
     let catalogRequests = 0;
     // The journey harness points OpenRouter at its local `/api/__or3-e2e` base.

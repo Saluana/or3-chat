@@ -40,17 +40,26 @@ describe('site policy persistence', () => {
 
     it('filters approved entries before counting and paginating', async () => {
         const { policy } = await store();
-        await policy.save('acme.one', 0, { catalogVisible: true, approvedRelease: { ...release, display: { ...release.display, name: 'Visible One' } }, futureDefault: null }, 'admin');
+        await policy.save('acme.one', 0, { catalogVisible: true, approvedRelease: { ...release, display: { ...release.display, name: 'Visible One', category: 'text', iconName: 'lucide:pen-tool' } }, futureDefault: null }, 'admin');
         await policy.save('acme.two', 0, { catalogVisible: false, approvedRelease: { ...release, display: { ...release.display, name: 'Hidden Two' } }, futureDefault: null }, 'admin');
         await policy.save('acme.three', 0, { catalogVisible: true, approvedRelease: { ...release, display: { ...release.display, name: 'Visible Three' } }, futureDefault: null }, 'admin');
         expect((await approvedCatalogPage(policy, new URLSearchParams('page=1&pageSize=1'))).total).toBe(2);
         expect((await approvedCatalogPage(policy, new URLSearchParams('page=2&pageSize=1'))).items).toHaveLength(1);
         expect((await approvedCatalogPage(policy, new URLSearchParams('search=Hidden'))).total).toBe(0);
+        expect(await approvedCatalogPage(policy, new URLSearchParams('category=writing'))).toMatchObject({
+            total: 1,
+            items: [{ pluginId: 'acme.one', listing: { category: 'writing', iconName: 'lucide:pen-tool' } }],
+        });
     });
 
     it('binds approval to the exact release and rejects it after hide', async () => {
         const { policy } = await store();
-        const approved = await policy.save('acme.test', 0, { catalogVisible: true, approvedRelease: release, futureDefault: null }, 'admin');
+        const approved = await policy.save('acme.test', 0, {
+            catalogVisible: true, approvedRelease: { ...release, runtimeKind: 'client-server', worksOffline: false }, futureDefault: null,
+        }, 'admin');
+        expect((await approvedCatalogPage(policy, new URLSearchParams())).items[0]?.latestRelease).toMatchObject({
+            version: release.version, runtimeKind: 'client-server', worksOffline: false,
+        });
         expect(await isSiteReleaseStillApproved('acme.test', release, policy)).toBe(true);
         expect(await isSiteReleaseStillApproved('acme.test', { ...release, version: '2.0.0' }, policy)).toBe(false);
         await policy.save('acme.test', approved.revision, { catalogVisible: false, approvedRelease: release, futureDefault: null }, 'admin');

@@ -665,9 +665,10 @@ const orderedPages = computed(() => {
         !hiddenPages.has(page.id) && (!page.pluginId || pins.has(page.id)));
     // The plugin library and pinned plugins follow the profile's pages.
     const shown = new Set(pages.map((page) => page.id));
-    const all = new Map(listSidebarPages.value.map((page) => [page.id, page]));
+    const available = projectProfileItems('navigation', listSidebarPages.value);
+    const byId = new Map(available.map((page) => [page.id, page]));
     for (const id of [LIBRARY_PAGE_ID, ...railLayout.pins.value]) {
-        const page = all.get(id);
+        const page = byId.get(id);
         if (page && !shown.has(id)) pages.push(page);
     }
     return pages;

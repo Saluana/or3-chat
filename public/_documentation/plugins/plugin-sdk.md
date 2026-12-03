@@ -169,6 +169,38 @@ fields. One handler should dispatch your actions. `runtime.tools` returns the
 chat-tool catalog; `runtime.tool` handles `{ name, args }`. See the
 [recipes](/documentation/plugins/add-features) for complete examples and permission changes.
 
+### Portable file controls
+
+Require `or3-portable-files-v1` before rendering `ui.filePicker({ accept, multiple })`
+or `ui.fileDownload(id)`. Use MIME types, image/audio/video wildcards, or dot-prefixed
+extensions. The host mediates the chooser and transfers at most 10 files and
+20 MiB total per run. An output can contain up to 20 MiB.
+
+| Grant | Action |
+| --- | --- |
+| `files.import.local` | Choose and read files from the current device |
+| `files.export.local` | Download an output from the pane |
+| `files.read.workspace` | Use chosen saved originals or resolve authorized chat references |
+| `files.export.workspace` | Save an opted-in chat tool's output in Workspace Files |
+
+The host sends `PORTABLE_FILE_METHODS.begin` with a transfer ID, source, and
+file metadata. It follows with sequential base64 `chunk` requests containing
+the file index and byte offset. It issues `select` to commit a pane selection
+or `discard` to clear a failed transfer. A chat invocation receives the completed
+`fileTransferId` with its regular arguments. An export has a result ID and
+serves metadata first, then bounded chunks by offset upon request. The
+workspace, activation, and grants are checked throughout each transfer.
+
+In chat, an operator enables the tool for the conversation. The host resolves
+ordered `fileIds` from the current user turn's attachments (`attachment:1`,
+`attachment:2`, and so on) or saved file IDs explicitly included in that message.
+The tool returns the catalog ID for its output in Workspace Files. The host
+enforces normal workspace file permissions and storage policy for that save.
+
+Local selection and download can continue in the current loaded worker while
+a verified workspace is offline. Cloud file access and chat resume after
+session revalidation.
+
 ## Command palette
 
 For a trusted-host command with a handler, use `context.commands.register()`;

@@ -5,11 +5,14 @@ import { SerializedReconcileCoordinator } from './lifecycle-coordinator';
 export interface WorkspacePluginContext {
     readonly workspaceId: string | null;
     readonly sessionKey: string | null;
+    readonly offline?: boolean;
 }
 
 export interface WorkspacePluginAdapter {
     readonly name: string;
     stop(): Promise<void>;
+    /** Enter a verified offline session for the same user and workspace. */
+    disconnect?(): Promise<void>;
     reconcile(manifest: PluginRuntimeManifestResponse, isCurrent: () => boolean): Promise<void>;
 }
 
@@ -74,7 +77,7 @@ export class WorkspacePluginCoordinator {
             if (!current()) return;
             try {
                 await this.#cleanup;
-                if (!current() || !value.context.workspaceId) return;
+                if (!current() || !value.context.workspaceId || value.context.offline) return;
                 const input = await this.options.fetchManifest(value.controller.signal);
                 if (!current()) return;
                 const manifest = acceptManifest(input, value.context.workspaceId);
@@ -103,15 +106,16 @@ export class WorkspacePluginCoordinator {
     refresh(context: WorkspacePluginContext): Promise<void> {
         if (this.#disposed) return Promise.resolve();
         const changed = context.workspaceId !== this.#context.workspaceId || context.sessionKey !== this.#context.sessionKey;
+        const disconnecting = !changed && !this.#context.offline && context.offline === true && !this.#cleanupFailed;
         this.#context = { ...context };
         ++this.#generation;
         this.#controller.abort('manifest-superseded');
         this.#controller = new AbortController();
-        if (changed || this.#cleanupFailed) {
+        if (changed || disconnecting || this.#cleanupFailed) {
             this.#cleanupFailed = false;
             // Invoke immediately: runner stop() invalidates in-flight activation
             // before the serialized queue waits for that activation to settle.
-            const cleanup = this.#stopAdapters().catch((error) => {
+            const cleanup = this.#stopAdapters(disconnecting).catch((error) => {
                 if (this.#cleanup === cleanup) this.#cleanupFailed = true;
                 throw error;
             });
@@ -121,8 +125,10 @@ export class WorkspacePluginCoordinator {
         return this.#queue.request({ generation: this.#generation, context: this.#context, controller: this.#controller });
     }
 
-    async #stopAdapters(): Promise<void> {
-        const results = await Promise.allSettled(Array.from(this.#adapters, (adapter) => adapter.stop()));
+    async #stopAdapters(disconnecting = false): Promise<void> {
+        const results = await Promise.allSettled(Array.from(this.#adapters, adapter =>
+            disconnecting && adapter.disconnect ? adapter.disconnect() : adapter.stop()
+        ));
         const failures = results.filter((result) => result.status === 'rejected');
         if (failures.length) throw new AggregateError(failures.map((result) => result.reason), 'Workspace plugin teardown failed');
     }

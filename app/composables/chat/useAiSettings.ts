@@ -83,6 +83,7 @@ export interface AiSettingsV1 {
     defaultToolsEnabled: boolean;
     defaultConnectorsEnabled: boolean;
     experimentalToolRouting: boolean;
+    experimentalPromptSelection: boolean;
     autoCompactContext: boolean;
     /** Estimated context usage that triggers automatic compaction, in 10% steps. */
     autoCompactThresholdPercent: number;
@@ -95,6 +96,7 @@ export interface CapturedContextPreference {
     readonly maxContextTokens: number | null;
     readonly maxToolRounds: number | null;
     readonly experimentalToolRouting: boolean;
+    readonly experimentalPromptSelection: boolean;
     readonly decisionModel: string;
     readonly fastModel: string;
 }
@@ -118,6 +120,7 @@ export const DEFAULT_AI_SETTINGS: AiSettingsV1 = {
     defaultToolsEnabled: DEFAULT_CHAT_TOOL_PREFERENCES.enabled,
     defaultConnectorsEnabled: DEFAULT_CHAT_TOOL_PREFERENCES.connectorsEnabled,
     experimentalToolRouting: true,
+    experimentalPromptSelection: false,
     autoCompactContext: false,
     autoCompactThresholdPercent: 80,
 };
@@ -180,6 +183,8 @@ export function sanitizeAiSettings(
             ? inObj.defaultConnectorsEnabled : defaults.defaultConnectorsEnabled,
         experimentalToolRouting: typeof inObj.experimentalToolRouting === 'boolean'
             ? inObj.experimentalToolRouting : defaults.experimentalToolRouting,
+        experimentalPromptSelection: typeof inObj.experimentalPromptSelection === 'boolean'
+            ? inObj.experimentalPromptSelection : defaults.experimentalPromptSelection,
         autoCompactContext: typeof inObj.autoCompactContext === 'boolean' ? inObj.autoCompactContext : defaults.autoCompactContext,
         defaultModelVariant: sanitizeModelVariant(
             inObj.defaultModelVariant,
@@ -275,7 +280,7 @@ async function captureContextPreference(): Promise<CapturedContextPreference> {
     assertSettingsOrigin(db, workspaceGeneration, 'captured');
     return Object.freeze({ db, workspaceGeneration, maxContextTokens: current.maxContextTokens,
         maxToolRounds: current.maxToolRounds, experimentalToolRouting: current.experimentalToolRouting, decisionModel: current.decisionModel,
-        fastModel: current.titleGenerationModel });
+        experimentalPromptSelection: current.experimentalPromptSelection, fastModel: current.titleGenerationModel });
 }
 
 /** Serialize calls within a navigation origin; a new workspace generation never waits on an old hook. */

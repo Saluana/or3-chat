@@ -1,5 +1,13 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { PackageV2PluginDescriptor } from '~~/shared/plugins/runtime-descriptor';
+import { WorkspacePluginCoordinator } from '~~/shared/plugins/workspace-plugin-coordinator';
+import { installWorkspacePluginCoordinator } from '~/composables/plugins/workspace-plugin-coordinator';
+import { useSidebarPages } from '~/composables/sidebar/useSidebarPages';
+import { setActiveSidebarPage } from '~/composables/sidebar/useActiveSidebarPage';
+import * as portableRuntime from '~/composables/plugins/portable-client-runtime';
+import * as portablePane from '~/composables/plugins/portable-pane';
+
+vi.mock('~/core/hooks/useHooks', () => ({ useHooks: () => ({ doAction: async () => {} }) }));
 
 let createSurfacePage: typeof import('../portable-clients.client')['createSurfacePage'];
 let packageIconUrl: typeof import('../portable-clients.client')['packageIconUrl'];
@@ -28,6 +36,7 @@ function descriptor(icon = true): PackageV2PluginDescriptor {
         artifact: {
             kind: 'package-v2',
             packageDigest: `sha256-${'a'.repeat(64)}`,
+            clientEntry: 'client.mjs',
             client: {
                 entry: 'client.mjs',
                 isolation: 'worker',
@@ -58,4 +67,46 @@ describe('portable plugin icon projection', () => {
         });
         expect(createSurfacePage(descriptor(false))).not.toHaveProperty('image');
     });
+});
+
+it('honors a newer sidebar selection while a portable plugin is starting', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('process', { ...process, client: true });
+    const plugin = descriptor();
+    const coordinator = new WorkspacePluginCoordinator({
+        fetchManifest: async () => ({
+            workspaceId: plugin.workspaceId, enabledPluginIds: [plugin.id], installedPluginIds: [plugin.id],
+            revision: '1', runtime: { [plugin.id]: { descriptorStatus: 'ready', loadAllowed: true, descriptor: plugin } },
+        }),
+        onError: error => { throw error; },
+    });
+    installWorkspacePluginCoordinator(coordinator);
+    const home = useSidebarPages().registerSidebarPage({ id: 'sidebar-home', label: 'Home', icon: 'home', component: {} });
+    const start = vi.spyOn(portableRuntime, 'ensurePortableClientActivation').mockResolvedValue(null);
+    const open = vi.spyOn(portablePane, 'openPortablePane').mockResolvedValue(true);
+    try {
+        const install = (await import('../portable-clients.client')).default as unknown as () => Promise<void>;
+        await install();
+        await coordinator.refresh({ workspaceId: plugin.workspaceId, sessionKey: 'user' });
+        const pageId = portablePane.portablePaneId(plugin.id);
+        const pending = setActiveSidebarPage(pageId);
+        expect(start).toHaveBeenCalledWith(plugin.id);
+        await setActiveSidebarPage('sidebar-home');
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(await pending).toBe(false);
+        expect(open).not.toHaveBeenCalled();
+
+        open.mockResolvedValue(false);
+        const cancelledTab = setActiveSidebarPage(pageId);
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(open).toHaveBeenCalledWith(plugin.id);
+        expect(await cancelledTab).toBe(false);
+    } finally {
+        await coordinator.dispose();
+        installWorkspacePluginCoordinator(null);
+        home();
+        vi.restoreAllMocks();
+        vi.unstubAllGlobals();
+        vi.useRealTimers();
+    }
 });

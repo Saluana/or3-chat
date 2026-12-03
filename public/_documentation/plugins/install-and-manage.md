@@ -36,9 +36,13 @@ system-admin login is separate from a regular Chat session.
 
 ## Find and install a plugin
 
-1. Open **Discover**, search or filter, and view a plugin's details.
-2. Review the exact version, requested permissions, external costs, and
-   compatibility. If it is a paid release, connect the account that owns it in
+1. Open **Discover**, search or filter by category, and view a plugin's details.
+   Listings can include screenshots, an embedded YouTube demo, and a source repository.
+   A listing can inherit the plugin's manifest icon.
+   **Works offline** means the publisher says the core features keep working
+   if your connection drops after OR3 and the plugin have loaded.
+2. Review the exact version, its release notes when provided, requested permissions,
+   external costs, and compatibility. If it is a paid release, connect the account that owns it in
    [Your Library](/documentation/plugins/library).
 3. Choose the installation action and approve the requested access.
 4. Complete **Configure** if settings or a connection are required. Continue
@@ -95,8 +99,8 @@ Open **Updates** or choose **View updates** from an installed plugin. Checking
 for updates requires system-administrator access. A newer public release must
 first be approved for this site.
 
-Review the current and proposed versions, permission changes, and affected
-workspaces. The update changes the shared code selection for every enabled
+Review the current and proposed versions, any release notes for the proposed
+version, permission changes, and affected workspaces. The update changes the shared code selection for every enabled
 workspace. Existing approvals can carry forward when access is unchanged;
 expanded access needs administrator approval. A workspace with incomplete setup
 or incompatible state blocks promotion and leaves the selected version running.

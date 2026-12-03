@@ -1,6 +1,12 @@
 import { useToolRegistry } from '~/utils/chat/tools-public';
 import { validateToolDefinition } from '~~/shared/chat/tool-schema';
-import { getPortableClientSource, invokePortableToolRequest } from './portable-client-runtime';
+import { PORTABLE_FILE_COUNT, PORTABLE_FILE_GRANTS, PORTABLE_FILE_METHODS, portableFileOperation } from '@or3/plugin-sdk';
+import { captureWorkspaceOperation, workspaceFilesAvailable, workspaceToolsAvailable } from '~/utils/chat/workspace-access';
+import { readPortableFileExport, withPortableFileTransfer } from './portable-file-transfer';
+import { getOfflineWorkspace } from '~/composables/auth/offline-workspace';
+import { importWorkspaceFile } from '~/db/workspace-files';
+import { readPortableWorkspaceFiles, resolvePortableChatFileIds } from './portable-workspace-files';
+import { bindPortableFileRequests, ensurePortableClientActivation, getPortableClientSource, invokePortableToolRequest } from './portable-client-runtime';
 
 /**
  * Host-defined tool discovery failure codes. Shareable reports (diagnostics,
@@ -65,15 +71,40 @@ export async function registerPortableTools(pluginId: string): Promise<() => voi
         if (!/^[a-zA-Z0-9_]{1,64}$/.test(checked.value.function.name)) {
             throw discoveryError('invalid-tool-name', 'Invalid tool name.');
         }
+        const advertised = (raw as { fileOperation?: unknown }).fileOperation;
+        const fileOperation = advertised === undefined ? null : portableFileOperation(advertised);
         const { name, description, parameters } = checked.value.function;
-        const definition = { type: 'function' as const, function: { name, description, parameters } };
-        const requiresChatOptIn = (raw as { requiresChatOptIn?: unknown }).requiresChatOptIn === true;
-        return { definition, requiresChatOptIn };
+        if (fileOperation && (!parameters.properties || parameters.properties.fileIds
+            || ![PORTABLE_FILE_GRANTS.workspace, PORTABLE_FILE_GRANTS.save]
+                .every(grant => source.descriptor.effectiveGrants.includes(grant)))) {
+            throw discoveryError('invalid-tool-definition', 'File tools need workspace file access and a reserved fileIds argument.');
+        }
+        const definition = { type: 'function' as const, function: {
+            name, description,
+            parameters: fileOperation ? {
+                ...parameters,
+                properties: { ...parameters.properties, fileIds: {
+                    type: 'array',
+                    description: 'Files in processing order. Use attachment:1, attachment:2, etc. for attachments in the current user message, or a saved file ID explicitly provided in that message.',
+                    minItems: 1, maxItems: fileOperation.multiple ? PORTABLE_FILE_COUNT : 1,
+                    items: { type: 'string', minLength: 1, maxLength: 200 },
+                } },
+                required: [...(parameters.required ?? []), 'fileIds'],
+            } : parameters,
+        } };
+        if (fileOperation && !validateToolDefinition(definition).valid) {
+            throw discoveryError('invalid-tool-definition', 'The file tool parameters are invalid.');
+        }
+        const recordingMetadata = (raw as { recordingMetadata?: unknown }).recordingMetadata === true;
+        const requiresChatOptIn = recordingMetadata || fileOperation !== null || (raw as { requiresChatOptIn?: unknown }).requiresChatOptIn === true;
+        return { definition, fileOperation, recordingMetadata, requiresChatOptIn };
     });
     if (!stillCurrent()) return () => {};
     const handles: { dispose(): unknown }[] = [];
     try {
-        for (const { definition, requiresChatOptIn } of definitions) {
+        for (const { definition, fileOperation, recordingMetadata, requiresChatOptIn } of definitions) {
+            const canReadRecordings = () => stillCurrent() && getPortableClientSource(pluginId)?.descriptor.effectiveGrants.includes('recordings.metadata.read');
+            if (recordingMetadata && !canReadRecordings()) continue;
             const name = definition.function.name;
             handles.push(useToolRegistry().registerTool(
                 { ...definition, runtime: 'client', ui: {
@@ -82,18 +113,80 @@ export async function registerPortableTools(pluginId: string): Promise<() => voi
                     defaultEnabled: false,
                 } },
                 async (args, context) => {
-                    if (!stillCurrent()) throw new Error('The plugin workspace or version changed.');
-                    if (context.workspaceId !== null && context.workspaceId !== source.workspaceId) throw new Error('This tool belongs to another workspace.');
-                    await context.assertToolAuthorized?.();
-                    if (!stillCurrent()) throw new Error('The plugin workspace or version changed.');
-                    const result = await invokePortableToolRequest(pluginId, 'runtime.tool', { name, args });
-                    await context.assertToolAuthorized?.();
-                    if (!stillCurrent()) throw new Error('The plugin workspace or version changed.');
-                    return JSON.stringify(result);
+                    const assertCurrentSource = () => {
+                        if (!stillCurrent()) throw new Error('The plugin workspace or version changed.');
+                    };
+                    const assertAuthorized = async () => {
+                        assertCurrentSource();
+                        if (context.workspaceId !== null && context.workspaceId !== source.workspaceId) throw new Error('This tool belongs to another workspace.');
+                        await context.assertToolAuthorized?.();
+                        assertCurrentSource();
+                    };
+                    await assertAuthorized();
+                    if (recordingMetadata) {
+                        if (!canReadRecordings()) throw new Error('Recording metadata access changed.');
+                        const scope = captureWorkspaceOperation(context);
+                        if (scope.workspaceId !== source.workspaceId) throw new Error('This tool belongs to another workspace.');
+                        const id = args.id;
+                        if (id !== undefined && (typeof id !== 'string' || !id || id.length > 150)) throw new Error('Invalid recording ID.');
+                        const { listRecordings } = await import('./portable-recordings');
+                        const recordings = await listRecordings(scope, id as string | undefined);
+                        await assertAuthorized();
+                        scope.assertCurrent();
+                        if (!canReadRecordings()) throw new Error('Recording metadata access changed.');
+                        const result = await invokePortableToolRequest(pluginId, 'runtime.tool', { name, args, recordings });
+                        await assertAuthorized();
+                        scope.assertCurrent();
+                        if (!canReadRecordings()) throw new Error('Recording metadata access changed.');
+                        return JSON.stringify(result);
+                    }
+                    if (!fileOperation) {
+                        const result = await invokePortableToolRequest(pluginId, 'runtime.tool', { name, args });
+                        await assertAuthorized();
+                        return JSON.stringify(result);
+                    }
+
+                    const { fileIds, ...options } = args;
+                    const scope = captureWorkspaceOperation(context);
+                    scope.assertCurrent('write');
+                    const refs = await resolvePortableChatFileIds(scope, context, fileIds);
+                    const target = await ensurePortableClientActivation(pluginId);
+                    if (target?.status !== 'active' || !stillCurrent() || target.workspaceId !== scope.workspaceId) {
+                        throw new Error('The plugin session is unavailable.');
+                    }
+                    const { request, assertCurrent: assertActivation } = bindPortableFileRequests(pluginId, target, PORTABLE_FILE_GRANTS.workspace);
+                    const output = bindPortableFileRequests(pluginId, target, PORTABLE_FILE_GRANTS.save);
+                    const assertCurrent = () => { scope.assertCurrent('write'); assertActivation(); output.assertCurrent(); };
+                    const files = await readPortableWorkspaceFiles(scope, refs, fileOperation);
+                    await assertAuthorized();
+                    if (JSON.stringify(await resolvePortableChatFileIds(scope, context, fileIds)) !== JSON.stringify(refs)) {
+                        throw new Error('The user’s file references changed. Retry from the current turn.');
+                    }
+                    const result = await withPortableFileTransfer(request, 'chat', files, fileOperation, async id => {
+                        await assertAuthorized();
+                        assertCurrent();
+                        return request('runtime.tool', { name, args: options, fileTransferId: id });
+                    }, assertCurrent, id => request(PORTABLE_FILE_METHODS.discard, { id }));
+                    assertCurrent();
+                    const value = result as { id?: unknown; summary?: unknown } | null;
+                    if (typeof value?.id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/u.test(value.id)) {
+                        throw new Error('The operation did not produce a downloadable file.');
+                    }
+                    const file = await readPortableFileExport(output.request, value.id, assertCurrent);
+                    await assertAuthorized();
+                    const saved = await importWorkspaceFile({ ...scope, assertCurrent }, file, file.name);
+                    return JSON.stringify({
+                        workspaceId: scope.workspaceId,
+                        output: { kind: 'file', id: saved.post.id, title: saved.post.title, mimeType: file.type, size: file.size },
+                        ...(typeof value.summary === 'string' ? { summary: value.summary.slice(0, 1000) } : {}),
+                    });
                 },
                 {
-                    runtime: 'client', ownerPluginId: pluginId, requiresChatOptIn,
-                    available: stillCurrent,
+                    runtime: 'client',
+                    ownerPluginId: pluginId,
+                    requiresChatOptIn,
+                    available: context => stillCurrent() && (!recordingMetadata || Boolean(canReadRecordings()) && workspaceToolsAvailable(context) && workspaceFilesAvailable()) && (!fileOperation
+                        || (workspaceToolsAvailable(context) && !getOfflineWorkspace() && workspaceFilesAvailable())),
                 }
             ));
         }

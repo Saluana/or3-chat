@@ -1,4 +1,4 @@
-import type { PluginToolCardManifestEntry } from '../../packages/plugin-sdk/src/manifest';
+import type { PluginLibraryCategory, PluginToolCardManifestEntry } from '../../packages/plugin-sdk/src/manifest';
 /** A host-computed SHA-256 identity, never a plugin-reported version or digest. */
 export type Sha256 = `sha256-${string}`;
 
@@ -93,7 +93,7 @@ export interface PackageV2PluginDescriptor extends PluginDescriptorBase {
     /** Host-bundled Lucide icon (`lucide:<name>`); rendered in the theme's text color. */
     readonly iconName?: string;
     /** Author-declared plugin library category; absent means Other. */
-    readonly libraryCategory?: 'design' | 'data' | 'developer' | 'text' | 'utilities' | 'business' | 'social' | 'other';
+    readonly libraryCategory?: PluginLibraryCategory;
     /** Signed authority digest covered by the workspace review, when known. */
     readonly authoritySha256?: Sha256 | null;
     /**

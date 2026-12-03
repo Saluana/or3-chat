@@ -22,6 +22,7 @@ import {
 import { getDb, type Or3DB } from './client';
 import { dbTry, dbRequired, dbBestEffort } from './dbTry';
 import { useHooks } from '../core/hooks/useHooks';
+import { DEFAULT_PROMPT_SELECTION } from '~/utils/chat/prompt-utils';
 import {
     newId,
     nowSec,
@@ -35,6 +36,7 @@ import {
     MessageSchema,
     type Message,
     type MessageCreate,
+    type Thread,
 } from './schema';
 import type { MessageEntity } from '../core/hooks/hook-types';
 import { serializeFileHashes } from './files-util';
@@ -583,6 +585,7 @@ export async function appendMessageToDb(
 type TurnAppendOptions = {
     replace?: readonly MessageRevision[];
     newThread?: Awaited<ReturnType<typeof import('./threads').prepareThreadCreate>>;
+    firstTurnPrompt?: { id: string; assertCurrent: () => void };
     /** Runs inside the message transaction with access to the KV table. */
     admitToolPreferences?: (threadId: string) => Promise<void>;
     onCommitted?: (user: Message, assistant: Message) => void;
@@ -623,6 +626,12 @@ async function appendMessageGroupToDb(
     if (preparedCompanion && preparedCompanion.value.thread_id !== prepared.value.thread_id)
         throw new Error('Turn messages must belong to the same thread.');
     const hooks = useHooks();
+    const firstTurnPrompt = options.firstTurnPrompt;
+    if (firstTurnPrompt) {
+        const thread = await db.threads.get(prepared.value.thread_id);
+        firstTurnPrompt.assertCurrent();
+        if (thread && !thread.deleted) await hooks.doAction('db.threads.updateSystemPrompt:action:before', { thread, promptId: firstTurnPrompt.id });
+    }
     const replacements: { expected: MessageRevision; row: Message }[] = [];
     for (const [index, expected] of (options.replace ?? []).entries()) {
         const old = originals[index];
@@ -638,6 +647,7 @@ async function appendMessageGroupToDb(
         await hooks.doAction('db.messages.upsert:action:before', { entity: toMessageEntity(row), tableName: 'messages' });
         replacements.push({ expected, row });
     }
+    let promptThread: Thread | undefined;
     const [message, assistant] = await db.transaction(
         'rw', getWriteTxTableNames(db, options.admitToolPreferences ? ['messages', 'kv'] : 'messages',
             { include: options.newThread?.value.project_id ? ['threads', 'projects'] : ['threads'] }), async () => {
@@ -662,17 +672,35 @@ async function appendMessageGroupToDb(
                 await db.messages.put(row);
             }
             await options.newThread?.commit();
+            if (firstTurnPrompt) {
+                const threadId = prepared.value.thread_id;
+                const thread = await db.threads.get(threadId);
+                const firstMessage = await db.messages.where('thread_id').equals(threadId).first();
+                firstTurnPrompt.assertCurrent();
+                if (!thread || thread.deleted || thread.parent_thread_id || thread.forked || firstMessage
+                    || (thread.system_prompt_id && thread.system_prompt_id !== DEFAULT_PROMPT_SELECTION)) {
+                    throw new Error('The chat or its system prompt changed before save. Retry the request.');
+                }
+                promptThread = { ...thread, system_prompt_id: firstTurnPrompt.id, updated_at: nowSec(),
+                    clock: nextClock(thread.clock), hlc: generateHLC() };
+                await db.threads.put(promptThread);
+            }
             const first = await appendMessageRows(db, selection
                 ? { ...prepared.value, data: { ...dataRecord(prepared.value.data), ...selection } }
                 : prepared.value);
             const second = preparedCompanion ? await appendMessageRows(db, preparedCompanion.value) : undefined;
             if (options.admitToolPreferences)
                 await options.admitToolPreferences(first.thread_id);
+            firstTurnPrompt?.assertCurrent();
             return [first, second] as [Message, Message?];
         },
     );
     if (assistant) options.onCommitted?.(message, assistant);
     await options.newThread?.afterCommit();
+    if (firstTurnPrompt && promptThread) {
+        try { await hooks.doAction('db.threads.updateSystemPrompt:action:after', { thread: promptThread, promptId: firstTurnPrompt.id }); }
+        catch (error) { console.warn('[messages] First-turn prompt committed; notification failed', error); }
+    }
     await prepared.afterCommit(message);
     if (assistant) await preparedCompanion!.afterCommit(assistant);
     for (const { row } of replacements) {

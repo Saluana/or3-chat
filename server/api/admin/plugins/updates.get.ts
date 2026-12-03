@@ -15,6 +15,7 @@
  * - Honors instance pins, signed engine compatibility and linked Library coverage.
  * - Acquisition revalidates trust, coverage and consent before promotion.
  */
+import { marketplaceReleaseNotes } from '~~/shared/plugins/marketplace-display';
 import { defineEventHandler } from 'h3';
 import { compare, valid } from 'semver';
 import { libraryLinkServiceFor } from '../../../admin/library/route-support';
@@ -53,6 +54,7 @@ interface UpdateCheckPlugin {
         readonly requestedGrants: readonly string[];
         readonly authority?: EffectiveAuthority;
         readonly publishedAt: string;
+        readonly releaseNotes?: string;
         readonly profile: string;
         /** One site administrator approval covers every enabled workspace. */
         readonly approvalRequired: boolean;
@@ -112,7 +114,7 @@ export default defineEventHandler(async (event) => {
             }
             const catalog = await readCatalogEntry(entry.pluginId) as {
                 price?: { kind?: string };
-                releases?: readonly { version: string }[];
+                releases?: readonly { version: string; releaseNotes?: string }[];
             } | null;
             const pinnedVersion = await readUpdatePin(entry.pluginId);
             const approvedVersion = sitePolicy.approvedRelease.version;
@@ -120,8 +122,8 @@ export default defineEventHandler(async (event) => {
                 plugins.push({ pluginId: entry.pluginId, installedVersion: entry.version, latestVersion: pinnedVersion, status: 'up-to-date' });
                 continue;
             }
-            const versions = (catalog?.releases ?? []).some((release) => release.version === approvedVersion && valid(release.version)) &&
-                (!pinnedVersion || pinnedVersion === approvedVersion) ? [approvedVersion] : [];
+            const approvedCatalogRelease = catalog?.releases?.find((release) => release.version === approvedVersion && valid(release.version));
+            const versions = approvedCatalogRelease && (!pinnedVersion || pinnedVersion === approvedVersion) ? [approvedVersion] : [];
             const latestVersion = versions[0] ?? null;
             if (latestVersion === null) {
                 plugins.push({
@@ -219,6 +221,7 @@ export default defineEventHandler(async (event) => {
             const addedAccess = currentAuthority && document.authority
                 ? compareAuthority(currentAuthority, document.authority).expansions
                 : [];
+            const releaseNotes = marketplaceReleaseNotes(approvedCatalogRelease);
             plugins.push({
                 pluginId: entry.pluginId,
                 installedVersion: entry.version,
@@ -232,6 +235,7 @@ export default defineEventHandler(async (event) => {
                     authoritySha256: document.authoritySha256,
                     requestedGrants: document.requestedGrants,
                     publishedAt: document.publishedAt,
+                    ...(releaseNotes === undefined ? {} : { releaseNotes }),
                     profile: document.profile,
                     approvalRequired,
                     affectedWorkspaces: enabledWorkspaceIds.length,

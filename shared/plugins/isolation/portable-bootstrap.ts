@@ -1,3 +1,4 @@
+import { PORTABLE_FILES_FEATURE } from '@or3/plugin-sdk';
 /**
  * @module shared/plugins/isolation/portable-bootstrap
  *
@@ -104,7 +105,7 @@ export function defaultHostAbi(
 ): HostAbiDescriptor {
     return Object.freeze({
         version: HOST_ABI_VERSION,
-        features: [PORTABLE_CLIENT_FEATURE, 'or3-portable-workspace-v1', 'or3-portable-visual-v1', 'or3-isolated-pane-v1',
+        features: [PORTABLE_CLIENT_FEATURE, 'or3-portable-workspace-v1', 'or3-portable-visual-v1', 'or3-portable-keypad-v1', 'or3-portable-audio-recorder-v1', 'or3-isolated-pane-v1', PORTABLE_FILES_FEATURE,
             ...(toolCardEngineQualified() ? [TOOL_CARD_FRAME_FEATURE]: []),
         ],
         qualifiedBrowsers: [...QUALIFIED_BROWSER_ENGINES],

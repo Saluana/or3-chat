@@ -23,6 +23,7 @@
  * - No package bytes are fetched before the descriptor is verified.
  */
 
+import { PORTABLE_FILE_GRANTS } from '@or3/plugin-sdk';
 import { defineAsyncComponent, h, watch } from 'vue';
 import { useRuntimeConfig } from '#imports';
 import type { PluginRuntimeManifestResponse } from '~~/shared/plugins/runtime-manifest';
@@ -243,12 +244,12 @@ export default defineNuxtPlugin(async () => {
                 // A sidebar with a single navigation entry only repeats the
                 // pane, so the rail opens or focuses the pane directly. No
                 // navigation (the whole UI) or several entries keep the sidebar.
-                canActivate: async () => {
+                canActivate: async ({ isCurrent }) => {
                     const navigation = await renderedNavigation(pluginId);
+                    if (!isCurrent()) return false;
                     if (navigation !== undefined && navigation !== 1) return true;
                     try {
-                        await openPortablePane(pluginId);
-                        return 'handled';
+                        return await openPortablePane(pluginId) ? 'handled' : false;
                     } catch (error) {
                         console.warn('[portable-clients] direct pane open failed', pluginId, error);
                         return true;
@@ -319,6 +320,20 @@ export default defineNuxtPlugin(async () => {
 
     const unregister = getWorkspacePluginCoordinator().register({
         name: 'portable',
+        async disconnect() {
+            const grants = new Set<string>([...Object.values(PORTABLE_FILE_GRANTS), 'tools.register.client']);
+            const active = new Map(listPortableActivations().map(activation => [activation.pluginId, activation]));
+            const ids = new Set([...active.keys(), ...listPortableClientSources().map(source => source.descriptor.id)]);
+            await Promise.all(Array.from(ids, id => {
+                const activation = active.get(id);
+                const approved = activation?.approvedGrants ?? [];
+                // Preserve only loaded workers whose entire authority fits the mediated file workflow.
+                if (activation?.status === 'active' && activation.view
+                    && approved.includes(PORTABLE_FILE_GRANTS.local) && approved.includes(PORTABLE_FILE_GRANTS.download)
+                    && approved.every(grant => grants.has(grant))) return;
+                return stop(id);
+            }));
+        },
         async stop() {
             const ids = new Set([
                 ...listPortableClientSources().map((source) => source.descriptor.id),

@@ -1,3 +1,4 @@
+import { normalizePluginLibraryCategory } from '~~/shared/plugins/library-categories';
 import { parseSha256 } from '~~/shared/plugins/digest';
 import { createHash } from 'node:crypto';
 import { defineEventHandler } from 'h3';
@@ -387,6 +388,7 @@ export default defineEventHandler(
                 }
 
                 const iconName = await bundledPluginIconName(manifest.iconName);
+                const libraryCategory = normalizePluginLibraryCategory(manifest.libraryCategory);
                 const identity: PluginDescriptorIdentity = {
                     id: catalog.pluginId,
                     version: manifest.version,
@@ -411,7 +413,7 @@ export default defineEventHandler(
                           },
                       }),
                     ...(iconName === undefined ? {} : { iconName }),
-                    ...(manifest.libraryCategory === undefined ? {} : { libraryCategory: manifest.libraryCategory }),
+                    ...(libraryCategory === undefined ? {} : { libraryCategory }),
                     authoritySha256: eligibility.grants.authoritySha256 ? parseSha256(eligibility.grants.authoritySha256) : null,
                     policyRevision: createPluginPolicyRevision(
                         access.effectivePolicy,

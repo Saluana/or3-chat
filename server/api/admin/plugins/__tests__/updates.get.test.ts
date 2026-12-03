@@ -141,6 +141,13 @@ describe('plugin update check', () => {
     });
 
     it('discovers a newer release, ignores an up-to-date package, and reports a blocked one', async () => {
+        catalogMock.mockResolvedValueOnce({
+            price: { kind: 'free' },
+            releases: [
+                { version: '1.4.0', releaseNotes: 'Unapproved version' },
+                { version: '1.3.0', releaseNotes: 'Compare more models' },
+            ],
+        });
         const result = await callRoute();
         const byId = new Map(result.plugins.map((entry) => [entry.pluginId, entry]));
 
@@ -148,7 +155,7 @@ describe('plugin update check', () => {
             status: 'update-available',
             installedVersion: '1.2.0',
             latestVersion: '1.3.0',
-            release: { authoritySha256: `sha256-${'b'.repeat(64)}`, approvalRequired: false },
+            release: { authoritySha256: `sha256-${'b'.repeat(64)}`, approvalRequired: false, releaseNotes: 'Compare more models' },
         });
         expect(byId.get('or3.document-utilities')).toMatchObject({
             status: 'up-to-date',

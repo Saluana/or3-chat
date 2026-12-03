@@ -13,10 +13,10 @@ onMounted(async () => {
     finally { busy.value = false; }
 });
 
-async function save(enabled: boolean) {
+async function save(setting: 'experimentalToolRouting' | 'experimentalPromptSelection', enabled: boolean) {
     busy.value = true;
     try {
-        await set({ experimentalToolRouting: enabled });
+        await set({ [setting]: enabled });
     } catch {
         toast.add({ title: 'Couldn’t save your setting. Try again.', color: 'error' });
     } finally {
@@ -32,7 +32,14 @@ async function save(enabled: boolean) {
                 description="Keep chats lighter by loading tools, plugins, and connectors only when needed. OR3 remembers them for follow-up messages.">
                 <template #trailing>
                     <USwitch aria-label="Smart tool selection" :model-value="settings.experimentalToolRouting"
-                        :disabled="busy" @update:model-value="save" />
+                        :disabled="busy" @update:model-value="save('experimentalToolRouting', $event)" />
+                </template>
+            </DashboardListRow>
+            <DashboardListRow static label="Automatic system prompts"
+                description="Send the first message and excerpts from your prompt library to the decision model to choose a system prompt.">
+                <template #trailing>
+                    <USwitch aria-label="Automatic system prompts" :model-value="settings.experimentalPromptSelection"
+                        :disabled="busy" @update:model-value="save('experimentalPromptSelection', $event)" />
                 </template>
             </DashboardListRow>
         </div>

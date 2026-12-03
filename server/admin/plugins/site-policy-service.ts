@@ -1,3 +1,6 @@
+import { normalizePluginLibraryCategory } from '~~/shared/plugins/library-categories';
+import { marketplaceIcon } from '~~/shared/plugins/marketplace-display';
+import { bundledPluginIconName } from './plugin-icon-name';
 import { SitePluginPolicyStore, type ApprovedSiteRelease, type SitePluginPolicy } from './site-policy';
 import { ImmutablePluginPackageStore } from './package-store';
 import { PluginPackagePointerStore } from './package-pointer-store';
@@ -22,15 +25,20 @@ function text(value: unknown, limit: number, fallback = ''): string {
         : fallback;
 }
 
-function displayFromDetail(pluginId: string, entry: unknown): ApprovedSiteRelease['display'] {
+async function displayFromDetail(pluginId: string, entry: unknown): Promise<ApprovedSiteRelease['display']> {
     const detail = entry && typeof entry === 'object' ? entry as Record<string, unknown> : {};
     const publisher = detail.publisher && typeof detail.publisher === 'object' ? detail.publisher as Record<string, unknown> : {};
     const listing = detail.listing && typeof detail.listing === 'object' ? detail.listing as Record<string, unknown> : {};
+    const { iconName, iconUrl, iconGlyph } = marketplaceIcon(listing, acquisitionConfig().registryOrigin);
+    const bundledName = await bundledPluginIconName(iconName);
     return {
         name: text(detail.name, 160, pluginId),
         summary: text(detail.summary, 500),
         publisherName: text(publisher.displayName, 160),
-        category: text(listing.category, 64),
+        category: normalizePluginLibraryCategory(text(listing.category, 64)) ?? 'other',
+        ...(bundledName ? { iconName: bundledName } : {}),
+        ...(iconUrl ? { iconUrl } : {}),
+        ...(iconGlyph ? { iconGlyph } : {}),
         tags: Array.isArray(listing.tags) ? listing.tags.slice(0, 3).map((tag) => text(tag, 64)).filter(Boolean) : [],
     };
 }
@@ -57,7 +65,9 @@ export async function verifiedReleaseForSite(pluginId: string, version: string):
         version: document.version,
         packageTreeSha256: document.packageTreeSha256,
         authoritySha256: document.authoritySha256,
-        display: displayFromDetail(pluginId, detail),
+        ...(document.runtimeKind === undefined ? {} : { runtimeKind: document.runtimeKind }),
+        ...(document.worksOffline === undefined ? {} : { worksOffline: document.worksOffline }),
+        display: await displayFromDetail(pluginId, detail),
     };
 }
 
@@ -115,13 +125,14 @@ export async function isSiteReleaseStillApproved(
 
 export async function approvedCatalogPage(store: SitePluginPolicyStore, query: URLSearchParams) {
     const search = text(query.get('search'), 80).toLocaleLowerCase();
-    const category = text(query.get('category'), 64);
+    const requestedCategory = text(query.get('category'), 64);
+    const category = normalizePluginLibraryCategory(requestedCategory) ?? requestedCategory;
     const tag = text(query.get('tag'), 64);
     const page = Math.max(1, Math.min(10_000, Number(query.get('page')) || 1));
     const pageSize = Math.max(1, Math.min(48, Number(query.get('pageSize')) || 24));
     const visible = (await store.list())
         .filter((record) => record.catalogVisible)
-        .filter((record) => !category || record.approvedRelease.display.category === category)
+        .filter((record) => !category || (normalizePluginLibraryCategory(record.approvedRelease.display.category) ?? 'other') === category)
         .filter((record) => !tag || record.approvedRelease.display.tags.includes(tag))
         .filter((record) => !search || [record.pluginId, record.approvedRelease.display.name, record.approvedRelease.display.summary, record.approvedRelease.display.publisherName, ...record.approvedRelease.display.tags]
             .some((value) => value.toLocaleLowerCase().includes(search)))
@@ -135,8 +146,19 @@ export async function approvedCatalogPage(store: SitePluginPolicyStore, query: U
             name: record.approvedRelease.display.name,
             summary: record.approvedRelease.display.summary,
             publisher: { displayName: record.approvedRelease.display.publisherName },
-            listing: { category: record.approvedRelease.display.category, tags: record.approvedRelease.display.tags },
-            latestRelease: { version: record.approvedRelease.version, publishedAt: new Date(record.updatedAt).toISOString() },
+            listing: {
+                category: normalizePluginLibraryCategory(record.approvedRelease.display.category) ?? 'other',
+                tags: record.approvedRelease.display.tags,
+                iconName: record.approvedRelease.display.iconName,
+                iconUrl: record.approvedRelease.display.iconUrl,
+                ...(record.approvedRelease.display.iconGlyph ? { icon: { glyph: record.approvedRelease.display.iconGlyph } } : {}),
+            },
+            latestRelease: {
+                version: record.approvedRelease.version,
+                publishedAt: new Date(record.updatedAt).toISOString(),
+                runtimeKind: record.approvedRelease.runtimeKind,
+                worksOffline: record.approvedRelease.worksOffline,
+            },
         })),
     };
 }

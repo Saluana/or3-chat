@@ -205,7 +205,7 @@ describe('runForegroundStreamLoop', () => {
             } } as Parameters<typeof prepareToolRouting>[0]['user'],
             admit: async () => undefined, messages, tools: [definition], apiKey: null, signal: abortSignal, background: false,
             preference: { db, workspaceGeneration: getWorkspaceGeneration(), maxContextTokens: null, maxToolRounds: null,
-                experimentalToolRouting: true, decisionModel: 'model', fastModel: 'model' },
+                experimentalToolRouting: true, experimentalPromptSelection: false, decisionModel: 'model', fastModel: 'model' },
             registry,
         }) : undefined;
         const ctx = { apiKey: 'key', modelId: 'model', orMessages: messages,
