@@ -665,7 +665,7 @@
                     "category": "Providers",
                     "categoryOrder": 2,
                     "order": 8,
-                    "summary": "Basic Auth credentials, first-boot account readiness, sign-in and registration dialogs, invitation codes, session-preserving refusals, provider-isolated recovery, and publishing workspace signup templates with SQLite."
+                    "summary": "Basic Auth credentials, first-boot account readiness, invitation codes, and session recovery. Draft SQLite workspace signup templates in chat, choose plugins and tools, preview the signup page, resolve publishing issues, and manage the public link."
                 },
                 {
                     "name": "provider-sqlite.md",
@@ -910,7 +910,7 @@
                     "category": "Using plugins",
                     "categoryOrder": 1,
                     "order": 0,
-                    "summary": "Browse the site catalog, review offline support, listing media and version notes, and manage plugins in Instance and Workspace controls."
+                    "summary": "Browse the site catalog, review offline support, listing media and version notes, manage plugins in Instance and Workspace controls, and find enabled tools in the plugin library."
                 },
                 {
                     "name": "library.md",

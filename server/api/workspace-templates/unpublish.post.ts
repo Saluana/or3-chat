@@ -1,21 +1,25 @@
 import { defineEventHandler, createError } from 'h3';
+import { unpublishSchema } from '~~/shared/workspace-templates/schema';
 import { templateOwner } from '../../workspace-templates/access';
-import { templateDb } from '../../workspace-templates/store';
+import { templateDb, templatePublication, templateRevision } from '../../workspace-templates/store';
 import { requireCloudMutation } from '../../utils/security/cloud-mutation';
 import { readLimitedJsonBody } from '../../utils/security/limited-json-body';
 export default defineEventHandler(async (event) => {
     requireCloudMutation(event);
-    const body = await readLimitedJsonBody<{ workspaceId?: string }>(event);
-    if (!body?.workspaceId) throw createError({ statusCode: 400, statusMessage: 'Select the workspace.' });
+    const { data: body } = unpublishSchema.safeParse(await readLimitedJsonBody(event));
+    if (!body) throw createError({ statusCode: 400, statusMessage: 'Reopen the template before unpublishing.' });
     const { workspace, official } = await templateOwner(event, body.workspaceId);
     const db = templateDb();
-    const result = db
-        .prepare("DELETE FROM templates WHERE source=? AND (? OR json_extract(snapshot,'$.official')=0)")
-        .run(workspace, Number(official));
-    if (!result.changes && db.prepare('SELECT 1 FROM templates WHERE source=?').get(workspace))
-        throw createError({
-            statusCode: 403,
-            statusMessage: 'Site admin access is required to change an official link.',
-        });
-    return { ok: true };
+    return db.transaction(() => {
+        const row = templatePublication(db, workspace);
+        if (row?.official && !official)
+            throw createError({
+                statusCode: 403,
+                statusMessage: 'Site admin access is required to change an official link.',
+            });
+        if (!row || row.revision !== body.revision)
+            throw createError({ statusCode: 409, statusMessage: 'This template changed. Reload the page to review it.' });
+        db.prepare('INSERT OR IGNORE INTO template_unpublished VALUES (?)').run(workspace);
+        return { ok: true, revision: templateRevision(row.snapshot, false) };
+    }).immediate();
 });

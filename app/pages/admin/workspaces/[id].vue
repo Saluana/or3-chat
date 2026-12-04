@@ -107,9 +107,23 @@
                 />
             </div>
 
-            <section v-if="workspace.templateSharing !== undefined" class="section-card flex items-center justify-between">
-                <h2 class="font-medium">Workspace template sharing</h2>
-                <USwitch :model-value="workspace.templateSharing" aria-label="Allow workspace template sharing" :disabled="updatingSharing" @update:model-value="setTemplateSharing" />
+            <section
+                v-if="workspace.templateSharing !== undefined"
+                class="flex flex-col gap-4 p-6 rounded-[var(--md-sys-shape-corner-medium,12px)] border border-[var(--md-outline-variant)] bg-[var(--md-surface)] sm:flex-row sm:items-center sm:justify-between"
+            >
+                <div>
+                    <h2 class="text-lg font-medium">Template sharing</h2>
+                    <p class="text-sm opacity-70">
+                        Let the owner publish this workspace as a public template link. Turning this off takes any published link offline.
+                    </p>
+                </div>
+                <USwitch
+                    :model-value="workspace.templateSharing"
+                    aria-label="Allow workspace template sharing"
+                    :disabled="updatingSharing || workspace.deleted"
+                    :loading="updatingSharing"
+                    @update:model-value="setTemplateSharing"
+                />
             </section>
 
             <ChatLimitsSettings v-if="!workspace.deleted" :workspace-id="workspace.id" />

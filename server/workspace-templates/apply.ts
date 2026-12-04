@@ -11,6 +11,7 @@ import { setPluginEnabled } from '../admin/plugins/workspace-plugin-store';
 import { rolloutCandidateFor, rolloutCoordinatorFor } from '../admin/plugins/rollout-route-support';
 import { connectorAccess } from '../connectors/access';
 import { createService } from '../connectors/service';
+import { requireCan } from '../auth/can';
 
 function stableId(seed: string) {
     const hex = createHash('sha256').update(seed).digest('hex');
@@ -93,6 +94,10 @@ export async function applyTemplate(event: H3Event, session: SessionContext, use
             status: 'pending',
         });
     }
+    const resource = { kind: 'workspace', id: workspace } as const;
+    requireCan(session, 'workspace.settings.manage', resource);
+    if (ops.length || snapshot.services.length) requireCan(session, 'workspace.write', resource);
+    if (setup.plugins.length) requireCan(session, 'plugins.manage', resource);
     if (ops.length) {
         const adapter = getActiveSyncGatewayAdapter();
         const scope = { workspaceId: workspace };
@@ -105,7 +110,7 @@ export async function applyTemplate(event: H3Event, session: SessionContext, use
         });
         assertHistoryResponse(pushed.historyIncarnation, history);
         if (pushed?.results.length !== ops.length || pushed.results.some((r) => !r.success))
-            throw createError({ statusCode: 503, statusMessage: 'Prompt setup needs a retry.' });
+            throw createError({ statusCode: 503, statusMessage: 'Select Create workspace again to finish copying the system prompts.' });
     }
     const settings = getWorkspaceSettingsStore(event);
     await settings.set(workspace, 'template.appearance', JSON.stringify(setup.appearance));
@@ -172,7 +177,10 @@ export async function applyTemplate(event: H3Event, session: SessionContext, use
             warnings.push(id);
         }
     }
+    const connectorUrls = new Set<string>();
     for (const [i, service] of snapshot.services.entries()) {
+        if (connectorUrls.has(service.url)) continue;
+        connectorUrls.add(service.url);
         await createService(event, connectorAccess(session), {
             ...service,
             requestId: stableId(use.id + '/connector/' + i),
@@ -191,5 +199,5 @@ export async function applyTemplate(event: H3Event, session: SessionContext, use
             ),
         );
     templateDb().prepare('UPDATE template_uses SET complete=1 WHERE id=?').run(use.id);
-    return warnings;
+    return warnings.map(id => snapshot.pluginNames?.[id] ?? eligible.find(plugin => plugin.id === id)?.label ?? 'Unnamed plugin');
 }

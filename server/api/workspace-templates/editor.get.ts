@@ -1,26 +1,28 @@
 import { defineEventHandler } from 'h3';
 import { templateOwner } from '../../workspace-templates/access';
 import { templatePlugins, templateConnectors } from '../../workspace-templates/inventory';
-import { templateDb, type Snapshot } from '../../workspace-templates/store';
+import { readTemplateSnapshot, templateDb, templateLinkSuffix, templatePublication, templateStats } from '../../workspace-templates/store';
 export default defineEventHandler(async (event) => {
-    const { workspace, official, session, user } = await templateOwner(event);
+    const { workspace, official, session } = await templateOwner(event);
     const [plugins, services] = await Promise.all([
         templatePlugins(event, workspace),
         templateConnectors(event, session),
     ]);
-    const db = templateDb();
-    const row = db.prepare('SELECT snapshot FROM templates WHERE source=?').get(workspace) as
-        { snapshot: string } | undefined;
-    const previous: Snapshot | null = row ? JSON.parse(row.snapshot) : null;
-    const referral = db
-        .prepare('SELECT count(*) AS total FROM template_signups WHERE creator=?')
-        .get(user) as { total: number };
+    const row = templatePublication(templateDb(), workspace);
+    const previous = row && readTemplateSnapshot(row.snapshot);
     return {
         workspace,
         official,
-        referrals: referral.total,
+        suffix: templateLinkSuffix(workspace, official),
+        stats: templateStats(workspace),
         plugins: plugins.map(({ id, label, description }) => ({ id, label, description })),
         connectors: services.map(({ id, name }) => ({ id, label: name, description: '' })),
-        previous: previous && { slug: previous.slug, setup: previous.setup, page: previous.page },
+        previous: row && previous
+            ? {
+                slug: previous.slug, setup: previous.setup, page: previous.page, live: !!row.live, revision: row.revision,
+                pluginNames: previous.pluginNames ?? {},
+                connectorNames: Object.fromEntries(previous.setup.connectors.map((id, i) => [id, previous.services[i]?.name])),
+            }
+            : null,
     };
 });

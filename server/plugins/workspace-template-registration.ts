@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { getHeader, getRequestURL, getResponseHeader, getResponseStatus } from 'h3';
+import { getHeader, getRequestURL, getResponseHeader, getResponseStatus, type H3Error } from 'h3';
 import { templateSlug } from '~~/shared/workspace-templates/schema';
 
 // Associate a successful Basic Auth registration with the publishing page in that tab.
@@ -33,30 +33,27 @@ export default defineNitroPlugin((nitro) => {
             .split(';')[0];
         const payload = token?.split('.')[1];
         if (!payload) return;
-        const { sub } = JSON.parse(Buffer.from(payload, 'base64url').toString()) as { sub?: string };
-        if (!sub) return;
-        const { templateDb, freezeSetup } = await import('../workspace-templates/store');
-        const db = templateDb();
-        db.transaction(() => {
-            const template = db
-                .prepare(
-                    'SELECT creator,snapshot FROM templates WHERE slug=? AND source NOT IN (SELECT source FROM template_blocks)',
-                )
-                .get(slug.data) as { creator: string; snapshot: string } | undefined;
-            if (!template) return;
-            const id = randomUUID();
-            const snapshot = JSON.parse(template.snapshot);
-            db.prepare('INSERT INTO template_uses(id,user,snapshot,created) VALUES (?,?,?,?)').run(
-                id,
-                sub,
-                freezeSetup(snapshot),
-                Date.now(),
-            );
-            db.prepare('INSERT INTO template_signups(subject,use_id,creator) VALUES (?,?,?)').run(
-                sub,
-                id,
-                snapshot.official ? null : template.creator,
-            );
-        }).immediate();
+        try {
+            const { sub } = JSON.parse(Buffer.from(payload, 'base64url').toString()) as { sub?: string };
+            if (!sub) return;
+            const { templateDb, freezeSetup, published } = await import('../workspace-templates/store');
+            const snapshot = await published(event, slug.data);
+            const db = templateDb();
+            db.transaction(() => {
+                if (!db.prepare(`SELECT 1 FROM templates WHERE slug=? AND source=?
+                    AND source NOT IN (SELECT source FROM template_blocks)
+                    AND source NOT IN (SELECT source FROM template_unpublished)`)
+                    .get(slug.data, snapshot.workspaceId)) return;
+                if (db.prepare('SELECT 1 FROM template_signups WHERE subject=?').get(sub)) return;
+                const id = randomUUID();
+                db.prepare('INSERT INTO template_uses(id,user,snapshot,created) VALUES (?,?,?,?)')
+                    .run(id, sub, freezeSetup(snapshot), Date.now());
+                db.prepare('INSERT INTO template_signups(subject,use_id,creator) VALUES (?,?,?)')
+                    .run(sub, id, snapshot.official ? null : snapshot.creator);
+            }).immediate();
+        } catch (error) {
+            if ((error as H3Error | undefined)?.statusCode !== 404)
+                console.warn('[templates] Could not associate the completed registration with its template.', error);
+        }
     });
 });

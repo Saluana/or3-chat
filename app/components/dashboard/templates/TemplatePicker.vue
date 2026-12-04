@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import type { Category, Choice, Appearance } from '~~/shared/workspace-templates/schema';
-import { categoryIcons, labels } from '~~/shared/workspace-templates/schema';
-import { COLOR_TOKEN_REGISTRY, type RegisteredColorToken } from '~/theme/_shared/design-token-registry';
+import { labels } from '~~/shared/workspace-templates/schema';
 import type { ThemePlugin } from '~/theme/_shared/types';
 import ColorPalettePreview from '../theme/ColorPalettePreview.vue';
+import DashboardListRow from '../DashboardListRow.vue';
+import { appearanceStyle } from './template-inventory';
 
 const props = defineProps<{
     category: Category;
@@ -12,13 +13,13 @@ const props = defineProps<{
     selected: string[];
     appearances: Record<string, Appearance>;
 }>();
-const emit = defineEmits<{ done: [ids: string[]] }>();
+const emit = defineEmits<{ change: [ids: string[]]; done: [] }>();
 const draft = ref([...props.selected]),
     search = ref(''),
     order = ref('az'),
-    filter = ref('all'),
-    expanded = ref('');
+    filter = ref('all');
 const mode = ref<'light' | 'dark'>('light');
+watch(draft, (ids) => emit('change', ids), { flush: 'sync' });
 const orders = [
     { label: 'A–Z', value: 'az' },
     { label: 'Z–A', value: 'za' },
@@ -57,124 +58,168 @@ watch(
         onCleanup(() => {
             current = false;
         });
-        const compiled = await theme.loadTheme(palette.base);
+        const style = await appearanceStyle(theme, palette, m);
         if (!current) return;
-        const style: Record<string, string> = {};
-        for (const block of (compiled?.cssVariables ?? '').split('}')) {
-            const [selector = '', body = ''] = block.split('{');
-            if (selector.includes('.dark') && m !== 'dark') continue;
-            for (const match of body.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g))
-                style[match[1]!] = match[2]!.trim();
-        }
-        for (const [key, color] of Object.entries(palette[m]))
-            style[COLOR_TOKEN_REGISTRY[key as RegisteredColorToken]] = color;
         previewStyle.value = style;
     },
     { immediate: true },
 );
-function toggle(id: string, value: boolean | 'indeterminate') {
-    draft.value =
-        value === true ? [...new Set([...draft.value, id])] : draft.value.filter((key) => key !== id);
+function toggle(id: string) {
+    draft.value = draft.value.includes(id) ? draft.value.filter((key) => key !== id) : [...draft.value, id];
 }
+function selectVisible(on: boolean) {
+    const ids = new Set(visible.value.map((item) => item.id));
+    draft.value = on
+        ? [...new Set([...draft.value, ...ids])]
+        : draft.value.filter((id) => !ids.has(id));
+}
+const noun = computed(() => labels[props.category].toLowerCase());
+const filtered = computed(() => search.value.trim() !== '' || filter.value !== 'all');
 </script>
 <template>
-    <div class="space-y-4">
+    <div class="template-picker flex flex-col gap-5">
         <div
             v-if="category === 'appearance'"
-            class="grid gap-4 sm:grid-cols-[minmax(10rem,1fr)_minmax(0,2fr)]"
+            class="grid gap-5 md:grid-cols-[minmax(0,15rem)_minmax(0,1fr)]"
         >
-            <URadioGroup
-                v-model="single"
-                :items="items.map((i) => ({ label: i.label, description: i.description, value: i.id }))"
-                variant="card"
-                aria-label="Template appearance"
-            />
-            <div class="space-y-2">
+            <section class="dashboard-list-group" aria-labelledby="template-theme-heading">
+                <h3 id="template-theme-heading" class="dashboard-list-heading">Theme</h3>
+                <div class="dashboard-list" role="group" aria-labelledby="template-theme-heading">
+                    <DashboardListRow
+                        v-for="item in items"
+                        :key="item.id"
+                        :label="item.label"
+                        :description="item.description ? 'Based on ' + item.description : undefined"
+                        :selected="single === item.id"
+                        @click="single = item.id"
+                    />
+                </div>
+            </section>
+            <section class="dashboard-list-group min-w-0" aria-label="Appearance preview">
                 <div class="flex justify-end">
-                    <USelect
+                    <UTabs
                         v-model="mode"
+                        :content="false"
+                        size="xs"
                         :items="[
-                            { label: 'Light', value: 'light' },
-                            { label: 'Dark', value: 'dark' },
+                            { label: 'Light', value: 'light', icon: 'i-lucide-sun' },
+                            { label: 'Dark', value: 'dark', icon: 'i-lucide-moon' },
                         ]"
                         aria-label="Preview color mode"
                     />
                 </div>
                 <div :class="mode" :style="previewStyle"><ColorPalettePreview /></div>
-            </div>
+            </section>
         </div>
         <template v-else>
-            <div class="flex gap-2">
-                <UInput
-                    v-model="search"
-                    class="min-w-0 flex-1"
-                    icon="i-lucide-search"
-                    :placeholder="'Search ' + labels[category].toLowerCase()"
-                    :aria-label="'Search ' + labels[category].toLowerCase()"
-                />
-                <USelect
-                    v-model="order"
-                    :items="orders"
-                    icon="i-lucide-arrow-up-down"
-                    aria-label="Sort items"
-                />
-            </div>
-            <UTabs
-                v-model="filter"
-                :content="false"
-                :items="[
-                    { label: 'All', value: 'all' },
-                    { label: 'Selected', value: 'selected' },
-                ]"
-                class="w-fit"
-                aria-label="Filter items"
-            />
-            <div class="section-card divide-y divide-default">
-                <div v-for="item in visible" :key="item.id" class="py-3">
-                    <div class="flex items-center gap-2">
-                        <UIcon :name="categoryIcons[category]" class="size-5 shrink-0 text-muted" />
-                        <UCheckbox
-                            indicator="end"
-                            :ui="{ wrapper: 'flex-1' }"
-                            class="flex-1"
-                            :label="item.label"
-                            :description="category === 'prompts' ? undefined : item.description"
-                            :model-value="draft.includes(item.id)"
-                            @update:model-value="toggle(item.id, $event)"
-                        />
-                        <UButton
-                            v-if="category === 'prompts'"
-                            color="neutral"
-                            variant="ghost"
-                            icon="i-lucide-chevron-down"
-                            :aria-label="'Preview ' + item.label"
-                            :aria-expanded="expanded === item.id"
-                            @click="expanded = expanded === item.id ? '' : item.id"
-                        />
-                    </div>
-                    <p
-                        v-if="category === 'prompts' && expanded === item.id"
-                        class="supporting-text mt-2 whitespace-pre-wrap"
-                    >
-                        {{ item.description }}
-                    </p>
+            <div class="flex flex-col gap-3">
+                <div class="flex gap-2">
+                    <UInput
+                        v-model="search"
+                        class="min-w-0 flex-1"
+                        icon="i-lucide-search"
+                        :placeholder="'Search ' + noun"
+                        :aria-label="'Search ' + noun"
+                    />
+                    <USelect
+                        v-model="order"
+                        :items="orders"
+                        icon="i-lucide-arrow-up-down"
+                        class="w-44 shrink-0"
+                        aria-label="Sort items"
+                    />
                 </div>
-                <p v-if="!visible.length" class="supporting-text py-3">
-                    {{
-                        search
-                            ? 'No matching items.'
-                            : filter === 'selected'
-                              ? 'Nothing selected.'
-                              : 'No available items in this workspace.'
-                    }}
-                </p>
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <UTabs
+                        v-model="filter"
+                        :content="false"
+                        size="xs"
+                        :items="[
+                            { label: 'All', value: 'all' },
+                            { label: 'Selected', value: 'selected' },
+                        ]"
+                        aria-label="Filter items"
+                    />
+                    <div v-if="visible.length" class="flex gap-1">
+                        <UButton v-if="filter === 'all'" size="xs" color="neutral" variant="ghost" @click="selectVisible(true)"
+                            >{{ filtered ? 'Select results' : 'Select all' }}</UButton
+                        >
+                        <UButton size="xs" color="neutral" variant="ghost" @click="selectVisible(false)"
+                            >{{ filtered ? 'Clear results' : 'Clear all' }}</UButton
+                        >
+                    </div>
+                </div>
+            </div>
+            <div class="dashboard-list" role="group" :aria-label="labels[category]">
+                <label
+                    v-for="item in visible"
+                    :key="item.id"
+                    class="dashboard-list-row template-option"
+                    :class="{ 'template-option--checked': draft.includes(item.id) }"
+                >
+                    <UCheckbox
+                        :ui="{ base: 'app-modal-row-target' }"
+                        :model-value="draft.includes(item.id)"
+                        class="mt-0.5 self-start"
+                        @update:model-value="toggle(item.id)"
+                    />
+                    <span class="dashboard-list-text">
+                        <span class="dashboard-list-label">{{ item.label }}</span>
+                        <span v-if="item.description" class="dashboard-list-description">{{
+                            item.description
+                        }}</span>
+                    </span>
+                </label>
+                <div v-if="!visible.length" class="flex flex-col items-center gap-1 px-6 py-10 text-center">
+                    <UIcon name="i-lucide-search-x" class="size-6 text-muted" aria-hidden="true" />
+                    <p class="text-sm font-medium">
+                        {{
+                            search
+                                ? 'No matching items.'
+                                : filter === 'selected'
+                                  ? 'Nothing selected.'
+                                  : 'No ' + noun + ' in this workspace yet.'
+                        }}
+                    </p>
+                    <p v-if="search" class="text-[13px] text-muted">Try a different search term.</p>
+                </div>
             </div>
         </template>
-        <footer class="flex items-center justify-between border-t border-default pt-4">
-            <span class="supporting-text" aria-live="polite">{{
-                category === 'appearance' ? '' : draft.length + ' selected'
+        <footer
+            class="sticky bottom-0 z-10 -mx-1 flex items-center justify-between gap-3 border-t border-default bg-(--md-surface) px-1 py-4"
+        >
+            <span class="text-sm text-muted" aria-live="polite">{{
+                category === 'appearance' ? '' : draft.length + ' of ' + items.length + ' selected'
             }}</span>
-            <UButton @click="emit('done', draft)">Done</UButton>
+            <UButton @click="emit('done')">Done</UButton>
         </footer>
     </div>
 </template>
+
+<style scoped>
+/* Long tool and prompt descriptions stay scannable. */
+.template-picker :deep(.dashboard-list-description) {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+}
+
+.template-option {
+    align-items: flex-start;
+    cursor: pointer;
+}
+
+.template-option:hover {
+    background: var(--md-surface-hover);
+}
+
+.template-option--checked {
+    background: color-mix(in srgb, var(--md-primary) 4%, transparent);
+}
+
+/* Dividers start at the text, past the checkbox. */
+.template-option + .template-option::before {
+    left: 52px;
+}
+</style>

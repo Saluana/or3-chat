@@ -398,7 +398,7 @@ export default defineNuxtConfig({
             // menus, dialogs and pickers render their icons in the first frame
             // instead of waiting on /api/_nuxt_icon (~22 KB gzip for ~400 icons).
             scan: {
-                globInclude: ['app/**/*.{vue,ts}'],
+                globInclude: ['app/**/*.{vue,ts}', 'shared/workspace-templates/schema.ts'],
                 globExclude: ['node_modules', 'dist', '**/__tests__/**', '**/*.test.ts', '**/*.spec.ts', '.*'],
             },
             // The scan brings the bundle to ~205 KB uncompressed (default
@@ -830,6 +830,9 @@ export default defineNuxtConfig({
                 '@tiptap/extension-mention',
                 '@tiptap/extension-table',
                 '@tiptap/extensions/placeholder',
+                '@tiptap/pm/commands',
+                '@tiptap/pm/history',
+                '@tiptap/pm/keymap',
                 '@tiptap/pm/model',
                 '@tiptap/pm/state',
                 '@tiptap/pm/view',
