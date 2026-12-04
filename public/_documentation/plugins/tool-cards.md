@@ -3,7 +3,7 @@
 Tool cards turn a tool call into an interactive view inside an assistant reply.
 The handler still returns normal tool data to the model; mounting a card never
 executes the handler again. Source and trusted cards run in the host page.
-**Portable cards are currently disabled in production on every browser.** Their
+**Portable iframe cards are currently disabled in production on every browser.** Their
 authoring and development verification tools exist, but containment qualification
 has not passed. See [Browser qualification](#browser-qualification).
 
@@ -233,6 +233,32 @@ If more than 12 cards are visible at once, additional frames continue waiting
 until scrolling, resizing or removal makes capacity available.
 Network APIs and workers are denied. A tool must use reviewed network.http
 mediation, as examples/plugins/weather-card does for Open-Meteo.
+
+## Portable result cards
+
+An approved portable worker can add `resultCard` to an entry returned by
+`runtime.tools`. The host selects one of its built-in result templates for the
+completed call. These templates use the package's existing tool registration
+and `chat-tool-cards` contribution surface. Set
+`OR3_PLUGIN_CONTRIBUTION_V2_SURFACES` to include `chat-tool-cards` on a compatible
+host. Users opt into the tool in chat as usual. No card bundle or frame grants
+are needed. The model receives the normal tool result, and older hosts ignore
+the additional catalog field.
+
+| `resultCard` | Completed tool data |
+| --- | --- |
+| `gradient` | `css` with a two-color `linear-gradient(<angle>deg, #rrggbb, #rrggbb)` |
+| `palette` | `colors` with two or three hex strings |
+| `contrast` | `ratio`, boolean `aaNormal`, `aaLarge`, `aaaNormal`, `aaaLarge`, and hex `foreground` and `background` call arguments. Omitted colors use black text on white. |
+| `shadow` | `css` with a single `box-shadow: <x>px <y>px <blur>px <spread>px #rrggbb;` |
+| `color` | `hex`, `rgb`, and `hsl` strings |
+| `image` | A portable file operation whose host-saved output is a supported raster image. The host looks up the file in the originating workspace. |
+
+The host renders the card using built-in components. When reopening a chat,
+the host reads the saved result from that chat's workspace so the card can
+render without rerunning the tool. Card labels and copy actions come from the
+template. The image card only renders verified raster bytes from Files, and
+opening Files requires a user click.
 
 ## Embeds and review
 
