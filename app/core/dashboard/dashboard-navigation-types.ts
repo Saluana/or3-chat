@@ -42,3 +42,6 @@ export interface DashboardSubpage {
 
 export const DASHBOARD_SUBPAGE_KEY: InjectionKey<ShallowRef<DashboardSubpage | null>> =
     Symbol('or3:dashboard:subpage');
+
+export const DASHBOARD_TEMPLATE_HEADER_KEY: InjectionKey<ShallowRef<HTMLElement | null>> =
+    Symbol('or3:dashboard:template-header');

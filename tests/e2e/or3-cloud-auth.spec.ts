@@ -30,7 +30,7 @@ function isTempDataDirectory(candidate: string): boolean {
 /** Saves the same state at desktop and phone size for visual review of the template screens. */
 async function captureTemplateScreens(target: Page, name: string, arrange?: () => Promise<void>) {
     // The disposable profile links tests/ from the checkout, so this lands in the checkout's output/.
-    const directory = resolve(await realpath('tests'), '../output/template-ux-screenshots');
+    const directory = resolve(await realpath('tests'), '../output/template-ux-redesign');
     await mkdir(directory, { recursive: true });
     const size = target.viewportSize()!;
     for (const [device, viewport] of [
@@ -153,6 +153,7 @@ if (process.env.OR3_WORKSPACE_CLOUD_E2E === 'true') {
     }, info) => {
         test.setTimeout(180_000);
         await page.setViewportSize({width:1536,height:1024});
+        await page.emulateMedia({ colorScheme: 'light' });
         const origin = new URL(info.project.use.baseURL!).origin;
         const headers = { origin, 'x-or3-cloud-intent': 'mutation' };
         const profile = process.env.OR3_WORKSPACE_CLOUD_E2E_DIR!;
@@ -202,6 +203,14 @@ if (process.env.OR3_WORKSPACE_CLOUD_E2E === 'true') {
             await admin.close();
         }
         await page.goto('/chat');
+        // The sidebar's plugin library and the template picker share one browsing frame.
+        await page.getByRole('button', { name: 'Plugins', exact: true }).first().click();
+        const library = page.getByRole('region', { name: 'Plugins', exact: true });
+        await expect(library.getByRole('textbox', { name: 'Search all plugins' })).toBeVisible();
+        await expect(library.getByRole('list', { name: 'All plugins' })).toBeVisible();
+        await library.getByRole('textbox', { name: 'Search all plugins' }).fill('zz-no-plugin');
+        await expect(library.getByRole('list', { name: 'Search results' })).toBeVisible();
+        await library.getByRole('textbox', { name: 'Search all plugins' }).fill('');
         await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
         await page
             .locator('#dashboard-sidebar, #dashboard-plugin-grid')
@@ -210,10 +219,11 @@ if (process.env.OR3_WORKSPACE_CLOUD_E2E === 'true') {
         await page.getByRole('button', { name: /Share as template/ }).click();
         await page.getByRole('button', { name: /^Workspace theme/ }).click();
         await expect(page.getByText('What should I pack?')).toBeVisible();
+        const previewSidebar = page.getByRole('group', { name: 'Sample items' });
         await page.getByRole('tab', { name: 'Dark', exact: true }).click();
-        await expect(page.locator('.dark > .palette-preview')).toBeVisible();
+        await expect(previewSidebar).toHaveCSS('background-color', 'rgb(33, 33, 33)');
         await page.getByRole('tab', { name: 'Light', exact: true }).click();
-        await expect(page.locator('.light > .palette-preview')).toBeVisible();
+        await expect(previewSidebar).toHaveCSS('background-color', 'rgb(255, 255, 255)');
         await info.attach('template-appearance-picker', {
             body: await page.screenshot({animations:'disabled'}),
             contentType: 'image/png',
@@ -230,39 +240,50 @@ if (process.env.OR3_WORKSPACE_CLOUD_E2E === 'true') {
         await expect(builtIn).toHaveAttribute('aria-expanded', 'false');
         await builtIn.click();
         await expect(page.getByRole('list', { name: 'Built-in tools tools' }).getByRole('checkbox').first()).toBeVisible();
-        await captureTemplateScreens(page, 'b-plugins-tools-picker');
+        // The picker reuses the plugin library: categories beside the list, a menu on phones.
+        await expect(page.getByRole('navigation', { name: 'Plugin and tool categories' })
+            .getByRole('button', { name: 'Built-in tools' })).toBeVisible();
+        await captureTemplateScreens(page, 'b-plugins-tools-picker', async () => {
+            if (page.viewportSize()!.width < 640) await expect(page.getByRole('button', { name: 'Plugin and tool category' })).toBeVisible();
+        });
         await page.getByRole('button', { name: 'Done', exact: true }).click();
-        // One screen: what's included, the page card and the link, with publishing in the footer.
-        await expect(page.getByText('Banner header · 4 sections', { exact: true })).toBeVisible();
+        // One screen: the page preview beside what's included, the public link and the publishing action.
+        await expect(page.getByRole('region', { name: 'Template preview', exact: true })).toBeVisible();
         const linkField = page.getByLabel('Public link slug');
         const { suffix } = await (await page.request.get('/api/workspace-templates/editor')).json();
         expect(suffix).toMatch(/^-[a-f0-9]{8}$/);
-        const linkRegion = page.getByRole('region', { name: 'Link', exact: true });
+        const linkRegion = page.getByRole('region', { name: 'Public link', exact: true });
         await expect(linkRegion.getByText(suffix, { exact: true })).toBeVisible();
         const editor = page.getByRole('dialog', { name: 'Edit page' });
         await page.getByRole('button', { name: 'Edit page' }).click();
         await editor.getByRole('textbox', { name: 'Page title' }).fill('Surfaces and crews');
         await editor.getByRole('button', { name: 'Close editor' }).click();
         await expect(linkField).toHaveValue('surfaces-and-crews');
+        await page.getByRole('button', { name: 'Back to Workspaces', exact: true }).click();
+        await page.getByRole('button', { name: /Share as template/ }).click();
+        const publisherHeader = page.locator('#dashboard-page-header');
+        await expect(publisherHeader.getByText('Unpublished changes restored')).toBeVisible();
+        await expect(publisherHeader.getByRole('button', { name: 'Discard', exact: true })).toBeVisible();
+        await expect(linkField).toHaveValue('surfaces-and-crews');
+        await captureTemplateScreens(page, 'd-restored-draft');
         await linkField.fill('!!!');
         const issues = page.getByRole('group', { name: 'Publishing issues' });
+        await expect(page.getByRole('button', { name: 'Publish', exact: true })).toBeDisabled();
         await page.getByRole('button', { name: '2 things to fix' }).click();
         await expect(issues.getByRole('button', { name: /Enter a link/ })).toBeVisible();
         await captureTemplateScreens(page, 'd-things-to-fix');
-        await page.keyboard.press('Escape');
-        await page.getByRole('button', { name: 'Publish', exact: true }).click();
+        await issues.getByRole('button', { name: 'Add a headline', exact: true }).click();
         const pitch = editor.getByRole('textbox', { name: 'Headline' });
         await expect(pitch).toBeFocused();
         expect((await (await page.request.get('/api/workspace-templates/editor')).json()).previous).toBeNull();
         await page.keyboard.type('Quote the job. Plan the visit.');
         await editor.getByRole('button', { name: 'Close editor' }).click();
-        await page.getByRole('button', { name: '1 thing to fix' }).click();
-        await issues.getByRole('button', { name: /Enter a link/ }).click();
+        await page.getByRole('button', { name: 'Enter a link with at least one letter or number.' }).click();
         await expect(linkField).toBeFocused();
         await linkField.fill('Landscaping!!!');
         await expect(linkField).toHaveValue('landscaping-');
         await expect(linkRegion.getByText(suffix.slice(1), { exact: true })).toBeVisible();
-        await expect(page.getByRole('button', { name: /things? to fix$/ })).toBeHidden();
+        await expect(page.getByRole('button', { name: 'Publish', exact: true })).toBeEnabled();
         await page.getByRole('button', { name: 'Edit page' }).click();
         await pitch.click();
         // Text is edited in place; Escape finishes the field without closing the editor.
@@ -363,6 +384,9 @@ if (process.env.OR3_WORKSPACE_CLOUD_E2E === 'true') {
         await page.getByRole('textbox', { name: 'Primary buttons hex' }).fill('#EBC65E');
         await page.keyboard.press('Tab');
         await expect(page.getByText(/Only changes this page\. New workspaces use the Blank theme\./)).toBeVisible();
+        // Dark headings on the dark card background: a one-line warning with its fix.
+        await expect(page.getByRole('status').filter({ hasText: 'Low contrast' })
+            .getByRole('button', { name: 'Fix contrast' })).toBeVisible();
         await captureTemplateScreens(page, 'c-page-colours');
         await page.keyboard.press('Escape');
         await expect(editor.locator('[data-edit-section]').last()).toHaveClass(/template-band/);
@@ -496,7 +520,8 @@ if (process.env.OR3_WORKSPACE_CLOUD_E2E === 'true') {
         expect((await page.request.get(publicUrl)).ok()).toBe(true);
         await editor.getByRole('button', { name: 'Close editor' }).click();
         await expect(linkField).toBeDisabled();
-        await page.getByRole('button', { name: 'Change link…' }).click();
+        await page.getByRole('button', { name: 'Link options' }).click();
+        await page.getByRole('menuitem', { name: 'Change link…' }).click();
         const changeLink = page.getByRole('dialog', { name: 'Change link?' });
         await changeLink.getByRole('button', { name: 'Change link', exact: true }).click();
         await expect(changeLink).toBeHidden();
@@ -520,7 +545,7 @@ if (process.env.OR3_WORKSPACE_CLOUD_E2E === 'true') {
         }
         await page.keyboard.press('Escape');
         await expect(shareDialog).toBeHidden();
-        await expect(page.getByRole('region', { name: 'Link', exact: true })
+        await expect(page.getByRole('region', { name: 'Public link', exact: true })
             .getByRole('button', { name: 'Copy link' })).toBeVisible();
         await info.attach('template-publisher', { body: await page.screenshot(), contentType: 'image/png' });
         const sourceEditor = await (await page.request.get('/api/workspace-templates/editor')).json();
@@ -612,12 +637,32 @@ if (process.env.OR3_WORKSPACE_CLOUD_E2E === 'true') {
             .click();
         await page.getByRole('button', { name: /Share as template/ }).click();
         await expect(page.getByText(
-            /^Live · \d+ visits · 1 clicked “Get the landscaping workspace” · 0 workspaces created \(0 new accounts\)$/,
+            /^Live · \d+ visits · 1 click · 0 workspaces$/,
         )).toBeVisible();
-        await expect(page.getByRole('button', { name: 'Change link…' })).toBeVisible();
-        // Show the page card, the link with its stats, and the footer together.
-        await captureTemplateScreens(page, 'a-publisher', () => page.getByRole('region', { name: 'Link', exact: true })
-            .evaluate((el) => el.scrollIntoView({ block: 'end', behavior: 'instant' })));
+        await page.getByRole('button', { name: 'Link options' }).click();
+        await expect(page.getByRole('menuitem', { name: 'Change link…' })).toBeVisible();
+        await expect(page.getByRole('menuitem', { name: 'Unpublish…' })).toBeVisible();
+        await page.keyboard.press('Escape');
+        await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+        const updatePage = page.getByRole('button', { name: 'Update page', exact: true });
+        await captureTemplateScreens(page, 'a-publisher', async () => {
+            await page.getByRole('heading', { name: 'Share as template' }).evaluate((el) => el.scrollIntoView({ block: 'start', behavior: 'instant' }));
+            // Wide dashboards place the preview beside the setup; phones stack it above.
+            const preview = (await page.locator('.template-publisher .template-thumb').boundingBox())!;
+            const setup = (await page.getByRole('heading', { name: 'What’s included' }).boundingBox())!;
+            if (page.viewportSize()!.width >= 1024) expect(setup.x).toBeGreaterThan(preview.x + preview.width);
+            else expect(setup.y).toBeGreaterThan(preview.y + preview.height);
+            // The pinned action stays inside the window and clear of the content above it.
+            await expect(updatePage).toBeInViewport({ ratio: 1 });
+        });
+        await captureTemplateScreens(page, 'a-publisher-end', async () => {
+            if (page.viewportSize()!.width >= 1024) return;
+            await page.getByRole('region', { name: 'Public link', exact: true })
+                .evaluate((el) => el.scrollIntoView({ block: 'end', behavior: 'instant' }));
+            const link = (await page.getByRole('button', { name: 'Share', exact: true }).boundingBox())!;
+            const action = (await updatePage.boundingBox())!;
+            expect(link.y + link.height).toBeLessThanOrEqual(action.y);
+        });
         expect(savedPage.icon).toMatch(/^data:image\/webp;base64,/);
         expect(savedFeatures[0].icon).toBe('i-lucide-leaf');
         const invalidImage = await page.request.post('/api/workspace-templates/publish', {

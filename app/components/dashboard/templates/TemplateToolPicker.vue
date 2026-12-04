@@ -1,10 +1,14 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import type { Category, Choice } from '~~/shared/workspace-templates/schema';
+import PluginLibraryBrowser from '~/components/plugins/PluginLibraryBrowser.vue';
+import { sidebarPluginPages } from '~/composables/sidebar/useActiveSidebarPage';
+import { isMobile } from '~/state/global';
 import { groupTemplateTools } from './template-inventory';
 
-// Plugins and their tools are picked together: each plugin row holds its tools,
-// and tools nobody owns sit in one "Built-in tools" group.
+// The plugin library, with a checkbox per plugin and its tools nested under it.
+// Rows come from the template catalog, so plugins without a sidebar page, tools
+// nobody owns ("Built-in tools") and selections no longer installed appear too.
 const props = defineProps<{
     catalogs: Record<Category, Choice[]>;
     plugins: string[];
@@ -19,7 +23,9 @@ const tools = ref([...props.tools]);
 watch(plugins, (ids) => emit('change', 'plugins', ids), { flush: 'sync' });
 watch(tools, (ids) => emit('change', 'tools', ids), { flush: 'sync' });
 const search = ref('');
+const category = ref('all');
 const expanded = ref(new Set<string>());
+const builtIn = [{ id: 'built-in', label: 'Built-in tools', icon: 'i-lucide-box' }];
 
 const groups = computed(() =>
     groupTemplateTools(
@@ -31,20 +37,36 @@ const groups = computed(() =>
 function owned(pluginId: string) {
     return props.catalogs.tools.filter((tool) => props.toolOwners.get(tool.id) === pluginId);
 }
+/** Library categories come from the plugins' sidebar pages; others sort under Other. */
+const libraryCategories = computed(() => new Map(sidebarPluginPages.value.map((page) => [page.pluginId, page.libraryCategory])));
+const items = computed(() => [
+    ...props.unavailable.filter((item) => plugins.value.includes(item.id)).map((item) => ({
+        id: 'missing:' + item.id, label: item.label, description: '', rank: -1, plugin: item, tools: [] as Choice[], missing: true,
+    })),
+    ...groups.value.map((group) => ({
+        id: group.plugin?.id ?? 'built-in',
+        label: group.label,
+        description: group.plugin ? group.plugin.description : 'Actions that come with every workspace.',
+        category: group.plugin ? libraryCategories.value.get(group.plugin.id) : 'built-in',
+        rank: group.plugin ? 0 : 1,
+        keywords: [...group.tools, ...(group.plugin ? owned(group.plugin.id) : [])].map((tool) => tool.label + ' ' + tool.description).join(' '),
+        plugin: group.plugin,
+        tools: group.tools,
+        missing: false,
+    })),
+]);
+type Item = (typeof items.value)[number];
 const needle = computed(() => search.value.trim().toLowerCase());
-function matches(item: Choice) {
-    return (item.label + ' ' + item.description).toLowerCase().includes(needle.value);
+function matches(item: { label: string; description?: string }) {
+    return (item.label + ' ' + (item.description ?? '')).toLowerCase().includes(needle.value);
 }
-const visible = computed(() =>
-    groups.value.flatMap((group) => {
-        const key = group.plugin?.id ?? 'built-in';
-        const self = group.plugin ? matches(group.plugin) : 'built-in tools'.includes(needle.value);
-        const shown = needle.value && !self ? group.tools.filter(matches) : group.tools;
-        if (needle.value && !self && !shown.length) return [];
-        return [{ ...group, key, shown, open: (!!needle.value && !self) || expanded.value.has(key) }];
-    }),
-);
-const missing = computed(() => props.unavailable.filter((item) => plugins.value.includes(item.id) && (!needle.value || matches(item))));
+/** A search that matches only some tools opens the group to just those tools. */
+function shown(item: Item) {
+    return needle.value && !matches(item) ? item.tools.filter(matches) : item.tools;
+}
+function isOpen(item: Item) {
+    return (!!needle.value && !matches(item)) || expanded.value.has(item.id);
+}
 function toggleOpen(key: string) {
     const next = new Set(expanded.value);
     if (!next.delete(key)) next.add(key);
@@ -84,109 +106,107 @@ function toolCount(list: Choice[]) {
 const total = computed(() => {
     const n = plugins.value.length;
     const included = groups.value.reduce((sum, group) => sum + chosenCount(group.tools), 0);
-    return `${n} ${n === 1 ? 'plugin' : 'plugins'} · ${included} ${included === 1 ? 'tool' : 'tools'} selected`;
+    return `${n} ${n === 1 ? 'plugin' : 'plugins'} · ${included} ${included === 1 ? 'tool' : 'tools'}`;
 });
 </script>
 <template>
-    <div class="flex flex-col gap-5">
-        <UInput
-            v-model="search"
-            icon="i-lucide-search"
-            placeholder="Search plugins and tools"
-            aria-label="Search plugins and tools"
-        />
-        <div class="dashboard-list" role="group" aria-label="Plugins & tools">
-            <div v-for="item in missing" :key="item.id" class="tool-group">
-                <label class="tool-row">
-                    <UCheckbox
-                        :ui="{ base: 'app-modal-row-target' }"
-                        model-value
-                        class="mt-0.5"
-                        @update:model-value="togglePlugin(item.id)"
-                    />
-                    <span class="dashboard-list-text">
-                        <span class="dashboard-list-label">{{ item.label }}</span>
-                        <span class="flex items-center gap-1.5 text-[13px] text-warning">
-                            <UIcon name="i-lucide-triangle-alert" class="size-3.5 shrink-0" aria-hidden="true" />
-                            No longer installed on this site
-                        </span>
-                    </span>
-                </label>
-            </div>
-            <div v-for="group in visible" :key="group.key" class="tool-group">
-                <div class="flex items-start">
-                    <label class="tool-row min-w-0 flex-1">
+    <div class="tool-picker flex flex-col">
+        <PluginLibraryBrowser
+            v-model:query="search"
+            v-model:category="category"
+            :items="items"
+            title="Plugins & tools"
+            category-label="Plugin and tool category"
+            :compact="isMobile"
+            :extra-categories="builtIn"
+            empty-text="No plugins or tools in this workspace yet."
+            no-match-text="No matching items."
+        >
+            <template #search>
+                <UInput
+                    v-model="search"
+                    icon="i-lucide-search"
+                    placeholder="Search plugins and tools"
+                    aria-label="Search plugins and tools"
+                    class="mb-3 w-full"
+                />
+            </template>
+            <template #row="{ item }">
+                <li class="tool-group">
+                    <label v-if="item.missing" class="tool-row">
                         <UCheckbox
                             :ui="{ base: 'app-modal-row-target' }"
-                            v-if="group.plugin"
-                            :model-value="plugins.includes(group.plugin.id)"
                             class="mt-0.5"
-                            @update:model-value="togglePlugin(group.plugin.id)"
-                        />
-                        <UCheckbox
-                            :ui="{ base: 'app-modal-row-target' }"
-                            v-else
-                            :model-value="groupState(group.tools)"
-                            class="mt-0.5"
-                            @update:model-value="toggleGroup(group.tools)"
+                            model-value
+                            :aria-label="item.label"
+                            @update:model-value="togglePlugin(item.plugin!.id)"
                         />
                         <span class="dashboard-list-text">
-                            <span class="dashboard-list-label">{{ group.label }}</span>
-                            <span v-if="group.plugin?.description" class="dashboard-list-description tool-clamp">
-                                {{ group.plugin.description }}
-                            </span>
-                            <span v-else-if="!group.plugin" class="dashboard-list-description">
-                                Actions that come with every workspace.
+                            <span class="tool-name">{{ item.label }}</span>
+                            <span class="flex items-center gap-1.5 text-[13px] text-muted">
+                                <UIcon name="i-lucide-triangle-alert" class="size-3.5 shrink-0 text-warning" aria-hidden="true" />
+                                Not installed here · Uncheck to remove
                             </span>
                         </span>
                     </label>
-                    <UButton
-                        v-if="group.tools.length"
-                        size="sm"
-                        color="neutral"
-                        variant="ghost"
-                        trailing-icon="i-lucide-chevron-down"
-                        class="tool-disclosure"
-                        :class="{ 'tool-disclosure--open': group.open }"
-                        :aria-expanded="group.open"
-                        :aria-controls="'tools-' + group.key"
-                        :aria-label="toolCount(group.tools) + ' in ' + group.label"
-                        @click="toggleOpen(group.key)"
-                    >
-                        {{ toolCount(group.tools) }}
-                    </UButton>
-                    <span
-                        v-else-if="group.plugin && !plugins.includes(group.plugin.id) && owned(group.plugin.id).length"
-                        class="tool-disclosure px-2.5 text-[13px] text-muted"
-                    >
-                        {{ owned(group.plugin.id).length }} {{ owned(group.plugin.id).length === 1 ? 'tool' : 'tools' }}
-                    </span>
-                </div>
-                <ul v-if="group.open" :id="'tools-' + group.key" class="tool-list" :aria-label="group.label + ' tools'">
-                    <li v-for="tool in group.shown" :key="tool.id">
-                        <label class="tool-row tool-row--nested">
+                    <div v-else class="flex items-center">
+                        <label class="tool-row min-w-0 flex-1" :title="item.description">
                             <UCheckbox
+                                v-if="item.plugin"
                                 :ui="{ base: 'app-modal-row-target' }"
-                                :model-value="tools.includes(tool.id)"
                                 class="mt-0.5"
-                                @update:model-value="toggleTool(tool.id)"
+                                :model-value="plugins.includes(item.plugin.id)"
+                                @update:model-value="togglePlugin(item.plugin.id)"
                             />
-                            <span class="dashboard-list-text">
-                                <span class="text-sm font-medium">{{ tool.label }}</span>
-                                <span v-if="tool.description" class="tool-clamp text-[13px] text-muted">{{ tool.description }}</span>
-                            </span>
+                            <UCheckbox
+                                v-else
+                                :ui="{ base: 'app-modal-row-target' }"
+                                class="mt-0.5"
+                                :model-value="groupState(item.tools)"
+                                @update:model-value="toggleGroup(item.tools)"
+                            />
+                            <span class="tool-name">{{ item.label }}</span>
                         </label>
-                    </li>
-                </ul>
-            </div>
-            <div v-if="!visible.length && !missing.length" class="flex flex-col items-center gap-1 px-6 py-10 text-center">
-                <UIcon name="i-lucide-search-x" class="size-6 text-muted" aria-hidden="true" />
-                <p class="text-sm font-medium">{{ needle ? 'No matching items.' : 'No plugins or tools in this workspace yet.' }}</p>
-                <p v-if="needle" class="text-[13px] text-muted">Try a different search term.</p>
-            </div>
-        </div>
+                        <UButton
+                            v-if="item.tools.length"
+                            size="sm"
+                            color="neutral"
+                            variant="ghost"
+                            trailing-icon="i-lucide-chevron-down"
+                            class="tool-disclosure"
+                            :class="{ 'tool-disclosure--open': isOpen(item) }"
+                            :aria-expanded="isOpen(item)"
+                            :aria-controls="'tools-' + item.id"
+                            :aria-label="toolCount(item.tools) + ' in ' + item.label"
+                            @click="toggleOpen(item.id)"
+                        >
+                            {{ toolCount(item.tools) }}
+                        </UButton>
+                        <span
+                            v-else-if="item.plugin && owned(item.plugin.id).length"
+                            class="tool-disclosure px-2.5 text-[13px] text-muted"
+                        >
+                            {{ owned(item.plugin.id).length }} {{ owned(item.plugin.id).length === 1 ? 'tool' : 'tools' }}
+                        </span>
+                    </div>
+                    <ul v-if="isOpen(item)" :id="'tools-' + item.id" class="tool-list" :aria-label="item.label + ' tools'">
+                        <li v-for="tool in shown(item)" :key="tool.id">
+                            <label class="tool-row tool-row--nested" :title="tool.description">
+                                <UCheckbox
+                                    :ui="{ base: 'app-modal-row-target' }"
+                                    class="mt-0.5"
+                                    :model-value="tools.includes(tool.id)"
+                                    @update:model-value="toggleTool(tool.id)"
+                                />
+                                <span class="min-w-0 text-sm">{{ tool.label }}</span>
+                            </label>
+                        </li>
+                    </ul>
+                </li>
+            </template>
+        </PluginLibraryBrowser>
         <footer
-            class="sticky bottom-0 z-10 -mx-1 flex items-center justify-between gap-3 border-t border-default bg-(--md-surface) px-1 py-4"
+            class="sticky bottom-0 z-10 -mx-1 mt-4 flex items-center justify-between gap-3 border-t border-default bg-(--md-surface) px-1 py-4"
         >
             <span class="text-sm text-muted" aria-live="polite">{{ total }}</span>
             <UButton @click="emit('done')">Done</UButton>
@@ -195,16 +215,30 @@ const total = computed(() => {
 </template>
 
 <style scoped>
+/* The dashboard aligns the menu with the search field instead of the sidebar's inset. */
+.tool-picker :deep(.plugin-library-select) {
+    padding-inline: 0;
+}
+
+.tool-picker :deep(.plugin-library-select > button) {
+    width: 100%;
+}
+
+.tool-picker :deep(.plugin-library-list) {
+    padding-block: 0;
+}
+
 .tool-group + .tool-group {
-    border-top: var(--md-border-width, 1px) solid var(--md-border-color);
+    border-top: var(--md-border-width-subtle, var(--md-border-width, 1px)) solid var(--md-border-color);
 }
 
 .tool-row {
     display: flex;
     align-items: flex-start;
-    gap: 16px;
-    min-height: 60px;
-    padding: 14px 18px;
+    gap: 12px;
+    min-height: 48px;
+    padding: 8px 10px;
+    border-radius: var(--md-border-radius-small, var(--md-border-radius));
     cursor: pointer;
     transition: background-color var(--app-motion-duration-fast, 100ms) var(--app-motion-easing-standard, ease);
 }
@@ -213,11 +247,17 @@ const total = computed(() => {
     background: var(--md-surface-hover);
 }
 
+.tool-name {
+    min-width: 0;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--md-on-surface);
+}
+
 .tool-disclosure {
     flex-shrink: 0;
-    align-self: center;
-    margin-inline-end: 10px;
     white-space: nowrap;
+    color: var(--md-on-surface-variant);
 }
 
 .tool-disclosure :deep([data-slot='trailingIcon']) {
@@ -228,40 +268,19 @@ const total = computed(() => {
     transform: rotate(180deg);
 }
 
-/* Nested tools sit under the plugin's text, on a quieter surface. */
 .tool-list {
-    padding-block: 4px;
-    background: var(--md-surface-container-low, var(--ui-bg-muted));
-    border-top: var(--md-border-width, 1px) solid var(--md-border-color);
+    padding-bottom: 6px;
 }
 
+/* Tools sit under their plugin's name. */
 .tool-row--nested {
-    gap: 12px;
-    min-height: 0;
-    padding: 10px 18px 10px 52px;
+    min-height: 40px;
+    padding: 6px 10px 6px 38px;
 }
 
-/* Tool descriptions are long and machine-written; two lines is enough to tell them apart. */
-.tool-clamp {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    overflow: hidden;
-}
-
-@media (max-width: 639px) {
-    .tool-row {
-        gap: 12px;
-        padding-inline: 14px;
-    }
-
+@media (pointer: coarse) {
     .tool-row--nested {
         min-height: 44px;
-        padding-inline: 44px 14px;
-    }
-
-    .tool-disclosure {
-        margin-inline-end: 6px;
     }
 }
 </style>

@@ -5,6 +5,9 @@ import { getEnabledPlugins } from '../admin/plugins/workspace-plugin-store';
 import { SitePluginPolicyStore } from '../admin/plugins/site-policy';
 import { listInstalledExtensions } from '../admin/extensions/extension-manager';
 import { PluginPackagePointerStore } from '../admin/plugins/package-pointer-store';
+import { PluginPackageRouteCatalog } from '../admin/plugins/package-route-catalog';
+import { readLocalAdmission } from '../admin/plugins/local-admission';
+import { resolvePluginDevelopmentEligibility } from '../utils/plugins/development/development-eligibility';
 import { connectorAccess } from '../connectors/access';
 import { openCatalog, openSettings } from '../connectors/store';
 
@@ -16,9 +19,25 @@ const portableServices = new Set([
     'https://mcp.linear.app/mcp',
     'https://mcp.asana.com/v2/mcp',
 ]);
-export async function templatePlugins(event: H3Event, workspace: string) {
+export async function templatePlugins(event: H3Event, workspace: string, includeLocalPreview = false) {
     const enabled = await getEnabledPlugins(getWorkspaceSettingsStore(event), workspace);
-    return eligibleTemplatePlugins(enabled);
+    const eligible = await eligibleTemplatePlugins(enabled);
+    if (!includeLocalPreview || !resolvePluginDevelopmentEligibility(event).eligible) return eligible;
+
+    const catalog = new PluginPackageRouteCatalog();
+    const candidates = await Promise.all(
+        enabled.filter((id) => !eligible.some((plugin) => plugin.id === id)).map(async (id) => {
+            const selected = await catalog.readSelected(id);
+            if (selected.status !== 'ready' || !await readLocalAdmission(id, selected.packageDigest)) return null;
+            return {
+                id,
+                label: selected.manifest.name,
+                description: selected.manifest.description ?? '',
+                release: selected.packageDigest,
+            };
+        })
+    );
+    return [...eligible, ...candidates.filter((candidate) => candidate !== null)];
 }
 export async function eligibleTemplatePlugins(ids: string[]) {
     if (!ids.length) return [];

@@ -5,7 +5,7 @@ import { readTemplateSnapshot, templateDb, templateLinkSuffix, templatePublicati
 export default defineEventHandler(async (event) => {
     const { workspace, official, session } = await templateOwner(event);
     const [plugins, services] = await Promise.all([
-        templatePlugins(event, workspace),
+        templatePlugins(event, workspace, true),
         templateConnectors(event, session),
     ]);
     const row = templatePublication(templateDb(), workspace);

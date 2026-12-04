@@ -227,7 +227,7 @@ onUnmounted(() => {
                 }}</UButton>
                 <p v-if="!session.data.value?.session?.authenticated" class="text-sm text-muted">
                     Already have an account?
-                    <UButton variant="link" class="p-0" :disabled="!hydrated" @click="promptSignIn">Sign in</UButton>
+                    <UButton color="neutral" variant="link" class="p-0 text-highlighted hover:underline" :disabled="!hydrated" @click="promptSignIn">Sign in</UButton>
                 </p>
             </template>
         </TemplateLanding>

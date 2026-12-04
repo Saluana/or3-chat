@@ -83,12 +83,19 @@ function fixHeadingContrast() {
                 <TemplateColorField v-model="source[colorTarget]" :label="colorLabel" :fallback="fallback" />
                 <div
                     v-if="headingContrastProblems.length"
-                    class="flex items-start gap-2 rounded-md bg-warning/10 p-2.5 text-warning ring-1 ring-warning/25 ring-inset"
+                    class="flex items-center gap-2 text-[13px]"
                     role="status"
+                    title="Headings are hard to read on this background."
                 >
-                    <UIcon name="i-lucide-triangle-alert" class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-                    <p class="min-w-0 flex-1 text-xs leading-5 text-default">Headings are hard to read on this background.</p>
-                    <UButton size="xs" color="warning" variant="solid" @click="fixHeadingContrast">Fix</UButton>
+                    <UIcon name="i-lucide-triangle-alert" class="size-4 shrink-0 text-warning" aria-hidden="true" />
+                    <p class="min-w-0 flex-1 text-default">Low contrast</p>
+                    <button
+                        type="button"
+                        class="shrink-0 font-semibold text-highlighted underline underline-offset-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                        @click="fixHeadingContrast"
+                    >
+                        Fix contrast
+                    </button>
                 </div>
             </div>
         </template>

@@ -2,10 +2,8 @@
 import { computed, inject, nextTick, onBeforeUnmount, ref, shallowRef, toRaw, watch } from 'vue';
 import { createReusableTemplate, useDebouncedRefHistory, useElementSize } from '@vueuse/core';
 import { DialogDescription, DialogTitle } from 'reka-ui';
-import { DASHBOARD_SUBPAGE_KEY } from '~/core/dashboard/dashboard-navigation-types';
+import { DASHBOARD_SUBPAGE_KEY, DASHBOARD_TEMPLATE_HEADER_KEY } from '~/core/dashboard/dashboard-navigation-types';
 import {
-    categoryDescriptions,
-    categoryIcons,
     maxPublishBytes,
     maxTemplateSlugLength,
     publicTemplatePage,
@@ -27,6 +25,7 @@ import {
     templateSwatchesKey, unavailableTemplateSelections, useWorkspaceTemplateInventory,
 } from './template-inventory';
 import type { ThemePlugin } from '~/theme/_shared/types';
+import blankTheme from '~/theme/blank/theme';
 import TemplateShareDialog from './TemplateShareDialog.vue';
 import TemplatePicker from './TemplatePicker.vue';
 import TemplateToolPicker from './TemplateToolPicker.vue';
@@ -35,7 +34,6 @@ import TemplatePreview from './TemplatePreview.vue';
 import { templateImageBudgetBytes, templateImageBudgetMessage, templateImageBytes } from './template-image';
 import { changeDraft, loadDraft, type TemplateDraftSettings } from './template-drafts';
 import { aboutSection, newSection, withIncludedTemplateHighlights } from './template-sections';
-import DashboardListRow from '../DashboardListRow.vue';
 
 const props = defineProps<{ chatDraftId?: string }>();
 const config = useRuntimeConfig();
@@ -66,6 +64,7 @@ const picker = ref<Category | null>(null),
     busy = ref(false),
     ready = ref(false);
 const subpage = inject(DASHBOARD_SUBPAGE_KEY, null);
+const templateHeader = inject(DASHBOARD_TEMPLATE_HEADER_KEY, null);
 // Plugins and their tools share one row and one picker.
 const setupRows = ['appearance', 'plugins', 'connectors', 'prompts'] as const;
 const includedRows = computed(() => setupRows.filter((c) => c === 'appearance' || chosen.value[c].length || (c === 'plugins' && chosen.value.tools.length)));
@@ -212,8 +211,11 @@ const themeName = computed(() => {
     return name?.replace(/\s+theme$/i, '');
 });
 const funnel = computed(() => {
+    const { views, starts, created } = stats.value;
+    return `${plural(views, 'visit')} · ${plural(starts, 'click')} · ${plural(created, 'workspace')}`;
+});
+const funnelDetail = computed(() => {
     const { views, starts, created, signups } = stats.value;
-    const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
     const action = page.value.action || 'Use this workspace';
     return `${plural(views, 'visit')} · ${starts} clicked “${action}” · ${plural(created, 'workspace')} created (${plural(signups, 'new account')})`;
 });
@@ -328,11 +330,26 @@ function summary(c: Category) {
     const shown = names.slice(0, 3).join(', ');
     return names.length > 3 ? `${shown} and ${names.length - 3} more` : shown;
 }
-function count(c: Category) {
-    if (c === 'appearance' || c === 'plugins' || !availableItems(c).length) return undefined;
-    if (c === 'connectors' && unavailable.value[c].length) return undefined;
-    return `${chosen.value[c].filter((id) => availableItems(c).some((i) => i.id === id)).length} of ${availableItems(c).length}`;
+/** The short value at the end of a What's included row. */
+function setupValue(c: Category) {
+    if (c === 'appearance') return themeName.value ?? summary(c);
+    if (c === 'plugins') {
+        const tools = included.value.filter((i) => i.key.startsWith('tools/')).length;
+        const plugins = availableItems('plugins').filter((i) => chosen.value.plugins.includes(i.id)).length;
+        return [plugins && plural(plugins, 'plugin'), tools && plural(tools, 'tool')].filter(Boolean).join(' · ') || 'None';
+    }
+    const count = availableItems(c).filter((item) => chosen.value[c].includes(item.id)).length;
+    return count ? String(count) : 'None';
 }
+const setupSummary = computed(() => setupRows.map((category) => {
+    const editable = pickerItems(category).length > 0;
+    const value = editable ? setupValue(category) : 'None';
+    return { category, label: rowLabel(category), editable, value, muted: value === 'None' || value === 'Blank' };
+}));
+const unavailableCount = computed(() => {
+    const n = unavailableCategories.reduce((sum, category) => sum + unavailable.value[category].length, 0);
+    return n === 1 ? '1 item' : `${n} items`;
+});
 // The form's error line is hidden behind the visual editor, so it speaks up there too.
 watch(error, (message) => {
     if (message && (expandedPreview.value || confirmingPublish.value || previewingPublish.value)) toast.add({ title: message, color: 'error', icon: 'i-lucide-circle-alert' });
@@ -463,13 +480,17 @@ const uploads = ref(0);
 function trackUpload(started: boolean) {
     uploads.value += started ? 1 : -1;
 }
-// The page is edited only in the visual editor; this card previews it at desktop width.
+// The dashboard preview uses a narrower canvas to make the hero readable in the available space.
+const publisherPreviewWidth = 640;
 const thumb = ref<HTMLElement>();
 const { width: thumbWidth } = useElementSize(thumb);
-const layoutNames = { classic: 'Banner', spotlight: 'Full image', compact: 'Simple' } as const;
-const pageSummary = computed(() => `${layoutNames[layout.value]} header · ${plural(page.value.sections.length, 'section')}`);
+const previewSurface = computed(() => {
+    const { pageColor, theme } = previewPage.value;
+    return pageColor ?? (theme === 'light' ? blankTheme.colors.surface : theme === 'dark' ? blankTheme.colors.dark?.surface : undefined);
+});
 const [DefineLink, LinkField] = createReusableTemplate();
 const [DefineIssues, PublishIssues] = createReusableTemplate<{ where: 'page' | 'editor' }>();
+const [DefineWarning, WarningContent] = createReusableTemplate<{ message: string }>();
 const [DefineImageMeter, ImageMeter] = createReusableTemplate();
 const megabytes = (bytes: number) => (bytes / 1_000_000).toFixed(1) + ' MB';
 // Small images read in KB, so a first icon never shows as "0.0 MB".
@@ -483,6 +504,11 @@ const slugLimit = computed(() => maxTemplateSlugLength - suffix.value.length);
 const finalSlug = computed(() => publishedSlug.value || slug.value.replace(/-$/, '') + suffix.value);
 const slugValid = computed(() => templateSlug.safeParse(finalSlug.value).success);
 const linkPrefix = computed(() => window.location.host + '/s/');
+const compactLinkPrefix = computed(() => {
+    const { host, hostname } = window.location;
+    const loopback = /^(localhost|127\.|\[::1\])/.test(hostname);
+    return loopback || host.length > 20 ? '/s/' : linkPrefix.value;
+});
 function editableSlug(value: string) {
     return suffix.value && value.endsWith(suffix.value) ? value.slice(0, -suffix.value.length) : value;
 }
@@ -585,7 +611,7 @@ const publishIssues = computed(() => {
         if (path[0] === 'secondary') message = 'Choose a section with content and add a label for the second header button.';
         else if (label === 'Image' || label === 'Header image' || label === 'Change workspace icon' || label === 'Highlight icon')
             message = `Choose a valid ${label.toLowerCase().replace('change workspace ', 'workspace ')}${location}, or remove it.`;
-        else if (issue.code === 'too_small' && label) message = `Add ${label === 'Page title' || label === 'Headline' ? 'a ' : 'the '}${label.toLowerCase()}${location}.`;
+        else if (issue.code === 'too_small' && label) message = `Add ${label === 'Page title' || label === 'Headline' ? 'a ' : 'the '}${label.toLowerCase()}${location}`;
         else if (issue.code === 'too_big' && issue.origin === 'string' && label)
             message = `Shorten ${label.toLowerCase()}${location} to ${issue.maximum} characters.`;
         else if (path[0] === 'sections' && issue.code === 'too_big')
@@ -738,21 +764,24 @@ async function unpublish() {
     <!-- Sticky action bars own the bottom edge, so it stays one height when scrolled to the end. -->
     <div :class="chatDraftId ? 'flex flex-col gap-2' : 'dashboard-page-frame flex flex-col gap-6'" :style="ready && !chatDraftId ? { paddingBottom: 0 } : undefined">
         <DefineLink>
-            <div class="flex gap-2">
-                <label
-                    class="template-link-field"
-                    :class="{
-                        'template-link-field--invalid': !slugValid,
-                        'template-link-field--disabled': !!publishedSlug,
-                    }"
-                >
-                    <span class="template-link-prefix" aria-hidden="true">{{ linkPrefix }}</span>
+            <!-- The address prefix and fixed ending frame the editable slug. -->
+            <div
+                class="template-link-field"
+                :class="{
+                    'template-link-field--invalid': !slugValid,
+                    'template-link-field--disabled': !!publishedSlug,
+                }"
+                :title="linkPrefix + finalSlug"
+            >
+                <label class="flex min-w-0 flex-1 cursor-text items-center self-stretch">
+                    <span class="template-link-prefix" aria-hidden="true">{{ compactLinkPrefix }}</span>
                     <input
                         ref="slugInput"
                         :value="publishedSlug || slug"
                         :disabled="!!publishedSlug || busy"
                         aria-label="Public link slug"
                         :aria-invalid="!slugValid"
+                        :aria-describedby="slugValid ? undefined : 'template-link-hint'"
                         autocapitalize="off"
                         autocomplete="off"
                         spellcheck="false"
@@ -764,27 +793,48 @@ async function unpublish() {
                         {{ slug.endsWith('-') ? suffix.slice(1) : suffix }}
                     </span>
                 </label>
-                <UButton v-if="publishedSlug" color="neutral" variant="outline" icon="i-lucide-copy" @click="copyLink()">
-                    Copy link
-                </UButton>
+                <UButton
+                    v-if="publishedSlug"
+                    size="sm"
+                    color="neutral"
+                    variant="ghost"
+                    icon="i-lucide-copy"
+                    class="-me-2 shrink-0 text-muted hover:text-highlighted"
+                    aria-label="Copy link"
+                    title="Copy link"
+                    @click="copyLink()"
+                />
             </div>
-            <p v-if="!publishedSlug" class="text-[13px] text-muted">
+            <p v-if="!slugValid" id="template-link-hint" class="mt-1.5 text-[13px] text-error">
                 Use up to {{ slugLimit }} letters, numbers and single dashes{{ suffix ? ' before the fixed ending' : '' }}.
             </p>
-            <p v-else-if="!chatDraftId" class="text-[13px] text-muted">
-                Live links can't change, so links you've shared keep working.
-                <UButton type="button" color="neutral" variant="link" size="sm" class="p-0 align-baseline font-medium text-highlighted" :disabled="busy" @click="unpublishAction = 'change-link'">
-                    Change link…
-                </UButton>
-            </p>
         </DefineLink>
+        <DefineWarning v-slot="{ message }">
+            <UIcon name="i-lucide-triangle-alert" class="template-publisher-warning-icon size-4 shrink-0" aria-hidden="true" />
+            <span class="min-w-0 flex-1 text-start wrap-anywhere">{{ message }}</span>
+            <span class="flex shrink-0 items-center gap-1 font-medium" aria-hidden="true">
+                Review <UIcon name="i-lucide-chevron-right" class="size-3.5" />
+            </span>
+        </DefineWarning>
         <DefineIssues v-slot="{ where }">
+            <button
+                v-if="where === 'page' && !chatDraftId && publishIssues.length === 1"
+                type="button"
+                class="template-notice template-publisher-warning"
+                @click="publishIssues[0]?.jump()"
+            >
+                <WarningContent :message="publishIssues[0]!.message" />
+            </button>
             <UPopover
-                v-if="publishIssues.length"
+                v-else-if="publishIssues.length"
                 v-model:open="issuesOpen[where]"
                 :content="{ align: 'end', side: where === 'page' ? 'top' : 'bottom', sideOffset: 8 }"
             >
+                <button v-if="where === 'page' && !chatDraftId" type="button" class="template-notice template-publisher-warning">
+                    <WarningContent :message="issueCount" />
+                </button>
                 <UButton
+                    v-else
                     :size="where === 'editor' ? 'sm' : 'md'"
                     color="warning"
                     variant="soft"
@@ -857,7 +907,7 @@ async function unpublish() {
         </div>
         <template v-else-if="ready">
             <UAlert
-                v-if="hasUnavailable && !picker"
+                v-if="hasUnavailable && chatDraftId"
                 color="warning"
                 variant="subtle"
                 icon="i-lucide-triangle-alert"
@@ -919,117 +969,148 @@ async function unpublish() {
                 @change="updateSelection(picker!, $event)"
                 @done="picker = null"
             />
-            <template v-else>
-                <p class="dashboard-list-footnote">
-                    Turn this workspace into a link others can start from. Pick what comes with it, then design
-                    the page people see before they sign up.
-                </p>
-                <UAlert
-                    v-if="restoredDraft"
-                    color="neutral"
-                    variant="subtle"
-                    icon="i-lucide-history"
-                    title="Restored your unpublished changes"
-                    :description="'Saved on this device ' + new Date(restoredDraft).toLocaleString() + '.'"
-                    :actions="[{ label: 'Discard changes', color: 'neutral', variant: 'outline', onClick: discardDraft }]"
-                />
-                <section class="dashboard-list-group" aria-labelledby="template-includes-heading">
-                    <h3 id="template-includes-heading" class="dashboard-list-heading">What’s included</h3>
-                    <div class="dashboard-list">
-                        <DashboardListRow
-                            v-for="c in setupRows"
-                            :key="c"
-                            :icon="categoryIcons[c]"
-                            :label="rowLabel(c)"
-                            :description="categoryDescriptions[c]"
-                            :value="count(c)"
-                            :static="!pickerItems(c).length"
-                            :class="{ 'opacity-60': !pickerItems(c).length }"
-                            @click="pickerItems(c).length && (picker = c)"
-                        >
-                            <span class="template-row-summary">{{ summary(c) }}</span>
-                        </DashboardListRow>
+            <div v-else class="template-publisher">
+                <Teleport v-if="restoredDraft && templateHeader" :to="templateHeader">
+                    <div class="flex flex-wrap items-center justify-end gap-x-2 text-xs text-muted">
+                        <UIcon name="i-lucide-history" class="size-3.5 shrink-0" aria-hidden="true" />
+                        <span :title="'Saved on this device ' + new Date(restoredDraft).toLocaleString()">Unpublished changes restored</span>
+                        <UButton color="neutral" variant="ghost" size="xs" class="text-muted hover:text-highlighted" @click="discardDraft">Discard</UButton>
                     </div>
-                    <p class="dashboard-list-footnote">
-                        Chats, documents, files and credentials are never shared.
-                    </p>
-                </section>
-                <section class="dashboard-list-group" aria-labelledby="template-page-heading">
-                    <h3 id="template-page-heading" class="dashboard-list-heading">Page</h3>
-                    <div class="dashboard-list">
-                        <!-- Decorative: the Edit page button below is the control. -->
-                        <div ref="thumb" class="template-thumb" aria-hidden="true" @click="expandedPreview = true">
-                            <div class="template-thumb-page" inert :style="{ transform: `scale(${thumbWidth / 1280})` }">
-                                <TemplateLanding :page="previewPage" preview />
+                </Teleport>
+                <div class="template-publisher-grid">
+                    <section class="template-publisher-page" aria-labelledby="template-page-heading">
+                        <!-- Decorative: the Edit page button is the control. -->
+                        <div class="template-preview-stage" aria-hidden="true" @click="expandedPreview = true">
+                            <div ref="thumb" class="template-thumb" :style="{ '--template-preview-surface': previewSurface }">
+                                <div
+                                    class="template-thumb-page"
+                                    inert
+                                    :style="{ width: publisherPreviewWidth + 'px', transform: `scale(${thumbWidth / publisherPreviewWidth})` }"
+                                >
+                                    <TemplateLanding :page="previewPage" preview />
+                                </div>
                             </div>
                         </div>
-                        <div class="template-row">
-                            <span class="min-w-0">
-                                <span class="block truncate text-sm font-medium">{{ page.title || 'Untitled page' }}</span>
-                                <span class="block text-[13px] text-muted">{{ pageSummary }}</span>
-                            </span>
-                            <UButton icon="i-lucide-pen-line" color="neutral" variant="outline" @click="expandedPreview = true">
-                                Edit page
+                        <div class="flex items-center justify-between gap-3">
+                            <p id="template-page-heading" class="text-sm font-medium text-muted">Template preview</p>
+                            <UButton
+                                icon="i-lucide-pen-line"
+                                color="neutral"
+                                variant="outline"
+                                class="template-edit-button shrink-0"
+                                aria-label="Edit page"
+                                :ui="{ leadingIcon: 'size-4!' }"
+                                @click="expandedPreview = true"
+                            >
+                                <span class="template-edit-label">Edit page</span>
                             </UButton>
                         </div>
-                    </div>
-                    <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
-                        <p class="dashboard-list-footnote">
-                            Edit text, images and colours right on the page. Unpublished changes are saved in this browser only.
-                        </p>
-                        <span class="px-[18px] max-sm:px-3.5"><ImageMeter /></span>
-                    </div>
-                </section>
-                <section class="dashboard-list-group scroll-mb-20" aria-labelledby="template-link-heading">
-                    <h3 id="template-link-heading" class="dashboard-list-heading">Link</h3>
-                    <div class="dashboard-list">
-                        <div class="dashboard-list-body gap-2">
-                            <LinkField />
-                        </div>
-                        <div v-if="publishedSlug" class="template-row">
-                            <p class="flex min-w-0 flex-1 items-baseline max-sm:basis-full gap-2 text-[13px] text-muted">
-                                <span class="size-2 shrink-0 translate-y-[-1px] rounded-full bg-success" aria-hidden="true" />
+                    </section>
+                    <div class="template-publisher-side">
+                        <section aria-labelledby="template-includes-heading">
+                            <h3 id="template-includes-heading" class="template-publisher-heading">What’s included</h3>
+                            <ul class="template-setup">
+                                <li v-for="row in setupSummary" :key="row.category">
+                                    <button
+                                        v-if="row.editable"
+                                        type="button"
+                                        class="template-setup-row"
+                                        :title="summary(row.category)"
+                                        @click="picker = row.category"
+                                    >
+                                        <span class="min-w-0 truncate">{{ row.label }}</span>
+                                        <span
+                                            class="template-setup-value"
+                                            :class="{ 'template-setup-value--empty': row.muted }"
+                                        >{{ row.value }}</span>
+                                        <UIcon name="i-lucide-chevron-right" class="template-setup-chevron size-4 shrink-0" aria-hidden="true" />
+                                    </button>
+                                    <div v-else class="template-setup-row">
+                                        <span class="min-w-0 truncate">{{ row.label }}</span>
+                                        <span class="template-setup-value template-setup-value--empty">None</span>
+                                    </div>
+                                </li>
+                            </ul>
+                            <p
+                                v-if="hasUnavailable"
+                                class="template-notice"
+                                role="group"
+                                aria-label="Unavailable items"
+                                :title="unavailableSummary"
+                            >
+                                <UIcon name="i-lucide-triangle-alert" class="size-4 shrink-0 text-warning" aria-hidden="true" />
+                                <span class="min-w-0 flex-1">{{ unavailableCount }} not installed here</span>
+                                <UButton
+                                    ref="removeUnavailableButton"
+                                    type="button"
+                                    variant="link"
+                                    color="neutral"
+                                    class="template-notice-action p-0"
+                                    @click="removeUnavailable"
+                                >
+                                    Remove
+                                </UButton>
+                            </p>
+                            <p class="mt-4 flex items-start gap-2 text-xs leading-relaxed text-muted">
+                                <UIcon name="i-lucide-lock" class="mt-px size-3.5 shrink-0" aria-hidden="true" />
+                                <span>Chats, files, and credentials stay private.</span>
+                            </p>
+                        </section>
+                        <section class="mt-2 scroll-mb-24" aria-labelledby="template-link-heading">
+                            <div class="mb-3 flex items-center justify-between gap-2">
+                                <h3 id="template-link-heading" class="template-publisher-heading">Public link</h3>
+                                <UDropdownMenu
+                                    v-if="publishedSlug"
+                                    :items="[
+                                        { label: 'Change link…', icon: 'i-lucide-link-2', disabled: busy, onSelect: () => { unpublishAction = 'change-link'; } },
+                                        { label: 'Unpublish…', icon: 'i-lucide-globe-lock', color: 'error', disabled: busy, onSelect: () => { unpublishAction = 'unpublish'; } },
+                                    ]"
+                                    :content="{ align: 'end' }"
+                                >
+                                    <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-ellipsis" aria-label="Link options" />
+                                </UDropdownMenu>
+                                <span v-else class="text-xs text-muted">Not published</span>
+                            </div>
+                            <p v-if="publishedSlug" class="mb-2 flex items-center gap-2 text-[13px] text-muted" :title="funnelDetail">
+                                <span class="size-2 shrink-0 rounded-full bg-success" aria-hidden="true" />
                                 <span><span class="font-medium text-highlighted">Live</span> · {{ funnel }}</span>
                             </p>
-                            <div class="flex gap-1">
+                            <LinkField />
+                            <div v-if="publishedSlug" class="mt-1.5 flex flex-wrap gap-1">
                                 <UButton
                                     size="sm"
                                     color="neutral"
                                     variant="ghost"
+                                    class="-ms-2.5"
                                     trailing-icon="i-lucide-external-link"
                                     :to="'/s/' + publishedSlug"
                                     target="_blank"
-                                    >Open page</UButton
                                 >
-                                <UButton size="sm" color="neutral" variant="outline" icon="i-lucide-share-2" @click="openSharing()">
+                                    Open page
+                                </UButton>
+                                <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-share-2" @click="openSharing()">
                                     Share
                                 </UButton>
                             </div>
+                        </section>
+                        <div class="template-publisher-actions">
+                            <PublishIssues where="page" />
+                            <UButton
+                                block
+                                size="lg"
+                                :color="publishIssues.length ? 'neutral' : 'primary'"
+                                :variant="publishIssues.length ? 'soft' : 'solid'"
+                                :class="publishIssues.length ? 'template-publish-blocked' : 'template-publish-ready'"
+                                :loading="busy"
+                                :disabled="uploads > 0 || publishIssues.length > 0"
+                                @click="requestPublish"
+                            >
+                                {{ publishedSlug ? 'Update page' : 'Publish' }}
+                            </UButton>
                         </div>
                     </div>
-                </section>
-                <footer
-                    class="sticky bottom-0 z-10 -mx-1 flex items-center justify-between gap-3 border-t border-default bg-(--md-surface) px-1 py-4"
-                >
-                    <span class="flex min-w-0 items-center gap-2 text-sm text-muted">
-                        <span
-                            class="size-2 shrink-0 rounded-full"
-                            :class="publishedSlug ? 'bg-success' : 'bg-accented'"
-                            aria-hidden="true"
-                        />
-                        <span class="truncate">{{ publishedSlug ? 'Published' : 'Not published yet' }}</span>
-                    </span>
-                    <div class="flex shrink-0 items-center gap-2">
-                        <PublishIssues where="page" />
-                        <UButton v-if="publishedSlug" color="error" variant="ghost" :disabled="busy" @click="unpublishAction = 'unpublish'">
-                            Unpublish
-                        </UButton>
-                        <UButton :loading="busy" :disabled="uploads > 0" @click="requestPublish">
-                            {{ publishedSlug ? 'Update page' : 'Publish' }}
-                        </UButton>
-                    </div>
-                </footer>
-            </template>
+                </div>
+            </div>
             <TemplatePreview
                 v-model:open="expandedPreview"
                 v-model:mode="previewMode"
@@ -1171,8 +1252,9 @@ async function unpublish() {
     padding-inline: 12px;
     font-size: 14px;
     background: var(--ui-bg);
-    border: var(--md-border-width, 1px) solid var(--ui-border-accented);
+    border: var(--md-border-width, 1px) solid var(--ui-border);
     border-radius: var(--md-border-radius-small, var(--md-border-radius));
+    box-shadow: var(--app-elevation-low, 0 1px 2px rgb(0 0 0 / 4%));
     cursor: text;
     transition:
         border-color var(--app-motion-duration-fast, 100ms) var(--app-motion-easing-standard, var(--ease-out)),
@@ -1195,16 +1277,17 @@ async function unpublish() {
 
 .template-link-field--disabled {
     background: var(--ui-bg-muted);
-    cursor: not-allowed;
+    box-shadow: none;
+    cursor: default;
+}
+
+.template-link-field--disabled label {
+    cursor: default;
 }
 
 .template-link-prefix {
-    flex-shrink: 1;
-    min-width: 0;
-    max-width: 60%;
-    overflow: hidden;
+    flex-shrink: 0;
     color: var(--ui-text-muted);
-    text-overflow: ellipsis;
     white-space: nowrap;
     user-select: none;
 }
@@ -1219,14 +1302,20 @@ async function unpublish() {
     border: 0;
     outline: none;
     font: inherit;
+    text-overflow: ellipsis;
     /* The field draws the focus ring. Themes add a layered !important ring to
        modal inputs; clipping hides it without a specificity fight. */
     clip-path: inset(0);
 }
 
+.template-link-input:focus {
+    text-overflow: clip;
+}
+
 .template-link-input:disabled {
-    color: var(--ui-text-toned);
-    cursor: not-allowed;
+    flex: 1 1 auto;
+    color: var(--ui-text-highlighted);
+    cursor: default;
 }
 
 /* Keeps iOS from zooming into the field. */
@@ -1237,13 +1326,250 @@ async function unpublish() {
     }
 }
 
-/* The current choice, under the row's plain-language description. */
-.template-row-summary {
-    color: var(--md-on-surface);
+/*
+ * The publisher: the real page preview beside what's included, the public link and
+ * the one publishing action. It follows the dashboard's own width, not the window's.
+ */
+.dashboard-page-frame:has(> .template-publisher) {
+    min-height: 100%;
+}
+
+.template-publisher {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    container-type: inline-size;
+}
+
+.template-publisher-grid {
+    display: grid;
+    flex: 1;
+    width: 100%;
+    gap: 24px;
+}
+
+.template-publisher-page {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    min-width: 0;
+}
+
+.template-publisher-side {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+    min-width: 0;
+}
+
+.template-publisher-side .template-publisher-heading {
+    color: var(--ui-text-muted);
     font-size: 13px;
     font-weight: 500;
-    line-height: 19px;
-    overflow-wrap: anywhere;
+    line-height: 18px;
+}
+
+.template-setup {
+    margin-block-start: 8px;
+    padding: 2px 6px;
+    border: var(--md-border-width, 1px) solid var(--ui-border);
+    border-radius: var(--md-border-radius-large, var(--md-border-radius));
+    background: color-mix(in srgb, var(--ui-bg-muted) 44%, var(--ui-bg));
+}
+
+.template-setup > li + li {
+    border-top: var(--md-border-width, 1px) solid var(--ui-border);
+}
+
+.template-setup-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    width: 100%;
+    min-height: 37px;
+    padding: 6px 8px;
+    color: var(--ui-text-toned);
+    font-size: 14px;
+    font-weight: 400;
+    text-align: start;
+    border-radius: var(--md-border-radius-small, 6px);
+    transition: background-color var(--app-motion-duration-fast, 100ms) var(--app-motion-easing-standard, ease);
+}
+
+button.template-setup-row:hover {
+    background: var(--md-surface-hover, var(--ui-bg-elevated));
+}
+
+.template-setup-row:focus-visible {
+    outline: var(--app-focus-ring-width, 2px) solid var(--md-focus-ring, var(--ui-primary));
+    outline-offset: -2px;
+}
+
+.template-setup-value {
+    flex-shrink: 0;
+    margin-inline-start: auto;
+    max-width: 60%;
+    overflow: hidden;
+    color: var(--ui-text-highlighted);
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.template-setup-value--empty,
+.template-setup-chevron {
+    color: var(--ui-text-muted);
+}
+
+.template-setup-value--empty {
+    font-weight: inherit;
+}
+
+.template-setup-row:not(button)::after {
+    flex: 0 0 16px;
+    content: '';
+}
+
+.template-setup-chevron {
+    transition: translate var(--app-motion-duration-fast, 100ms) var(--app-motion-easing-standard, ease);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .template-setup-row:hover .template-setup-chevron {
+        translate: 2px;
+    }
+
+    .template-setup-row:hover .template-setup-chevron:dir(rtl) {
+        translate: -2px;
+    }
+}
+
+/* A quiet, specific warning or notice: icon, a few words, one action. */
+.template-notice {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 32px;
+    color: var(--ui-text);
+    font-size: 13px;
+}
+
+.template-notice-action {
+    flex-shrink: 0;
+    color: var(--ui-text-highlighted);
+    font-size: 13px;
+    font-weight: 600;
+}
+
+button.template-notice:focus-visible,
+.template-notice-action:focus-visible {
+    outline: var(--app-focus-ring-width, 2px) solid var(--md-focus-ring, var(--ui-primary));
+    outline-offset: 2px;
+    border-radius: 2px;
+}
+
+.template-publisher-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-block-start: auto;
+}
+
+.template-publisher-warning {
+    width: 100%;
+    padding: 8px 10px;
+    border: var(--md-border-width, 1px) solid color-mix(in srgb, var(--color-amber-400) 35%, var(--ui-bg));
+    border-radius: var(--md-border-radius, var(--ui-radius));
+    background: color-mix(in srgb, var(--color-amber-400) 10%, var(--ui-bg));
+}
+
+.template-publisher-warning-icon {
+    color: var(--color-amber-600);
+}
+
+.template-publish-blocked:disabled {
+    background: var(--ui-bg-muted);
+    color: var(--ui-text-dimmed);
+    opacity: 1;
+}
+
+html[data-theme="blank"] .template-publish-ready {
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 14%);
+    background: color-mix(in srgb, var(--blank-brand-accent) 75%, black);
+    color: white;
+}
+
+html[data-theme="blank"] .template-publish-ready:enabled:hover {
+    background: color-mix(in srgb, var(--blank-brand-accent) 65%, black);
+}
+
+.template-preview-stage {
+    position: relative;
+    flex: 1;
+    min-height: 250px;
+    border-radius: var(--md-border-radius-large, var(--md-border-radius));
+    background: var(--ui-bg-muted);
+    box-shadow: inset 0 0 0 var(--md-border-width, 1px) var(--ui-border);
+    cursor: pointer;
+}
+
+.template-preview-stage .template-thumb {
+    position: absolute;
+    inset: clamp(12px, 3cqi, 24px);
+    aspect-ratio: auto;
+    border: var(--md-border-width, 1px) solid var(--ui-border);
+    border-radius: var(--md-border-radius, var(--ui-radius));
+    background: var(--template-preview-surface, var(--ui-bg));
+    box-shadow: var(--app-elevation-medium, 0 2px 8px rgb(0 0 0 / 12%));
+}
+
+.template-preview-stage .template-thumb::after {
+    position: absolute;
+    inset: auto 0 0;
+    height: 32px;
+    background: linear-gradient(to bottom, transparent, var(--template-preview-surface, var(--ui-bg)));
+    pointer-events: none;
+    content: '';
+}
+
+/* Phones and narrow dashboards: a shallow preview, an icon edit button and a pinned action. */
+@container (max-width: 599px) {
+    .template-preview-stage {
+        min-height: 0;
+        aspect-ratio: 4 / 3;
+    }
+
+    button.template-setup-row {
+        min-height: 44px;
+    }
+
+    .template-edit-label {
+        display: none;
+    }
+
+    /* Its sections join the grid so the action can stay pinned over the whole page. */
+    .template-publisher-side {
+        display: contents;
+    }
+
+    .template-publisher-actions {
+        position: sticky;
+        bottom: 0;
+        z-index: 10;
+        padding-block: 12px;
+        background: var(--md-surface);
+        border-top: var(--md-border-width, 1px) solid var(--md-border-color);
+    }
+}
+
+@container (min-width: 600px) {
+    .template-publisher-grid {
+        grid-template-columns: minmax(0, 7fr) minmax(240px, 5fr);
+        gap: clamp(24px, 4cqi, 44px);
+        padding-bottom: 40px;
+    }
 }
 
 .template-issue {
@@ -1280,7 +1606,8 @@ async function unpublish() {
     overflow: hidden;
     cursor: pointer;
 }
-/* Rendered at desktop width and scaled to the card, so it matches the published page. */
+
+/* Scaled to fit the card without changing the landing page's typography. */
 .template-thumb-page {
     width: 1280px;
     transform-origin: top left;

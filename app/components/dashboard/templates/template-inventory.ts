@@ -79,6 +79,10 @@ export async function appearanceStyle(theme: ThemePlugin, palette: Appearance, m
     }
     for (const [key, color] of Object.entries(palette[mode]))
         style[COLOR_TOKEN_REGISTRY[key as RegisteredColorToken]] = color;
+    // Resolve the sidebar against the preview palette instead of inheriting the app's computed color.
+    const backgrounds = compiled?.backgrounds;
+    const darkSidebarColor = mode === 'dark' ? backgrounds?.dark?.sidebar?.color : undefined;
+    style['--app-sidebar-bg-color'] = (darkSidebarColor ?? backgrounds?.sidebar?.color) || 'initial';
     return style;
 }
 

@@ -777,7 +777,7 @@ const [DefineItemTools, ItemTools] = createReusableTemplate<{ what: string; inde
                     </UButton>
                     <p class="text-sm text-muted">
                         Already have an account?
-                        <UButton variant="link" class="p-0" @click="!preview && emit('signIn')">Sign in</UButton>
+                        <UButton color="neutral" variant="link" class="p-0 text-highlighted hover:underline" @click="!preview && emit('signIn')">Sign in</UButton>
                     </p>
                 </slot>
                 <UButton v-if="page.secondary && sections.some(({ s }) => s.id === page.secondary?.target)" as="a" :href="'#section-' + page.secondary.target" block size="xl" variant="outline" @click="jumpToSection">{{ page.secondary.label }}</UButton>
