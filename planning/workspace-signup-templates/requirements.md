@@ -2,7 +2,7 @@
 
 ## Introduction
 
-A site admin can build an official industry template in the admin dashboard. A workspace owner can publish a template from their own workspace and use its public link to refer customers. Both links open the same onboarding experience.
+Workspace owners and site admins publish directly from a configured workspace. Each share link opens a public landing page the publisher can personalize for their audience.
 
 ## Context
 
@@ -23,9 +23,12 @@ Cash payouts, an AI token wallet, a public template directory, and auth provider
 
 ### R1. Create and publish
 
-- R1.AC1 — WHEN an admin opens **Admin → Workspace templates**, THEN they can create or edit an official template, optionally start from an accessible workspace, preview it, and copy its short link.
+- R1.AC1 — WHEN a site admin publishes from a workspace they manage, THEN the same editor offers an official short link. Site administration manages official slugs, approved theme packages and moderation.
 - R1.AC2 — WHEN an owner chooses **Share as template** in their workspace, THEN they can name, preview, publish and unpublish their community link. Site admins can disable a link.
-- R1.AC3 — WHEN publishing, THEN the snapshot contains only approved plugin selections, Blank theme colors for light and dark modes, and prompt titles and text explicitly selected for sharing. The preview shows every included prompt in full. Chats, documents, files, members, credentials and plugin settings are excluded.
+- R1.AC3 — WHEN reviewing a template, THEN owners can select plugins, tools, eligible connector presets, appearance and individual system prompts. The publisher can review the full selected prompt text. Credentials, private connector endpoints, account permissions and workspace content stay private.
+
+- R1.AC4 — WHEN composing the public page, THEN the publisher can upload a public cover, set the title, public byline, one-line benefit and optional short introduction, and choose which included capabilities to feature first. Each featured item starts with an editable plain-language description.
+- R1.AC5 — WHEN the publisher previews the page, THEN they see the visitor layout at phone and desktop widths. Publishing updates the setup and its landing page together at the same link.
 
 ### R2. Open the right workspace
 
@@ -35,7 +38,7 @@ Cash payouts, an AI token wallet, a public template directory, and auth provider
 
 ### R3. Deliver an independent copy
 
-- R3.AC1 — WHEN setup completes, THEN approved tools are enabled, the workspace uses the published colors, and selected system prompts are editable in the picker.
+- R3.AC1 — WHEN setup completes, THEN selected approved plugins and tools are available, the workspace uses its approved base theme and supported appearance settings, and selected system prompts are editable. Credentialed connectors prompt each recipient to connect their own account.
 - R3.AC2 — WHEN setup resumes, THEN it preserves edits and deletions. Republishing changes future copies only. A plugin losing approval produces a repair detail and the rest of the workspace remains usable.
 
 ### R4. Attribute referrals and optionally reward them
