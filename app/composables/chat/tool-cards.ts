@@ -14,7 +14,7 @@ import type {
 } from '~~/shared/plugins/runtime-descriptor';
 export type { ToolCardPresentation } from '@or3/plugin-sdk/cards';
 export type ToolCardSource =
-    | { readonly kind: 'page'; readonly module: ToolCardModule }
+    | { readonly kind: 'page'; readonly module: ToolCardModule; readonly readSavedResult?: true }
     | { readonly kind: 'unsupported'; readonly code: 'runtime-unsupported' }
     | {
           readonly kind: 'frame';

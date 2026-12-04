@@ -22,6 +22,7 @@ import {
 } from "~/utils/chat/tool-card-context";
 import { readToolCardTheme } from "~/utils/chat/tool-card-theme";
 import { utf8Bytes, readToolCardStates } from "~~/shared/chat/tool-card-data";
+import { matchesToolResultStorage, parseToolResultArtifact, readToolResultStorage } from "~~/shared/chat/tool-result-artifact";
 import type { ToolCallInfo } from "~/utils/chat/uiMessages";
 import { useHooks } from "~/core/hooks/useHooks";
 import ToolCallIndicator from "../ToolCallIndicator.vue";
@@ -241,6 +242,25 @@ const live = createToolCardContext({
   openLink,
   onError: () => fail("mount-error"),
 });
+const savedResult = ref<{ reference: string; value: string }>();
+const readSavedResult = computed(() => props.binding.source.kind === "page" && props.binding.source.readSavedResult === true);
+watch([near, readSavedResult, () => props.call.result, () => props.call.id], ([loaded, enabled, reference, callId], _, onCleanup) => {
+  savedResult.value = undefined;
+  if (!loaded || !enabled || !reference || !callId || !scope.sourceThreadId) return;
+  if (parseToolResultArtifact(reference)?.threadId !== scope.sourceThreadId) return;
+  const identity = { threadId: scope.sourceThreadId, parentAssistantId: props.message.id, callId };
+  // Storage may synchronize after the assistant row that references it.
+  const subscription = liveQuery(() => readToolResultStorage(reference, id => scope.db.kv.get(id)).catch(() => undefined))
+    .subscribe({
+      next(value) {
+        if (!workspaceCurrent() || live.card.signal.aborted) return;
+        savedResult.value = value !== undefined && matchesToolResultStorage(reference, value, identity)
+          ? { reference, value } : undefined;
+      },
+      error() { savedResult.value = undefined; },
+    });
+  onCleanup(() => subscription.unsubscribe());
+}, { immediate: true });
 // History refreshes can replace a call without changing its card snapshot.
 // Watch the context's fields so unrelated text saves do not reparse its data.
 watch(
@@ -249,9 +269,13 @@ watch(
     () => props.call.args,
     () => props.call.result,
     () => props.call.error,
+    savedResult,
     theme,
   ],
-  () => live.update(props.call, theme.value),
+  () => {
+    const saved = savedResult.value;
+    live.update(saved && saved.reference === props.call.result ? { ...props.call, result: saved.value } : props.call, theme.value);
+  },
 );
 let lazyObserver: IntersectionObserver | undefined;
 let visibilityObserver: IntersectionObserver | undefined;

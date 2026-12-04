@@ -16,7 +16,8 @@ function assertFilesAvailable(scope: WorkspaceOperationScope) {
     if (!workspaceFilesAvailable()) throw new Error('Saved workspace files are unavailable.');
 }
 
-async function savedFile(scope: WorkspaceOperationScope, id: string): Promise<WorkspaceFile | null> {
+export async function readPortableWorkspaceFile(scope: WorkspaceOperationScope, id: string): Promise<WorkspaceFile | null> {
+    assertFilesAvailable(scope);
     const post = await scope.db.posts.get(id);
     scope.assertCurrent();
     if (!post || post.postType !== FILE_CATALOG_POST_TYPE || !isVisibleWorkspaceItem(post)) return null;
@@ -62,7 +63,7 @@ export async function readPortableWorkspaceFiles(scope: WorkspaceOperationScope,
         || refs.some(id => typeof id !== 'string' || !id.trim() || id.length > 200)) {
         throw new Error('Provide valid saved file IDs from this workspace.');
     }
-    const candidates = await Promise.all(refs.map(id => savedFile(scope, id)));
+    const candidates = await Promise.all(refs.map(id => readPortableWorkspaceFile(scope, id)));
     const metadata = candidates.map(file => {
         if (!file || !acceptsPortableFile(operation, file)) throw new Error('A saved file is unavailable or has an unsupported type.');
         return file;
@@ -72,7 +73,7 @@ export async function readPortableWorkspaceFiles(scope: WorkspaceOperationScope,
     for (const item of metadata) {
         assertFilesAvailable(scope);
         const blob = await getFileBlob(item.hash, scope.db, { localOnly: navigator.onLine === false });
-        const current = await savedFile(scope, item.id);
+        const current = await readPortableWorkspaceFile(scope, item.id);
         assertFilesAvailable(scope);
         if (!blob) throw new Error(`The original for ${item.name} is unavailable. Connect and try again.`);
         if (!current || current.hash !== item.hash || current.size !== item.size || blob.size !== item.size) {
