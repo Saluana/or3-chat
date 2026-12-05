@@ -81,7 +81,12 @@ docker run --rm --network none --entrypoint /nodejs/bin/node "$IMAGE_TAG" -e '
 '
 image_id=$(docker inspect --type image --format '{{.Id}}' "$IMAGE_TAG")
 docker save "$IMAGE_TAG" -o "$root/candidate.tar"
-trivy image --input "$root/candidate.tar" --scanners vuln --severity HIGH,CRITICAL --exit-code 1 --timeout 10m --format json --output "$root/scan.json"
+if ! trivy image --input "$root/candidate.tar" --scanners vuln --severity HIGH,CRITICAL --exit-code 1 --timeout 10m --format json --output "$root/scan.json"; then
+  if [ -s "$root/scan.json" ]; then
+    jq -r '.Results[]? | .Target as $target | .Vulnerabilities[]? | [$target, .VulnerabilityID, .Severity, .PkgName, .InstalledVersion, (.FixedVersion // "")] | @tsv' "$root/scan.json"
+  fi
+  exit 1
+fi
 archive_sha=$(sha256sum "$root/candidate.tar" | cut -d' ' -f1)
 gzip -1c "$root/candidate.tar" | openssl cms -encrypt -binary -stream -outform DER -aes-256-gcm \
   -out "$DATA/staging-candidate.cms" .github/staging-1127/recipient.pem
