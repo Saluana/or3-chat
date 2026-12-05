@@ -148,7 +148,7 @@ Stalled verification and commit-marker calls retry individually without
 re-uploading the blob. If a marker was written but its response was lost, the
 existing conditional-write replay verifies the stored marker. Direct browser
 transfer timeouts are unchanged; storage-host latency can still occur.
-The pinned `or3-provider-s3@0.0.16` package includes this timeout and retry behavior.
+The pinned `or3-provider-s3@0.0.17` package includes this timeout and retry behavior.
 
 OR3 client flow:
 

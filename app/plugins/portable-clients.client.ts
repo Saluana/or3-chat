@@ -15,8 +15,8 @@
  *   package, which would spend the budget before anyone used the plugin.
  * - A source whose descriptor key changes is stopped and replaced; a source
  *   that stops being enabled is stopped and removed.
- * - A dashboard page is registered per available source and removed on
- *   teardown; the page renders what the plugin renders.
+ * - A portable app appears in the plugin library. Its workspace must grant
+ *   ui.dashboard.register for it to also contribute a dashboard page.
  *
  * Constraints:
  * - Client only, and only when SSR auth and the plugin runtime loader are on.
@@ -31,7 +31,6 @@ import type { PackageV2PluginDescriptor } from '~~/shared/plugins/runtime-descri
 import { buildPluginPackageAssetUrl } from '~~/shared/plugins/module-v2-loader';
 import {
     registerDashboardPlugin,
-    unregisterDashboardPlugin,
     type DashboardPluginPage,
 } from '~/composables/dashboard/useDashboardPlugins';
 import { getWorkspacePluginCoordinator } from '~/composables/plugins/workspace-plugin-coordinator';
@@ -176,7 +175,6 @@ export default defineNuxtPlugin(async () => {
         surfaceDisposers.get(pluginId)?.();
         surfaceDisposers.delete(pluginId);
         registeredPages.delete(pluginId);
-        unregisterDashboardPlugin(`${DASHBOARD_PLUGIN_PREFIX}${pluginId}`);
         removePortableClientSource(pluginId, preserveDrafts);
         clearPortableSurfaceRegistrations(pluginId);
         await deactivatePortableClient(pluginId);
@@ -256,9 +254,28 @@ export default defineNuxtPlugin(async () => {
                     }
                 },
             });
+            const dashboard = descriptor.effectiveGrants.includes('ui.dashboard.register')
+                ? registerDashboardPlugin({
+                      id: `${DASHBOARD_PLUGIN_PREFIX}${pluginId}`,
+                      icon: packageIconName(descriptor, 'i-lucide-puzzle'),
+                      ...(image ? { image } : {}),
+                      label: descriptor.name,
+                      ...(descriptor.description === undefined
+                          ? {}
+                          : { description: descriptor.description }),
+                      pluginId,
+                      pages: [createSurfacePage(descriptor)],
+                  })
+                : undefined;
             let disposeTools = () => {};
             let disposed = false;
-            surfaceDisposers.set(pluginId, () => { disposed = true; disposeTools(); sidebar(); pane.dispose(); });
+            surfaceDisposers.set(pluginId, () => {
+                disposed = true;
+                disposeTools();
+                sidebar();
+                pane.dispose();
+                dashboard?.dispose();
+            });
             // Pane and sidebar registration above are synchronous host calls: when
             // they return, the surfaces settled for this descriptor. Tools
             // discovery is asynchronous and optional, so its outcome is reported
@@ -304,17 +321,6 @@ export default defineNuxtPlugin(async () => {
                     });
                 });
             }
-            registerDashboardPlugin({
-                id: `${DASHBOARD_PLUGIN_PREFIX}${pluginId}`,
-                icon: packageIconName(descriptor, 'i-lucide-puzzle'),
-                ...(image ? { image } : {}),
-                label: descriptor.name,
-                ...(descriptor.description === undefined
-                    ? {}
-                    : { description: descriptor.description }),
-                pluginId,
-                pages: [createSurfacePage(descriptor)],
-            });
         }
     };
 

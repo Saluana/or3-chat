@@ -1,9 +1,9 @@
 # Deployment and Operations Guide
 
 Operational runbook for OR3 Cloud SSR deployments. For the managed profile,
-the current backup inspection profile uses SQLite `0.0.33` and filesystem `0.0.18`.
-It accepts the current complete history through `037_workspace_members_by_user`
-and earlier complete histories ending at 024, 026, 028, 029, 031, 032, 033, or 036. An incomplete or
+the current backup inspection profile uses SQLite `0.0.34` and filesystem `0.0.19`.
+It accepts the current complete history through `038_workspace_templates`
+and earlier complete histories ending at 024, 026, 028, 029, 031, 032, 033, 036, or 037. An incomplete or
 unknown history is refused; see [SQLite operations](/documentation/cloud/provider-sqlite).
 
 The experimental `clerk-sqlite-s3` image build profile is not yet supported for
@@ -64,6 +64,16 @@ adds only allocated blocks it can reclaim by clearing that volume. Large sparse
 files do not supply their logical size as free capacity. Backup payload sizes
 remain logical bytes because extraction can expand sparse contents. Keep the
 required reserve and free space available before retrying a capacity refusal.
+
+## Credential reset
+
+Older Cloud installs may still share one password between the app owner and `/admin`. An update preserves existing passwords. In the deployment directory, set `VERSION` to the exact installed Cloud version, then run:
+
+```bash
+npx --yes "@or3/cloud@$VERSION" credentials reset --yes
+```
+
+Enter two distinct passwords. For unattended use, pass `--owner-password-file` and `--admin-password-file` with separate owner-only files. The operator restarts the deployment and revokes app and admin sessions. Save the passwords separately and verify both logins after the reset. If a reset is interrupted, use the exact same CLI version to run `recover` before retrying.
 
 ## Monitoring and Health Checks
 
@@ -446,11 +456,11 @@ subject to the current history-incarnation checks; a missing or malformed token
 never enables legacy verification.
 
 Activation is still blocked pending the exact hardened provider/image/browser
-qualification. The pinned SQLite 0.0.33 profile binds generated capabilities to
-its exact installed 037 migration set; registry availability alone is insufficient. A later qualified re-upgrade takes a fresh source
-snapshot and initializes/verifies a fresh history with the complete 037 ledger under closed admission.
+qualification. The pinned SQLite 0.0.34 profile binds generated capabilities to
+its exact installed 038 migration set; registry availability alone is insufficient. A later qualified re-upgrade takes a fresh source
+snapshot and initializes/verifies a fresh history with the complete 038 ledger under closed admission.
 
-Candidate qualification uses the exact published SQLite 0.0.33 Basic profile
+Candidate qualification uses the exact published SQLite 0.0.34 Basic profile
 for incarnation and legacy rollback capabilities. Runtime capability metadata
 is not a release receipt; native image and browser lifecycle checks remain
 mandatory before promotion. SQLite 0.0.30 remains unqualified.

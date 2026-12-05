@@ -22,7 +22,8 @@
  */
 import type { H3Event } from 'h3';
 import { createError } from 'h3';
-import { deleteCookie } from 'h3';
+import { deleteCookie, getCookie } from 'h3';
+import { TEMPLATE_INTENT } from '../workspace-templates/store';
 import { LRUCache } from 'lru-cache';
 import type { SessionContext } from '~/core/hooks/hook-types';
 import type { ProviderSession } from './types';
@@ -208,6 +209,17 @@ export async function resolveSessionContext(
     return resolveSessionContextAttempt(event, 2, admit);
 }
 
+// Provider gateways resolve their session from the event. Keep the original request and
+// shared session cache intact when operating on a separately verified workspace membership.
+export function eventForWorkspace(event: H3Event, verified: SessionContext): H3Event {
+    const provider = useRuntimeConfig().auth.provider || CLERK_PROVIDER_ID;
+    const key = SESSION_CONTEXT_KEY_PREFIX + event.context[REQUEST_ID_KEY] + '_' + provider;
+    const current = event.context[key] as SessionContext | undefined;
+    if (!verified.authenticated || !verified.user || verified.user.id !== current?.user?.id)
+        throw createError({ statusCode: 403 });
+    return Object.create(event, { context: { value: { ...event.context, [key]: verified } } });
+}
+
 async function resolveSessionContextAttempt(
     event: H3Event,
     retriesRemaining: number,
@@ -316,6 +328,7 @@ async function resolveSessionContextAttempt(
                 && currentAdmin === sharedCached.session.deploymentAdmin) {
                 recordSessionResolution(true);
                 event.context[cacheKey] = sharedCached.session;
+                if (getCookie(event, TEMPLATE_INTENT)) deleteCookie(event, TEMPLATE_INTENT, { path: '/' });
                 return sharedCached.session;
             }
         }
@@ -352,6 +365,7 @@ async function resolveSessionContextAttempt(
         const registrationMode = resolveRegistrationMode(config);
 
         let userId: string;
+        let teamInvite = false;
         let signupWorkspace: { workspaceId: string; workspaceName: string; created: boolean } | undefined;
         const existingUser = store.getUser
             ? await store.getUser({
@@ -409,6 +423,7 @@ async function resolveSessionContextAttempt(
             if (registrationDecision.invite) {
                 const invite = registrationDecision.invite;
                 const signup = 'purpose' in invite.payload;
+                teamInvite = !signup;
                 const acceptTeamInvite = invite.selectTeamWorkspace ? store.acceptInviteAndProvisionUser : store.acceptInviteWithPersonalWorkspace;
                 if (signup ? typeof store.acceptSignupInviteAndProvisionUser !== 'function' : typeof acceptTeamInvite !== 'function') {
                     throw createError({
@@ -482,6 +497,7 @@ async function resolveSessionContextAttempt(
                     displayName: providerSession.user.displayName,
                 });
                 userId = created.userId;
+                if (created.firstWorkspace) signupWorkspace = { ...created.firstWorkspace, created: true };
                 await emitWebhookSystemHook('auth.user:action:created', {
                     userId,
                     provider: providerSession.provider,
@@ -494,7 +510,10 @@ async function resolveSessionContextAttempt(
         const { workspaceId, workspaceName, created } =
             signupWorkspace ?? await store.getOrCreateDefaultWorkspace(userId);
 
-        if (created) {
+        // A template supplies its selected plugins during setup in place of site defaults.
+        const templateAssigned = getCookie(event, TEMPLATE_INTENT) && await (await import('../workspace-templates/signup'))
+            .consumeSignupIntent(event, userId, created && !existingUser && !teamInvite ? workspaceId : undefined);
+        if (created && !templateAssigned) {
             try {
                 const provisioning = await provisionWorkspaceDefaults(event, workspaceId, { ownerUserId: userId, name: workspaceName });
                 if (provisioning.warnings.length) {

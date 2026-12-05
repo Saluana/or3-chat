@@ -47,15 +47,17 @@ This keeps OR3 private on the local machine and does not install Caddy:
 npx @or3/cloud init --local
 ```
 
-The command asks once for the administrator email, creates an `or3-cloud`
-folder, generates a bootstrap password, and writes it to the mode-`0600`
-`or3-cloud/.or3-initial-credentials` file. Save it in a password manager, then
-remove that file. The same credentials enable the OR3 admin panel at `/admin`.
+The command asks for the administrator email and creates an `or3-cloud`
+folder. It writes separate app owner and `/admin` passwords to the mode-`0600`
+`or3-cloud/.or3-initial-credentials` file. Save both in a password manager, then
+remove the file. On an older install that still uses the same password for both
+logins, follow the [credential reset guide](../public/_documentation/cloud/deployment-operations.md#credential-reset).
 Open `http://127.0.0.1:3000`; use `--port 3100` if needed.
 
 For automation, pass `--admin-password-file /path/to/password` (preferred) or
-`--admin-password 'A-valid-password'`. The file option avoids putting a secret
-in shell history and the CLI never prints either value.
+`--admin-password 'A-valid-password'`. This sets the `/admin` password. The CLI
+generates the owner password separately. The file option keeps the supplied
+password out of shell history.
 
 Run these from inside the `or3-cloud` folder:
 

@@ -10,7 +10,7 @@ export async function requireStorageWorkspaceAccess(
     event: H3Event,
     session: SessionContext,
     workspaceId: string,
-    permission: 'workspace.read' | 'workspace.write' = 'workspace.read',
+    permission: 'workspace.read' | 'workspace.write' | 'workspace.settings.manage' = 'workspace.read',
 ): Promise<void> {
     if (!session.authenticated || !session.user?.id) {
         throw createError({ statusCode: 401, statusMessage: 'Unauthorized' });

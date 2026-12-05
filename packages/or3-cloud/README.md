@@ -11,11 +11,13 @@ You need Docker Engine with Docker Compose v2 and Node.js 24.22.1 or later in th
 npx @or3/cloud init --local
 ```
 
-The installer asks for the owner email, generates a bootstrap password, and
-saves both values in the mode-`0600`
-`or3-cloud/.or3-initial-credentials` file. It does not print the password.
-Save the file in a password manager, then delete it. Open
-[http://127.0.0.1:3000](http://127.0.0.1:3000) and sign in.
+The installer uses the same email for the owner and administrator accounts and
+generates separate passwords. `--admin-password-file` supplies only the dashboard
+password. The mode-`0600` `or3-cloud/.or3-initial-credentials` file labels the
+owner password `OR3_BASIC_AUTH_BOOTSTRAP_PASSWORD` and the dashboard password
+`OR3_ADMIN_PASSWORD`. Save both in a password manager, then delete the file.
+Use the owner password at [the local app](http://127.0.0.1:3000) and the admin
+password at `/admin`.
 During initialization the CLI proves both account logins, persists their bcrypt
 hashes in the managed data volume, removes the plaintext provisioning passwords
 from `.env`, and recreates the container without them. The `0600` handoff file
@@ -254,6 +256,13 @@ Lifecycle commits fsync files and parent directories before/after rename.
 Restore refuses pre-authenticated-asset backups instead of mixing an old image
 with current Compose/Caddy files, and failed asset rollback retains any
 recovery copies it could not reinstall.
+
+Older installers used the same password for both initial logins. Updates
+preserve the current passwords. If the original password is still shared, run
+`credentials reset --yes` with the exact installed Cloud CLI version from the
+deployment directory and choose two distinct passwords. The command restarts
+OR3 and revokes app and administrator sessions. Verify both sign-ins afterward.
+
 Use owner/admin password files for noninteractive credential rotation. TTY
 prompts suppress input, Docker receives only environment variable names in its
 argument vector, and the admin credential file is committed with

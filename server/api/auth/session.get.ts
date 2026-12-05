@@ -12,6 +12,7 @@
 import { defineEventHandler, getRequestHeader, setResponseHeader } from 'h3';
 import { resolveSessionContext } from '../../auth/session';
 import { resolveEntitlements } from '../../auth/entitlements/registry';
+import { templateHostEnabled } from '../../workspace-templates/store';
 import { can } from '../../auth/can';
 import { isSsrAuthEnabled } from '../../utils/auth/is-ssr-auth-enabled';
 import { 
@@ -110,6 +111,7 @@ export default defineEventHandler(async (event) => {
     return {
         session: clientSession,
         appAccessAllowed,
+        ...(appAccessAllowed && templateHostEnabled(event) ? { workspaceTemplatesEnabled: true } : {}),
         ...(appAccessAllowed && config.auth.offlineWorkspaceAccess === true ? { offlineWorkspaceAccess: true } : {}),
         ...(cloudAccess ? { cloudAccess } : {}),
         ...(appAccessAllowed && await canUseDeviceConnectors(event, session) ? { deviceConnectorsAllowed: true } : {}),

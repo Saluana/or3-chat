@@ -43,6 +43,8 @@ interface LogoutCleanupOptions {
     preservePluginSecrets?: boolean;
     /** Startup can follow an expired session with unsynced edits. */
     preserveWorkspaceCaches?: boolean;
+    /** Verified account from immediately before a confirmed Cloud sign-out. */
+    workspaceAccountId?: string;
     /**
      * Keep the short-lived PKCE markers while the OpenRouter callback is
      * exchanging its authorization code. The callback clears them itself.
@@ -51,14 +53,29 @@ interface LogoutCleanupOptions {
 }
 
 const confirmedLogouts = new WeakMap<SessionPayload, Promise<void>>();
+const pendingConfirmedLogouts = new WeakMap<NuxtApp, Promise<void>>();
 
 /** Both the workspace watcher and a reload-bound auth event can observe this logout. */
-export function cleanupConfirmedLogout(payload: SessionPayload, nuxtApp: NuxtApp): Promise<void> {
-    let cleanup = confirmedLogouts.get(payload);
-    if (!cleanup) {
-        cleanup = Promise.all([logoutCleanup(nuxtApp), stopWorkspacePluginsAndAwait()]).then(() => undefined);
-        confirmedLogouts.set(payload, cleanup);
-    }
+export function cleanupConfirmedLogout(
+    payload: SessionPayload,
+    nuxtApp: NuxtApp,
+    workspaceAccountId: string | undefined,
+    confirm?: () => Promise<boolean>,
+): Promise<void> {
+    const existing = confirmedLogouts.get(payload);
+    if (existing) return existing;
+
+    const cleanup: Promise<void> = (async () => {
+        if (confirm && !(await confirm())) return;
+        await Promise.all([
+            logoutCleanup(nuxtApp, { workspaceAccountId }),
+            stopWorkspacePluginsAndAwait(),
+        ]);
+    })().finally(() => {
+        if (pendingConfirmedLogouts.get(nuxtApp) === cleanup) pendingConfirmedLogouts.delete(nuxtApp);
+    });
+    confirmedLogouts.set(payload, cleanup);
+    pendingConfirmedLogouts.set(nuxtApp, cleanup);
     return cleanup;
 }
 
@@ -90,8 +107,14 @@ export function clearDevicePluginSecrets(): void {
  */
 export async function logoutCleanup(
     nuxtApp?: NuxtAppWithSync,
-    options: LogoutCleanupOptions = {}
+    options?: LogoutCleanupOptions,
 ) {
+    // The Clerk provider's sign-out bridge also calls this entry point.
+    const pending = nuxtApp && !options ? pendingConfirmedLogouts.get(nuxtApp) : undefined;
+    if (pending) return pending;
+    options ??= {};
+    const config = nuxtApp?.$config?.public ?? useRuntimeConfig().public;
+    const defaultLogoutPolicy = config.ssrAuthEnabled && config.clearWorkspaceOnLogout === true ? 'clear' : 'keep';
     if (!options.preservePluginSecrets) clearDevicePluginSecrets();
     // Clear memory and invalidate pending reads before the first await. Start
     // the captured, guarded delete now so late cleanup cannot erase a new key.
@@ -129,13 +152,15 @@ export async function logoutCleanup(
 
     await clearApiKey;
     if (!isCurrent()) return;
-    if (!options.preserveWorkspaceCaches) await clearWorkspaceDbsOnLogout(isCurrent);
+    if (!options.preserveWorkspaceCaches && (!config.ssrAuthEnabled || options.workspaceAccountId)) {
+        await clearWorkspaceDbsOnLogout(isCurrent, defaultLogoutPolicy, options.workspaceAccountId);
+    }
     if (!isCurrent()) return;
 
     // Clear local/session storage auth remnants and transient caches
     if (typeof localStorage !== 'undefined') {
         const keys = [
-            ...(useRuntimeConfig().public.ssrAuthEnabled === true ? [] : ['openrouter_api_key']),
+            ...(config.ssrAuthEnabled === true ? [] : ['openrouter_api_key']),
             'or3:server-route-available',
             'or3:background-streaming-available',
             'or3.tools.enabled',

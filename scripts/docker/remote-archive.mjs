@@ -11,7 +11,24 @@ const MAX_OBJECTS = 100_000;
 const MAX_OBJECT = 2 ** 30;
 const fail = (code) => { throw new Error(code); };
 const digest = (algorithm, bytes) => createHash(algorithm).update(bytes).digest('hex');
-const entryName = (ref, kind) => `${kind}/${ref.workspaceId}/${ref.hash.replace(':', '_')}${kind === 'markers' ? '.meta.json' : ''}`;
+export function entryName(ref, kind) {
+  const path = ref.templateMediaId ? 'template-media/' + ref.templateMediaId : ref.workspaceId + '/' + ref.hash.replace(':', '_');
+  return kind + '/' + path + (kind === 'markers' ? '.meta.json' : '');
+}
+
+export function assertRemoteReference(ref, source) {
+  if (!ref || typeof ref.workspaceId !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(ref.workspaceId) ||
+      !/^(sha256:[a-f0-9]{64}|md5:[a-f0-9]{32})$/.test(ref.hash) ||
+      !Number.isSafeInteger(ref.sizeBytes) || ref.sizeBytes < 0 || ref.sizeBytes > MAX_OBJECT) fail('remote-inventory-mismatch');
+  let key = source.keyPrefix + ref.workspaceId + '/' + ref.hash;
+  if (ref.templateMediaId !== undefined) {
+    if (typeof ref.templateMediaId !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(ref.templateMediaId) ||
+        !ref.hash.startsWith('sha256:') || !['image/webp', 'image/gif'].includes(ref.templateMime)) fail('remote-inventory-mismatch');
+    key = source.keyPrefix + 'template-media/' + ref.templateMediaId;
+  }
+  if (ref.storageId !== key) fail('remote-inventory-mismatch');
+}
+
 
 // Source identities are stored without credentials or endpoint paths. Refuse
 // paths instead of silently collapsing two different services to one origin.
@@ -30,7 +47,7 @@ export function validateMarker(bytes, ref) {
   try { marker = JSON.parse(Buffer.from(bytes).toString('utf8')); } catch { fail('remote-marker-invalid'); }
   if (!marker || typeof marker !== 'object' || Array.isArray(marker) || marker.workspace_id !== ref.workspaceId ||
       marker.hash !== ref.hash || marker.storage_id !== ref.storageId || marker.size_bytes !== ref.sizeBytes ||
-      typeof marker.mime_type !== 'string' || !marker.mime_type || marker.mime_type.length > 1024 || /[\x00-\x1f\x7f]/.test(marker.mime_type)) fail('remote-marker-invalid');
+      ref.templateMediaId && marker.mime_type !== ref.templateMime || typeof marker.mime_type !== 'string' || !marker.mime_type || marker.mime_type.length > 1024 || /[\x00-\x1f\x7f]/.test(marker.mime_type)) fail('remote-marker-invalid');
   return { mimeType: marker.mime_type };
 }
 
@@ -154,9 +171,9 @@ function referenceMap(references, source) {
   assertRemoteSource(source);
   const map = new Map();
   for (const ref of references) {
-    if (map.size >= MAX_OBJECTS || !/^[a-zA-Z0-9_-]{1,128}$/.test(ref.workspaceId) || !/^(sha256:[a-f0-9]{64}|md5:[a-f0-9]{32})$/.test(ref.hash) || !Number.isSafeInteger(ref.sizeBytes) || ref.sizeBytes < 0 || ref.sizeBytes > MAX_OBJECT) fail('remote-limit-exceeded');
-    if (ref.storageId !== `${source.keyPrefix}${ref.workspaceId}/${ref.hash}`) fail('remote-inventory-mismatch');
-    const key = `${ref.workspaceId}/${ref.hash}`;
+    if (map.size >= MAX_OBJECTS) fail('remote-limit-exceeded');
+    assertRemoteReference(ref, source);
+    const key = ref.storageId;
     if (map.has(key)) fail('remote-duplicate');
     map.set(key, { ref });
   }
@@ -167,8 +184,8 @@ function verifyInventory(inventory, map, source) {
   if (!inventory || inventory.version !== 1 || !inventory.source || inventory.source.endpointOrigin !== source.endpointOrigin || inventory.source.bucket !== source.bucket || inventory.source.keyPrefix !== source.keyPrefix || !Array.isArray(inventory.entries) || inventory.entries.length !== map.size) fail('remote-inventory-mismatch');
   const seen = new Set();
   for (const item of inventory.entries) {
-    const key = `${item.workspaceId}/${item.hash}`, record = map.get(key);
-    if (!record || seen.has(key) || item.storageId !== record.ref.storageId || item.sizeBytes !== record.ref.sizeBytes || item.mimeType !== record.mimeType || item.markerSha256 !== record.markerSha256 || item.markerBytes !== record.markerBytes) fail('remote-inventory-mismatch');
+    const key = item.storageId, record = map.get(key);
+    if (!record || seen.has(key) || item.workspaceId !== record.ref.workspaceId || item.hash !== record.ref.hash || item.templateMediaId !== record.ref.templateMediaId || item.templateMime !== record.ref.templateMime || item.sizeBytes !== record.ref.sizeBytes || item.mimeType !== record.mimeType || item.markerSha256 !== record.markerSha256 || item.markerBytes !== record.markerBytes) fail('remote-inventory-mismatch');
     seen.add(key);
   }
 }
@@ -185,8 +202,8 @@ export async function verifyReferenceInventory(json, references, source) {
   let payloadBytes = 0;
   for (const item of inventory.entries) {
     if (!item || typeof item !== 'object') fail('remote-inventory-mismatch');
-    const key = `${item.workspaceId}/${item.hash}`, record = map.get(key);
-    if (!record || seen.has(key) || item.storageId !== record.ref.storageId || item.sizeBytes !== record.ref.sizeBytes) fail('remote-inventory-mismatch');
+    const key = item.storageId, record = map.get(key);
+    if (!record || seen.has(key) || item.workspaceId !== record.ref.workspaceId || item.hash !== record.ref.hash || item.templateMediaId !== record.ref.templateMediaId || item.templateMime !== record.ref.templateMime || item.sizeBytes !== record.ref.sizeBytes) fail('remote-inventory-mismatch');
     seen.add(key); payloadBytes += item.sizeBytes;
   }
   return { contract: 2, kind: 's3-reference-v1', objectCount: map.size, payloadBytes, inventorySha256: digest('sha256', Buffer.from(json)) };

@@ -131,6 +131,7 @@ export async function adoptCommand(positionals: string[], flags: Flags) {
     image,
     email,
     password,
+    adminPassword: sourceEnv.OR3_ADMIN_PASSWORD ?? password,
     domain,
     port: sourcePort,
     secrets: copiedSecrets,

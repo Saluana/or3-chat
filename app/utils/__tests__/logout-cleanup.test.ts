@@ -120,6 +120,29 @@ describe('logoutCleanup', () => {
         } finally { testRuntimeConfig.value.public.ssrAuthEnabled = previous; }
     });
 
+    it('finishes account-scoped cleanup when the provider also handles sign-out', async () => {
+        const config = testRuntimeConfig.value.public;
+        const previous = config.ssrAuthEnabled;
+        config.ssrAuthEnabled = true;
+        try {
+            const { cleanupConfirmedLogout, logoutCleanup } = await import('~/utils/logout-cleanup');
+            const stop = vi.fn(async () => undefined);
+            const nuxtApp = { $syncEngine: { stop } } as unknown as NonNullable<Parameters<typeof logoutCleanup>[0]>;
+            let confirm!: (value: boolean) => void;
+            const verification = new Promise<boolean>((resolve) => { confirm = resolve; });
+            const host = cleanupConfirmedLogout({ session: null, appAccessAllowed: false }, nuxtApp, 'account-a', () => verification);
+            const provider = logoutCleanup(nuxtApp);
+
+            confirm(true);
+            await Promise.all([host, provider]);
+
+            expect(stop).toHaveBeenCalledTimes(1);
+            expect(clearWorkspaceDbsOnLogout).toHaveBeenCalledExactlyOnceWith(expect.any(Function), 'keep', 'account-a');
+        } finally {
+            config.ssrAuthEnabled = previous;
+        }
+    });
+
     it('preserves device-encrypted agent credentials during startup reconciliation', async () => {
         localStorage.setItem(
             'or3.plugin.fixture.secret.vault',

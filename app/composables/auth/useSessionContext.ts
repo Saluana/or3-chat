@@ -25,6 +25,7 @@ export type SessionPayload = {
     secretStoreEnabled?: boolean;
     cloudAccess?: CloudAccess;
     deviceConnectorsAllowed?: true;
+    workspaceTemplatesEnabled?: true;
 };
 type SessionRefreshOptions = {
     dedupe?: 'defer';

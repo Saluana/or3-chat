@@ -4,7 +4,7 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
-import { assertRemoteSource, createArchiveWriter, validateMarker, verifyArchive, verifyReferenceInventory, withVerifiedArchive } from './remote-archive.mjs';
+import { assertRemoteReference, entryName, assertRemoteSource, createArchiveWriter, validateMarker, verifyArchive, verifyReferenceInventory, withVerifiedArchive } from './remote-archive.mjs';
 import { assertS3InspectionProfile, iterateS3References } from './backup-inspect.mjs';
 
 const MAX_MARKER = 64 * 1024;
@@ -102,19 +102,18 @@ export async function captureRemoteObjects(client, source, references, output) {
   const entries = [];
   let payloadBytes = 0;
   for (const ref of references) {
-    if (entries.length >= 100_000 || !/^[a-zA-Z0-9_-]{1,128}$/.test(ref.workspaceId) ||
-        !/^(sha256:[a-f0-9]{64}|md5:[a-f0-9]{32})$/.test(ref.hash) ||
-        !Number.isSafeInteger(ref.sizeBytes) || ref.sizeBytes < 0 || ref.sizeBytes > 2 ** 30 ||
-        ref.storageId !== `${source.keyPrefix}${ref.workspaceId}/${ref.hash}`) throw new Error('remote-inventory-mismatch');
-    const marker = await getMarker(client, source.bucket, `${ref.storageId}.meta.json`);
+    if (entries.length >= 100_000) throw new Error('remote-limit-exceeded');
+    assertRemoteReference(ref, source);
+    const marker = ref.templateMediaId
+      ? Buffer.from(JSON.stringify({ workspace_id: ref.workspaceId, hash: ref.hash, storage_id: ref.storageId, size_bytes: ref.sizeBytes, mime_type: ref.templateMime }))
+      : await getMarker(client, source.bucket, `${ref.storageId}.meta.json`);
     const { mimeType } = validateMarker(marker, ref);
     const payload = getPayload(client, source.bucket, ref);
-    const name = `${ref.workspaceId}/${ref.hash.replace(':', '_')}`;
     let hashes;
-    try { hashes = await writer.addFile(`objects/${name}`, ref.sizeBytes, payload); }
+    try { hashes = await writer.addFile(entryName(ref, 'objects'), ref.sizeBytes, payload); }
     catch (error) { throw new Error(['remote-size-mismatch', 'remote-range-mismatch', 'remote-missing', 'remote-forbidden'].includes(error?.message) ? error.message : 'remote-transfer-failed'); }
     if (hashes[ref.hash.split(':')[0]] !== ref.hash.split(':')[1]) throw new Error('remote-hash-mismatch');
-    await writer.addFile(`markers/${name}.meta.json`, marker.length, [marker]);
+    await writer.addFile(entryName(ref, 'markers'), marker.length, [marker]);
     entries.push({ ...ref, mimeType, markerSha256: createHash('sha256').update(marker).digest('hex'), markerBytes: marker.length });
     payloadBytes += ref.sizeBytes;
   }
@@ -145,6 +144,7 @@ async function targetPayloadPresent(client, source, ref) {
 }
 
 async function targetMarkerPresent(client, source, ref, mimeType) {
+  if (ref.templateMediaId) return true; // Its metadata lives in the publication restored with SQLite.
   try {
     const marker = await getMarker(client, source.bucket, `${ref.storageId}.meta.json`);
     if (validateMarker(marker, ref).mimeType !== mimeType && mimeType !== undefined) throw new Error('remote-target-conflict');
@@ -163,9 +163,8 @@ export async function checkRemoteReferences(client, source, references, expected
   const seen = new Set(), missing = [], mismatched = [];
   let checked = 0;
   for (const ref of references) {
-    if (checked >= 100_000 || !ref || !/^[a-zA-Z0-9_-]{1,128}$/.test(ref.workspaceId) || !/^(sha256:[a-f0-9]{64}|md5:[a-f0-9]{32})$/.test(ref.hash) ||
-        !Number.isSafeInteger(ref.sizeBytes) || ref.sizeBytes < 0 || ref.sizeBytes > 2 ** 30 ||
-        ref.storageId !== `${source.keyPrefix}${ref.workspaceId}/${ref.hash}` || seen.has(ref.storageId)) throw new Error('remote-inventory-mismatch');
+    assertRemoteReference(ref, source);
+    if (checked >= 100_000 || seen.has(ref.storageId)) throw new Error('remote-inventory-mismatch');
     seen.add(ref.storageId); checked++;
     try {
       const payload = await targetPayloadPresent(client, source, ref);
@@ -188,9 +187,8 @@ export async function reconcileReferences(client, source, entries) {
   const prepared = [], seen = new Set();
   for (const entry of entries) {
     const ref = entry?.ref;
-    if (!ref || !/^[a-zA-Z0-9_-]{1,128}$/.test(ref.workspaceId) || !/^(sha256:[a-f0-9]{64}|md5:[a-f0-9]{32})$/.test(ref.hash) ||
-        !Number.isSafeInteger(ref.sizeBytes) || ref.sizeBytes < 0 || ref.sizeBytes > 2 ** 30 ||
-        ref.storageId !== `${source.keyPrefix}${ref.workspaceId}/${ref.hash}` || seen.has(ref.storageId) || typeof entry.openPayload !== 'function' || typeof entry.readMarker !== 'function') throw new Error('remote-inventory-mismatch');
+    assertRemoteReference(ref, source);
+    if (seen.has(ref.storageId) || typeof entry.openPayload !== 'function' || typeof entry.readMarker !== 'function') throw new Error('remote-inventory-mismatch');
     const marker = Buffer.from(await entry.readMarker());
     const { mimeType } = validateMarker(marker, ref);
     seen.add(ref.storageId);

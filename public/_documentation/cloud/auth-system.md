@@ -127,6 +127,12 @@ verification before reopening a private Cloud workspace. Devices pick up that
 change on their next successful session check. Local-only installations can
 continue to work offline.
 
+### Signing out on shared devices
+
+Use a separate browser or OS profile for each person on shared hardware. In **Dashboard → Workspaces → Manage Workspaces**, choose **Clear from this device** under **On sign out**. This removes browser copies associated only with your account, including unsynced changes and local drafts. Sync or export any work you need before signing out. The app retains workspace copies used by multiple accounts and older copies it has yet to associate with an account.
+
+For deployments where browser retention is unnecessary, set `NUXT_PUBLIC_CLEAR_WORKSPACE_ON_LOGOUT=true` in the deployment environment and reload the app after applying the configuration. On a managed install, run `stop` and then `start` with the exact installed Cloud CLI version so the container receives the new environment. The setting makes **Clear from this device** the default for signed-in workspaces without a saved choice. Explicit workspace choices still take precedence.
+
 ## OpenRouter is separate
 
 Connect OpenRouter with OAuth PKCE or paste a supported key. Source code must use `persistUserApiKey()` to save browser keys in Dexie `kv`, update reactive state, and emit the connection signal. Authenticated keys retain their account owner; another account cannot hydrate them. Existing unowned keys must be entered again when accounts are enabled. Model catalog requests use the same canonical key.

@@ -73,8 +73,7 @@ already running it. A purchase in Library does not bypass site approval.
 **Installed → Run check** refreshes the server state and observes activation in
 the selected workspace for up to 30 seconds. It does not run a paid model call
 or a workflow. A successful activation is not proof that every plugin feature works.
-Portable packages can supply sidebar navigation, workspace tabs, dashboard views,
-and permission-gated chat tools. Each plugin decides which features it implements.
+Open enabled portable tools from the plugin library. You can pin a tool to the side rail for quick access. A portable app gets a dashboard entry only when its workspace approves the dashboard registration permission.
 
 ## Enable another workspace
 

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { id, randomSecret } from '../util/primitives';
+import { id, randomPassword, randomSecret } from '../util/primitives';
 import type { Mode } from './contracts';
 import { composeProjectNames, imageFor } from './identity';
 
@@ -278,6 +278,7 @@ export function buildEnv(input: {
   deploymentId?: string;
   email: string;
   password: string;
+  adminPassword?: string;
   domain?: string;
   port: number;
   secrets?: Record<string, string>;
@@ -328,7 +329,7 @@ export function buildEnv(input: {
     OR3_STORAGE_FS_TOKEN_SECRET: secrets.OR3_STORAGE_FS_TOKEN_SECRET ?? randomSecret(),
     OR3_STORAGE_FS_URL_TTL_SECONDS: '900',
     OR3_ADMIN_USERNAME: input.email,
-    OR3_ADMIN_PASSWORD: input.password,
+    OR3_ADMIN_PASSWORD: input.adminPassword ?? randomPassword(),
     OR3_ADMIN_JWT_SECRET: secrets.OR3_ADMIN_JWT_SECRET ?? randomSecret(),
     OR3_ADMIN_JWT_EXPIRY: '24h',
     OR3_PUBLIC_DOMAIN: input.domain ?? 'localhost',

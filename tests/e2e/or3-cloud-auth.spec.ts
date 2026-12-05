@@ -1,7 +1,7 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { isAbsolute, resolve, sep } from 'node:path';
 import { tmpdir } from 'node:os';
-import { readFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { randomUUID, createHash } from 'node:crypto';
 import { defaultProjectSettings, PROJECT_POST_TYPES } from '../../shared/projects/workspace';
 
@@ -25,6 +25,35 @@ function isTempDataDirectory(candidate: string): boolean {
         (root) =>
             resolved.startsWith(`${root}${sep}or3-admin-auth-e2e-`)
     );
+}
+
+/** Saves the same state at desktop and phone size for visual review of the template screens. */
+async function captureTemplateScreens(target: Page, name: string, arrange?: () => Promise<void>) {
+    // The disposable profile links tests/ from the checkout, so this lands in the checkout's output/.
+    const directory = resolve(await realpath('tests'), '../output/template-ux-redesign', process.env.OR3_SYNC_PROVIDER ?? 'local', process.env.NUXT_PUBLIC_STORAGE_PROVIDER ?? 'local');
+    await mkdir(directory, { recursive: true });
+    const size = target.viewportSize()!;
+    for (const [device, viewport] of [
+        ['desktop', { width: 1280, height: 800 }],
+        ['mobile', { width: 390, height: 844 }],
+    ] as const) {
+        await target.setViewportSize(viewport);
+        // The development build's devtools button is not part of the product.
+        await target.addStyleTag({ content: '[id^="nuxt-devtools"], nuxt-devtools-frame { display: none !important; }' });
+        await target.waitForTimeout(400);
+        await arrange?.();
+        await target.screenshot({ path: resolve(directory, `${device}-${name}.png`), animations: 'disabled' });
+    }
+    await target.setViewportSize(size);
+    await target.waitForTimeout(200);
+}
+
+/** Colour fields keep the wheel and hex box behind "Custom". */
+async function customHex(page: Page, name: string) {
+    const toggle = page.getByRole('button', { name: 'Custom', exact: true }).last();
+    await expect(toggle).toBeVisible();
+    if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
+    return page.getByRole('textbox', { name: name + ' hex' });
 }
 
 const configuredAdminDataDir = process.env.OR3_ADMIN_DATA_DIR ?? '';
@@ -118,6 +147,978 @@ test.describe('OR3 Cloud Auth Integration', () => {
 // This profile intentionally has no personal credential vault. Use the
 // workspace controls, not the OpenRouter onboarding dialog, as readiness.
 if (process.env.OR3_WORKSPACE_CLOUD_E2E === 'true') {
+    test('workspace cloud profile publishes and uses a workspace template', async ({
+        page,
+        browser,
+    }, info) => {
+        test.setTimeout(180_000);
+        await page.setViewportSize({width:1536,height:1024});
+        await page.emulateMedia({ colorScheme: 'light' });
+        const origin = new URL(info.project.use.baseURL!).origin;
+        const headers = { origin, 'x-or3-cloud-intent': 'mutation' };
+        const profile = process.env.OR3_WORKSPACE_CLOUD_E2E_DIR!;
+        expect(isAbsolute(profile) && profile.includes('/or3-workspace-cloud-e2e-')).toBe(true);
+        const pluginId = 'sample.legacy-v1';
+        await cp(
+            resolve('tests/plugin-runtime/v2-conformance/legacy-v1'),
+            resolve(profile, 'extensions/plugins', pluginId),
+            { recursive: true },
+        );
+        const login = await page.request.post('/api/basic-auth/sign-in', {
+            headers,
+            data: {
+                email: process.env.OR3_BASIC_AUTH_BOOTSTRAP_EMAIL,
+                password: process.env.OR3_BASIC_AUTH_BOOTSTRAP_PASSWORD,
+            },
+        });
+        expect(login.ok(), await login.text()).toBe(true);
+        const owner = (await (await page.request.get('/api/auth/session')).json()).session;
+        const admin = await browser.newContext({ baseURL: origin });
+        const member = await browser.newContext({ baseURL: origin });
+        const adminHeaders = { ...headers, 'x-or3-admin-intent': 'admin' };
+        try {
+            expect(
+                (
+                    await admin.request.post('/api/admin/auth/login', {
+                        headers: adminHeaders,
+                        data: {
+                            username: process.env.OR3_ADMIN_USERNAME,
+                            password: process.env.OR3_ADMIN_PASSWORD,
+                        },
+                    })
+                ).ok(),
+            ).toBe(true);
+            await expect
+                .poll(
+                    async () =>
+                        (
+                            await admin.request.post('/api/admin/plugins/workspace-enable', {
+                                headers: adminHeaders,
+                                data: { workspaceId: owner.workspace.id, pluginId, enabled: true },
+                            })
+                        ).status(),
+                    { timeout: 20_000 },
+                )
+                .toBe(200);
+            const credentials = {
+                email: `template-editor-${randomUUID()}@example.test`,
+                password: 'DisposableTemplateEditor!123',
+            };
+            const registration = await member.request.post('/api/basic-auth/register', {
+                headers, data: { ...credentials, confirmPassword: credentials.password },
+            });
+            expect(registration.ok(), await registration.text()).toBe(true);
+            const { session: memberSession } = await (await member.request.get('/api/auth/session')).json();
+            const enrolled = await admin.request.post('/api/admin/workspace/members/upsert', {
+                headers: adminHeaders, data: {
+                    workspaceId: owner.workspace.id, emailOrProviderId: memberSession.providerUserId,
+                    provider: 'basic-auth', role: 'editor',
+                },
+            });
+            expect(enrolled.ok(), await enrolled.text()).toBe(true);
+            const memberChat = await member.newPage();
+            await memberChat.addLocatorHandler(memberChat.getByRole('button', { name: 'Dismiss welcome', exact: true }), button => button.click());
+            const openTools = async () => {
+                await memberChat.goto('/chat');
+                await memberChat.getByRole('button', { name: 'Settings', exact: true }).click();
+                await memberChat.getByRole('button', { name: 'Plugins & Connectors', exact: true }).click();
+                await expect(memberChat.getByText('Use plugins in this chat', { exact: true })).toBeVisible();
+            };
+            await openTools();
+            await expect(memberChat.getByRole('button', { name: /Workspace templates/ })).toBeVisible();
+            const switched = await member.request.post('/api/workspaces/active', { headers, data: { id: owner.workspace.id } });
+            expect(switched.ok(), await switched.text()).toBe(true);
+            expect((await (await member.request.get('/api/auth/session')).json()).session)
+                .toMatchObject({ role: 'editor', workspace: { id: owner.workspace.id } });
+            await openTools();
+            await expect(memberChat.getByRole('button', { name: /Workspace templates/ })).toHaveCount(0);
+        } finally {
+            await member.close();
+            await admin.close();
+        }
+        await page.goto('/chat');
+        // The sidebar's plugin library and the template picker share one browsing frame.
+        await page.getByRole('button', { name: 'Plugins', exact: true }).first().click();
+        const library = page.getByRole('region', { name: 'Plugins', exact: true });
+        await expect(library.getByRole('textbox', { name: 'Search all plugins' })).toBeVisible();
+        await expect(library.getByRole('list', { name: 'All plugins' })).toBeVisible();
+        await library.getByRole('textbox', { name: 'Search all plugins' }).fill('zz-no-plugin');
+        await expect(library.getByRole('list', { name: 'Search results' })).toBeVisible();
+        await library.getByRole('textbox', { name: 'Search all plugins' }).fill('');
+        await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
+        await page
+            .locator('#dashboard-sidebar, #dashboard-plugin-grid')
+            .getByRole('button', { name: 'Workspaces', exact: true })
+            .click();
+        await page.getByRole('button', { name: /Share as template/ }).click();
+        await page.getByRole('button', { name: /^Workspace theme/ }).click();
+        await expect(page.getByText('What should I pack?')).toBeVisible();
+        const previewSidebar = page.getByRole('group', { name: 'Sample items' });
+        await page.getByRole('tab', { name: 'Dark', exact: true }).click();
+        await expect(previewSidebar).toHaveCSS('background-color', 'rgb(33, 33, 33)');
+        await page.getByRole('tab', { name: 'Light', exact: true }).click();
+        await expect(previewSidebar).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+        await info.attach('template-appearance-picker', {
+            body: await page.screenshot({animations:'disabled'}),
+            contentType: 'image/png',
+        });
+        await page.getByRole('button', { name: 'Done', exact: true }).click();
+        // Plugins and their tools are picked in one list; tools nobody owns are grouped as built-in.
+        await page.getByRole('button', { name: /^Plugins & tools/ }).click();
+        const toolSearch = page.getByRole('textbox', { name: 'Search plugins and tools' });
+        await toolSearch.fill('missing tool');
+        await expect(page.getByText('No matching plugins or tools.')).toBeVisible();
+        await toolSearch.fill('');
+        const plugin = page.getByRole('switch', { name: /Legacy V1 Sample/ });
+        await expect(plugin).toBeChecked();
+        const filters = page.getByRole('navigation', { name: 'Plugin and tool categories' });
+        await filters.getByRole('button', { name: 'Built-in', exact: true }).click();
+        await expect(plugin).toHaveCount(0);
+        await filters.getByRole('button', { name: 'All', exact: true }).click();
+        await expect(plugin).toBeChecked();
+        const builtIn = page.getByRole('button', { name: 'Tools in Built-in tools', exact: true });
+        await expect(builtIn).toHaveAttribute('aria-expanded', 'false');
+        await builtIn.click();
+        await expect(page.getByRole('list', { name: 'Built-in tools contents' }).getByRole('checkbox').first()).toBeVisible();
+        await captureTemplateScreens(page, 'b-plugins-tools-picker', async () => {
+            await expect(page.getByRole('button', { name: 'Done', exact: true })).toBeInViewport();
+        });
+        await page.getByRole('button', { name: 'Done', exact: true }).click();
+        // One screen: the page preview beside what's included, the public link and the publishing action.
+        await expect(page.getByRole('region', { name: 'Template preview', exact: true })).toBeVisible();
+        const linkField = page.getByLabel('Public link slug');
+        const { suffix } = await (await page.request.get('/api/workspace-templates/editor')).json();
+        expect(suffix).toMatch(/^-[a-f0-9]{8}$/);
+        const linkRegion = page.getByRole('region', { name: 'Public link', exact: true });
+        await expect(linkRegion.getByText(suffix, { exact: true })).toBeVisible();
+        const editor = page.getByRole('dialog', { name: 'Edit page' });
+        await page.getByRole('button', { name: 'Edit page' }).click();
+        await editor.getByRole('textbox', { name: 'Page title' }).fill('Surfaces and crews');
+        await editor.getByRole('button', { name: 'Close editor' }).click();
+        await expect(linkField).toHaveValue('surfaces-and-crews');
+        await page.getByRole('button', { name: 'Back to Workspaces', exact: true }).click();
+        await page.getByRole('button', { name: /Share as template/ }).click();
+        const publisherHeader = page.locator('#dashboard-page-header');
+        await expect(publisherHeader.getByText('Unpublished changes restored')).toBeVisible();
+        await expect(publisherHeader.getByRole('button', { name: 'Discard', exact: true })).toBeVisible();
+        await expect(linkField).toHaveValue('surfaces-and-crews');
+        await captureTemplateScreens(page, 'd-restored-draft');
+        await linkField.fill('!!!');
+        const issues = page.getByRole('group', { name: 'Publishing issues' });
+        await expect(page.getByRole('button', { name: 'Publish', exact: true })).toBeDisabled();
+        await page.getByRole('button', { name: '2 things to fix' }).click();
+        await expect(issues.getByRole('button', { name: /Enter a link/ })).toBeVisible();
+        await captureTemplateScreens(page, 'd-things-to-fix');
+        await issues.getByRole('button', { name: 'Add a headline', exact: true }).click();
+        const pitch = editor.getByRole('textbox', { name: 'Headline' });
+        await expect(pitch).toBeFocused();
+        expect((await (await page.request.get('/api/workspace-templates/editor')).json()).previous).toBeNull();
+        await page.keyboard.type('Quote the job. Plan the visit.');
+        await editor.getByRole('button', { name: 'Close editor' }).click();
+        await page.getByRole('button', { name: 'Enter a link with at least one letter or number.' }).click();
+        await expect(linkField).toBeFocused();
+        await linkField.fill('Landscaping!!!');
+        await expect(linkField).toHaveValue('landscaping-');
+        await expect(linkRegion.getByText(suffix.slice(1), { exact: true })).toBeVisible();
+        await expect(page.getByRole('button', { name: 'Publish', exact: true })).toBeEnabled();
+        await page.getByRole('button', { name: 'Edit page' }).click();
+        await pitch.click();
+        // Text is edited in place; Escape finishes the field without closing the editor.
+        await page.keyboard.press('Escape');
+        await expect(editor).toBeVisible();
+        await editor.getByRole('textbox', { name: 'Page title' }).fill('Cedar & Stone');
+        await pitch.click();
+        await page.keyboard.press('ControlOrMeta+a');
+        await page.keyboard.type('Quote faster. Plan every visit.');
+        await page.keyboard.press('Escape');
+        const imageFile = resolve('public/lock-page/desktop-sky.webp');
+        const badge = editor.getByRole('button', { name: 'Change workspace icon' });
+        await badge.click();
+        await page.getByRole('button', { name: 'Palette', exact: true }).click();
+        await badge.click();
+        await page.getByRole('button', { name: 'Reset to initial' }).click();
+        await expect(badge).toContainText('C');
+        await badge.click();
+        await page.getByLabel('Upload icon image', { exact: true }).setInputFiles(imageFile);
+        await expect(badge.locator('img')).toBeVisible();
+        await expect(page.getByRole('dialog', { name: 'Change workspace icon' })).toBeHidden();
+        await editor.getByRole('button', { name: /^Change icon for/ }).first().click();
+        await page.getByRole('dialog', { name: /^Change icon for/ }).getByRole('button', { name: 'Leaf', exact: true }).click();
+        await editor.getByRole('button', { name: 'Header settings' }).click();
+        await page.getByRole('button', { name: 'Header colour' }).click();
+        const heroHex = await customHex(page, 'Header background');
+        await heroHex.fill('#7049A8');
+        await expect(editor.locator('.hero-cover')).toHaveCSS('background-color', 'rgb(112, 73, 168)');
+        await heroHex.press('Escape');
+        await page.keyboard.press('Escape');
+        const coverChooser = page.waitForEvent('filechooser');
+        await editor.getByRole('button', { name: 'Add header image' }).click();
+        await (await coverChooser).setFiles(imageFile);
+        await expect(editor.getByRole('button', { name: 'Remove header image' })).toBeVisible();
+        await editor.getByRole('button', { name: 'Image position' }).click();
+        await expect(page.getByText('Drag or click to choose what stays visible.')).toBeVisible();
+        await page.keyboard.press('Escape');
+        await editor.getByRole('button', { name: 'Add highlight' }).click();
+        await page.getByRole('menuitem', { name: 'Write your own' }).click();
+        const featureTitles = editor.getByRole('textbox', { name: 'Feature title' });
+        await featureTitles.last().fill('Spend less time quoting');
+        // A focused grip moves its item with the arrow keys and keeps focus.
+        const highlightGrips = editor.getByRole('button', { name: 'Drag to reorder highlight' });
+        const highlights = await highlightGrips.count();
+        await highlightGrips.last().focus();
+        await page.keyboard.press('ArrowUp');
+        await expect(featureTitles.nth(highlights - 2)).toHaveText('Spend less time quoting');
+        await expect(highlightGrips.nth(highlights - 2)).toBeFocused();
+        await page.keyboard.press('ArrowDown');
+        await expect(featureTitles.last()).toHaveText('Spend less time quoting');
+        await editor.getByRole('button', { name: 'Add a section', exact: true }).click();
+        await page.getByRole('menuitem', { name: /^FAQ/ }).click();
+        await expect(editor.getByRole('textbox', { name: 'Section heading' }).last()).toBeFocused();
+        await editor.getByRole('textbox', { name: 'Question' }).fill('Do I need to install anything?');
+        await editor.getByRole('textbox', { name: 'Answer' }).fill('No. It runs in your browser.');
+        // A new section takes focus, so typing fills its heading straight away.
+        await editor.getByRole('button', { name: 'Add a section', exact: true }).click();
+        await page.getByRole('menuitem', { name: /^Text/ }).click();
+        await expect(editor.getByRole('textbox', { name: 'Section heading' }).last()).toBeFocused();
+        await page.keyboard.type('Built for small crews');
+        await editor.getByRole('textbox', { name: 'Section text' }).last().fill('Quotes, visits and invoices in one place.');
+        await editor.getByRole('button', { name: 'Drag to reorder Text section' }).last().focus();
+        await page.keyboard.press('ArrowUp');
+        await expect(editor.getByRole('button', { name: 'Drag to reorder Text section' }).last()).toBeFocused();
+        await editor.getByRole('button', { name: 'Add a section', exact: true }).click();
+        await page.getByRole('menuitem', { name: /^Testimonials/ }).click();
+        await expect(editor.getByRole('textbox', { name: 'Section heading' }).last()).toBeFocused();
+        await editor.getByRole('textbox', { name: 'Testimonial' }).fill('We quote twice as fast now.');
+        await editor.getByRole('textbox', { name: 'Name' }).fill('Sam Rivera');
+        await editor.getByRole('button', { name: 'Testimonials section background' }).click();
+        const background = page.getByRole('combobox', { name: 'Background style' });
+        await background.click();
+        await page.getByRole('option', { name: 'Tinted' }).click();
+        await background.click();
+        await page.getByRole('option', { name: 'Custom' }).click();
+        const sectionHex = await customHex(page, 'Section background');
+        await sectionHex.fill('');
+        await sectionHex.pressSequentially('#40372C');
+        await page.keyboard.press('Tab');
+        await page.keyboard.press('Escape');
+        await editor.getByRole('button', { name: 'Page colours' }).click();
+        const targetColor = page.getByRole('combobox', { name: 'Element colour' });
+        for (const [label, hex] of [
+            ['Page background', '#EEF2EA'], ['Card background', '#1C342D'],
+            ['Headings', '#255742'], ['Primary buttons', '#EBC65E'],
+        ] as const) {
+            await targetColor.click();
+            await page.getByRole('option', { name: label, exact: true }).click();
+            await (await customHex(page, label)).fill(hex);
+        }
+        // "Theme default" clears the override; the theme's colours come first among the swatches.
+        await page.getByRole('button', { name: 'Theme default' }).click();
+        await expect(page.getByRole('button', { name: 'Theme default' })).toHaveAttribute('aria-pressed', 'true');
+        await expect(page.getByRole('textbox', { name: 'Primary buttons hex' })).toHaveValue('');
+        await expect(page.getByRole('button', { name: 'Theme main colour' })).toBeVisible();
+        await page.getByRole('button', { name: 'White', exact: true }).click();
+        await expect(page.getByRole('button', { name: 'White', exact: true })).toHaveAttribute('aria-pressed', 'true');
+        await page.getByRole('textbox', { name: 'Primary buttons hex' }).fill('#EBC65E');
+        await page.keyboard.press('Tab');
+        await expect(page.getByText(/Only changes this page\. New workspaces use the Blank theme\./)).toBeVisible();
+        // Dark headings on the dark card background: a one-line warning with its fix.
+        await expect(page.getByRole('status').filter({ hasText: 'Low contrast' })
+            .getByRole('button', { name: 'Fix contrast' })).toBeVisible();
+        await captureTemplateScreens(page, 'c-page-colours');
+        await page.keyboard.press('Escape');
+        await expect(editor.locator('[data-edit-section]').last()).toHaveClass(/template-band/);
+        await editor.getByRole('button', { name: 'Call to action section background' }).click();
+        const panelHex = await customHex(page, 'Section background');
+        await panelHex.fill('#12344A');
+        await panelHex.press('Escape');
+        await editor.getByRole('button', { name: 'Features layout' }).click();
+        await page.getByRole('menuitemcheckbox', { name: 'Compact list' }).click();
+        if (await page.getByRole('menu').isVisible()) await page.keyboard.press('Escape');
+        await editor.getByRole('button', { name: 'How it works layout' }).click();
+        await page.getByRole('menuitemcheckbox', { name: 'Vertical timeline' }).click();
+        if (await page.getByRole('menu').isVisible()) await page.keyboard.press('Escape');
+        await editor.getByRole('button', { name: 'Testimonials layout' }).click();
+        await page.getByRole('menuitemcheckbox', { name: 'Single quote' }).click();
+        if (await page.getByRole('menu').isVisible()) await page.keyboard.press('Escape');
+        await editor.getByRole('button', { name: 'Add testimonial' }).click();
+        await editor.getByRole('textbox', { name: 'Testimonial', exact: true }).fill('The entire crew uses it.');
+        await editor.getByRole('textbox', { name: 'Name', exact: true }).fill('Jamie');
+        await editor.getByRole('button', { name: 'Previous item' }).click();
+        await expect(editor.getByRole('textbox', { name: 'Testimonial', exact: true })).toHaveText('We quote twice as fast now.');
+        await editor.getByRole('button', { name: 'Duplicate Testimonials section' }).click();
+        await expect(editor.getByRole('textbox', { name: 'Testimonial', exact: true })).toHaveCount(2);
+        await editor.getByRole('button', { name: 'Remove Testimonials section' }).last().click();
+        await editor.getByRole('button', { name: 'Add a section', exact: true }).click();
+        await page.getByRole('menuitem', { name: /^Image and text/ }).click();
+        const media = editor.locator('[data-edit-section]').last();
+        const mediaUpload = page.waitForEvent('filechooser');
+        await media.getByRole('button', { name: 'Add image or GIF' }).click();
+        await (await mediaUpload).setFiles(imageFile);
+        await media.getByRole('textbox', { name: 'Image description' }).fill('A clear blue sky');
+        await media.getByRole('textbox', { name: 'Section heading' }).fill('Take a look');
+        const paragraph = media.getByRole('textbox', { name: 'Section text' });
+        await paragraph.fill('Read the guide');
+        await paragraph.press('ControlOrMeta+a');
+        await media.getByRole('button', { name: 'Bold', exact: true }).click();
+        await media.getByRole('button', { name: 'Edit link' }).click();
+        await media.getByRole('textbox', { name: 'Link URL' }).fill('https://example.com/guide');
+        await media.getByRole('button', { name: 'Apply', exact: true }).click();
+        await media.getByRole('button', { name: 'Image and text layout' }).click();
+        await page.getByRole('menuitemcheckbox', { name: 'Image right' }).click();
+        if (await page.getByRole('menu').isVisible()) await page.keyboard.press('Escape');
+        await editor.getByRole('button', { name: 'Header settings' }).click();
+        await page.getByRole('combobox', { name: 'Second button' }).click();
+        await page.getByRole('option', { name: 'Take a look' }).click();
+        await page.keyboard.press('Escape');
+        // The sign-up button text is edited in place; page-wide undo and redo cover it.
+        await page.waitForTimeout(600);
+        const action = editor.getByRole('textbox', { name: 'Button text' }).first();
+        await action.click();
+        await page.keyboard.press('ControlOrMeta+a');
+        await page.keyboard.type('Get the landscaping workspace');
+        await page.keyboard.press('Escape');
+        await page.waitForTimeout(600);
+        await editor.getByRole('button', { name: 'Undo' }).click();
+        await expect(action).toHaveText('Use this workspace');
+        await expect(editor.getByText('We quote twice as fast now.')).toBeVisible();
+        await editor.getByRole('button', { name: 'Redo' }).click();
+        await expect(action).toHaveText('Get the landscaping workspace');
+        // Fit shows the whole page inside the editor without scrolling.
+        const zoomMenu = editor.getByRole('button', { name: /^Zoom, \d+%$/ });
+        await zoomMenu.click();
+        await page.getByRole('menuitemcheckbox', { name: 'Fit whole page' }).click();
+        await expect.poll(async () => (await editor.locator('article').boundingBox())!.height)
+            .toBeLessThanOrEqual(page.viewportSize()!.height);
+        const heroStyle = editor.getByRole('combobox', { name: 'Header style' });
+        await heroStyle.click();
+        await page.getByRole('option', { name: /^Simple/ }).click();
+        const layoutHeight = () => editor.locator('article').evaluate((el) => (el as HTMLElement).offsetHeight);
+        const compactHeight = await layoutHeight();
+        await heroStyle.click();
+        await page.getByRole('option', { name: /^Full image/ }).click();
+        await expect.poll(layoutHeight).toBeGreaterThan(compactHeight);
+        // Zooming leaves fit mode; the menu stays open so it can be repeated.
+        await zoomMenu.click();
+        await page.getByRole('menuitem', { name: 'Zoom in' }).click();
+        await expect(page.getByRole('menuitemcheckbox', { name: 'Fit whole page' })).toHaveAttribute('aria-checked', 'false');
+        await page.keyboard.press('Escape');
+        await info.attach('template-visual-editor', { body: await page.screenshot(), contentType: 'image/png' });
+        // On a phone the bar wraps to two rows and keeps every control on screen.
+        const desktopSize = page.viewportSize()!;
+        await page.setViewportSize({ width: 375, height: 812 });
+        const bar = editor.locator('[data-slot="header"]');
+        await expect.poll(() => bar.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+        for (const name of ['Close editor', 'Undo', 'Page colours', 'Page style', 'Desktop', 'Mobile'])
+            await expect(editor.getByRole('button', { name, exact: true })).toBeInViewport({ ratio: 1 });
+        await expect(editor.getByRole('button', { name: /^Publish|^Update/ })).toBeInViewport({ ratio: 1 });
+        await expect(heroStyle).toBeInViewport({ ratio: 1 });
+        await info.attach('template-visual-editor-phone', { body: await page.screenshot(), contentType: 'image/png' });
+        await page.setViewportSize(desktopSize);
+        await editor.getByRole('tab', { name: 'Preview' }).click();
+        await expect(editor.locator('[contenteditable]')).toHaveCount(0);
+        await expect(editor.getByText('Built for small crews')).toBeVisible();
+        await editor.getByRole('button', { name: 'Publish', exact: true }).click();
+        // The first publish shows the page full size before it goes live.
+        const firstPublish = page.getByRole('dialog', { name: 'This is what people will see' });
+        await expect(firstPublish.getByRole('heading', { name: 'Cedar & Stone' })).toBeVisible();
+        expect((await (await page.request.get('/api/workspace-templates/editor')).json()).previous).toBeNull();
+        await captureTemplateScreens(page, 'e-first-publish-preview');
+        await firstPublish.getByRole('button', { name: 'Edit page' }).click();
+        await expect(firstPublish).toBeHidden();
+        await editor.getByRole('button', { name: 'Publish', exact: true }).click();
+        await firstPublish.getByRole('button', { name: 'Publish', exact: true }).click();
+        const shareDialog = page.getByRole('dialog', { name: 'Template published' });
+        await expect(shareDialog).toBeVisible();
+        const published = (await (await page.request.get('/api/workspace-templates/editor')).json()).previous;
+        expect(published.slug).toBe('landscaping' + suffix);
+        await page.setViewportSize({ width: 375, height: 812 });
+        for (const [name, host] of Object.entries({
+            Facebook: 'www.facebook.com', X: 'x.com', Pinterest: 'www.pinterest.com', LinkedIn: 'www.linkedin.com',
+        })) {
+            const link = shareDialog.getByRole('link', { name, exact: true });
+            await expect(link).toBeInViewport({ ratio: 1 });
+            expect(new URL((await link.getAttribute('href'))!).hostname).toBe(host);
+        }
+        await info.attach('template-share-phone', { body: await page.screenshot(), contentType: 'image/png' });
+        await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+        await shareDialog.getByRole('button', { name: 'Copy link', exact: true }).click();
+        await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(
+            new URL('/s/' + published.slug, origin).href,
+        );
+        await page.keyboard.press('Escape');
+        await expect(shareDialog).toBeHidden();
+        await page.setViewportSize(desktopSize);
+        await expect(editor.getByRole('button', { name: 'Update page', exact: true })).toBeVisible();
+        const unpublish = editor.getByRole('button', { name: 'Unpublish', exact: true });
+        const confirmation = page.getByRole('dialog', { name: 'Unpublish template?' });
+        await unpublish.click();
+        await confirmation.getByRole('button', { name: 'Cancel' }).click();
+        const publicUrl = '/api/workspace-templates/public/' + published.slug;
+        expect((await page.request.get(publicUrl)).ok()).toBe(true);
+        await editor.getByRole('button', { name: 'Close editor' }).click();
+        await expect(linkField).toBeDisabled();
+        await page.getByRole('button', { name: 'Link options' }).click();
+        await page.getByRole('menuitem', { name: 'Change link…' }).click();
+        const changeLink = page.getByRole('dialog', { name: 'Change link?' });
+        await changeLink.getByRole('button', { name: 'Change link', exact: true }).click();
+        await expect(changeLink).toBeHidden();
+        await expect(linkField).toBeEnabled();
+        expect((await page.request.get(publicUrl)).status()).toBe(404);
+        const staleUpdate = await page.request.post('/api/workspace-templates/publish', {
+            headers,
+            data: { ...published, workspaceId: owner.workspace.id },
+        });
+        expect(staleUpdate.status()).toBe(409);
+        await linkField.fill('Cedar crews');
+        await page.getByRole('button', { name: 'Publish', exact: true }).click();
+        await expect(shareDialog).toBeVisible();
+        expect((await page.request.get('/api/workspace-templates/public/cedar-crews' + suffix)).ok()).toBe(true);
+        const oldLink = await browser.newPage({ baseURL: origin });
+        try {
+            await oldLink.goto('/s/' + published.slug);
+            await expect(oldLink.getByRole('heading', { name: 'This template isn’t available' })).toBeVisible();
+        } finally {
+            await oldLink.close();
+        }
+        await page.keyboard.press('Escape');
+        await expect(shareDialog).toBeHidden();
+        await expect(page.getByRole('region', { name: 'Public link', exact: true })
+            .getByRole('button', { name: 'Copy link' })).toBeVisible();
+        await info.attach('template-publisher', { body: await page.screenshot(), contentType: 'image/png' });
+        const sourceEditor = await (await page.request.get('/api/workspace-templates/editor')).json();
+        const cover = sourceEditor.previous.page.cover;
+        expect(cover).toMatch(/^data:image\/webp;base64,/);
+        const savedPage = sourceEditor.previous.page;
+        expect(savedPage.layout).toBe('spotlight');
+        expect(savedPage.headline).toBe('Quote faster. Plan every visit.');
+        expect(savedPage.sections.map((s: { type: string }) => s.type)).toEqual([
+            'features', 'steps', 'text', 'cta', 'text', 'faq', 'quotes', 'media',
+        ]);
+        expect(savedPage.action).toBe('Get the landscaping workspace');
+        expect(savedPage.sections[6]).toMatchObject({
+            background: 'tint',
+            items: [
+                { quote: 'We quote twice as fast now.', name: 'Sam Rivera', role: '' },
+                { quote: 'The entire crew uses it.', name: 'Jamie', role: '' },
+            ],
+        });
+        expect(savedPage.sections[4]).toMatchObject({
+            heading: 'Built for small crews',
+            body: 'Quotes, visits and invoices in one place.',
+        });
+        const savedFeatures = savedPage.sections[0].items;
+        const customHighlight = savedFeatures.at(-1);
+        expect(customHighlight).toMatchObject({ title: 'Spend less time quoting', description: '' });
+        expect(customHighlight.key).toMatch(/^custom\//);
+        const live = await browser.newPage({ baseURL: origin });
+        try {
+            await live.goto('/s/' + sourceEditor.previous.slug);
+            await expect(live.locator('article')).toHaveCSS('background-color', 'rgb(238, 242, 234)');
+            const quoteCard = live.locator('figure').filter({ hasText: 'Sam Rivera' });
+            await expect(quoteCard).toHaveCSS('background-color', 'rgb(28, 52, 45)');
+            await expect(live.locator('section').filter({ has: quoteCard })).toHaveCSS('background-color', 'rgb(64, 55, 44)');
+            const closingPanel = live.getByRole('heading', { name: 'Ready to get started?' }).locator('..');
+            await expect(closingPanel).toHaveCSS('background-color', 'rgb(18, 52, 74)');
+            await expect(closingPanel).toHaveCSS('color', 'rgb(255, 255, 255)');
+            await expect(live.locator('article h1')).toHaveCSS('color', 'rgb(37, 87, 66)');
+            const signupButton = live.getByRole('button', { name: 'Get the landscaping workspace' }).first();
+            await expect(signupButton).toHaveCSS('background-color', 'rgb(235, 198, 94)');
+            await expect(signupButton).toHaveCSS('color', 'rgb(0, 0, 0)');
+            await live.getByRole('link', { name: 'See an example' }).click();
+            const target = live.locator('section').filter({ has: live.getByRole('heading', { name: 'Take a look' }) });
+            await expect(target).toBeFocused();
+            await expect(target.getByRole('img', { name: 'A clear blue sky' })).toBeVisible();
+            await expect(target.getByRole('link', { name: 'Read the guide' })).toHaveAttribute('href', 'https://example.com/guide');
+            await expect(target.getByRole('link')).toHaveCSS('font-weight', '700');
+            await expect(live.getByText('Spend less time quoting')).toBeVisible();
+            // The app shell locks body scrolling; the landing page must still scroll.
+            await live.mouse.move(200, 200);
+            await live.mouse.wheel(0, 1500);
+            await expect.poll(() => live.locator('main').evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+            await live.getByText('Do I need to install anything?').click();
+            await expect(live.getByText('No. It runs in your browser.')).toBeVisible();
+            await expect(live.getByText('We quote twice as fast now.')).toBeVisible();
+            await live.getByRole('button', { name: 'Next item' }).click();
+            await expect(live.getByText('The entire crew uses it.')).toBeVisible();
+            await expect(live.getByText('We quote twice as fast now.')).toBeHidden();
+            // Shared links preview with the cover, served at a real URL.
+            const ogImage = await live.locator('meta[property="og:image"]').getAttribute('content');
+            expect(ogImage).toMatch(/\/api\/workspace-templates\/public\/[\w-]+\/cover\?v=[a-f0-9]{64}$/);
+            const coverImage = await live.request.get(ogImage!);
+            expect(coverImage.headers()['content-type']).toBe('image/webp');
+            expect(coverImage.headers()['cache-control']).toBe('public, no-cache');
+            const screenshot = target.getByRole('img', { name: 'A clear blue sky' });
+            const screenshotUrl = await screenshot.getAttribute('src');
+            expect(screenshotUrl).toMatch(/^\/api\/workspace-templates\/public\//);
+            await expect.poll(() => screenshot.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+            await expect(live.locator('meta[property="og:title"]')).toHaveAttribute('content', 'Cedar & Stone');
+            await live.locator('main').evaluate((el) => el.scrollTo({ top: 0, behavior: 'instant' }));
+            await captureTemplateScreens(live, 'f-visitor-page');
+            await live.getByRole('button', { name: 'Get the landscaping workspace' }).first().click();
+            await expect
+                .poll(async () => (await (await page.request.get('/api/workspace-templates/editor')).json()).stats)
+                .toMatchObject({ starts: 1 });
+            const title = await live.getByRole('heading', { name: 'Cedar & Stone' }).boundingBox();
+            const hero = await live.locator('article img').first().boundingBox();
+            expect(title!.y + title!.height).toBeLessThanOrEqual(hero!.y + hero!.height);
+            await info.attach('custom-highlight-spotlight', { body: await live.locator('article').screenshot(), contentType: 'image/png' });
+        } finally {
+            await live.close();
+        }
+        // Stats load with the editor; reopen it so the publisher screen shows this visit.
+        await page.goto('/chat');
+        await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
+        await page
+            .locator('#dashboard-sidebar, #dashboard-plugin-grid')
+            .getByRole('button', { name: 'Workspaces', exact: true })
+            .click();
+        await page.getByRole('button', { name: /Share as template/ }).click();
+        await expect(page.getByText(
+            /^Live · \d+ visits · 1 click · 0 workspaces$/,
+        )).toBeVisible();
+        await page.getByRole('button', { name: 'Link options' }).click();
+        await expect(page.getByRole('menuitem', { name: 'Change link…' })).toBeVisible();
+        await expect(page.getByRole('menuitem', { name: 'Unpublish…' })).toBeVisible();
+        await page.keyboard.press('Escape');
+        await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+        const updatePage = page.getByRole('button', { name: 'Update page', exact: true });
+        await captureTemplateScreens(page, 'a-publisher', async () => {
+            await page.getByRole('heading', { name: 'Share as template' }).evaluate((el) => el.scrollIntoView({ block: 'start', behavior: 'instant' }));
+            // Wide dashboards place the preview beside the setup; phones stack it above.
+            const preview = (await page.locator('.template-publisher .template-thumb').boundingBox())!;
+            const setup = (await page.getByRole('heading', { name: 'What’s included' }).boundingBox())!;
+            if (page.viewportSize()!.width >= 1024) expect(setup.x).toBeGreaterThan(preview.x + preview.width);
+            else expect(setup.y).toBeGreaterThan(preview.y + preview.height);
+            // The pinned action stays inside the window and clear of the content above it.
+            await expect(updatePage).toBeInViewport({ ratio: 1 });
+        });
+        await captureTemplateScreens(page, 'a-publisher-end', async () => {
+            if (page.viewportSize()!.width >= 1024) return;
+            await page.getByRole('region', { name: 'Public link', exact: true })
+                .evaluate((el) => el.scrollIntoView({ block: 'end', behavior: 'instant' }));
+            const link = (await page.getByRole('button', { name: 'Share', exact: true }).boundingBox())!;
+            const action = (await updatePage.boundingBox())!;
+            expect(link.y + link.height).toBeLessThanOrEqual(action.y);
+        });
+        expect(savedPage.icon).toMatch(/^data:image\/webp;base64,/);
+        expect(savedFeatures[0].icon).toBe('i-lucide-leaf');
+        const invalidImage = await page.request.post('/api/workspace-templates/publish', {
+            headers,
+            data: { ...sourceEditor.previous, workspaceId: owner.workspace.id,
+                page: { ...savedPage, icon: 'data:image/webp;base64,YWJj' } },
+        });
+        expect(invalidImage.status()).toBe(400);
+        const invalidLink = await page.request.post('/api/workspace-templates/publish', {
+            headers, data: { ...sourceEditor.previous, workspaceId: owner.workspace.id, page: {
+                ...savedPage, intro: 'Read', introFormatting: [{ from: 0, to: 4, href: 'javascript:void(0)' }],
+            } },
+        });
+        expect(invalidLink.status()).toBe(400);
+        // Screenshots may be animated GIFs, but only real ones.
+        const gallery = (image: string) => ({
+            ...savedPage,
+            secondary: undefined,
+            sections: [{ id: 'shots', type: 'gallery', heading: '', items: [{ image, caption: '' }] }],
+        });
+        const gif = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+        const fakeGif = await page.request.post('/api/workspace-templates/publish', {
+            headers,
+            data: { ...sourceEditor.previous, workspaceId: owner.workspace.id, page: gallery('data:image/gif;base64,YWJj') },
+        });
+        expect(fakeGif.status()).toBe(400);
+        const realGif = await page.request.post('/api/workspace-templates/publish', {
+            headers,
+            data: { ...sourceEditor.previous, workspaceId: owner.workspace.id, page: gallery(gif) },
+        });
+        expect(realGif.status(), await realGif.text()).toBe(200);
+        const examplePage = {
+            ...gallery(gif), theme: 'dark', pageColor: undefined, font: 'editorial', heroAlign: 'center', heroHeight: 'tall', overlay: 45,
+            sections: [{ id: 'example', type: 'chat', heading: 'Try a question', question: 'How long is a site visit?', answer: 'Allow about an hour.' }],
+        };
+        const example = await page.request.post('/api/workspace-templates/publish', {
+            headers, data: { ...sourceEditor.previous, revision: (await realGif.json()).revision,
+                workspaceId: owner.workspace.id, page: examplePage },
+        });
+        expect(example.status(), await example.text()).toBe(200);
+        const phone = await browser.newPage({ baseURL: origin, viewport: { width: 390, height: 844 }, colorScheme: 'light' });
+        try {
+            await phone.goto('/s/' + sourceEditor.previous.slug);
+            await expect(phone.getByText('Allow about an hour.')).toBeVisible();
+            await expect(phone.getByText('How long is a site visit?')).toBeVisible();
+            await expect(phone.locator('article')).toHaveCSS('color-scheme', 'dark');
+            const surface = await phone.locator('article').evaluate((article) => {
+                const ctx = document.createElement('canvas').getContext('2d')!;
+                ctx.fillStyle = getComputedStyle(article).backgroundColor;
+                ctx.fillRect(0, 0, 1, 1);
+                return Array.from(ctx.getImageData(0, 0, 1, 1).data);
+            });
+            expect(Math.max(...surface.slice(0, 3))).toBeLessThan(96);
+            expect(surface[3]).toBe(255);
+            await expect(phone.locator('article h1')).toHaveCSS('text-align', 'center');
+            await expect(phone.locator('article h1')).toHaveCSS('font-family', /Template Editorial/);
+            await expect.poll(() => phone.evaluate(async () => {
+                const faces = await document.fonts.load('600 24px "Template Editorial"');
+                return faces.some(face => face.status === 'loaded');
+            })).toBe(true);
+            await info.attach('published-example-chat-mobile', { body: await phone.locator('article').screenshot(), contentType: 'image/png' });
+        } finally { await phone.close(); }
+        const connector = await page.request.post('/api/connectors', {
+            headers: {
+                ...headers,
+                'x-or3-account': JSON.stringify([owner.provider, owner.user.id, owner.workspace.id]),
+            },
+            data: {
+                operation: 'add',
+                name: 'Microsoft Learn',
+                url: 'https://learn.microsoft.com/api/mcp',
+                signIn: 'none',
+            },
+        });
+        expect(connector.ok(), await connector.text()).toBe(true);
+        const service = await connector.json();
+        const appearance = { base: 'blank', light: { primary: '#598251' }, dark: { primary: '#9bbe91' } };
+        const publish = await page.request.post('/api/workspace-templates/publish', {
+            headers,
+            data: {
+                workspaceId: owner.workspace.id,
+                revision: (await example.json()).revision,
+                slug: 'landscaping',
+                setup: {
+                    appearance,
+                    plugins: [pluginId],
+                    connectors: [service.id],
+                    tools: [{ name: 'search_documents', included: false }],
+                    prompts: [{ id: 'estimate', title: 'Estimate', text: 'Private setup instructions' }],
+                },
+                page: {
+                    title: 'Cedar & Stone',
+                    byline: 'Northline Landscapes',
+                    headline: 'Quote the job. Plan the visit.',
+                    intro: '',
+                    cover,
+                    icon: savedPage.icon,
+                    sections: [
+                        {
+                            id: 'included',
+                            type: 'features',
+                            heading: 'What’s included',
+                            items: [
+                                {
+                                    key: 'prompts/estimate',
+                                    icon: savedFeatures[0].icon,
+                                    title: 'Build an estimate',
+                                    description: 'Price plants, labor and materials.',
+                                },
+                            ],
+                        },
+                    ],
+                },
+            },
+        });
+        expect(publish.ok(), await publish.text()).toBe(true);
+        const { slug, revision } = await publish.json();
+        // Existing publications follow operator-installed source plugin updates.
+        const manifestPath = resolve(profile, 'extensions/plugins', pluginId, 'or3.manifest.json');
+        const manifest = JSON.parse(await readFile(manifestPath, 'utf8')) as { version: string; name: string };
+        await writeFile(manifestPath, JSON.stringify({ ...manifest, version: '1.0.1', name: 'Updated Legacy Sample' }));
+        await expect.poll(async () => {
+            const editor = await (await page.request.get('/api/workspace-templates/editor')).json();
+            return editor.plugins.find((plugin: { id: string }) => plugin.id === pluginId)?.label;
+        }, { timeout: 25_000 }).toBe('Updated Legacy Sample');
+        const guest = await browser.newContext({ baseURL: origin });
+        try {
+            const landing = await guest.newPage();
+            await landing.setViewportSize({ width: 390, height: 844 });
+            const publicPage = await guest.request.get('/api/workspace-templates/public/' + slug);
+            expect(await publicPage.text()).not.toContain('Private setup instructions');
+            await landing.route('**/s/' + slug, async route => {
+                const response = await route.fetch();
+                await route.fulfill({ response, headers: { ...response.headers(), 'referrer-policy': 'no-referrer' } });
+            });
+            await landing.goto('/s/' + slug);
+            await expect(landing.getByRole('heading', { name: 'Cedar & Stone' })).toBeVisible();
+            const iconUrl = (await publicPage.json()).icon as string;
+            expect(iconUrl).toMatch(/\/media\/icon\?v=[a-f0-9]{64}$/);
+            const icon = landing.locator(`article img[src="${iconUrl}"]`);
+            await expect.poll(() => icon.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+            const image = await landing.request.get(iconUrl);
+            const etag = image.headers().etag;
+            expect(etag).toBeTruthy();
+            expect(image.headers()['cache-control']).toBe('public, no-cache');
+            expect((await landing.request.get(iconUrl, { headers: { 'if-none-match': etag! } })).status()).toBe(304);
+            expect((await image.body()).toString('base64')).toBe(savedPage.icon.split(',')[1]);
+            expect((await publicPage.json()).sections[0].items[0].icon).toBe('i-lucide-leaf');
+            await expect(landing.getByRole('button', { name: 'Use this workspace' })).toBeEnabled();
+            await info.attach('published-landing', {
+                body: await landing.screenshot(),
+                contentType: 'image/png',
+            });
+            await landing.getByRole('button', { name: 'Use this workspace' }).click();
+            await expect(landing.getByPlaceholder('you@example.com')).toBeVisible({ timeout: 15_000 });
+            await landing
+                .getByPlaceholder('you@example.com')
+                .fill('template-' + randomUUID() + '@example.test');
+            await landing.getByRole('button', { name: 'Continue with email' }).click();
+            const form = landing.getByRole('dialog');
+            await form.getByLabel('Password', { exact: true }).fill('DisposableTemplate!123');
+            await form.getByLabel('Confirm password', { exact: true }).fill('DisposableTemplate!123');
+            const signupCreate = landing.waitForRequest(request =>
+                request.url().endsWith('/api/workspace-templates/use') && request.postDataJSON()?.action === 'create',
+            );
+            await form.getByRole('button', { name: 'Create account', exact: true }).click();
+            await expect(landing).toHaveURL(/\/chat$/, { timeout: 35_000 });
+            await expect
+                .poll(() =>
+                    landing.evaluate(() =>
+                        getComputedStyle(document.documentElement).getPropertyValue('--md-primary').trim(),
+                    ),
+                )
+                .toBe('#598251');
+            // A delayed repeat of the browser's original confirmation must reuse the first workspace.
+            const signupReplay = await guest.request.post('/api/workspace-templates/use', {
+                headers, data: (await signupCreate).postDataJSON(),
+            });
+            expect(signupReplay.ok(), await signupReplay.text()).toBe(true);
+            const recipientWorkspaces = await (await guest.request.get('/api/workspaces')).json();
+            expect(recipientWorkspaces.workspaces).toHaveLength(1);
+            expect(await (await guest.request.get('/api/workspace-templates/defaults')).json()).toMatchObject(
+                { appearance },
+            );
+            expect(await (await page.request.get('/api/workspace-templates/editor')).json()).toMatchObject({
+                stats: { signups: 1 },
+            });
+            const first = recipientWorkspaces.workspaces[0];
+            expect(first.name).toBe('Cedar & Stone');
+            const snapshot = await guest.request.post('/api/sync/snapshot', {
+                headers,
+                data: {
+                    scope: { workspaceId: first.id },
+                    historyIncarnation: null,
+                    historyIncarnationCapability: 'incarnation-v1',
+                    unavailableRecordCapability: 'unavailable-v1',
+                    workspaceItemCapability: 'v1',
+                    fileKindCapability: 'v1',
+                    pageSize: 100,
+                },
+            });
+            expect(snapshot.ok(), await snapshot.text()).toBe(true);
+            const { items } = await snapshot.json();
+            expect(items).toContainEqual(
+                expect.objectContaining({
+                    payload: expect.objectContaining({ title: 'Estimate', post_type: 'prompt' }),
+                }),
+            );
+            expect(items).toContainEqual(
+                expect.objectContaining({
+                    payload: expect.objectContaining({ name: 'template-tools', value: '["search_documents"]' }),
+                }),
+            );
+            const ownEditor = await guest.request.get('/api/workspace-templates/editor');
+            const recipientEditor = await ownEditor.json();
+            expect(recipientEditor.plugins).toContainEqual(expect.objectContaining({ id: pluginId }));
+            expect(recipientEditor.connectors).toContainEqual(
+                expect.objectContaining({
+                    label: 'Microsoft Learn',
+                    id: expect.not.stringMatching(service.id),
+                }),
+            );
+            await landing.setViewportSize(desktopSize);
+            await landing.getByRole('button', { name: 'Dashboard', exact: true }).click();
+            await landing.locator('#dashboard-sidebar, #dashboard-plugin-grid')
+                .getByRole('button', { name: 'Workspaces', exact: true }).click();
+            await landing.getByRole('button', { name: /Share as template/ }).click();
+            await landing.getByRole('button', { name: /^Plugins & tools/ }).click();
+            await landing.getByRole('textbox', { name: 'Search plugins and tools' }).fill('Find documents');
+            const findDocuments = landing.getByRole('checkbox', { name: /Find documents/ });
+            await expect(findDocuments).toBeVisible();
+            await expect(findDocuments).not.toBeChecked();
+            await landing.getByRole('button', { name: 'Done', exact: true }).click();
+            await expect(landing.getByLabel('Public link slug')).toHaveValue('cedar-stone');
+            await page.goto('about:blank');
+            await page.context().clearCookies();
+            await page.goto('/s/' + slug);
+            await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+            const signIn = page
+                .getByRole('dialog')
+                .filter({ has: page.getByRole('heading', { name: 'Welcome back' }) });
+            await signIn
+                .getByLabel('Email', { exact: true })
+                .fill(process.env.OR3_BASIC_AUTH_BOOTSTRAP_EMAIL!);
+            await signIn
+                .getByLabel('Password', { exact: true })
+                .fill(process.env.OR3_BASIC_AUTH_BOOTSTRAP_PASSWORD!);
+            await signIn.getByRole('button', { name: 'Sign in', exact: true }).click();
+            // The sign-in dialog has its own Cancel; wait for the workspace confirmation instead.
+            await expect(signIn).toBeHidden();
+            await expect(page.getByRole('heading', { name: 'Create a new workspace from Cedar & Stone?' })).toBeVisible();
+            await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+            await expect(page.getByRole('button', { name: 'Use this workspace' })).toBeFocused();
+            expect((await (await page.request.get('/api/auth/session')).json()).session.workspace.id).toBe(
+                owner.workspace.id,
+            );
+            await page.getByRole('button', { name: 'Use this workspace' }).click();
+            const beforeCopy = (await (await page.request.get('/api/workspaces')).json()).workspaces.length;
+            await page.route('**/api/workspace-templates/use', async route => {
+                await route.continue({ headers: { ...route.request().headers(), 'x-test-interrupt-template': '1' } });
+            });
+            await page.getByRole('button', { name: 'Create workspace', exact: true }).click();
+            await expect(page.getByText('Interrupted template setup', { exact: true })).toBeVisible();
+            await page.goto('about:blank');
+            await page.unroute('**/api/workspace-templates/use');
+            const resumed = await page.context().newPage();
+            let target: string, requestId: string;
+            try {
+                const applied = resumed.waitForResponse(response => response.url().endsWith('/api/workspace-templates/use')
+                    && response.request().postDataJSON()?.action === 'create');
+                await resumed.goto('/chat');
+                const response = await applied;
+                expect(response.ok(), await response.text()).toBe(true);
+                ({target, requestId} = await response.json());
+                await expect.poll(async () => (await (await resumed.request.get('/api/auth/session')).json()).session.workspace.id).toBe(target);
+                expect((await resumed.request.get('/api/workspace-templates/pending')).status()).toBe(204);
+                expect((await (await resumed.request.get('/api/workspaces')).json()).workspaces).toHaveLength(beforeCopy + 1);
+            } finally { await resumed.close(); }
+            await page.goto('/chat');
+            await expect(page).toHaveURL(/\/chat$/, { timeout: 35_000 });
+            expect(
+                (await (await page.request.get('/api/auth/session')).json()).session.workspace.id,
+            ).not.toBe(owner.workspace.id);
+            await info.attach('template-first-open', {
+                body: await page.screenshot(),
+                contentType: 'image/png',
+            });
+            const replay = await page.request.post('/api/workspace-templates/use', {
+                headers,
+                data: { slug, requestId, account: owner.user.id, action: 'create' },
+            });
+            expect(await replay.json()).toMatchObject({ target, requestId });
+            await page.goto('about:blank');
+            await page.request.post('/api/workspaces/active', { headers, data: { id: owner.workspace.id } });
+            // Deleting a half-made workspace must not block the template: setup starts over.
+            const workspaceIds = async () => ((await (await page.request.get('/api/workspaces')).json())
+                .workspaces as { id: string }[]).map(workspace => workspace.id);
+            const known = await workspaceIds();
+            const restart = { headers, data: { slug, requestId: randomUUID(), account: owner.user.id, action: 'create' } };
+            const interrupted = await page.request.post('/api/workspace-templates/use', {
+                ...restart, headers: { ...headers, 'x-test-interrupt-template': '1' },
+            });
+            expect(interrupted.status()).toBe(503);
+            const [halfMade] = (await workspaceIds()).filter(id => !known.includes(id));
+            expect(halfMade).toBeTruthy();
+            const deleted = await page.request.delete('/api/workspaces/' + halfMade, { headers, data: {} });
+            expect(deleted.ok(), await deleted.text()).toBe(true);
+            const resumedAfterDeletion = await page.context().newPage();
+            let fresh: { target: string; requestId: string };
+            try {
+                const applied = resumedAfterDeletion.waitForResponse(response => response.url().endsWith('/api/workspace-templates/use')
+                    && response.request().postDataJSON()?.action === 'create');
+                await resumedAfterDeletion.goto('/chat');
+                const response = await applied;
+                expect(response.ok(), await response.text()).toBe(true);
+                fresh = await response.json();
+                await expect.poll(async () => (await (await page.request.get('/api/auth/session')).json()).session.workspace.id)
+                    .toBe(fresh.target);
+            } finally { await resumedAfterDeletion.close(); }
+            expect(fresh).toMatchObject({ requestId: restart.data.requestId });
+            expect(fresh.target).not.toBe(halfMade);
+            expect((await page.request.get('/api/workspace-templates/pending')).status()).toBe(204);
+            const repeatedRecovery = await page.request.post('/api/workspace-templates/use', restart);
+            expect(repeatedRecovery.ok(), await repeatedRecovery.text()).toBe(true);
+            expect(await repeatedRecovery.json()).toMatchObject(fresh);
+            expect((await workspaceIds()).filter(id => !known.includes(id))).toEqual([fresh.target]);
+            expect((await page.request.delete('/api/workspaces/' + fresh.target, { headers, data: {} })).ok()).toBe(true);
+            const managementHeaders = { ...headers, 'x-or3-admin-intent': 'admin' };
+            const moderation = '/api/admin/workspaces/' + owner.workspace.id + '/template-sharing';
+            expect(
+                (
+                    await guest.request.post(moderation, {
+                        headers: managementHeaders,
+                        data: { enabled: false },
+                    })
+                ).ok(),
+            ).toBe(false);
+            expect(
+                (
+                    await page.request.post('/api/admin/auth/login', {
+                        headers: managementHeaders,
+                        data: {
+                            username: process.env.OR3_ADMIN_USERNAME,
+                            password: process.env.OR3_ADMIN_PASSWORD,
+                        },
+                    })
+                ).ok(),
+            ).toBe(true);
+            expect(
+                (
+                    await page.request.post(moderation, {
+                        headers: managementHeaders,
+                        data: { enabled: false },
+                    })
+                ).ok(),
+            ).toBe(true);
+            expect((await guest.request.get('/api/workspace-templates/public/' + slug)).status()).toBe(404);
+            expect(
+                (
+                    await page.request.post(moderation, {
+                        headers: managementHeaders,
+                        data: { enabled: true },
+                    })
+                ).ok(),
+            ).toBe(true);
+            const removed = await page.request.post('/api/workspace-templates/unpublish', {
+                headers: managementHeaders,
+                data: { workspaceId: owner.workspace.id, revision },
+            });
+            expect(removed.ok()).toBe(true);
+            expect((await guest.request.get('/api/workspace-templates/public/' + slug)).status()).toBe(404);
+            expect((await guest.request.get(iconUrl, { headers: { 'if-none-match': etag! } })).status()).toBe(404);
+            const original = await (await page.request.get('/api/workspace-templates/editor')).json();
+            expect(original.official).toBe(true);
+            expect(original.previous).toMatchObject({ slug, live: false, setup: { appearance } });
+            expect((await guest.request.get('/api/workspace-templates/public/' + slug + '/cover')).status()).toBe(404);
+            const official = await page.request.post('/api/workspace-templates/publish', {
+                headers: managementHeaders,
+                data: {
+                    workspaceId: owner.workspace.id,
+                    revision: original.previous.revision,
+                    slug: 'landscaping',
+                    setup: { appearance, plugins: [], tools: [], connectors: [], prompts: [] },
+                    page: {
+                        title: 'Landscaping',
+                        headline: 'Plan a site visit',
+                        cover: null,
+                        byline: '',
+                        intro: '',
+                        sections: [],
+                    },
+                },
+            });
+            expect(await official.json()).toMatchObject({ slug: 'landscaping', revision: expect.any(String) });
+            const source = '/api/admin/workspaces/' + encodeURIComponent(owner.workspace.id);
+            expect((await guest.request.get('/api/workspace-templates/public/landscaping')).ok()).toBe(true);
+            expect((await page.request.post(source + '/soft-delete', { headers: managementHeaders })).ok()).toBe(true);
+            expect((await guest.request.get('/api/workspace-templates/public/landscaping')).status()).toBe(404);
+            expect((await page.request.post(source + '/restore', { headers: managementHeaders })).ok()).toBe(true);
+            expect((await guest.request.get('/api/workspace-templates/public/landscaping')).ok()).toBe(true);
+            await info.attach('workspace-template-verification', {
+                contentType: 'application/json',
+                body: JSON.stringify({
+                    communitySlug: slug,
+                    changedLink: sourceEditor.previous.slug,
+                    retiredLink: published.slug,
+                    officialSlug: 'landscaping',
+                    signupWorkspaceCount: recipientWorkspaces.workspaces.length,
+                    repeatedConfirmationTarget: target,
+                    signups: 1,
+                    promptCopied: true,
+                    connectorCopied: true,
+                }),
+            });
+        } finally {
+            await guest.close();
+        }
+    });
+
     test('workspace cloud profile explains rejected webhook destinations safely', async ({ page }, info) => {
         const origin = new URL(info.project.use.baseURL!).origin;
         const registered = await page.request.post('/api/basic-auth/register', {

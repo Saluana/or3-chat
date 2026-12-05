@@ -70,7 +70,7 @@ export default defineNuxtPlugin((nuxtApp) => {
             if (transition.signedOut) {
                 const { cleanupConfirmedLogout } = await import('~/utils/logout-cleanup');
                 if (disposed || pendingIdentitySignal || sessionContext.data.value !== refreshed) return;
-                await cleanupConfirmedLogout(refreshed, nuxtApp);
+                await cleanupConfirmedLogout(refreshed, nuxtApp, previous?.user?.id);
                 if (disposed || pendingIdentitySignal || sessionContext.data.value !== refreshed) return;
             }
             if (transition.reload) reloadNuxtApp({ ttl: 500 });

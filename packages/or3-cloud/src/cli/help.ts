@@ -21,8 +21,8 @@ Usage:
 
 Options:
   --admin-email <email>          Administrator email for first login
-  --admin-password <password>    Explicit password (prefer --admin-password-file); for credentials reset, the new admin password
-  --admin-password-file <path>   Read the bootstrap/reset admin password without shell history
+  --admin-password <password>    Dashboard password for init or credentials reset (prefer --admin-password-file)
+  --admin-password-file <path>   Read the dashboard password without shell history; init generates a separate owner password
   --owner-password <password>    New owner (basic auth) password for credentials reset
   --owner-password-file <path>   Read the new owner password without shell history
   --verification-email <email>   Current owner email used only for this verification

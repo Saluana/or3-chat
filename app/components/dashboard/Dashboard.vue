@@ -45,7 +45,7 @@
                 </aside>
 
                 <section class="dashboard-main">
-                    <header id="dashboard-page-header">
+                    <header id="dashboard-page-header" :class="{ 'dashboard-page-header--template': isTemplatePublisher, 'dashboard-page-header--compact': subpage?.scrollInside }">
                         <div class="dashboard-header-text">
                             <button
                                 v-if="backTarget"
@@ -61,13 +61,18 @@
                                 />
                                 <span id="dashboard-page-breadcrumb" class="truncate">{{ backTarget.label }}</span>
                             </button>
-                            <h2
-                                ref="titleEl"
-                                class="dashboard-shell-title"
-                                tabindex="-1"
-                            >
-                                {{ pageTitle }}
-                            </h2>
+                            <div class="dashboard-title-row">
+                                <h2
+                                    ref="titleEl"
+                                    class="dashboard-shell-title"
+                                    :class="{ 'dashboard-shell-title--template': isTemplatePublisher }"
+                                    tabindex="-1"
+                                >
+                                    {{ pageTitle }}
+                                </h2>
+                                <div v-if="isTemplatePublisher" ref="templateHeader" class="dashboard-template-header" />
+                            </div>
+                            <p v-if="subpage?.description" class="text-[13px] text-muted">{{ subpage.description }}</p>
                         </div>
                         <UButton
                             :icon="hoistedUiCloseIcon"
@@ -75,6 +80,7 @@
                             variant="ghost"
                             square
                             class="dashboard-close-button"
+                            :class="{ 'dashboard-close-button--compact': subpage?.scrollInside }"
                             data-slot="close"
                             aria-label="Close dashboard"
                             @click="open = false"
@@ -158,7 +164,8 @@
                     >
                         <div
                             id="dashboard-page-content"
-                            class="dashboard-page-scroll or3-view-stack flex-1 min-h-0 min-w-0 max-w-full overflow-y-auto overflow-x-hidden"
+                            class="dashboard-page-scroll or3-view-stack flex-1 min-h-0 min-w-0 max-w-full overflow-x-hidden"
+                            :class="subpage?.scrollInside ? 'flex flex-col overflow-hidden' : 'overflow-y-auto'"
                         >
                             <Transition name="or3-reveal" @before-leave="makeLeavingInert">
                             <component
@@ -198,6 +205,7 @@ import { useDashboardNavigation } from '~/composables/dashboard/useDashboardPlug
 import { createCoreDashboardItems } from '~/core/dashboard/core-items';
 import {
     DASHBOARD_SUBPAGE_KEY,
+    DASHBOARD_TEMPLATE_HEADER_KEY,
     type DashboardSubpage,
 } from '~/core/dashboard/dashboard-navigation-types';
 import { useRuntimeConfig } from '#imports';
@@ -222,6 +230,8 @@ provide('or3:dashboard:close', () => { open.value = false; });
 
 const subpage = shallowRef<DashboardSubpage | null>(null);
 provide(DASHBOARD_SUBPAGE_KEY, subpage);
+const templateHeader = shallowRef<HTMLElement | null>(null);
+provide(DASHBOARD_TEMPLATE_HEADER_KEY, templateHeader);
 
 const runtimeConfig = useRuntimeConfig();
 const ssrAuthEnabled = runtimeConfig.public.ssrAuthEnabled === true;
@@ -290,6 +300,10 @@ const sidebarEntries = computed(() => {
         })),
     ];
 });
+
+const isTemplatePublisher = computed(() =>
+    state.activePluginId === 'workspaces' && state.activePageId === 'template-setup' && !subpage.value,
+);
 
 const pageTitle = computed(() => {
     if (state.view === 'dashboard') return 'Dashboard';
@@ -488,6 +502,43 @@ const landingPageButtonProps = computed(() => {
     min-width: 0;
 }
 
+/* Let the title row span the header beneath the close button. */
+#dashboard-page-header.dashboard-page-header--template {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+}
+
+.dashboard-page-header--template > * {
+    grid-area: 1 / 1;
+}
+
+.dashboard-page-header--template .dashboard-close-button {
+    justify-self: end;
+    align-self: start;
+    z-index: 1;
+}
+
+.dashboard-title-row {
+    min-width: 0;
+}
+
+.dashboard-page-header--template .dashboard-title-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 16px;
+    width: 100%;
+}
+
+.dashboard-template-header {
+    min-width: 0;
+    margin-inline-start: auto;
+}
+
+.dashboard-template-header:empty {
+    display: none;
+}
+
 /* A plain button: themes style every UButton with borders and fills. The
    negative margin puts the chevron on the title's edge, and the cap gives that
    back so the label never clips. */
@@ -528,9 +579,34 @@ const landingPageButtonProps = computed(() => {
     outline: none;
 }
 
+.dashboard-shell-title--template {
+    color: color-mix(in srgb, var(--md-on-surface) 94%, var(--md-surface));
+    letter-spacing: -0.025em;
+}
+
 .dashboard-close-button {
     flex-shrink: 0;
     margin-inline-end: -8px;
+}
+
+.dashboard-page-header--compact .dashboard-header-text {
+    min-height: auto;
+}
+
+.dashboard-page-header--compact .dashboard-shell-title {
+    font-size: 22px;
+}
+
+.dashboard-close-button--compact {
+    width: 32px;
+    height: 32px;
+    justify-content: center;
+    border-radius: 999px;
+}
+
+.dashboard-close-button--compact :deep([data-slot='leadingIcon']) {
+    width: 16px;
+    height: 16px;
 }
 
 .dashboard-error {

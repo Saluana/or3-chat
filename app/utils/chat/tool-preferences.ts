@@ -30,6 +30,12 @@ export async function readChatToolPreferences(db: Or3DB, threadId?: string | nul
     return (await readChatToolPreferenceSnapshot(db, threadId, draftId)).preferences;
 }
 
+export async function readTemplateToolExclusions(db: Or3DB): Promise<string[]> {
+    const { row } = await getKvRecordByName('template-tools', db);
+    const excluded: unknown = row?.value && !row.deleted ? JSON.parse(row.value) : [];
+    return Array.isArray(excluded) ? excluded.filter((name): name is string => typeof name === 'string') : [];
+}
+
 export async function readChatToolPreferenceSnapshot(db: Or3DB, threadId?: string | null, draftId?: string) {
     const { row, revision } = await getKvRecordByName(chatToolPreferenceKey(threadId, draftId), db);
     const snapshot = (preferences: ChatToolPreferences) => ({
@@ -51,17 +57,21 @@ export async function readChatToolPreferenceSnapshot(db: Or3DB, threadId?: strin
                 tools: saved.tools, automaticConnectorGrants });
         } catch { return snapshot(disabled); }
     }
-    const { row: defaults } = await getKvRecordByName('ai_settings', db);
     try {
+        const [{ row: defaults }, excluded] = await Promise.all([
+            getKvRecordByName('ai_settings', db), readTemplateToolExclusions(db),
+        ]);
         const saved = defaults?.value ? JSON.parse(defaults.value) as {
             defaultToolsEnabled?: unknown;
             defaultConnectorsEnabled?: unknown;
         } | null : null;
+        const tools = Object.create(null) as Record<string, boolean>;
+        for (const name of excluded) tools[name] = false;
         return snapshot({
             enabled: typeof saved?.defaultToolsEnabled === 'boolean' ? saved.defaultToolsEnabled : DEFAULT_CHAT_TOOL_PREFERENCES.enabled,
             connectorsEnabled: typeof saved?.defaultConnectorsEnabled === 'boolean'
                 ? saved.defaultConnectorsEnabled : DEFAULT_CHAT_TOOL_PREFERENCES.connectorsEnabled,
-            tools: {},
+            tools,
         });
     } catch { return snapshot(disabled); }
 }

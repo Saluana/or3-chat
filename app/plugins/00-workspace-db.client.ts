@@ -19,6 +19,7 @@ import {
     useOfflineWorkspace,
 } from '~/composables/auth/offline-workspace';
 import { flushWorkspaceTabDrafts } from '~/composables/core/useWorkspaceTabDrafts';
+import { rememberWorkspaceCacheAccount } from '~/utils/workspace-db-logout';
 
 export default defineNuxtPlugin(async () => {
     if (import.meta.server) return;
@@ -102,6 +103,18 @@ export default defineNuxtPlugin(async () => {
             credentialOwner = userId;
         },
         { flush: 'sync' }
+    );
+
+    // Attribute a verified workspace before management can open its browser database.
+    const stopCacheAccountWatch = watch(
+        data,
+        (payload) => {
+            const session = payload?.session;
+            if (payload?.appAccessAllowed && session?.authenticated && session.workspace?.id && session.user?.id) {
+                rememberWorkspaceCacheAccount(session.workspace.id, session.user.id);
+            }
+        },
+        { immediate: true, flush: 'sync' },
     );
 
     // Initialize the unified workspace manager
@@ -216,6 +229,7 @@ export default defineNuxtPlugin(async () => {
     window.addEventListener('or3:auth-session-changed', handleProviderChange);
     if (offline.value && navigator.onLine) void revalidate();
     const dispose = () => {
+        stopCacheAccountWatch();
         stopOwnerWatch();
         window.removeEventListener('offline', enterOfflineWorkspace);
         window.removeEventListener('online', revalidate);
@@ -233,11 +247,10 @@ export default defineNuxtPlugin(async () => {
             if (
                 previous?.session?.authenticated &&
                 next &&
-                !next.session?.authenticated &&
-                (await confirmClientSignedOut()) &&
-                data.value === next
+                !next.session?.authenticated
             ) {
-                await cleanupConfirmedLogout(next, nuxtApp);
+                await cleanupConfirmedLogout(next, nuxtApp, previous.session.user?.id,
+                    async () => (await confirmClientSignedOut()) && data.value === next);
             }
         }
     );

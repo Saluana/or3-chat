@@ -1,0 +1,83 @@
+import { createError, defineEventHandler } from 'h3';
+import { z } from 'zod';
+import { templateSlug } from '~~/shared/workspace-templates/schema';
+import { requireTemplateHost } from '../../workspace-templates/access';
+import { requireWorkspaceSession, resolveTargetWorkspaceSession, resolveWorkspaceStore } from '../workspaces/_helpers';
+import { requireCan } from '../../auth/can';
+import { eventForWorkspace, invalidateSharedSessionCacheForIdentity } from '../../auth/session';
+import { parseRecord, published, templateStore } from '../../workspace-templates/store';
+import { beginSetup, claimSetup, pendingSetups, useKey, type SetupRecord } from '../../workspace-templates/setup';
+import { requireCloudMutation } from '../../utils/security/cloud-mutation';
+import { readLimitedJsonBody } from '../../utils/security/limited-json-body';
+import { applyTemplate } from '../../workspace-templates/apply';
+
+const inputSchema = z.object({
+    slug: templateSlug,
+    requestId: z.string().uuid(),
+    account: z.string().min(1).max(160),
+    action: z.enum(['inspect', 'create']),
+});
+
+export default defineEventHandler(async (event) => {
+    requireTemplateHost(event);
+    requireCloudMutation(event);
+    const session = await requireWorkspaceSession(event);
+    const input = inputSchema.safeParse(await readLimitedJsonBody(event));
+    if (!input.success || !session.user || !session.workspace || !session.providerUserId)
+        throw createError({ statusCode: 400, statusMessage: 'Refresh the template page and select Use this workspace again.' });
+    if (input.data.account !== session.user.id)
+        throw createError({ statusCode: 409, statusMessage: 'Your account changed. Reopen the template.' });
+    const { slug, requestId, action } = input.data;
+    const user = session.user.id;
+    const db = templateStore(event);
+    const [requested] = await db.read([useKey(user, requestId)]);
+    const existing = parseRecord<SetupRecord>(requested);
+    if (existing && existing.slug !== slug)
+        throw createError({ statusCode: 409, statusMessage: 'Reopen the link you started workspace setup from.' });
+    const pending = existing ? null : (await pendingSetups(event, user)).find(item => item.slug === slug);
+    let id = existing?.id ?? pending?.id;
+    if (action === 'inspect') return { resume: !!pending || !!existing && !existing.complete, requestId: id ?? requestId };
+    if (!id) {
+        id = await beginSetup(event, user, slug, requestId, await published(event, slug, 'setup')) ?? undefined;
+        if (!id) throw createError({ statusCode: 409 });
+    }
+    const claim = await claimSetup(event, user, id);
+    try {
+        const { record } = claim;
+        let { snapshot } = claim;
+        if (record.slug !== slug) throw createError({ statusCode: 409, statusMessage: 'Reopen the link you started workspace setup from.' });
+        const store = resolveWorkspaceStore(event);
+        const memberships = await store.listUserWorkspaces(user);
+        let target = record.target;
+        if (target && !record.complete && !memberships.some(m => m.id === target && m.role === 'owner')) {
+            snapshot = await claim.restart();
+            target = record.target;
+        }
+        if (!target) {
+            if (!snapshot) throw createError({ statusCode: 500 });
+            const marker = 'or3-template:' + id;
+            target = memberships.find(m => m.role === 'owner' && m.description === marker)?.id ??
+                (await store.createWorkspace({ userId: user, name: snapshot.page.title, description: marker })).workspaceId;
+            await claim.save({ target });
+        }
+        const targetSession = await resolveTargetWorkspaceSession(session, store, target);
+        if (targetSession.role !== 'owner') throw createError({ statusCode: 403 });
+        if (record.complete) return { target, requestId: id, warnings: record.warnings ?? [] };
+        if (!snapshot) throw createError({ statusCode: 500 });
+        if (!record.prepared) {
+            requireCan(targetSession, 'workspace.write', { kind: 'workspace', id: target });
+            await store.updateWorkspace({ userId: user, workspaceId: target, name: snapshot.page.title, description: null });
+            await claim.save({ prepared: true });
+            if (targetSession.workspace?.name !== snapshot.page.title) {
+                const config = useRuntimeConfig(event);
+                invalidateSharedSessionCacheForIdentity({
+                    provider: session.provider, providerUserId: session.providerUserId,
+                    storeId: config.sync.provider || config.public.sync.provider,
+                });
+            }
+        }
+        const warnings = await applyTemplate(eventForWorkspace(event, targetSession), targetSession, { ...record, snapshot });
+        await claim.finish(warnings);
+        return { target, requestId: id, warnings };
+    } finally { await claim.release(); }
+});

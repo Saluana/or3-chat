@@ -236,3 +236,15 @@ export interface AdminStoreCapabilities {
     /** Whether the provider supports explicit administrator grants. */
     supportsDeploymentAdminGrants: boolean;
 }
+
+/** Private deployment-wide template records. Reads observe a single snapshot. */
+export interface WorkspaceTemplateStore {
+    read(keys: string[]): Promise<(string | null)[]>;
+    /** All checks, assignments and counter increments commit atomically. Null removes a value. */
+    commit(input: {
+        checks?: Record<string, string | null>;
+        set?: Record<string, string | null>;
+        increment?: string[];
+    }): Promise<boolean>;
+    workspaceIsLive(workspaceId: string): Promise<boolean>;
+}

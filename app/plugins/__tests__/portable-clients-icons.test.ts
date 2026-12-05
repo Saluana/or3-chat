@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { PackageV2PluginDescriptor } from '~~/shared/plugins/runtime-descriptor';
 import { WorkspacePluginCoordinator } from '~~/shared/plugins/workspace-plugin-coordinator';
 import { installWorkspacePluginCoordinator } from '~/composables/plugins/workspace-plugin-coordinator';
+import { useDashboardPlugins } from '~/composables/dashboard/useDashboardPlugins';
 import { useSidebarPages } from '~/composables/sidebar/useSidebarPages';
 import { setActiveSidebarPage } from '~/composables/sidebar/useActiveSidebarPage';
 import * as portableRuntime from '~/composables/plugins/portable-client-runtime';
@@ -67,6 +68,39 @@ describe('portable plugin icon projection', () => {
         });
         expect(createSurfacePage(descriptor(false))).not.toHaveProperty('image');
     });
+});
+
+it('lists portable apps in the dashboard only while their workspace grants dashboard access', async () => {
+    vi.stubGlobal('process', { ...process, client: true });
+    let plugin = descriptor();
+    const dashboardIds = () => useDashboardPlugins().value.map(item => item.id);
+    const dashboardId = 'portable:' + plugin.id;
+    const coordinator = new WorkspacePluginCoordinator({
+        fetchManifest: async () => ({
+            workspaceId: plugin.workspaceId, enabledPluginIds: [plugin.id], installedPluginIds: [plugin.id],
+            revision: plugin.grantsRevision,
+            runtime: { [plugin.id]: { descriptorStatus: 'ready', loadAllowed: true, descriptor: plugin } },
+        }),
+        onError: error => { throw error; },
+    });
+    const refresh = () => coordinator.refresh({ workspaceId: plugin.workspaceId, sessionKey: 'user' });
+    installWorkspacePluginCoordinator(coordinator);
+    try {
+        const install = (await import('../portable-clients.client')).default as unknown as () => Promise<void>;
+        await install();
+        await refresh();
+        expect(dashboardIds()).not.toContain(dashboardId);
+        plugin = { ...plugin, effectiveGrants: ['ui.dashboard.register'], grantsRevision: '2', descriptorKey: `sha256-${'d'.repeat(64)}` };
+        await refresh();
+        expect(dashboardIds()).toContain(dashboardId);
+        plugin = descriptor();
+        await refresh();
+        expect(dashboardIds()).not.toContain(dashboardId);
+    } finally {
+        await coordinator.dispose();
+        installWorkspacePluginCoordinator(null);
+        vi.unstubAllGlobals();
+    }
 });
 
 it('honors a newer sidebar selection while a portable plugin is starting', async () => {
