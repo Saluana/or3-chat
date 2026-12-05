@@ -1046,7 +1046,7 @@ test('project chat uploads become sources automatically without duplicate bindin
     await info.attach('automatic-project-attachments', { path: shot, contentType: 'image/png' });
 });
 
-for (const mode of ['native', 'reader-fails', 'both-reads-fail'] as const) {
+for (const mode of ['native', 'picker-file-expires', 'reader-fails', 'both-reads-fail'] as const) {
     test(`composer PNG send: ${mode}`, { tag: '@workspace-recovery' }, async ({ page }, info) => {
         test.setTimeout(90_000);
         await page.context().route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1'
@@ -1062,10 +1062,12 @@ for (const mode of ['native', 'reader-fails', 'both-reads-fail'] as const) {
         await expect(input).toBeVisible({ timeout: 45_000 });
         const send = pane.getByRole('button', { name: 'Send message', exact: true });
         let releaseCatalog: (() => void) | undefined;
-        if (hookModule) {
+        if (hookModule || mode === 'picker-file-expires') {
             await input.fill('Start the conversation.');
-            await input.press('Enter');
+            await send.click();
             await expect(page.getByText('Hello from deterministic stream.', { exact: true })).toBeVisible();
+        }
+        if (hookModule) {
             await page.getByRole('button', { name: 'New split', exact: true }).click();
             await expect(page.locator('.chat-container-root:visible')).toHaveCount(2);
             // Keep cataloging pending after the PNG bytes have been saved.
@@ -1098,7 +1100,7 @@ for (const mode of ['native', 'reader-fails', 'both-reads-fail'] as const) {
             const db = getDb();
             const meta = await db.file_meta.filter(row => row.name === name && !row.deleted).first();
             return meta ? Boolean(await db.file_blobs.get(meta.hash)) : false;
-        }, { url: dbUrl, name: fixturePng.name })).toBe(true);
+        }, { url: dbUrl, name: fixturePng.name }), { timeout: 20_000 }).toBe(true);
         if (releaseCatalog) {
             try {
                 await expect(send).toBeDisabled();
@@ -1108,8 +1110,9 @@ for (const mode of ['native', 'reader-fails', 'both-reads-fail'] as const) {
             }
         }
 
-        // Fault only the send-time read of the selected PNG. Intake, the blob
-        // store, and the deterministic provider still run their usual paths.
+        // Fault only the send-time read. The picker-expiry case simulates
+        // an OS-backed File losing its source after attachment intake, while
+        // a byte-backed Blob remains readable.
         const requests: unknown[] = [];
         let releaseReply!: () => void;
         const replyGate = new Promise<void>(resolve => { releaseReply = resolve; });
@@ -1118,7 +1121,8 @@ for (const mode of ['native', 'reader-fails', 'both-reads-fail'] as const) {
             await replyGate;
         });
         await page.evaluate(({ mode, size }) => {
-            const isFixture = (blob: Blob) => blob.type === 'image/png' && blob.size === size;
+            const isFixture = (blob: Blob) => blob.type === 'image/png' && blob.size === size
+                && (mode !== 'picker-file-expires' || blob instanceof File);
             const fetch = window.fetch.bind(window);
             window.fetch = async (input, init) => {
                 const url = input instanceof Request ? input.url : String(input);
@@ -1137,7 +1141,7 @@ for (const mode of ['native', 'reader-fails', 'both-reads-fail'] as const) {
                 failedReaders.add(blob);
                 queueMicrotask(() => this.dispatchEvent(new ProgressEvent('error')));
             };
-            if (mode === 'both-reads-fail') {
+            if (mode === 'both-reads-fail' || mode === 'picker-file-expires') {
                 const arrayBuffer = Blob.prototype.arrayBuffer;
                 Blob.prototype.arrayBuffer = function () {
                     if (!failedReaders.has(this)) return arrayBuffer.call(this);
@@ -1163,7 +1167,7 @@ for (const mode of ['native', 'reader-fails', 'both-reads-fail'] as const) {
             } finally {
                 releaseReply();
             }
-            await expect(page.getByText('Hello from deterministic stream.', { exact: true })).toHaveCount(mode === 'native' ? 2 : 1);
+            await expect(page.getByText('Hello from deterministic stream.', { exact: true })).toHaveCount(mode === 'native' || mode === 'picker-file-expires' ? 2 : 1);
             expect(requests).toHaveLength(1);
             expect(requests[0]).toMatchObject({
                 messages: expect.arrayContaining([{

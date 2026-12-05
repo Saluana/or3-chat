@@ -120,6 +120,7 @@ export class AttachmentHydrationError extends Error {
     constructor(options: {
         messageIndex: number;
         filename?: string;
+        cause?: unknown;
         reason:
             | 'missing'
             | 'unsupported'
@@ -134,7 +135,8 @@ export class AttachmentHydrationError extends Error {
             ? ` in message ${options.messageIndex + 1}`
             : '';
         super(
-            `Unable to prepare attachment${attachmentLabel}${messageLabel}. Remove it or reattach it, then try again.`
+            `Unable to prepare attachment${attachmentLabel}${messageLabel}. Remove it or reattach it, then try again.`,
+            { cause: options.cause }
         );
         this.name = 'AttachmentHydrationError';
         this.messageIndex = options.messageIndex;
@@ -849,9 +851,11 @@ export async function buildOpenRouterMessages(
             let dataUrl: string | null;
             try {
                 dataUrl = await hydrateHashToDataUrl(img.hash, media);
-            } catch {
+            } catch (cause) {
                 media.scope.assertCurrent();
-                throw new AttachmentHydrationError({ messageIndex: i, reason: 'unavailable' });
+                // Staging diagnostics may show the allowlisted exception name,
+                // not the browser's message, file name, or attachment bytes.
+                throw new AttachmentHydrationError({ messageIndex: i, reason: 'unavailable', cause });
             }
             if (!dataUrl) dataUrl = await remoteRefToDataUrl(img.hash, media);
             if (dataUrl && isSupportedRasterDataUrl(dataUrl)) {

@@ -7,7 +7,7 @@ and retain their existing `~/utils/chat/types` imports. This builder deliberatel
 returns OpenRouter-shaped messages: existing chat hooks and recovery records
 continue to receive their established format.
 
-This is a browser-side host utility. Local file hydration reads a blob from IndexedDB and tries FileReader, then encodes the same blob through `Blob.arrayBuffer()` if the first read fails. Portable plugins should use [SDK model calls](/documentation/plugins/plugin-sdk).
+This is a browser-side host utility. Local file hydration reads a blob from IndexedDB and tries FileReader, then encodes the same blob through `Blob.arrayBuffer()` if the first read fails. Picker-selected raster images up to 10 MiB that are retained locally are copied into an independent blob before hashing and saving, so hydration does not depend on the picker retaining a temporary file. Reselecting the same image can replace a previously saved picker-backed copy without making a duplicate. Portable plugins should use [SDK model calls](/documentation/plugins/plugin-sdk).
 
 ## Build a text request payload
 
