@@ -19,7 +19,7 @@ export default defineNitroPlugin((nitro) => {
         const url = new URL(source);
         if (url.origin !== (getHeader(event, 'origin') || getRequestURL(event).origin)) return;
         const config = useRuntimeConfig(event).public;
-        if (config.authProvider !== 'basic-auth' || config.sync?.provider !== 'sqlite') return;
+        if (config.authProvider !== 'basic-auth' || config.sync.provider !== 'sqlite') return;
         const match = /^\/s\/([^/]+)\/?$/.exec(url.pathname);
         const slug = templateSlug.safeParse(match?.[1]);
         if (!slug.success) return;

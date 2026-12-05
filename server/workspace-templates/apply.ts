@@ -102,7 +102,7 @@ export async function applyTemplate(event: H3Event, session: SessionContext, use
             historyIncarnationCapability: 'incarnation-v1',
         });
         assertHistoryResponse(pushed.historyIncarnation, history);
-        if (pushed?.results.length !== ops.length || pushed.results.some((r) => !r.success))
+        if (pushed.results.length !== ops.length || pushed.results.some((r) => !r.success))
             throw createError({ statusCode: 503, statusMessage: 'Select Create workspace again to finish copying the system prompts.' });
     }
     const settings = getWorkspaceSettingsStore(event);
@@ -156,7 +156,7 @@ export async function applyTemplate(event: H3Event, session: SessionContext, use
                 const result = await coordinator.continue(preview.id, candidate);
                 if (
                     result.targets.some(
-                        (t) => !['applied', 'already-applied'].includes(t.outcome?.state ?? ''),
+                        (t) => !['applied', 'already-applied'].includes(t.outcome.state),
                     )
                 )
                     warnings.push(id);

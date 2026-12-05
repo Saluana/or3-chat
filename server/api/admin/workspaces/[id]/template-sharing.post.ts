@@ -12,7 +12,7 @@ export default defineEventHandler(async (event) => {
     enforceGenericAdminRateLimit(event);
     await requireAdminApiContext(event, { mutation: true, superAdminOnly: true });
     const workspace = getRouterParam(event, 'id');
-    const body = await readLimitedJsonBody<{ enabled: boolean }>(event);
+    const body = await readLimitedJsonBody<{ enabled?: unknown } | null>(event);
     if (!workspace || typeof body?.enabled !== 'boolean') throw createError({ statusCode: 400 });
     const db = templateDb();
     if (body.enabled) db.prepare('DELETE FROM template_blocks WHERE source=?').run(workspace);

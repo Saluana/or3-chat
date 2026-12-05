@@ -42,8 +42,10 @@ async function run<T>(mode: IDBTransactionMode, action: (store: IDBObjectStore, 
     }
 }
 
-function valid(draft: TemplateDraft | undefined) {
-    return typeof draft?.page?.title === 'string' && Array.isArray(draft.page.sections) ? draft : undefined;
+// Stored drafts may predate the current shape, so check them before use.
+function valid(value: unknown) {
+    const draft = value as { page?: Partial<TemplatePage> } | undefined;
+    return typeof draft?.page?.title === 'string' && Array.isArray(draft.page.sections) ? value as TemplateDraft : undefined;
 }
 
 export function loadDraft(key: string) {

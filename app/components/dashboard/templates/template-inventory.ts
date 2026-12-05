@@ -133,7 +133,7 @@ export function useWorkspaceTemplateInventory() {
         };
         const appearances: Record<string, Appearance> = { current: { base, ...modes } };
         const options: Choice[] = [{ id: 'current', label: 'Current workspace', description: base }];
-        const disabled = config.public.or3.site.disabledThemes ?? [];
+        const disabled = config.public.or3.site.disabledThemes;
         for (const t of theme.availableThemes ?? []) {
             if (disabled.includes(t.name)) continue;
             appearances[t.name] = { base: t.name, light: {}, dark: {} };

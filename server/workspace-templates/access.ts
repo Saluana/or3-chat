@@ -35,6 +35,6 @@ export async function templateOwner(event: H3Event, expected?: string) {
 export function templateHostEnabled(event: H3Event) {
     const config = useRuntimeConfig(event).public;
     return (
-        config.ssrAuthEnabled && config.authProvider === 'basic-auth' && config.sync?.provider === 'sqlite'
+        config.ssrAuthEnabled && config.authProvider === 'basic-auth' && config.sync.provider === 'sqlite'
     );
 }

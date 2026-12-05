@@ -61,7 +61,7 @@ export async function eligibleTemplatePlugins(ids: string[]) {
                 : [];
         const installed = extensions.find((row) => row.kind === 'plugin' && row.id === id);
         return installed &&
-            !('manifestVersion' in installed && installed.manifestVersion === 2) &&
+            !('manifestVersion' in installed && (installed.manifestVersion as unknown) === 2) &&
             !managed.includes(id)
             ? [
                   {

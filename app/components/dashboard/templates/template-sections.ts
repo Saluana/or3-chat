@@ -1,17 +1,15 @@
 import { isTemplateHighlightIncluded, maxSections, sectionMeta, type TemplatePage, type TextFormatting, type PageSection, type SectionType } from '~~/shared/workspace-templates/schema';
 
 export function withIncludedTemplateHighlights(page: TemplatePage, included: ReadonlySet<string>): TemplatePage {
-    let changed = false;
     let secondary = page.secondary;
     const sections = page.sections.map(section => {
         if (section.type !== 'features') return section;
         const items = section.items.filter(item => isTemplateHighlightIncluded(item.key, included));
         if (items.length === section.items.length) return section;
-        changed = true;
         if (!items.length && secondary?.target === section.id) secondary = undefined;
         return { ...section, items };
     });
-    return changed ? { ...page, sections, secondary } : page;
+    return sections.some((section, i) => section !== page.sections[i]) ? { ...page, sections, secondary } : page;
 }
 
 // Both the editor and the visitor page split the same plain text at the saved formatting ranges.

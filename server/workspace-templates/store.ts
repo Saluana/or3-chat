@@ -71,12 +71,19 @@ export function templatePublication(db: Database.Database, workspace: string) {
 
 export function readTemplateSnapshot(value: string): Snapshot {
     type Features = Extract<PageSection, { type: 'features' }>['items'];
-    const snapshot = JSON.parse(value) as Snapshot & { page: { features?: Features } };
-    const { features, ...page } = snapshot.page;
-    if (!page.sections && features) {
-        page.sections = features.length ? [{ id: 'features', type: 'features', heading: 'What’s included', items: features }] : [];
-    }
-    return { ...snapshot, page };
+    // Snapshots saved before page sections existed carry `features` instead.
+    type Legacy = Omit<Snapshot['page'], 'sections'> & { sections?: PageSection[]; features?: Features };
+    const snapshot = JSON.parse(value) as Omit<Snapshot, 'page'> & { page: Legacy };
+    const { features, sections, ...page } = snapshot.page;
+    return {
+        ...snapshot,
+        page: {
+            ...page,
+            sections: sections ?? (features?.length
+                ? [{ id: 'features', type: 'features', heading: 'What’s included', items: features }]
+                : []),
+        },
+    };
 }
 
 export async function published(event: H3Event, slug: string): Promise<Snapshot> {
