@@ -1129,7 +1129,9 @@ export class FileTransferQueue {
         let response = await fetch(presign.url, {
             method: presign.method ?? 'GET',
             headers,
-            credentials: 'include',
+            // Same-origin app downloads still receive session cookies. A signed
+            // remote URL needs no cookies or credentialed CORS response.
+            credentials: 'same-origin',
             signal,
         });
         if (partial && (response.status === 416 || (response.status === 206 &&
@@ -1146,7 +1148,7 @@ export class FileTransferQueue {
                 disposition: urlOptions.disposition, signal,
             });
             await this.assertTransferActive(transfer, context.db, signal);
-            response = await fetch(fresh.url, { method: fresh.method ?? 'GET', headers: fresh.headers, credentials: 'include', signal });
+            response = await fetch(fresh.url, { method: fresh.method ?? 'GET', headers: fresh.headers, credentials: 'same-origin', signal });
         }
         if (signal.aborted) {
             await response.body?.cancel();

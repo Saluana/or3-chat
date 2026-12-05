@@ -279,10 +279,11 @@ describe('FileTransferQueue', () => {
 
         const provider = makeProvider();
 
-        vi.stubGlobal('fetch', vi.fn(async () => new Response(new Blob(['hello']), {
+        const fetchMock = vi.fn(async () => new Response(new Blob(['hello']), {
             status: 200,
             headers: { 'content-length': '5', 'content-type': 'text/plain' },
-        })));
+        }));
+        vi.stubGlobal('fetch', fetchMock);
 
         const queue = new FileTransferQueue(db as any, provider, { concurrency: 1, maxAttempts: 2 });
         queue.setWorkspaceId('ws-1');
@@ -298,6 +299,7 @@ describe('FileTransferQueue', () => {
             new AbortController().signal
         );
 
+        expect(fetchMock).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ credentials: 'same-origin' }));
         const blobRow = await db.file_blobs.get(meta.hash);
         expect(blobRow?.blob).toBeDefined();
         expect(hookState.doAction).toHaveBeenCalledWith('storage.files.download:action:before', expect.anything());

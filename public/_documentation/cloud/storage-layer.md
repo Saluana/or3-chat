@@ -234,7 +234,7 @@ In OR3, S3-compatible backends are implemented as a **server-side** `StorageGate
 - `POST /api/storage/commit`
 - `POST /api/storage/delete`
 
-Those endpoints enforce `can()` authorization + rate limits and then delegate to the registered adapter to generate short-lived presigned URLs.
+Those endpoints enforce `can()` authorization + rate limits and then delegate to the registered adapter to generate short-lived presigned URLs. Browser downloads include session cookies only for same-origin URLs. A cross-origin storage URL is authorized by its signature, not app cookies, so its CORS response does not need to allow credentials.
 Deletion requires `workspace.write`; adapters derive the backend key from the
 authorized workspace and content hash, reject mismatched provider storage IDs,
 and treat an already-absent object as a successful retry.
