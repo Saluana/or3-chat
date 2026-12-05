@@ -314,7 +314,7 @@
                     "category": "Start here",
                     "categoryOrder": 0,
                     "order": 3,
-                    "summary": "Find Backup & Restore on browser-only sites without signing in, export Cloud archives or local recovery copies, preserve background-message ordering, check remote-only file coverage and local file-size limits, verify original-file hashes during restore, and restore with captured workspace identity and server history fencing."
+                    "summary": "Find Backup & Restore, export Cloud archives as a workspace owner, export local recovery copies, and restore with file hash checks and workspace history fencing."
                 }
             ]
         },
@@ -602,7 +602,7 @@
                     "category": "Start here",
                     "categoryOrder": 0,
                     "order": 1,
-                    "summary": "Managed Cloud setup, first login, private signup invites, workspace team invitations, and custom invite email delivery."
+                    "summary": "Managed Cloud setup, separate owner and admin passwords, legacy credential rotation, private signup invites, workspace team invitations, and custom invite email delivery."
                 },
                 {
                     "name": "configure.md",
@@ -620,7 +620,7 @@
                     "category": "Using Cloud",
                     "categoryOrder": 1,
                     "order": 3,
-                    "summary": "Configure sign-in, registration, invitations, accounts, workspace access, offline reopening and reconnect, startup session deadlines, session refresh and retry behavior, and Basic Auth rate limits."
+                    "summary": "Configure sign-in, registration, invitations, accounts, workspace access, shared-device sign-out, offline reopening, session refresh and retry, and Basic Auth rate limits."
                 },
                 {
                     "name": "background-execution.md",

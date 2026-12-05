@@ -50,7 +50,7 @@
                         :aria-label="`On sign out: ${formatLogoutPolicy(createLogoutPolicy)}`"
                     />
                     <p class="text-[11px] opacity-70">
-                        Choose whether this workspace stays on this device after you sign out.
+                        {{ logoutPolicyHint(createLogoutPolicy) }}
                     </p>
                 </div>
             </form>
@@ -170,7 +170,7 @@
                                 :aria-label="`On sign out: ${formatLogoutPolicy(editLogoutPolicy)}`"
                             />
                             <p class="text-[11px] opacity-70">
-                                Keep or clear this workspace on this device after you sign out.
+                                {{ logoutPolicyHint(editLogoutPolicy) }}
                             </p>
                         </div>
                         <div class="flex gap-2">
@@ -215,11 +215,14 @@ import { useSessionContext } from '~/composables/auth/useSessionContext';
 import { useWorkspaceManagerSession } from '~/composables/workspace/useWorkspaceManagerSession';
 import { useWorkspaceManagerCache } from '~/composables/workspace/useWorkspaceManagerCache';
 import { useWorkspaceLegacyImport } from '~/composables/workspace/useWorkspaceLegacyImport';
+import type { WorkspaceLogoutPolicy as LogoutPolicy } from '~/utils/workspace-db-logout';
 
 const toast = useToast();
 const baseDb = getDefaultDb();
 const cacheKey = 'workspace.manager.cache';
 const logoutPolicyPrefix = 'workspace.logout.policy.';
+const config = useRuntimeConfig().public;
+const defaultLogoutPolicy = config.ssrAuthEnabled && config.clearWorkspaceOnLogout === true ? 'clear' : 'keep';
 
 const workspaceApi = useWorkspaceApi();
 const workspaces = ref<WorkspaceSummary[]>([]);
@@ -231,9 +234,8 @@ const creating = ref(false);
 const selecting = ref(false);
 const saving = ref(false);
 const deletingWorkspaceId = ref<string | null>(null);
-type LogoutPolicy = 'keep' | 'clear';
-const createLogoutPolicy = ref<LogoutPolicy>('keep');
-const editLogoutPolicy = ref<LogoutPolicy>('keep');
+const createLogoutPolicy = ref<LogoutPolicy>(defaultLogoutPolicy);
+const editLogoutPolicy = ref<LogoutPolicy>(defaultLogoutPolicy);
 const workspacePolicies = ref<Record<string, LogoutPolicy>>({});
 const logoutPolicyItems: Array<{ label: string; value: LogoutPolicy }> = [
     { label: 'Keep on this device', value: 'keep' },
@@ -349,7 +351,7 @@ function startEdit(workspace: WorkspaceSummary) {
     editingWorkspaceId.value = workspace.id;
     editName.value = workspace.name;
     editDescription.value = workspace.description ?? '';
-    editLogoutPolicy.value = workspacePolicies.value[workspace.id] ?? 'keep';
+    editLogoutPolicy.value = workspacePolicies.value[workspace.id] ?? defaultLogoutPolicy;
 }
 
 function cancelEdit() {
@@ -359,14 +361,20 @@ function cancelEdit() {
 }
 
 function formatLogoutPolicy(policy: LogoutPolicy | undefined) {
-    return policy === 'clear' ? 'Clear from this device' : 'Keep on this device';
+    return (policy ?? defaultLogoutPolicy) === 'clear' ? 'Clear from this device' : 'Keep on this device';
+}
+
+function logoutPolicyHint(policy: LogoutPolicy) {
+    return policy === 'clear'
+        ? 'Sign-out clears this browser’s copy if only your account uses it, including unsynced work and local drafts.'
+        : 'Workspace data stays in this browser after sign-out.';
 }
 
 async function loadWorkspacePolicies(list: WorkspaceSummary[]) {
     const entries = await Promise.all(
         list.map(async (workspace) => {
             const res = await getKvByName(`${logoutPolicyPrefix}${workspace.id}`, baseDb);
-            const value = res?.value === 'clear' ? 'clear' : 'keep';
+            const value = res?.value === 'clear' || res?.value === 'keep' ? res.value : defaultLogoutPolicy;
             return [workspace.id, value] as const;
         })
     );

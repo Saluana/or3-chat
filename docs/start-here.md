@@ -14,8 +14,9 @@ npx @or3/cloud init --local
 
 The operator creates an `or3-cloud` folder, starts the supported Basic Auth +
 SQLite + filesystem profile, and prints the local URL and the login to use.
-Sign in, save the password from `or3-cloud/.or3-initial-credentials` in a
-password manager, then delete that file. Run later commands from inside
+Sign in with the owner password. Save both the owner and separate `/admin`
+passwords from `or3-cloud/.or3-initial-credentials` in a password manager, then
+delete the file. Run later commands from inside
 `or3-cloud`. Continue with [Cloud installation and
 operations](installation.md) for updates, backups, and recovery.
 

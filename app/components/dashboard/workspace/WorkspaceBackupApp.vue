@@ -54,7 +54,10 @@
             >
                 {{ exportStatusText }}
             </p>
-            <p v-if="exportCloud" class="dashboard-list-footnote">
+            <p v-if="exportCloud && !canExportCloud" class="dashboard-list-footnote">
+                Only workspace owners can export a Cloud backup.
+            </p>
+            <p v-else-if="exportCloud" class="dashboard-list-footnote">
                 Finish syncing and uploading first.
                 <UButton
                     variant="link"
@@ -219,10 +222,13 @@ import { useThemeOverrides } from '~/composables/useThemeResolver';
 import { useButtonOverrides } from '~/composables/useTypedThemeOverrides';
 import { isCloudWorkspaceBackupEnabled } from '~/core/storage/file-policy';
 import { useCloudAccess } from '~/core/cloud/access';
+import { useSessionContext } from '~/composables/auth/useSessionContext';
 import { useDashboardNavigation } from '~/composables/dashboard/useDashboardPlugins';
 const cloud = isCloudWorkspaceBackupEnabled();
 const cloudAccess = useCloudAccess();
 const exportCloud = computed(() => cloud && cloudAccess.value);
+const { data: sessionData } = useSessionContext();
+const canExportCloud = computed(() => sessionData.value?.session?.role === 'owner');
 
 const iconBackup = useIcon('dashboard.backup');
 const iconUpload = useIcon('ui.upload');
@@ -296,7 +302,7 @@ const importMode = computed(() => importModeModel.value);
 const overwriteValues = computed(() => overwriteValuesModel.value);
 
 const canExport = computed(
-    () => !busy.value && !exporting.value && !importing.value
+    () => (!exportCloud.value || canExportCloud.value) && !busy.value && !exporting.value && !importing.value
 );
 const canImport = computed(
     () =>

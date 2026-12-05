@@ -65,6 +65,16 @@ files do not supply their logical size as free capacity. Backup payload sizes
 remain logical bytes because extraction can expand sparse contents. Keep the
 required reserve and free space available before retrying a capacity refusal.
 
+## Credential reset
+
+Older Cloud installs may still share one password between the app owner and `/admin`. An update preserves existing passwords. In the deployment directory, set `VERSION` to the exact installed Cloud version, then run:
+
+```bash
+npx --yes "@or3/cloud@$VERSION" credentials reset --yes
+```
+
+Enter two distinct passwords. For unattended use, pass `--owner-password-file` and `--admin-password-file` with separate owner-only files. The operator restarts the deployment and revokes app and admin sessions. Save the passwords separately and verify both logins after the reset. If a reset is interrupted, use the exact same CLI version to run `recover` before retrying.
+
 ## Monitoring and Health Checks
 
 - Liveness/readiness endpoint: `GET /api/health`

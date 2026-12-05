@@ -12,14 +12,16 @@ vi.mock('h3', async (importOriginal) => ({
     setResponseHeader: vi.fn(),
     sendStream: (_event: unknown, stream: Readable) => stream,
 }));
-const { backupSnapshot, presignDownload, localFetch } = vi.hoisted(() => ({
-    backupSnapshot: vi.fn(), presignDownload: vi.fn(), localFetch: vi.fn(),
+const { backupSnapshot, presignDownload, localFetch, listUserWorkspaces } = vi.hoisted(() => ({
+    backupSnapshot: vi.fn(), presignDownload: vi.fn(), localFetch: vi.fn(), listUserWorkspaces: vi.fn(),
 }));
 vi.mock('nitropack/runtime', () => ({ useNitroApp: () => ({ localFetch }) }));
+vi.mock('#imports', () => ({ useRuntimeConfig: () => ({ sync: { provider: 'sqlite' } }) }));
 vi.mock('../_helpers', () => ({
-    requireWorkspaceSession: async () => ({ user: { id: 'user-audit' }, workspace: { id: 'ws-audit', name: 'Audit' } }),
+    requireWorkspaceSession: async () => ({ authenticated: true, role: 'owner', user: { id: 'user-audit' }, workspace: { id: 'ws-audit', name: 'Audit' } }),
 }));
-vi.mock('../../../utils/storage/workspace-access', () => ({ requireStorageWorkspaceAccess: vi.fn() }));
+vi.mock('../../../auth/session', () => ({ getAuthorizationRevision: () => 1 }));
+vi.mock('../../../auth/store/registry', () => ({ getAuthWorkspaceStore: () => ({ listUserWorkspaces }) }));
 vi.mock('../../../sync/gateway/registry', () => ({ getActiveSyncGatewayAdapter: () => ({ backupSnapshot }) }));
 vi.mock('../../../storage/gateway/registry', () => ({ getActiveStorageGatewayAdapter: () => ({ id: 'fixture', presignDownload }) }));
 vi.mock('../../../utils/headers', () => ({ setNoCacheHeaders: vi.fn() }));
@@ -33,6 +35,7 @@ describe('GET /api/workspaces/backup message ordering', () => {
     const hlc = '1730000000000:00000:server';
     let payload: Record<string, unknown>;
     beforeEach(() => {
+        listUserWorkspaces.mockReset().mockResolvedValue([{ id: 'ws-audit', name: 'Audit', role: 'owner' }]);
         payload = {
             id: 'assistant-audit', thread_id: 'thread-audit', role: 'assistant',
             index: 1, deleted: false, created_at: 1, updated_at: 2, clock: 2,
@@ -59,6 +62,12 @@ describe('GET /api/workspaces/backup message ordering', () => {
         });
         return rows;
     }
+
+    it.each(['viewer', 'editor'])('denies a current %s before capturing any archive rows', async role => {
+        listUserWorkspaces.mockResolvedValue([{ id: 'ws-audit', name: 'Audit', role }]);
+        await expect(exportRows()).rejects.toMatchObject({ statusCode: 403 });
+        expect(backupSnapshot).not.toHaveBeenCalled();
+    });
 
     it('exports background messages using their snapshot revision without mutating source rows', async () => {
         const rows = await exportRows();

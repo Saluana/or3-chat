@@ -125,6 +125,11 @@ try {
     await run(['node', candidateCli, 'start'], fresh, { OR3_CLOUD_SKIP_PULL: 'true', OR3_CLOUD_TEST_IMAGE: image });
     const freshOrigin = `http://127.0.0.1:${freshPort}`;
     const freshCredentials = parseEnv(await readFile(join(fresh, '.or3-initial-credentials'), 'utf8'));
+    const freshOwnerPassword = freshCredentials.OR3_BASIC_AUTH_BOOTSTRAP_PASSWORD;
+    const freshAdminPassword = freshCredentials.OR3_ADMIN_PASSWORD;
+    assert(freshOwnerPassword && freshAdminPassword && freshOwnerPassword !== freshAdminPassword, 'Fresh owner and admin passwords must differ');
+    assert(freshAdminPassword === await readFile(join(dir, 'password'), 'utf8'), 'The supplied administrator password must be used for the dashboard only');
+    record('Fresh managed installation provisions separate owner and admin credentials');
     const freshSession = await fetch(`${freshOrigin}/api/basic-auth/sign-in`, { method: 'POST', headers: { origin: freshOrigin, 'content-type': 'application/json', 'x-or3-cloud-intent': 'mutation' },
         body: JSON.stringify({ email: 'fresh@example.test', password: freshCredentials.OR3_BASIC_AUTH_BOOTSTRAP_PASSWORD }) });
     assert(freshSession.ok);

@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { OFFLINE_WORKSPACE_OWNER_PREFIX } from '~/composables/auth/offline-workspace';
 
 const getDatabaseNames = vi.fn<() => Promise<string[]>>();
 const deleteDb = vi.fn<(name: string) => Promise<void>>();
@@ -24,13 +25,27 @@ describe('clearWorkspaceDbsOnLogout', () => {
         getDatabaseNames.mockReset();
         deleteDb.mockReset();
         getKvByName.mockReset();
+        const values = new Map<string, string>();
+        vi.stubGlobal('localStorage', {
+            get length() { return values.size; },
+            key: (index: number) => [...values.keys()][index] ?? null,
+            getItem: (key: string) => values.get(key) ?? null,
+            setItem: (key: string, value: string) => values.set(key, value),
+            removeItem: (key: string) => values.delete(key),
+        });
     });
 
-    it('deletes only workspace DBs marked for clear', async () => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    it.each([
+        ['keep', ['or3-db-ws-1']],
+        ['clear', ['or3-db-ws-1', 'or3-db-ws-3']],
+    ] as const)('applies the %s default only to workspaces without an explicit policy', async (defaultPolicy, expected) => {
         getDatabaseNames.mockResolvedValue([
             'or3-db',
             'or3-db-ws-1',
             'or3-db-ws-2',
+            'or3-db-ws-3',
         ]);
         getKvByName.mockImplementation(async (name: string) => {
             if (name.endsWith('ws-1')) return { value: 'clear' };
@@ -41,10 +56,9 @@ describe('clearWorkspaceDbsOnLogout', () => {
         const { clearWorkspaceDbsOnLogout } = await import(
             '~/utils/workspace-db-logout'
         );
-        await clearWorkspaceDbsOnLogout();
+        await clearWorkspaceDbsOnLogout(() => true, defaultPolicy);
 
-        expect(deleteDb).toHaveBeenCalledTimes(1);
-        expect(deleteDb).toHaveBeenCalledWith('or3-db-ws-1');
+        expect(deleteDb.mock.calls.map(([name]) => name).sort()).toEqual(expected);
     });
 
     it('does not destroy a workspace when cleanup expires during its policy lookup', async () => {
@@ -59,6 +73,30 @@ describe('clearWorkspaceDbsOnLogout', () => {
         finishPolicy({ value: 'clear' });
         await cleanup;
         expect(deleteDb).not.toHaveBeenCalled();
+    });
+
+    it('clears only unshared caches belonging to the Cloud account signing out', async () => {
+        const { clearWorkspaceDbsOnLogout, rememberWorkspaceCacheAccount } =
+            await import('~/utils/workspace-db-logout');
+        rememberWorkspaceCacheAccount('own', 'user-a');
+        rememberWorkspaceCacheAccount('keep', 'user-a');
+        rememberWorkspaceCacheAccount('other', 'user-b');
+        rememberWorkspaceCacheAccount('shared', 'user-a');
+        rememberWorkspaceCacheAccount('shared', 'user-b');
+        rememberWorkspaceCacheAccount('pending', 'user-a');
+        localStorage.setItem(`${OFFLINE_WORKSPACE_OWNER_PREFIX}pending`, 'user-b');
+        getDatabaseNames.mockResolvedValue(
+            ['own', 'keep', 'other', 'shared', 'pending', 'unknown'].map((id) => `or3-db-${id}`),
+        );
+        getKvByName.mockImplementation(async (name: string) => {
+            if (name.endsWith('.keep')) return { value: 'keep' };
+            if (name.endsWith('.other')) return { value: 'clear' };
+            return null;
+        });
+
+        await clearWorkspaceDbsOnLogout(() => true, 'clear', 'user-a');
+
+        expect(deleteDb.mock.calls).toEqual([['or3-db-own']]);
     });
 
     it('does nothing when no workspace databases exist', async () => {

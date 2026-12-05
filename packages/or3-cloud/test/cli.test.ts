@@ -681,7 +681,8 @@ test('builds the fixed local cloud profile with persistent paths', () => {
   expect(env.OR3_SQLITE_DB_PATH).toBe('/data/sync.sqlite');
   expect(env.OR3_STORAGE_FS_ROOT).toBe('/data/storage');
   expect(env.OR3_ADMIN_USERNAME).toBe('admin@example.com');
-  expect(env.OR3_ADMIN_PASSWORD).toBe('AValidPassword123');
+  expect(env.OR3_BASIC_AUTH_BOOTSTRAP_PASSWORD).toBe('AValidPassword123');
+  expect(env.OR3_ADMIN_PASSWORD).not.toBe(env.OR3_BASIC_AUTH_BOOTSTRAP_PASSWORD);
   expect(env.OR3_FORCE_HTTPS).toBe('false');
   expect(env.OR3_TRUST_PROXY).toBe('false');
 });

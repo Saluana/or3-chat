@@ -14,7 +14,7 @@ Install Docker Engine and Docker Compose v2. The operator CLI requires Node.js 2
 npx @or3/cloud init --local
 ```
 
-The installer asks for your administrator email, generates the bootstrap password, and writes it to the owner-only `or3-cloud/.or3-initial-credentials` file. Save it in a password manager, then remove that file. Open [the local app](http://127.0.0.1:3000) and sign in. If the port is occupied, use `--port 3100` at initialization.
+The installer asks for your email and creates separate passwords for the owner’s app account and the `/admin` dashboard. The owner-only `or3-cloud/.or3-initial-credentials` file labels them `OR3_BASIC_AUTH_BOOTSTRAP_PASSWORD` and `OR3_ADMIN_PASSWORD`. Save both in your password manager, then delete the handoff file. Open [the local app](http://127.0.0.1:3000) using the owner password. If the port is occupied, use `--port 3100` at initialization.
 
 Local mode binds to loopback and does not install Caddy. Keep it local unless you deliberately configure a supported exposure path.
 
@@ -28,9 +28,13 @@ npx @or3/cloud init --public --domain cloud.example.com
 
 Caddy handles HTTPS and proxies over the private Compose network. Do not expose OR3 port 3000 publicly. Sign in at your domain using the saved initial credentials. With Cloudflare, first obtain the origin certificate using DNS-only mode; any later proxy must use Full (strict).
 
+## Separate credentials on an older install
+
+Older installers gave the owner and the super-admin the same initial password. An update preserves existing credentials. If both logins still share a password, or you are unsure, run the managed `credentials reset --yes` command from the deployment directory with the exact installed `@or3/cloud` version. Set two distinct passwords when prompted. The reset restarts OR3 and signs out app users and administrators. Verify normal app sign-in and `/admin` sign-in separately afterward. [Credential reset and recovery steps](/documentation/cloud/deployment-operations#credential-reset)
+
 ## First login and invitations
 
-Managed registration is invite-only. The bootstrap account is the initial owner; anonymous visitors cannot create accounts. Use **Admin → Registration → Invitations** to give a new user their own private workspace. Use **Workspaces → a workspace → Team invites** when you intend to share that workspace. Signup invites need provider support from the updated Basic Auth and SQLite packages; older deployments retain team invites until updated through the [Cloud update guide](https://github.com/Saluana/or3-chat/blob/or3-cloud/docs/cloud-updates.md). The OR3 account and the `/admin` panel initially use the bootstrap credentials, but their passwords and sessions are separate after setup.
+Managed registration is invite-only. The bootstrap account is the initial owner. Use **Admin → Registration → Invitations** to give a new user their own private workspace. Use **Workspaces → a workspace → Team invites** when you intend to share that workspace. Signup invites need provider support from the updated Basic Auth and SQLite packages. Older deployments retain team invites until updated through the [Cloud update guide](https://github.com/Saluana/or3-chat/blob/or3-cloud/docs/cloud-updates.md).
 
 To email either kind of invitation through your own provider, register a server plugin for [invite email delivery](/documentation/hooks/reference#invite-email-delivery).
 
