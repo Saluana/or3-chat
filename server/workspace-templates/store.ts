@@ -4,6 +4,9 @@ import { useRuntimeConfig } from '#imports';
 import { getAdminStoreProvider } from '../admin/stores/registry';
 import type { Publication } from '../../shared/workspace-templates/schema';
 
+/** Signup intent cookie; lives here so session resolution can check it without loading setup code. */
+export const TEMPLATE_INTENT = 'or3_template_intent';
+
 export interface Snapshot extends Publication {
     creator: string;
     official: boolean;

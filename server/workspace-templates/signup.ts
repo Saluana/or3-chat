@@ -1,10 +1,9 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { deleteCookie, getCookie, setCookie, type H3Event } from 'h3';
 import { templateSlug } from '../../shared/workspace-templates/schema';
-import { published } from './store';
+import { published, TEMPLATE_INTENT } from './store';
 import { beginSetup } from './setup';
 
-export const TEMPLATE_INTENT = 'or3_template_intent';
 function signature(key: string, payload: string) {
     return createHmac('sha256', key).update('or3-template-signup:' + payload).digest('base64url');
 }

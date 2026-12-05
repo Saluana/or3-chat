@@ -23,7 +23,7 @@
 import type { H3Event } from 'h3';
 import { createError } from 'h3';
 import { deleteCookie, getCookie } from 'h3';
-import { TEMPLATE_INTENT } from '../workspace-templates/signup';
+import { TEMPLATE_INTENT } from '../workspace-templates/store';
 import { LRUCache } from 'lru-cache';
 import type { SessionContext } from '~/core/hooks/hook-types';
 import type { ProviderSession } from './types';
