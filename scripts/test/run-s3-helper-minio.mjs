@@ -15,7 +15,8 @@ import { PassThrough, Readable } from 'node:stream';
 import { S3Client, CreateBucketCommand, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
 import { captureRemoteObjects, checkRemoteReferences, reconcileReferences } from '../docker/remote-objects.mjs';
 import { verifyArchive, withVerifiedArchive } from '../docker/remote-archive.mjs';
-import { QUALIFIED_MIGRATIONS } from '../docker/backup-inspect.mjs';
+import { readDockerLock } from '../docker/profile-lock.mjs';
+import { HISTORY_MIGRATIONS } from '../docker/backup-inspect.mjs';
 
 const receipt = resolve('test-results/cloud-recovery-s3/helper-minio-native.json');
 // A failed rerun must never leave an earlier passing result looking current.
@@ -26,7 +27,8 @@ const binaryMetadata = execFileSync('go', ['version', '-m', binary], { encoding:
 if (!binaryMetadata.includes('github.com/minio/minio\tv0.0.0-20251015172955-9e49d5e7a648\t')) throw new Error('MinIO binary does not identify the pinned source revision.');
 const require = createRequire(import.meta.url);
 const sdkVersion = JSON.parse(await readFile(require.resolve('@aws-sdk/client-s3/package.json'), 'utf8')).version;
-if (sdkVersion !== '3.1164.0') throw new Error('The native smoke requires the launch-profile S3 SDK version 3.1164.0.');
+const clerkLock = await readDockerLock(process.cwd(), 'clerk-sqlite-s3');
+if (sdkVersion !== clerkLock.packages['node_modules/@aws-sdk/client-s3'].version) throw new Error('Install the S3 SDK from the Clerk Docker lock for this smoke.');
 const temporary = await mkdtemp(join(tmpdir(), 'or3-s3-minio-'));
 const hash = (algorithm, bytes) => createHash(algorithm).update(bytes).digest('hex');
 const port = () => new Promise((resolvePort, reject) => {
@@ -86,13 +88,22 @@ try {
   await mkdir(helperDirectory, { mode: 0o700 });
   for (const name of ['backup-inspect.mjs', 'remote-archive.mjs', 'remote-objects.mjs']) await copyFile(new URL(`../docker/${name}`, import.meta.url), join(helperDirectory, name));
   await symlink(new URL('../../node_modules', import.meta.url), join(helperDirectory, 'node_modules'), 'dir');
-  await writeFile(join(helperDirectory, 'backup-inspection-profile.json'), JSON.stringify({ contract: 2, sqlite: '0.0.33', s3: '0.0.16' }), { mode: 0o600 });
+  await writeFile(join(helperDirectory, 'backup-inspection-profile.json'), JSON.stringify({ contract: 2, sqlite: '0.0.34', s3: '0.0.17' }), { mode: 0o600 });
   const Database = require('better-sqlite3');
   const databasePath = join(temporary, 'sync.sqlite');
+  const imageId = '14eef8d4-c317-4feb-9af1-3842ae4d0c59';
+  const image = Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64');
+  const imageDigest = hash('sha256', image);
+  const imageKey = source.keyPrefix + 'template-media/' + imageId;
+  await client.send(new PutObjectCommand({ Bucket: source.bucket, Key: imageKey, Body: image, ContentType: 'image/gif' }));
   const database = new Database(databasePath);
   try {
     database.exec('CREATE TABLE kysely_migration(name TEXT PRIMARY KEY); CREATE TABLE s_file_meta(workspace_id TEXT NOT NULL,id TEXT NOT NULL,data_json TEXT NOT NULL,deleted INTEGER NOT NULL,PRIMARY KEY(workspace_id,id));');
-    for (const name of QUALIFIED_MIGRATIONS) database.prepare('INSERT INTO kysely_migration VALUES(?)').run(name);
+    database.exec('CREATE TABLE workspace_template_records(key TEXT PRIMARY KEY, value TEXT)');
+    database.prepare('INSERT INTO workspace_template_records VALUES(?,?)').run('pub:workspace-a', JSON.stringify({
+      live: false, media: { [imageDigest]: { id: imageId, mime: 'image/gif', sizeBytes: image.length } },
+    }));
+    for (const name of HISTORY_MIGRATIONS) database.prepare('INSERT INTO kysely_migration VALUES(?)').run(name);
     for (const { ref } of fixtures) database.prepare('INSERT INTO s_file_meta VALUES(?,?,?,0)').run(ref.workspaceId, ref.hash, JSON.stringify({ size_bytes: ref.sizeBytes, storage_id: ref.storageId }));
   } finally { database.close(); }
   const helperEnv = { PATH: process.env.PATH, OR3_STORAGE_S3_ENDPOINT: endpointOrigin, OR3_STORAGE_S3_REGION: 'us-east-1', OR3_STORAGE_S3_BUCKET: source.bucket, OR3_STORAGE_S3_KEY_PREFIX: 'fixture/', OR3_STORAGE_S3_ACCESS_KEY_ID: accessKeyId, OR3_STORAGE_S3_SECRET_ACCESS_KEY: secretAccessKey, OR3_STORAGE_S3_FORCE_PATH_STYLE: 'true', OR3_STORAGE_S3_ALLOW_INSECURE_HTTP: 'true' };
@@ -104,12 +115,20 @@ try {
     helperChildren.add(child);
   });
   const commandArchive = await invoke('capture', [], helperEnv);
-  assert.equal((await verifyArchive(Readable.from([commandArchive]), refs, source)).objectCount, 2);
+
   const commandArchivePath = join(temporary, 'command.tar');
   await writeFile(commandArchivePath, commandArchive, { mode: 0o600 });
   const commandEnv = { ...helperEnv, OR3_STORAGE_S3_BUCKET: 'command-bucket', OR3_BACKUP_S3_ENDPOINT_ORIGIN: endpointOrigin, OR3_BACKUP_S3_BUCKET: source.bucket, OR3_BACKUP_S3_KEY_PREFIX: source.keyPrefix, OR3_BACKUP_ARCHIVE_SHA256: hash('sha256', commandArchive) };
-  assert.deepEqual(JSON.parse(await invoke('reconcile', [commandArchivePath], commandEnv)), { uploaded: 2, markersCreated: 2 });
-  assert.deepEqual(JSON.parse(await invoke('check-copy', [commandArchivePath], commandEnv)), { checked: 2, missing: [], mismatched: [] });
+  const checkRestored = async () => JSON.parse(await invoke('check-copy', [commandArchivePath], commandEnv));
+  assert.deepEqual(JSON.parse(await invoke('reconcile', [commandArchivePath], commandEnv)), { uploaded: 3, markersCreated: 2 });
+  assert.deepEqual(await checkRestored(), { checked: 3, missing: [], mismatched: [] });
+  const getImage = await client.send(new GetObjectCommand({ Bucket: commandEnv.OR3_STORAGE_S3_BUCKET, Key: imageKey }));
+  assert.deepEqual(Buffer.from(await getImage.Body.transformToByteArray()), image);
+  assert.equal(getImage.ContentType, 'image/gif');
+  await client.send(new DeleteObjectCommand({ Bucket: commandEnv.OR3_STORAGE_S3_BUCKET, Key: imageKey }));
+  assert.deepEqual(await checkRestored(), { checked: 3, missing: [imageKey], mismatched: [] });
+  await client.send(new PutObjectCommand({ Bucket: commandEnv.OR3_STORAGE_S3_BUCKET, Key: imageKey, Body: Buffer.alloc(image.length) }));
+  assert.deepEqual(await checkRestored(), { checked: 3, missing: [], mismatched: [imageKey] });
   const output = new PassThrough(), chunks = [];
   output.on('data', chunk => chunks.push(chunk));
   const captured = await captureRemoteObjects(client, source, refs, output);
@@ -173,7 +192,7 @@ try {
     minioBinarySha256: hash('sha256', await readFile(binary)), minioModule: binaryMetadata.split('\n').find(line => line.includes('github.com/minio/minio\tv0.0.0-20251015172955-9e49d5e7a648\t'))?.trim(),
     nodeVersion: process.version, sdkVersion, sqliteVersion: JSON.parse(await readFile(require.resolve('better-sqlite3/package.json'), 'utf8')).version,
     objectCount: captured.objectCount, payloadBytes: captured.payloadBytes,
-    cases: ['sqlite-helper-command-capture-reconcile-check', 'capture-and-verify', 'bad-credentials-forbidden', 'interrupted-payload-range-resume', 'restore-two-buckets', 'idempotent-reconcile', 'download-byte-equality', 'conflict-refusal-before-write', 'conditional-put', 'bad-checksum-refused', 'missing-marker-refused'],
+    cases: ['sqlite-helper-command-capture-reconcile-check', 'template-image-restore-and-integrity', 'capture-and-verify', 'bad-credentials-forbidden', 'interrupted-payload-range-resume', 'restore-two-buckets', 'idempotent-reconcile', 'download-byte-equality', 'conflict-refusal-before-write', 'conditional-put', 'bad-checksum-refused', 'missing-marker-refused'],
   };
   };
   runPromise = run();

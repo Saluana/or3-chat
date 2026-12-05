@@ -171,3 +171,5 @@ another provider's session behavior.
 - [Accounts and access](/documentation/cloud/auth-system)
 
 New signup invitations use eight-character codes, displayed as `K7MP-4X9Q`, with clickable links still available. Lowercase, spaces, and the dash are accepted. The host checks the keyed code hash, intended email, expiry, and pending status before credentials are created, and repeats validation during atomic acceptance. Older signed links still work. A replacement code passed through **Already registered? Sign in** uses the same checks before handing off to the canonical session.
+
+For shareable signup pages, see [Workspace signup templates](/documentation/cloud/workspace-templates).

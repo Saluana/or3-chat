@@ -123,7 +123,7 @@ export interface AuthWorkspaceStore {
         providerUserId: string;
         email?: string;
         displayName?: string;
-    }): Promise<{ userId: string }>;
+    }): Promise<{ userId: string; firstWorkspace?: { workspaceId: string; workspaceName: string } }>;
 
     /**
      * Purpose:

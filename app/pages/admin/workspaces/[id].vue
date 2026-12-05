@@ -107,6 +107,25 @@
                 />
             </div>
 
+            <section
+                v-if="workspace.templateSharing !== undefined"
+                class="flex flex-col gap-4 p-6 rounded-[var(--md-sys-shape-corner-medium,12px)] border border-[var(--md-outline-variant)] bg-[var(--md-surface)] sm:flex-row sm:items-center sm:justify-between"
+            >
+                <div>
+                    <h2 class="text-lg font-medium">Template sharing</h2>
+                    <p class="text-sm opacity-70">
+                        Let the owner publish this workspace as a public template link. Turning this off takes any published link offline.
+                    </p>
+                </div>
+                <USwitch
+                    :model-value="workspace.templateSharing"
+                    aria-label="Allow workspace template sharing"
+                    :disabled="updatingSharing || workspace.deleted"
+                    :loading="updatingSharing"
+                    @update:model-value="setTemplateSharing"
+                />
+            </section>
+
             <ChatLimitsSettings v-if="!workspace.deleted" :workspace-id="workspace.id" />
             <WorkspaceModelsSettings v-if="!workspace.deleted" :workspace-id="workspace.id" />
             <FileCacheSettings v-if="!workspace.deleted" :workspace-id="workspace.id" />
@@ -259,6 +278,7 @@ import type { WorkspaceSummary, WorkspaceMemberInfo } from '~/types/global';
 interface Workspace extends WorkspaceSummary {
     members?: WorkspaceMemberInfo[];
     guestAccessEnabled: boolean;
+    templateSharing?: boolean;
     pluginProvisioningRepairs?: Array<{ pluginId: string | null; operationId: string | null; message: string }>;
 }
 
@@ -278,6 +298,7 @@ const isRestoring = ref(false);
 const isLoadingInvites = ref(false);
 const isCreatingInvite = ref(false);
 const isAddingMember = ref(false);
+const updatingSharing = ref(false);
 const isUpdatingGuestAccess = ref(false);
 const memberActionUserId = ref<string | null>(null);
 const newMemberIdentifier = ref('');
@@ -378,6 +399,13 @@ async function addMember() {
         });
         newMemberIdentifier.value = '';
         toast.add({ title: 'Member added', color: 'success' });
+        await refreshWorkspace();
+    });
+}
+
+async function setTemplateSharing(enabled: boolean) {
+    await runChange(updatingSharing, 'update template sharing', async () => {
+        await $fetch(`/api/admin/workspaces/${workspaceId.value}/template-sharing`, {...adminPost, body:{enabled}});
         await refreshWorkspace();
     });
 }

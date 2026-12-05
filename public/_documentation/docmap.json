@@ -665,7 +665,15 @@
                     "category": "Providers",
                     "categoryOrder": 2,
                     "order": 8,
-                    "summary": "Basic Auth credentials, first-boot account readiness, sign-in and registration dialogs, invitation codes, session-preserving refusals, and provider-isolated recovery."
+                    "summary": "Basic Auth credentials, first-boot account readiness, invitation codes, and session recovery."
+                },
+                {
+                    "name": "workspace-templates.md",
+                    "path": "/cloud/workspace-templates",
+                    "title": "Workspace signup templates",
+                    "category": "Workspaces",
+                    "order": 1,
+                    "summary": "Publish signup pages, share workspace configuration and resume template setup with the configured cloud providers."
                 },
                 {
                     "name": "provider-sqlite.md",
@@ -910,7 +918,7 @@
                     "category": "Using plugins",
                     "categoryOrder": 1,
                     "order": 0,
-                    "summary": "Browse the site catalog, review offline support, listing media and version notes, and manage plugins in Instance and Workspace controls."
+                    "summary": "Browse the site catalog, review offline support, listing media and version notes, manage plugins in Instance and Workspace controls, and find enabled tools in the plugin library."
                 },
                 {
                     "name": "library.md",

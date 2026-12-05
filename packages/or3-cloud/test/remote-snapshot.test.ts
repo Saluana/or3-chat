@@ -44,23 +44,33 @@ test('S3 reference summary counts recoverable bytes and refuses malformed rows',
     put('pending', first, { size_bytes: 999 });
     put('deleted', first, { size_bytes: 999, storage_id: 'not-a-key' }, 1);
     expect(inspector.summarizeS3References(OfflineDatabase, path, { keyPrefix: 'prefix/' })).toEqual({ contract: 2, references: 2, payloadBytes: 2 ** 30 + 10 });
+    for (const name of inspector.HISTORY_MIGRATIONS.slice(inspector.QUALIFIED_MIGRATIONS.length))
+      db.query('INSERT INTO kysely_migration VALUES(?)').run(name);
+    db.exec('CREATE TABLE workspace_template_records(key TEXT PRIMARY KEY, value TEXT)');
+    const saveDraftImage = (id: string) => db.query('INSERT OR REPLACE INTO workspace_template_records VALUES(?,?)')
+      .run('pub:alpha', JSON.stringify({ live: false, media: { [first]: { id, mime: 'image/gif', sizeBytes: 24 } } }));
+    saveDraftImage('7b322260-439e-4e27-a477-e373b66bdccb');
+    expect(inspector.summarizeS3References(OfflineDatabase, path, { keyPrefix: 'prefix/' })).toEqual({ contract: 2, references: 3, payloadBytes: 2 ** 30 + 34 });
+    saveDraftImage('invalid-media-handle');
+    expect(() => inspector.summarizeS3References(OfflineDatabase, path, { keyPrefix: 'prefix/' })).toThrow('Invalid template image');
+    db.query('DELETE FROM workspace_template_records').run();
     put('alpha', first, { size_bytes: 10, storage_id: 'wrong-key' });
     expect(() => inspector.summarizeS3References(OfflineDatabase, path, { keyPrefix: 'prefix/' })).toThrow('storage ID');
   } finally { db.close(); }
 });
 
 test('S3 inspection refuses unsupported profile and provider versions', () => {
-  expect(() => inspector.assertS3InspectionProfile({ contract: 2, sqlite: '0.0.33', s3: '0.0.16' })).not.toThrow();
-  for (const profile of [{ contract: 0, sqlite: '0.0.33', s3: '0.0.16' }, { contract: 2, sqlite: '0.0.27', s3: '0.0.16' }, { contract: 2, sqlite: '0.0.33', s3: '0.0.14' }]) {
+  expect(() => inspector.assertS3InspectionProfile({ contract: 2, sqlite: '0.0.34', s3: '0.0.17' })).not.toThrow();
+  for (const profile of [{ contract: 0, sqlite: '0.0.34', s3: '0.0.17' }, { contract: 2, sqlite: '0.0.27', s3: '0.0.17' }, { contract: 2, sqlite: '0.0.34', s3: '0.0.14' }]) {
     expect(() => inspector.assertS3InspectionProfile(profile)).toThrow('Unsupported');
   }
 });
 
 test('archive inventory accepts only a qualified filesystem or S3 inspection profile', () => {
-  expect(() => inspector.assertArchiveInspectionProfile({ contract: 1, sqlite: '0.0.33', filesystem: '0.0.18' })).not.toThrow();
-  expect(() => inspector.assertArchiveInspectionProfile({ contract: 2, sqlite: '0.0.33', s3: '0.0.16' })).not.toThrow();
-  expect(() => inspector.assertArchiveInspectionProfile({ contract: 0, sqlite: '0.0.33', s3: '0.0.16' })).toThrow('Unsupported');
-  expect(() => inspector.assertArchiveInspectionProfile({ contract: 2, sqlite: '0.0.33', s3: '0.0.14' })).toThrow('Unsupported');
+  expect(() => inspector.assertArchiveInspectionProfile({ contract: 1, sqlite: '0.0.34', filesystem: '0.0.19' })).not.toThrow();
+  expect(() => inspector.assertArchiveInspectionProfile({ contract: 2, sqlite: '0.0.34', s3: '0.0.17' })).not.toThrow();
+  expect(() => inspector.assertArchiveInspectionProfile({ contract: 0, sqlite: '0.0.34', s3: '0.0.17' })).toThrow('Unsupported');
+  expect(() => inspector.assertArchiveInspectionProfile({ contract: 2, sqlite: '0.0.34', s3: '0.0.14' })).toThrow('Unsupported');
 });
 
 test('S3 references are bound to canonical live rows and normalized object keys', () => {
@@ -426,7 +436,7 @@ test('S3 capture command reads qualified references and fails closed on configur
   const builder = Bun.spawn(['node', join(import.meta.dir, '../../../scripts/docker/prepare-remote-helper.mjs'), dir], { env: { ...process.env, OR3_DOCKER_PROFILE: 'clerk-sqlite-s3' }, stdout: 'pipe', stderr: 'pipe' });
   const [buildExit, buildError] = await Promise.all([builder.exited, new Response(builder.stderr).text()]);
   expect(buildExit, buildError).toBe(0);
-  writeFileSync(join(dir, 'backup-inspection-profile.json'), JSON.stringify({ contract: 2, sqlite: '0.0.33', s3: '0.0.16' }));
+  writeFileSync(join(dir, 'backup-inspection-profile.json'), JSON.stringify({ contract: 2, sqlite: '0.0.34', s3: '0.0.17' }));
   const payload = Buffer.from('capture command fixture');
   const hash = `sha256:${createHash('sha256').update(payload).digest('hex')}`;
   const ref = { workspaceId: 'workspace', hash, storageId: `prefix/workspace/${hash}`, sizeBytes: payload.length };
@@ -538,7 +548,7 @@ test('S3 capture command reads qualified references and fails closed on configur
     expect(refused.exitCode).not.toBe(0);
     expect(refused.bytes.length).toBe(0);
     expect(refused.stderr).not.toContain('fixture-secret');
-    writeFileSync(join(dir, 'backup-inspection-profile.json'), JSON.stringify({ contract: 0, sqlite: '0.0.33', s3: '0.0.16' }));
+    writeFileSync(join(dir, 'backup-inspection-profile.json'), JSON.stringify({ contract: 0, sqlite: '0.0.34', s3: '0.0.17' }));
     expect((await run(environment)).exitCode).not.toBe(0);
   } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
 });

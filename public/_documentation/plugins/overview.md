@@ -19,7 +19,7 @@ file. The host reviews the package's permissions before it runs.
 | Admin plugin | Pages and overview widgets in the global administrator dashboard | A separate extension API with build-time discovery; see [Admin plugins](/documentation/plugins/admin-plugins) |
 
 Start with a portable plugin unless your feature needs trusted-host integrations.
-Portable plugins can appear in the sidebar, workspace tabs, and dashboard. They
+Portable apps open from the plugin library and can be pinned to the side rail. A workspace shows a portable app in its dashboard when it approves the `ui.dashboard.register` permission. Portable apps
 can also expose chat tools under a reviewed permission. These surfaces do not
 require transferring Vue components into the sandbox.
 

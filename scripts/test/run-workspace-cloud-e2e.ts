@@ -69,6 +69,15 @@ try {
         }
         else if (name !== 'or3.providers.generated.ts') await symlink(join(sourceRoot, name), join(root, name));
     }
+    // Wrap the copied setup step only in this disposable server to exercise a real interrupted request.
+    const applyPath = join(root, 'server/workspace-templates/apply.ts');
+    await cp(applyPath, join(root, 'server/workspace-templates/apply-original.ts'));
+    await writeFile(applyPath, `import { getHeader, createError } from 'h3';
+import { applyTemplate as apply } from './apply-original';
+export function applyTemplate(...args: Parameters<typeof apply>) {
+    if (getHeader(args[0], 'x-test-interrupt-template')) throw createError({ statusCode: 503, statusMessage: 'Interrupted template setup' });
+    return apply(...args);
+}`);
     await mkdir(join(root, 'node_modules'));
     for (const name of await readdir(join(sourceRoot, 'node_modules'))) {
         // Vite writes transformed modules here. Sharing this symlink between

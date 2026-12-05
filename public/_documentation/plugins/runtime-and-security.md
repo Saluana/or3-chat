@@ -261,6 +261,10 @@ existing settings and data are not automatically moved. Manual attachment and
 instance billing only remain available. See [Cloud credentials and secret
 store](/documentation/cloud/secret-store) for those choices.
 
+Once enabled, locally admitted plugins appear in the workspace template editor
+on the development host for testing the Plugins & tools picker. Publishing a
+template with those selections requires marketplace-approved releases.
+
 Local admission uses labeled development provenance; signed acquisition uses
 registry provenance. Both still check package identity, grants, setup, canary,
 and state. Development receipts cannot replace independent marketplace evidence.

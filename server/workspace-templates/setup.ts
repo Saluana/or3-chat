@@ -1,0 +1,73 @@
+import { randomUUID } from 'node:crypto';
+import { createError, type H3Event } from 'h3';
+import { freezeSetup, parseRecord, published, templateStore, type Snapshot, type TemplateUse } from './store';
+
+export interface PendingSetup { id: string; slug: string; source: string }
+export type SetupRecord = Omit<TemplateUse, 'snapshot'> & { slug: string; source: string; prepared?: boolean };
+export const useKey = (user: string, id: string) => 'use:' + user + ':' + id;
+export async function pendingSetups(event: H3Event, user: string) {
+    const [raw] = await templateStore(event).read(['pending:' + user]);
+    return parseRecord<PendingSetup[]>(raw) ?? [];
+}
+export function setupBusy(): never {
+    throw createError({ statusCode: 409, statusMessage: 'Wait a moment, then select Create workspace again to resume setup.', data: { code: 'TEMPLATE_SETUP_BUSY' } });
+}
+export async function beginSetup(event: H3Event, user: string, slug: string, id: string,
+    publication: Awaited<ReturnType<typeof published>>, firstWorkspace?: string) {
+    const { db, source } = publication;
+    const key = useKey(user, id);
+    const pendingKey = 'pending:' + user;
+    const [raw, pendingRaw, signup] = await db.read([key, pendingKey, 'signup:' + user]);
+    const existing = parseRecord<SetupRecord>(raw);
+    if (existing) return existing.id;
+    const pending = parseRecord<PendingSetup[]>(pendingRaw) ?? [];
+    const previous = pending.find(item => item.source === source);
+    if (previous) return previous.id;
+    if (firstWorkspace && signup) return null;
+    const snapshot = parseRecord<Snapshot>(publication.value);
+    if (!snapshot) throw createError({ statusCode: 404 });
+    const record: SetupRecord = { id, user, slug, source, target: firstWorkspace ?? null, signup: !!firstWorkspace, created: Date.now(), complete: false };
+    const checks: Record<string, string | null> = { [key]: null, [pendingKey]: pendingRaw ?? null, ['pub:' + source]: publication.raw, ['block:' + source]: null };
+    const set: Record<string, string> = {
+        [key]: JSON.stringify(record), ['seed:' + key]: JSON.stringify(freezeSetup(snapshot)),
+        [pendingKey]: JSON.stringify([...pending, { id, source, slug }]),
+    };
+    if (firstWorkspace) {
+        checks['signup:' + user] = null;
+        set['signup:' + user] = JSON.stringify({ id, creator: snapshot.official ? null : snapshot.creator });
+    }
+    if (!await db.commit({ checks, set })) setupBusy();
+    return id;
+}
+
+export async function claimSetup(event: H3Event, user: string, id: string) {
+    const db = templateStore(event), key = useKey(user, id), lock = 'lease:' + key;
+    const [previous, raw, seed] = await db.read([lock, key, 'seed:' + key]);
+    const record = parseRecord<SetupRecord>(raw);
+    if (!record) throw createError({ statusCode: 404 });
+    const lease = JSON.stringify({ token: randomUUID(), expires: Date.now() + 300_000 });
+    if ((parseRecord<{ expires: number }>(previous)?.expires ?? 0) > Date.now()
+        || !await db.commit({ checks: { [lock]: previous ?? null, [key]: raw! }, set: { [lock]: lease } })) setupBusy();
+    return {
+        record, snapshot: parseRecord<Snapshot>(seed),
+        async save(next: Partial<Pick<SetupRecord, 'target' | 'prepared'>>) {
+            Object.assign(record, next);
+            if (!await db.commit({ checks: { [lock]: lease }, set: { [key]: JSON.stringify(record) } })) setupBusy();
+        },
+        async finish(warnings: string[]) {
+            const pendingKey = 'pending:' + user;
+            for (let attempt = 0; attempt < 4; attempt++) {
+                const [raw] = await db.read([pendingKey]);
+                const pending = parseRecord<PendingSetup[]>(raw) ?? [];
+                if (await db.commit({
+                    checks: { [lock]: lease, [pendingKey]: raw ?? null },
+                    set: { [key]: JSON.stringify({ ...record, complete: true, warnings }), ['seed:' + key]: null,
+                        [pendingKey]: JSON.stringify(pending.filter(item => item.id !== id)) },
+                    increment: ['created:' + record.source, ...(record.signup ? ['signups:' + record.source] : [])],
+                })) return;
+            }
+            setupBusy();
+        },
+        release: () => db.commit({ checks: { [lock]: lease }, set: { [lock]: null } }),
+    };
+}

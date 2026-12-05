@@ -190,6 +190,7 @@
 </template>
 
 <script setup lang="ts">
+import { isValidHex, expandHex, hexToRgb, contrastingTextColor } from '~/utils/theme-colors';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useUserThemeOverrides } from '~/core/theme/useUserThemeOverrides';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
@@ -556,31 +557,11 @@ function togglePaletteOverrides() {
 }
 
 // Hex handling
-function isValidHex(v: string) {
-    return /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(
-        v
-    );
-}
 
 function ensureHash(v: string) {
     return v.startsWith('#') ? v : `#${v}`;
 }
 
-function contrastingTextColor(color: string): '#000000' | '#ffffff' {
-    const channels = hexToRgb(color).map(channel => channel / 255);
-    const luminance = channels
-        .map((channel) =>
-            channel <= 0.04045
-                ? channel / 12.92
-                : ((channel + 0.055) / 1.055) ** 2.4
-        )
-        .reduce(
-            (total, channel, index) =>
-                total + channel * [0.2126, 0.7152, 0.0722][index]!,
-            0
-        );
-    return luminance > 0.179 ? '#000000' : '#ffffff';
-}
 
 function setColor(control: PaletteColorControl, color: string) {
     const colors: Partial<Record<ColorKey, string>> = {
@@ -655,18 +636,7 @@ function setActiveOpacity(event: Event) {
     setColor(activeColor.value, base + alpha);
 }
 
-function expandHex(color: string): string {
-    if (color.length === 4 || color.length === 5) {
-        return '#' + Array.from(color.slice(1), digit => digit + digit).join('').toLowerCase();
-    }
-    return color.toLowerCase();
-}
 
-function hexToRgb(color: string): [number, number, number] {
-    if (!isValidHex(color)) return [0, 0, 0];
-    const rgb = expandHex(color);
-    return [1, 3, 5].map(offset => parseInt(rgb.slice(offset, offset + 2), 16)) as [number, number, number];
-}
 
 function setRgbChannel(index: number, event: Event) {
     if (!colorsEnabled.value) return;

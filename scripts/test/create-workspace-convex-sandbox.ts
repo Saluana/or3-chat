@@ -1,4 +1,6 @@
 import { mkdtemp, cp, symlink, writeFile, mkdir } from 'node:fs/promises';
+import { ConvexHttpClient } from 'convex/browser';
+import { anyApi } from 'convex/server';
 import { randomBytes } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
 import { join, resolve } from 'node:path';
@@ -64,6 +66,11 @@ try {
         backend.kill();
         throw Error('Sandbox deploy failed; inspect its deploy log.');
     }
+    const admin = new ConvexHttpClient('http://127.0.0.1:' + cloud);
+    admin.setAdminAuth(adminKey);
+    const incarnation = crypto.randomUUID();
+    await admin.mutation(anyApi.syncHistory.initialize, { incarnation });
+    await admin.mutation(anyApi.syncHistory.finishReplacement, { attempt_id: incarnation });
     console.log('Sandbox deployment ready: ' + root);
     await backend.exited;
     

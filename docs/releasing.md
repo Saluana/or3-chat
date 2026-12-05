@@ -270,8 +270,8 @@ on npm:
 
 ```bash
 npm view or3-provider-basic-auth@0.0.22 version
-npm view or3-provider-sqlite@0.0.33 version
-npm view or3-provider-fs@0.0.18 version
+npm view or3-provider-sqlite@0.0.34 version
+npm view or3-provider-fs@0.0.19 version
 ```
 
 Run the relevant provider qualification in its own repository before tagging.
