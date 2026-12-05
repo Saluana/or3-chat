@@ -4,6 +4,8 @@ Open **Dashboard → Workspaces → Backup & Restore**. On a browser-only site, 
 
 ## Cloud backup and restore
 
+The active workspace’s owner role is required to export a Cloud archive. This limits bulk export of retained files, including Trash, to workspace owners.
+
 Background-generated messages without an explicit ordering key export using their snapshot revision's hybrid logical clock, matching normal sync. Existing ordering keys are preserved.
 
 Cloud exports stream a `.or3cloud` archive directly to disk with bounded buffers. SQLite and Convex archive snapshots include retained Trash metadata and originals; ordinary sync still sends tombstones. Updated providers are required: export refuses an ordinary snapshot fallback that could omit Trash. The server captures a consistent metadata snapshot, then streams binary originals with per-file hashes and an archive checksum. Browser caches, upload queues, sync cursors, tombstones, and known device-only credentials are excluded. Backup waits up to 30 seconds for local sync and uploads; unfinished work, missing originals, invalid references, or checksum failures prevent success. Finish outstanding work and retry. If a file has incomplete or incompatible Cloud storage metadata, an administrator must inspect the file and verify its original before repairing it; retained Trash files are included. Keep local originals and discard incomplete downloads.

@@ -31,7 +31,7 @@ export default defineEventHandler(async event => {
     const requestedWorkspaceId = getQuery(event).workspaceId;
     if (typeof requestedWorkspaceId !== 'string' || requestedWorkspaceId !== session.workspace?.id) throw createError({ statusCode: 403 });
     const workspaceId: string = requestedWorkspaceId;
-    await requireStorageWorkspaceAccess(event, session, workspaceId);
+    await requireStorageWorkspaceAccess(event, session, workspaceId, 'workspace.settings.manage');
     enforceRateLimit(event, checkSyncRateLimit(session.user!.id, 'sync:snapshot'));
     recordSyncRequest(session.user!.id, 'sync:snapshot');
     const sync = getActiveSyncGatewayAdapter();
@@ -61,7 +61,7 @@ export default defineEventHandler(async event => {
                 if (getSnapshotResponseContractError(request, page)) throw new Error('Invalid snapshot page.');
                 if (snapshotId && (snapshotId !== page.snapshotId || watermark !== page.highWatermark)) throw new Error('Backup snapshot changed while paging.');
                 snapshotId = page.snapshotId; watermark = page.highWatermark;
-                await requireStorageWorkspaceAccess(event, session, workspaceId);
+                await requireStorageWorkspaceAccess(event, session, workspaceId, 'workspace.settings.manage');
                 for (const item of page.items) {
                     if (item.kind !== 'row') continue;
                     const table = item.tableName as typeof ARCHIVE_TABLES[number];
@@ -114,7 +114,7 @@ export default defineEventHandler(async event => {
                 if (table !== 'file_meta') continue;
                 if (typeof row.storage_id !== 'string' || row.storage_provider_id !== storage!.id) throw new Error('An original is not committed to the active Cloud provider.');
                 const hash = String(row.hash), size = Number(row.size_bytes);
-                await requireStorageWorkspaceAccess(event, session, workspaceId);
+                await requireStorageWorkspaceAccess(event, session, workspaceId, 'workspace.settings.manage');
                 let response: Response;
                 if (storage!.readBackupFile) {
                     response = await storage!.readBackupFile(event, { workspaceId, hash, storageId: row.storage_id });
