@@ -43,7 +43,6 @@ export default defineEventHandler(async (event) => {
         templatePlugins(event, workspace),
         templateConnectors(event, session),
     ]);
-    const releases = Object.create(null) as Record<string, string>;
     const pluginNames = Object.create(null) as Record<string, string>;
     for (const id of input.setup.plugins) {
         const available = plugins.find((p) => p.id === id);
@@ -52,7 +51,6 @@ export default defineEventHandler(async (event) => {
                 statusCode: 409,
                 statusMessage: 'Remove the unavailable plugin in template setup and try again.',
             });
-        releases[id] = available.release;
         pluginNames[id] = available.label;
     }
     const services = input.setup.connectors.map((id) => {
@@ -104,7 +102,6 @@ export default defineEventHandler(async (event) => {
                 slug,
                 official: previous?.live ? !!previous.official : official,
                 creator: user,
-                releases,
                 pluginNames,
                 services,
             };

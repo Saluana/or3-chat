@@ -33,7 +33,7 @@ export async function templatePlugins(event: H3Event, workspace: string, include
                 id,
                 label: selected.manifest.name,
                 description: selected.manifest.description ?? '',
-                release: selected.packageDigest,
+                source: false,
             };
         })
     );
@@ -55,7 +55,7 @@ export async function eligibleTemplatePlugins(ids: string[]) {
                           id,
                           label: policy.approvedRelease.display.name,
                           description: policy.approvedRelease.display.summary,
-                          release: policy.approvedRelease.packageTreeSha256,
+                          source: false,
                       },
                   ]
                 : [];
@@ -68,7 +68,7 @@ export async function eligibleTemplatePlugins(ids: string[]) {
                       id,
                       label: installed.name,
                       description: installed.description ?? '',
-                      release: 'source:' + installed.version,
+                      source: true,
                   },
               ]
             : [];

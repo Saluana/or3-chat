@@ -10,7 +10,6 @@ import type { PageSection, Publication } from '../../shared/workspace-templates/
 export interface Snapshot extends Publication {
     creator: string;
     official: boolean;
-    releases: Record<string, string>;
     pluginNames?: Record<string, string>;
     services: Array<{ name: string; url: string; signIn: 'none' | 'members' }>;
 }

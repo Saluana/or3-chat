@@ -111,18 +111,15 @@ export async function applyTemplate(event: H3Event, session: SessionContext, use
     const eligible = await eligibleTemplatePlugins(setup.plugins);
     for (const id of setup.plugins) {
         try {
-            if (!eligible.some((p) => p.id === id && p.release === snapshot.releases[id])) {
+            const plugin = eligible.find((entry) => entry.id === id);
+            if (!plugin) {
                 warnings.push(id);
                 continue;
             }
-            if (snapshot.releases[id]?.startsWith('source:')) {
+            if (plugin.source) {
                 await setPluginEnabled(settings, workspace, id, true, { requireCas: true });
             } else {
                 const { candidate, policy } = await rolloutCandidateFor(id);
-                if (candidate.packageDigest !== snapshot.releases[id]) {
-                    warnings.push(id);
-                    continue;
-                }
                 // A template cannot introduce new privileged grants into a recipient's workspace.
                 const grants =
                     policy?.futureDefault?.enabled &&

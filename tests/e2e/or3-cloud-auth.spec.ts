@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { isAbsolute, resolve, sep } from 'node:path';
 import { tmpdir } from 'node:os';
-import { cp, mkdir, readFile, realpath } from 'node:fs/promises';
+import { cp, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { randomUUID, createHash } from 'node:crypto';
 import { defaultProjectSettings, PROJECT_POST_TYPES } from '../../shared/projects/workspace';
 
@@ -781,6 +781,14 @@ if (process.env.OR3_WORKSPACE_CLOUD_E2E === 'true') {
         });
         expect(publish.ok(), await publish.text()).toBe(true);
         const { slug, revision } = await publish.json();
+        // Existing publications follow operator-installed source plugin updates.
+        const manifestPath = resolve(profile, 'extensions/plugins', pluginId, 'or3.manifest.json');
+        const manifest = JSON.parse(await readFile(manifestPath, 'utf8')) as { version: string; name: string };
+        await writeFile(manifestPath, JSON.stringify({ ...manifest, version: '1.0.1', name: 'Updated Legacy Sample' }));
+        await expect.poll(async () => {
+            const editor = await (await page.request.get('/api/workspace-templates/editor')).json();
+            return editor.plugins.find((plugin: { id: string }) => plugin.id === pluginId)?.label;
+        }, { timeout: 25_000 }).toBe('Updated Legacy Sample');
         const guest = await browser.newContext({ baseURL: origin });
         try {
             const landing = await guest.newPage();
