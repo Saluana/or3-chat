@@ -481,9 +481,11 @@ jobs:
             "import basicAuth from 'or3-provider-basic-auth/nuxt'" \
             "import sqlite from 'or3-provider-sqlite/nuxt'" \
             "import fs from 'or3-provider-fs/nuxt'" > "$managed/or3.providers.generated.ts"
-          # A real V1 source retains bootstrap credentials in .env. Managed V2
-          # moves them to the owner-only handoff file after provisioning.
-          grep '^OR3_BASIC_AUTH_BOOTSTRAP_' "$managed/.or3-initial-credentials" >> "$managed/.env"
+          # V1 retains the configured credentials in .env. V2 keeps the owner
+          # and admin credentials in the first-run handoff file. Preserve both
+          # when constructing the V1 fixture from a provisioned V2 deployment.
+          grep -E '^OR3_(BASIC_AUTH_BOOTSTRAP_(EMAIL|PASSWORD)|ADMIN_(USERNAME|PASSWORD))=' \
+            "$managed/.or3-initial-credentials" >> "$managed/.env"
           # Convert this disposable fixture to the supported V1 source shape.
           # Managed V2 has vault services/mounts that adoption must refuse.
           docker compose --project-directory "$managed" --env-file "$managed/.env" -f "$managed/compose.yaml" config --format json > "$RUNNER_TEMP/v1-source-compose.json"
