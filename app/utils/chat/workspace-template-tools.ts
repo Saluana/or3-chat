@@ -13,7 +13,7 @@ import { useSessionContext } from '~/composables/auth/useSessionContext';
 import { captureWorkspaceOperation, workspaceToolsAvailable } from './workspace-access';
 import { defineTool, useToolRegistry, type ToolExecutionContext } from './tools-public';
 import { registerToolCard } from './tool-cards-public';
-import { defineAsyncComponent } from 'vue';
+import { defineAsyncComponent, watch } from 'vue';
 import type { JsonSchemaObject } from '~~/shared/chat/tool-schema';
 
 const page = templatePageSchema.shape;
@@ -61,9 +61,10 @@ export function registerWorkspaceTemplateTools() {
     const { data } = useSessionContext({ autoLoad: false });
     const loadInventory = useWorkspaceTemplateInventory();
     const registry = useToolRegistry();
+    const ownerWorkspace = () => data.value?.workspaceTemplatesEnabled === true && data.value.session?.role === 'owner'
+        ? data.value.session.workspace?.id : undefined;
     const available = (context: Parameters<typeof workspaceToolsAvailable>[0]) =>
-        data.value?.workspaceTemplatesEnabled === true && data.value.session?.role === 'owner'
-        && data.value.session.workspace?.id === context.workspaceId && workspaceToolsAvailable(context);
+        ownerWorkspace() === context.workspaceId && workspaceToolsAvailable(context);
     const options = { runtime: 'client', available } as const;
 
     async function contextFor(context: ToolExecutionContext) {
@@ -88,11 +89,7 @@ export function registerWorkspaceTemplateTools() {
         return { key, draft, inventory, workspace, assertCurrent };
     }
 
-    const inspect = registry.registerTool(tool(
-        templateInspectionTool, 'Inspect workspace template',
-        'Inspect the active workspace’s unpublished template page and available setup choices. Use these IDs when editing. Cover and screenshots are edited in the visual editor.',
-        { type: 'object', properties: {}, additionalProperties: false },
-    ), async (_, context) => {
+    async function inspectTemplate(_: unknown, context: ToolExecutionContext) {
         const { draft, inventory } = await contextFor(context);
         const { cover, icon, sections, ...copy } = draft?.page ?? inventory.page;
         return JSON.stringify({
@@ -114,13 +111,9 @@ export function registerWorkspaceTemplateTools() {
                 category, inventory.catalogs[category].map(({ id, label }) => ({ id, label })),
             ])),
         });
-    }, options);
+    }
 
-    const edit = registry.registerTool(tool(
-        templateDraftTool, 'Draft workspace template',
-        'Save unpublished workspace template edits and show the preview with Edit page and a user-controlled publish confirmation. Inspect the template first. Omitted fields stay unchanged. Settings arrays replace the selection for that category and drop highlights for removed items. Pass a section with a new ID to append it, or its existing ID to replace it. Write custom features with keys starting custom/. Use the visual editor for imagery. Call without edits to show the current draft. The user has to click Confirm publish in chat; this tool never publishes.',
-        z.toJSONSchema(draftEdit, { target: 'draft-7' }) as JsonSchemaObject,
-    ), async (args, context) => {
+    async function draftTemplate(args: Record<string, unknown>, context: ToolExecutionContext) {
         const { key, draft, inventory, workspace, assertCurrent } = await contextFor(context);
         const { settings: selections, slug, section, removeSectionId, ...changes } = draftEdit.parse(args);
         if (slug && inventory.editor.previous?.live && slug !== inventory.slug)
@@ -184,7 +177,22 @@ export function registerWorkspaceTemplateTools() {
             readyForReview: issues.length === 0,
             ...(issues.length ? { missingOrInvalid: issues } : {}),
         });
-    }, options);
+    }
+
+    const stop = watch(ownerWorkspace, (workspace, _, onCleanup) => {
+        if (!workspace) return;
+        const inspect = registry.registerTool(tool(
+            templateInspectionTool, 'Inspect workspace template',
+            'Inspect the active workspace’s unpublished template page and available setup choices. Use these IDs when editing. Cover and screenshots are edited in the visual editor.',
+            { type: 'object', properties: {}, additionalProperties: false },
+        ), inspectTemplate, options);
+        const edit = registry.registerTool(tool(
+            templateDraftTool, 'Draft workspace template',
+            'Save unpublished workspace template edits and show the preview with Edit page and a user-controlled publish confirmation. Inspect the template first. Omitted fields stay unchanged. Settings arrays replace the selection for that category and drop highlights for removed items. Pass a section with a new ID to append it, or its existing ID to replace it. Write custom features with keys starting custom/. Use the visual editor for imagery. Call without edits to show the current draft. The user has to click Confirm publish in chat; this tool never publishes.',
+            z.toJSONSchema(draftEdit, { target: 'draft-7' }) as JsonSchemaObject,
+        ), draftTemplate, options);
+        onCleanup(() => { edit.dispose(); inspect.dispose(); });
+    }, { immediate: true });
 
     const card = registerToolCard({
         tool: templateDraftTool,
@@ -193,8 +201,7 @@ export function registerWorkspaceTemplateTools() {
         chrome: 'none',
     });
     return () => {
+        stop();
         card.dispose();
-        edit.dispose();
-        inspect.dispose();
     };
 }

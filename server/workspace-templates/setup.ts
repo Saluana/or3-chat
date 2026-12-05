@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { createError, type H3Event } from 'h3';
-import { freezeSetup, parseRecord, published, templateStore, type Snapshot, type TemplateUse } from './store';
+import { createError, isError, type H3Event } from 'h3';
+import { freezeSetup, parseRecord, published, templateStore, unavailable, type Snapshot, type TemplateUse } from './store';
 
 export interface PendingSetup { id: string; slug: string; source: string }
 export type SetupRecord = Omit<TemplateUse, 'snapshot'> & { slug: string; source: string; prepared?: boolean };
@@ -56,8 +56,25 @@ export async function claimSetup(event: H3Event, user: string, id: string) {
         },
         finish: (warnings: string[]) => close({ [key]: JSON.stringify({ ...record, complete: true, warnings }) },
             ['created:' + record.source, ...(record.signup ? ['signups:' + record.source] : [])]),
-        /** The target workspace is gone, so the next attempt with this ID starts over from the current publication. */
-        abandon: () => close({ [key]: null, [lock]: null }),
+        async restart() {
+            // Keep the request and lease while replacing the target so another tab cannot start a second setup.
+            try {
+                const publication = await published(event, record.slug, 'setup');
+                const snapshot = parseRecord<Snapshot>(publication.value);
+                if (publication.source !== record.source || !snapshot) unavailable();
+                const next = { ...record, target: null, prepared: false };
+                const frozen = freezeSetup(snapshot);
+                if (!await db.commit({
+                    checks: { [lock]: lease, ['pub:' + record.source]: publication.raw, ['block:' + record.source]: null },
+                    set: { [key]: JSON.stringify(next), ['seed:' + key]: JSON.stringify(frozen) },
+                })) setupBusy();
+                Object.assign(record, next);
+                return frozen;
+            } catch (error) {
+                if (isError(error) && error.statusCode === 404) await close({ [key]: null, [lock]: null });
+                throw error;
+            }
+        },
         release: () => db.commit({ checks: { [lock]: lease }, set: { [lock]: null } }),
     };
     async function close(set: Record<string, string | null>, increment: string[] = []) {
