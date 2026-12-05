@@ -665,7 +665,15 @@
                     "category": "Providers",
                     "categoryOrder": 2,
                     "order": 8,
-                    "summary": "Basic Auth credentials, first-boot account readiness, invitation codes, and session recovery. Draft SQLite workspace signup templates in chat, choose plugins and tools, preview the signup page, resolve publishing issues, and manage the public link."
+                    "summary": "Basic Auth credentials, first-boot account readiness, invitation codes, and session recovery."
+                },
+                {
+                    "name": "workspace-templates.md",
+                    "path": "/cloud/workspace-templates",
+                    "title": "Workspace signup templates",
+                    "category": "Workspaces",
+                    "order": 1,
+                    "summary": "Publish signup pages, share workspace configuration and resume template setup with the configured cloud providers."
                 },
                 {
                     "name": "provider-sqlite.md",

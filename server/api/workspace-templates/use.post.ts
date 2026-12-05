@@ -4,13 +4,9 @@ import { templateSlug } from '~~/shared/workspace-templates/schema';
 import { requireTemplateHost } from '../../workspace-templates/access';
 import { requireWorkspaceSession, resolveTargetWorkspaceSession, resolveWorkspaceStore } from '../workspaces/_helpers';
 import { requireCan } from '../../auth/can';
-import { invalidateSharedSessionCacheForIdentity } from '../../auth/session';
-import {
-    freezeSetup,
-    published,
-    templateDb,
-    useRecord,
-} from '../../workspace-templates/store';
+import { eventForWorkspace, invalidateSharedSessionCacheForIdentity } from '../../auth/session';
+import { parseRecord, published, templateStore } from '../../workspace-templates/store';
+import { beginSetup, claimSetup, pendingSetups, useKey, type SetupRecord } from '../../workspace-templates/setup';
 import { requireCloudMutation } from '../../utils/security/cloud-mutation';
 import { readLimitedJsonBody } from '../../utils/security/limited-json-body';
 import { applyTemplate } from '../../workspace-templates/apply';
@@ -19,7 +15,7 @@ const inputSchema = z.object({
     slug: templateSlug,
     requestId: z.string().uuid(),
     account: z.string().min(1).max(160),
-    action: z.enum(['inspect', 'create', 'apply']),
+    action: z.enum(['inspect', 'create']),
 });
 
 export default defineEventHandler(async (event) => {
@@ -32,90 +28,51 @@ export default defineEventHandler(async (event) => {
     if (input.data.account !== session.user.id)
         throw createError({ statusCode: 409, statusMessage: 'Your account changed. Reopen the template.' });
     const { slug, requestId, action } = input.data;
-    const db = templateDb(),
-        subject = session.providerUserId;
-    const first = db.prepare(`SELECT u.id FROM template_signups s JOIN template_uses u ON u.id = s.use_id
-        WHERE s.subject = ? AND u.user = s.subject AND u.complete = 0 AND json_extract(u.snapshot, '$.slug') = ?`)
-        .get(subject, slug) as { id: string } | undefined;
-    const newSignup = !!first;
-    const id = first?.id ?? requestId;
-    if (action === 'inspect') return { newSignup, requestId: id };
-    const lease = Date.now() + 300_000;
-    if (
-        !db
-            .prepare(
-                'INSERT INTO template_claims VALUES (?,?) ON CONFLICT(id) DO UPDATE SET expires=excluded.expires WHERE template_claims.expires<?',
-            )
-            .run(id, lease, Date.now()).changes
-    )
-        throw createError({
-            statusCode: 409,
-            statusMessage: 'Wait a moment, then select Create workspace again to resume setup.',
-            data: { code: 'TEMPLATE_SETUP_BUSY' },
-        });
-
+    const user = session.user.id;
+    const db = templateStore(event);
+    const [requested] = await db.read([useKey(user, requestId)]);
+    const existing = parseRecord<SetupRecord>(requested);
+    if (existing && existing.slug !== slug)
+        throw createError({ statusCode: 409, statusMessage: 'Reopen the link you started workspace setup from.' });
+    const pending = existing ? null : (await pendingSetups(event, user)).find(item => item.slug === slug);
+    let id = existing?.id ?? pending?.id;
+    if (action === 'inspect') return { resume: !!pending || !!existing && !existing.complete, requestId: id ?? requestId };
+    if (!id) {
+        id = await beginSetup(event, user, slug, requestId, await published(event, slug, 'setup')) ?? undefined;
+        if (!id) throw createError({ statusCode: 409 });
+    }
+    const claim = await claimSetup(event, user, id);
     try {
-        let use = useRecord(id, subject);
-        if (use && use.snapshot.slug !== slug)
-            throw createError({ statusCode: 409, statusMessage: 'Reopen the link you started workspace setup from.' });
-        if (action === 'apply') {
-            if (!use?.target || use.target !== session.workspace.id || session.role !== 'owner')
-                throw createError({ statusCode: 403, statusMessage: 'Reopen the template and select Use this workspace again.' });
-            return { warnings: await applyTemplate(event, session, use) };
-        }
-        if (!use) {
-            const snapshot = await published(event, slug);
-            if (
-                !db
-                    .prepare('INSERT OR IGNORE INTO template_uses(id,user,snapshot,created) VALUES (?,?,?,?)')
-                    .run(id, subject, freezeSetup(snapshot), Date.now()).changes
-            )
-                throw createError({ statusCode: 409 });
-            use = useRecord(id, subject)!;
-        }
+        const { record, snapshot } = claim;
+        if (record.slug !== slug) throw createError({ statusCode: 409, statusMessage: 'Reopen the link you started workspace setup from.' });
         const store = resolveWorkspaceStore(event);
-        let target = use.target;
+        let target = record.target;
         if (!target) {
-            if (newSignup)
-                throw createError({
-                    statusCode: 409,
-                    statusMessage: 'Wait a moment, then select Use this workspace again to finish setting up your first workspace.',
-                    data: { code: 'TEMPLATE_FIRST_WORKSPACE_PENDING' },
-                });
-            // A private random marker lets a retry find a workspace created just before an interruption.
+            if (!snapshot) throw createError({ statusCode: 500 });
             const marker = 'or3-template:' + id;
-            const memberships = await store.listUserWorkspaces(session.user.id);
-            target = memberships.find((m) => m.role === 'owner' && m.description === marker)?.id ??
-                  (
-                      await store.createWorkspace({
-                          userId: session.user.id,
-                          name: use.snapshot.page.title,
-                          description: marker,
-                      })
-                  ).workspaceId;
-
-            db.prepare('UPDATE template_uses SET target=? WHERE id=?').run(target, id);
+            const memberships = await store.listUserWorkspaces(user);
+            target = memberships.find(m => m.role === 'owner' && m.description === marker)?.id ??
+                (await store.createWorkspace({ userId: user, name: snapshot.page.title, description: marker })).workspaceId;
+            await claim.save({ target });
         }
-        if (!use.complete) {
-            const targetSession = await resolveTargetWorkspaceSession(session, store, target);
-            if (targetSession.role !== 'owner') throw createError({ statusCode: 403 });
+        const targetSession = await resolveTargetWorkspaceSession(session, store, target);
+        if (targetSession.role !== 'owner') throw createError({ statusCode: 403 });
+        if (record.complete) return { target, requestId: id, warnings: record.warnings ?? [] };
+        if (!snapshot) throw createError({ statusCode: 500 });
+        if (!record.prepared) {
             requireCan(targetSession, 'workspace.write', { kind: 'workspace', id: target });
-            await store.updateWorkspace({
-                userId: session.user.id,
-                workspaceId: target,
-                name: use.snapshot.page.title,
-                description: null,
-            });
-            if (targetSession.workspace?.name !== use.snapshot.page.title) {
+            await store.updateWorkspace({ userId: user, workspaceId: target, name: snapshot.page.title, description: null });
+            await claim.save({ prepared: true });
+            if (targetSession.workspace?.name !== snapshot.page.title) {
+                const config = useRuntimeConfig(event);
                 invalidateSharedSessionCacheForIdentity({
-                    provider: session.provider,
-                    providerUserId: subject,
-                    storeId: 'sqlite',
+                    provider: session.provider, providerUserId: session.providerUserId,
+                    storeId: config.sync.provider || config.public.sync.provider,
                 });
             }
         }
-        return { target, requestId: id };
-    } finally {
-        db.prepare('DELETE FROM template_claims WHERE id=? AND expires=?').run(id, lease);
-    }
+        const warnings = await applyTemplate(eventForWorkspace(event, targetSession), targetSession, { ...record, snapshot });
+        await claim.finish(warnings);
+        return { target, requestId: id, warnings };
+    } finally { await claim.release(); }
 });

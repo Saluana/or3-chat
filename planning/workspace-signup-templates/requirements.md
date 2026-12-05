@@ -6,7 +6,7 @@ Workspace owners and site admins publish directly from a configured workspace. E
 
 ## Context
 
-OR3 already creates a personal workspace at signup, supports creating and switching workspaces, provisions approved plugins, and stores saved themes and editable prompts. The first release targets Basic Auth and SQLite. The optional hosted billing module tracks payments and supports account storage bonuses. Hosted AI currently uses the customer's provider key.
+OR3 already creates a personal workspace at signup, supports creating and switching workspaces, provisions approved plugins, and stores saved themes and editable prompts. The host uses the configured auth, sync and storage providers. The optional hosted billing module tracks payments and supports account storage bonuses. Hosted AI currently uses the customer's provider key.
 
 ## Assumptions
 
@@ -17,7 +17,7 @@ OR3 already creates a personal workspace at signup, supports creating and switch
 
 ## Out of Scope
 
-Cash payouts, an AI token wallet, a public template directory, and auth providers beyond Basic Auth in the first release.
+Cash payouts, an AI token wallet, a public template directory.
 
 ## Requirements
 

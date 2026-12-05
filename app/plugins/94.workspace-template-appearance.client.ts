@@ -3,7 +3,7 @@ import { useSessionContext } from '~/composables/auth/useSessionContext';
 import type { ThemePlugin } from '~/theme/_shared/types';
 export default defineNuxtPlugin((app) => {
     const config = useRuntimeConfig().public;
-    if (!config.ssrAuthEnabled || config.authProvider !== 'basic-auth' || config.sync?.provider !== 'sqlite')
+    if (!config.ssrAuthEnabled)
         return;
     const theme = app.$theme as ThemePlugin;
     const prefs = useUserThemeOverrides(),
@@ -19,7 +19,7 @@ export default defineNuxtPlugin((app) => {
             // Restore local preferences immediately when leaving a templated workspace.
             prefs.setWorkspacePalette(undefined);
             await theme.setTemplateWorkspace?.(null, null, () => current);
-            if (!current || !workspace) return;
+            if (!current || !workspace || !session.value?.workspaceTemplatesEnabled) return;
             try {
                 const data = await $fetch('/api/workspace-templates/defaults');
                 if (!current || data.workspace !== workspace || !data.appearance) return;

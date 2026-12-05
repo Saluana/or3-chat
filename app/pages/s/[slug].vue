@@ -13,7 +13,7 @@ const { data: page, error: missing } = await useFetch<PublicTemplatePage>(
 );
 // Shared links preview with the title, headline and cover.
 const url = useRequestURL({ xForwardedProto: true });
-const cover = `${url.origin}/api/workspace-templates/public/${encodeURIComponent(slug)}/cover`;
+const cover = computed(() => page.value?.cover ? new URL(page.value.cover, url.origin).href : undefined);
 useSeoMeta({
     title: () => page.value?.title ?? 'Workspace template',
     description: () => page.value?.headline,
@@ -21,7 +21,7 @@ useSeoMeta({
     ogDescription: () => page.value?.headline,
     ogType: 'website',
     ogUrl: url.origin + url.pathname,
-    ogImage: () => (page.value?.cover ? cover : undefined),
+    ogImage: () => cover.value,
     twitterCard: () => (page.value?.cover ? 'summary_large_image' : 'summary'),
 });
 const session = useSessionContext({ autoLoad: false });
@@ -34,7 +34,8 @@ const auth = ref(false),
     choosing = ref(false),
     error = ref(''),
     warnings = ref<string[]>([]);
-const authComponent = computed(() => resolveLockPageAdapter('basic-auth')?.component);
+const authProvider = useRuntimeConfig().public.authProvider;
+const authComponent = computed(() => resolveLockPageAdapter(authProvider)?.component);
 const landing = ref<HTMLElement>();
 const actionPanel = ref<HTMLElement>();
 async function focusAction() {
@@ -53,7 +54,7 @@ const storageKey = computed(() => 'template-use:' + session.data.value?.session?
 const appearanceRevision = useState('workspace-template-appearance-revision', () => 0);
 const headers = { 'x-or3-cloud-intent': 'mutation' };
 const setupRequest = new AbortController();
-async function useAction(action: 'inspect' | 'create' | 'apply') {
+async function useAction(action: 'inspect' | 'create') {
     const body = { action, slug, account: account.value, requestId: id.value };
     const delays = [400, 800, 1600];
     for (let attempt = 0; ; attempt++) {
@@ -94,9 +95,8 @@ async function create() {
             });
             if (!change.committed) throw new Error('Workspace selection changed.');
         }
-        const applied = await useAction('apply');
         appearanceRevision.value++;
-        warnings.value = ('warnings' in applied && applied.warnings) || [];
+        warnings.value = result.warnings ?? [];
         sessionStorage.removeItem(storageKey.value);
         if (!warnings.value.length) window.location.assign('/chat');
     } catch (e) {
@@ -106,23 +106,22 @@ async function create() {
     }
 }
 // Counts one "Use this workspace" click per visit for the publisher's stats.
-function countStart() {
+async function recordStart(signup: boolean) {
     const key = 'template-start:' + slug;
-    if (sessionStorage.getItem(key)) return;
+    const counted = !!sessionStorage.getItem(key);
+    if (counted && !signup) return;
+    await $fetch(`/api/workspace-templates/public/${encodeURIComponent(slug)}/start`, {
+        method: 'POST', headers, body: { signup, counted },
+    });
     sessionStorage.setItem(key, '1');
-    $fetch(`/api/workspace-templates/public/${encodeURIComponent(slug)}/start`, {
-        method: 'POST',
-        headers,
-        body: {},
-    }).catch(() => sessionStorage.removeItem(key));
 }
 async function choose(auto = false) {
     if (choosing.value || busy.value) return;
     choosing.value = true;
-    if (!auto) countStart();
     error.value = '';
     try {
         await session.refresh();
+        if (!auto) await recordStart(!session.data.value?.session?.authenticated);
         if (!session.data.value?.session?.authenticated) {
             if (!auto) {
                 auth.value = true;
@@ -135,7 +134,7 @@ async function choose(auto = false) {
         sessionStorage.setItem(storageKey.value, id.value);
         auth.value = false;
         const result = await useAction('inspect');
-        if ('newSignup' in result && result.newSignup) {
+        if ('resume' in result && result.resume) {
             id.value = result.requestId;
             sessionStorage.setItem(storageKey.value, id.value);
             await create();

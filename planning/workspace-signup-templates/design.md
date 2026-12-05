@@ -41,7 +41,7 @@ Reject unpublished links, unauthorized edits and official slug collisions. Offer
 
 ## Testing Strategy
 
-Use the existing Basic Auth + SQLite browser journeys. Check mobile and desktop preview against the published page, with and without a cover, including long descriptions and changed selections. Verify unpublished edits stay private, removing a plugin drops its featured entry, and connectors require the recipient’s own credentials. Cover normal signup, sign-in, confirm/cancel, retries, workspace isolation and unpublish. Save a trace and first-open screenshot. Qualify rewards in the hosted billing test harness.
+Run the browser journeys on both SQLite with filesystem storage and Convex with native storage. Check mobile and desktop preview against the published page, with and without a cover, including long descriptions and changed selections. Verify unpublished edits stay private, removing a plugin drops its featured entry, and connectors require the recipient’s own credentials. Cover normal signup, sign-in, confirm/cancel, retries, workspace isolation and unpublish. Save a trace and first-open screenshot. Qualify rewards in the hosted billing test harness.
 
 ## Design Decisions
 

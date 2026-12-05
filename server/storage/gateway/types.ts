@@ -139,7 +139,15 @@ export interface DeleteObjectRequest {
  * - Should use short-lived presigned URLs (< 1 hour)
  * - Must ensure uploaded files are not publicly accessible
  */
+/** Private objects exclusively created for published template media. IDs never come from a visitor. */
+export interface TemplateMediaStorage {
+    put(bytes: Uint8Array, mimeType: string): Promise<string>;
+    read(id: string): Promise<Uint8Array>;
+    remove(id: string): Promise<void>;
+}
+
 export interface StorageGatewayAdapter {
+    templateMedia?: TemplateMediaStorage;
     id: string;
     /** Presign must atomically reserve retained + active bytes before returning
      * any upload authority. Logical deletion/receipt expiry cannot release bytes.

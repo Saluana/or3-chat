@@ -30,7 +30,7 @@ function isTempDataDirectory(candidate: string): boolean {
 /** Saves the same state at desktop and phone size for visual review of the template screens. */
 async function captureTemplateScreens(target: Page, name: string, arrange?: () => Promise<void>) {
     // The disposable profile links tests/ from the checkout, so this lands in the checkout's output/.
-    const directory = resolve(await realpath('tests'), '../output/template-ux-redesign');
+    const directory = resolve(await realpath('tests'), '../output/template-ux-redesign', process.env.OR3_SYNC_PROVIDER ?? 'local', process.env.NUXT_PUBLIC_STORAGE_PROVIDER ?? 'local');
     await mkdir(directory, { recursive: true });
     const size = target.viewportSize()!;
     for (const [device, viewport] of [
@@ -609,10 +609,10 @@ if (process.env.OR3_WORKSPACE_CLOUD_E2E === 'true') {
             await expect(live.getByText('We quote twice as fast now.')).toBeHidden();
             // Shared links preview with the cover, served at a real URL.
             const ogImage = await live.locator('meta[property="og:image"]').getAttribute('content');
-            expect(ogImage).toMatch(/\/api\/workspace-templates\/public\/[\w-]+\/cover$/);
+            expect(ogImage).toMatch(/\/api\/workspace-templates\/public\/[\w-]+\/cover\?v=[a-f0-9]{64}$/);
             const coverImage = await live.request.get(ogImage!);
             expect(coverImage.headers()['content-type']).toBe('image/webp');
-            expect(coverImage.headers()['cache-control']).toContain('no-store');
+            expect(coverImage.headers()['cache-control']).toBe('public, no-cache');
             const screenshot = target.getByRole('img', { name: 'A clear blue sky' });
             const screenshotUrl = await screenshot.getAttribute('src');
             expect(screenshotUrl).toMatch(/^\/api\/workspace-templates\/public\//);
@@ -795,12 +795,21 @@ if (process.env.OR3_WORKSPACE_CLOUD_E2E === 'true') {
             await landing.setViewportSize({ width: 390, height: 844 });
             const publicPage = await guest.request.get('/api/workspace-templates/public/' + slug);
             expect(await publicPage.text()).not.toContain('Private setup instructions');
+            await landing.route('**/s/' + slug, async route => {
+                const response = await route.fetch();
+                await route.fulfill({ response, headers: { ...response.headers(), 'referrer-policy': 'no-referrer' } });
+            });
             await landing.goto('/s/' + slug);
             await expect(landing.getByRole('heading', { name: 'Cedar & Stone' })).toBeVisible();
-            const iconUrl = '/api/workspace-templates/public/' + slug + '/media/icon';
+            const iconUrl = (await publicPage.json()).icon as string;
+            expect(iconUrl).toMatch(/\/media\/icon\?v=[a-f0-9]{64}$/);
             const icon = landing.locator(`article img[src="${iconUrl}"]`);
             await expect.poll(() => icon.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
             const image = await landing.request.get(iconUrl);
+            const etag = image.headers().etag;
+            expect(etag).toBeTruthy();
+            expect(image.headers()['cache-control']).toBe('public, no-cache');
+            expect((await landing.request.get(iconUrl, { headers: { 'if-none-match': etag! } })).status()).toBe(304);
             expect((await image.body()).toString('base64')).toBe(savedPage.icon.split(',')[1]);
             expect((await publicPage.json()).sections[0].items[0].icon).toBe('i-lucide-leaf');
             await expect(landing.getByRole('button', { name: 'Use this workspace' })).toBeEnabled();
@@ -912,13 +921,28 @@ if (process.env.OR3_WORKSPACE_CLOUD_E2E === 'true') {
                 owner.workspace.id,
             );
             await page.getByRole('button', { name: 'Use this workspace' }).click();
-            const creation = page.waitForResponse(
-                (response) =>
-                    response.url().endsWith('/api/workspace-templates/use') &&
-                    response.request().postDataJSON()?.action === 'create',
-            );
+            const beforeCopy = (await (await page.request.get('/api/workspaces')).json()).workspaces.length;
+            await page.route('**/api/workspace-templates/use', async route => {
+                await route.continue({ headers: { ...route.request().headers(), 'x-test-interrupt-template': '1' } });
+            });
             await page.getByRole('button', { name: 'Create workspace', exact: true }).click();
-            const { target, requestId } = await (await creation).json();
+            await expect(page.getByText('Interrupted template setup', { exact: true })).toBeVisible();
+            await page.goto('about:blank');
+            await page.unroute('**/api/workspace-templates/use');
+            const resumed = await page.context().newPage();
+            let target: string, requestId: string;
+            try {
+                const applied = resumed.waitForResponse(response => response.url().endsWith('/api/workspace-templates/use')
+                    && response.request().postDataJSON()?.action === 'create');
+                await resumed.goto('/chat');
+                const response = await applied;
+                expect(response.ok(), await response.text()).toBe(true);
+                ({target, requestId} = await response.json());
+                await expect.poll(async () => (await (await resumed.request.get('/api/auth/session')).json()).session.workspace.id).toBe(target);
+                expect((await resumed.request.get('/api/workspace-templates/pending')).status()).toBe(204);
+                expect((await (await resumed.request.get('/api/workspaces')).json()).workspaces).toHaveLength(beforeCopy + 1);
+            } finally { await resumed.close(); }
+            await page.goto('/chat');
             await expect(page).toHaveURL(/\/chat$/, { timeout: 35_000 });
             expect(
                 (await (await page.request.get('/api/auth/session')).json()).session.workspace.id,
@@ -978,6 +1002,7 @@ if (process.env.OR3_WORKSPACE_CLOUD_E2E === 'true') {
             });
             expect(removed.ok()).toBe(true);
             expect((await guest.request.get('/api/workspace-templates/public/' + slug)).status()).toBe(404);
+            expect((await guest.request.get(iconUrl, { headers: { 'if-none-match': etag! } })).status()).toBe(404);
             const original = await (await page.request.get('/api/workspace-templates/editor')).json();
             expect(original.official).toBe(true);
             expect(original.previous).toMatchObject({ slug, live: false, setup: { appearance } });

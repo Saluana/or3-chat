@@ -17,7 +17,7 @@ export function connectorFailure(status: CloudConnectorFailure, account?: { acco
 export const denied = () => createError({ statusCode: 403, statusMessage: 'This connector is unavailable for this chat.' });
 export const changed = () => createError({ statusCode: 409, statusMessage: 'This connection changed. Refresh and try again.' });
 
-export function connectorAccess(session: SessionContext | null) {
+export function connectorAccess(session: SessionContext | null, scope: 'active' | 'owned-template-target' = 'active') {
     if (!session?.authenticated || !session.user?.id || !session.workspace?.id)
         throw createError({ statusCode: 401, statusMessage: 'Sign in to use connectors.' });
     const verifiedSession: SessionContext = session;
@@ -30,7 +30,9 @@ export function connectorAccess(session: SessionContext | null) {
         const store = getAuthWorkspaceStore(config.sync.provider || config.public.sync.provider || 'convex');
         if (!store) throw denied();
         const memberships = await store.listUserWorkspaces(userId);
-        const current = memberships.find(row => row.isActive) ?? memberships[0];
+        const current = scope === 'owned-template-target'
+            ? memberships.find(row => row.id === workspaceId && row.role === 'owner')
+            : memberships.find(row => row.isActive) ?? memberships[0];
         if (current?.id !== workspaceId) throw denied();
         requireCan({ ...verifiedSession, role: current.role }, manage ? 'workspace.settings.manage' : 'workspace.write', resource);
     }

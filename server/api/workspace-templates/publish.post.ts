@@ -1,9 +1,11 @@
+import { randomBytes, randomUUID } from 'node:crypto';
+import { discardMedia, mapTemplateMedia, prepareMedia } from '../../workspace-templates/public-media';
 import { GENERATED_THEME_METADATA } from '../../../app/theme/_shared/theme-manifest.generated';
 import { defineEventHandler, createError } from 'h3';
-import { isTemplateHighlightIncluded, maxPublishBytes, maxTemplateSlugLength, publishSchema, templateSlug } from '~~/shared/workspace-templates/schema';
+import { publicTemplatePage, isTemplateHighlightIncluded, maxPublishBytes, maxTemplateSlugLength, publishSchema, templateSlug } from '~~/shared/workspace-templates/schema';
 import { templateOwner } from '../../workspace-templates/access';
 import { templatePlugins, templateConnectors } from '../../workspace-templates/inventory';
-import { templateDb, templateLinkSuffix, templatePublication, templateRevision, type Snapshot } from '../../workspace-templates/store';
+import { parseRecord, templateStore, templateLinkSuffix, type PublicationRecord, type Snapshot } from '../../workspace-templates/store';
 import { readLimitedJsonBody } from '../../utils/security/limited-json-body';
 import { requireCloudMutation } from '../../utils/security/cloud-mutation';
 export default defineEventHandler(async (event) => {
@@ -22,23 +24,6 @@ export default defineEventHandler(async (event) => {
     )
         throw createError({ statusCode: 409, statusMessage: 'Choose an available theme.' });
     const features = input.page.sections.flatMap((section) => (section.type === 'features' ? section.items : []));
-    const images = [
-        input.page.cover,
-        input.page.icon,
-        ...features.map((item) => item.icon),
-        ...input.page.sections.flatMap((section) =>
-            section.type === 'media' ? [section.image] : section.type === 'gallery' ? section.items.map((item) => item.image) : [],
-        ),
-    ];
-    for (const image of images) {
-        if (!image?.startsWith('data:')) continue;
-        const bytes = Buffer.from(image.split(',')[1]!, 'base64');
-        const webp = bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP';
-        // The schema only lets screenshots declare GIF.
-        const gif = image.startsWith('data:image/gif;') && /^GIF8[79]a$/.test(bytes.toString('latin1', 0, 6));
-        if (image.startsWith('data:image/gif;') ? !gif : !webp)
-            throw createError({ statusCode: 400, statusMessage: 'Choose a valid WebP or GIF image.' });
-    }
     const [plugins, connectors] = await Promise.all([
         templatePlugins(event, workspace),
         templateConnectors(event, session),
@@ -73,46 +58,38 @@ export default defineEventHandler(async (event) => {
     if (features.some((f) => !isTemplateHighlightIncluded(f.key, included)))
         throw createError({ statusCode: 400, statusMessage: 'Remove the highlight or select the item it features in template setup.' });
     const suffix = templateLinkSuffix(workspace, official);
-    const db = templateDb();
-    return db
-        .transaction(() => {
-            if (db.prepare('SELECT 1 FROM template_blocks WHERE source=?').get(workspace))
-                throw createError({
-                    statusCode: 403,
-                    statusMessage: 'Publishing is disabled for this workspace.',
-                });
-            const previous = templatePublication(db, workspace);
-            if (previous?.official && !official)
-                throw createError({
-                    statusCode: 403,
-                    statusMessage: 'Site admin access is required to change an official link.',
-                });
-            if ((previous?.revision ?? null) !== revision)
-                throw createError({ statusCode: 409, statusMessage: 'This template changed. Reload the page to review it.' });
-            const slug = previous?.live
-                ? previous.slug
-                : input.slug.endsWith(suffix) ? input.slug : input.slug + suffix;
-            if (!templateSlug.safeParse(slug).success)
-                throw createError({
-                    statusCode: 400,
-                    statusMessage: `Shorten the editable part of the link to ${maxTemplateSlugLength - suffix.length} characters.`,
-                });
-            const snapshot: Snapshot = {
-                ...input,
-                slug,
-                official: previous?.live ? !!previous.official : official,
-                creator: user,
-                pluginNames,
-                services,
-            };
-            if (db.prepare('SELECT 1 FROM templates WHERE slug=? AND source!=?').get(slug, workspace))
-                throw createError({ statusCode: 409, statusMessage: 'Choose a different link. This one is already in use.' });
-            const saved = JSON.stringify(snapshot);
-            db.prepare(
-                'INSERT INTO templates VALUES (?,?,?,?) ON CONFLICT(source) DO UPDATE SET slug=excluded.slug,creator=excluded.creator,snapshot=excluded.snapshot',
-            ).run(slug, workspace, user, saved);
-            db.prepare('DELETE FROM template_unpublished WHERE source=?').run(workspace);
-            return { slug, revision: templateRevision(saved, true) };
-        })
-        .immediate();
+    const db = templateStore(event);
+    const pubKey = 'pub:' + workspace;
+    const blockKey = 'block:' + workspace;
+    const [raw, blocked] = await db.read([pubKey, blockKey]);
+    if (blocked) throw createError({ statusCode: 403, statusMessage: 'Publishing is disabled for this workspace.' });
+    const previous = parseRecord<PublicationRecord>(raw);
+    if (previous?.official && !official)
+        throw createError({ statusCode: 403, statusMessage: 'Site admin access is required to change an official link.' });
+    const conflict = () => createError({ statusCode: 409, statusMessage: 'This template changed. Reload the page to review it.' });
+    if ((previous?.revision ?? null) !== revision) throw conflict();
+    const slug = previous?.live ? previous.slug : input.slug.endsWith(suffix) ? input.slug : input.slug + suffix;
+    if (!templateSlug.safeParse(slug).success)
+        throw createError({ statusCode: 400, statusMessage: `Shorten the editable part of the link to ${maxTemplateSlugLength - suffix.length} characters.` });
+    const slugKey = 'slug:' + slug;
+    const [holder] = await db.read([slugKey]);
+    if (holder && holder !== workspace) throw createError({ statusCode: 409, statusMessage: 'Choose a different link. This one is already in use.' });
+    const images = await prepareMedia(input.page, previous);
+    const snapshot: Snapshot = { ...input, page: images.page, slug, official: previous?.live ? previous.official : official, creator: user, pluginNames, services };
+    const record: PublicationRecord = {
+        slug, live: true, official: snapshot.official, revision: randomBytes(32).toString('hex'),
+        intentKey: previous?.intentKey ?? randomUUID(), slots: images.slots, media: images.media,
+    };
+    const base = '/api/workspace-templates/public/' + slug;
+    const page = mapTemplateMedia(publicTemplatePage(images.page, input.setup.appearance),
+        (slot, digest) => base + (slot === 'cover' ? '/cover' : '/media/' + slot) + '?v=' + digest);
+    const set: Record<string, string | null> = {
+        [pubKey]: JSON.stringify(record), [slugKey]: workspace,
+        ['setup:' + workspace]: JSON.stringify(snapshot), ['page:' + workspace]: JSON.stringify(page),
+    };
+    if (previous && previous.slug !== slug) set['slug:' + previous.slug] = null;
+    const saved = await db.commit({ checks: { [pubKey]: raw ?? null, [blockKey]: null, [slugKey]: holder ?? null }, set });
+    if (!saved) { await discardMedia(images.staged); throw conflict(); }
+    await discardMedia(Object.entries(previous?.media ?? {}).filter(([hash]) => !images.media[hash]).map(([, ref]) => ref));
+    return { slug, revision: record.revision };
 });

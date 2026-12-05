@@ -5,7 +5,7 @@ import type { SessionContext } from '~~/shared/hooks/hook-domain-types';
 import { checkHistory, assertHistoryResponse } from '../utils/sync/history-incarnation';
 import { getActiveSyncGatewayAdapter } from '../sync/gateway/registry';
 import { eligibleTemplatePlugins } from './inventory';
-import { templateDb, type TemplateUse } from './store';
+import type { TemplateUse } from './store';
 import { getWorkspaceSettingsStore } from '../admin/stores/registry';
 import { setPluginEnabled } from '../admin/plugins/workspace-plugin-store';
 import { rolloutCandidateFor, rolloutCoordinatorFor } from '../admin/plugins/rollout-route-support';
@@ -76,6 +76,7 @@ export async function applyTemplate(event: H3Event, session: SessionContext, use
             payload: {
                 id,
                 name: 'template-tools',
+                deleted: false,
                 value: JSON.stringify(disabled),
                 clock: 1,
                 created_at: now,
@@ -171,7 +172,7 @@ export async function applyTemplate(event: H3Event, session: SessionContext, use
     for (const [i, service] of snapshot.services.entries()) {
         if (connectorUrls.has(service.url)) continue;
         connectorUrls.add(service.url);
-        await createService(event, connectorAccess(session), {
+        await createService(event, connectorAccess(session, 'owned-template-target'), {
             ...service,
             requestId: stableId(use.id + '/connector/' + i),
         });
@@ -188,6 +189,5 @@ export async function applyTemplate(event: H3Event, session: SessionContext, use
                 })),
             ),
         );
-    templateDb().prepare('UPDATE template_uses SET complete=1 WHERE id=?').run(use.id);
     return warnings.map(id => snapshot.pluginNames?.[id] ?? eligible.find(plugin => plugin.id === id)?.label ?? 'Unnamed plugin');
 }

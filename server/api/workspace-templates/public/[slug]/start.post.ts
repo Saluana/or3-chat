@@ -1,15 +1,19 @@
-import { createError, defineEventHandler, getRouterParam } from 'h3';
+import { defineEventHandler, getRouterParam } from 'h3';
 import { templateSlug } from '~~/shared/workspace-templates/schema';
 import { requireTemplateHost } from '../../../../workspace-templates/access';
-import { countTemplate, published } from '../../../../workspace-templates/store';
+import { published, unavailable } from '../../../../workspace-templates/store';
+import { issueSignupIntent } from '../../../../workspace-templates/signup';
 import { requireCloudMutation } from '../../../../utils/security/cloud-mutation';
+import { readLimitedJsonBody } from '../../../../utils/security/limited-json-body';
 
-// Records a "Use this workspace" click for the publisher's stats; visitors may not be signed in yet.
-export default defineEventHandler(async (event) => {
+export default defineEventHandler(async event => {
     requireTemplateHost(event);
     requireCloudMutation(event);
     const slug = templateSlug.safeParse(getRouterParam(event, 'slug'));
-    if (!slug.success) throw createError({ statusCode: 404 });
-    countTemplate((await published(event, slug.data)).workspaceId, 'starts');
+    if (!slug.success) unavailable();
+    const body = await readLimitedJsonBody<{ signup?: boolean; counted?: boolean } | null>(event);
+    const { db, source, record } = await published(event, slug.data);
+    if (body?.signup === true) issueSignupIntent(event, slug.data, record.intentKey);
+    if (body?.counted !== true) await db.commit({ increment: ['starts:' + source] });
     return { ok: true };
 });

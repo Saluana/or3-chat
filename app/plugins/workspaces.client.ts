@@ -1,3 +1,4 @@
+import { useSessionContext } from '~/composables/auth/useSessionContext';
 import { isFeatureEnabled } from '~/composables/useOr3Config';
 
 export default defineNuxtPlugin(() => {
@@ -10,18 +11,13 @@ export default defineNuxtPlugin(() => {
 
     const pages = [
         ...(cloud ? [{
-            id: 'manage',
+            id: 'manage', order: 198,
             title: 'Manage Workspaces',
             icon: 'pixelarticons:edit',
             iconToken: 'dashboard.workspaces.manage' as const,
             description: 'Create, switch, and configure workspace settings.',
             component: async () =>
                 await import('./workspaces/WorkspaceManager.vue'),
-        }] : []),
-        ...(cloud && runtimeConfig.public.authProvider === 'basic-auth' && runtimeConfig.public.sync?.provider === 'sqlite' ? [{
-            id: 'template-setup', title: 'Share as template', icon: 'i-lucide-share-2',
-            description: 'Share this workspace as a template.',
-            component: () => import('~/components/dashboard/templates/WorkspaceTemplateEditor.vue'),
         }] : []),
         // Only include backup page if backup feature is enabled
         ...(backupEnabled
@@ -62,4 +58,15 @@ export default defineNuxtPlugin(() => {
         access: { authRequired: cloud },
         pages,
     });
+    if (cloud) {
+        const session = useSessionContext({ autoLoad: false });
+        watch(() => session.data.value?.workspaceTemplatesEnabled, enabled => {
+            if (enabled) registerDashboardPluginPage('workspaces', {
+                id: 'template-setup', order: 199, title: 'Share as template', icon: 'i-lucide-share-2',
+                description: 'Share this workspace as a template.',
+                component: () => import('~/components/dashboard/templates/WorkspaceTemplateEditor.vue'),
+            });
+            else unregisterDashboardPluginPage('workspaces', 'template-setup');
+        }, { immediate: true });
+    }
 });

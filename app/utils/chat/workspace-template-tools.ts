@@ -62,7 +62,7 @@ export function registerWorkspaceTemplateTools() {
     const loadInventory = useWorkspaceTemplateInventory();
     const registry = useToolRegistry();
     const available = (context: Parameters<typeof workspaceToolsAvailable>[0]) =>
-        data.value?.appAccessAllowed === true && data.value.session?.role === 'owner'
+        data.value?.workspaceTemplatesEnabled === true && data.value.session?.role === 'owner'
         && data.value.session.workspace?.id === context.workspaceId && workspaceToolsAvailable(context);
     const options = { runtime: 'client', available } as const;
 

@@ -11,6 +11,7 @@ import { createError } from 'h3';
 import type {
     WorkspaceAccessStore,
     WorkspaceSettingsStore,
+    WorkspaceTemplateStore,
     AdminUserStore,
     AdminStoreCapabilities,
 } from './types';
@@ -20,6 +21,7 @@ import { useRuntimeConfig } from '#imports';
 export interface AdminStoreProvider {
     id: string;
     order?: number;
+    createWorkspaceTemplateStore?(event: H3Event): WorkspaceTemplateStore;
     createWorkspaceAccessStore(event: H3Event): WorkspaceAccessStore;
     createWorkspaceSettingsStore(event: H3Event): WorkspaceSettingsStore;
     createAdminUserStore(event: H3Event): AdminUserStore;

@@ -8,11 +8,11 @@
 
 ## 2. Onboarding and attribution
 
-- [x] **2.1** Render the public page with the editor’s preview component and carry the slug through Basic Auth. Done when the featured descriptions match published selections, both auth paths preserve the template and unavailable links explain the fallback. **R1, R2**
+- [x] **2.1** Render the public page with the editor’s preview component and carry the slug through the configured sign-in provider. Done when the featured descriptions match published selections, both auth paths preserve the template and unavailable links explain the fallback. **R1, R2**
 - [x] **2.2** Bind a new signup to its frozen snapshot and community creator. Done when the first personal workspace receives the assignment and only one referral is recorded for the account. **R2, R4**
 - [x] **2.3** Add existing-account confirmation and use the existing workspace create and switch flow. Done when confirm opens one new copy, cancel preserves the current workspace, and a repeated submission returns the same copy. **R2**
 - [x] **2.4** Apply approved plugin and tool selections, eligible connector presets, the selected theme and native prompts. Verify fresh account authorization for connectors, isolation, retry safety and both palette modes. **R3**
-- [x] **2.5** Add a creator-only signup count. Verify both browser journeys, private-data exclusion, retries and registration policy. Document public behavior via the docmap and the Basic Auth README. Keep the browser trace and screenshot. **R1–R4**
+- [x] **2.5** Add a creator-only signup count. Verify both browser journeys, private-data exclusion, retries and registration policy. Document public behavior via the docmap and provider READMEs. Keep the browser trace and screenshot. **R1–R4**
 
 ## 3. Optional paid referral rewards
 

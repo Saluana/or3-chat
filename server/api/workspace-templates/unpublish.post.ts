@@ -1,7 +1,8 @@
+import { randomBytes } from 'node:crypto';
 import { defineEventHandler, createError } from 'h3';
 import { unpublishSchema } from '~~/shared/workspace-templates/schema';
 import { templateOwner } from '../../workspace-templates/access';
-import { templateDb, templatePublication, templateRevision } from '../../workspace-templates/store';
+import { parseRecord, templateStore, type PublicationRecord } from '../../workspace-templates/store';
 import { requireCloudMutation } from '../../utils/security/cloud-mutation';
 import { readLimitedJsonBody } from '../../utils/security/limited-json-body';
 export default defineEventHandler(async (event) => {
@@ -9,17 +10,14 @@ export default defineEventHandler(async (event) => {
     const { data: body } = unpublishSchema.safeParse(await readLimitedJsonBody(event));
     if (!body) throw createError({ statusCode: 400, statusMessage: 'Reopen the template before unpublishing.' });
     const { workspace, official } = await templateOwner(event, body.workspaceId);
-    const db = templateDb();
-    return db.transaction(() => {
-        const row = templatePublication(db, workspace);
-        if (row?.official && !official)
-            throw createError({
-                statusCode: 403,
-                statusMessage: 'Site admin access is required to change an official link.',
-            });
-        if (!row || row.revision !== body.revision)
-            throw createError({ statusCode: 409, statusMessage: 'This template changed. Reload the page to review it.' });
-        db.prepare('INSERT OR IGNORE INTO template_unpublished VALUES (?)').run(workspace);
-        return { ok: true, revision: templateRevision(row.snapshot, false) };
-    }).immediate();
+    const db = templateStore(event);
+    const key = 'pub:' + workspace;
+    const [raw] = await db.read([key]);
+    const row = parseRecord<PublicationRecord>(raw);
+    if (row?.official && !official) throw createError({ statusCode: 403, statusMessage: 'Site admin access is required to change an official link.' });
+    const conflict = () => createError({ statusCode: 409, statusMessage: 'This template changed. Reload the page to review it.' });
+    if (!row || row.revision !== body.revision) throw conflict();
+    const revision = randomBytes(32).toString('hex');
+    if (!await db.commit({ checks: { [key]: raw! }, set: { [key]: JSON.stringify({ ...row, live: false, revision }) } })) throw conflict();
+    return { ok: true, revision };
 });

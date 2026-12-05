@@ -1,9 +1,10 @@
 import { createError, setResponseHeader, type H3Event } from 'h3';
-import { useRuntimeConfig } from '#imports';
 import { requireWorkspaceSession } from '../api/workspaces/_helpers';
 import { getAdminFromCookie } from '../admin/auth/jwt';
 import { requireAdminMutation, requireAdminRequest } from '../admin/guard';
 import { isAdminEnabled } from '../utils/admin/is-admin-enabled';
+import { templateHostEnabled } from './store';
+export { templateHostEnabled } from './store';
 import { requireCan } from '../auth/can';
 export function requireTemplateHost(event: H3Event) {
     setResponseHeader(event, 'Cache-Control', 'no-store');
@@ -30,11 +31,4 @@ export async function templateOwner(event: H3Event, expected?: string) {
         requireAdminMutation(event);
     }
     return { official, session, workspace: session.workspace.id, user: session.user.id };
-}
-
-export function templateHostEnabled(event: H3Event) {
-    const config = useRuntimeConfig(event).public;
-    return (
-        config.ssrAuthEnabled && config.authProvider === 'basic-auth' && config.sync.provider === 'sqlite'
-    );
 }

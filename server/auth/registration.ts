@@ -274,7 +274,6 @@ export async function validateInviteRegistration(input: {
         };
     }
 
-    input.event.context.teamRegistration = !('purpose' in payload);
     return decision;
 }
 
