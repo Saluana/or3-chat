@@ -43,6 +43,8 @@ interface LogoutCleanupOptions {
     preservePluginSecrets?: boolean;
     /** Startup can follow an expired session with unsynced edits. */
     preserveWorkspaceCaches?: boolean;
+    /** Verified account from immediately before a confirmed Cloud sign-out. */
+    workspaceAccountId?: string;
     /**
      * Keep the short-lived PKCE markers while the OpenRouter callback is
      * exchanging its authorization code. The callback clears them itself.
@@ -53,10 +55,17 @@ interface LogoutCleanupOptions {
 const confirmedLogouts = new WeakMap<SessionPayload, Promise<void>>();
 
 /** Both the workspace watcher and a reload-bound auth event can observe this logout. */
-export function cleanupConfirmedLogout(payload: SessionPayload, nuxtApp: NuxtApp): Promise<void> {
+export function cleanupConfirmedLogout(
+    payload: SessionPayload,
+    nuxtApp: NuxtApp,
+    workspaceAccountId: string | undefined,
+): Promise<void> {
     let cleanup = confirmedLogouts.get(payload);
     if (!cleanup) {
-        cleanup = Promise.all([logoutCleanup(nuxtApp), stopWorkspacePluginsAndAwait()]).then(() => undefined);
+        cleanup = Promise.all([
+            logoutCleanup(nuxtApp, { workspaceAccountId }),
+            stopWorkspacePluginsAndAwait(),
+        ]).then(() => undefined);
         confirmedLogouts.set(payload, cleanup);
     }
     return cleanup;
@@ -92,6 +101,8 @@ export async function logoutCleanup(
     nuxtApp?: NuxtAppWithSync,
     options: LogoutCleanupOptions = {}
 ) {
+    const config = nuxtApp?.$config?.public ?? useRuntimeConfig().public;
+    const defaultLogoutPolicy = config.ssrAuthEnabled && config.clearWorkspaceOnLogout === true ? 'clear' : 'keep';
     if (!options.preservePluginSecrets) clearDevicePluginSecrets();
     // Clear memory and invalidate pending reads before the first await. Start
     // the captured, guarded delete now so late cleanup cannot erase a new key.
@@ -129,13 +140,15 @@ export async function logoutCleanup(
 
     await clearApiKey;
     if (!isCurrent()) return;
-    if (!options.preserveWorkspaceCaches) await clearWorkspaceDbsOnLogout(isCurrent);
+    if (!options.preserveWorkspaceCaches && (!config.ssrAuthEnabled || options.workspaceAccountId)) {
+        await clearWorkspaceDbsOnLogout(isCurrent, defaultLogoutPolicy, options.workspaceAccountId);
+    }
     if (!isCurrent()) return;
 
     // Clear local/session storage auth remnants and transient caches
     if (typeof localStorage !== 'undefined') {
         const keys = [
-            ...(useRuntimeConfig().public.ssrAuthEnabled === true ? [] : ['openrouter_api_key']),
+            ...(config.ssrAuthEnabled === true ? [] : ['openrouter_api_key']),
             'or3:server-route-available',
             'or3:background-streaming-available',
             'or3.tools.enabled',
