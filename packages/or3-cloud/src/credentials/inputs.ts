@@ -13,6 +13,9 @@ export function validatePassword(password: string) {
   if (password.length < 12 || !/[A-Z]/.test(password) || !/[a-z]/.test(password) || !/[0-9]/.test(password)) {
     throw new Error('The administrator password must be at least 12 characters and contain uppercase, lowercase, and numeric characters.');
   }
+  if (Buffer.byteLength(password, 'utf8') > 72) {
+    throw new Error('Passwords must be 72 UTF-8 bytes or fewer.');
+  }
 }
 
 export function validateEmail(email: string) {
@@ -96,6 +99,7 @@ export async function resolveResetPasswords(flags: Flags) {
     }
     validatePassword(suppliedOwner);
     validatePassword(suppliedAdmin);
+    if (suppliedOwner === suppliedAdmin) throw new Error('Owner and admin passwords must be different.');
     return { ownerPassword: suppliedOwner, adminPassword: suppliedAdmin };
   }
   if (!input.isTTY || !output.isTTY) {
@@ -105,6 +109,7 @@ export async function resolveResetPasswords(flags: Flags) {
   validatePassword(owner);
   const admin = (await maskedQuestion('New admin password: ')).trim();
   validatePassword(admin);
+  if (owner === admin) throw new Error('Owner and admin passwords must be different.');
   return { ownerPassword: owner, adminPassword: admin };
 }
 

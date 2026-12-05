@@ -602,7 +602,7 @@
                     "category": "Start here",
                     "categoryOrder": 0,
                     "order": 1,
-                    "summary": "Managed Cloud setup, first login, private signup invites, workspace team invitations, and custom invite email delivery."
+                    "summary": "Managed Cloud setup, separate owner and admin passwords, legacy credential rotation, private signup invites, workspace team invitations, and custom invite email delivery."
                 },
                 {
                     "name": "configure.md",

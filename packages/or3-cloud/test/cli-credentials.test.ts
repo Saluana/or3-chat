@@ -177,6 +177,7 @@ test('credentials reset requires both credentials, valid passwords, and one sour
     [['--owner-password-file', owner], 'Supply both owner and admin passwords'],
     [['--admin-password', ADMIN_PASSWORD], 'Supply both owner and admin passwords'],
     [['--owner-password-file', owner, '--admin-password-file', weak], 'password'],
+    [['--owner-password-file', owner, '--admin-password-file', owner], 'Owner and admin passwords must be different.'],
     [['--owner-password', OWNER_PASSWORD, '--owner-password-file', owner, '--admin-password', ADMIN_PASSWORD], 'Use either --owner-password or --owner-password-file, not both.'],
     [['--owner-password-file', join(fixture.root, 'missing.pw'), '--admin-password', ADMIN_PASSWORD], 'ENOENT'],
     [['--owner-password', '--admin-password', ADMIN_PASSWORD], '--owner-password requires a value.'],

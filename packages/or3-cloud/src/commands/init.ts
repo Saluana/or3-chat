@@ -30,7 +30,7 @@ import { assertImageReleaseIdentity, assertSupportedHostArchitecture, pullImage 
 import { startProject, stopProject } from '../runtime/project';
 import { provisionManagedCredentials } from '../runtime/verification';
 import { fileExists, writeSecure } from '../util/fs';
-import { id, now, quote, redact } from '../util/primitives';
+import { id, now, quote, randomPassword, redact } from '../util/primitives';
 
 export async function initCommand(positionals: string[], flags: Flags) {
   const hasLocal = boolFlag(flags, 'local');
@@ -68,7 +68,9 @@ export async function initCommand(positionals: string[], flags: Flags) {
     }
   }
   const email = await resolveAdminEmail(flags);
-  const password = await readPassword(flags);
+  const adminPassword = await readPassword(flags);
+  let password = randomPassword();
+  while (password === adminPassword) password = randomPassword();
   const version = PACKAGE_VERSION;
   const imageTag = imageFor(version);
   const digest = await pullImage(imageTag, expectedImageDigest(version));
@@ -81,13 +83,13 @@ export async function initCommand(positionals: string[], flags: Flags) {
   await mkdir(deploymentPaths(directory).backups, { recursive: true, mode: 0o700 });
   const operator = await prepareVerifiedDashboardOperator(directory, version);
   await copyAssets(directory, mode);
-  const env = buildEnv({ mode, version, directory, image, email, password, domain, port, dashboardOperator: operator });
+  const env = buildEnv({ mode, version, directory, image, email, password, adminPassword, domain, port, dashboardOperator: operator });
   await writeSecure(deploymentPaths(directory).env, serializeEnv(env));
   await writeSecure(join(directory, '.or3-initial-credentials'), serializeInitialCredentials({
     bootstrapEmail: email,
     bootstrapPassword: password,
     adminUsername: email,
-    adminPassword: password,
+    adminPassword,
   }));
   const state = stateFromEnv(directory, env, mode, 'init', digest);
   await markPending(directory, state, {
@@ -102,6 +104,8 @@ export async function initCommand(positionals: string[], flags: Flags) {
       mode === 'public' ? new URL(`https://${domain}`) : new URL(`http://127.0.0.1:${port}`),
       email,
       password,
+      email,
+      adminPassword,
     );
     const runtimeEnv = withoutProvisioningCredentials(env);
     await writeSecure(deploymentPaths(directory).env, serializeEnv(runtimeEnv));
@@ -111,8 +115,8 @@ export async function initCommand(positionals: string[], flags: Flags) {
     const url = mode === 'public' ? `https://${domain}` : `http://127.0.0.1:${port}`;
     const folder = relative(process.cwd(), directory) || '.';
     console.log(`\nOR3 Cloud ${version} is running at ${url}`);
-    console.log(`Sign in as ${email} with the password in ${join(folder, '.or3-initial-credentials')}; the same login opens ${url}/admin.`);
-    console.log('Save it in a password manager, then delete that file.');
+    console.log(`Use the owner password to sign in as ${email}. Use the separate admin password for ${url}/admin.`);
+    console.log(`Save both passwords from ${join(folder, '.or3-initial-credentials')} in a password manager, then delete that file.`);
     console.log(`\nRun later commands from the deployment folder: cd ${quote(folder)} && npx @or3/cloud doctor`);
   } catch (error) {
     state.lastError = redact(error instanceof Error ? error.message : String(error), secretValues(env));

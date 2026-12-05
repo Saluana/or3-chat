@@ -363,7 +363,7 @@ async function runRecovery(
           : new URL(`http://127.0.0.1:${loaded.env.OR3_PORT}`),
         loaded.env.OR3_BASIC_AUTH_BOOTSTRAP_EMAIL,
         loaded.env.OR3_BASIC_AUTH_BOOTSTRAP_PASSWORD,
-        loaded.env.OR3_ADMIN_USERNAME,
+        loaded.env.OR3_ADMIN_USERNAME ?? loaded.env.OR3_BASIC_AUTH_BOOTSTRAP_EMAIL,
         loaded.env.OR3_ADMIN_PASSWORD,
       );
       recoveredEnv = withoutProvisioningCredentials(loaded.env);

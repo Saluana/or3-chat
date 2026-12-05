@@ -242,8 +242,8 @@ async function provisionManagedCredentialsOnce(
   baseUrl: URL,
   email: string,
   password: string,
-  adminUsername = email,
-  adminPassword = password,
+  adminUsername: string,
+  adminPassword: string,
 ) {
   const appSignIn = await verificationFetch(new URL('/api/basic-auth/sign-in', baseUrl), {
     method: 'POST',
@@ -275,8 +275,8 @@ export async function provisionManagedCredentials(
   baseUrl: URL,
   email: string,
   password: string,
-  adminUsername = email,
-  adminPassword = password,
+  adminUsername: string,
+  adminPassword: string,
 ) {
   const deadline = Date.now() + 60_000;
   let lastError: unknown;
