@@ -2,6 +2,7 @@ import 'fake-indexeddb/auto';
 import { Blob as NodeBlob } from 'node:buffer';
 import Dexie from 'dexie';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { getFileBlob } from '~/db/files';
 import { Or3DB } from '~/db/client';
 import { cleanupFileCache, originCacheBytes } from '../file-cache';
 import { DEFAULT_FILE_POLICY } from '~~/shared/storage/file-policy';
@@ -25,6 +26,12 @@ beforeEach(async () => {
     await db.file_blobs.put({ hash, blob: new NodeBlob([bytes]) as unknown as Blob, cache_accessed_at: 1, cache_workspace_id: 'workspace', cache_provider_id: 'fs', cache_storage_id: 'object-1', cache_bytes: bytes.length });
 });
 afterEach(async () => { await db.delete(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
+
+it('returns a cached original without rewriting the IndexedDB blob row', async () => {
+    const result = await getFileBlob(hash, db, { localOnly: true });
+    expect(await result?.text()).toBe('original');
+    expect((await db.file_blobs.get(hash))?.cache_accessed_at).toBe(1);
+});
 
 it.each(['queued', 'running', 'failed', 'pending_upload', 'remote_missing'])('retains an expired original with a %s upload', async state => {
     await db.file_transfers.put({ id: 'upload', hash, workspace_id: 'workspace', direction: 'upload', state: state as any, bytes_total: 0, bytes_done: 0, attempts: 0, created_at: 1, updated_at: 1 });

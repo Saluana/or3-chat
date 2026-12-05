@@ -31,7 +31,7 @@ const values = reactive({ maxCachedFileBytes: 10, maxCacheBytes: 250, retentionD
 const fields = [
     { key: 'maxCachedFileBytes' as const, label: 'Largest downloaded copy (MB)', min: 0, max: 50 },
     { key: 'maxCacheBytes' as const, label: 'Space for downloaded copies (MB)', min: 0, max: 2048 },
-    { key: 'retentionDays' as const, label: 'Keep unused copies (days)', min: 1, max: 365 },
+    { key: 'retentionDays' as const, label: 'Keep cached copies (days)', min: 1, max: 365 },
     { key: 'maxUploadBytes' as const, label: 'Largest upload (MB)', min: 1, max: 1024 },
 ];
 const hasChanges = computed(() => policy.value && fields.some(field => Number(values[field.key]) * (field.key === 'retentionDays' ? 1 : MIB) !== policy.value![field.key]));

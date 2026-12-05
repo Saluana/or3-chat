@@ -52,7 +52,7 @@ import {
 import { parseDocumentFileHashes } from '~/utils/documents/document-content';
 import { DEFAULT_FILE_POLICY, STATIC_FILE_CEILING } from '~~/shared/storage/file-policy';
 import { getVerifiedFilePolicy, isCloudFileStorageConfigured, isCloudFileStorageEnabled, loadFilePolicy } from '~/core/storage/file-policy';
-import { touchFileCache } from '~/core/storage/file-cache';
+import { usableFileBlob } from '~/core/storage/file-cache';
 import { getOfflineWorkspace } from '~/composables/auth/offline-workspace';
 
 /** Capture the owner before extension callbacks can yield or switch workspaces. */
@@ -552,30 +552,21 @@ export async function getFileMeta(hash: string, db = getDb()): Promise<FileMeta 
  * - Does not guarantee a remote download.
  */
 export async function getFileBlob(hash: string, db = getDb(), options?: { localOnly?: boolean }): Promise<Blob | undefined> {
-    const row = await db.file_blobs.get(hash);
-    if (row?.blob) { if (row.cache_accessed_at) await touchFileCache(db, hash); return row.blob; }
-    return options?.localOnly ? undefined : ensureFileBlob(hash, db);
+    return options?.localOnly
+        ? usableFileBlob(await db.file_blobs.get(hash))
+        : ensureFileBlob(hash, db);
 }
 
 /**
- * Purpose:
- * Ensure a blob exists locally, downloading if required.
- *
- * Behavior:
- * Checks local storage first, then uses the transfer queue when available.
- *
- * Constraints:
- * - Client-only. Returns undefined in non-browser contexts.
- *
- * Non-Goals:
- * - Does not force a download when the queue is unavailable.
+ * Return a readable local original or retrieve it through the workspace queue.
  */
 export async function ensureFileBlob(
     hash: string,
     db = getDb()
 ): Promise<Blob | undefined> {
     const row = await db.file_blobs.get(hash);
-    if (row?.blob) { if (row.cache_accessed_at) await touchFileCache(db, hash); return row.blob; }
+    const local = await usableFileBlob(row);
+    if (local) return local;
     if (!import.meta.client) return undefined;
     try {
         const { getStorageTransferQueue } = await import(

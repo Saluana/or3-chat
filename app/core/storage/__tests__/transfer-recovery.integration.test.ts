@@ -97,6 +97,34 @@ describe('durable storage recovery contracts', () => {
         expect((await db.sync_state.get('sync_history'))?.firstBindEligible).toBe(false);
     });
 
+    it('recovers an unreadable cached blob from its authenticated, verified original', async () => {
+        const db = await database();
+        await db.file_meta.put({ ...meta(), storage_id: 'original' });
+        const cachedAt = Date.now();
+        await db.file_blobs.put({ hash, blob: new NodeBlob(['hello']) as unknown as Blob,
+            cache_accessed_at: cachedAt, cache_workspace_id: 'ws', cache_provider_id: 'fs',
+            cache_storage_id: 'original', cache_bytes: 5 });
+        const failRead = (row: Awaited<ReturnType<typeof db.file_blobs.get>>) => {
+            if (row) {
+                row.blob.slice = () => ({ arrayBuffer: async () => {
+                    throw new DOMException('Synthetic WebKit stale file handle', 'NotFoundError');
+                } }) as Blob;
+            }
+            return row;
+        };
+        db.file_blobs.hook('reading', failRead);
+        const storage = provider();
+        const executor = queue(db, storage);
+        executor.setWorkspaceId('ws', 'account');
+        vi.stubGlobal('fetch', vi.fn(async () => new Response('hello')));
+        await expect((await executor.ensureDownloadedBlob(hash))?.text()).resolves.toBe('hello');
+        expect(storage.getPresignedDownloadUrl).toHaveBeenCalledWith(expect.objectContaining({
+            hash, workspaceId: 'ws', storageId: 'original',
+        }));
+        db.file_blobs.hook('reading').unsubscribe(failRead);
+        expect((await db.file_meta.get(hash))?.storage_id).toBe('original');
+    });
+
     it('resumes an interrupted verified download from its last received byte', async () => {
         const db = await database();
         await db.file_meta.put({ ...meta(), storage_id: 'original' });

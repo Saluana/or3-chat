@@ -76,11 +76,17 @@ export async function cacheDownloadedFile(db: Or3DB, workspaceId: string, provid
     });
 }
 
-export async function touchFileCache(db: Or3DB, hash: string): Promise<void> {
-    await db.transaction('rw', db.file_blobs, async () => {
-        const row = await db.file_blobs.get(hash);
-        if (row?.cache_accessed_at) await db.file_blobs.update(hash, { cache_accessed_at: Date.now() });
-    });
+/** Cache hits must not rewrite the IndexedDB row backing the returned Blob. */
+export async function usableFileBlob(row?: FileBlobRow): Promise<Blob | undefined> {
+    if (!row?.blob || !row.cache_accessed_at || !row.blob.size) return row?.blob;
+    try {
+        const sample = await row.blob.slice(0, 1).arrayBuffer();
+        return sample.byteLength === 1 ? row.blob : undefined;
+    } catch {
+        // WebKit can retain a stale file-backed Blob after a row was rewritten.
+        // The row is not deleted here: only authenticated storage can recover it.
+        return undefined;
+    }
 }
 
 /** Called only after verified commit and completion of this upload. */
