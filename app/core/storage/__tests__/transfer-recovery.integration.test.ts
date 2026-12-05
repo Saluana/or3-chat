@@ -409,6 +409,47 @@ describe('durable storage recovery contracts', () => {
         await until(async () => (await db.file_transfers.get(transfer!.id))?.state === 'done');
     });
 
+    it('retries a storage upload aborted outside the queue and commits the original', async () => {
+        const db = await database(); await original(db);
+        const storage = provider();
+        const upload = vi.fn()
+            .mockImplementationOnce(async (_url: string, init: RequestInit) => {
+                expect(init.signal?.aborted).toBe(false);
+                throw new DOMException('The upload request was interrupted', 'AbortError');
+            })
+            .mockResolvedValue(new Response('', { status: 200 }));
+        vi.stubGlobal('fetch', upload);
+        const executor = queue(db, storage, { maxAttempts: 1, backoffBaseMs: 1 });
+        executor.setWorkspaceId('ws');
+        const transfer = await executor.enqueue(hash, 'upload');
+        const readTransfer = () => db.file_transfers.get(transfer!.id);
+        await until(async () => ['done', 'failed'].includes((await readTransfer())?.state ?? ''));
+        expect(await readTransfer()).toMatchObject({ state: 'done', attempts: 0 });
+        expect(upload).toHaveBeenCalledTimes(2);
+        expect(storage.getPresignedUploadUrl).toHaveBeenCalledTimes(2);
+        expect(storage.commitUpload).toHaveBeenCalledOnce();
+        expect(await db.file_meta.get(hash)).toMatchObject({ storage_id: 'verified-original' });
+    });
+
+    it('does not retry a storage upload explicitly cancelled through the queue', async () => {
+        const db = await database(); await original(db);
+        const storage = provider();
+        const upload = vi.fn((_url: string, init: RequestInit) => new Promise<Response>((_resolve, reject) => {
+            init.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true });
+        }));
+        vi.stubGlobal('fetch', upload);
+        const executor = queue(db, storage, { backoffBaseMs: 1 });
+        executor.setWorkspaceId('ws');
+        const transfer = await executor.enqueue(hash, 'upload');
+        await until(() => upload.mock.calls.length === 1);
+        executor.cancelTransfer(transfer!.id);
+        await until(async () => (await db.file_transfers.get(transfer!.id))?.state === 'failed');
+        expect(await db.file_transfers.get(transfer!.id)).toMatchObject({ last_error: 'Transfer cancelled' });
+        expect(upload).toHaveBeenCalledOnce();
+        expect(storage.commitUpload).not.toHaveBeenCalled();
+        expect((await db.file_meta.get(hash))?.storage_id).toBeUndefined();
+    });
+
     it.each(['online event', 'queue restart'] as const)('promptly resumes an upload deferred by a failed offline fetch on %s', async resume => {
         const db = await database(); await original(db);
         const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);

@@ -1008,6 +1008,14 @@ export class FileTransferQueue {
             headers: uploadHeaders,
             body: blobRow.blob,
             signal,
+        }).catch((error: unknown) => {
+            // A transport can abort its request without aborting this transfer.
+            // Retry that interruption with backoff instead of marking the original
+            // permanently cancelled. The queue still owns explicit cancellations.
+            if (!signal.aborted && isAbortError(error)) {
+                throw new DOMException('The upload connection was interrupted.', 'NetworkError');
+            }
+            throw error;
         });
         await this.assertTransferActive(transfer, context.db, signal);
 
