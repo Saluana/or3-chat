@@ -1,6 +1,6 @@
 // Published pre-vault baseline -> published compatibility bridge -> candidate
 // assets -> backup -> rollback. Candidate images remain local and unpublished.
-import { mkdtemp, realpath, readFile, writeFile, cp, mkdir, rm, readdir } from 'node:fs/promises';
+import { mkdtemp, realpath, readFile, writeFile, mkdir, rm, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
@@ -36,17 +36,16 @@ try {
     await run(['npm', 'pack', `@or3/cloud@${bridgeVersion}`, '--pack-destination', dir]);
     await run(['tar', '-xzf', join(dir, `or3-cloud-${bridgeVersion}.tgz`), '-C', bridge]);
     const candidate = join(dir, 'candidate');
-    await cp(join(root, 'packages/or3-cloud'), candidate, { recursive: true, filter: source => !source.includes('/node_modules') });
-    for (const relative of ['src/commands/recover-restart.ts', 'src/deployment/lease.ts']) {
-        const path = join(candidate, relative);
-        await writeFile(path, (await readFile(path, 'utf8')).replace("'../../../../shared/server/restarts/controller'", JSON.stringify(join(root, 'shared/server/restarts/controller.ts'))));
-    }
-    await run(['bun', 'build', 'src/cli.ts', '--target=node', '--format=esm', '--outfile=dist/cli.mjs'], candidate);
+    await mkdir(candidate);
+    // Build in the repository so the CLI can resolve shared sources, then
+    // exercise the published layout rather than a rewritten source copy.
+    await run(['npm', 'pack', '--pack-destination', candidate], join(root, 'packages/or3-cloud'));
+    await run(['tar', '-xzf', join(candidate, `or3-cloud-${candidateVersion}.tgz`), '-C', candidate]);
     await writeFile(join(dir, 'Dockerfile'), `FROM or3-cloud-credentials-qualification:local\nLABEL org.opencontainers.image.source="https://github.com/Saluana/or3-chat" org.opencontainers.image.version="${candidateVersion}" org.opencontainers.image.revision="${execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()}"\n`);
     await run(['docker', 'build', '--network', 'none', '-t', image, dir]);
     const baselineCli = join(dir, 'package/dist/cli.mjs');
     const bridgeCli = join(bridge, 'package/dist/cli.mjs');
-    const candidateCli = join(candidate, 'dist/cli.mjs');
+    const candidateCli = join(candidate, 'package/dist/cli.mjs');
     const probe = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('probe') });
     const port = probe.port!; await probe.stop(true);
     await writeFile(join(dir, 'password'), 'DisposableLifecycleSuite!123', { mode: 0o600 });
