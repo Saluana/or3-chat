@@ -30,6 +30,9 @@ export async function applyTemplate(event: H3Event, session: SessionContext, use
     const { snapshot } = use;
     const setup = snapshot.setup,
         now = Math.floor(use.created / 1000);
+    // Same `timestamp:counter:node` layout as app/core/sync/hlc.ts, so LWW ties compare correctly.
+    const hlc = use.created.toString(36).padStart(9, '0') + ':000:template';
+    const stamp = (opId: string) => ({ opId, deviceId: 'workspace-template', clock: 1, hlc });
     const ops: PendingOp[] = setup.prompts.map((prompt, index) => {
         const id = stableId(use.id + '/prompt/' + index),
             opId = stableId(id + '/put');
@@ -55,12 +58,7 @@ export async function applyTemplate(event: H3Event, session: SessionContext, use
                 created_at: now,
                 updated_at: now,
             },
-            stamp: {
-                opId,
-                deviceId: 'workspace-template',
-                clock: 1,
-                hlc: use.created + '-0000-workspace-template',
-            },
+            stamp: stamp(opId),
             createdAt: use.created,
             attempts: 0,
             status: 'pending',
@@ -83,12 +81,7 @@ export async function applyTemplate(event: H3Event, session: SessionContext, use
                 created_at: now,
                 updated_at: now,
             },
-            stamp: {
-                opId,
-                deviceId: 'workspace-template',
-                clock: 1,
-                hlc: use.created + '-0000-workspace-template',
-            },
+            stamp: stamp(opId),
             createdAt: use.created,
             attempts: 0,
             status: 'pending',

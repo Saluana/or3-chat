@@ -23,6 +23,7 @@ const runs = computed(() => paragraphRuns(props.value, props.formatting));
             v-for="(run, i) in runs"
             :key="i"
             :href="run.href"
+            :rel="run.href ? 'nofollow ugc' : undefined"
             :class="{ 'font-bold': run.bold, italic: run.italic, 'underline underline-offset-2': run.href }"
             >{{ run.text }}</component
         >
