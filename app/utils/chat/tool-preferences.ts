@@ -65,7 +65,7 @@ export async function readChatToolPreferenceSnapshot(db: Or3DB, threadId?: strin
             defaultToolsEnabled?: unknown;
             defaultConnectorsEnabled?: unknown;
         } | null : null;
-        const tools: Record<string,boolean> = Object.create(null);
+        const tools = Object.create(null) as Record<string, boolean>;
         for (const name of excluded) tools[name] = false;
         return snapshot({
             enabled: typeof saved?.defaultToolsEnabled === 'boolean' ? saved.defaultToolsEnabled : DEFAULT_CHAT_TOOL_PREFERENCES.enabled,

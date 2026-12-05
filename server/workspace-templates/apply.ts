@@ -5,7 +5,7 @@ import type { SessionContext } from '~~/shared/hooks/hook-domain-types';
 import { checkHistory, assertHistoryResponse } from '../utils/sync/history-incarnation';
 import { getActiveSyncGatewayAdapter } from '../sync/gateway/registry';
 import { eligibleTemplatePlugins } from './inventory';
-import { templateDb, type Snapshot, type TemplateUse } from './store';
+import { templateDb, type TemplateUse } from './store';
 import { getWorkspaceSettingsStore } from '../admin/stores/registry';
 import { setPluginEnabled } from '../admin/plugins/workspace-plugin-store';
 import { rolloutCandidateFor, rolloutCoordinatorFor } from '../admin/plugins/rollout-route-support';
@@ -27,7 +27,7 @@ export async function applyTemplate(event: H3Event, session: SessionContext, use
     if (use.complete) return [];
     const workspace = session.workspace!.id;
     if (use.target !== workspace || session.role !== 'owner') throw createError({ statusCode: 403 });
-    const snapshot: Snapshot = JSON.parse(use.snapshot);
+    const { snapshot } = use;
     const setup = snapshot.setup,
         now = Math.floor(use.created / 1000);
     const ops: PendingOp[] = setup.prompts.map((prompt, index) => {

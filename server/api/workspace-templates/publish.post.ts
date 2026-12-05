@@ -33,9 +33,9 @@ export default defineEventHandler(async (event) => {
     for (const image of images) {
         if (!image?.startsWith('data:')) continue;
         const bytes = Buffer.from(image.split(',')[1]!, 'base64');
-        const webp = bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP';
+        const webp = bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP';
         // The schema only lets screenshots declare GIF.
-        const gif = image.startsWith('data:image/gif;') && /^GIF8[79]a$/.test(bytes.toString('ascii', 0, 6));
+        const gif = image.startsWith('data:image/gif;') && /^GIF8[79]a$/.test(bytes.toString('latin1', 0, 6));
         if (image.startsWith('data:image/gif;') ? !gif : !webp)
             throw createError({ statusCode: 400, statusMessage: 'Choose a valid WebP or GIF image.' });
     }
@@ -43,8 +43,8 @@ export default defineEventHandler(async (event) => {
         templatePlugins(event, workspace),
         templateConnectors(event, session),
     ]);
-    const releases: Record<string, string> = Object.create(null);
-    const pluginNames: Record<string, string> = Object.create(null);
+    const releases = Object.create(null) as Record<string, string>;
+    const pluginNames = Object.create(null) as Record<string, string>;
     for (const id of input.setup.plugins) {
         const available = plugins.find((p) => p.id === id);
         if (!available)

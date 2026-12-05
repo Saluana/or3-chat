@@ -18,7 +18,7 @@ export interface TemplateUse {
     id: string;
     user: string;
     target: string | null;
-    snapshot: string;
+    snapshot: Snapshot;
     created: number;
     complete: number;
 }
@@ -37,6 +37,8 @@ export function templateDb() {
             id TEXT PRIMARY KEY, user TEXT NOT NULL, target TEXT, snapshot TEXT NOT NULL,
             created INTEGER NOT NULL, complete INTEGER NOT NULL DEFAULT 0
         );
+        CREATE INDEX IF NOT EXISTS template_uses_completed_source
+            ON template_uses(json_extract(snapshot, '$.workspaceId')) WHERE complete = 1;
         CREATE TABLE IF NOT EXISTS template_blocks (source TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS template_claims (id TEXT PRIMARY KEY, expires INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS template_signups (
@@ -116,8 +118,9 @@ export function templateStats(source: string) {
     return { views: counts?.views ?? 0, starts: counts?.starts ?? 0, ...uses };
 }
 export function useRecord(id: string, user: string) {
-    return templateDb().prepare('SELECT * FROM template_uses WHERE id = ? AND user = ?').get(id, user) as
-        TemplateUse | undefined;
+    const row = templateDb().prepare('SELECT * FROM template_uses WHERE id = ? AND user = ?').get(id, user) as
+        (Omit<TemplateUse, 'snapshot'> & { snapshot: string }) | undefined;
+    return row && { ...row, snapshot: readTemplateSnapshot(row.snapshot) };
 }
 
 export function freezeSetup(snapshot: Snapshot): string {
