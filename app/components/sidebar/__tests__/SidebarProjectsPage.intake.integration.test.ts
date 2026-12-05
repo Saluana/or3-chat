@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { Blob as NodeBlob, File as NodeFile } from 'node:buffer';
-import { computed, defineComponent, nextTick, ref, shallowRef } from 'vue';
+import { computed, defineComponent, nextTick, ref, shallowRef, type AppConfig } from 'vue';
 import { mount, type VueWrapper } from '@vue/test-utils';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import Dexie from 'dexie';
@@ -12,6 +12,7 @@ import { setHookEngine, useHooks } from '~/core/hooks/useHooks';
 import { testRuntimeConfig } from '~~/tests/setup';
 
 const projectId = ref('a');
+const refreshSession = vi.fn();
 const toolCatalog = vi.hoisted(() => ({ tools: [] as unknown[] }));
 const authSession = shallowRef<ReturnType<typeof import('~/composables/auth/useSessionContext').getCachedSessionContext>>(null);
 const authPayload = computed(() => authSession.value ? { session: authSession.value, appAccessAllowed: true } : null);
@@ -24,7 +25,7 @@ vi.mock('~/utils/chat/tool-registry', () => ({ useToolRegistry: () => ({ listToo
 vi.mock('~/composables/chat/useModelStore', () => ({ useModelStore: () => ({ catalog: ref([]), favoriteModels: ref([]) }) }));
 vi.mock('~/composables/search/useCommandPalette', () => ({ getPaletteHostContext: () => null }));
 vi.mock('~/composables/auth/useSessionContext', () => ({
-    useSessionContext: () => ({ data: authPayload }),
+    useSessionContext: () => ({ data: authPayload, refresh: refreshSession }),
     getCachedSessionContext: () => authSession.value,
     getCachedSessionPayload: () => authPayload.value,
 }));
@@ -41,6 +42,7 @@ const visible = ref(true);
 const workers: Array<{ onmessage?: (event: { data: unknown }) => void }> = [];
 beforeEach(async () => {
     toolCatalog.tools = [];
+    refreshSession.mockReset();
     authSession.value = null;
     ssr = testRuntimeConfig.value.public.ssrAuthEnabled;
     testRuntimeConfig.value.public.ssrAuthEnabled = false;
@@ -61,9 +63,13 @@ beforeEach(async () => {
     db = setActiveWorkspaceDb(workspaceId);
     await db.open();
     await db.projects.bulkPut(['a', 'b'].map(id => ({ id, name: `Project ${id.toUpperCase()}`, data: [], clock: 1, created_at: 1, updated_at: 1, deleted: false })));
+    wrapper = mountProjectHost();
+});
+
+function mountProjectHost(onError?: AppConfig['errorHandler']) {
     const Host = defineComponent({ components: { SidebarProjectsPage }, setup: () => ({ visible }),
         template: '<KeepAlive><SidebarProjectsPage v-if="visible" /></KeepAlive>' });
-    wrapper = mount(Host, { global: { stubs: {
+    return mount(Host, { global: { config: { errorHandler: onError }, stubs: {
         SidebarTimeGroupedList: defineComponent({ template: '<div><slot name="header" /></div>' }),
         USelectMenu: true, USelect: true, USwitch: true,
         UTextarea: defineComponent({
@@ -73,12 +79,45 @@ beforeEach(async () => {
         }),
         UPopover: defineComponent({ template: '<div><slot /><slot name="content" /></div>' }),
     } } });
-});
+}
 
 async function openProjectSection(section: 'Knowledge' | 'Memory') {
     await wrapper.get('button[aria-label="Project actions for Project A"]').trigger('click');
     await wrapper.get(`button[aria-label="${section}"]`).trigger('click');
 }
+
+it.each(['first open', 'reopen'] as const)('keeps the shell usable on %s with an expired cloud session', async (mode) => {
+    const onError = vi.fn();
+    if (mode === 'first open') {
+        wrapper.unmount();
+    } else {
+        visible.value = false;
+        await nextTick();
+        wrapper.vm.$.appContext.config.errorHandler = onError;
+    }
+    testRuntimeConfig.value.public.ssrAuthEnabled = true;
+    const session = { authenticated: true, user: { id: 'test-user' },
+        workspace: { id: workspaceId, name: 'Test workspace' }, role: 'owner' as const };
+    authSession.value = { ...session, expiresAt: new Date(Date.now() - 1000).toISOString() };
+
+    visible.value = true;
+    if (mode === 'first open') wrapper = mountProjectHost(onError);
+    await nextTick();
+    expect(onError).not.toHaveBeenCalled();
+    expect(wrapper.get('[role="alert"]').text()).toContain('Could not open Projects');
+    expect(wrapper.text()).not.toContain('Project A');
+
+    const fresh = { ...session, expiresAt: new Date(Date.now() + 60_000).toISOString() };
+    if (mode === 'first open') {
+        refreshSession.mockImplementation(async () => { authSession.value = fresh; });
+        await wrapper.findAll('button').find(button => button.text() === 'Try again')!.trigger('click');
+        expect(refreshSession).toHaveBeenCalledWith({ dedupe: 'defer' });
+    } else {
+        authSession.value = fresh;
+    }
+    await vi.waitFor(() => expect(wrapper.text()).toContain('Project A'));
+    expect(onError).not.toHaveBeenCalled();
+});
 
 // A signed-out session can clear the selected project before the kept-alive page unmounts.
 it('clears the project safely during sign-out and reconnects on sign-in', async () => {

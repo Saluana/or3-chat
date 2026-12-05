@@ -4,7 +4,7 @@ import type { ToolCardContext } from '@or3/plugin-sdk/cards';
 import { captureChatMediaScope } from '~/utils/chat/media-scope';
 import { parseToolResultArtifact, readToolResultStorage } from '~~/shared/chat/tool-result-artifact';
 
-export function useSavedConnectorResult(card: () => ToolCardContext) {
+export function useSavedToolCardResult(card: () => ToolCardContext) {
     const result = shallowRef<unknown>(null);
     const unavailable = ref(false);
     watch(() => card().result, (value, _previous, onCleanup) => {

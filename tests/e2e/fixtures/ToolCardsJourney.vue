@@ -10,6 +10,7 @@ import ChatContainer from "~/components/chat/ChatContainer.vue";
 import { getDb } from "~/db/client";
 import { ensureThreadHistoryLoaded } from "~/utils/chat/history";
 import { persistUserApiKey } from "~/core/auth/useUserApiKey";
+import { useAiSettings } from "~/composables/chat/useAiSettings";
 import { useModelStore } from "~/composables/chat/useModelStore";
 import { useToolRegistry } from "~/utils/chat/tool-registry";
 import { registerCardTool } from "~/utils/chat/tool-cards-public";
@@ -37,6 +38,7 @@ import {
 import { registerWeatherExample } from "~/plugins/examples/weather-card-example.client";
 import type { ChatMessage } from "~/utils/chat/types";
 const nuxtApp = useNuxtApp();
+const { set: setAiSettings } = useAiSettings();
 const trustedCleanups = ref(0);
 const recordTrustedCleanup = () => trustedCleanups.value++;
 const ready = ref(false);
@@ -377,6 +379,8 @@ onMounted(async () => {
     JSON.stringify({ available: false, timestamp: Date.now() }),
   );
   await persistUserApiKey("sk-or-v1-tool-cards-disposable-test-key");
+  // Exercise a direct registered card; smart discovery is covered separately.
+  await setAiSettings({ experimentalToolRouting: false });
   await useModelStore().addFavoriteModel({
     id: "~openai/gpt-luna-latest",
     name: "Tool card fixture model",
