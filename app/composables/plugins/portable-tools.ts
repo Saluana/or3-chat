@@ -7,6 +7,8 @@ import { getOfflineWorkspace } from '~/composables/auth/offline-workspace';
 import { importWorkspaceFile } from '~/db/workspace-files';
 import { readPortableWorkspaceFiles, resolvePortableChatFileIds } from './portable-workspace-files';
 import { bindPortableFileRequests, ensurePortableClientActivation, getPortableClientSource, invokePortableToolRequest } from './portable-client-runtime';
+import { registerToolCardBinding } from '~/composables/chat/tool-cards';
+import { portableResultCard, portableResultCardModule } from '~/utils/chat/portable-result-card';
 
 /**
  * Host-defined tool discovery failure codes. Shareable reports (diagnostics,
@@ -71,8 +73,9 @@ export async function registerPortableTools(pluginId: string): Promise<() => voi
         if (!/^[a-zA-Z0-9_]{1,64}$/.test(checked.value.function.name)) {
             throw discoveryError('invalid-tool-name', 'Invalid tool name.');
         }
-        const advertised = (raw as { fileOperation?: unknown }).fileOperation;
+        const { fileOperation: advertised, resultCard: advertisedCard } = raw as { fileOperation?: unknown; resultCard?: unknown };
         const fileOperation = advertised === undefined ? null : portableFileOperation(advertised);
+        const resultCard = portableResultCard(advertisedCard, fileOperation !== null);
         const { name, description, parameters } = checked.value.function;
         if (fileOperation && (!parameters.properties || parameters.properties.fileIds
             || ![PORTABLE_FILE_GRANTS.workspace, PORTABLE_FILE_GRANTS.save]
@@ -97,12 +100,12 @@ export async function registerPortableTools(pluginId: string): Promise<() => voi
         }
         const recordingMetadata = (raw as { recordingMetadata?: unknown }).recordingMetadata === true;
         const requiresChatOptIn = recordingMetadata || fileOperation !== null || (raw as { requiresChatOptIn?: unknown }).requiresChatOptIn === true;
-        return { definition, fileOperation, recordingMetadata, requiresChatOptIn };
+        return { definition, fileOperation, recordingMetadata, requiresChatOptIn, resultCard };
     });
     if (!stillCurrent()) return () => {};
     const handles: { dispose(): unknown }[] = [];
     try {
-        for (const { definition, fileOperation, recordingMetadata, requiresChatOptIn } of definitions) {
+        for (const { definition, fileOperation, recordingMetadata, requiresChatOptIn, resultCard } of definitions) {
             const canReadRecordings = () => stillCurrent() && getPortableClientSource(pluginId)?.descriptor.effectiveGrants.includes('recordings.metadata.read');
             if (recordingMetadata && !canReadRecordings()) continue;
             const name = definition.function.name;
@@ -189,6 +192,13 @@ export async function registerPortableTools(pluginId: string): Promise<() => voi
                         || (workspaceToolsAvailable(context) && !getOfflineWorkspace() && workspaceFilesAvailable())),
                 }
             ));
+            if (resultCard) {
+                handles.push(registerToolCardBinding({
+                    tool: name, ownerPluginId: pluginId, available: stillCurrent,
+                    label: source.descriptor.name,
+                    source: { kind: 'page', module: portableResultCardModule(resultCard), readSavedResult: true },
+                }));
+            }
         }
     } catch (error) {
         for (const handle of handles) handle.dispose();

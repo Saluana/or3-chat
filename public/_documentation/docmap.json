@@ -1026,7 +1026,7 @@
                     "category": "Building plugins",
                     "categoryOrder": 2,
                     "order": 3,
-                    "summary": "Build interactive tool cards and understand current support and security limits."
+                    "summary": "Build interactive tool cards or use host-rendered portable result cards, with runtime support and security limits."
                 }
             ]
         }

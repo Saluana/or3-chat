@@ -13,6 +13,7 @@ import { persistUserApiKey } from "~/core/auth/useUserApiKey";
 import { useAiSettings } from "~/composables/chat/useAiSettings";
 import { useModelStore } from "~/composables/chat/useModelStore";
 import { useToolRegistry } from "~/utils/chat/tool-registry";
+import { defineTool } from "~/utils/chat/tools-public";
 import { registerCardTool } from "~/utils/chat/tool-cards-public";
 import { registerToolCardBinding } from "~/composables/chat/tool-cards";
 import { createManagedWorkspacePluginRuntime } from "~/composables/plugins/workspace-runtime";
@@ -37,6 +38,10 @@ import {
 } from "~/plugins/examples/map-card-example.client";
 import { registerWeatherExample } from "~/plugins/examples/weather-card-example.client";
 import type { ChatMessage } from "~/utils/chat/types";
+import { importWorkspaceFile } from "~/db/workspace-files";
+import { portableResultCardModule } from "~/utils/chat/portable-result-card";
+import { captureWorkspaceOperation } from "~/utils/chat/workspace-access";
+import { prepareToolResultStorage } from "~~/shared/chat/tool-result-artifact";
 const nuxtApp = useNuxtApp();
 const { set: setAiSettings } = useAiSettings();
 const trustedCleanups = ref(0);
@@ -154,6 +159,39 @@ onMounted(async () => {
     registry.setEnabled(name, true);
   hooks.addAction("ui.chat.tool-card:action:mounted", record);
   hooks.addAction("ui.chat.tool-card:action:failed", record);
+  if (scenario === "portable-results") {
+    for (const kind of ["palette", "image"] as const) {
+      const tool = "fixture_portable_" + kind;
+      const label = "Portable " + kind;
+      handles.push(
+        registry.registerTool(
+          defineTool({
+            type: "function",
+            function: {
+              name: tool,
+              description: label,
+              parameters: { type: "object", properties: {} },
+            },
+            runtime: "client",
+          }),
+          () => {
+            throw new Error("A saved portable result must not rerun its tool");
+          },
+          { runtime: "client" },
+        ),
+        registerToolCardBinding({
+          tool,
+          label,
+          ownerPluginId: null,
+          source: {
+            kind: "page",
+            module: portableResultCardModule(kind),
+            readSavedResult: true,
+          },
+        }),
+      );
+    }
+  }
   if (scenario.startsWith("state-")) {
     const hookName =
       scenario === "state-cross-pane"
@@ -460,6 +498,51 @@ onMounted(async () => {
       ];
     if (scenario === "always")
       calls = [{ ...call("fixture_always", "always-call"), status: "loading" }];
+    if (scenario === "portable-results") {
+      const scope = nuxtApp.runWithContext(() =>
+        captureWorkspaceOperation({
+          workspaceId: "local",
+          threadId: thread.id,
+          subject: null,
+          messageId: "fixture-message",
+          callId: "image",
+          requestId: "image",
+          abortSignal: new AbortController().signal,
+        }),
+      );
+      const png = Uint8Array.from(
+        atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aGo0AAAAASUVORK5CYII="),
+        (char) => char.charCodeAt(0),
+      );
+      const { post } = await importWorkspaceFile(
+        scope,
+        new Blob([png], { type: "image/png" }),
+        "portable-result.png",
+      );
+      const output = { kind: "file", id: post.id, mimeType: "image/png" };
+      const savedCall = async (
+        kind: "palette" | "image",
+        id: string,
+        result: unknown,
+      ) => {
+        const stored = await prepareToolResultStorage(JSON.stringify(result), {
+          threadId: thread.id,
+          parentAssistantId: "fixture-message",
+          callId: id,
+        });
+        await scope.db.kv.bulkPut(stored.rows);
+        return { ...call("fixture_portable_" + kind, id), result: stored.result };
+      };
+      const palette = await savedCall("palette", "palette", {
+        colors: ["#112233", "#aabbcc"],
+      });
+      calls = [
+        palette,
+        { ...palette, id: "different-call" },
+        await savedCall("image", "image", { workspaceId: scope.workspaceId, output }),
+        await savedCall("image", "other-image", { workspaceId: "other-workspace", output }),
+      ];
+    }
     if (scenario === "trusted")
       calls = [call("fixture_trusted", "trusted", forecast)];
     if (scenario === "frame" || scenario === "probe")
