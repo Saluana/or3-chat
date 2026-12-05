@@ -960,6 +960,29 @@ if (process.env.OR3_WORKSPACE_CLOUD_E2E === 'true') {
             expect(await replay.json()).toMatchObject({ target, requestId });
             await page.goto('about:blank');
             await page.request.post('/api/workspaces/active', { headers, data: { id: owner.workspace.id } });
+            // Deleting a half-made workspace must not block the template: setup starts over.
+            const workspaceIds = async () => ((await (await page.request.get('/api/workspaces')).json())
+                .workspaces as { id: string }[]).map(workspace => workspace.id);
+            const known = await workspaceIds();
+            const restart = { headers, data: { slug, requestId: randomUUID(), account: owner.user.id, action: 'create' } };
+            const interrupted = await page.request.post('/api/workspace-templates/use', {
+                ...restart, headers: { ...headers, 'x-test-interrupt-template': '1' },
+            });
+            expect(interrupted.status()).toBe(503);
+            const [halfMade] = (await workspaceIds()).filter(id => !known.includes(id));
+            expect(halfMade).toBeTruthy();
+            const deleted = await page.request.delete('/api/workspaces/' + halfMade, { headers, data: {} });
+            expect(deleted.ok(), await deleted.text()).toBe(true);
+            const abandoned = await page.request.post('/api/workspace-templates/use', restart);
+            expect(abandoned.status(), await abandoned.text()).toBe(409);
+            expect((await abandoned.json()).data).toMatchObject({ code: 'TEMPLATE_SETUP_BUSY' });
+            const restarted = await page.request.post('/api/workspace-templates/use', restart);
+            expect(restarted.ok(), await restarted.text()).toBe(true);
+            const fresh = await restarted.json();
+            expect(fresh.target).not.toBe(halfMade);
+            expect((await page.request.get('/api/workspace-templates/pending')).status()).toBe(204);
+            expect(await workspaceIds()).toContain(fresh.target);
+            expect((await page.request.delete('/api/workspaces/' + fresh.target, { headers, data: {} })).ok()).toBe(true);
             const managementHeaders = { ...headers, 'x-or3-admin-intent': 'admin' };
             const moderation = '/api/admin/workspaces/' + owner.workspace.id + '/template-sharing';
             expect(

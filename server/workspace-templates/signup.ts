@@ -23,16 +23,17 @@ export async function consumeSignupIntent(event: H3Event, user: string, firstWor
         !expires || !/^\d{13}$/.test(expires) || Number(expires) <= Date.now() || !mac || !/^[\w-]{43}$/.test(mac)) {
         clear(); return false;
     }
+    // Sign-in must not fail here: on retry the account already exists, so its first workspace
+    // would never be provisioned. Any failure falls back to a normal first workspace.
+    let assigned = false;
     try {
         const publication = await published(event, slug!, 'setup');
-        if (timingSafeEqual(Buffer.from(mac), Buffer.from(signature(publication.record.intentKey, slug + '.' + expires)))) {
-            const id = await beginSetup(event, user, slug!, randomUUID(), publication, firstWorkspace);
-            clear();
-            return !!id;
-        }
+        if (timingSafeEqual(Buffer.from(mac), Buffer.from(signature(publication.record.intentKey, slug + '.' + expires))))
+            assigned = !!await beginSetup(event, user, slug!, randomUUID(), publication, firstWorkspace);
     } catch (error) {
-        if ((error as { statusCode?: number }).statusCode !== 404) throw error;
+        if ((error as { statusCode?: number }).statusCode !== 404)
+            console.warn('[templates] Signup template was not applied', error instanceof Error ? error.message : 'unknown error');
     }
     clear();
-    return false;
+    return assigned;
 }

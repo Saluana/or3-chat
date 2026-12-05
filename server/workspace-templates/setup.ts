@@ -54,20 +54,23 @@ export async function claimSetup(event: H3Event, user: string, id: string) {
             Object.assign(record, next);
             if (!await db.commit({ checks: { [lock]: lease }, set: { [key]: JSON.stringify(record) } })) setupBusy();
         },
-        async finish(warnings: string[]) {
-            const pendingKey = 'pending:' + user;
-            for (let attempt = 0; attempt < 4; attempt++) {
-                const [raw] = await db.read([pendingKey]);
-                const pending = parseRecord<PendingSetup[]>(raw) ?? [];
-                if (await db.commit({
-                    checks: { [lock]: lease, [pendingKey]: raw ?? null },
-                    set: { [key]: JSON.stringify({ ...record, complete: true, warnings }), ['seed:' + key]: null,
-                        [pendingKey]: JSON.stringify(pending.filter(item => item.id !== id)) },
-                    increment: ['created:' + record.source, ...(record.signup ? ['signups:' + record.source] : [])],
-                })) return;
-            }
-            setupBusy();
-        },
+        finish: (warnings: string[]) => close({ [key]: JSON.stringify({ ...record, complete: true, warnings }) },
+            ['created:' + record.source, ...(record.signup ? ['signups:' + record.source] : [])]),
+        /** The target workspace is gone, so the next attempt with this ID starts over from the current publication. */
+        abandon: () => close({ [key]: null, [lock]: null }),
         release: () => db.commit({ checks: { [lock]: lease }, set: { [lock]: null } }),
     };
+    async function close(set: Record<string, string | null>, increment: string[] = []) {
+        const pendingKey = 'pending:' + user;
+        for (let attempt = 0; attempt < 4; attempt++) {
+            const [raw] = await db.read([pendingKey]);
+            const pending = parseRecord<PendingSetup[]>(raw) ?? [];
+            if (await db.commit({
+                checks: { [lock]: lease, [pendingKey]: raw ?? null },
+                set: { ...set, ['seed:' + key]: null, [pendingKey]: JSON.stringify(pending.filter(item => item.id !== id)) },
+                increment,
+            })) return;
+        }
+        setupBusy();
+    }
 }
