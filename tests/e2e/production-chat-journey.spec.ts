@@ -1190,6 +1190,57 @@ for (const mode of ['native', 'picker-file-expires', 'reader-fails', 'both-reads
     });
 }
 
+for (const resizeFails of [false, true]) {
+    test(`a sent PNG opens its expanded preview (resize failure: ${resizeFails})`, { tag: '@workspace-recovery' }, async ({ page }) => {
+        test.setTimeout(90_000);
+        await page.goto(`${chatPage}?attachment=1&workspace=1`);
+        const pane = page.locator('.chat-container-root:visible').first();
+        const send = pane.getByRole('button', { name: 'Send message', exact: true });
+        const input = pane.getByRole('textbox', { name: 'Message input' });
+        await expect(input).toBeVisible({ timeout: 45_000 });
+        await input.fill('Start the conversation.');
+        await send.click();
+        await expect(page.getByText('Hello from deterministic stream.', { exact: true })).toHaveCount(1);
+
+        const base64 = await page.evaluate(() => {
+            const canvas = document.createElement('canvas');
+            canvas.width = 1200;
+            canvas.height = 900;
+            const context = canvas.getContext('2d')!;
+            context.fillStyle = '#946f67';
+            context.fillRect(0, 0, canvas.width, canvas.height);
+            context.fillStyle = '#b3c6aa';
+            context.fillRect(100, 50, 500, 400);
+            return canvas.toDataURL('image/png').split(',')[1]!;
+        });
+        const chooser = page.waitForEvent('filechooser');
+        await pane.getByRole('button', { name: 'Add attachments', exact: true }).click();
+        await (await chooser).setFiles({ name: 'expand-preview.png', mimeType: 'image/png', buffer: Buffer.from(base64, 'base64') });
+        await input.fill('Describe the attached image.');
+        await send.click({ timeout: 20_000 });
+        await expect(page.getByText('Hello from deterministic stream.', { exact: true })).toHaveCount(2);
+        const card = pane.getByRole('button', { name: 'View attachment 1' });
+        await expect.poll(() => card.locator('img').evaluateAll(images =>
+            images.some(image => (image as HTMLImageElement).naturalWidth > 0))).toBe(true);
+
+        if (resizeFails) await page.evaluate(() => {
+            // Fail only the resized gallery image, not the real stored PNG or
+            // the already working small thumbnail.
+            const real = OffscreenCanvas.prototype.convertToBlob;
+            OffscreenCanvas.prototype.convertToBlob = function (options) {
+                if (this.width !== 480) return real.call(this, options);
+                return Promise.resolve(new Blob([
+                    new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]),
+                ], { type: 'image/png' }));
+            };
+        });
+        await card.click();
+        const image = pane.locator('.message-attachment-image');
+        await expect.poll(() => image.evaluateAll(images =>
+            (images[0] as HTMLImageElement | undefined)?.naturalWidth || 0)).toBeGreaterThanOrEqual(resizeFails ? 1200 : 480);
+    });
+}
+
 for (const theme of ['blank', 'retro', 'cyberpunk']) {
     test(`${theme} mobile keyboard keeps the composer close to the visible bottom`, async ({ page }, info) => {
         await page.setViewportSize({ width: 390, height: 844 });
