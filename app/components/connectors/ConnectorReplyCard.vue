@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, shallowRef, watch } from 'vue';
 import type { ToolCardContext } from '@or3/plugin-sdk/cards';
-import { useSavedConnectorResult } from '~/composables/connectors/useSavedConnectorResult';
+import { useSavedToolCardResult } from '~/composables/chat/useSavedToolCardResult';
 import { readCalendarResult } from '~/utils/connectors/calendar-actions';
 import { connectorApprovalSchema, connectorJobResultSchema, type ConnectorJobStatus } from '~~/shared/chat/cloud-connectors';
 import { asConnectorRecord } from '~/utils/connectors/mcp-client';
@@ -11,7 +11,7 @@ import ConnectorCalendarCard from './ConnectorCalendarCard.vue';
 import ConnectorSourceCard from './ConnectorSourceCard.vue';
 
 const props = defineProps<{ card: ToolCardContext }>();
-const { result, unavailable } = useSavedConnectorResult(() => props.card);
+const { result, unavailable } = useSavedToolCardResult(() => props.card);
 const saved = computed((): unknown => {
     if (typeof result.value !== 'string') return result.value;
     try { return JSON.parse(result.value); } catch { return null; }
