@@ -247,11 +247,10 @@ export default defineNuxtPlugin(async () => {
             if (
                 previous?.session?.authenticated &&
                 next &&
-                !next.session?.authenticated &&
-                (await confirmClientSignedOut()) &&
-                data.value === next
+                !next.session?.authenticated
             ) {
-                await cleanupConfirmedLogout(next, nuxtApp, previous.session.user?.id);
+                await cleanupConfirmedLogout(next, nuxtApp, previous.session.user?.id,
+                    async () => (await confirmClientSignedOut()) && data.value === next);
             }
         }
     );
