@@ -673,7 +673,7 @@
                     "title": "Workspace signup templates",
                     "category": "Workspaces",
                     "order": 1,
-                    "summary": "Publish signup pages, share workspace configuration and resume template setup with the configured cloud providers."
+                    "summary": "Publish signup pages, share workspace configuration, and resume template setup or replace a deleted unfinished workspace."
                 },
                 {
                     "name": "provider-sqlite.md",

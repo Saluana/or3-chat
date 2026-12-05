@@ -174,6 +174,7 @@ if (process.env.OR3_WORKSPACE_CLOUD_E2E === 'true') {
         expect(login.ok(), await login.text()).toBe(true);
         const owner = (await (await page.request.get('/api/auth/session')).json()).session;
         const admin = await browser.newContext({ baseURL: origin });
+        const member = await browser.newContext({ baseURL: origin });
         const adminHeaders = { ...headers, 'x-or3-admin-intent': 'admin' };
         try {
             expect(
@@ -199,7 +200,40 @@ if (process.env.OR3_WORKSPACE_CLOUD_E2E === 'true') {
                     { timeout: 20_000 },
                 )
                 .toBe(200);
+            const credentials = {
+                email: `template-editor-${randomUUID()}@example.test`,
+                password: 'DisposableTemplateEditor!123',
+            };
+            const registration = await member.request.post('/api/basic-auth/register', {
+                headers, data: { ...credentials, confirmPassword: credentials.password },
+            });
+            expect(registration.ok(), await registration.text()).toBe(true);
+            const { session: memberSession } = await (await member.request.get('/api/auth/session')).json();
+            const enrolled = await admin.request.post('/api/admin/workspace/members/upsert', {
+                headers: adminHeaders, data: {
+                    workspaceId: owner.workspace.id, emailOrProviderId: memberSession.providerUserId,
+                    provider: 'basic-auth', role: 'editor',
+                },
+            });
+            expect(enrolled.ok(), await enrolled.text()).toBe(true);
+            const memberChat = await member.newPage();
+            await memberChat.addLocatorHandler(memberChat.getByRole('button', { name: 'Dismiss welcome', exact: true }), button => button.click());
+            const openTools = async () => {
+                await memberChat.goto('/chat');
+                await memberChat.getByRole('button', { name: 'Settings', exact: true }).click();
+                await memberChat.getByRole('button', { name: 'Plugins & Connectors', exact: true }).click();
+                await expect(memberChat.getByText('Use plugins in this chat', { exact: true })).toBeVisible();
+            };
+            await openTools();
+            await expect(memberChat.getByRole('button', { name: /Workspace templates/ })).toBeVisible();
+            const switched = await member.request.post('/api/workspaces/active', { headers, data: { id: owner.workspace.id } });
+            expect(switched.ok(), await switched.text()).toBe(true);
+            expect((await (await member.request.get('/api/auth/session')).json()).session)
+                .toMatchObject({ role: 'editor', workspace: { id: owner.workspace.id } });
+            await openTools();
+            await expect(memberChat.getByRole('button', { name: /Workspace templates/ })).toHaveCount(0);
         } finally {
+            await member.close();
             await admin.close();
         }
         await page.goto('/chat');
@@ -973,15 +1007,25 @@ if (process.env.OR3_WORKSPACE_CLOUD_E2E === 'true') {
             expect(halfMade).toBeTruthy();
             const deleted = await page.request.delete('/api/workspaces/' + halfMade, { headers, data: {} });
             expect(deleted.ok(), await deleted.text()).toBe(true);
-            const abandoned = await page.request.post('/api/workspace-templates/use', restart);
-            expect(abandoned.status(), await abandoned.text()).toBe(409);
-            expect((await abandoned.json()).data).toMatchObject({ code: 'TEMPLATE_SETUP_BUSY' });
-            const restarted = await page.request.post('/api/workspace-templates/use', restart);
-            expect(restarted.ok(), await restarted.text()).toBe(true);
-            const fresh = await restarted.json();
+            const resumedAfterDeletion = await page.context().newPage();
+            let fresh: { target: string; requestId: string };
+            try {
+                const applied = resumedAfterDeletion.waitForResponse(response => response.url().endsWith('/api/workspace-templates/use')
+                    && response.request().postDataJSON()?.action === 'create');
+                await resumedAfterDeletion.goto('/chat');
+                const response = await applied;
+                expect(response.ok(), await response.text()).toBe(true);
+                fresh = await response.json();
+                await expect.poll(async () => (await (await page.request.get('/api/auth/session')).json()).session.workspace.id)
+                    .toBe(fresh.target);
+            } finally { await resumedAfterDeletion.close(); }
+            expect(fresh).toMatchObject({ requestId: restart.data.requestId });
             expect(fresh.target).not.toBe(halfMade);
             expect((await page.request.get('/api/workspace-templates/pending')).status()).toBe(204);
-            expect(await workspaceIds()).toContain(fresh.target);
+            const repeatedRecovery = await page.request.post('/api/workspace-templates/use', restart);
+            expect(repeatedRecovery.ok(), await repeatedRecovery.text()).toBe(true);
+            expect(await repeatedRecovery.json()).toMatchObject(fresh);
+            expect((await workspaceIds()).filter(id => !known.includes(id))).toEqual([fresh.target]);
             expect((await page.request.delete('/api/workspaces/' + fresh.target, { headers, data: {} })).ok()).toBe(true);
             const managementHeaders = { ...headers, 'x-or3-admin-intent': 'admin' };
             const moderation = '/api/admin/workspaces/' + owner.workspace.id + '/template-sharing';

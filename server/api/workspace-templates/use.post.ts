@@ -6,7 +6,7 @@ import { requireWorkspaceSession, resolveTargetWorkspaceSession, resolveWorkspac
 import { requireCan } from '../../auth/can';
 import { eventForWorkspace, invalidateSharedSessionCacheForIdentity } from '../../auth/session';
 import { parseRecord, published, templateStore } from '../../workspace-templates/store';
-import { beginSetup, claimSetup, pendingSetups, setupBusy, useKey, type SetupRecord } from '../../workspace-templates/setup';
+import { beginSetup, claimSetup, pendingSetups, useKey, type SetupRecord } from '../../workspace-templates/setup';
 import { requireCloudMutation } from '../../utils/security/cloud-mutation';
 import { readLimitedJsonBody } from '../../utils/security/limited-json-body';
 import { applyTemplate } from '../../workspace-templates/apply';
@@ -43,15 +43,15 @@ export default defineEventHandler(async (event) => {
     }
     const claim = await claimSetup(event, user, id);
     try {
-        const { record, snapshot } = claim;
+        const { record } = claim;
+        let { snapshot } = claim;
         if (record.slug !== slug) throw createError({ statusCode: 409, statusMessage: 'Reopen the link you started workspace setup from.' });
         const store = resolveWorkspaceStore(event);
         const memberships = await store.listUserWorkspaces(user);
         let target = record.target;
-        // A deleted target would fail every retry and block this template for the account.
         if (target && !record.complete && !memberships.some(m => m.id === target && m.role === 'owner')) {
-            await claim.abandon();
-            setupBusy();
+            snapshot = await claim.restart();
+            target = record.target;
         }
         if (!target) {
             if (!snapshot) throw createError({ statusCode: 500 });
