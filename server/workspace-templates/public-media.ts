@@ -55,7 +55,7 @@ export async function prepareMedia(page: TemplatePage, previous: PublicationReco
     const staged: MediaRef[] = [];
     try {
         for (const [digest, { bytes, mime }] of uploads) {
-            const ref = { id: await mediaStorage().put(bytes, mime), mime };
+            const ref = { id: await mediaStorage().put(bytes, mime), mime, sizeBytes: bytes.byteLength };
             staged.push(ref);
             media[digest] = ref;
         }

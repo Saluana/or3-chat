@@ -722,8 +722,10 @@ if (process.env.OR3_WORKSPACE_CLOUD_E2E === 'true') {
             expect(surface[3]).toBe(255);
             await expect(phone.locator('article h1')).toHaveCSS('text-align', 'center');
             await expect(phone.locator('article h1')).toHaveCSS('font-family', /Template Editorial/);
-            await phone.evaluate(() => document.fonts.ready.then(() => undefined));
-            expect(await phone.evaluate(() => document.fonts.check('600 24px "Template Editorial"'))).toBe(true);
+            await expect.poll(() => phone.evaluate(async () => {
+                const faces = await document.fonts.load('600 24px "Template Editorial"');
+                return faces.some(face => face.status === 'loaded');
+            })).toBe(true);
             await info.attach('published-example-chat-mobile', { body: await phone.locator('article').screenshot(), contentType: 'image/png' });
         } finally { await phone.close(); }
         const connector = await page.request.post('/api/connectors', {

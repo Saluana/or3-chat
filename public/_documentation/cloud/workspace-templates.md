@@ -18,6 +18,6 @@ Owners signed in to the site admin dashboard can publish official short links su
 
 If another tab publishes, updates, or unpublishes the template while you have it open, reload the page to review the latest version before trying again. The publish and unpublish APIs require the `revision` from the editor response or the most recent successful mutation. Use `null` to publish a workspace’s first template.
 
-The sync provider keeps the publication, moderation decisions and unfinished setup. The storage provider holds the published images. Each image has a versioned URL. Browsers can reuse it after revalidation, and unpublishing or blocking the link takes effect on the next request.
+The sync provider keeps the publication, moderation decisions and unfinished setup. The storage provider holds the published images. Each image has a versioned URL. Browsers can reuse it after revalidation, and unpublishing or blocking the link takes effect on the next request. With SQLite and S3, a full S3 backup copies images from both live publications and saved unpublished pages. Restore puts the image bytes back in the configured bucket and verifies them against the hashes in the publication.
 
 Starting signup saves the selected link for 30 minutes in an HTTP-only cookie. The most recent selection in the browser wins. Registration and team invitations follow the configured sign-in provider and site policy. After an interruption, the next signed-in app visit resumes the confirmed setup for that account.

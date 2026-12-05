@@ -166,7 +166,7 @@ export async function checkRemoteTarget(directory: string, image: ImageIdentity,
 }
 
 export function isSupportedS3BackupVersion(version: unknown) {
-  return version === '0.0.15' || version === '0.0.16';
+  return version === '0.0.15' || version === '0.0.16' || version === '0.0.17';
 }
 
 function assertSummary(summary: Summary) {

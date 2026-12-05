@@ -20,7 +20,7 @@ export interface TemplateUse {
     signup: boolean;
     warnings?: string[];
 }
-export interface MediaRef { id: string; mime: string }
+export interface MediaRef { id: string; mime: string; sizeBytes: number }
 export interface PublicationRecord {
     slug: string;
     live: boolean;
