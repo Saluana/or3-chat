@@ -77,6 +77,10 @@ watch(picker, (category, previous) => {
     subpage.value = category
         ? {
               title: rowLabel(category),
+              ...(category === 'plugins' && {
+                  description: 'Choose which plugins and built-in tools are included in this template.',
+                  scrollInside: true,
+              }),
               back: () => {
                   picker.value = null;
               },
@@ -762,7 +766,13 @@ async function unpublish() {
 </script>
 <template>
     <!-- Sticky action bars own the bottom edge, so it stays one height when scrolled to the end. -->
-    <div :class="chatDraftId ? 'flex flex-col gap-2' : 'dashboard-page-frame flex flex-col gap-6'" :style="ready && !chatDraftId ? { paddingBottom: 0 } : undefined">
+    <div
+        :class="[
+            chatDraftId ? 'flex flex-col gap-2' : 'dashboard-page-frame flex flex-col gap-6',
+            { 'min-h-0 flex-1': picker === 'plugins' && !chatDraftId },
+        ]"
+        :style="ready && !chatDraftId ? { paddingBottom: 0 } : undefined"
+    >
         <DefineLink>
             <!-- The address prefix and fixed ending frame the editable slug. -->
             <div

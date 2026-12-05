@@ -233,18 +233,21 @@ if (process.env.OR3_WORKSPACE_CLOUD_E2E === 'true') {
         await page.getByRole('button', { name: /^Plugins & tools/ }).click();
         const toolSearch = page.getByRole('textbox', { name: 'Search plugins and tools' });
         await toolSearch.fill('missing tool');
-        await expect(page.getByText('No matching items.')).toBeVisible();
+        await expect(page.getByText('No matching plugins or tools.')).toBeVisible();
         await toolSearch.fill('');
-        await expect(page.getByRole('checkbox', { name: /Legacy V1 Sample/ })).toBeChecked();
-        const builtIn = page.getByRole('button', { name: /tools? in Built-in tools$/ });
+        const plugin = page.getByRole('switch', { name: /Legacy V1 Sample/ });
+        await expect(plugin).toBeChecked();
+        const filters = page.getByRole('navigation', { name: 'Plugin and tool categories' });
+        await filters.getByRole('button', { name: 'Built-in', exact: true }).click();
+        await expect(plugin).toHaveCount(0);
+        await filters.getByRole('button', { name: 'All', exact: true }).click();
+        await expect(plugin).toBeChecked();
+        const builtIn = page.getByRole('button', { name: 'Tools in Built-in tools', exact: true });
         await expect(builtIn).toHaveAttribute('aria-expanded', 'false');
         await builtIn.click();
-        await expect(page.getByRole('list', { name: 'Built-in tools tools' }).getByRole('checkbox').first()).toBeVisible();
-        // The picker reuses the plugin library: categories beside the list, a menu on phones.
-        await expect(page.getByRole('navigation', { name: 'Plugin and tool categories' })
-            .getByRole('button', { name: 'Built-in tools' })).toBeVisible();
+        await expect(page.getByRole('list', { name: 'Built-in tools contents' }).getByRole('checkbox').first()).toBeVisible();
         await captureTemplateScreens(page, 'b-plugins-tools-picker', async () => {
-            if (page.viewportSize()!.width < 640) await expect(page.getByRole('button', { name: 'Plugin and tool category' })).toBeVisible();
+            await expect(page.getByRole('button', { name: 'Done', exact: true })).toBeInViewport();
         });
         await page.getByRole('button', { name: 'Done', exact: true }).click();
         // One screen: the page preview beside what's included, the public link and the publishing action.

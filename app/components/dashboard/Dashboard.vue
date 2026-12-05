@@ -45,7 +45,7 @@
                 </aside>
 
                 <section class="dashboard-main">
-                    <header id="dashboard-page-header" :class="{ 'dashboard-page-header--template': isTemplatePublisher }">
+                    <header id="dashboard-page-header" :class="{ 'dashboard-page-header--template': isTemplatePublisher, 'dashboard-page-header--compact': subpage?.scrollInside }">
                         <div class="dashboard-header-text">
                             <button
                                 v-if="backTarget"
@@ -72,6 +72,7 @@
                                 </h2>
                                 <div v-if="isTemplatePublisher" ref="templateHeader" class="dashboard-template-header" />
                             </div>
+                            <p v-if="subpage?.description" class="text-[13px] text-muted">{{ subpage.description }}</p>
                         </div>
                         <UButton
                             :icon="hoistedUiCloseIcon"
@@ -79,6 +80,7 @@
                             variant="ghost"
                             square
                             class="dashboard-close-button"
+                            :class="{ 'dashboard-close-button--compact': subpage?.scrollInside }"
                             data-slot="close"
                             aria-label="Close dashboard"
                             @click="open = false"
@@ -162,7 +164,8 @@
                     >
                         <div
                             id="dashboard-page-content"
-                            class="dashboard-page-scroll or3-view-stack flex-1 min-h-0 min-w-0 max-w-full overflow-y-auto overflow-x-hidden"
+                            class="dashboard-page-scroll or3-view-stack flex-1 min-h-0 min-w-0 max-w-full overflow-x-hidden"
+                            :class="subpage?.scrollInside ? 'flex flex-col overflow-hidden' : 'overflow-y-auto'"
                         >
                             <Transition name="or3-reveal" @before-leave="makeLeavingInert">
                             <component
@@ -584,6 +587,26 @@ const landingPageButtonProps = computed(() => {
 .dashboard-close-button {
     flex-shrink: 0;
     margin-inline-end: -8px;
+}
+
+.dashboard-page-header--compact .dashboard-header-text {
+    min-height: auto;
+}
+
+.dashboard-page-header--compact .dashboard-shell-title {
+    font-size: 22px;
+}
+
+.dashboard-close-button--compact {
+    width: 32px;
+    height: 32px;
+    justify-content: center;
+    border-radius: 999px;
+}
+
+.dashboard-close-button--compact :deep([data-slot='leadingIcon']) {
+    width: 16px;
+    height: 16px;
 }
 
 .dashboard-error {

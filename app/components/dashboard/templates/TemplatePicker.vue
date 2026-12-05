@@ -5,6 +5,7 @@ import { labels } from '~~/shared/workspace-templates/schema';
 import type { ThemePlugin } from '~/theme/_shared/types';
 import ColorPalettePreview from '../theme/ColorPalettePreview.vue';
 import DashboardListRow from '../DashboardListRow.vue';
+import TemplatePickerSearch from './TemplatePickerSearch.vue';
 import { appearanceStyle } from './template-inventory';
 
 const props = defineProps<{
@@ -20,11 +21,6 @@ const draft = ref([...props.selected]),
     filter = ref('all');
 const mode = ref<'light' | 'dark'>('light');
 watch(draft, (ids) => emit('change', ids), { flush: 'sync' });
-const orders = [
-    { label: 'A–Z', value: 'az' },
-    { label: 'Z–A', value: 'za' },
-    { label: 'Selected first', value: 'selected' },
-];
 const visible = computed(() => {
     const needle = search.value.trim().toLowerCase();
     return props.items
@@ -113,22 +109,11 @@ const filtered = computed(() => search.value.trim() !== '' || filter.value !== '
         </div>
         <template v-else>
             <div class="flex flex-col gap-3">
-                <div class="flex gap-2">
-                    <UInput
-                        v-model="search"
-                        class="min-w-0 flex-1"
-                        icon="i-lucide-search"
-                        :placeholder="'Search ' + noun"
-                        :aria-label="'Search ' + noun"
-                    />
-                    <USelect
-                        v-model="order"
-                        :items="orders"
-                        icon="i-lucide-arrow-up-down"
-                        class="w-44 shrink-0"
-                        aria-label="Sort items"
-                    />
-                </div>
+                <TemplatePickerSearch
+                    v-model:search="search"
+                    v-model:order="order"
+                    :label="'Search ' + noun"
+                />
                 <div class="flex flex-wrap items-center justify-between gap-2">
                     <UTabs
                         v-model="filter"
@@ -155,12 +140,15 @@ const filtered = computed(() => search.value.trim() !== '' || filter.value !== '
                     v-for="item in visible"
                     :key="item.id"
                     class="dashboard-list-row template-option"
-                    :class="{ 'template-option--checked': draft.includes(item.id) }"
+                    :class="{
+                        'template-option--checked': draft.includes(item.id),
+                        'template-option--name-only': category === 'connectors' && !item.description,
+                    }"
                 >
                     <UCheckbox
                         :ui="{ base: 'app-modal-row-target' }"
                         :model-value="draft.includes(item.id)"
-                        class="mt-0.5 self-start"
+                        class="template-option-checkbox mt-0.5 self-start"
                         @update:model-value="toggle(item.id)"
                     />
                     <span class="dashboard-list-text">
@@ -208,6 +196,15 @@ const filtered = computed(() => search.value.trim() !== '' || filter.value !== '
 .template-option {
     align-items: flex-start;
     cursor: pointer;
+}
+
+.template-option--name-only {
+    align-items: center;
+}
+
+.template-option--name-only .template-option-checkbox {
+    align-self: center;
+    margin-top: 0;
 }
 
 .template-option:hover {

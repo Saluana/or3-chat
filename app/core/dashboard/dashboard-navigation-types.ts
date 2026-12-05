@@ -37,6 +37,8 @@ export interface UseDashboardNavigationOptions {
  */
 export interface DashboardSubpage {
     title: string;
+    description?: string;
+    scrollInside?: boolean;
     back: () => void;
 }
 
