@@ -419,6 +419,23 @@ test("lazy cards mount during scrolling without rerunning their tools", async ({
     ).length,
   });
 });
+test("portable result cards restore saved previews within their original call and workspace", async ({
+  page,
+}) => {
+  await open(page, "portable-results");
+  const verifyPreviews = async () => {
+    await expect(page.getByText("#AABBCC", { exact: true })).toHaveCount(1);
+    await expect(page.getByText("Preview unavailable.", { exact: true })).toHaveCount(1);
+    const image = page.getByRole("img", { name: "portable-result.png", exact: true });
+    await expect(image).toHaveCount(1);
+    await expect(image).toBeVisible();
+    await expect(image).toHaveJSProperty("naturalWidth", 1);
+    await expect(page.getByText("Image unavailable.", { exact: true })).toBeVisible();
+  };
+  await verifyPreviews();
+  await page.reload();
+  await verifyPreviews();
+});
 test("verified frame mounts, resizes and receives live theme changes", async ({
   page,
 }) => {
