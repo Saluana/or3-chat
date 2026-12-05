@@ -245,6 +245,28 @@ export function getProviderSlug(model: Pick<OpenRouterModel, 'id'>): string {
     return (idx === -1 ? id : id.slice(0, idx)).toLowerCase();
 }
 
+const companyNames: Record<string, string> = {
+    'aion-labs': 'Aion Labs',
+    'bytedance-seed': 'ByteDance Seed',
+    cognitivecomputations: 'Cognitive Computations',
+    'ibm-granite': 'IBM Granite',
+    inclusionai: 'inclusionAI',
+    'inference-net': 'Inference.net',
+    kt: 'KT',
+    'particle-ai': 'Particle AI',
+    'prism-ml': 'PrismML',
+    radixark: 'RadixArk',
+    rekaai: 'Reka AI',
+    ricursiveai: 'Ricursive AI',
+    sao10k: 'Sao10K',
+    scaledown: 'ScaleDown',
+    stepfun: 'StepFun',
+    thedrummer: 'TheDrummer',
+    thinkingmachines: 'Thinking Machines',
+    tngtech: 'TNG Technology Consulting',
+    typesafe: 'TypeSafe',
+};
+
 function prettifySlug(slug: string): string {
     return slug
         .split(/[-_]/)
@@ -259,7 +281,7 @@ export function getProviderInfo(slug: string): ProviderInfo {
     if (hit) return hit;
     return {
         slug,
-        name: prettifySlug(slug) || 'Unknown',
+        name: companyNames[slug] ?? (prettifySlug(slug) || 'Unknown'),
         icon: undefined,
         color: null,
         monogram: (slug.charAt(0) || '?').toUpperCase(),

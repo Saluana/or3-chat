@@ -1,7 +1,7 @@
 import { defineEventHandler, getQuery } from 'h3';
 import { requireAdminApiContext } from '../../../admin/api';
 import { resolveAdminWorkspaceTarget } from '../../../admin/workspace-target';
-import { readWorkspaceModels } from '../../../utils/chat/workspace-models';
+import { readAdminWorkspaceModels } from '../../../utils/chat/workspace-models';
 import { setNoCacheHeaders } from '../../../utils/headers';
 
 export default defineEventHandler(async event => {
@@ -9,5 +9,5 @@ export default defineEventHandler(async event => {
     const context = await requireAdminApiContext(event, { ownerOnly: true, allowWorkspaceAdmin: true });
     const query = getQuery(event);
     const workspaceId = resolveAdminWorkspaceTarget(context, typeof query.workspaceId === 'string' ? query.workspaceId : undefined);
-    return { workspaceId, policy: await readWorkspaceModels(event, workspaceId) };
+    return { workspaceId, policy: await readAdminWorkspaceModels(event, workspaceId) };
 });

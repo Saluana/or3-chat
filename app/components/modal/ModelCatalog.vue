@@ -213,6 +213,7 @@
                                         <div class="pb-2">
                                             <ModelCatalogCard
                                                 :model="m"
+                                                :nickname="modelNickname(workspaceModels.policy.value.nicknames, m.id)"
                                                 :selected="selectedId === m.id"
                                                 :favorite="isFavorite(m)"
                                                 @select="onSelectModel(m)"
@@ -273,6 +274,7 @@
                     <div v-if="selectedModel" class="p-5">
                         <ModelCatalogDetail
                             :model="selectedModel"
+                            :nickname="modelNickname(workspaceModels.policy.value.nicknames, selectedModel.id)"
                             :favorite="isFavorite(selectedModel)"
                             @toggle-favorite="toggleFavorite(selectedModel)"
                             @use="useSelectedModel(selectedModel)"
@@ -316,6 +318,7 @@
         <ModelCatalogDetail
             v-if="selectedModel"
             :model="selectedModel"
+            :nickname="modelNickname(workspaceModels.policy.value.nicknames, selectedModel.id)"
             :favorite="isFavorite(selectedModel)"
             @toggle-favorite="toggleFavorite(selectedModel)"
             @use="useSelectedModel(selectedModel)"
@@ -325,7 +328,7 @@
 
 <script setup lang="ts">
 import { modelIdentity } from '~~/shared/ai/model-catalog';
-import { isModelHidden } from '~~/shared/ai/workspace-models';
+import { isModelHidden, modelNickname } from '~~/shared/ai/workspace-models';
 import { useWorkspaceModels } from '~/composables/chat/useWorkspaceModels';
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch, nextTick } from 'vue';
 import { useMediaQuery } from '@vueuse/core';
@@ -512,17 +515,18 @@ const {
     addFavoriteModel,
     removeFavoriteModel,
 } = useModelStore();
+const workspaceModels = useWorkspaceModels();
 const {
     query: searchQuery,
     results: searchResults,
     ready: searchReady,
-} = useModelSearch(modelCatalog);
+} = useModelSearch(modelCatalog, computed(() => workspaceModels.policy.value.nicknames));
 
 // ---------------------------------------------------------------------------
 // Filter / sort state
 // ---------------------------------------------------------------------------
 
-const workspaceModels = useWorkspaceModels();
+
 const policyError = ref('');
 const scope = ref<CatalogScope>('all');
 const selectedProvider = ref<string | null>(null);

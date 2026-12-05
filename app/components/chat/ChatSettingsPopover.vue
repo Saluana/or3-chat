@@ -545,6 +545,8 @@ import { useChatToolPreferences } from '~/composables/chat/useChatToolPreference
 import { useThemeOverrides } from '~/composables/useThemeResolver';
 import { OPENROUTER_OPTION_DESCRIPTORS } from '~~/shared/openrouter/model-variants';
 import type { ModelOptionDescriptor } from '~~/shared/ai/types';
+import { modelNickname } from '~~/shared/ai/workspace-models';
+import { useWorkspaceModels } from '~/composables/chat/useWorkspaceModels';
 import { modelIdentity } from '~~/shared/ai/model-catalog';
 import { formatModelName, getProviderSlug } from '~/utils/modelCatalog';
 import { useModelStore } from '~/composables/chat/useModelStore';
@@ -991,9 +993,12 @@ const closeButtonProps = computed(() => {
 const { catalog, recordRecentModel } = useModelStore();
 const modelLabelId = useId();
 const promptLabelId = useId();
+const { policy: workspacePolicy } = useWorkspaceModels();
 const selectedModelLabel = computed(() => {
     const model = catalog.value.find(row => row.id === selectedModel.value || row.canonical_slug === selectedModel.value);
     if (!selectedModel.value) return 'Choose a model';
+    const nickname = modelNickname(workspacePolicy.value.nicknames, model?.id ?? selectedModel.value);
+    if (nickname) return nickname;
     return `${formatModelName(model?.name || selectedModel.value.split('/').at(-1) || selectedModel.value)} · ${modelIdentity({ id: selectedModel.value }).platformName}`;
 });
 

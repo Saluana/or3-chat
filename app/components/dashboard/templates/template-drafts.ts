@@ -1,8 +1,10 @@
+import type { WorkspaceModelChoices } from '~~/shared/ai/workspace-models';
 import type { TemplatePage } from '~~/shared/workspace-templates/schema';
 import type { TemplateSelections } from './template-inventory';
 
 export interface TemplateDraftSettings {
     chosen: TemplateSelections;
+    models?: WorkspaceModelChoices;
     slug: string;
     slugEdited?: boolean;
 }

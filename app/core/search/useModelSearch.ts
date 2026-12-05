@@ -1,4 +1,5 @@
 import { policyNumber } from '../../../shared/config/operator-policy';
+import { modelNickname, type WorkspaceModelChoices } from '~~/shared/ai/workspace-models';
 import { modelSearchText } from '~/utils/modelCatalog';
 /**
  * @module app/core/search/useModelSearch
@@ -92,7 +93,7 @@ async function buildIndex(
  * - Client-only indexing
  * - Index and search lifetimes belong to the calling catalog
  */
-export function useModelSearch(models: Ref<OpenRouterModel[]>) {
+export function useModelSearch(models: Ref<OpenRouterModel[]>, nicknames?: Ref<WorkspaceModelChoices['nicknames']>) {
     const query = ref('');
     const results = ref<OpenRouterModel[]>([]);
     const ready = ref(false);
@@ -137,7 +138,7 @@ export function useModelSearch(models: Ref<OpenRouterModel[]>) {
         const limit = policyNumber('workspaceDefaults.search.modelSearchPageSize', 100);
         const matches: OpenRouterModel[] = [];
         for (const model of models.value) {
-            const text = modelSearchText(model);
+            const text = [modelSearchText(model), modelNickname(nicknames?.value, model.id)?.toLowerCase()].join(' ');
             if (terms.every(term => text.includes(term))) matches.push(model);
             if (matches.length >= limit) break;
         }
@@ -161,7 +162,7 @@ export function useModelSearch(models: Ref<OpenRouterModel[]>) {
         // are optional, so "gpt-6 luna" lists GPT-6 Luna before GPT-6 Luna Pro.
         const nameRank = (model: OpenRouterModel) => {
             let rank = 3;
-            for (const value of [model.id, model.canonical_slug ?? '', model.name]) {
+            for (const value of [model.id, model.canonical_slug ?? '', model.name, modelNickname(nicknames?.value, model.id) ?? '']) {
                 for (const form of [value, value.slice(value.lastIndexOf('/') + 1), value.slice(value.indexOf(': ') + 1)]) {
                     const name = normalizeName(form);
                     if (name === nameQuery) return 0;
@@ -211,7 +212,7 @@ export function useModelSearch(models: Ref<OpenRouterModel[]>) {
         }
     }
 
-    watch(models, () => {
+    watch([models, () => nicknames?.value], () => {
         const token = ++lastQueryToken;
         void runSearch(token);
     }, { immediate: true });

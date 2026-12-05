@@ -15,6 +15,7 @@ import ModelCatalogProviderLogo from './ModelCatalogProviderLogo.vue';
 
 const props = defineProps<{
     model: OpenRouterModel;
+    nickname?: string;
     selected: boolean;
     favorite: boolean;
 }>();
@@ -49,12 +50,12 @@ const starFilledIcon = useIcon('catalog.star.filled');
     >
         <ModelCatalogProviderLogo :slug="provider.slug" :size="36" tile />
 
-        <button type="button" class="min-w-0 flex-1 text-left rounded focus-visible:outline focus-visible:outline-[var(--md-primary)]" :aria-label="`Details for ${formatModelName(model.name)}`" :aria-current="selected ? 'true' : undefined" @click.stop="emit('select')">
+        <button type="button" class="min-w-0 flex-1 text-left rounded focus-visible:outline focus-visible:outline-[var(--md-primary)]" :aria-label="`Details for ${(nickname || formatModelName(model.name))}`" :aria-current="selected ? 'true' : undefined" @click.stop="emit('select')">
             <div class="flex items-start gap-1.5 sm:items-center">
                 <span
                     class="font-medium text-sm min-w-0 max-sm:line-clamp-2 sm:truncate break-words text-[var(--md-on-surface)]"
                     :title="model.name"
-                    >{{ formatModelName(model.name) }}</span
+                    >{{ (nickname || formatModelName(model.name)) }}</span
                 >
                 <UBadge
                     v-for="badge in badges"
@@ -69,7 +70,7 @@ const starFilledIcon = useIcon('catalog.star.filled');
             <div
                 class="text-xs text-[var(--md-on-surface-variant)] truncate mt-0.5"
             >
-                {{ identity.platformName }}
+                <template v-if="nickname">{{ formatModelName(model.name) }} · </template>{{ identity.platformName }}
                 <span class="opacity-60">·</span>
                 {{ formatTokenCount(contextLength) }} context
             </div>

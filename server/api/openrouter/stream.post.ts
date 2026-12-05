@@ -169,8 +169,13 @@ export default defineEventHandler(async (event) => {
     if (backgroundRequested) await requireNotPaused(event, 'jobs');
     if (backgroundRequested && modelSession) await requireCloudAccess(event, modelSession, 'background');
     if (backgroundRequested && modelSession) await requireBackgroundAdmission(event, modelSession);
-    if (modelSession?.authenticated && modelSession.workspace?.id && typeof body.model === 'string')
+    if (modelSession?.authenticated && modelSession.workspace?.id) {
+        if (typeof body.model !== 'string' || !body.model.trim()) {
+            setResponseStatus(event, 400);
+            return { error: 'Choose a chat model.' };
+        }
         await requireWorkspaceModel(event, modelSession.workspace.id, body.model);
+    }
     const selected = await resolveChatCredential(event, body.model, await getSession());
     // Credential guidance names the router that owns the selected model.
     const router = isOpenAiModel(body.model) ? 'openai' as const : undefined;

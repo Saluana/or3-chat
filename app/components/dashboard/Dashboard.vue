@@ -45,7 +45,7 @@
                 </aside>
 
                 <section class="dashboard-main">
-                    <header id="dashboard-page-header" :class="{ 'dashboard-page-header--template': isTemplatePublisher, 'dashboard-page-header--compact': subpage?.scrollInside }">
+                    <header id="dashboard-page-header" :class="{ 'is-scrolled': pageScrolled, 'dashboard-page-header--template': isTemplatePublisher, 'dashboard-page-header--compact': subpage?.scrollInside }">
                         <div class="dashboard-header-text">
                             <button
                                 v-if="backTarget"
@@ -164,6 +164,7 @@
                     >
                         <div
                             id="dashboard-page-content"
+                            @scroll.passive="pageScrolled = ($event.currentTarget as HTMLElement).scrollTop > 0"
                             class="dashboard-page-scroll or3-view-stack flex-1 min-h-0 min-w-0 max-w-full overflow-x-hidden"
                             :class="subpage?.scrollInside ? 'flex flex-col overflow-hidden' : 'overflow-y-auto'"
                         >
@@ -228,6 +229,7 @@ const open = computed({
 
 provide('or3:dashboard:close', () => { open.value = false; });
 
+const pageScrolled = ref(false);
 const subpage = shallowRef<DashboardSubpage | null>(null);
 provide(DASHBOARD_SUBPAGE_KEY, subpage);
 const templateHeader = shallowRef<HTMLElement | null>(null);
@@ -340,6 +342,7 @@ watch(
 
 watch(() => [state.view, state.activePluginId, state.activePageId], () => {
     subpage.value = null;
+    pageScrolled.value = false;
 });
 
 // Navigating removes the control that was clicked. Keep keyboard focus in the
@@ -487,6 +490,12 @@ const landingPageButtonProps = computed(() => {
     justify-content: space-between;
     gap: 16px;
     padding: 28px var(--dashboard-gutter) 20px;
+}
+
+#dashboard-page-header { box-shadow: inset 0 -1px transparent; }
+.dashboard-main:has(.model-picker) #dashboard-page-header.is-scrolled { box-shadow: inset 0 -1px var(--ui-border); }
+@media (prefers-reduced-motion: no-preference) {
+    #dashboard-page-header { transition: box-shadow 140ms ease-out; }
 }
 
 .dashboard-header-text {

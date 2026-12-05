@@ -6,9 +6,10 @@
     >
         <USelectMenu
             id="model-select-menu"
-            :aria-label="`Current model: ${internalModel || 'Choose model'}`"
+            :aria-label="`Current model: ${items.find(item => item.value === internalModel)?.label || internalModel || 'Choose model'}`"
             v-model="internalModel"
             :items="items"
+            :filter-fields="['label', 'description', 'value']"
             :value-key="'value'"
             :disabled="loading"
             v-bind="selectMenuProps"
@@ -33,7 +34,7 @@
 
 <script setup lang="ts">
 import { useWorkspaceModels } from '~/composables/chat/useWorkspaceModels';
-import { isModelHidden } from '~~/shared/ai/workspace-models';
+import { isModelHidden, modelNickname } from '~~/shared/ai/workspace-models';
 import { formatModelName } from '~/utils/modelCatalog';
 import { modelIdentity } from '~~/shared/ai/model-catalog';
 import { computed, watch, ref } from 'vue';
@@ -145,10 +146,12 @@ const show = computed(
 const items = computed(() =>
     (favoriteModels.value || []).filter(model => !isModelHidden(policy.value, model.id))
         .map((m: OpenRouterModel) => {
-            const value = m.canonical_slug ?? m.id;
+            const value = policy.value.selection ? m.id : m.canonical_slug ?? m.id;
             if (!value) return null;
+            const nickname = modelNickname(policy.value.nicknames, m.id);
             return {
-                label: `${formatModelName(m.name)} · ${modelIdentity(m).platformName}`,
+                description: nickname ? formatModelName(m.name) : undefined,
+                label: nickname ?? `${formatModelName(m.name)} · ${modelIdentity(m).platformName}`,
                 value,
                 slug: providerSlugForModelId(value),
             };
@@ -160,6 +163,7 @@ const items = computed(() =>
                 label: string;
                 value: string;
                 slug: string;
+                description: string | undefined;
             } => Boolean(m)
         )
 );

@@ -60,13 +60,14 @@ function model(
     };
 }
 
-function mountModelSelection(onChange = vi.fn()) {
+function mountModelSelection(onChange = vi.fn(), isConnected?: (id: string) => boolean) {
     let selection!: ReturnType<typeof useChatModelSelection>;
     const wrapper = mount(
         defineComponent({
             setup() {
                 selection = useChatModelSelection({
                     threadId: () => undefined,
+                    isConnected,
                     onChange,
                 });
                 return () => h('div');
@@ -119,6 +120,21 @@ describe('useChatModelSelection', () => {
         await selection.useInheritedModel();
         await flushPromises();
         expect(selection.selectedModel.value).toBe('fixture/chat');
+        wrapper.unmount();
+    });
+
+    it('resolves a curated default against connected routes and new company models', async () => {
+        modelStore.policy!.value = { hidden: [], defaultModel: '@openai/unavailable', pinned: [],
+            selection: { platforms: ['openai'], makers: ['anthropic'], models: ['google/chosen'] } };
+        modelStore.catalog!.value = [
+            model({ id: 'google/another' }), model({ id: 'anthropic/new-release' }), model({ id: '@openai/unavailable' }),
+        ];
+        const { selection, wrapper } = mountModelSelection(vi.fn(), id => !id.startsWith('@openai/'));
+        await selection.useInheritedModel();
+        expect(selection.selectedModel.value).toBe('anthropic/new-release');
+        modelStore.catalog!.value = [model({ id: 'google/another' })];
+        await nextTick();
+        expect(selection.selectedModel.value).toBe('');
         wrapper.unmount();
     });
 

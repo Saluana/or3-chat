@@ -163,6 +163,7 @@
         <div v-if="detailModel" class="settings-page-body settings-page-detail">
             <ModelCatalogDetail
                 :model="detailModel"
+                :nickname="modelNickname(policy.nicknames, detailModel.id)"
                 :favorite="isFavorite(detailModel.id)"
                 @toggle-favorite="toggleFavorite(detailModel)"
                 @use="emit('select', detailModel.id)"
@@ -181,7 +182,7 @@ import { useModelStore } from '~/composables/chat/useModelStore';
 import { useWorkspaceModels } from '~/composables/chat/useWorkspaceModels';
 import { useIcon } from '~/composables/useIcon';
 import { useSettingsLibraryTheme } from '~/composables/chat/useSettingsLibraryTheme';
-import { isModelHidden } from '~~/shared/ai/workspace-models';
+import { isModelHidden, modelNickname } from '~~/shared/ai/workspace-models';
 import { modelIdentity } from '~~/shared/ai/model-catalog';
 import {
     formatModelName,
@@ -248,7 +249,7 @@ watch(
     },
     { immediate: true }
 );
-const { query, results } = useModelSearch(sourceModels);
+const { query, results } = useModelSearch(sourceModels, computed(() => policy.value.nicknames));
 
 /** Fetch completion, tracked apart from catalog length (which can stay empty). */
 const catalogStatus = ref<'loading' | 'ready' | 'unavailable'>('loading');
@@ -367,15 +368,18 @@ const CAPABILITY_LABELS: Array<[keyof ReturnType<typeof getCapabilities>, string
 ];
 
 function toRow(model: OpenRouterModel) {
+    const nickname = modelNickname(policy.value.nicknames, model.id);
+    const original = formatModelName(model.name || model.id);
     const capabilities = getCapabilities(model);
     const labels = CAPABILITY_LABELS.filter(([key]) => capabilities[key]).map(
         ([, label]) => label
     );
     return {
         id: model.id,
-        name: formatModelName(model.name || model.id),
+        name: nickname ?? original,
         // Names carry the maker; the platform shows which credential is billed.
-        subtitle: [modelIdentity(model).platformName, ...(labels.length ? labels : ['Text'])].join(' · '),
+        subtitle: nickname ? original + ' · ' + modelIdentity(model).platformName
+            : [modelIdentity(model).platformName, ...(labels.length ? labels : ['Text'])].join(' · '),
         slug: getProviderSlug(model),
         selected: isSelected(model),
         highlighted: model.id === highlightedId.value,
@@ -476,6 +480,8 @@ const highlightedFavorite = computed(
 );
 /** "Anthropic: Claude Sonnet 5.5" reads as "Claude Sonnet 5.5" in the button. */
 const highlightedName = computed(() => {
+    const nickname = modelNickname(policy.value.nicknames, highlightedModel.value?.id ?? '');
+    if (nickname) return nickname;
     const name = formatModelName(highlightedModel.value?.name || highlightedModel.value?.id || '');
     const colon = name.indexOf(': ');
     return colon > 0 ? name.slice(colon + 2) : name;

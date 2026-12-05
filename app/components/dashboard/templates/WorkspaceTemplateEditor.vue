@@ -27,6 +27,8 @@ import {
 import type { ThemePlugin } from '~/theme/_shared/types';
 import blankTheme from '~/theme/blank/theme';
 import TemplateShareDialog from './TemplateShareDialog.vue';
+import WorkspaceModelPicker from '../workspace/WorkspaceModelPicker.vue';
+import type { WorkspaceModelChoices } from '~~/shared/ai/workspace-models';
 import TemplatePicker from './TemplatePicker.vue';
 import TemplateToolPicker from './TemplateToolPicker.vue';
 import TemplateLanding from './TemplateLanding.vue';
@@ -59,16 +61,20 @@ const appearances = ref<Record<string, Appearance>>({});
 const toolOwners = shallowRef<ReadonlyMap<string, string | undefined>>(new Map());
 const pluginNames = shallowRef<Record<string, string>>({});
 const connectorNames = shallowRef<Record<string, string | undefined>>({});
-const picker = ref<Category | null>(null),
+const modelChoices = ref<WorkspaceModelChoices>({ pinned: [], defaultModel: null });
+const hiddenModels = ref<string[]>([]);
+type SetupCategory = Category | 'models';
+const picker = ref<SetupCategory | null>(null),
     error = ref(''),
     busy = ref(false),
     ready = ref(false);
 const subpage = inject(DASHBOARD_SUBPAGE_KEY, null);
 const templateHeader = inject(DASHBOARD_TEMPLATE_HEADER_KEY, null);
 // Plugins and their tools share one row and one picker.
-const setupRows = ['appearance', 'plugins', 'connectors', 'prompts'] as const;
-const includedRows = computed(() => setupRows.filter((c) => c === 'appearance' || chosen.value[c].length || (c === 'plugins' && chosen.value.tools.length)));
-function rowLabel(category: Category) {
+const setupRows = ['appearance', 'models', 'plugins', 'connectors', 'prompts'] as const;
+const includedRows = computed(() => setupRows.filter((c) => c === 'appearance' || c === 'models' || chosen.value[c].length || (c === 'plugins' && chosen.value.tools.length)));
+function rowLabel(category: SetupCategory) {
+    if (category === 'models') return 'Available models';
     return category === 'plugins' ? 'Plugins & tools' : labels[category];
 }
 watch(picker, (category, previous) => {
@@ -145,7 +151,7 @@ let disposed = false;
 const restoredDraft = ref(0);
 let draftTimer: ReturnType<typeof setTimeout> | undefined;
 function draftSettings(): TemplateDraftSettings {
-    return { chosen: copy(toRaw(chosen.value)), slug: slug.value, slugEdited: slugEdited.value };
+    return { chosen: copy(toRaw(chosen.value)), models: copy(toRaw(modelChoices.value)), slug: slug.value, slugEdited: slugEdited.value };
 }
 watch(() => page.value.title, (title) => {
     if (ready.value && publicationRevision.value === null && !slugEdited.value)
@@ -161,7 +167,7 @@ function flushDraft(force = false) {
         && JSON.stringify(settings) === savedSettings && !draftState.cardId;
     enqueueDraft(unchanged ? undefined : copy(toRaw(page.value)), settings);
 }
-watch([page, chosen, slug, slugEdited], () => {
+watch([page, chosen, modelChoices, slug, slugEdited], () => {
     if (!ready.value || !draftState) return;
     clearTimeout(draftTimer);
     draftTimer = setTimeout(flushDraft, 800);
@@ -171,6 +177,7 @@ function discardDraft() {
     page.value = JSON.parse(publishedJson);
     const settings = JSON.parse(savedSettings) as TemplateDraftSettings;
     chosen.value = settings.chosen;
+    if (settings.models) modelChoices.value = settings.models;
     slug.value = settings.slug;
     slugEdited.value = settings.slugEdited ?? false;
     restoredDraft.value = 0;
@@ -262,7 +269,7 @@ function pickerItems(category: Category): Choice[] {
         description: 'No longer available on this site',
     }))];
 }
-const currentPickerItems = computed(() => picker.value ? pickerItems(picker.value) : []);
+const currentPickerItems = computed(() => picker.value && picker.value !== 'models' ? pickerItems(picker.value) : []);
 function updateSelection(category: Category, ids: string[]) {
     chosen.value[category] = ids;
     if ((category === 'plugins' || category === 'connectors') && !unavailable.value[category].length)
@@ -313,7 +320,13 @@ function sentence(value: string) {
 function plural(n: number, word: string) {
     return `${n} ${word}${n === 1 ? '' : 's'}`;
 }
-function summary(c: Category) {
+function summary(c: SetupCategory) {
+    if (c === 'models') {
+        const s = modelChoices.value.selection;
+        return s ? [s.platforms.length && plural(s.platforms.length, 'service'),
+            s.makers.length && (s.makers.length === 1 ? '1 company' : s.makers.length + ' companies'),
+            s.models.length && plural(s.models.length, 'model')].filter(Boolean).join(' · ') : 'Full catalog';
+    }
     if (c === 'plugins') {
         if (!pickerItems('plugins').length) return 'None in this workspace';
         const names = availableItems('plugins').filter((i) => chosen.value.plugins.includes(i.id)).map((i) => i.label);
@@ -335,7 +348,8 @@ function summary(c: Category) {
     return names.length > 3 ? `${shown} and ${names.length - 3} more` : shown;
 }
 /** The short value at the end of a What's included row. */
-function setupValue(c: Category) {
+function setupValue(c: SetupCategory) {
+    if (c === 'models') return summary(c);
     if (c === 'appearance') return themeName.value ?? summary(c);
     if (c === 'plugins') {
         const tools = included.value.filter((i) => i.key.startsWith('tools/')).length;
@@ -346,7 +360,7 @@ function setupValue(c: Category) {
     return count ? String(count) : 'None';
 }
 const setupSummary = computed(() => setupRows.map((category) => {
-    const editable = pickerItems(category).length > 0;
+    const editable = category === 'models' || pickerItems(category).length > 0;
     const value = editable ? setupValue(category) : 'None';
     return { category, label: rowLabel(category), editable, value, muted: value === 'None' || value === 'Blank' };
 }));
@@ -406,6 +420,9 @@ watch(
             connectorNames.value = editor.previous?.connectorNames ?? {};
             publicationRevision.value = editor.previous?.revision ?? null;
             chosen.value = inventory.chosen;
+            const { hidden, ...choices } = editor.models;
+            hiddenModels.value = hidden;
+            modelChoices.value = editor.previous?.setup.models ?? choices;
             suggestHighlights = !editor.previous;
             publishedJson = JSON.stringify(loaded);
             suffix.value = editor.suffix;
@@ -416,6 +433,7 @@ watch(
             draftState = { key, cardId, revision: draftRevision(draft), queued: Promise.resolve() };
             if (draft?.settings) {
                 chosen.value = draft.settings.chosen;
+                if (draft.settings.models) modelChoices.value = draft.settings.models;
                 if (!editor.previous?.live) {
                     slugEdited.value = draft.settings.slugEdited ?? draft.settings.slug !== defaultSlug;
                     if (slugEdited.value)
@@ -681,6 +699,7 @@ async function publish() {
     busy.value = true;
     try {
         const setup: TemplateSetup = {
+            models: modelChoices.value,
             appearance: appearances.value[chosen.value.appearance[0]!]!,
             plugins: chosen.value.plugins,
             connectors: chosen.value.connectors,
@@ -959,6 +978,8 @@ async function unpublish() {
                     </div>
                 </div>
             </div>
+            <WorkspaceModelPicker v-else-if="picker === 'models'" :initial="modelChoices" :hidden="hiddenModels" action="Done"
+                @apply="modelChoices = $event; picker = null" />
             <TemplateToolPicker
                 v-else-if="picker === 'plugins'"
                 :catalogs="catalogs"
@@ -976,7 +997,7 @@ async function unpublish() {
                 :items="currentPickerItems"
                 :selected="chosen[picker].filter((id) => currentPickerItems.some((item) => item.id === id))"
                 :appearances="appearances"
-                @change="updateSelection(picker!, $event)"
+                @change="updateSelection(picker as Category, $event)"
                 @done="picker = null"
             />
             <div v-else class="template-publisher">
@@ -1340,7 +1361,8 @@ async function unpublish() {
  * The publisher: the real page preview beside what's included, the public link and
  * the one publishing action. It follows the dashboard's own width, not the window's.
  */
-.dashboard-page-frame:has(> .template-publisher) {
+.dashboard-page-frame:has(> .template-publisher),
+.dashboard-page-frame:has(> .model-picker) {
     min-height: 100%;
 }
 

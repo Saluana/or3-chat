@@ -20,6 +20,7 @@ import ModelCatalogProviderLogo from './ModelCatalogProviderLogo.vue';
 
 const props = defineProps<{
     model: OpenRouterModel;
+    nickname?: string;
     favorite: boolean;
 }>();
 
@@ -145,7 +146,7 @@ const rowValueClass =
                     <h3
                         class="font-semibold text-[15px] leading-tight text-[var(--md-on-surface)] break-words"
                     >
-                        {{ formatModelName(model.name) }}
+                        {{ (nickname || formatModelName(model.name)) }}
                     </h3>
                     <button
                         type="button"
@@ -173,7 +174,7 @@ const rowValueClass =
                 <div
                     class="text-[13px] text-[var(--md-on-surface-variant)] mt-0.5"
                 >
-                    {{ platform.platformName }}
+                    <template v-if="nickname">{{ formatModelName(model.name) }} · </template>{{ platform.platformName }}
                 </div>
                 <div v-if="badges.length" class="flex flex-wrap gap-1 mt-1.5">
                     <UBadge
@@ -320,7 +321,7 @@ const rowValueClass =
                     </div>
                 </template>
             </div>
-            <a v-if="platform.platform === 'openai'" :href="pricingUrl" target="_blank" rel="noopener noreferrer" class="block mt-2 text-xs text-[var(--md-primary)]">{{ platform.platformName }} pricing</a>
+            <a v-if="platform.platform === 'openai'" :href="pricingUrl" target="_blank" rel="noopener noreferrer" class="block mt-2 text-xs text-[var(--md-primary)]"><template v-if="nickname">{{ formatModelName(model.name) }} · </template>{{ platform.platformName }} pricing</a>
             <a
                 :href="modelUrl"
                 target="_blank"

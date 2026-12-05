@@ -18,6 +18,9 @@
             <p v-if="!online" role="status" class="text-xs text-(--md-on-surface-variant)">
                 Offline. Keep drafting here and reconnect for AI replies.
             </p>
+            <p v-if="unavailableModelMessage" role="status" class="text-xs text-muted">{{ unavailableModelMessage }}
+                <UButton size="xs" color="neutral" variant="link" @click="showModelCatalog = true">Choose model</UButton>
+            </p>
             <p v-if="failedAttachmentNames.length" role="alert" class="text-sm text-(--md-error)">
                 Attachments could not be saved: {{ failedAttachmentNames.join(', ') }}.
                 Remove and attach those files again.
@@ -258,7 +261,7 @@
                             v-bind="sendButtonProps"
                             @click="handleSendClick"
                             :disabled="
-                                modelCannotReadAttachments ||
+                                !!unavailableModelMessage || modelCannotReadAttachments ||
                                 sendBusy ||
                                 !!toolPolicyError ||
                                 viewOnly ||
@@ -636,6 +639,13 @@ const allowUserOverride = computed(
 const hasInstanceKey = computed(
     () => openRouterAvailability.value.hasInstanceKey
 );
+const workspaceModelPolicy = useWorkspaceModels().policy;
+const observeDirectOffer = ref(false);
+const { connection: openAiConnection } = useOpenAiKey(() => !!workspaceModelPolicy.value.selection || observeDirectOffer.value);
+function hasModelConnection(id: string) {
+    return Boolean(turnCredentialSource(id, { openRouter: openRouterAvailability.value, connected: connected.value,
+        apiKey: apiKey.value, openAi: openAiConnection.value }));
+}
 let componentDisposed = false;
 let editorBuild = 0;
 
@@ -932,8 +942,16 @@ const {
     chooseForThisChat,
 } = useChatModelSelection({
     threadId: () => props.threadId,
-    shouldFetchCatalog: () => Boolean(props.threadId || connected.value || apiKey.value || hasInstanceKey.value || chatSettingsOpen.value || showModelCatalog.value),
+    isConnected: hasModelConnection,
+    shouldFetchCatalog: () => Boolean(workspaceModelPolicy.value.selection || props.threadId || connected.value || apiKey.value || hasInstanceKey.value || chatSettingsOpen.value || showModelCatalog.value),
     onChange: (modelId) => emit('model-change', modelId),
+});
+
+const unavailableModelMessage = computed(() => {
+    if (!workspaceModelPolicy.value.selection) return '';
+    if (!selectedModel.value) return 'Connect a model service or ask the workspace owner to update Available models.';
+    if (isModelHidden(workspaceModelPolicy.value, selectedModel.value)) return 'Choose an available model for this chat.';
+    return '';
 });
 
 async function resetModel() {
@@ -1539,7 +1557,6 @@ const attachmentWarningMessage = computed(() => `${attachmentWarningTitle.value}
 const attachmentWarningButton = ref<InstanceType<typeof AttachmentCompatibilityPopover> | null>(null);
 const compatibilityConnectors = useChatConnectors({ threadId: () => props.threadId, draftId: () => promptOwnerId.value }, compatibilityTools);
 const projectToolSettings = useChatProjectToolSettings(() => props.threadId);
-const workspaceModelPolicy = useWorkspaceModels().policy;
 const selectedToolDefinitions = computed(() => contextTools.getEnabledDefinitions(
     { workspaceId: getActiveWorkspaceId(), threadId: props.threadId ?? null },
     compatibilityConnectors.preferences.value,
@@ -1607,7 +1624,7 @@ function findModelOffer(eligible: (modelId: string) => boolean) {
 const hasDirectOfferCandidate = computed(() =>
     (runtimeConfig.public.ssrAuthEnabled === true || isServerRouteAvailable())
     && Boolean(findModelOffer(isOpenAiModel)));
-const { connection: openAiConnection } = useOpenAiKey(() => hasDirectOfferCandidate.value);
+watch(hasDirectOfferCandidate, value => { observeDirectOffer.value = value; }, { immediate: true, flush: 'sync' });
 const offerCredentialFor = (modelId: string) => turnCredentialSource(modelId, {
     openRouter: openRouterAvailability.value, connected: connected.value, apiKey: apiKey.value,
     openAi: isOpenAiModel(modelId) && hasDirectOfferCandidate.value ? openAiConnection.value : undefined,
@@ -1686,6 +1703,7 @@ async function handleSend(decision: { inspectLossyRequest?: boolean; lossyConfir
 const performSend = async (decision: { inspectLossyRequest?: boolean; lossyConfirmation?: import('~/utils/chat/lossy-request').LossyRequestPreview }, explicitText?: string): Promise<SendResult> => {
     const independent = explicitText !== undefined;
     if (props.loading || toolPolicyPending.value) return { status: 'rejected', reason: 'busy' };
+    if (unavailableModelMessage.value) return { status: 'rejected', reason: 'unavailable', error: unavailableModelMessage.value };
     if (toolPolicyError.value) return { status: 'rejected', reason: 'unavailable', error: toolPolicyError.value };
     if (viewOnly.value) return { status: 'rejected', reason: 'unavailable' };
     if (!online.value) {

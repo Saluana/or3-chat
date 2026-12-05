@@ -1,0 +1,63 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue';
+import { useSessionContext } from '~/composables/auth/useSessionContext';
+import { useWorkspaceModels } from '~/composables/chat/useWorkspaceModels';
+import { CLOUD_MUTATION_INTENT } from '~~/shared/sync/types';
+import { WorkspaceModelChoicesSchema, type WorkspaceModelChoices, type WorkspaceModels } from '~~/shared/ai/workspace-models';
+import WorkspaceModelPicker from './WorkspaceModelPicker.vue';
+
+const session = useSessionContext().data;
+const workspaceId = computed(() => session.value?.session?.workspace?.id);
+const { load: refreshPolicy } = useWorkspaceModels();
+const initial = ref<WorkspaceModels>();
+const saving = ref(false);
+const error = ref('');
+const toast = useToast();
+let revision = 0;
+async function load() {
+    const current = ++revision;
+    initial.value = undefined;
+    error.value = '';
+    saving.value = false;
+    if (!workspaceId.value) return;
+    try {
+        const policy = await $fetch('/api/workspaces/models', { query: { workspaceId: workspaceId.value } });
+        if (current === revision) initial.value = policy;
+    } catch {
+        if (current === revision) error.value = 'Could not load workspace models.';
+    }
+}
+watch(workspaceId, load, { immediate: true });
+async function save(models: WorkspaceModelChoices) {
+    if (!workspaceId.value || saving.value) return;
+    const current = revision;
+    saving.value = true;
+    error.value = '';
+    try {
+        const submitted = WorkspaceModelChoicesSchema.parse(models);
+        await $fetch('/api/workspaces/models', { method: 'POST', headers: { 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT },
+            body: { workspaceId: workspaceId.value, models: submitted } });
+        if (current !== revision) return;
+        initial.value = { ...submitted, hidden: initial.value!.hidden };
+        await refreshPolicy({ force: true });
+        if (current === revision) toast.add({ title: 'Workspace models saved', color: 'success' });
+    } catch {
+        if (current === revision) error.value = 'Could not save or refresh workspace models. Try again.';
+    } finally { if (current === revision) saving.value = false; }
+}
+</script>
+
+<template>
+    <div class="dashboard-page-frame models-page">
+        <WorkspaceModelPicker v-if="initial" :key="workspaceId" :initial="initial" :hidden="initial.hidden" action="Save changes" :saving="saving" @apply="save" />
+        <p v-else-if="!error" class="dashboard-list-footnote" role="status">Loading models…</p>
+        <p v-if="error" role="alert" class="text-sm text-error">{{ error }}
+            <UButton v-if="!initial" variant="link" @click="load">Retry</UButton>
+        </p>
+    </div>
+</template>
+
+
+<style scoped>
+.dashboard-page-frame.models-page { width: 100%; min-height: 100%; padding-bottom: 0; }
+</style>

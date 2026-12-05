@@ -46,6 +46,7 @@ export function useChatModelSelection(options: {
     threadId: () => string | undefined;
     onChange: (modelId: string) => void;
     shouldFetchCatalog?: () => boolean;
+    isConnected?: (id: string) => boolean;
 }): {
     selectedModel: Ref<string>;
     modelVariant: Ref<OpenRouterModelVariant>;
@@ -114,6 +115,13 @@ export function useChatModelSelection(options: {
             settings.value.fixedModelId
             ? settings.value.fixedModelId
             : workspaceModels.policy.value.defaultModel ?? persistedModel.value ?? DEFAULT_CHAT_MODEL;
+        const policy = workspaceModels.policy.value;
+        if (policy.selection) {
+            const available = catalog.value.filter(model => isChatModel(model) && !isModelHidden(policy, model.id)
+                && (options.isConnected?.(model.id) ?? true));
+            return [preferred, policy.defaultModel, ...policy.pinned].find(id => available.some(model => model.id === id))
+                ?? available[0]?.id ?? '';
+        }
         return isModelHidden(workspaceModels.policy.value, preferred)
             ? workspaceModels.policy.value.defaultModel ?? catalog.value.find(model => isChatModel(model) && !isModelHidden(workspaceModels.policy.value, model.id))?.id ?? preferred
             : preferred;
@@ -314,7 +322,7 @@ export function useChatModelSelection(options: {
         [selectedModel, modelVariant],
         ([modelId, variant]) => {
             options.onChange(
-                appendModelVariant(stripThinkingSuffix(modelId), variant),
+                modelId ? appendModelVariant(stripThinkingSuffix(modelId), variant) : '',
             );
         },
         { immediate: true },

@@ -147,6 +147,175 @@ test.describe('OR3 Cloud Auth Integration', () => {
 // This profile intentionally has no personal credential vault. Use the
 // workspace controls, not the OpenRouter onboarding dialog, as readiness.
 if (process.env.OR3_WORKSPACE_CLOUD_E2E === 'true') {
+    test('workspace cloud profile curates models and copies them through a template', async ({ page }, info) => {
+        test.setTimeout(90_000);
+        const origin = new URL(info.project.use.baseURL!).origin;
+        const headers = { origin, 'x-or3-cloud-intent': 'mutation' };
+        const login = await page.request.post('/api/basic-auth/register', { headers, data: {
+            email: `models-${randomUUID()}@example.test`, password: 'WorkspaceModelTest123!', confirmPassword: 'WorkspaceModelTest123!',
+        } });
+        expect(login.ok(), await login.text()).toBe(true);
+        const owner = (await (await page.request.get('/api/auth/session')).json()).session;
+        // A public /api/v1/models snapshot can also drive the visual proof without live network calls.
+        const snapshot = process.env.OR3_MODEL_PICKER_CATALOG;
+        const catalog: { id: string; name: string; architecture?: { output_modalities?: string[] } }[] = snapshot
+            ? JSON.parse(await readFile(snapshot, 'utf8')).data.map((m: { id: string; name: string; architecture?: { output_modalities?: string[] } }) =>
+                ({ id: m.id, name: m.name, architecture: { output_modalities: m.architecture?.output_modalities } }))
+            : [
+            { id: 'anthropic/claude', name: 'Anthropic: Claude' },
+            { id: 'google/gemini', name: 'Google: Gemini' },
+            { id: 'google/another', name: 'Google: Another' },
+            { id: 'moonshotai/kimi', name: 'MoonshotAI: Kimi' },
+        ];
+        await page.route('**/api/openrouter/models', route => route.fulfill({ json: catalog }));
+        await page.goto('/chat');
+        await page.addLocatorHandler(page.getByRole('button', { name: 'Dismiss welcome', exact: true }), button => button.click());
+        await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
+        await page.locator('#dashboard-sidebar, #dashboard-plugin-grid').getByRole('button', { name: 'Workspaces', exact: true }).click();
+        await page.getByRole('button', { name: /^Available models/ }).click();
+        const save = page.getByRole('button', { name: 'Save changes' });
+        await expect(save).toBeDisabled();
+        const suffix = snapshot ? '-openrouter' : '';
+        const summary = page.getByRole('status', { name: 'Selection summary' });
+        await expect(summary).toContainText(/[1-9]\d* models/);
+        if (snapshot) await captureTemplateScreens(page, 'workspace-models-full' + suffix);
+        await page.getByRole('button', { name: 'Choose models', exact: true }).click();
+        const search = page.getByRole('searchbox', { name: 'Search companies or models' });
+        const companies = page.getByRole('list', { name: 'Companies and models' });
+        const companyRows = companies.getByRole('button', { name: /^Models by / });
+        if (snapshot) {
+            await expect(companyRows).toHaveCount(8);
+            const showAll = companies.getByRole('button', { name: /^Show all (\d+) companies$/ });
+            const total = Number((await showAll.innerText()).match(/\d+/)![0]);
+            await showAll.click();
+            await expect(companyRows).toHaveCount(total);
+            await expect(companies.getByRole('button', { name: 'Models by Cognitive Computations' })).toBeVisible();
+            await expect(companies.getByRole('button', { name: 'Models by ByteDance Seed' })).toBeVisible();
+            await companies.getByRole('button', { name: 'Show fewer companies' }).click();
+        }
+        await search.fill('xyz-no-model');
+        await expect(page.getByText('No models match “xyz-no-model”.')).toBeVisible();
+        await page.getByRole('button', { name: 'Clear search' }).click();
+        await page.getByRole('checkbox', { name: 'All Anthropic models' }).check();
+        const google = catalog.find(row => row.id.startsWith('google/gemini') && !row.id.includes(':'))!;
+        const modelName = google.name.replace(/^Google: /, '');
+        const kimi = catalog.find(row => row.id.startsWith('moonshotai/kimi'))!;
+        const kimiName = kimi.name.replace(/^MoonshotAI: /, '');
+        await search.fill('kimi');
+        await expect(companies.getByRole('button', { name: 'Models by Moonshot AI' })).toHaveAttribute('aria-expanded', 'true');
+        await expect(companies.locator('mark').filter({ hasText: /^kimi$/i }).first()).toBeVisible();
+        await page.getByRole('checkbox', { name: kimiName, exact: true }).check();
+        if (snapshot) await captureTemplateScreens(page, 'workspace-models-search' + suffix, async () => {
+            await page.locator('#dashboard-page-content').evaluate(el => el.scrollTo(0, 0));
+            await expect(search).toBeInViewport();
+        });
+        await search.fill(modelName);
+        await page.getByRole('checkbox', { name: modelName, exact: true }).check();
+        await expect(page.getByRole('checkbox', { name: 'All Google models' })).toHaveJSProperty('indeterminate', true);
+        const editName = page.getByRole('button', { name: 'Edit nickname for ' + modelName, exact: true });
+        const modelRow = page.getByRole('checkbox', { name: modelName, exact: true }).locator('..');
+        const height = await modelRow.evaluate(el => el.getBoundingClientRect().height);
+        await editName.getByText(modelName, { exact: true }).click();
+        const nickname = page.getByRole('textbox', { name: 'Nickname for ' + modelName, exact: true });
+        await expect(nickname).toBeFocused();
+        await expect(nickname).toHaveAttribute('placeholder', modelName);
+        expect(await modelRow.evaluate(el => el.getBoundingClientRect().height)).toBe(height);
+        await nickname.fill('Smart');
+        await nickname.press('Enter');
+        await expect(editName).toBeFocused();
+        await expect(editName).toContainText('Smart · ' + modelName);
+        await editName.click();
+        await nickname.fill('Temporary');
+        await nickname.press('Escape');
+        await expect(editName).toBeFocused();
+        await expect(editName).toContainText('Smart · ' + modelName);
+        await editName.click();
+        await nickname.clear();
+        await search.click();
+        await expect(editName).toHaveText(modelName);
+        await editName.click();
+        await nickname.fill('Smart');
+        await search.click();
+        await expect(editName).toContainText('Smart · ' + modelName);
+        await expect(page.getByRole('button', { name: 'Discard', exact: true })).toBeVisible();
+        await expect(summary).toContainText('All Anthropic');
+        await expect(summary).toContainText(modelName);
+        await captureTemplateScreens(page, 'workspace-models-partial' + suffix, async () => {
+            await expect(save).toBeInViewport();
+        });
+        await page.getByRole('button', { name: 'Clear search' }).click();
+        await search.blur();
+        await expect(companyRows.nth(0)).toHaveAccessibleName('Models by Anthropic');
+        await expect(companyRows.nth(1)).toHaveAccessibleName('Models by Google');
+        await expect(companyRows.nth(2)).toHaveAccessibleName('Models by Moonshot AI');
+        expect(await companies.evaluate(el => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
+        await captureTemplateScreens(page, 'workspace-models-browse' + suffix, async () => {
+            await page.locator('#dashboard-page-content').evaluate(el => el.scrollTo(0, 0));
+            const title = await page.getByRole('heading', { name: 'Available models' }).boundingBox();
+            const field = await search.locator('..').boundingBox();
+            expect(Math.abs(title!.x - field!.x)).toBeLessThan(2);
+            await expect(save).toBeInViewport();
+            const saveBox = await save.boundingBox();
+            expect(Math.abs(field!.x + field!.width - saveBox!.x - saveBox!.width)).toBeLessThan(2);
+        });
+        if (snapshot) await captureTemplateScreens(page, 'workspace-models-settings' + suffix, async () => {
+            await page.locator('#dashboard-page-content').evaluate(el => el.scrollTo(0, el.scrollHeight));
+            await expect(page.locator('#dashboard-page-header')).toHaveClass(/is-scrolled/);
+            const searchStyle = await search.locator('..').evaluate(el => ({ height: el.getBoundingClientRect().height, border: getComputedStyle(el).borderColor }));
+            const fieldStyle = await page.getByRole('button', { name: 'Pinned models' }).evaluate(el => ({ height: el.getBoundingClientRect().height, border: getComputedStyle(el).borderColor }));
+            expect(fieldStyle.border).toBe(searchStyle.border);
+            expect(Math.abs(fieldStyle.height - searchStyle.height)).toBeLessThan(2);
+            await expect(save).toBeInViewport();
+        });
+        await save.click();
+        await expect(save).toBeDisabled();
+        await page.getByRole('button', { name: 'Full catalog' }).click();
+        await page.getByRole('button', { name: 'Discard', exact: true }).click();
+        await expect(save).toBeDisabled();
+        await expect(companies.getByRole('checkbox', { name: 'All Google models' })).toHaveJSProperty('indeterminate', true);
+        const expected = { makers: ['anthropic'], platforms: [], models: [kimi.id, google.id] };
+        await expect.poll(async () => (await (await page.request.get('/api/workspaces/models')).json()).selection).toEqual(expected);
+        await page.getByRole('button', { name: 'Back to Workspaces', exact: true }).click();
+        await page.getByRole('button', { name: /Share as template/ }).click();
+        await page.getByRole('region', { name: 'What’s included' }).getByRole('button', { name: /^Available models/ }).click();
+        await expect(page.getByRole('checkbox', { name: 'All Anthropic models' })).toBeChecked();
+        await page.getByRole('switch', { name: 'Include whole OpenAI service' }).click();
+        await page.getByRole('button', { name: 'Done', exact: true }).click();
+        await page.getByRole('button', { name: 'Edit page', exact: true }).click();
+        const editor = page.getByRole('dialog', { name: 'Edit page' });
+        await editor.getByRole('textbox', { name: 'Headline' }).fill('A smaller model menu');
+        await editor.getByRole('button', { name: 'Close editor' }).click();
+        await page.getByRole('button', { name: 'Publish', exact: true }).click();
+        const published = page.waitForResponse(response => response.url().endsWith('/api/workspace-templates/publish'));
+        await page.getByRole('dialog').getByRole('button', { name: 'Publish', exact: true }).click();
+        const response = await published;
+        expect(response.ok(), await response.text()).toBe(true);
+        const { slug } = await response.json();
+        const copy = await page.request.post('/api/workspace-templates/use', { headers, data: {
+            account: owner.user.id, slug, action: 'create', requestId: randomUUID(),
+        } });
+        expect(copy.ok(), await copy.text()).toBe(true);
+        const { target } = await copy.json();
+        expect((await page.request.post('/api/workspaces/active', { headers, data: { id: target } })).ok()).toBe(true);
+        expect((await (await page.request.get('/api/workspaces/models')).json()).selection)
+            .toEqual({ ...expected, platforms: ['openai'] });
+        expect((await (await page.request.get('/api/workspaces/models')).json()).nicknames).toEqual({ [google.id]: 'Smart' });
+        const blocked = await page.request.post('/api/openrouter/stream', { headers, data: {
+            model: 'google/another', messages: [{ role: 'user', content: 'Hello' }],
+        } });
+        expect(blocked.status(), await blocked.text()).toBe(403);
+        expect(await blocked.text()).toContain('not available in this workspace');
+        expect((await page.request.post('/api/workspaces/models', { headers, data: {
+            workspaceId: owner.workspace.id, models: { pinned: [], defaultModel: null },
+        } })).status()).toBe(409);
+        expect((await page.request.post('/api/workspaces/models', { headers, data: {
+            workspaceId: target, models: { pinned: [], defaultModel: null },
+        } })).ok()).toBe(true);
+        expect((await (await page.request.get('/api/workspaces/models')).json()).selection).toBeUndefined();
+        expect((await page.request.post('/api/workspaces/active', { headers, data: { id: owner.workspace.id } })).ok()).toBe(true);
+        expect((await (await page.request.get('/api/workspaces/models')).json()).selection).toEqual(expected);
+    });
+
     test('workspace cloud profile publishes and uses a workspace template', async ({
         page,
         browser,
@@ -230,6 +399,9 @@ if (process.env.OR3_WORKSPACE_CLOUD_E2E === 'true') {
             expect(switched.ok(), await switched.text()).toBe(true);
             expect((await (await member.request.get('/api/auth/session')).json()).session)
                 .toMatchObject({ role: 'editor', workspace: { id: owner.workspace.id } });
+            expect((await member.request.post('/api/workspaces/models', { headers, data: {
+                workspaceId: owner.workspace.id, models: { pinned: [], defaultModel: null },
+            } })).status()).toBe(403);
             await openTools();
             await expect(memberChat.getByRole('button', { name: /Workspace templates/ })).toHaveCount(0);
         } finally {

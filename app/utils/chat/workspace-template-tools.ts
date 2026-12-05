@@ -162,7 +162,7 @@ export function registerWorkspaceTemplateTools() {
                 assertCurrent();
                 if ((current?.version ?? current?.saved) !== (draft?.version ?? draft?.saved))
                     throw new Error('The draft changed while you were editing it. Inspect it again.');
-                return { page: reconciled, settings: { chosen, slug: nextSlug, slugEdited }, cardId };
+                return { page: reconciled, settings: { ...draft?.settings, chosen, slug: nextSlug, slugEdited }, cardId };
             });
         }
         assertCurrent();

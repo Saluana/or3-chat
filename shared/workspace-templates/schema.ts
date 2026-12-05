@@ -1,3 +1,4 @@
+import { WorkspaceModelChoicesSchema } from '../ai/workspace-models';
 import { z } from 'zod';
 import { COLOR_TOKEN_REGISTRY } from '../../app/theme/_shared/design-token-registry';
 
@@ -236,6 +237,7 @@ export const templatePageSchema = z.object({
     });
 });
 export const setupSchema = z.object({
+    models: WorkspaceModelChoicesSchema.optional(),
     appearance: appearanceSchema,
     plugins: z.array(text(128)).max(48),
     tools: z.array(z.object({ name: text(128).regex(/^[A-Za-z0-9_-]+$/), included: z.boolean() })).max(256),

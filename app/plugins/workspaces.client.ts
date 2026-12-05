@@ -60,6 +60,14 @@ export default defineNuxtPlugin(() => {
     });
     if (cloud) {
         const session = useSessionContext({ autoLoad: false });
+        watch(() => session.data.value?.session?.role, role => {
+            if (role === 'owner') registerDashboardPluginPage('workspaces', {
+                id: 'available-models', order: 198.5, title: 'Available models', icon: 'i-lucide-cpu',
+                description: 'Choose the chat models for this workspace.',
+                component: () => import('~/components/dashboard/workspace/WorkspaceModelsPage.vue'),
+            });
+            else unregisterDashboardPluginPage('workspaces', 'available-models');
+        }, { immediate: true });
         watch(() => session.data.value?.workspaceTemplatesEnabled, enabled => {
             if (enabled) registerDashboardPluginPage('workspaces', {
                 id: 'template-setup', order: 199, title: 'Share as template', icon: 'i-lucide-share-2',

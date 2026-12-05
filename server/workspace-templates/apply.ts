@@ -1,3 +1,4 @@
+import { WORKSPACE_MODEL_CHOICES_KEY } from '~~/shared/ai/workspace-models';
 import { createHash } from 'node:crypto';
 import { createError, type H3Event } from 'h3';
 import type { PendingOp } from '~~/shared/sync/types';
@@ -107,6 +108,7 @@ export async function applyTemplate(event: H3Event, session: SessionContext, use
             throw createError({ statusCode: 503, statusMessage: 'Select Create workspace again to finish copying the system prompts.' });
     }
     const settings = getWorkspaceSettingsStore(event);
+    if (setup.models) await settings.set(workspace, WORKSPACE_MODEL_CHOICES_KEY, JSON.stringify(setup.models));
     await settings.set(workspace, 'template.appearance', JSON.stringify(setup.appearance));
     const warnings: string[] = [];
     const eligible = await eligibleTemplatePlugins(setup.plugins);
