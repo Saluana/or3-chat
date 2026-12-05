@@ -25,7 +25,7 @@ const scenario = String(useRoute().query.scenario ?? 'normal');
 const showAiDefaults = ref(false);
 const ready = ref(false), threadId = ref(''), history = ref<ChatMessage[]>([]);
 const navigationPending = ref(false);
-const snapshot = ref('{}'), inspector = ref('{}'), selectedId = ref('');
+const snapshot = ref(''), inspector = ref('{}'), selectedId = ref('');
 const adapterConformance = ref('{}');
 const fixtureRouterOption = ref('fixture:standard');
 const fixtureRouterOptions = [
@@ -289,7 +289,7 @@ onBeforeUnmount(() => { subscription?.unsubscribe(); handles.forEach(handle => h
             <div data-custom-router-settings><ChatSettingsPopover v-model:model-variant="fixtureRouterOption" :variant-options="fixtureRouterOptions" /></div>
             <output data-custom-router-selection>{{ fixtureRouterOption }}</output>
         </div>
-        <output data-fixture-snapshot hidden>{{ snapshot }}</output>
+        <output v-if="snapshot" data-fixture-snapshot hidden>{{ snapshot }}</output>
         <output data-adapter-conformance hidden>{{ adapterConformance }}</output>
         <output data-hook-trace hidden>{{ JSON.stringify(hookTrace) }}</output>
     </main>
