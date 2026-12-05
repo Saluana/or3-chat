@@ -136,6 +136,8 @@ async function choose(auto = false) {
         auth.value = false;
         const result = await useAction('inspect');
         if ('newSignup' in result && result.newSignup) {
+            id.value = result.requestId;
+            sessionStorage.setItem(storageKey.value, id.value);
             await create();
             return;
         }

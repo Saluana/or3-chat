@@ -39,7 +39,7 @@ export default defineEventHandler(async (event) => {
         .get(subject, slug) as { id: string } | undefined;
     const newSignup = !!first;
     const id = first?.id ?? requestId;
-    if (action === 'inspect') return { newSignup };
+    if (action === 'inspect') return { newSignup, requestId: id };
     const lease = Date.now() + 300_000;
     if (
         !db

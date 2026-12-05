@@ -809,6 +809,9 @@ if (process.env.OR3_WORKSPACE_CLOUD_E2E === 'true') {
             const form = landing.getByRole('dialog');
             await form.getByLabel('Password', { exact: true }).fill('DisposableTemplate!123');
             await form.getByLabel('Confirm password', { exact: true }).fill('DisposableTemplate!123');
+            const signupCreate = landing.waitForRequest(request =>
+                request.url().endsWith('/api/workspace-templates/use') && request.postDataJSON()?.action === 'create',
+            );
             await form.getByRole('button', { name: 'Create account', exact: true }).click();
             await expect(landing).toHaveURL(/\/chat$/, { timeout: 35_000 });
             await expect
@@ -818,6 +821,11 @@ if (process.env.OR3_WORKSPACE_CLOUD_E2E === 'true') {
                     ),
                 )
                 .toBe('#598251');
+            // A delayed repeat of the browser's original confirmation must reuse the first workspace.
+            const signupReplay = await guest.request.post('/api/workspace-templates/use', {
+                headers, data: (await signupCreate).postDataJSON(),
+            });
+            expect(signupReplay.ok(), await signupReplay.text()).toBe(true);
             const recipientWorkspaces = await (await guest.request.get('/api/workspaces')).json();
             expect(recipientWorkspaces.workspaces).toHaveLength(1);
             expect(await (await guest.request.get('/api/workspace-templates/defaults')).json()).toMatchObject(
