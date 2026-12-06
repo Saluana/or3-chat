@@ -37,7 +37,10 @@
         <!-- Create (center, prominent) -->
         <UPopover
             v-model:open="createOpen"
-            :content="{ side: 'top', align: 'center', sideOffset: 12 }"
+            :reference="createFab"
+            :content="{ side: 'top', align: 'center', sideOffset: 5 }"
+            :arrow="{ width: 14, height: 7, rounded: false }"
+            :ui="{ arrow: 'mobile-nav-create-arrow stroke-[var(--md-border-color)]' }"
         >
             <button
                 v-bind="createButtonProps"
@@ -46,7 +49,7 @@
                 aria-label="Create"
                 :aria-expanded="createOpen"
             >
-                <span class="mobile-nav-create-fab">
+                <span ref="createFab" class="mobile-nav-create-fab">
                     <UIcon :name="iconPlus" class="w-[22px] h-[22px]" />
                 </span>
                 <span class="mobile-nav-label">Create</span>
@@ -563,6 +566,7 @@ function disconnectOpenRouter() {
 }
 
 const createOpen = ref(false);
+const createFab = ref<HTMLElement | null>(null);
 const moreOpen = ref(false);
 // Publish the sheet state once per open/close. A body :has() query otherwise
 // invalidates unrelated portaled controls on every streaming DOM insertion.
@@ -895,6 +899,13 @@ const createItemProps = computed(() => {
 
 .group:active .mobile-nav-create-fab {
     transform: translateY(0) scale(0.96);
+}
+
+:global(.mobile-nav-create-arrow) {
+    /* Overlap the frame so only the two sloped edges show at the join. */
+    translate: 0 calc(-1px - var(--md-border-width, 1px));
+    /* Keep the stroke's pointed tip visible beyond the SVG viewBox. */
+    overflow: visible;
 }
 
 .mobile-nav-menu-icon {
