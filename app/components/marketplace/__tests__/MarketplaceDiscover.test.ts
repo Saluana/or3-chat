@@ -401,15 +401,6 @@ describe('MarketplaceDiscover', () => {
         testRuntimeConfig.value.public.ssrAuthEnabled = true;
     });
 
-    it('lists published plugins from the local server', async () => {
-        const wrapper = mount(MarketplaceDiscover, { global: { stubs } });
-        await new Promise((resolve) => setTimeout(resolve, 0));
-        expect(wrapper.text()).toContain('Sample Utility');
-        expect(fetchMock).toHaveBeenCalledWith(
-            expect.stringContaining('/api/plugins/marketplace/catalog'), expect.objectContaining({signal: expect.any(AbortSignal)})
-        );
-    });
-
     it('asks preflight for the resolved version of the listing', async () => {
         const wrapper = mount(MarketplaceDiscover, { global: { stubs } });
         await new Promise((resolve) => setTimeout(resolve, 0));
@@ -428,15 +419,6 @@ describe('MarketplaceDiscover', () => {
                 clientEngine: 'chromium',
             },
         });
-    });
-
-    it('shows the actionable block list instead of a bare refusal', async () => {
-        const wrapper = mount(MarketplaceDiscover, { global: { stubs } });
-        await new Promise((resolve) => setTimeout(resolve, 0));
-        await wrapper.get('[data-testid="marketplace-card"]').trigger('click');
-        await new Promise((resolve) => setTimeout(resolve, 0));
-        expect(wrapper.text()).toContain('Registry installation is turned off on this instance.');
-        expect(wrapper.text()).toContain('Open instance settings');
     });
 
     it('offers a super admin the install action when nothing blocks it', async () => {

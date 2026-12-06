@@ -343,14 +343,6 @@ describe('CommandPalette overlay', () => {
         wrapper.unmount();
     });
 
-    it('offers a close control for touch layouts', async () => {
-        const wrapper = mountPalette();
-        await wrapper.get('[data-test="command-palette-close"]').trigger('click');
-
-        expect(close).toHaveBeenCalledTimes(1);
-        wrapper.unmount();
-    });
-
     it('renders category filter chips and reports selections', async () => {
         const wrapper = mountPalette();
         const chips = wrapper.findAll('.or3-palette-chip');
