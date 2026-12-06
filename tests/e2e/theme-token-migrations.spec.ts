@@ -1899,6 +1899,54 @@ test('empty chat: theme changes and the first send preserve composer ownership',
 });
 
 
+test('a focused mobile Send touch submits once and shows first-turn progress until the message appears', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openResponsiveChat(page, 'blank', 'light');
+    await page.goto('/__or3-chat-journey-test?workspace=1&turns=1');
+    await expect(page.locator('.chat-empty-state')).toBeVisible();
+    const requestCount = () => page.evaluate(() =>
+        JSON.parse(localStorage.getItem('or3:e2e:turn-requests') ?? '[]').length as number);
+    const input = page.getByRole('textbox', { name: 'Message input' });
+    const send = page.getByRole('button', { name: 'Send message', exact: true });
+    const tap = (moved: boolean) => send.evaluate((button, moved) => {
+        const dispatch = (type: string, x: number) => {
+            const touch = { identifier: 1, clientX: x, clientY: 220, target: button };
+            const list = Object.assign([touch], { item: (index: number) => index === 0 ? touch : null });
+            const event = Object.assign(new Event(type, { bubbles: true, cancelable: true }), {
+                touches: type === 'touchend' ? [] : list, changedTouches: list,
+            });
+            button.dispatchEvent(event);
+            return event.defaultPrevented;
+        };
+        dispatch('touchstart', 100);
+        if (moved) dispatch('touchmove', 145);
+        // Reproduce a touch release with no subsequent click on the Send button.
+        return dispatch('touchend', moved ? 145 : 100);
+    }, moved);
+    const pending = page.getByRole('status').filter({ hasText: 'Sending message…' });
+    await input.fill('journey:admission-stop');
+    await expect(input).toBeFocused();
+    await expect(send).toBeEnabled();
+    expect(await tap(true)).toBe(false);
+    await expect(pending).toBeHidden();
+    expect(await tap(false)).toBe(true);
+    await expect(pending).toBeVisible();
+    await expect(page.locator('.cm-text-user')).toHaveCount(0);
+    expect(await requestCount()).toBe(0);
+    await expect(page.locator('.cm-text-user').getByText('journey:admission-stop', { exact: true })).toBeVisible();
+    await expect(pending).toBeHidden();
+    await expect(page.getByText('Reply to journey:admission-stop', { exact: true })).toBeVisible();
+    expect(await requestCount()).toBe(1);
+
+    await input.fill('Follow-up mobile touch send');
+    expect(await tap(false)).toBe(true);
+    await expect(page.locator('.cm-text-user').getByText('Follow-up mobile touch send', { exact: true })).toBeVisible();
+    await expect(page.getByText('Reply to Follow-up mobile touch send', { exact: true })).toBeVisible();
+    await expect(pending).toBeHidden();
+    expect(await requestCount()).toBe(2);
+});
+
+
 test('saved themes restore their base theme and both color modes after reload', async ({ page }, info) => {
     test.setTimeout(90_000);
     await page.setViewportSize({ width: 1280, height: 900 });

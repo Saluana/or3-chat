@@ -741,27 +741,6 @@ button.document-settings-row:hover:not(:disabled) { background: var(--md-surface
     color: var(--ui-text-muted);
     font-size: 0.8125rem;
 }
-.stream-status {
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
-    color: var(--md-on-surface-variant);
-    font-size: 0.68rem;
-}
-.status-dot {
-    width: 0.42rem;
-    height: 0.42rem;
-    flex: 0 0 auto;
-    border-radius: 50%;
-    background: currentColor;
-    animation: document-ai-dot-pulse 1s ease infinite;
-}
-@keyframes document-ai-dot-pulse {
-    50% {
-        opacity: 0.3;
-        transform: scale(0.7);
-    }
-}
 @media (max-width: 900px) {
     .action-copy span {
         white-space: normal;
@@ -810,9 +789,6 @@ button.document-settings-row:hover:not(:disabled) { background: var(--md-surface
     }
 }
 @media (prefers-reduced-motion: reduce) {
-    .status-dot {
-        animation: none !important;
-    }
     .document-ai-composer {
         transition-duration: 1ms !important;
     }

@@ -39,6 +39,9 @@ sync payload ceiling shows a size warning; its content is never truncated. Use
 Markdown downloads include embedded local image bytes, alt text, width and alignment; a
 missing image fails the export visibly instead of producing an incomplete copy.
 
+While Document AI works, its status appears above the input. The document gently
+pulses unless reduced motion is enabled. Use **Stop AI** to cancel.
+
 AI proposals retain the version and workspace/account identity of their frozen
 snapshot. Newer edits require regeneration. Partial approvals apply in proposal
 order, and a failed save after acceptance offers **Retry save** without applying

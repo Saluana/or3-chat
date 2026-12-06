@@ -14,10 +14,10 @@ jobs:
     timeout-minutes: 35
     runs-on: ubuntu-latest
     env:
-      APP_SHA: f7ee7468fa35ed59499f7597447dd20dc10e0d4b
+      APP_SHA: 43c24dafa063d5aced892e557ac0243c5221824e
       CLERK_SHA: 50d86774b7d0d07b52ae81cebcf736724fc7790a
       SECURITY_SHA: cc4a80e4c324b9f64216112fc36945de10e8f798
-      IMAGE_TAG: or3-private-staging:final-f7ee7468fa35-clerk-r2
+      IMAGE_TAG: or3-private-staging:final-43c24dafa063-clerk-r2
     steps:
       - uses: actions/checkout@v7
         with:
@@ -39,7 +39,7 @@ jobs:
       - name: Upload encrypted archive and source-only receipt
         uses: actions/upload-artifact@v7
         with:
-          name: or3-staging-final-f7ee7468fa35-r2-encrypted
+          name: or3-staging-final-43c24dafa063-r2-encrypted
           path: |
             ${{ runner.temp }}/or3-encrypted-receipt/staging-candidate.cms
             ${{ runner.temp }}/or3-encrypted-receipt/receipt.json

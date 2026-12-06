@@ -389,6 +389,51 @@ test.describe('local document recovery faults', () => {
         await info.attach('late-document-read', { path, contentType: 'application/json' });
     });
 
+    test('AI review navigation keeps inline decisions above the dock', async ({ page }) => {
+        await page.setViewportSize({ width: 390, height: 650 });
+        await page.emulateMedia({ reducedMotion: 'reduce' });
+        const sessionsURL = recoveryScripts.get(page)?.find(url => /\/useDocumentEditorSessions\.ts(?:\?|$)/.test(url));
+        expect(sessionsURL).toBeTruthy();
+        const id = (await page.getByTestId('document-journey-id').textContent())!.trim();
+        const body = page.getByRole('textbox', { name: 'Document body' });
+        await body.evaluate(async (element, { sessionsURL, id }) => {
+            const { getActiveDocumentEditorSession } = await import(sessionsURL!);
+            const editor = (element as HTMLElement & { editor: Editor }).editor;
+            const filler = Array.from({ length: 12 }, (_, index) => `<p>Nearby note ${index + 1} with enough text to leave space between edits.</p>`).join('');
+            editor.commands.setContent(`<h2>First change</h2>${filler}<h2>Second change</h2>${filler}`);
+            editor.commands.setTextSelection(1);
+            const session = getActiveDocumentEditorSession(id)!;
+            await session.ensureLocalDurability();
+            const requestId = 'mobile-review-dock';
+            const { snapshotId } = JSON.parse(session.getChatContext!(requestId));
+            session.executeChatTool!('propose_edits', JSON.stringify({
+                documentId: id, snapshotId, operations: [
+                    { kind: 'replace_block', ref: 'b1', content: [{ type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: 'Reviewing first' }] }] },
+                    { kind: 'replace_block', ref: 'b14', content: [{ type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: 'Reviewing second' }] }] },
+                ],
+            }), requestId);
+        }, { sessionsURL, id });
+        const review = page.locator('.review-bar');
+        const expectInlineDecisions = async (title: string) => {
+            const hunk = body.locator('.document-ai-hunk.is-active');
+            await expect(hunk.locator('.document-ai-hunk-title')).toHaveText(title);
+            await expect.poll(() => hunk.evaluate(element => {
+                const pane = element.closest('.editor-scroll')!.getBoundingClientRect();
+                const dock = document.querySelector('.ai-composer-dock')!.getBoundingClientRect();
+                return [...element.querySelectorAll('.document-ai-hunk-decisions button')].every(button => {
+                    const rect = button.getBoundingClientRect();
+                    return rect.top >= pane.top && rect.bottom <= dock.top - 2 &&
+                        button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+                });
+            })).toBe(true);
+        };
+
+        await review.getByRole('button', { name: 'Next', exact: true }).click();
+        await expectInlineDecisions('Reviewing second');
+        await review.getByRole('button', { name: 'Previous', exact: true }).click();
+        await expectInlineDecisions('Reviewing first');
+    });
+
     for (const control of ['inline', 'dock', 'all'] as const) test(`AI review ${control} acceptance saves a recoverable checkpoint and keeps rich formatting`, async ({ page }, info) => {
         const errors: string[] = [];
         const workers: string[] = [];
@@ -479,6 +524,25 @@ test.describe('local document recovery faults', () => {
             });
         }
         if (control === 'dock') {
+            const desktopViewport = page.viewportSize()!;
+            for (const width of [320, 390]) {
+                await page.setViewportSize({ width, height: 844 });
+                const card = page.locator('.document-ai-composer.reviewing');
+                const heading = card.getByText('Review changes', { exact: true });
+                const box = (await card.boundingBox())!;
+                const titleBox = (await heading.boundingBox())!;
+                expect(titleBox.x - box.x).toBeGreaterThanOrEqual(14);
+                const row = card.locator('.review-bar-decisions');
+                for (const label of ['Reject', 'Accept', 'Accept all']) {
+                    const button = row.getByRole('button', { name: label, exact: true });
+                    await expect(button).toBeInViewport({ ratio: 1 });
+                    const bounds = (await button.boundingBox())!;
+                    expect(bounds.x + bounds.width).toBeLessThanOrEqual(box.x + box.width - 14);
+                    expect(bounds.y + bounds.height).toBeLessThanOrEqual(box.y + box.height - 12);
+                }
+            }
+            await page.screenshot({ path: info.outputPath('review-card-phone.png'), animations: 'disabled' });
+            await page.setViewportSize(desktopViewport);
             // A rejected checkpoint must leave the proposal retryable without
             // mutating the body or leaking the button handler's rejection.
             await page.evaluate(() => {
@@ -616,6 +680,107 @@ test.describe('local document recovery faults', () => {
         expect(requests, 'Shift+Enter adds a line instead of sending').toBe(0);
         await page.keyboard.press('Enter');
         await expect.poll(() => requests).toBe(1);
+    });
+
+    test('document AI centers its working status above the input and stops pulsing on cancel', async ({ page }, info) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        const keyURL = recoveryScripts.get(page)?.find(url => /\/useUserApiKey\.ts(?:\?|$)/.test(url));
+        expect(keyURL).toBeTruthy();
+        await page.evaluate(async url => {
+            const { useUserApiKey } = await import(url!);
+            useUserApiKey().setKey('synthetic-document-ai-status-key');
+        }, keyURL);
+        let release!: () => void;
+        const hold = new Promise<void>(resolve => { release = resolve; });
+        await page.route('**/api/openrouter/stream', async route => {
+            await hold;
+            await route.abort().catch(() => {});
+        });
+        const body = page.locator('.document-content');
+        const prompt = page.getByRole('textbox', { name: 'Document AI prompt' });
+        const composer = page.getByLabel('Document AI', { exact: true });
+        const status = page.locator('.document-ai-status-pill');
+        const stop = page.getByRole('button', { name: 'Stop AI', exact: true });
+        try {
+            await prompt.fill('Make the document clearer.');
+            const before = (await composer.boundingBox())!;
+            await page.getByRole('button', { name: 'Send to document AI', exact: true }).click();
+            await expect(status).toBeVisible();
+            await expect(stop).toBeVisible();
+            await expect(body).toHaveCSS('animation-name', /^document-ai-content-pulse/);
+            await expect.poll(() => body.evaluate(el => Number(getComputedStyle(el).opacity))).toBeLessThan(0.98);
+            const assertLayout = async () => {
+                const badge = (await status.boundingBox())!;
+                const box = (await composer.boundingBox())!;
+                expect(badge.y + badge.height).toBeLessThan(box.y);
+                expect(Math.abs(badge.x + badge.width / 2 - (box.x + box.width / 2))).toBeLessThan(2);
+                return box;
+            };
+            const mobileBox = await assertLayout();
+            expect(Math.abs(mobileBox.height - before.height)).toBeLessThan(2);
+            await page.screenshot({ path: info.outputPath('document-ai-working-phone.png') });
+            await page.setViewportSize({ width: 1280, height: 900 });
+            await assertLayout();
+            await page.emulateMedia({ reducedMotion: 'reduce' });
+            await expect(body).toHaveCSS('animation-name', 'none');
+            await expect(status.locator('.document-ai-status-spinner')).toHaveCSS('animation-name', 'none');
+            await expect(status).toBeVisible();
+            await stop.click();
+            await expect(status).toBeHidden();
+            await expect(stop).toBeHidden();
+            await expect(page.getByRole('textbox', { name: 'Document body' })).toHaveAttribute('contenteditable', 'true');
+        } finally {
+            release();
+        }
+    });
+
+    test.describe('mobile Document AI send', () => {
+        test.use({ hasTouch: true });
+
+        test('keeps the document reading position when the focused prompt blurs', async ({ page }) => {
+            await page.setViewportSize({ width: 390, height: 750 });
+            const keyURL = recoveryScripts.get(page)?.find(url => /\/useUserApiKey\.ts(?:\?|$)/.test(url));
+            expect(keyURL).toBeTruthy();
+            await page.evaluate(async url => {
+                const { useUserApiKey } = await import(url!);
+                useUserApiKey().setKey('synthetic-document-ai-scroll-key');
+            }, keyURL);
+            let release!: () => void;
+            const hold = new Promise<void>(resolve => { release = resolve; });
+            await page.route('**/api/openrouter/stream', async route => {
+                await hold;
+                await route.abort().catch(() => {});
+            });
+            try {
+                const body = page.getByRole('textbox', { name: 'Document body' });
+                await body.evaluate(element => {
+                    const editor = (element as HTMLElement & { editor: Editor }).editor;
+                    editor.commands.setContent(Array.from({ length: 36 }, (_, index) => `<p>Reading position paragraph ${index + 1}.</p>`).join(''));
+                });
+                const prompt = page.getByRole('textbox', { name: 'Document AI prompt' });
+                await prompt.fill('Keep the introduction short.');
+                const pane = page.locator('.editor-scroll');
+                const before = await pane.evaluate(element => {
+                    element.scrollTo({ top: 480, behavior: 'instant' });
+                    return element.scrollTop;
+                });
+                expect(before).toBeGreaterThan(0);
+                await expect(prompt).toBeFocused();
+                await prompt.evaluate(element => {
+                    // Model the native scroll correction at keyboard dismissal without assuming
+                    // Playwright WebKit has a real on-screen keyboard.
+                    element.addEventListener('blur', () => element.closest('.editor-scroll')?.scrollBy({
+                        top: 30, behavior: 'instant',
+                    }), { once: true });
+                });
+                await prompt.press('Enter');
+                await expect(page.getByRole('button', { name: 'Stop AI' })).toBeVisible();
+                await expect(prompt).not.toBeFocused();
+                await expect.poll(() => pane.evaluate(element => element.scrollTop)).toBeCloseTo(before, 0);
+            } finally {
+                release();
+            }
+        });
     });
 
     test('document AI keeps an interrupted prompt, retries online, and accepts existing edits offline', async ({ context, page }, info) => {

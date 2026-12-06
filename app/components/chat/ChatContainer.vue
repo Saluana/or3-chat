@@ -20,8 +20,14 @@
             :fallback="{ background: emptyAppearance.background, src: emptyAppearance.background.image }"
             :light="emptyMediaVariants.light?.background && { background: emptyMediaVariants.light.background, src: emptyMediaVariants.light.background.image }"
             :dark="emptyMediaVariants.dark?.background && { background: emptyMediaVariants.dark.background, src: emptyMediaVariants.dark.background.image }" />
+        <div v-if="showFirstSendStatus" class="chat-message-list flex-1 min-h-0 px-4 pt-7 flex flex-col"
+            :style="{ ...scrollParentStyle, paddingBottom: `${bottomPad}px` }">
+            <p role="status" class="mx-auto w-full max-w-[780px] px-2 text-sm text-(--md-on-surface-variant)">
+                Sending message…
+            </p>
+        </div>
         <Or3Scroll
-            v-if="!emptyAppearance && mounted && (!messageRendererLoad || readyMessageRenderer)"
+            v-else-if="!emptyAppearance && mounted && (!messageRendererLoad || readyMessageRenderer)"
             ref="scroller"
             :items="scrollItems"
             :item-key="messageKey"
@@ -164,7 +170,7 @@
                         )
                     "
                     ref="cardComposer"
-                    :loading="inputLoading || compaction.active.value"
+                    :loading="inputLoading || compaction.active.value || showFirstSendStatus"
                     :streaming="streamingActive"
                     :container-width="containerWidth"
                     :thread-id="currentThreadId"
@@ -1423,9 +1429,11 @@ onBeforeUnmount(() => {
 });
 
 const tabSendTokens = new Map<string, object>();
+// First-turn admission may bind a new route before the durable message paints.
+const firstSend = shallowRef<{ token: object; ownsView: () => boolean }>();
 
 function onSend(payload: ChatInputSendPayload) {
-    if (loading.value || retryPending.value || revisionPending.value || compaction.active.value) return;
+    if (loading.value || retryPending.value || revisionPending.value || compaction.active.value || firstSend.value?.ownsView()) return;
     model.value = appendModelVariant(stripLegacyThinkingSuffix(payload.model || model.value), payload.modelVariant ?? 'off');
     const attachments = payload.attachments?.length
         ? payload.attachments
@@ -1482,7 +1490,10 @@ function onSend(payload: ChatInputSendPayload) {
     const ownsSendMotion = () => props.tabId === originTabId && getWorkspaceGeneration() === originWorkspace &&
         (!currentThreadId.value || currentThreadId.value === activeChat.threadId.value);
     if (originTabId) tabSendTokens.set(originTabId, sendToken);
-    if (!activeChat.threadId.value) newThreadOriginTabId = originTabId;
+    if (!activeChat.threadId.value) {
+        newThreadOriginTabId = originTabId;
+        firstSend.value = { token: sendToken, ownsView: ownsSendMotion };
+    }
     const result = activeChat.send({
         editorDoc: payload.editorDoc,
         content: payload.text,
@@ -1512,6 +1523,7 @@ function onSend(payload: ChatInputSendPayload) {
         // The send result and composer own error handling.
     });
     const finishTabSend = () => {
+        if (firstSend.value?.token === sendToken) firstSend.value = undefined;
         if (!originTabId || tabSendTokens.get(originTabId) !== sendToken) return;
         tabSendTokens.delete(originTabId);
         if (props.tabId !== originTabId) emit('tab-status', 'idle', originTabId);
@@ -1791,8 +1803,10 @@ const mounted = ref(false);
 const emptyInitialMode = useState('chat-empty-initial-mode', () => emptyTheme.current.value);
 const emptyMode = computed(() => mounted.value ? emptyTheme.current.value : emptyInitialMode.value);
 onMounted(() => { mounted.value = true; });
+const showFirstSendStatus = computed(() => firstSend.value?.ownsView() === true &&
+    (!allMessages.value.length || !mounted.value || Boolean(messageRendererLoad.value && !readyMessageRenderer.value)));
 const emptyAppearance = computed(() => {
-    if (props.threadId || currentThreadId.value || allMessages.value.length || inputLoading.value || streamingActive.value || compaction.active.value) return null;
+    if (showFirstSendStatus.value || props.threadId || currentThreadId.value || allMessages.value.length || inputLoading.value || streamingActive.value || compaction.active.value) return null;
     void emptyTheme.resolversVersion.value;
     return resolveChatEmptyState(emptyTheme.getTheme(emptyTheme.activeTheme.value)?.chatEmptyState, emptyMode.value);
 });

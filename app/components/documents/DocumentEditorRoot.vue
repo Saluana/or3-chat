@@ -210,7 +210,7 @@
                         <span v-if="stats.readingMinutes">{{ stats.readingMinutes }} min read</span>
                     </p>
 
-                    <EditorContent v-if="editor" :editor="editor" @change.capture="onTaskCheckboxChange" class="document-content or3-prose" :class="{ 'document-content--readonly': editorLocked }" />
+                    <EditorContent v-if="editor" :editor="editor" @change.capture="onTaskCheckboxChange" class="document-content or3-prose" :class="{ 'document-content--readonly': editorLocked, 'document-content--ai-working': aiWorking }" />
 
                     <!-- TipTap detaches the menu; keep its conditional stable and position it outside the inverse-zoomed prose. -->
                     <div v-if="editor && !editorLocked">
@@ -237,7 +237,13 @@
                 </article>
 
                 <div class="ai-composer-fade" aria-hidden="true" />
-                <div class="ai-composer-dock" @focusin="aiComposerFocused = true" @focusout="onAiComposerFocusOut">
+                <div ref="aiComposerDock" class="ai-composer-dock" @focusin="aiComposerFocused = true" @focusout="onAiComposerFocusOut">
+                    <div class="document-ai-status" role="status" aria-atomic="true">
+                        <span v-if="aiWorking" class="document-ai-status-pill">
+                            <span class="document-ai-status-spinner" aria-hidden="true" />
+                            {{ ai.agentStatus.value || (ai.status.value === 'preparing' ? 'Preparing your request…' : 'Working on your document…') }}
+                        </span>
+                    </div>
                     <Suspense>
                         <DocumentAiPanel
                             v-bind="aiPanelState"
@@ -325,7 +331,7 @@
 </template>
 
 <script setup lang="ts">
-import { makeLeavingInert } from '~/utils/motion';
+import { makeLeavingInert, motionScrollBehavior } from '~/utils/motion';
 import { presentError } from '~~/shared/errors';
 import { shouldLockDocumentAiEditor } from '~/composables/documents/documentAiLifecycle';
 import AppModal from '~/components/ui/AppModal.vue';
@@ -438,6 +444,7 @@ const editorDb = shallowRef(getDb());
 const imageIntakeFailed = ref(false);
 const rootElement = ref<HTMLElement>();
 const editorScroll = ref<HTMLElement>();
+const aiComposerDock = ref<HTMLElement>();
 const state = computed(() => useDocumentState(props.documentId, editorDb.value));
 const titleDraft = ref('');
 const titleFieldValue = computed(() =>
@@ -688,6 +695,7 @@ const ai = useDocumentAiAgent({
     title: titleDraft,
     contentVersion,
     persistCurrent: () => ensureLocalDurability(),
+    revealHunk: revealAiHunk,
     readOnly: computed(() => itemReadOnly.value || externalWrite.value || restoring.value),
 });
 
@@ -695,6 +703,7 @@ const editorLocked = computed(() => shouldLockDocumentAiEditor({
     readOnly: itemReadOnly.value || externalWrite.value || restoring.value, status: ai.status.value, accepting: ai.accepting.value,
 }));
 watch([editor, editorLocked], () => editor.value?.setEditable(!editorLocked.value, false), { flush: 'sync' });
+const aiWorking = computed(() => ai.status.value === 'preparing' || ai.status.value === 'streaming');
 const aiPanelState = computed(() => ({
     status: ai.status.value,
     readOnly: itemReadOnly.value || externalWrite.value || restoring.value,
@@ -703,7 +712,6 @@ const aiPanelState = computed(() => ({
     proposal: ai.proposal.value,
     stale: ai.stale.value,
     accepting: ai.accepting.value,
-    agentStatus: ai.agentStatus.value,
     pendingHunkCount: ai.pendingHunkCount.value,
     focusedHunkId: ai.focusedHunkId.value,
 }));
@@ -1941,10 +1949,44 @@ function toggleAutocomplete() {
     editor.value?.commands.focus();
 }
 
+function revealAiHunk(node: HTMLElement) {
+    const pane = editorScroll.value;
+    if (!pane?.contains(node) || !pane.clientHeight) return;
+    const frame = pane.getBoundingClientRect();
+    const scale = frame.height / pane.clientHeight;
+    if (!Number.isFinite(scale) || scale <= 0) return;
+
+    const dock = aiComposerDock.value?.getBoundingClientRect();
+    const card = node.getBoundingClientRect();
+    const top = frame.top + 8 * scale;
+    const bottom = Math.min(frame.bottom, dock?.height ? dock.top : frame.bottom) - 8 * scale;
+    if (bottom <= top) return;
+
+    // Center within the unobstructed pane, not behind the sticky review dock.
+    // For a tall edit, reveal its beginning and let the reader scroll down.
+    const target = top + Math.max(0, (bottom - top - card.height) / 2);
+    pane.scrollBy({ top: (card.top - target) / scale, behavior: motionScrollBehavior() });
+}
+
 async function runAi(payload: DocumentAiSubmission) {
     if (itemReadOnly.value || externalWrite.value) return;
+    const pane = editorScroll.value;
+    const prompt = document.activeElement;
+    const scrollTop = touchPhone.value && pane && prompt instanceof HTMLElement &&
+        prompt.isContentEditable && aiComposerDock.value?.contains(prompt) ? pane.scrollTop : undefined;
+    const documentIdAtSend = props.documentId;
     try {
-        await ai.submit(payload);
+        const request = ai.submit(payload);
+        if (scrollTop !== undefined && prompt instanceof HTMLElement && aiWorking.value) {
+            // Blur explicitly before WebKit drops the editable prompt during the
+            // rendering update. Keep the reading position during that handoff.
+            prompt.blur();
+            await nextTick();
+            if (pane === editorScroll.value && props.documentId === documentIdAtSend && aiWorking.value) {
+                pane?.scrollTo({ top: scrollTop, behavior: 'instant' });
+            }
+        }
+        await request;
     } catch (caught) {
         console.error('[DocumentAI] submit failed', caught);
     }

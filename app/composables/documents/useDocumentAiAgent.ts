@@ -1,4 +1,3 @@
-import { motionScrollBehavior } from '~/utils/motion';
 import { emitWorkspaceAction } from '~/core/hooks/workspace-actions';
 import { getActiveWorkspaceId } from '~/db/client';
 import { createRuntimeUuid } from '~~/shared/runtime-id';
@@ -308,6 +307,7 @@ export function useDocumentAiAgent(options: {
     title: Ref<string>;
     contentVersion: Ref<number>;
     persistCurrent: () => Promise<void>;
+    revealHunk?: (element: HTMLElement) => void;
     readOnly?: Readonly<Ref<boolean>>;
 }) {
     const status = ref<'idle' | 'estimating' | 'preparing' | 'streaming' | 'preview' | 'error'>('idle');
@@ -1269,10 +1269,10 @@ export function useDocumentAiAgent(options: {
             requestAnimationFrame(() => {
                 if (disposed || editor.isDestroyed || options.editor.value !== editor
                     || proposal.value !== current || focusedHunkId.value !== hunkId) return;
-                const node = editor.view.dom.querySelector(
+                const node = editor.view.dom.querySelector<HTMLElement>(
                     `[data-hunk-id="${CSS.escape(hunkId)}"]`,
                 );
-                node?.scrollIntoView({ block: 'center', behavior: motionScrollBehavior() });
+                if (node) options.revealHunk?.(node);
             });
         });
     }
