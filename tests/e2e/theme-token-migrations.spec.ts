@@ -1145,7 +1145,7 @@ test.describe('chat responsive layout', () => {
         }
     });
 
-    for (const theme of themes) test(`${theme} composer follows the visible viewport when Safari opens its keyboard`, async ({ page }, info) => {
+    async function openChatWithMockKeyboard(page: Page, theme: ThemeName) {
         await page.setViewportSize({ width: 390, height: 844 });
         await page.addInitScript(() => {
             const viewport = Object.assign(new EventTarget(), {
@@ -1154,7 +1154,6 @@ test.describe('chat responsive layout', () => {
             Object.defineProperty(window, 'visualViewport', { configurable: true, value: viewport });
         });
         await openResponsiveChat(page, theme, 'light');
-        const editor = page.getByRole('textbox', { name: 'Message input' }).first();
         const setVisualFrame = async (height: number, offsetTop: number, scale = 1) => {
             await page.evaluate(({ height, offsetTop, scale }) => {
                 Object.assign(window.visualViewport!, { height, offsetTop, scale });
@@ -1173,6 +1172,12 @@ test.describe('chat responsive layout', () => {
                         return b.top >= viewport.offsetTop - 1 && b.bottom <= viewport.offsetTop + viewport.height + 1;
                     });
         });
+        return { setVisualFrame, fitsVisualFrame };
+    }
+
+    for (const theme of themes) test(`${theme} mobile draft grows to show four lines with the keyboard open`, async ({ page }) => {
+        const { setVisualFrame, fitsVisualFrame } = await openChatWithMockKeyboard(page, theme);
+        const editor = page.getByRole('textbox', { name: 'Message input' }).first();
         await setVisualFrame(360, 74);
         await expect.poll(fitsVisualFrame).toBe(true);
         await expect.poll(() => page.locator('#page-container').evaluate(el => el.getBoundingClientRect().height)).toBeCloseTo(360, 0);
@@ -1210,6 +1215,15 @@ test.describe('chat responsive layout', () => {
             el.scrollTop = 0;
             return canScroll && el.scrollTop === 0;
         })).toBe(true);
+    });
+
+    for (const theme of themes) test(`${theme} composer follows the visible viewport when Safari opens its keyboard`, async ({ page }, info) => {
+        const { setVisualFrame, fitsVisualFrame } = await openChatWithMockKeyboard(page, theme);
+        const editor = page.getByRole('textbox', { name: 'Message input' }).first();
+        await editor.fill('Safari keyboard draft '.repeat(60));
+        await setVisualFrame(360, 74);
+        await expect.poll(fitsVisualFrame).toBe(true);
+        await expect.poll(() => page.locator('#page-container').evaluate(el => el.getBoundingClientRect().height)).toBeCloseTo(360, 0);
         await captureChat(page, info, 'safari-keyboard-visible-frame');
         await setVisualFrame(360, 110);
         await expect.poll(fitsVisualFrame).toBe(true);
