@@ -7,6 +7,14 @@ import { AutocompleteExtension } from '../TiptapExtension';
 import AutocompleteState from '../state';
 import { state as globalState } from '~/state/global';
 import { testRuntimeConfig } from '~~/tests/setup';
+import Dexie from 'dexie';
+import { evictWorkspaceDb, getDb, setActiveWorkspaceDb } from '~/db/client';
+import { setKvByName } from '~/db/kv';
+import { createHookEngine } from '~/core/hooks/hooks';
+import { createTypedHookEngine } from '~/core/hooks/typed-hooks';
+import { setHookEngine } from '~/core/hooks/useHooks';
+import { DOCUMENT_AI_SETTINGS_KEY } from '~/composables/documents/useDocumentAiSettings';
+import { forgetFastModel } from '~/utils/fast-model';
 
 const { openRouterStream, session } = vi.hoisted(() => ({
     openRouterStream: vi.fn(),
@@ -51,6 +59,55 @@ function makeEditor() {
 }
 
 describe('AutocompleteExtension decorations', () => {
+    it.each([
+        { cloud: false, model: 'google/gemini-2.5-flash:nitro' },
+        { cloud: true, model: '@openai/gpt-4.1-mini' },
+    ])('sends the exact saved Fast Model when cloud=$cloud', async ({ cloud, model }) => {
+        testRuntimeConfig.value.public.ssrAuthEnabled = cloud;
+        session.signedIn = cloud;
+        globalState.value.openrouterKey = cloud ? null : 'synthetic-key';
+        AutocompleteState.value.isEnabled = true;
+        const workspace = `autocomplete-fast-model-${crypto.randomUUID()}`;
+        setActiveWorkspaceDb(workspace);
+        setHookEngine(createTypedHookEngine(createHookEngine()));
+        const db = getDb();
+        const real = await vi.importActual<typeof import('~/utils/chat/openrouterStream')>('~/utils/chat/openrouterStream');
+        openRouterStream.mockImplementation(real.openRouterStream);
+        const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+            if (url === '/api/openrouter/title-model' && cloud) {
+                return Response.json({ model });
+            }
+            if (url !== '/api/openrouter/stream') throw new Error(`Unexpected request: ${url}`);
+            expect(JSON.parse(init?.body as string).model).toBe(model);
+            const content = '<next_line> from the fast model</next_line>';
+            const frames = cloud
+                ? [{ type: 'response.output_text.delta', delta: content }, { type: 'response.completed' }]
+                : [{ choices: [{ delta: { content } }] }, '[DONE]'];
+            return new Response(frames.map(frame => 'data: ' + (typeof frame === 'string' ? frame : JSON.stringify(frame)) + '\n\n').join(''),
+                { headers: { 'Content-Type': 'text/event-stream' } });
+        });
+        forgetFastModel();
+        try {
+            await setKvByName('ai_settings', JSON.stringify({ titleGenerationModel: cloud ? 'local/stale-fast-model' : model }), db);
+            await setKvByName(DOCUMENT_AI_SETTINGS_KEY, JSON.stringify({ modelId: 'openai/document-edit-model' }), db);
+            const current = makeEditor();
+            current.commands.setTextSelection(current.state.doc.content.size - 1);
+            current.view.focus();
+            current.commands.insertContent('A');
+            await vi.waitFor(() => expect(current.view.dom.querySelector('.autocomplete-suggestion')?.textContent)
+                .toContain('from the fast model'));
+            expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(cloud
+                ? ['/api/openrouter/title-model', '/api/openrouter/stream']
+                : ['/api/openrouter/stream']);
+        } finally {
+            forgetFastModel();
+            setActiveWorkspaceDb(null);
+            evictWorkspaceDb(workspace);
+            await Dexie.delete(db.name);
+            setHookEngine(null);
+        }
+    });
+
     it.each(['already offline', 'brief disconnect during debounce'] as const)('pauses autocomplete for %s and resumes only on new online typing', async phase => {
         testRuntimeConfig.value.public.ssrAuthEnabled = false;
         globalState.value.openrouterKey = 'synthetic-key';
