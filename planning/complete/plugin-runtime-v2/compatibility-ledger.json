@@ -12115,7 +12115,7 @@
     },
     {
       "source": "app/utils/chat/tools-public.ts",
-      "apiSha256": "1689fbcb73081637d58a408bfc444dc6f1f4f726593c2de58ceff2030fe48a0a",
+      "apiSha256": "adc86ed8ff30f5003598b85e588a67eebf9498fafef712a7e5435e41ef97619b",
       "runtime": "client",
       "publicPaths": [
         "~/utils/chat/tools-public"
@@ -12202,7 +12202,7 @@
           "declarations": [
             {
               "source": "app/utils/chat/types.ts",
-              "line": 148,
+              "line": 151,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface ToolDefinition {\n    type: 'function';\n    function: {\n        name: string;\n        description: string;\n        parameters: import('~~/shared/chat/tool-schema').JsonSchemaObject;\n    };\n    ui?: {\n        label?: string;\n        icon?: string;\n        descriptionHint?: string;\n        defaultEnabled?: boolean;\n        category?: string;\n        /** Host-only connection identity captured with an admitted Cloud connector tool. */\n        cloudConnector?: import('~~/shared/chat/cloud-connectors').CloudConnectorBinding;\n    };\n    runtime?: ToolRuntime;\n}"
             }
@@ -12216,7 +12216,7 @@
           "declarations": [
             {
               "source": "app/utils/chat/types.ts",
-              "line": 115,
+              "line": 118,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface ToolExecutionContext {\n    /** Recheck captured registry/project authority inside a host mutation transaction. */\n    assertToolAuthorized?: () => Promise<void>;\n    projectId?: string | null;\n    subject: string | null;\n    workspaceId: string | null;\n    threadId: string | null;\n    messageId: string | null;\n    callId: string;\n    requestId: string;\n    abortSignal: AbortSignal;\n    /** Model settings captured from the request that admitted this tool call. */\n    parentModel?: { model: string; thinking: boolean; reasoningEffort?: string | null };\n}"
             }
@@ -12244,7 +12244,7 @@
           "declarations": [
             {
               "source": "app/utils/chat/types.ts",
-              "line": 112,
+              "line": 115,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type ToolRuntime = 'hybrid' | 'client' | 'server';"
             }
