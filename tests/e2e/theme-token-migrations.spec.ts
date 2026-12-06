@@ -55,6 +55,44 @@ for (const theme of themes) test(`UI audit: ${theme} phone model selection works
 test.describe('mobile overlay touch targets', () => {
     test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
+    test('Chat Settings ignores off-page root pointer events but still dismisses normally', async ({ page }) => {
+        await openResponsiveChat(page, 'blank', 'dark');
+        const settings = page.getByRole('button', { name: 'Settings', exact: true });
+        const sheet = page.getByRole('dialog', { name: 'Chat settings', exact: true });
+        const current = sheet.getByRole('button', { name: 'Current model', exact: true });
+        await settings.tap();
+        // Wait for the portaled sheet and its outside listener to be mounted.
+        await current.tap({ trial: true });
+        await page.evaluate(async () => {
+            const root = document.documentElement;
+            const position = { bubbles: true, clientX: -1, clientY: -1, button: 0 };
+            root.dispatchEvent(new PointerEvent('pointerdown', { ...position, pointerType: 'mouse' }));
+            root.dispatchEvent(new MouseEvent('click', position));
+            await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+        });
+        await current.tap({ timeout: 3000 });
+        await expect(sheet.getByRole('button', { name: 'Back to chat settings' })).toBeVisible();
+        await page.touchscreen.tap(12, 40);
+        await expect(sheet).toBeHidden();
+
+        await settings.tap();
+        await expect(current).toBeVisible();
+        await page.keyboard.press('Escape');
+        await expect(sheet).toBeHidden();
+
+        await settings.tap();
+        const handle = sheet.locator('.chat-settings-sheet-handle');
+        await handle.click({ trial: true });
+        const bounds = (await handle.boundingBox())!;
+        const x = bounds.x + bounds.width / 2;
+        const y = bounds.y + bounds.height / 2;
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await page.mouse.move(x, y + 135, { steps: 10 });
+        await page.mouse.up();
+        await expect(sheet).toBeHidden();
+    });
+
     test('opens the model picker and Files, then returns through Open tabs', async ({ page }) => {
         await openResponsiveChat(page, 'blank', 'dark');
         const settings = page.getByRole('button', { name: 'Settings', exact: true });

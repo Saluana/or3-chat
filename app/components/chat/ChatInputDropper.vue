@@ -450,6 +450,7 @@ import { presentError } from '~~/shared/errors';
 import { claimAutomaticCompaction, CompactionError } from '~/db/compaction';
 import { useContextPreview } from '~/composables/chat/useContextPreview';
 import { useBottomSheetDrag } from '~/composables/ui/useBottomSheetDrag';
+import type { FocusOutsideEvent, PointerDownOutsideEvent } from 'reka-ui';
 import { useModelStore } from '~/composables/chat/useModelStore';
 import { useToolRegistry } from '~/utils/chat/tool-registry';
 import { hasConnectorGrant } from '~/utils/chat/tool-preferences';
@@ -842,6 +843,13 @@ const {
     handleProps: chatSettingsHandleProps,
     reset: resetChatSettingsDrag,
 } = useBottomSheetDrag(chatSettingsOpen, () => { chatSettingsOpen.value = false; });
+function guardChatSettingsOutside(event: PointerDownOutsideEvent | FocusOutsideEvent) {
+    const pointer = event.detail.originalEvent;
+    // An off-page sentinel on <html> is not a backdrop tap. iPhone
+    // mirroring can emit it immediately before the real touch reaches a row.
+    if (pointer instanceof PointerEvent && pointer.target === document.documentElement &&
+        pointer.clientX === -1 && pointer.clientY === -1) event.preventDefault();
+}
 const chatSettingsSurfaceProps = computed(() => isMobile.value ? {
     side: 'bottom' as const,
     title: 'Chat settings',
@@ -849,6 +857,7 @@ const chatSettingsSurfaceProps = computed(() => isMobile.value ? {
     content: {
         style: { translate: `0 ${chatSettingsDragY.value}px` },
         'data-dragging': chatSettingsDragging.value || undefined,
+        onInteractOutside: guardChatSettingsOutside,
     },
     ui: {
         overlay: 'bg-black/40',
