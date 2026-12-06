@@ -8,7 +8,8 @@ import {
 } from '~/db/client';
 import { useDropZone, useFileDialog } from '@vueuse/core';
 import { useToast } from '#imports';
-import { reportError } from '~/utils/errors';
+import { getLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
+import { err, reportError } from '~/utils/errors';
 import {
     getMaxFileBytes,
     validateFile,
@@ -87,6 +88,7 @@ export function useChatInputAttachments(
         const generation = getWorkspaceGeneration();
         const workspaceId = getActiveWorkspaceId();
         const ownerKey = options.ownerKey?.();
+        const userId = getLocalWorkspaceSession()?.user?.id ?? null;
         const signal = intakeController.signal;
         return {
             signal,
@@ -97,6 +99,7 @@ export function useChatInputAttachments(
                     db !== getDb() ||
                     generation !== getWorkspaceGeneration() ||
                     workspaceId !== getActiveWorkspaceId() ||
+                    userId !== (getLocalWorkspaceSession()?.user?.id ?? null) ||
                     ownerKey !== options.ownerKey?.()
                 ) {
                     throw new DOMException(
@@ -129,13 +132,12 @@ export function useChatInputAttachments(
             pendingTextImports.value++;
             try {
                 if (file.size > getMaxFileBytes())
-                    throw new Error(
-                        'File exceeds the configured upload limit.'
-                    );
+                    throw err('ERR_FILE_TOO_LARGE', 'File exceeds the configured upload limit.', { source: 'storage' });
                 await options.onTextFile(file, owner);
             } catch (error) {
                 if (owner.signal.aborted) return;
                 reportError(error, {
+                    code: 'ERR_FILE_PERSIST',
                     toast: true,
                     tags: { domain: 'files', stage: 'text-upload' },
                 });
