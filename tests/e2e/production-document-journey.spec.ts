@@ -394,6 +394,15 @@ test.describe('local document recovery faults', () => {
         const workers: string[] = [];
         page.on('pageerror', error => errors.push(error.message));
         page.on('worker', worker => workers.push(worker.url()));
+        if (control === 'dock') {
+            await page.addInitScript(() => {
+                localStorage.setItem('activeTheme', 'blank');
+                localStorage.setItem('theme', 'dark');
+            });
+            await page.reload();
+            await expect(page.locator('html')).toHaveClass(/\bdark\b/);
+            await expect(page.locator('html')).toHaveAttribute('data-theme', 'blank');
+        }
         const scripts = recoveryScripts.get(page) ?? [];
         const sessionsURL = scripts.find(url => /\/useDocumentEditorSessions\.ts(?:\?|$)/.test(url));
         const revisionsURL = scripts.find(url => /\/document-revisions\.ts(?:\?|$)/.test(url));
@@ -427,6 +436,30 @@ test.describe('local document recovery faults', () => {
             return parseFloat(heading.fontSize) > parseFloat(paragraph.fontSize)
                 && Number(strong.fontWeight) > Number(paragraph.fontWeight);
         })).toBe(true);
+        if (control === 'dock') {
+            const ratios = await page.locator('.document-ai-hunk-pane').evaluateAll(panes => {
+                const canvas = document.createElement('canvas');
+                canvas.width = canvas.height = 1;
+                const ctx = canvas.getContext('2d')!;
+                const luminance = (value: string) => {
+                    ctx.clearRect(0, 0, 1, 1);
+                    ctx.fillStyle = value;
+                    ctx.fillRect(0, 0, 1, 1);
+                    const [r = 0, g = 0, b = 0] = Array.from(ctx.getImageData(0, 0, 1, 1).data)
+                        .map(n => n / 255)
+                        .map(n => n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4);
+                    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                };
+                return panes.flatMap(pane => {
+                    const background = luminance(getComputedStyle(pane).backgroundColor);
+                    return Array.from(pane.querySelectorAll('.document-ai-hunk-pane-label, .document-ai-hunk-pane-text h2'))
+                        .map(text => luminance(getComputedStyle(text).color))
+                        .map(foreground => (Math.max(background, foreground) + 0.05) / (Math.min(background, foreground) + 0.05));
+                });
+            });
+            expect(ratios).toHaveLength(4);
+            for (const ratio of ratios) expect(ratio).toBeGreaterThanOrEqual(4.5);
+        }
         await page.screenshot({ path: info.outputPath('formatted-review.png'), animations: 'disabled' });
         if (control === 'inline') {
             // A transport-only failure uses the loaded codec automatically,
