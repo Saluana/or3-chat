@@ -13,6 +13,12 @@ export interface UploadedImage {
     kind: 'image' | 'pdf' | 'audio' | 'video';
 }
 
+export interface PassageQuote {
+    id: string;
+    text: string;
+    comment: string;
+}
+
 export interface LargeTextBlock {
     id: string;
     text: string;
@@ -54,6 +60,7 @@ export interface PersistedWorkspaceTabDraft {
     editorJson?: Record<string, unknown>;
     attachments: PersistedDraftAttachment[];
     largeTextBlocks: LargeTextBlock[];
+    quotes?: PassageQuote[];
     composer?: WorkspaceDraftComposerSettings;
     updatedAt: number;
 }

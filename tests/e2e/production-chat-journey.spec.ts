@@ -2354,6 +2354,8 @@ for (const kind of ['image', 'pdf'] as const) {
         await (await chooser).setFiles(upload);
         const removeAttachment = page.getByRole('button', { name: kind === 'image' ? 'Remove image' : 'Remove PDF', exact: true });
         await expect(removeAttachment).toBeVisible();
+        const badge = (await removeAttachment.boundingBox())!;
+        expect(badge.width).toBeCloseTo(badge.height, 1);
         // Chips appear during intake; wait for this original's committed catalog owner.
         expect(clientURL).toBeTruthy();
         await expect.poll(() => page.evaluate(async ({ url, filename }) => {
@@ -4110,3 +4112,140 @@ test('catalog keeps platform identity, honest prices, recent choices and mobile 
     await expect(catalog.getByRole('listitem')).toHaveCount(3);
     await expect(catalog.getByRole('listitem').first()).toContainText('Catalog new');
 });
+
+for (const mobile of [false, true]) {
+    test.describe('Assistant passage quotes on ' + (mobile ? 'touch' : 'desktop'), () => {
+        test.use({ hasTouch: mobile, isMobile: mobile, viewport: mobile
+            ? { width: 390, height: 844 } : { width: 1360, height: 840 } });
+
+        test('collects selections into an existing draft before explicit Send', async ({ page }, info) => {
+            test.setTimeout(150_000);
+            if (mobile) await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
+            await openChat(page, '?workspace=1&turns=1');
+            const prompt = 'Plan a trip to Oaxaca with time for mountain towns and local markets.';
+            await send(page, prompt);
+            const answer = page.locator('.cm-markdown-assistant').last();
+            await expect(answer).toContainText('local markets');
+            await expect(page.getByRole('button', { name: 'Stop generation' })).toHaveCount(0);
+            const input = page.getByRole('textbox', { name: 'Message input' });
+            const draft = 'Could we fit both into five days?';
+            await input.fill(draft);
+            if (mobile) await page.locator('.chat-composer-shell').last().screenshot({ path: info.outputPath('mobile-default.png'), animations: 'disabled' });
+            const queue = page.getByRole('region', { name: 'Queued passages' });
+            const passages = ['mountain towns', 'local markets', prompt];
+            if (mobile) passages.push('Oaxaca', 'Plan a trip', 'with time', 'markets');
+            for (const [index, text] of passages.entries()) {
+                await answer.evaluate((el, text) => {
+                    const nodes = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+                    while (nodes.nextNode()) {
+                        const node = nodes.currentNode;
+                        const start = node.textContent?.indexOf(text) ?? -1;
+                        if (start < 0) continue;
+                        const range = document.createRange();
+                        range.setStart(node, start);
+                        range.setEnd(node, start + text.length);
+                        const selection = window.getSelection()!;
+                        selection.removeAllRanges();
+                        selection.addRange(range);
+                        return;
+                    }
+                    throw new Error('Assistant passage missing');
+                }, text);
+                const quote = page.getByRole('button', { name: 'Quote', exact: true });
+                await expect(quote).toBeVisible();
+                if (mobile) {
+                    if (!index) await page.screenshot({ path: info.outputPath('mobile-selection.png'), animations: 'disabled' });
+                    await quote.tap();
+                    await expect(page.getByRole('button', { name: 'Quoted', exact: true })).toBeVisible();
+                    expect(await page.evaluate(() => getSelection()?.toString())).toBe(text);
+                } else {
+                    if (!index) {
+                        await quote.hover();
+                        const box = (await quote.boundingBox())!;
+                        await page.screenshot({ path: info.outputPath('quote-hover.png'),
+                            clip: { x: box.x - 20, y: box.y - 12, width: box.width + 160, height: box.height + 50 } });
+                    }
+                    await quote.click();
+                    if (!index) {
+                        await page.getByLabel('Optional quote reply').fill('Start here.');
+                        await page.screenshot({ path: info.outputPath('desktop-popover.png') });
+                        await page.locator('.passage-popover').screenshot({ path: info.outputPath('desktop-detail.png') });
+                    }
+                    await page.getByRole('button', { name: 'Add to draft' }).click();
+                }
+                await expect(queue).toContainText(text);
+                await expect(input).toHaveText(draft);
+            }
+            if (!mobile) await page.getByRole('button', { name: 'New split', exact: true }).click();
+            await page.setViewportSize(mobile ? { width: 320, height: 568 } : { width: 1024, height: 768 });
+            const assertQuoteRowsFit = async () => {
+                await expect.poll(() => queue.evaluate(el => {
+                    const bounds = el.getBoundingClientRect();
+                    return el.scrollWidth <= el.clientWidth + 1 && [...el.querySelectorAll('button')].every(button => {
+                        const rect = button.getBoundingClientRect();
+                        return rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1;
+                    });
+                })).toBe(true);
+            };
+            await assertQuoteRowsFit();
+            const longQuote = queue.getByRole('button', { name: prompt, exact: true });
+            await longQuote.click();
+            await assertQuoteRowsFit();
+            await queue.getByRole('button', { name: 'Done', exact: true }).click();
+            if (!mobile) {
+                await page.getByRole('tabpanel', { name: 'New chat' }).getByRole('textbox', { name: 'Message input' }).click();
+                await page.getByRole('button', { name: 'Close split', exact: true }).click();
+            }
+            await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1360, height: 840 });
+            if (mobile) {
+                await expect(queue.getByRole('button', { name: /^Remove quote/ })).toHaveCount(passages.length);
+                for (const fraction of [0, 0.5, 1]) {
+                    await queue.evaluate((el, position) => { el.scrollTop = position * (el.scrollHeight - el.clientHeight); }, fraction);
+                    await expect.poll(() => queue.evaluate(el => [el.hasAttribute('data-more-above'), el.hasAttribute('data-more-below')]))
+                        .toEqual([fraction > 0, fraction < 1]);
+                    await page.locator('.chat-composer-shell').last().screenshot({ path: info.outputPath('queue-scroll-' + fraction + '.png') });
+                }
+            }
+            if (!mobile) {
+                await queue.getByRole('button', { name: 'Edit reply' }).click();
+                const reply = queue.getByRole('textbox', { name: 'Comment on this passage' });
+                await expect(reply).toBeFocused();
+                expect(await reply.evaluate(el => (el as HTMLTextAreaElement).selectionStart)).toBe('Start here.'.length);
+                await reply.press('End');
+                await reply.press('Enter');
+                await reply.pressSequentially('Leave a morning for the markets.');
+                await expect(queue.getByText('mountain towns', { exact: true })).toHaveCount(1);
+                const remove = queue.getByRole('button', { name: 'Remove quote 1' });
+                await remove.hover();
+                const bounds = (await remove.boundingBox())!;
+                expect(bounds.width).toBeCloseTo(bounds.height, 1);
+                await page.locator('.chat-composer-shell').last().screenshot({ path: info.outputPath('expanded-reply.png'), animations: 'disabled' });
+                await queue.getByRole('button', { name: 'Done', exact: true }).click();
+                await expect(reply).toHaveCount(0);
+                await expect(queue.getByRole('button', { name: 'Edit reply' })).toHaveAttribute('aria-expanded', 'false');
+            }
+            await input.click();
+            await expect(page.getByRole('button', { name: 'Send message' })).toBeVisible();
+            await page.locator('.chat-composer-shell').last().screenshot({ path: info.outputPath('queued-passages.png'), animations: 'disabled' });
+            await input.evaluate(el => {
+                const selection = window.getSelection()!;
+                selection.selectAllChildren(el);
+                selection.collapseToEnd();
+            });
+            await input.press('Enter');
+            await expect(page.locator('.cm-text-user')).toHaveCount(1);
+            await page.reload();
+            await expect(queue).toContainText('mountain towns');
+            await expect(queue).toContainText('local markets');
+            await expect(input).toContainText(draft);
+            await page.getByRole('button', { name: 'Send message' }).click();
+            await expect(queue).toHaveCount(0);
+            const sent = page.locator('.cm-text-user').last();
+            await expect(sent).toContainText('> mountain towns');
+            await expect(sent).toContainText('> local markets');
+            await expect(sent).toContainText(draft);
+            if (!mobile) await expect(sent).toContainText('Start here. Leave a morning for the markets.');
+            await expect(page.locator('.cm-text-user')).toHaveCount(2);
+        });
+    });
+}

@@ -4,6 +4,7 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import type {
     LargeTextBlock,
+    PassageQuote,
     PersistedDraftAttachment,
     PersistedWorkspaceTabDraft,
     UploadedImage,
@@ -25,6 +26,7 @@ export interface WorkspaceChatTabDraft {
     /** Saved attachments whose bytes are gone, so the user must attach them again. */
     missingAttachments?: PersistedDraftAttachment[];
     largeTextBlocks: LargeTextBlock[];
+    quotes?: PassageQuote[];
     composer?: WorkspaceDraftComposerSettings;
     updatedAt: number;
 }
@@ -142,7 +144,7 @@ function toPersisted(draft: WorkspaceChatTabDraft): PersistedWorkspaceTabDraft |
         ...(draft.attachmentRefs ?? []),
         ...(draft.missingAttachments ?? []),
     ];
-    if (!draft.text.trim() && !attachments.length && !draft.largeTextBlocks.length
+    if (!draft.text.trim() && !attachments.length && !draft.largeTextBlocks.length && !draft.quotes?.length
         && typeof draft.composer?.pendingPromptId !== 'string') return null;
     const serialized = JSON.stringify({
         version: 1,
@@ -150,6 +152,7 @@ function toPersisted(draft: WorkspaceChatTabDraft): PersistedWorkspaceTabDraft |
         editorJson: draft.editorJson,
         attachments,
         largeTextBlocks: draft.largeTextBlocks,
+        quotes: draft.quotes,
         composer: draft.composer,
         updatedAt: draft.updatedAt,
     } satisfies PersistedWorkspaceTabDraft);
@@ -171,6 +174,8 @@ function fromPersisted(value: UntrustedPersistedDraft | null | undefined): Works
         attachments: [],
         attachmentRefs: value.attachments.filter((ref): ref is PersistedWorkspaceTabDraft['attachments'][number] => typeof ref?.hash === 'string' && Boolean(ref.hash)),
         largeTextBlocks: value.largeTextBlocks,
+        quotes: Array.isArray(value.quotes) ? value.quotes.filter(q =>
+            typeof q?.id === 'string' && typeof q.text === 'string' && typeof q.comment === 'string') : undefined,
         composer: value.composer,
         updatedAt: typeof value.updatedAt === 'number' ? value.updatedAt : Date.now(),
     };

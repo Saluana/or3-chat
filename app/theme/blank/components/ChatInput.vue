@@ -362,7 +362,6 @@ function forwardResize(payload: ResizePayload) {
     margin: 0.75rem 0.75rem 0;
     padding: 0;
     gap: 0.5rem;
-    grid-template-columns: repeat(auto-fill, minmax(5rem, 1fr));
 }
 
 /* ── Responsive ── */
@@ -586,5 +585,9 @@ function forwardResize(payload: ResizePayload) {
     100% {
         opacity: 0;
     }
+}
+/* The labeled selection action occupies more space than the send arrow. */
+:deep(.blank2-chat-dropper:not(.chat-input-main--multiline):has(.passage-quote-button) .chat-input-editor-container) {
+    padding-inline-end: 6rem !important;
 }
 </style>
