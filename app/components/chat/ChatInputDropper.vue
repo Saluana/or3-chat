@@ -253,6 +253,10 @@
                             v-if="!streaming"
                             key="send"
                             v-bind="sendButtonProps"
+                            @touchstart.passive="sendTouch.onTouchstart"
+                            @touchmove.passive="sendTouch.onTouchmove"
+                            @touchcancel="sendTouch.onTouchcancel"
+                            @touchend="sendTouch.onTouchend($event, undefined)"
                             @click="handleSendClick"
                             :disabled="
                                 !!unavailableModelMessage || modelCannotReadAttachments ||
@@ -1827,6 +1831,9 @@ const performSend = async (decision: { inspectLossyRequest?: boolean; lossyConfi
         }
         clearDraftCaptureTimer();
         tabDrafts.discard(submittedTabId, submittedScope);
+        // Touch release submits before iOS can move the target. Dismiss the
+        // mobile keyboard only once this composer owns a durable acceptance.
+        if (isMobile.value && editor.value?.isFocused) editor.value.view.dom.blur();
         // Reset local state and editor content so placeholder shows again
         promptText.value = '';
         try {
@@ -1850,6 +1857,8 @@ const performSend = async (decision: { inspectLossyRequest?: boolean; lossyConfi
     }
     return { status: 'rejected', reason: 'filtered' };
 };
+
+const sendTouch = useTouchActivation<void>(handleSendClick);
 
 function handleSendClick(): void {
     void handleSend();
@@ -1944,6 +1953,7 @@ const handlePromptSelected = (id: string) => {
 
 // Emit live height via useResizeObserver (VueUse handles cleanup automatically)
 import { useOnline, useResizeObserver } from '@vueuse/core';
+import { useTouchActivation } from '~/composables/ui/useTouchActivation';
 
 const componentRootRef = ref<HTMLElement | null>(null);
 let lastHeight: number | null = null;

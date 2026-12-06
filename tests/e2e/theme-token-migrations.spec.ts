@@ -1145,7 +1145,7 @@ test.describe('chat responsive layout', () => {
         }
     });
 
-    for (const theme of themes) test(`${theme} composer follows the visible viewport when Safari opens its keyboard`, async ({ page }, info) => {
+    async function openChatWithMockKeyboard(page: Page, theme: ThemeName) {
         await page.setViewportSize({ width: 390, height: 844 });
         await page.addInitScript(() => {
             const viewport = Object.assign(new EventTarget(), {
@@ -1154,8 +1154,6 @@ test.describe('chat responsive layout', () => {
             Object.defineProperty(window, 'visualViewport', { configurable: true, value: viewport });
         });
         await openResponsiveChat(page, theme, 'light');
-        const editor = page.getByRole('textbox', { name: 'Message input' }).first();
-        await editor.fill('Safari keyboard draft '.repeat(60));
         const setVisualFrame = async (height: number, offsetTop: number, scale = 1) => {
             await page.evaluate(({ height, offsetTop, scale }) => {
                 Object.assign(window.visualViewport!, { height, offsetTop, scale });
@@ -1174,6 +1172,55 @@ test.describe('chat responsive layout', () => {
                         return b.top >= viewport.offsetTop - 1 && b.bottom <= viewport.offsetTop + viewport.height + 1;
                     });
         });
+        return { setVisualFrame, fitsVisualFrame };
+    }
+
+    for (const theme of themes) test(`${theme} mobile draft grows to show four lines with the keyboard open`, async ({ page }) => {
+        const { setVisualFrame, fitsVisualFrame } = await openChatWithMockKeyboard(page, theme);
+        const editor = page.getByRole('textbox', { name: 'Message input' }).first();
+        await setVisualFrame(360, 74);
+        await expect.poll(fitsVisualFrame).toBe(true);
+        await expect.poll(() => page.locator('#page-container').evaluate(el => el.getBoundingClientRect().height)).toBeCloseTo(360, 0);
+        const scrollport = page.locator('.chat-input-editor-container:visible').first();
+        const draftSize = () => scrollport.evaluate(el => ({
+            height: el.clientHeight, overflow: el.scrollHeight - el.clientHeight,
+        }));
+        // Dispatch multiline paste through TipTap, without WebKit's
+        // inconsistent synthetic Enter handling on contenteditable.
+        const replaceDraft = (draft: string) => editor.evaluate((element, value) => {
+            (element as HTMLElement).focus();
+            const range = document.createRange();
+            range.selectNodeContents(element);
+            const selection = window.getSelection()!;
+            selection.removeAllRanges();
+            selection.addRange(range);
+            const clipboardData = new DataTransfer();
+            clipboardData.setData('text/plain', value);
+            element.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+        }, draft);
+        await replaceDraft('First line');
+        await expect(editor).toContainText('First line');
+        const singleLineHeight = (await draftSize()).height;
+        await replaceDraft('First line\nSecond line\nThird line\nFourth line');
+        await expect(editor.locator('p')).toHaveCount(4);
+        await expect.poll(async () => (await draftSize()).height).toBeGreaterThan(singleLineHeight);
+        expect((await draftSize()).overflow).toBeLessThanOrEqual(1);
+        await expect.poll(fitsVisualFrame).toBe(true);
+        await replaceDraft('Safari keyboard draft '.repeat(60));
+        await expect(editor).toContainText('Safari keyboard draft');
+        await expect.poll(async () => (await draftSize()).overflow).toBeGreaterThan(0);
+        expect(await scrollport.evaluate(el => {
+            el.scrollTop = el.scrollHeight;
+            const canScroll = el.scrollTop > 0;
+            el.scrollTop = 0;
+            return canScroll && el.scrollTop === 0;
+        })).toBe(true);
+    });
+
+    for (const theme of themes) test(`${theme} composer follows the visible viewport when Safari opens its keyboard`, async ({ page }, info) => {
+        const { setVisualFrame, fitsVisualFrame } = await openChatWithMockKeyboard(page, theme);
+        const editor = page.getByRole('textbox', { name: 'Message input' }).first();
+        await editor.fill('Safari keyboard draft '.repeat(60));
         await setVisualFrame(360, 74);
         await expect.poll(fitsVisualFrame).toBe(true);
         await expect.poll(() => page.locator('#page-container').evaluate(el => el.getBoundingClientRect().height)).toBeCloseTo(360, 0);
@@ -1896,6 +1943,54 @@ test('empty chat: theme changes and the first send preserve composer ownership',
     await expect(page.locator('.cm-text-user').getByText('First message from the illustrated pane', { exact: true })).toBeVisible();
     await expect(page.locator('.chat-empty-state')).toHaveCount(0);
     await captureChat(page, info, 'empty-chat-first-send');
+});
+
+
+test('a focused mobile Send touch submits once and shows first-turn progress until the message appears', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openResponsiveChat(page, 'blank', 'light');
+    await page.goto('/__or3-chat-journey-test?workspace=1&turns=1');
+    await expect(page.locator('.chat-empty-state')).toBeVisible();
+    const requestCount = () => page.evaluate(() =>
+        JSON.parse(localStorage.getItem('or3:e2e:turn-requests') ?? '[]').length as number);
+    const input = page.getByRole('textbox', { name: 'Message input' });
+    const send = page.getByRole('button', { name: 'Send message', exact: true });
+    const tap = (moved: boolean) => send.evaluate((button, moved) => {
+        const dispatch = (type: string, x: number) => {
+            const touch = { identifier: 1, clientX: x, clientY: 220, target: button };
+            const list = Object.assign([touch], { item: (index: number) => index === 0 ? touch : null });
+            const event = Object.assign(new Event(type, { bubbles: true, cancelable: true }), {
+                touches: type === 'touchend' ? [] : list, changedTouches: list,
+            });
+            button.dispatchEvent(event);
+            return event.defaultPrevented;
+        };
+        dispatch('touchstart', 100);
+        if (moved) dispatch('touchmove', 145);
+        // Reproduce a touch release with no subsequent click on the Send button.
+        return dispatch('touchend', moved ? 145 : 100);
+    }, moved);
+    const pending = page.getByRole('status').filter({ hasText: 'Sending message…' });
+    await input.fill('journey:admission-stop');
+    await expect(input).toBeFocused();
+    await expect(send).toBeEnabled();
+    expect(await tap(true)).toBe(false);
+    await expect(pending).toBeHidden();
+    expect(await tap(false)).toBe(true);
+    await expect(pending).toBeVisible();
+    await expect(page.locator('.cm-text-user')).toHaveCount(0);
+    expect(await requestCount()).toBe(0);
+    await expect(page.locator('.cm-text-user').getByText('journey:admission-stop', { exact: true })).toBeVisible();
+    await expect(pending).toBeHidden();
+    await expect(page.getByText('Reply to journey:admission-stop', { exact: true })).toBeVisible();
+    expect(await requestCount()).toBe(1);
+
+    await input.fill('Follow-up mobile touch send');
+    expect(await tap(false)).toBe(true);
+    await expect(page.locator('.cm-text-user').getByText('Follow-up mobile touch send', { exact: true })).toBeVisible();
+    await expect(page.getByText('Reply to Follow-up mobile touch send', { exact: true })).toBeVisible();
+    await expect(pending).toBeHidden();
+    expect(await requestCount()).toBe(2);
 });
 
 
