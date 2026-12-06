@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useSelectMenuSearchFocus } from '~/composables/ui/useSelectMenuSearchFocus';
 import { presentError } from '~~/shared/errors';
 import { saveClassifiedProjectMemory } from '~/utils/projects/memory';
 import {
@@ -79,6 +80,8 @@ import SidebarTimeGroupedList from './SidebarTimeGroupedList.vue';
 import type { UnifiedSidebarItem } from '~/types/sidebar';
 
 defineOptions({ name: 'sidebar-projects-home' });
+const selectMenuSearch = useSelectMenuSearchFocus();
+
 const props = defineProps<{
     sidebarQuery?: string;
     activeThreadIds?: string[];
@@ -2072,9 +2075,9 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                                     :items="modelItems"
                                     value-key="value"
                                     aria-label="Default model"
-                                    :search-input="{
+                                    :search-input="selectMenuSearch.searchInput({
                                         placeholder: 'Search models…',
-                                    }"
+                                    })"
                                     class="w-full min-w-0"
                                     size="sm"
                                     color="neutral"
