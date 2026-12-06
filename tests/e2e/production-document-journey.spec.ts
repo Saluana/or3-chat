@@ -735,10 +735,40 @@ test.describe('local document recovery faults', () => {
     });
 
     test.describe('mobile Document AI send', () => {
-        test.use({ hasTouch: true });
+        test.use({ hasTouch: true, viewport: { width: 390, height: 750 } });
+
+        test('mobile Document AI Return adds a line without sending', async ({ page }) => {
+            const keyURL = recoveryScripts.get(page)?.find(url => /\/useUserApiKey\.ts(?:\?|$)/.test(url));
+            expect(keyURL).toBeTruthy();
+            await page.evaluate(async url => {
+                const { useUserApiKey } = await import(url!);
+                useUserApiKey().setKey('synthetic-document-ai-mobile-return-key');
+            }, keyURL);
+            const requests: string[] = [];
+            await page.route('**/api/openrouter/stream', async route => {
+                const { messages } = route.request().postDataJSON() as {
+                    messages: { role: string; content: string | { text?: string }[] }[];
+                };
+                const content = messages.findLast(message => message.role === 'user')?.content;
+                requests.push(typeof content === 'string' ? content : (content ?? []).map(part => part.text ?? '').join(''));
+                await route.fulfill({ status: 200, contentType: 'text/event-stream',
+                    body: `data: ${JSON.stringify({ choices: [{ delta: { content: 'Finished.' }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n` });
+            });
+            const prompt = page.getByRole('textbox', { name: 'Document AI prompt' });
+            await prompt.fill('Keep the introduction short.');
+            await prompt.press('Enter');
+            await page.keyboard.type('Leave the headings alone.');
+            await expect(prompt.locator(':scope > p')).toHaveText([
+                'Keep the introduction short.',
+                'Leave the headings alone.',
+            ]);
+            expect(requests).toHaveLength(0);
+            await page.getByRole('button', { name: 'Send to document AI', exact: true }).tap();
+            await expect.poll(() => requests).toHaveLength(1);
+            expect(requests[0]).toContain('Keep the introduction short.\nLeave the headings alone.');
+        });
 
         test('keeps the document reading position when the focused prompt blurs', async ({ page }) => {
-            await page.setViewportSize({ width: 390, height: 750 });
             const keyURL = recoveryScripts.get(page)?.find(url => /\/useUserApiKey\.ts(?:\?|$)/.test(url));
             expect(keyURL).toBeTruthy();
             await page.evaluate(async url => {
@@ -773,7 +803,7 @@ test.describe('local document recovery faults', () => {
                         top: 30, behavior: 'instant',
                     }), { once: true });
                 });
-                await prompt.press('Enter');
+                await prompt.press('ControlOrMeta+Enter');
                 await expect(page.getByRole('button', { name: 'Stop AI' })).toBeVisible();
                 await expect(prompt).not.toBeFocused();
                 await expect.poll(() => pane.evaluate((element, initial) => Math.abs(element.scrollTop - initial), before)).toBeLessThanOrEqual(2);
