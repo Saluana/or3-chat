@@ -1180,17 +1180,29 @@ test.describe('chat responsive layout', () => {
         const draftSize = () => scrollport.evaluate(el => ({
             height: el.clientHeight, overflow: el.scrollHeight - el.clientHeight,
         }));
-        await editor.fill('First line');
+        // Dispatch multiline paste through TipTap, without WebKit's
+        // inconsistent synthetic Enter handling on contenteditable.
+        const replaceDraft = (draft: string) => editor.evaluate((element, value) => {
+            (element as HTMLElement).focus();
+            const range = document.createRange();
+            range.selectNodeContents(element);
+            const selection = window.getSelection()!;
+            selection.removeAllRanges();
+            selection.addRange(range);
+            const clipboardData = new DataTransfer();
+            clipboardData.setData('text/plain', value);
+            element.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+        }, draft);
+        await replaceDraft('First line');
+        await expect(editor).toContainText('First line');
         const singleLineHeight = (await draftSize()).height;
-        for (const line of ['Second line', 'Third line', 'Fourth line']) {
-            await editor.press('Shift+Enter');
-            await page.keyboard.insertText(line);
-        }
-        await expect(editor).toContainText('Fourth line');
-        expect((await draftSize()).height).toBeGreaterThan(singleLineHeight);
+        await replaceDraft('First line\nSecond line\nThird line\nFourth line');
+        await expect(editor.locator('p')).toHaveCount(4);
+        await expect.poll(async () => (await draftSize()).height).toBeGreaterThan(singleLineHeight);
         expect((await draftSize()).overflow).toBeLessThanOrEqual(1);
         await expect.poll(fitsVisualFrame).toBe(true);
-        await editor.fill('Safari keyboard draft '.repeat(60));
+        await replaceDraft('Safari keyboard draft '.repeat(60));
+        await expect(editor).toContainText('Safari keyboard draft');
         await expect.poll(async () => (await draftSize()).overflow).toBeGreaterThan(0);
         expect(await scrollport.evaluate(el => {
             el.scrollTop = el.scrollHeight;
