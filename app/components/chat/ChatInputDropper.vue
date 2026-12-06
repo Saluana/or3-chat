@@ -116,10 +116,12 @@
                     <!-- Settings Button -->
                     <div class="chat-input-settings-btn relative shrink-0">
                         <ClientOnly>
-                            <component
-                                :is="chatSettingsSurface"
+                            <ResponsiveSettingsSurface
                                 v-model:open="chatSettingsOpen"
-                                v-bind="chatSettingsSurfaceProps"
+                                :mobile="isMobile"
+                                title="Chat settings"
+                                description="Manage the model, memory, and preferences for this chat."
+                                popover-class="chat-input-settings-popover"
                             >
                                 <UButton
                                     v-bind="settingsButtonProps"
@@ -136,14 +138,6 @@
                                     />
                                 </UButton>
                                 <template #content>
-                                    <div
-                                        v-if="isMobile"
-                                        class="chat-settings-sheet-handle flex h-8 w-full shrink-0 cursor-grab items-center justify-center active:cursor-grabbing"
-                                        aria-hidden="true"
-                                        v-bind="chatSettingsHandleProps"
-                                    >
-                                        <span class="h-1 w-10 rounded-full bg-[color:var(--md-on-surface-variant)]/40" />
-                                    </div>
                                     <ChatSettingsPopover
                                         :key="props.paneId"
                                         :sheet="isMobile"
@@ -192,7 +186,7 @@
                                         @prompt-selected="promptSelectionRevision++"
                                     />
                                 </template>
-                            </component>
+                            </ResponsiveSettingsSurface>
                             <template #fallback>
                                 <UButton
                                     v-bind="settingsButtonProps"
@@ -449,8 +443,7 @@ import { openRouterToolCapability, stripLegacyThinkingSuffix } from '~~/shared/o
 import { presentError } from '~~/shared/errors';
 import { claimAutomaticCompaction, CompactionError } from '~/db/compaction';
 import { useContextPreview } from '~/composables/chat/useContextPreview';
-import { useBottomSheetDrag } from '~/composables/ui/useBottomSheetDrag';
-import type { FocusOutsideEvent, PointerDownOutsideEvent } from 'reka-ui';
+import ResponsiveSettingsSurface from '~/components/ui/ResponsiveSettingsSurface.vue';
 import { useModelStore } from '~/composables/chat/useModelStore';
 import { useToolRegistry } from '~/utils/chat/tool-registry';
 import { hasConnectorGrant } from '~/utils/chat/tool-preferences';
@@ -473,7 +466,6 @@ import {
     getCurrentInstance,
     useId,
     defineAsyncComponent,
-    resolveComponent,
 } from 'vue';
 import { isMentionSourceEnabled, useOr3Config } from '~/composables/useOr3Config';
 import { useSystemPromptsModal } from '~/composables/chat/useSystemPromptsModal';
@@ -834,45 +826,6 @@ function openConnectorSettings(id: string) {
 watch(chatSettingsOpen, (open) => {
     if (!open) settingsConnectorId.value = null;
 });
-const chatSettingsPopover = resolveComponent('UPopover');
-const chatSettingsSlideover = resolveComponent('USlideover');
-const chatSettingsSurface = computed(() => isMobile.value ? chatSettingsSlideover : chatSettingsPopover);
-const {
-    offset: chatSettingsDragY,
-    isDragging: chatSettingsDragging,
-    handleProps: chatSettingsHandleProps,
-    reset: resetChatSettingsDrag,
-} = useBottomSheetDrag(chatSettingsOpen, () => { chatSettingsOpen.value = false; });
-function guardChatSettingsOutside(event: PointerDownOutsideEvent | FocusOutsideEvent) {
-    const pointer = event.detail.originalEvent;
-    // An off-page sentinel on <html> is not a backdrop tap. iPhone
-    // mirroring can emit it immediately before the real touch reaches a row.
-    if (pointer instanceof PointerEvent && pointer.target === document.documentElement &&
-        pointer.clientX === -1 && pointer.clientY === -1) event.preventDefault();
-}
-const chatSettingsSurfaceProps = computed(() => isMobile.value ? {
-    side: 'bottom' as const,
-    title: 'Chat settings',
-    description: 'Manage the model, memory, and preferences for this chat.',
-    content: {
-        style: { translate: `0 ${chatSettingsDragY.value}px` },
-        'data-dragging': chatSettingsDragging.value || undefined,
-        onInteractOutside: guardChatSettingsOutside,
-    },
-    ui: {
-        overlay: 'bg-black/40',
-        content: 'chat-settings-sheet divide-y-0 h-[min(88svh,720px)] overflow-hidden rounded-t-[var(--md-border-radius-large,24px)] bg-[color:var(--md-surface)] pb-[env(safe-area-inset-bottom)]',
-    },
-    'onAfter:leave': resetChatSettingsDrag,
-} : {
-    class: 'chat-input-settings-popover',
-    content: { side: 'top' as const, collisionPadding: 16 },
-    ui: {
-        content: 'data-[state=open]:animate-[fade-in_100ms_var(--ease-out)] data-[state=closed]:animate-[fade-out_100ms_var(--ease-out)] motion-reduce:data-[state=open]:animate-none motion-reduce:data-[state=closed]:animate-none',
-    },
-});
-// A breakpoint change replaces the overlay and its focus scope.
-watch(isMobile, () => { chatSettingsOpen.value = false; });
 const promptOwnerId = computed(() => props.tabId ?? props.paneId);
 const stagedPromptId = usePanePendingPrompt(promptOwnerId);
 const promptSelectionRevision = ref(0);

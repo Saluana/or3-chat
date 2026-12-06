@@ -205,6 +205,7 @@ const props = defineProps<{
     selectedModel?: string;
     detailId?: string | null;
     disabled?: boolean;
+    modelFilter?: (model: OpenRouterModel) => boolean;
 }>();
 
 const emit = defineEmits<{
@@ -342,7 +343,7 @@ function toggleFavorite(model: OpenRouterModel) {
 
 const available = computed(() =>
     (query.value.trim() ? results.value : sourceModels.value).filter(
-        (model) => isChatModel(model) && !isModelHidden(policy.value, model.id)
+        (model) => isChatModel(model) && !isModelHidden(policy.value, model.id) && (props.modelFilter?.(model) ?? true)
     )
 );
 
