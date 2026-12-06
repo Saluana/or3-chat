@@ -210,7 +210,7 @@
                         <span v-if="stats.readingMinutes">{{ stats.readingMinutes }} min read</span>
                     </p>
 
-                    <EditorContent v-if="editor" :editor="editor" @change.capture="onTaskCheckboxChange" class="document-content or3-prose" :class="{ 'document-content--readonly': editorLocked }" />
+                    <EditorContent v-if="editor" :editor="editor" @change.capture="onTaskCheckboxChange" class="document-content or3-prose" :class="{ 'document-content--readonly': editorLocked, 'document-content--ai-working': aiWorking }" />
 
                     <!-- TipTap detaches the menu; keep its conditional stable and position it outside the inverse-zoomed prose. -->
                     <div v-if="editor && !editorLocked">
@@ -238,6 +238,12 @@
 
                 <div class="ai-composer-fade" aria-hidden="true" />
                 <div class="ai-composer-dock" @focusin="aiComposerFocused = true" @focusout="onAiComposerFocusOut">
+                    <div class="document-ai-status" role="status" aria-atomic="true">
+                        <span v-if="aiWorking" class="document-ai-status-pill">
+                            <span class="document-ai-status-spinner" aria-hidden="true" />
+                            {{ ai.agentStatus.value || (ai.status.value === 'preparing' ? 'Preparing your request…' : 'Working on your document…') }}
+                        </span>
+                    </div>
                     <Suspense>
                         <DocumentAiPanel
                             v-bind="aiPanelState"
@@ -695,6 +701,7 @@ const editorLocked = computed(() => shouldLockDocumentAiEditor({
     readOnly: itemReadOnly.value || externalWrite.value || restoring.value, status: ai.status.value, accepting: ai.accepting.value,
 }));
 watch([editor, editorLocked], () => editor.value?.setEditable(!editorLocked.value, false), { flush: 'sync' });
+const aiWorking = computed(() => ai.status.value === 'preparing' || ai.status.value === 'streaming');
 const aiPanelState = computed(() => ({
     status: ai.status.value,
     readOnly: itemReadOnly.value || externalWrite.value || restoring.value,
@@ -703,7 +710,6 @@ const aiPanelState = computed(() => ({
     proposal: ai.proposal.value,
     stale: ai.stale.value,
     accepting: ai.accepting.value,
-    agentStatus: ai.agentStatus.value,
     pendingHunkCount: ai.pendingHunkCount.value,
     focusedHunkId: ai.focusedHunkId.value,
 }));

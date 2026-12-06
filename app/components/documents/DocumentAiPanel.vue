@@ -321,10 +321,6 @@
 
         <p v-if="!online" class="offline-message" role="status">You're offline. Keep writing or review existing suggestions. Reconnect to send AI requests.</p>
         <p v-if="error" class="error-message" role="alert">{{ error }}</p>
-        <div v-if="working" class="stream-status" aria-live="polite">
-            <span class="status-dot" />
-            {{ agentStatus || (status === 'preparing' ? 'Preparing your request…' : 'Working on your document…') }}
-        </div>
     </ChatComposerShell>
 </template>
 
@@ -386,7 +382,6 @@ const props = defineProps<{
     readOnly?: boolean;
     error: string;
     tokenEstimate: number;
-    agentStatus?: string;
     pendingHunkCount?: number;
     focusedHunkId?: string | null;
     proposal: {

@@ -94,7 +94,7 @@ describe('blank theme mobile control sizing', () => {
         );
         expect(blankStyles).toContain('.document-ai-composer');
         expect(blankStyles).toMatch(
-            /\.document-ai-composer \{\s*padding: 0\.375rem 0\.5rem !important/,
+            /\.document-ai-composer:not\(\.reviewing\) \{\s*padding: 0\.375rem 0\.5rem !important/,
         );
         expect(blankStyles).toMatch(
             /\.document-ai-composer :is\(\.prompt-editor, \.ProseMirror, \.ProseMirror p\) \{\s*line-height: 1\.25 !important/,

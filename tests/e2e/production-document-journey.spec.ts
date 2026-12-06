@@ -479,6 +479,25 @@ test.describe('local document recovery faults', () => {
             });
         }
         if (control === 'dock') {
+            const desktopViewport = page.viewportSize()!;
+            for (const width of [320, 390]) {
+                await page.setViewportSize({ width, height: 844 });
+                const card = page.locator('.document-ai-composer.reviewing');
+                const heading = card.getByText('Review changes', { exact: true });
+                const box = (await card.boundingBox())!;
+                const titleBox = (await heading.boundingBox())!;
+                expect(titleBox.x - box.x).toBeGreaterThanOrEqual(14);
+                const row = card.locator('.review-bar-decisions');
+                for (const label of ['Reject', 'Accept', 'Accept all']) {
+                    const button = row.getByRole('button', { name: label, exact: true });
+                    await expect(button).toBeInViewport({ ratio: 1 });
+                    const bounds = (await button.boundingBox())!;
+                    expect(bounds.x + bounds.width).toBeLessThanOrEqual(box.x + box.width - 14);
+                    expect(bounds.y + bounds.height).toBeLessThanOrEqual(box.y + box.height - 12);
+                }
+            }
+            await page.screenshot({ path: info.outputPath('review-card-phone.png'), animations: 'disabled' });
+            await page.setViewportSize(desktopViewport);
             // A rejected checkpoint must leave the proposal retryable without
             // mutating the body or leaking the button handler's rejection.
             await page.evaluate(() => {
@@ -616,6 +635,58 @@ test.describe('local document recovery faults', () => {
         expect(requests, 'Shift+Enter adds a line instead of sending').toBe(0);
         await page.keyboard.press('Enter');
         await expect.poll(() => requests).toBe(1);
+    });
+
+    test('document AI centers its working status above the input and stops pulsing on cancel', async ({ page }, info) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        const keyURL = recoveryScripts.get(page)?.find(url => /\/useUserApiKey\.ts(?:\?|$)/.test(url));
+        expect(keyURL).toBeTruthy();
+        await page.evaluate(async url => {
+            const { useUserApiKey } = await import(url!);
+            useUserApiKey().setKey('synthetic-document-ai-status-key');
+        }, keyURL);
+        let release!: () => void;
+        const hold = new Promise<void>(resolve => { release = resolve; });
+        await page.route('**/api/openrouter/stream', async route => {
+            await hold;
+            await route.abort().catch(() => {});
+        });
+        const body = page.locator('.document-content');
+        const prompt = page.getByRole('textbox', { name: 'Document AI prompt' });
+        const composer = page.getByLabel('Document AI', { exact: true });
+        const status = page.locator('.document-ai-status-pill');
+        const stop = page.getByRole('button', { name: 'Stop AI', exact: true });
+        try {
+            await prompt.fill('Make the document clearer.');
+            const before = (await composer.boundingBox())!;
+            await page.getByRole('button', { name: 'Send to document AI', exact: true }).click();
+            await expect(status).toBeVisible();
+            await expect(stop).toBeVisible();
+            await expect(body).toHaveCSS('animation-name', /^document-ai-content-pulse/);
+            await expect.poll(() => body.evaluate(el => Number(getComputedStyle(el).opacity))).toBeLessThan(0.98);
+            const assertLayout = async () => {
+                const badge = (await status.boundingBox())!;
+                const box = (await composer.boundingBox())!;
+                expect(badge.y + badge.height).toBeLessThan(box.y);
+                expect(Math.abs(badge.x + badge.width / 2 - (box.x + box.width / 2))).toBeLessThan(2);
+                return box;
+            };
+            const mobileBox = await assertLayout();
+            expect(Math.abs(mobileBox.height - before.height)).toBeLessThan(2);
+            await page.screenshot({ path: info.outputPath('document-ai-working-phone.png') });
+            await page.setViewportSize({ width: 1280, height: 900 });
+            await assertLayout();
+            await page.emulateMedia({ reducedMotion: 'reduce' });
+            await expect(body).toHaveCSS('animation-name', 'none');
+            await expect(status.locator('.document-ai-status-spinner')).toHaveCSS('animation-name', 'none');
+            await expect(status).toBeVisible();
+            await stop.click();
+            await expect(status).toBeHidden();
+            await expect(stop).toBeHidden();
+            await expect(page.getByRole('textbox', { name: 'Document body' })).toHaveAttribute('contenteditable', 'true');
+        } finally {
+            release();
+        }
     });
 
     test('document AI keeps an interrupted prompt, retries online, and accepts existing edits offline', async ({ context, page }, info) => {
