@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { Blob as NodeBlob } from 'node:buffer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Or3DB, setActiveWorkspaceDb } from '~/db/client';
+import { Or3DB, setActiveWorkspaceDb, type FileBlobRow } from '~/db/client';
 import type { FileMeta } from '~/db/schema';
 import { getWriteTxTableNames } from '~/db/util';
 import type { FileTransfer } from '~~/shared/storage/types';
@@ -104,11 +104,16 @@ describe('durable storage recovery contracts', () => {
         await db.file_blobs.put({ hash, blob: new NodeBlob(['hello']) as unknown as Blob,
             cache_accessed_at: cachedAt, cache_workspace_id: 'ws', cache_provider_id: 'fs',
             cache_storage_id: 'original', cache_bytes: 5 });
-        const failRead = (row: Awaited<ReturnType<typeof db.file_blobs.get>>) => {
+        const failRead = (row: FileBlobRow | undefined) => {
             if (row) {
-                row.blob.slice = () => ({ arrayBuffer: async () => {
-                    throw new DOMException('Synthetic WebKit stale file handle', 'NotFoundError');
-                } }) as Blob;
+                const slice = row.blob.slice.bind(row.blob);
+                row.blob.slice = (...args) => {
+                    const part = slice(...args);
+                    part.arrayBuffer = async () => {
+                        throw new DOMException('Synthetic WebKit stale file handle', 'NotFoundError');
+                    };
+                    return part;
+                };
             }
             return row;
         };

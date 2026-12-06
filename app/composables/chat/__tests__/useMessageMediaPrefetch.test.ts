@@ -16,6 +16,8 @@ afterEach(() => {
     evictWorkspaceDb('prefetch-isolation-b');
 });
 
+type PreviewLoader = Parameters<ReturnType<typeof useThumbnailUrlCache>['ensure']>[1];
+
 function createCache() {
     const states = new Map<string, { status: 'ready' | 'error' }>();
     return {
@@ -23,7 +25,7 @@ function createCache() {
         get: vi.fn((hash: string) => states.get(hash)),
         ensure: vi.fn(async (
             hash: string,
-            loader: (current: () => boolean, signal: AbortSignal) => Promise<Blob | null | undefined>
+            loader: PreviewLoader
         ) => {
             const blob = await loader(() => true, new AbortController().signal);
             if (blob) states.set(hash, { status: 'ready' });

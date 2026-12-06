@@ -605,6 +605,7 @@ describe('ChatInputDropper', () => {
                         props: ['disabled', 'loading']
                     },
                     UPopover: true,
+                    USlideover: true,
                     UTooltip: {
                         template: '<div><slot/></div>'
                     },
