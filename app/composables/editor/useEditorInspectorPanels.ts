@@ -1,6 +1,5 @@
-import { computed, type Component } from 'vue';
+import type { Component } from 'vue';
 import { createSelectedRegistry } from '~/utils/plugins/selected-registry';
-import { getPluginGateDecision } from '~/utils/plugins/access-gate';
 import type { PluginGatePolicy } from '~~/shared/plugins/access-policy';
 
 export interface EditorInspectorPanel {
@@ -26,8 +25,5 @@ export function unregisterEditorInspectorPanel(id: string) {
 }
 
 export function useEditorInspectorPanels() {
-    const panels = registry.useItems();
-    return computed(() => panels.value.filter((panel) =>
-        getPluginGateDecision(panel.pluginId, panel.access).allowed
-    ));
+    return registry.useAllowedItems();
 }

@@ -1,5 +1,6 @@
+import { assertChatWorkspace } from '~/utils/chat/workspace-access';
 import { isVisibleWorkspaceItem } from '~~/shared/posts/workspace-item';
-import { getActiveWorkspaceId, getDb, getWorkspaceGeneration, type Or3DB } from '~/db/client';
+import { getDb, getWorkspaceGeneration, type Or3DB } from '~/db/client';
 import { prepareDocumentCreate, getDocumentInDb, type CreateDocumentInput } from '~/db/documents';
 import { getWriteTxTableNames } from '~/db/util';
 import { parseFileHashes } from '~/db/files-util';
@@ -15,17 +16,6 @@ import { getThread } from '~/db/threads';
 
 const MAX_CONTEXT_CHARS = 18_000;
 const MAX_SEARCH_RESULTS = 10;
-
-function assertChatWorkspace(context: ToolExecutionContext): void {
-    if (
-        context.abortSignal.aborted
-        || !context.threadId
-        || !context.workspaceId
-        || context.workspaceId !== (getActiveWorkspaceId() ?? 'local')
-    ) {
-        throw new Error('This chat no longer belongs to the active workspace.');
-    }
-}
 
 function truncate(text: string): string {
     return text.length > MAX_CONTEXT_CHARS

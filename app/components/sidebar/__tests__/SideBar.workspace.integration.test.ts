@@ -5,6 +5,7 @@ import Dexie from 'dexie';
 import { Or3Scroll } from 'or3-scroll';
 import { setActiveWorkspaceDb, evictWorkspaceDb } from '~/db/client';
 import { createDocumentInDb } from '~/db/documents';
+import { createThreadInDb } from '~/db/threads';
 import { createHookEngine } from '~/core/hooks/hooks';
 import { createTypedHookEngine } from '~/core/hooks/typed-hooks';
 import { setHookEngine } from '~/core/hooks/useHooks';
@@ -30,6 +31,7 @@ vi.mock('~/composables/sidebar/useActiveSidebarPage', () => ({
 }));
 
 import SideBar from '../SideBar.vue';
+import SidebarEntityModals from '../SidebarEntityModals.vue';
 import SidebarFamilyItem from '../SidebarFamilyItem.vue';
 import SidebarTimeGroupedList from '../SidebarTimeGroupedList.vue';
 import SidebarProjectsSection from '../SidebarProjectsSection.vue';
@@ -347,7 +349,7 @@ describe('mounted sidebar workspace isolation', () => {
             SidebarProjectRoot: true,
             SidebarProjectChild: { props: ['child'], template: '<span data-shortcut>{{ child.name }}</span>' },
             AppModal: true, ExplorerMoveDialog: true,
-            SidebarCreateProjectModal: true, SidebarAddToProjectModal: true, SidebarCreateDocumentModal: true,
+            SidebarCreateProjectModal: true, SidebarAddToProjectModal: true,
         } } });
         const child = () => wrapper!.find(view === 'explorer' ? '[role=treeitem] .tree-label' : '[data-shortcut]');
         await vi.waitFor(() => expect(child().text()).toBe('Saved project file'));
@@ -380,7 +382,7 @@ describe('mounted sidebar workspace isolation', () => {
             view.vm.$emit('update:sidebar-query', 'Recoverable');
             await vi.waitFor(() => expect(view.props('docs')).toHaveLength(1));
             view.vm.$emit('delete-document', { id: document.id, title: document.title });
-            wrapper.getComponent({ name: 'SidebarEntityModals' }).vm.$emit('deleteDocument');
+            wrapper.getComponent({ name: 'SidebarEntityModals' }).vm.$emit('confirmDelete');
             await vi.waitFor(async () => {
                 const saved = await db.posts.get(document.id);
                 expect(saved?.deleted).toBe(false);
@@ -388,6 +390,70 @@ describe('mounted sidebar workspace isolation', () => {
             });
             await vi.waitFor(() => expect(view.props('docs')).toHaveLength(0));
         } finally { testRuntimeConfig.value.public.ssrAuthEnabled = ssrAuth; }
+    });
+
+    it('asks again before moving a chat with branches to Trash', async () => {
+        setHookEngine(createTypedHookEngine(createHookEngine()));
+        const id = crypto.randomUUID();
+        const db = setActiveWorkspaceDb(id);
+        workspaces.push({ id, name: db.name });
+        const chat = await createThreadInDb(db, { title: 'Original' });
+        const child = await createThreadInDb(db, { title: 'Branch', parent_thread_id: chat.id });
+        wrapper = mount(SideBar, { global: { components: { SidebarEntityModals }, stubs: {
+            SidebarSideNavContent: Content, SidebarSideNavContentCollapsed: true,
+            SidebarSideMobileBottomNav: true, SidebarRenameEntityModal: true,
+            AppModal: { props: ['open'], template: '<section v-if="open"><slot /><slot name="footer" /></section>' },
+            UButton: { template: '<button><slot /></button>' },
+        } } });
+        wrapper.getComponent(Content).vm.$emit('delete-thread', chat);
+        await nextTick();
+        const dialog = wrapper.get('section');
+        expect(dialog.text()).toContain('“Original” and its messages will be permanently deleted');
+        const confirm = dialog.findAll('button').find(button => button.text() === 'Delete')!;
+        await confirm.trigger('click');
+        await vi.waitFor(() => expect(dialog.text()).toContain('“Original” has branches'));
+        expect((await db.threads.get(chat.id))?.deleted).toBe(false);
+        await confirm.trigger('click');
+        await vi.waitFor(async () => expect((await db.threads.get(chat.id))?.deleted).toBe(true));
+        expect((await db.threads.get(child.id))?.parent_thread_id).toBe(chat.id);
+    });
+
+    it('moves the selected chat into the project and dismisses a pending move on workspace switch', async () => {
+        setHookEngine(createTypedHookEngine(createHookEngine()));
+        const id = crypto.randomUUID();
+        const db = setActiveWorkspaceDb(id);
+        workspaces.push({ id, name: db.name });
+        session.payload = {
+            appAccessAllowed: true,
+            session: { authenticated: true, user: { id: 'owner' }, workspace: { id }, role: 'owner' },
+        };
+        const chat = await createThreadInDb(db, { title: 'Design review' });
+        await db.projects.put({ id: 'design', name: 'Design', data: [], clock: 1, created_at: 1, updated_at: 1, deleted: false });
+        const AddDialog = defineComponent({
+            props: { open: Boolean },
+            emits: ['submit', 'update:selectedProjectId'],
+            template: '<div />',
+        });
+        wrapper = shallowMount(SideBar, { global: { stubs: {
+            SidebarSideNavContent: Content, SidebarSideNavContentCollapsed: true,
+            SidebarSideMobileBottomNav: true, SidebarEntityModals: true, SidebarAddToProjectModal: AddDialog,
+        } } });
+        const view = wrapper.getComponent(Content);
+        view.vm.$emit('add-thread-to-project', chat);
+        await vi.waitFor(() => expect(wrapper!.getComponent(AddDialog).props('open')).toBe(true));
+        const dialog = wrapper.getComponent(AddDialog);
+        dialog.vm.$emit('update:selectedProjectId', 'design');
+        dialog.vm.$emit('submit');
+        await vi.waitFor(async () => expect((await db.threads.get(chat.id))?.project_id).toBe('design'));
+        await vi.waitFor(() => expect(dialog.props('open')).toBe(false));
+
+        view.vm.$emit('add-thread-to-project', chat);
+        await nextTick();
+        expect(dialog.props('open')).toBe(true);
+        const otherId = crypto.randomUUID();
+        const other = setActiveWorkspaceDb(otherId);
+        workspaces.push({ id: otherId, name: other.name });
+        await vi.waitFor(() => expect(dialog.props('open')).toBe(false));
     });
 
     it('replaces lists and search results immediately when the active workspace switches', async () => {

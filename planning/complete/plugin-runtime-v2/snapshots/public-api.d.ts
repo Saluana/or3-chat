@@ -639,147 +639,14 @@ interface DashboardNavigationController {
 export declare function useDashboardNavigation(options?: UseDashboardNavigationOptions): DashboardNavigationController;
 
 // ---- app/composables/documents/useDocumentHistoryActions.ts ----
-/**
- * Document History Actions Registry
- *
- * Provides a global registry for extending document history UI with custom actions.
- * Actions appear in the document item dropdown menu in the sidebar.
- *
- * ## Usage
- *
- * ```ts
- * // Register a custom action (typically in a plugin)
- * registerDocumentHistoryAction({
- *   id: 'my-plugin:export-doc',
- *   icon: 'i-carbon-download',
- *   label: 'Export Document',
- *   order: 250, // Optional: controls position (default: 200)
- *   handler: async ({ document }) => {
- *     // document is the Post object
- *     console.log('Exporting document:', document.id);
- *     // Your export logic here
- *   }
- * });
- *
- * // Use in a component
- * const actions = useDocumentHistoryActions();
- * // actions.value is a sorted array of DocumentHistoryAction
- * ```
- *
- * ## Order & Positioning
- *
- * - **Default order: 200** - Actions without an explicit order appear after built-in actions
- * - **Lower values appear first** - Use order < 200 to appear before built-ins
- * - **Higher values appear last** - Use order > 200 to appear after built-ins
- * - Built-in actions typically use order 100-150
- *
- * ## ID Collision
- *
- * - **IDs must be unique** - Use a namespace prefix (e.g., 'my-plugin:action-name')
- * - **Duplicate IDs replace** - Registering the same ID overwrites the previous action
- * - **Dev warning** - In development, a console warning is shown on duplicate registration
- * - Use `listRegisteredDocumentHistoryActionIds()` to check existing IDs
- *
- * ## HMR Safety
- *
- * The registry is stored on `globalThis` and survives Hot Module Replacement.
- * Retain the registration handle and dispose it in cleanup/unmount hooks.
- * The handle only removes its own registration, even if the ID was replaced.
- *
- * ```ts
- * const registration = registerDocumentHistoryAction({ ... });
- * onUnmounted(() => registration.dispose());
- * ```
- */
 import type { Post } from '~/db';
-import { type HistoryActionRegistryItem } from '../history/createHistoryActionRegistry';
+import type { HistoryActionRegistryItem } from '../history/createHistoryActionRegistry';
 /** Definition for an extendable document history action. */
 export interface DocumentHistoryAction extends HistoryActionRegistryItem<Post> {
 }
-/**
- * Purpose:
- * Add or replace a document history action in the global registry.
- *
- * Behavior:
- * Registers the action by ID, replacing any existing entry.
- *
- * Constraints:
- * - IDs must be unique across actions
- * - Registry is shared across the app and survives HMR
- *
- * Non-Goals:
- * - Ordering enforcement beyond the shared registry sort rules
- *
- * @example
- * ```ts
- * registerDocumentHistoryAction({
- *   id: 'my-plugin:export-doc',
- *   icon: 'i-carbon-download',
- *   label: 'Export Document',
- *   order: 250,
- *   handler: async ({ document }) => {
- *     await exportDocument(document.id);
- *   },
- * });
- * ```
- */
 export declare function registerDocumentHistoryAction(action: DocumentHistoryAction): import("../_registry").RegistrationHandle;
-/**
- * Purpose:
- * Remove a previously registered document history action.
- *
- * Behavior:
- * Deletes the entry if it exists and leaves the registry intact.
- *
- * Constraints:
- * - No-op when the ID does not exist
- *
- * Non-Goals:
- * - Resetting registry state for other actions
- *
- * @example
- * ```ts
- * unregisterDocumentHistoryAction('my-plugin:export-doc');
- * ```
- */
 export declare function unregisterDocumentHistoryAction(id: string): void;
-/**
- * Purpose:
- * Read the reactive list of registered document history actions.
- *
- * Behavior:
- * Returns a computed list sorted by the registry rules.
- *
- * Constraints:
- * - Sorting is managed by the registry helper
- *
- * Non-Goals:
- * - Filtering by document type or state
- *
- * @example
- * ```ts
- * const actions = useDocumentHistoryActions();
- * ```
- */
 export declare function useDocumentHistoryActions(): import("vue").ComputedRef<DocumentHistoryAction[]>;
-/**
- * Purpose:
- * Inspect the registry by ID for debugging or collision checks.
- *
- * Behavior:
- * Returns the action IDs in registration order.
- *
- * Constraints:
- * - Intended for tooling and debugging
- *
- * Non-Goals:
- * - Sorting by action order
- *
- * @example
- * ```ts
- * const ids = listRegisteredDocumentHistoryActionIds();
- * ```
- */
 export declare function listRegisteredDocumentHistoryActionIds(): string[];
 
 // ---- app/composables/editor/useDocumentAiActions.ts ----
@@ -1021,7 +888,7 @@ export declare function createLazyExtensionFactory(importFn: () => Promise<{
 } | Extension>): LazyEditorExtensionFactory;
 
 // ---- app/composables/editor/useEditorInspectorPanels.ts ----
-import { type Component } from 'vue';
+import type { Component } from 'vue';
 import type { PluginGatePolicy } from '~~/shared/plugins/access-policy';
 export interface EditorInspectorPanel {
     id: string;
@@ -1676,7 +1543,7 @@ export declare function listWorkspacePluginInstances(): Array<{
 }>;
 
 // ---- app/composables/projects/useProjectTreeActions.ts ----
-import { type RegistryItem } from '#imports';
+import type { RegistryItem } from '../_registry';
 import type { PluginGatePolicy } from '~~/shared/plugins/access-policy';
 export type ProjectTreeKind = 'chat' | 'doc' | 'file';
 export type ShowOnKind = 'root' | 'all' | ProjectTreeKind;
@@ -1720,7 +1587,7 @@ export interface ProjectTreeAction extends RegistryItem {
     handler: (ctx: ProjectTreeHandlerCtx) => void | Promise<void>;
 }
 /** Register (or replace) a Project Explorer action. */
-export declare function registerProjectTreeAction(action: ProjectTreeAction): import("#imports").RegistrationHandle;
+export declare function registerProjectTreeAction(action: ProjectTreeAction): import("../_registry").RegistrationHandle;
 /** Unregister an action by id (optional utility). */
 export declare function unregisterProjectTreeAction(id: string): void;
 /** Read registered explorer actions that pass the plugin access gate. */
@@ -1851,24 +1718,8 @@ export default registerSidebarPage;
 // ---- app/composables/sidebar/useComposerActions.ts ----
 import type { ComputedRef } from 'vue';
 import type { Editor } from '@tiptap/vue-3';
-import type { ChromeActionColor } from './useSidebarSections';
-import type { PluginGatePolicy } from '~~/shared/plugins/access-policy';
 import { type RegistrationHandle } from '~~/shared/plugins/registration-handle';
-/**
- * `ComposerActionContext`
- *
- * Purpose:
- * Supplies action handlers with editor state and ambient UI context.
- *
- * Behavior:
- * Carries optional identifiers and streaming state needed for action decisions.
- *
- * Constraints:
- * - Values may be undefined depending on view state
- *
- * Non-Goals:
- * - Does not guarantee presence of an editor instance
- */
+import { type ChromeAction } from '~/utils/plugins/chrome-actions';
 export interface ComposerActionContext {
     /** The TipTap editor instance, if available */
     editor?: Editor | null;
@@ -1884,155 +1735,24 @@ export interface ComposerActionContext {
     /** Additional context properties for extensibility */
     [key: string]: unknown;
 }
-/**
- * `ComposerAction`
- *
- * Purpose:
- * Describes a toolbar action that can be registered for the composer.
- *
- * Behavior:
- * Provides metadata for display and handlers for invocation, visibility, and
- * disabled state.
- *
- * Constraints:
- * - `id` must be unique within the registry
- * - `handler` should be safe to call repeatedly
- *
- * Non-Goals:
- * - Does not enforce visual layout or placement rules
- */
-export interface ComposerAction {
-    /** Unique identifier for the action */
-    id: string;
-    /** Icon name displayed in the toolbar button */
-    icon: string;
-    /** Optional tooltip shown on hover/focus */
-    tooltip?: string;
-    /** Optional visible label (text inside button) */
-    label?: string;
-    /** Optional ordering (lower first). Defaults to 200. */
-    order?: number;
-    /** Optional color variant for the button */
-    color?: ChromeActionColor;
-    /** Handler called when the action button is clicked */
-    handler: (ctx: ComposerActionContext) => void | Promise<void>;
-    /** Optional function to determine if action should be visible */
-    visible?: (ctx: ComposerActionContext) => boolean;
-    /** Optional function to determine if action should be disabled */
-    disabled?: (ctx: ComposerActionContext) => boolean;
-    /** Optional plugin id used for workspace policy lookup. */
-    pluginId?: string;
-    /** Optional access policy for this action. */
-    access?: PluginGatePolicy;
+export interface ComposerAction extends ChromeAction<ComposerActionContext> {
 }
-/**
- * `ComposerActionEntry`
- *
- * Purpose:
- * Represents a resolved action plus its disabled state for rendering.
- *
- * Behavior:
- * Combines a registered action with the computed disabled flag for a context.
- *
- * Constraints:
- * - Disabled state is derived from the current context on each recompute
- *
- * Non-Goals:
- * - Does not compute visibility; that happens in `useComposerActions`
- */
 export interface ComposerActionEntry {
     /** The composer action definition */
     action: ComposerAction;
     /** Whether the action is currently disabled based on context */
     disabled: boolean;
 }
-/**
- * `registerComposerAction`
- *
- * Purpose:
- * Adds a composer action to the global registry.
- *
- * Behavior:
- * Freezes the action to discourage mutation and refreshes the reactive list.
- *
- * Constraints:
- * - Overwrites existing registrations with the same ID in dev mode
- *
- * Non-Goals:
- * - Does not validate action schemas beyond basic presence
- */
 export declare function registerComposerAction(action: ComposerAction): RegistrationHandle;
-/**
- * `unregisterComposerAction`
- *
- * Purpose:
- * Removes a composer action from the registry.
- *
- * Behavior:
- * Deletes the action and refreshes the reactive list when the ID exists.
- *
- * Constraints:
- * - No-op when the ID is not registered
- *
- * Non-Goals:
- * - Does not run any teardown hook for removed actions
- */
 export declare function unregisterComposerAction(id: string): void;
-/**
- * `useComposerActions`
- *
- * Purpose:
- * Provides a reactive list of composer actions filtered by context.
- *
- * Behavior:
- * Applies visibility filters, sorts by order, and computes disabled state on
- * each reactive update.
- *
- * Constraints:
- * - Must be called during component setup for reactivity
- *
- * Non-Goals:
- * - Does not cache results across different contexts
- */
 export declare function useComposerActions(context?: () => ComposerActionContext): ComputedRef<ComposerActionEntry[]>;
-/**
- * `listRegisteredComposerActionIds`
- *
- * Purpose:
- * Lists currently registered composer action IDs for inspection.
- *
- * Behavior:
- * Returns IDs in registry iteration order.
- *
- * Constraints:
- * - Intended for debugging or diagnostics only
- *
- * Non-Goals:
- * - Does not reflect sorting or visibility filters
- */
 export declare function listRegisteredComposerActionIds(): string[];
 
 // ---- app/composables/sidebar/useHeaderActions.ts ----
 import type { ComputedRef } from 'vue';
-import type { RouteLocationNormalizedLoaded } from 'vue-router';
-import type { ChromeActionColor } from './useSidebarSections';
 import type { RegistryItem } from '../_registry';
-import type { PluginGatePolicy } from '~~/shared/plugins/access-policy';
-/**
- * `HeaderActionContext`
- *
- * Purpose:
- * Supplies header action handlers with route and device context.
- *
- * Behavior:
- * Carries optional route and device metadata for visibility and behavior.
- *
- * Constraints:
- * - Values may be undefined depending on the current app shell
- *
- * Non-Goals:
- * - Does not resolve routing or navigation itself
- */
+import type { RouteLocationNormalizedLoaded } from 'vue-router';
+import { type ChromeAction } from '~/utils/plugins/chrome-actions';
 export interface HeaderActionContext {
     /** The current Vue Router route object */
     route?: RouteLocationNormalizedLoaded | null;
@@ -2041,130 +1761,17 @@ export interface HeaderActionContext {
     /** Additional context properties for extensibility */
     [key: string]: unknown;
 }
-/**
- * `HeaderAction`
- *
- * Purpose:
- * Describes a header toolbar action and its visibility/disabled rules.
- *
- * Behavior:
- * Provides metadata for rendering and a handler for execution.
- *
- * Constraints:
- * - `id` must be unique in the registry
- * - `handler` should be safe to call multiple times
- *
- * Non-Goals:
- * - Does not impose specific UI styling or layout
- */
-export interface HeaderAction extends RegistryItem {
-    /** Unique identifier for the action */
-    id: string;
-    /** Icon name displayed in the header button */
-    icon: string;
-    /** Optional tooltip shown on hover/focus */
-    tooltip?: string;
-    /** Optional visible label (text inside button) */
-    label?: string;
-    /** Optional ordering (lower first). Defaults to 200. */
-    order?: number;
-    /** Optional color variant for the button */
-    color?: ChromeActionColor;
-    /** Handler called when the action button is clicked */
-    handler: (ctx: HeaderActionContext) => void | Promise<void>;
-    /** Optional function to determine if action should be visible */
-    visible?: (ctx: HeaderActionContext) => boolean;
-    /** Optional function to determine if action should be disabled */
-    disabled?: (ctx: HeaderActionContext) => boolean;
-    /** Optional plugin id used for workspace policy lookup. */
-    pluginId?: string;
-    /** Optional access policy for this action. */
-    access?: PluginGatePolicy;
+export interface HeaderAction extends RegistryItem, ChromeAction<HeaderActionContext> {
 }
-/**
- * `HeaderActionEntry`
- *
- * Purpose:
- * Represents a resolved header action with computed disabled state.
- *
- * Behavior:
- * Combines the action definition with a context-derived disabled flag.
- *
- * Constraints:
- * - Disabled state is recalculated on each reactive update
- *
- * Non-Goals:
- * - Does not include visibility logic; that is handled in `useHeaderActions`
- */
 export interface HeaderActionEntry {
     /** The header action definition */
     action: HeaderAction;
     /** Whether the action is currently disabled based on context */
     disabled: boolean;
 }
-/**
- * `registerHeaderAction`
- *
- * Purpose:
- * Adds a header action to the global registry.
- *
- * Behavior:
- * Stores the action for later retrieval by `useHeaderActions`.
- *
- * Constraints:
- * - Registry keys must be unique per action ID
- *
- * Non-Goals:
- * - Does not validate action payload beyond the registry behavior
- */
 export declare function registerHeaderAction(action: HeaderAction): import("../_registry").RegistrationHandle;
-/**
- * `unregisterHeaderAction`
- *
- * Purpose:
- * Removes a header action from the global registry.
- *
- * Behavior:
- * Deletes the action entry if it exists.
- *
- * Constraints:
- * - No-op when the ID is not present
- *
- * Non-Goals:
- * - Does not run teardown callbacks
- */
 export declare function unregisterHeaderAction(id: string): void;
-/**
- * `useHeaderActions`
- *
- * Purpose:
- * Provides a reactive list of header actions filtered by context.
- *
- * Behavior:
- * Applies visibility filters, sorts by order, and computes disabled state.
- *
- * Constraints:
- * - Must be called during component setup for reactivity
- *
- * Non-Goals:
- * - Does not memoize results across distinct context functions
- */
 export declare function useHeaderActions(context?: () => HeaderActionContext): ComputedRef<HeaderActionEntry[]>;
-/**
- * `listRegisteredHeaderActionIds`
- *
- * Purpose:
- * Lists registered header action IDs for inspection.
- *
- * Behavior:
- * Returns action IDs in registry order.
- *
- * Constraints:
- * - Intended for debugging or diagnostics
- *
- * Non-Goals:
- * - Does not reflect visibility or ordering in the UI
- */
 export declare function listRegisteredHeaderActionIds(): string[];
 
 // ---- app/composables/sidebar/useSidebarEnvironment.ts ----
@@ -2968,25 +2575,8 @@ export declare function useSidebarPages(): {
 import type { Component, ComputedRef } from 'vue';
 import type { RegistryItem } from '../_registry';
 import type { PluginGatePolicy } from '~~/shared/plugins/access-policy';
-/**
- * Placement options for sidebar sections relative to built-in sections.
- */
+import { type ChromeAction } from '~/utils/plugins/chrome-actions';
 export type SidebarSectionPlacement = 'top' | 'main' | 'bottom';
-/**
- * `SidebarSection`
- *
- * Purpose:
- * Defines a sidebar section entry for registration and rendering.
- *
- * Behavior:
- * Captures component metadata, placement, and ordering details.
- *
- * Constraints:
- * - `id` must be unique in the registry
- *
- * Non-Goals:
- * - Does not define rendering layout
- */
 export interface SidebarSection extends RegistryItem {
     /** Unique id (stable across reloads). */
     id: string;
@@ -3001,21 +2591,6 @@ export interface SidebarSection extends RegistryItem {
     /** Optional access policy for this section. */
     access?: PluginGatePolicy;
 }
-/**
- * `SidebarSectionGroups`
- *
- * Purpose:
- * Groups sidebar sections by placement for rendering.
- *
- * Behavior:
- * Organizes sections into top, main, and bottom lists.
- *
- * Constraints:
- * - Placement defaults to `main` when omitted
- *
- * Non-Goals:
- * - Does not handle visibility or permissions
- */
 export interface SidebarSectionGroups {
     /** Sections that appear at the top of the sidebar */
     top: SidebarSection[];
@@ -3024,21 +2599,6 @@ export interface SidebarSectionGroups {
     /** Sections that appear at the bottom of the sidebar */
     bottom: SidebarSection[];
 }
-/**
- * `SidebarFooterActionContext`
- *
- * Purpose:
- * Provides footer action handlers with sidebar state context.
- *
- * Behavior:
- * Supplies active IDs and collapsed state for action logic.
- *
- * Constraints:
- * - Values may be undefined depending on the current view
- *
- * Non-Goals:
- * - Does not resolve active IDs automatically
- */
 export interface SidebarFooterActionContext {
     /** ID of the currently active thread, if any */
     activeThreadId?: string | null;
@@ -3047,264 +2607,28 @@ export interface SidebarFooterActionContext {
     /** Whether the sidebar is currently collapsed */
     isCollapsed?: boolean;
 }
-/**
- * `ChromeActionColor`
- *
- * Purpose:
- * Enumerates color variants available to chrome action buttons.
- *
- * Behavior:
- * Maps to UI component color schemes for consistent theming.
- *
- * Constraints:
- * - Variants are defined by the UI theme
- */
-export type ChromeActionColor = 'neutral' | 'primary' | 'secondary' | 'success' | 'warning' | 'error' | 'info' | 'inverse-primary';
-/**
- * `SidebarFooterAction`
- *
- * Purpose:
- * Defines a footer action entry for the sidebar.
- *
- * Behavior:
- * Captures icon, label, and handler metadata with optional visibility controls.
- *
- * Constraints:
- * - `id` must be unique in the registry
- *
- * Non-Goals:
- * - Does not render buttons directly
- */
-export interface SidebarFooterAction extends RegistryItem {
-    /** Unique id (stable across reloads). */
-    id: string;
-    /** Icon name rendered inside the footer button. */
-    icon: string;
-    /** Optional visible label (text inside button). */
-    label?: string;
-    /** Optional tooltip shown on hover/focus. */
-    tooltip?: string;
-    /** Ordering (lower first). Defaults to 200. */
-    order?: number;
-    /** Optional variant hint passed through to button components. */
-    color?: ChromeActionColor;
-    /** Execute when the footer button is clicked. */
-    handler: (ctx: SidebarFooterActionContext) => void | Promise<void>;
-    /** Optionally hide the action for a given context. */
-    visible?: (ctx: SidebarFooterActionContext) => boolean;
-    /** Optionally disable the action for a given context. */
-    disabled?: (ctx: SidebarFooterActionContext) => boolean;
-    /** Optional plugin id used for workspace policy lookup. */
-    pluginId?: string;
-    /** Optional access policy for this action. */
-    access?: PluginGatePolicy;
+export type { ChromeActionColor } from '~/utils/plugins/chrome-actions';
+export interface SidebarFooterAction extends RegistryItem, ChromeAction<SidebarFooterActionContext> {
 }
-/**
- * `SidebarFooterActionEntry`
- *
- * Purpose:
- * Represents a resolved footer action plus disabled state.
- *
- * Behavior:
- * Combines the action definition with a context-derived disabled flag.
- *
- * Constraints:
- * - Disabled state is recalculated on each reactive update
- *
- * Non-Goals:
- * - Does not apply visibility filtering
- */
 export interface SidebarFooterActionEntry {
     /** The footer action definition */
     action: SidebarFooterAction;
     /** Whether the action is currently disabled based on context */
     disabled: boolean;
 }
-/**
- * `registerSidebarSection`
- *
- * Purpose:
- * Adds a sidebar section to the registry.
- *
- * Behavior:
- * Registers the section for retrieval by `useSidebarSections`.
- *
- * Constraints:
- * - Overwrites existing entries with the same ID
- *
- * Non-Goals:
- * - Does not validate component structure
- */
 export declare function registerSidebarSection(section: SidebarSection): import("../_registry").RegistrationHandle;
-/**
- * `unregisterSidebarSection`
- *
- * Purpose:
- * Removes a sidebar section from the registry.
- *
- * Behavior:
- * Deletes the section entry if present.
- *
- * Constraints:
- * - No-op when the ID is not found
- *
- * Non-Goals:
- * - Does not run teardown hooks
- */
 export declare function unregisterSidebarSection(id: string): void;
-/**
- * `registerSidebarFooterAction`
- *
- * Purpose:
- * Adds a footer action to the registry.
- *
- * Behavior:
- * Registers the action for retrieval by `useSidebarFooterActions`.
- *
- * Constraints:
- * - Overwrites existing entries with the same ID
- *
- * Non-Goals:
- * - Does not validate action handlers
- */
 export declare function registerSidebarFooterAction(action: SidebarFooterAction): import("../_registry").RegistrationHandle;
-/**
- * `unregisterSidebarFooterAction`
- *
- * Purpose:
- * Removes a footer action from the registry.
- *
- * Behavior:
- * Deletes the action entry if present.
- *
- * Constraints:
- * - No-op when the ID is not found
- *
- * Non-Goals:
- * - Does not run teardown hooks
- */
 export declare function unregisterSidebarFooterAction(id: string): void;
-/**
- * `useSidebarSections`
- *
- * Purpose:
- * Provides a grouped, ordered list of sidebar sections.
- *
- * Behavior:
- * Filters sections by placement and sorts them by order.
- *
- * Constraints:
- * - Must be called during component setup for reactivity
- *
- * Non-Goals:
- * - Does not filter by visibility or permissions
- */
 export declare function useSidebarSections(): ComputedRef<SidebarSectionGroups>;
-/**
- * `useSidebarFooterActions`
- *
- * Purpose:
- * Provides a context-aware list of footer actions.
- *
- * Behavior:
- * Applies visibility filters, sorts by order, and computes disabled state.
- *
- * Constraints:
- * - Must be called during component setup for reactivity
- *
- * Non-Goals:
- * - Does not memoize results across contexts
- */
 export declare function useSidebarFooterActions(context?: () => SidebarFooterActionContext): ComputedRef<SidebarFooterActionEntry[]>;
-/**
- * `listRegisteredSidebarSectionIds`
- *
- * Purpose:
- * Lists registered sidebar section IDs for inspection.
- *
- * Behavior:
- * Returns IDs in registry order.
- *
- * Constraints:
- * - Intended for debugging or diagnostics
- *
- * Non-Goals:
- * - Does not reflect visibility or placement
- */
 export declare function listRegisteredSidebarSectionIds(): string[];
-/**
- * `listRegisteredSidebarFooterActionIds`
- *
- * Purpose:
- * Lists registered footer action IDs for inspection.
- *
- * Behavior:
- * Returns IDs in registry order.
- *
- * Constraints:
- * - Intended for debugging or diagnostics
- *
- * Non-Goals:
- * - Does not reflect visibility or ordering
- */
 export declare function listRegisteredSidebarFooterActionIds(): string[];
 
 // ---- app/composables/threads/useThreadHistoryActions.ts ----
-/**
- * Thread History Actions Registry
- *
- * Provides a global registry for extending thread history UI with custom actions.
- * Actions appear in the thread item dropdown menu in the sidebar.
- *
- * ## Usage
- *
- * ```ts
- * // Register a custom action (typically in a plugin)
- * registerThreadHistoryAction({
- *   id: 'my-plugin:export-thread',
- *   icon: 'i-carbon-download',
- *   label: 'Export Thread',
- *   order: 250, // Optional: controls position (default: 200)
- *   handler: async ({ document }) => {
- *     // document is the Thread object
- *     console.log('Exporting thread:', document.id);
- *     // Your export logic here
- *   }
- * });
- *
- * // Use in a component
- * const actions = useThreadHistoryActions();
- * // actions.value is a sorted array of ThreadHistoryAction
- * ```
- *
- * ## Order & Positioning
- *
- * - **Default order: 200** - Actions without an explicit order appear after built-in actions
- * - **Lower values appear first** - Use order < 200 to appear before built-ins
- * - **Higher values appear last** - Use order > 200 to appear after built-ins
- * - Built-in actions typically use order 100-150
- *
- * ## ID Collision
- *
- * - **IDs must be unique** - Use a namespace prefix (e.g., 'my-plugin:action-name')
- * - **Duplicate IDs replace** - Registering the same ID overwrites the previous action
- * - **Dev warning** - In development, a console warning is shown on duplicate registration
- * - Use `listRegisteredThreadHistoryActionIds()` to check existing IDs
- *
- * ## HMR Safety
- *
- * The registry is stored on `globalThis` and survives Hot Module Replacement.
- * Retain the registration handle and dispose it in cleanup/unmount hooks.
- * The handle only removes its own registration, even if the ID was replaced.
- *
- * ```ts
- * const registration = registerThreadHistoryAction({ ... });
- * onUnmounted(() => registration.dispose());
- * ```
- */
 import type { Thread } from '~/db';
-import { type HistoryActionRegistryItem } from '../history/createHistoryActionRegistry';
-/** Definition for an extendable chat message action button. */
+import type { HistoryActionRegistryItem } from '../history/createHistoryActionRegistry';
+/** An action for the thread history menu. */
 export interface ThreadHistoryAction extends HistoryActionRegistryItem<Thread> {
     /** Reactive ephemeral reason; must be pure and perform no storage reads. */
     disabledReason?: (ctx: {

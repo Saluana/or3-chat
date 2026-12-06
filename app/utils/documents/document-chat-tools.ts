@@ -1,26 +1,8 @@
-import { getActiveWorkspaceId, getDb, getWorkspaceGeneration } from '~/db/client';
+import { assertChatWorkspace, workspaceToolsAvailable } from '~/utils/chat/workspace-access';
+import { getDb, getWorkspaceGeneration } from '~/db/client';
 import { useToolRegistry } from '~/utils/chat/tool-registry';
 import type { ToolDefinition, ToolExecutionContext } from '~/utils/chat/types';
 import { DOCUMENT_AI_AGENT_TOOLS } from './document-ai-tool-definitions';
-
-function assertChatWorkspace(context: ToolExecutionContext): void {
-    if (
-        context.abortSignal.aborted
-        || !context.threadId
-        || !context.workspaceId
-        || context.workspaceId !== (getActiveWorkspaceId() ?? 'local')
-    ) {
-        throw new Error('This chat no longer belongs to the active workspace.');
-    }
-}
-
-function available(context: { workspaceId: string | null; threadId: string | null }): boolean {
-    return Boolean(
-        context.threadId
-        && context.workspaceId
-        && context.workspaceId === (getActiveWorkspaceId() ?? 'local'),
-    );
-}
 
 const duplicateDocumentDefinition: ToolDefinition = {
     type: 'function',
@@ -148,15 +130,15 @@ export function registerDocumentChatTools(): () => void {
             (await loadExecution(context)).duplicateChatDocument(
                 String(documentId), typeof tabId === 'string' ? tabId : undefined,
                 typeof title === 'string' ? title : undefined, context,
-            ), { runtime: 'client', available }),
+            ), { runtime: 'client', available: workspaceToolsAvailable }),
         registry.registerTool(searchDocumentsDefinition, async ({ query }, context) =>
-            (await loadExecution(context)).searchDocuments(String(query), context), { runtime: 'client', available }),
+            (await loadExecution(context)).searchDocuments(String(query), context), { runtime: 'client', available: workspaceToolsAvailable }),
         registry.registerTool(openPaneContextDefinition, async ({ tabId }, context) =>
             (await loadExecution(context)).openPaneContext(typeof tabId === 'string' ? tabId : undefined, context),
-            { runtime: 'client', available }),
+            { runtime: 'client', available: workspaceToolsAvailable }),
         ...documentChatDefinitions.map(definition => registry.registerTool(definition,
             async (args, context) => (await loadExecution(context)).executeDocumentEditorTool(definition.function.name, args, context),
-            { runtime: 'client', available },
+            { runtime: 'client', available: workspaceToolsAvailable },
         )),
     ];
     return () => handles.forEach(handle => handle.dispose());

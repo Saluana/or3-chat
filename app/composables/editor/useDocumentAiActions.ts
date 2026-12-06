@@ -1,6 +1,4 @@
-import { computed } from 'vue';
 import { createSelectedRegistry } from '~/utils/plugins/selected-registry';
-import { getPluginGateDecision } from '~/utils/plugins/access-gate';
 import type { PluginGatePolicy } from '~~/shared/plugins/access-policy';
 
 export type DocumentAiScope = 'selection' | 'section' | 'document';
@@ -29,8 +27,5 @@ export function unregisterDocumentAiAction(id: string) {
 }
 
 export function useDocumentAiActions() {
-    const actions = registry.useItems();
-    return computed(() => actions.value.filter((action) =>
-        getPluginGateDecision(action.pluginId, action.access).allowed
-    ));
+    return registry.useAllowedItems();
 }
