@@ -496,7 +496,7 @@ import {
     type ComposerActionContext,
 } from '#imports';
 import { useHooks } from '~/core/hooks/useHooks';
-import { captureWorkspaceOperation, workspaceFilesAvailable } from '~/utils/chat/workspace-access';
+import { captureWorkspaceOperation } from '~/utils/chat/workspace-access';
 import { getActiveWorkspaceId } from '~/db/client';
 import { createRuntimeUuid } from '~~/shared/runtime-id';
 import { trustedEditorRevision } from '~/composables/plugins/trusted-editor';
@@ -511,7 +511,7 @@ import type {
     UploadedImage,
 } from '~/components/chat/chat-input/types';
 import { useChatInputAttachments } from '~/components/chat/chat-input/useChatInputAttachments';
-import type { StoredAttachmentSource } from '~/components/chat/file-upload-utils';
+import { importChatTextAttachment, type StoredAttachmentSource } from '~/components/chat/file-upload-utils';
 import { FileOriginalUnavailableError } from '~/db/files-util';
 import AttachmentCompatibilityPopover from './AttachmentCompatibilityPopover.vue';
 import ChatComposerShell from '~/components/chat/ChatComposerShell.vue';
@@ -1044,17 +1044,10 @@ const {
     onImageRemove: (index) => emit('image-remove', index),
     onTextFile: async (file: File, owner) => {
         owner.assertCurrent();
-        if (!workspaceFilesAvailable()) throw new Error('Files is unavailable with the current cloud provider. Update the provider and refresh.');
         const initiatingTab = props.tabId;
-        const scope = captureWorkspaceOperation({ subject: null, workspaceId: getActiveWorkspaceId() ?? 'local',
-            threadId: 'chat-upload', messageId: null, requestId: createRuntimeUuid(), callId: createRuntimeUuid(),
-            abortSignal: owner.signal });
-        const { importWorkspaceFile } = await import('~/db/workspace-files');
-        owner.assertCurrent();
-        const result = await importWorkspaceFile(scope, file, file.name);
-        scope.assertCurrent();
+        const post = await importChatTextAttachment(file, owner);
         if (componentDisposed || props.tabId !== initiatingTab) throw new Error('File saved in Files; the originating chat is no longer open.');
-        if (!insertReference({ id: result.post.id, source: 'file', label: result.post.title })) {
+        if (!insertReference({ id: post.id, source: 'file', label: post.title })) {
             throw new Error('File saved in Files. Enable mentions to insert a chat reference.');
         }
     },

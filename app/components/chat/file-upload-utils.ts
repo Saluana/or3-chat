@@ -206,6 +206,35 @@ async function retainStoredAttachment(stored: StoredAttachment, assertCurrent: (
     }
 }
 
+/** A picker can outlive the cached session; renew before acquiring write scope. */
+async function prepareChatAttachmentScope(owner: AttachmentIntakeOwner): Promise<WorkspaceOperationScope> {
+    owner.assertCurrent();
+    const workspaceId = getActiveWorkspaceId() ?? 'local';
+    const session = getLocalWorkspaceSession();
+    if (session?.expiresAt && Date.parse(session.expiresAt) <= Date.now()) {
+        await refreshCachedSessionContext();
+        owner.assertCurrent();
+        if (getLocalWorkspaceSession()?.user?.id !== session.user?.id)
+            throw new Error('Workspace access changed. Refresh and try again.');
+    }
+    if (!workspaceFilesAvailable()) throw new Error('Files access changed. Refresh and try again.');
+    const scope = captureWorkspaceOperation({ subject: session?.user?.id ?? null, workspaceId,
+        threadId: 'chat-upload', messageId: null, requestId: createRuntimeUuid(), callId: createRuntimeUuid(),
+        abortSignal: owner.signal });
+    scope.assertCurrent('write');
+    return scope;
+}
+
+export async function importChatTextAttachment(file: File, owner: AttachmentIntakeOwner) {
+    const scope = await prepareChatAttachmentScope(owner);
+    const { importWorkspaceFile } = await import('~/db/workspace-files');
+    owner.assertCurrent();
+    const result = await importWorkspaceFile(scope, file, file.name);
+    scope.assertCurrent('write');
+    owner.assertCurrent();
+    return result.post;
+}
+
 export async function persistAttachment(att: AttachmentLike, owner?: AttachmentIntakeOwner, stored?: StoredAttachment) {
     let scope: WorkspaceOperationScope | undefined = stored?.scope;
     const catalogEnabled = workspaceFilesAvailable();
@@ -222,18 +251,10 @@ export async function persistAttachment(att: AttachmentLike, owner?: AttachmentI
     const persist = async () => {
         assertLocalOrigin();
         if (catalogEnabled && !scope) {
-            // A file picker may outlive the access token. Recover the session
-            // before capturing authority, without admitting a different owner.
-            const session = getLocalWorkspaceSession();
-            if (session?.expiresAt && Date.parse(session.expiresAt) <= Date.now()) {
-                await refreshCachedSessionContext();
-                assertLocalOrigin();
-                if (getLocalWorkspaceSession()?.user?.id !== session.user?.id)
-                    throw new Error('Workspace access changed. Refresh and try again.');
-            }
-            scope = captureWorkspaceOperation({ subject: null, workspaceId: getActiveWorkspaceId() ?? 'local',
-                threadId: 'chat-upload', messageId: null, requestId: createRuntimeUuid(), callId: createRuntimeUuid(),
-                abortSignal: owner?.signal ?? new AbortController().signal });
+            scope = await prepareChatAttachmentScope({
+                signal: owner?.signal ?? new AbortController().signal,
+                assertCurrent: assertLocalOrigin,
+            });
         }
         // Apply files.attach:filter:input hook before creating/referencing file
         const hooks = useHooks();

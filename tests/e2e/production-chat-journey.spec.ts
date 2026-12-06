@@ -2286,15 +2286,18 @@ for (const prompt of ['journey:workspace-find', 'journey:workspace-create', 'jou
     });
 }
 
-test('regular text upload keeps the chat draft and saves a reusable file reference', async ({ page }, info) => {
+for (const fixture of [
+    { name: 'chat-reference.md', mimeType: 'text/markdown', text: 'Reusable saffron upload marker.' },
+    { name: 'counts.csv', mimeType: 'text/csv', text: 'item,count\nbricks,38\nmulch,15\n' },
+]) test(`regular text upload (${fixture.name}) keeps the chat draft and saves a reusable file reference`, async ({ page }, info) => {
     await openChat(page);
     const input = page.getByRole('textbox', { name: 'Message input' });
     await input.fill('Keep my draft');
     const chooser = page.waitForEvent('filechooser');
     await page.getByRole('button', { name: 'Add attachments', exact: true }).click();
-    await (await chooser).setFiles({ name: 'chat-reference.md', mimeType: 'text/markdown', buffer: Buffer.from('Reusable saffron upload marker.') });
+    await (await chooser).setFiles({ name: fixture.name, mimeType: fixture.mimeType, buffer: Buffer.from(fixture.text) });
     await expect(input).toContainText('Keep my draft');
-    await expect(input).toContainText('chat-reference.md');
+    await expect(input).toContainText(fixture.name);
     await expect(page.locator('.cm-text-user')).toHaveCount(0);
     const path = info.outputPath('text-upload-reference.png');
     await page.screenshot({ path, animations: 'disabled' });

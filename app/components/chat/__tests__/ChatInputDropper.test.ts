@@ -213,6 +213,59 @@ describe('ChatInputDropper', () => {
             for (const id of [workspace, other]) { evictWorkspaceDb(id); await Dexie.delete(`or3-db-${id}`); }
         }
     });
+    it.each(['renew', 'sign-out', 'other-user', 'viewer', 'workspace', 'canceled', 'unavailable'] as const)(
+        'handles expired CSV picker authorization after %s',
+        async (transition) => {
+            const workspace = `expired-csv-${crypto.randomUUID()}`;
+            const destination = `expired-csv-destination-${crypto.randomUUID()}`;
+            const db = setActiveWorkspaceDb(workspace); await db.open();
+            const signal = new AbortController();
+            const csv = 'item,count\nbricks,38\nmulch,15\n';
+            cloudIntake.enabled = true;
+            cloudIntake.session = {
+                authenticated: true, user: { id: 'qa-owner' }, workspace: { id: workspace },
+                role: 'owner', authorizationRevision: 'qa-1', expiresAt: new Date(Date.now() - 1000).toISOString(),
+            };
+            cloudIntake.refresh.mockImplementation(async () => {
+                if (transition === 'unavailable') throw new Error('Could not refresh session');
+                if (transition === 'canceled') signal.abort();
+                cloudIntake.session = transition === 'sign-out' ? null : {
+                    ...cloudIntake.session!,
+                    user: { id: transition === 'other-user' ? 'other-owner' : 'qa-owner' },
+                    workspace: { id: transition === 'workspace' ? destination : workspace },
+                    role: transition === 'viewer' ? 'viewer' : 'owner',
+                    expiresAt: new Date(Date.now() + 60000).toISOString(),
+                };
+                if (transition === 'workspace') setActiveWorkspaceDb(destination);
+            });
+            try {
+                const actual = await vi.importActual<typeof import('../file-upload-utils')>('../file-upload-utils');
+                const operation = actual.importChatTextAttachment(
+                    new NativeFile([csv], 'counts.csv', { type: 'text/csv' }) as unknown as File,
+                    { signal: signal.signal, assertCurrent: () => {
+                        signal.signal.throwIfAborted();
+                        if (getDb() !== db) throw new Error('Attachment intake owner changed');
+                    } }
+                );
+                if (transition === 'renew') {
+                    await expect(operation).resolves.toMatchObject({ title: 'counts.csv', content: csv });
+                    expect(await db.posts.count()).toBe(1);
+                    expect(await db.file_meta.count()).toBe(1);
+                } else {
+                    await expect(operation).rejects.toThrow();
+                    expect(await db.posts.count()).toBe(0);
+                    expect(await db.file_meta.count()).toBe(0);
+                    if (transition === 'workspace') expect(await getDb().file_meta.count()).toBe(0);
+                }
+                expect(cloudIntake.refresh).toHaveBeenCalledTimes(1);
+            } finally {
+                cloudIntake.enabled = false; cloudIntake.session = null;
+                await clearDraftFixtures();
+                setActiveWorkspaceDb(null);
+                for (const id of [workspace, destination]) { evictWorkspaceDb(id); await Dexie.delete(`or3-db-${id}`); }
+            }
+        }
+    );
     it.each(['workspace', 'unmount', 'draft-discard', 'tab', 'remove'] as const)('stops selected-file intake on %s while the first filter is pending', async (transition) => {
         const workspace = `attachment-source-${crypto.randomUUID()}`;
         const other = `attachment-destination-${crypto.randomUUID()}`;
