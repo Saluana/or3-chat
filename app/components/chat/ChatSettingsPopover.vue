@@ -69,6 +69,10 @@
                         :aria-describedby="modelLabelId"
                         class="chat-settings-model-trigger"
                         :disabled="loading"
+                        @touchstart.passive="openModelTouch.onTouchstart"
+                        @touchmove.passive="openModelTouch.onTouchmove"
+                        @touchcancel="openModelTouch.onTouchcancel"
+                        @touchend="openModelTouch.onTouchend($event, undefined)"
                         @click="openLibraryPage('models')"
                     >
                         <span class="chat-settings-icon" aria-hidden="true">
@@ -531,6 +535,7 @@
 </template>
 
 <script setup lang="ts">
+import { useTouchActivation } from '~/composables/ui/useTouchActivation';
 import { isChatToolSelected } from '~/utils/chat/tool-registry';
 import { makeLeavingInert } from '~/utils/motion';
 import ChatMemorySettings from './ChatMemorySettings.vue';
@@ -815,6 +820,8 @@ const rootStyle = computed(() => {
     }
     return { height: `${lockedHeight.value}px` };
 });
+
+const openModelTouch = useTouchActivation(() => { void openLibraryPage('models'); });
 
 async function openLibraryPage(page: LibraryPage) {
     const active = document.activeElement;

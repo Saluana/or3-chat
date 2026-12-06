@@ -246,7 +246,11 @@
                                         ]"
                                         :aria-pressed="activePageId === page.id"
                                         :aria-label="page.label"
-                                        @click="() => onMorePageSelect(page.id)"
+                                        @touchstart.passive="selectMoreTouch.onTouchstart"
+                                        @touchmove.passive="selectMoreTouch.onTouchmove"
+                                        @touchcancel="selectMoreTouch.onTouchcancel"
+                                        @touchend="selectMoreTouch.onTouchend($event, page.id)"
+                                        @click="onMorePageSelect(page.id)"
                                     >
                                         <span
                                             class="more-tile-icon"
@@ -428,6 +432,7 @@
 </template>
 
 <script setup lang="ts">
+import { useTouchActivation } from '~/composables/ui/useTouchActivation';
 import { disclosureMotionDuration } from '~/utils/motion';
 import { computed, provide, ref, watch } from 'vue';
 import { useBottomSheetDrag } from '~/composables/ui/useBottomSheetDrag';
@@ -722,6 +727,8 @@ function onCreate(kind: 'chat' | 'document' | 'project') {
     else if (kind === 'document') emit('new-document');
     else emit('new-project');
 }
+
+const selectMoreTouch = useTouchActivation((id: string) => { void onMorePageSelect(id); });
 
 async function onMorePageSelect(pageId: string) {
     closeMore();

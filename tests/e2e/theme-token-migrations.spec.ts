@@ -52,6 +52,34 @@ for (const theme of themes) test(`UI audit: ${theme} phone model selection works
     await captureChat(page, info, 'ui-audit-phone-model');
 });
 
+test.describe('mobile overlay touch targets', () => {
+    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+    test('opens the model picker and Files, then returns through Open tabs', async ({ page }) => {
+        await openResponsiveChat(page, 'blank', 'dark');
+        const settings = page.getByRole('button', { name: 'Settings', exact: true });
+        await settings.tap();
+        await page.getByRole('button', { name: 'Current model', exact: true }).tap();
+        await expect(page.getByRole('button', { name: 'Back to chat settings' })).toBeVisible();
+        await page.getByRole('button', { name: 'Back to chat settings' }).tap();
+        await page.getByRole('button', { name: 'Close chat settings' }).tap();
+
+        await page.getByRole('button', { name: 'Open sidebar', exact: true }).tap();
+        await page.getByRole('button', { name: 'Projects', exact: true }).tap();
+        await expect(page.getByText('No projects yet', { exact: true })).toBeVisible();
+        await page.getByRole('button', { name: 'More options', exact: true }).tap();
+        await page.getByRole('button', { name: 'Files', exact: true }).tap();
+        await expect(page.getByRole('region', { name: 'Workspace Files', exact: true })).toBeVisible();
+        await expect(page.getByRole('dialog', { name: 'More', exact: true })).toBeHidden();
+        await expect(page.getByText('No projects yet', { exact: true })).not.toBeInViewport();
+
+        await page.getByRole('button', { name: /^Open tabs, current: Files/ }).tap();
+        await page.getByRole('option', { name: /New chat/ }).tap();
+        await expect(page.getByRole('textbox', { name: 'Message input' })).toBeVisible();
+        await expect(page.getByRole('region', { name: 'Workspace Files', exact: true })).toBeHidden();
+    });
+});
+
 test('UI audit: blank tabs have distinct names and retain independent drafts after reload', async ({ page }, info) => {
     await openResponsiveChat(page, 'blank', 'light');
     const input = page.getByRole('textbox', { name: 'Message input' });

@@ -87,6 +87,10 @@
                         role="option"
                         class="workspace-tab-switcher-option"
                         :aria-selected="tab.id === activeTabId"
+                        @touchstart.passive="selectTabTouch.onTouchstart"
+                        @touchmove.passive="selectTabTouch.onTouchmove"
+                        @touchcancel="selectTabTouch.onTouchcancel"
+                        @touchend="selectTabTouch.onTouchend($event, tab.id)"
                         @click="activate(tab.id)"
                     >
                         <span class="workspace-tab-switcher-icon-wrap">
@@ -159,6 +163,7 @@
 </template>
 
 <script setup lang="ts">
+import { useTouchActivation } from '~/composables/ui/useTouchActivation';
 import { useDialogFocus } from '~/composables/ui/useDialogFocus';
 import { computed, ref, watch } from 'vue';
 import type { ButtonProps } from '@nuxt/ui';
@@ -401,6 +406,8 @@ function statusFor(tabId: string): WorkspaceTabStatus {
 function statusLabel(tabId: string): string {
     return workspaceTabStatusDescription(statusFor(tabId));
 }
+
+const selectTabTouch = useTouchActivation((id: string) => activate(id));
 
 function activate(tabId: string): void {
     emit('activate', tabId);
