@@ -38,7 +38,7 @@ import { isModelHidden, modelNickname } from '~~/shared/ai/workspace-models';
 import { formatModelName } from '~/utils/modelCatalog';
 import { modelIdentity } from '~~/shared/ai/model-catalog';
 import { computed, watch, ref } from 'vue';
-import { isMobile } from '~/state/global';
+import { useSelectMenuSearchFocus } from '~/composables/ui/useSelectMenuSearchFocus';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
 import { useModelStore } from '~/composables/chat/useModelStore';
 import { useIcon } from '~/composables/useIcon';
@@ -61,6 +61,7 @@ const { favoriteModels } = useModelStore();
 const { policy } = useWorkspaceModels();
 
 // Theme overrides for select menu
+const selectMenuSearch = useSelectMenuSearchFocus();
 const selectMenuProps = computed(() => {
     const overrides = useThemeOverrides({
         component: 'selectmenu',
@@ -94,7 +95,6 @@ const selectMenuProps = computed(() => {
 
     const defaultSearchInput = {
         icon: useIcon('ui.search').value,
-        autofocus: !isMobile.value,
         ui: {},
     };
 
@@ -116,7 +116,7 @@ const selectMenuProps = computed(() => {
 
     return {
         class: mergedClass,
-        searchInput: mergedSearchInput,
+        searchInput: selectMenuSearch.searchInput(mergedSearchInput),
         ...restOverrides,
     };
 });

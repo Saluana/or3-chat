@@ -405,6 +405,48 @@ async function expectDashboardGuttersAligned(page: Page): Promise<void> {
     })).toBe(true);
 }
 
+test.describe('searchable selector focus', () => {
+    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+    test('phone taps browse before focusing search, but keyboard and desktop still autofocus', async ({ page }) => {
+        await openResponsiveChat(page, 'blank', 'dark');
+        await page.getByRole('button', { name: 'Settings', exact: true }).tap();
+        await page.getByRole('button', { name: 'Current model', exact: true }).tap();
+        await page.getByRole('button', { name: 'Open full catalog', exact: true }).tap();
+        const catalog = page.getByRole('dialog', { name: 'Model catalog', exact: true });
+        const sort = catalog.getByRole('button', { name: 'Sort models', exact: true });
+        const search = page.getByPlaceholder('Search…', { exact: true });
+        await sort.evaluate(element => {
+            document.addEventListener('focusin', event => {
+                if (event.target instanceof HTMLInputElement && event.target.matches('input[role="combobox"]')) {
+                    element.dataset.searchFocused = 'true';
+                }
+            });
+        });
+
+        await sort.tap();
+        await expect(search).toBeVisible();
+        await expect(search).not.toBeFocused();
+        await expect(sort).not.toHaveAttribute('data-search-focused', 'true');
+        await search.tap();
+        await expect(search).toBeFocused();
+        await search.fill('name');
+        await page.getByRole('option', { name: /Name A–Z/ }).tap();
+        await expect(sort).toHaveAttribute('aria-expanded', 'false');
+        await expect(search).toBeHidden();
+
+        await sort.press('Enter');
+        await expect(search).toBeFocused();
+        await page.getByRole('option', { name: /Newest first/ }).click();
+        await expect(sort).toHaveAttribute('aria-expanded', 'false');
+        await expect(search).toBeHidden();
+
+        await page.setViewportSize({ width: 1280, height: 844 });
+        await sort.click();
+        await expect(search).toBeFocused();
+    });
+});
+
 test('phone fullscreen dialogs keep their surface and controls usable with the keyboard', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.addInitScript(() => {
