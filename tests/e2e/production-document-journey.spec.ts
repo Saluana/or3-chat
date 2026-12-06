@@ -927,22 +927,76 @@ test('document quick action edits persist after leaving the fields and reloading
     await page.goto('/__or3-document-journey-test');
     await expect(page.getByRole('textbox', { name: 'Document body' })).toBeVisible();
     await page.getByRole('button', { name: 'Document AI settings', exact: true }).click();
+    await page.getByRole('button', { name: 'Quick actions', exact: true }).click();
     await page.getByRole('button', { name: 'Add action', exact: true }).click();
     await page.getByRole('textbox', { name: 'Quick action label', exact: true }).fill('Journey quick action');
     await page.getByRole('textbox', { name: 'Quick action label', exact: true }).press('Tab');
     await page.getByRole('textbox', { name: 'Quick action prompt', exact: true }).fill('Preserve the scratch section and summarize it.');
-    await page.getByRole('textbox', { name: 'Quick action prompt', exact: true }).press('Tab');
     await page.getByRole('button', { name: 'Done', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Edit Journey quick action', exact: true })).toBeVisible();
     await page.reload();
     await expect(page.getByRole('textbox', { name: 'Document body' })).toBeVisible();
     await page.getByRole('button', { name: 'Document AI settings', exact: true }).click();
+    await page.getByRole('button', { name: 'Quick actions', exact: true }).click();
     await page.getByRole('button', { name: 'Edit Journey quick action', exact: true }).click();
     await expect(page.getByRole('textbox', { name: 'Quick action label', exact: true })).toHaveValue('Journey quick action');
     await expect(page.getByRole('textbox', { name: 'Quick action prompt', exact: true })).toHaveValue('Preserve the scratch section and summarize it.');
     const path = info.outputPath('quick-action-reloaded.png');
     await page.screenshot({ path, animations: 'disabled' });
     await info.attach('quick-action-reloaded', { path, contentType: 'image/png' });
+});
+
+test('document AI settings share the model picker and keep the phone sheet stable', async ({ page }, info) => {
+    await page.addInitScript(() => {
+        const model = (id: string, name: string, supported_parameters: string[]) => ({
+            id, canonical_slug: id, name, description: name, context_length: 32000, created: 1,
+            default_parameters: null, per_request_limits: {}, supported_voices: null, endpoints: ['/api/v1/chat/completions'],
+            links: {}, supported_parameters, top_provider: { context_length: 32000, max_completion_tokens: 8192, is_moderated: false },
+            architecture: { modality: 'text->text', input_modalities: ['text'], output_modalities: ['text'] },
+            pricing: { prompt: '0', completion: '0' },
+        });
+        localStorage.setItem('openrouter_model_catalog_v1', JSON.stringify({ fetchedAt: Date.now(), data: [
+            model('fixture/document-tools', 'Document Tools Fixture', ['tools']),
+            model('fixture/no-tools', 'No Tools Fixture', []),
+        ] }));
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/__or3-document-journey-test');
+    await expect(page.getByRole('textbox', { name: 'Document body' })).toBeVisible();
+    const trigger = page.getByRole('button', { name: 'Document AI settings', exact: true });
+    const settings = page.getByRole('dialog', { name: 'Document AI settings', exact: true });
+    await trigger.click();
+    await expect(settings).toBeVisible();
+    const startingHeight = (await settings.boundingBox())!.height;
+    await page.screenshot({ path: info.outputPath('document-settings-mobile.png'), animations: 'disabled' });
+    await settings.getByRole('button', { name: 'Document AI model', exact: true }).click();
+    const modelSearch = settings.getByRole('textbox', { name: 'Search models', exact: true });
+    await expect(modelSearch).toBeVisible();
+    await expect(modelSearch).not.toBeFocused();
+    await expect(settings.getByRole('button', { name: /No Tools Fixture/ })).toHaveCount(0);
+    await modelSearch.fill('Document Tools');
+    await settings.getByRole('button', { name: /Document Tools Fixture/ }).first().click();
+    await page.screenshot({ path: info.outputPath('document-models-mobile.png'), animations: 'disabled' });
+    await settings.getByRole('button', { name: /^Switch to Document Tools Fixture/ }).click();
+    await expect(settings.getByRole('button', { name: 'Document AI model', exact: true })).toContainText('Document Tools Fixture');
+    await settings.getByRole('button', { name: 'Instructions', exact: true }).click();
+    const instructions = settings.getByRole('textbox', { name: 'Document AI system instruction', exact: true });
+    await expect(instructions).toBeVisible();
+    expect((await settings.boundingBox())?.height).toBeCloseTo(startingHeight, 0);
+    await instructions.fill('Keep document settings separate.');
+    await settings.getByRole('button', { name: 'Back to Document AI settings', exact: true }).click();
+    await settings.getByRole('button', { name: 'Instructions', exact: true }).click();
+    await expect(instructions).toHaveValue('Keep document settings separate.');
+    await settings.getByRole('button', { name: 'Close Document AI settings', exact: true }).click();
+    await page.reload();
+    await expect(page.getByRole('textbox', { name: 'Document body' })).toBeVisible();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await trigger.click();
+    await expect(settings.getByRole('button', { name: 'Document AI model', exact: true })).toContainText('Document Tools Fixture');
+    await page.screenshot({ path: info.outputPath('document-settings-desktop.png'), animations: 'disabled' });
+    await settings.getByRole('button', { name: 'Document AI model', exact: true }).click();
+    await settings.getByRole('button', { name: 'Inherit chat default', exact: true }).click();
+    await expect(settings.getByRole('button', { name: 'Document AI model', exact: true })).toContainText('Inherit chat default');
 });
 
 test('outline navigation positions headings below the toolbar in the document viewport', async ({ page }, info) => {
@@ -1026,6 +1080,11 @@ for (const theme of ['blank', 'retro', 'cyberpunk']) {
         await expect(dialog).toBeVisible();
         for (const size of [{ width: 320, height: 568 }, { width: 390, height: 320 }, { width: 844, height: 390 }, { width: 1440, height: 900 }]) {
             await page.setViewportSize(size);
+            if (size.width === 844) {
+                await expect(dialog).toBeHidden();
+                await settings.click();
+                await expect(dialog).toBeVisible();
+            }
             const path = info.outputPath(`modal-${theme}-light-${size.width}x${size.height}-document-settings.png`);
             await page.screenshot({ path, animations: 'disabled', scale: 'css' });
             await info.attach('document-settings', { path, contentType: 'image/png' });
@@ -1036,6 +1095,9 @@ for (const theme of ['blank', 'retro', 'cyberpunk']) {
             await expect(dialog.getByRole('button', { name: 'Close Document AI settings', exact: true })).toBeInViewport({ ratio: 1 });
         }
         await page.setViewportSize({ width: 390, height: 320 });
+        await expect(dialog).toBeHidden();
+        await settings.click();
+        await expect(dialog).toBeVisible();
         for (let i = 0; i < 24; i++) {
             await page.keyboard.press('Tab');
             await expect.poll(() => dialog.evaluate(e => {
