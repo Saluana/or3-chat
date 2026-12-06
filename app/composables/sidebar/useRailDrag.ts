@@ -76,7 +76,7 @@ export function startLibraryRailDrag(event: PointerEvent, key: string, source: H
 }
 
 export function prefersReducedMotion(): boolean {
-    return typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
 export function useRailDrag(options: RailDragOptions) {
@@ -347,7 +347,7 @@ export function useRailDrag(options: RailDragOptions) {
             if (existing) s.height = existing.height;
         }
         try {
-            s.owner.setPointerCapture?.(s.pointerId);
+            s.owner.setPointerCapture(s.pointerId);
         } catch {
             // The pointer may already be released.
         }
@@ -446,7 +446,7 @@ export function useRailDrag(options: RailDragOptions) {
         scrollFrame = null;
         if (s) {
             try {
-                s.owner.releasePointerCapture?.(s.pointerId);
+                s.owner.releasePointerCapture(s.pointerId);
             } catch {
                 // Already released.
             }

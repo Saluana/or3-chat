@@ -132,7 +132,7 @@ export function createNativeRecovery(ports: {
                 .filter(tool => (!readOnlyRetry || isReadOnlyTool(tool)) && !ports.excludedTools?.includes(tool.function.name)));
         const eligibleTools = await getAdvertisedTools();
         const advertisedToolDefs = await filterTurnCatalog(eligibleTools, {
-            workspaceId: requestScope.workspaceId ?? 'local', threadId: checkpoint.thread_id, requestId,
+            workspaceId: requestScope.workspaceId, threadId: checkpoint.thread_id, requestId,
         });
         if (advertisedToolDefs.length !== checkpoint.tools.length || advertisedToolDefs.some((tool, index) => {
             const saved = checkpoint.tools[index]!;
@@ -191,7 +191,7 @@ export function createNativeRecovery(ports: {
             return true;
         });
         if (!reset) return unavailable('The saved attempt changed before recovery could start.');
-        emitWorkspaceAction(['ai.chat.recovery:action:resumed', { workspaceId: requestScope.workspaceId ?? 'local',
+        emitWorkspaceAction(['ai.chat.recovery:action:resumed', { workspaceId: requestScope.workspaceId,
             threadId: checkpoint.thread_id, messageId: savedAssistant.id, requestId, previousRequestId: checkpoint.request_id }]);
         requestScope.userMessageId = userDbMsg.id; requestScope.assistantMessageId = savedAssistant.id;
         const assistantDbMsg = await db.messages.get(savedAssistant.id) as StoredMessage;

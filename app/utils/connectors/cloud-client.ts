@@ -125,8 +125,9 @@ async function observeAcceptedJob(result: string, current: Owner, context: ToolE
 
 export async function pollCloudConnectorJob(target: ConnectorJobTarget, card: ConnectorRequestCard, signal: AbortSignal) {
     let failures = 0;
-    while (!signal.aborted) {
+    for (;;) {
         try {
+            signal.throwIfAborted();
             const status = await readCloudConnectorJob(target, card, signal);
             if (status.state !== 'working') return status;
             failures = 0;

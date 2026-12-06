@@ -1687,7 +1687,7 @@
     },
     {
       "source": "app/composables/documents/useDocumentHistoryActions.ts",
-      "apiSha256": "95ba01f05f2aa503d23fd751150cc62ead36dc0b33c36ea9fa084624512d9b3c",
+      "apiSha256": "580d1a1d67583a0fac14418a01423458bb9faa06ec079268987fea7977427660",
       "runtime": "client",
       "publicPaths": [
         "~/composables/documents/useDocumentHistoryActions"
@@ -1708,7 +1708,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentHistoryActions.ts",
-              "line": 61,
+              "line": 6,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface DocumentHistoryAction\n    extends HistoryActionRegistryItem<Post> {}"
             }
@@ -1725,7 +1725,7 @@
               "resolvedReturnType": "string[]",
               "declaration": {
                 "source": "app/composables/documents/useDocumentHistoryActions.ts",
-                "line": 166,
+                "line": 25,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function listRegisteredDocumentHistoryActionIds(): string[];"
               }
@@ -1734,7 +1734,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentHistoryActions.ts",
-              "line": 166,
+              "line": 25,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function listRegisteredDocumentHistoryActionIds(): string[];"
             }
@@ -1751,7 +1751,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/documents/useDocumentHistoryActions.ts",
-                "line": 95,
+                "line": 13,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function registerDocumentHistoryAction(action: DocumentHistoryAction);"
               }
@@ -1760,7 +1760,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentHistoryActions.ts",
-              "line": 95,
+              "line": 13,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function registerDocumentHistoryAction(action: DocumentHistoryAction);"
             }
@@ -1777,7 +1777,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/documents/useDocumentHistoryActions.ts",
-                "line": 117,
+                "line": 17,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function unregisterDocumentHistoryAction(id: string);"
               }
@@ -1786,7 +1786,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentHistoryActions.ts",
-              "line": 117,
+              "line": 17,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function unregisterDocumentHistoryAction(id: string);"
             }
@@ -1803,7 +1803,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/documents/useDocumentHistoryActions.ts",
-                "line": 139,
+                "line": 21,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useDocumentHistoryActions();"
               }
@@ -1812,7 +1812,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentHistoryActions.ts",
-              "line": 139,
+              "line": 21,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useDocumentHistoryActions();"
             }
@@ -1822,7 +1822,7 @@
     },
     {
       "source": "app/composables/editor/useDocumentAiActions.ts",
-      "apiSha256": "466014b715faea9e5fa9d992186bf45055f4eaaffc75be93b596ac28f8163e7f",
+      "apiSha256": "184a6d57e56240c5612a611b943878aa373629d9eb0400f04e38e3700c9a9d4d",
       "runtime": "client",
       "publicPaths": [
         "~/composables/editor/useDocumentAiActions"
@@ -1843,7 +1843,7 @@
           "declarations": [
             {
               "source": "app/composables/editor/useDocumentAiActions.ts",
-              "line": 8,
+              "line": 6,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface DocumentAiAction {\n    id: string;\n    label: string;\n    prompt: string;\n    icon?: string;\n    defaultScope?: DocumentAiScope;\n    order?: number;\n    pluginId?: string;\n    access?: PluginGatePolicy;\n}"
             }
@@ -1857,7 +1857,7 @@
           "declarations": [
             {
               "source": "app/composables/editor/useDocumentAiActions.ts",
-              "line": 6,
+              "line": 4,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type DocumentAiScope = 'selection' | 'section' | 'document';"
             }
@@ -1874,7 +1874,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/editor/useDocumentAiActions.ts",
-                "line": 23,
+                "line": 21,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function registerDocumentAiAction(action: DocumentAiAction);"
               }
@@ -1883,7 +1883,7 @@
           "declarations": [
             {
               "source": "app/composables/editor/useDocumentAiActions.ts",
-              "line": 23,
+              "line": 21,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function registerDocumentAiAction(action: DocumentAiAction);"
             }
@@ -1900,7 +1900,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/editor/useDocumentAiActions.ts",
-                "line": 27,
+                "line": 25,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function unregisterDocumentAiAction(id: string);"
               }
@@ -1909,7 +1909,7 @@
           "declarations": [
             {
               "source": "app/composables/editor/useDocumentAiActions.ts",
-              "line": 27,
+              "line": 25,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function unregisterDocumentAiAction(id: string);"
             }
@@ -1926,7 +1926,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/editor/useDocumentAiActions.ts",
-                "line": 31,
+                "line": 29,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useDocumentAiActions();"
               }
@@ -1935,7 +1935,7 @@
           "declarations": [
             {
               "source": "app/composables/editor/useDocumentAiActions.ts",
-              "line": 31,
+              "line": 29,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useDocumentAiActions();"
             }
@@ -2164,7 +2164,7 @@
     },
     {
       "source": "app/composables/editor/useEditorInspectorPanels.ts",
-      "apiSha256": "8feab89dff3b03f19a7508d62e05aa5c42810355eab2eabb6d8b8565e6584ee3",
+      "apiSha256": "276be0201893e1480fded05f8ccc6a2f9e8f3f531f780811e6505f9b9ce2c505",
       "runtime": "client",
       "publicPaths": [
         "~/composables/editor/useEditorInspectorPanels"
@@ -2185,7 +2185,7 @@
           "declarations": [
             {
               "source": "app/composables/editor/useEditorInspectorPanels.ts",
-              "line": 6,
+              "line": 5,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface EditorInspectorPanel {\n    id: string;\n    label: string;\n    icon?: string;\n    component: Component;\n    order?: number;\n    pluginId?: string;\n    access?: PluginGatePolicy;\n}"
             }
@@ -2202,7 +2202,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/editor/useEditorInspectorPanels.ts",
-                "line": 20,
+                "line": 19,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function registerEditorInspectorPanel(panel: EditorInspectorPanel);"
               }
@@ -2211,7 +2211,7 @@
           "declarations": [
             {
               "source": "app/composables/editor/useEditorInspectorPanels.ts",
-              "line": 20,
+              "line": 19,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function registerEditorInspectorPanel(panel: EditorInspectorPanel);"
             }
@@ -2228,7 +2228,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/editor/useEditorInspectorPanels.ts",
-                "line": 24,
+                "line": 23,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function unregisterEditorInspectorPanel(id: string);"
               }
@@ -2237,7 +2237,7 @@
           "declarations": [
             {
               "source": "app/composables/editor/useEditorInspectorPanels.ts",
-              "line": 24,
+              "line": 23,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function unregisterEditorInspectorPanel(id: string);"
             }
@@ -2254,7 +2254,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/editor/useEditorInspectorPanels.ts",
-                "line": 28,
+                "line": 27,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useEditorInspectorPanels();"
               }
@@ -2263,7 +2263,7 @@
           "declarations": [
             {
               "source": "app/composables/editor/useEditorInspectorPanels.ts",
-              "line": 28,
+              "line": 27,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useEditorInspectorPanels();"
             }
@@ -2836,7 +2836,7 @@
     },
     {
       "source": "app/composables/index.ts",
-      "apiSha256": "36db41f4c2cb05289b11383b3ddfac17507cc3236ad151766a4a88fcfad5c3fd",
+      "apiSha256": "84e36e8a7386c9ac8325fd093ebbbf33de091664789317324ad7dd25398ddd79",
       "runtime": "client",
       "publicPaths": [
         "~/composables"
@@ -3082,8 +3082,8 @@
           "signatures": [],
           "declarations": [
             {
-              "source": "app/composables/sidebar/useSidebarSections.ts",
-              "line": 117,
+              "source": "app/utils/plugins/chrome-actions.ts",
+              "line": 4,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type ChromeActionColor =\n    | 'neutral'\n    | 'primary'\n    | 'secondary'\n    | 'success'\n    | 'warning'\n    | 'error'\n    | 'info'\n    | 'inverse-primary';"
             }
@@ -3123,9 +3123,9 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useComposerActions.ts",
-              "line": 76,
+              "line": 28,
               "syntaxKind": "InterfaceDeclaration",
-              "text": "export interface ComposerAction {\n    /** Unique identifier for the action */\n    id: string;\n    /** Icon name displayed in the toolbar button */\n    icon: string;\n    /** Optional tooltip shown on hover/focus */\n    tooltip?: string;\n    /** Optional visible label (text inside button) */\n    label?: string;\n    /** Optional ordering (lower first). Defaults to 200. */\n    order?: number;\n    /** Optional color variant for the button */\n    color?: ChromeActionColor;\n    /** Handler called when the action button is clicked */\n    handler: (ctx: ComposerActionContext) => void | Promise<void>;\n    /** Optional function to determine if action should be visible */\n    visible?: (ctx: ComposerActionContext) => boolean;\n    /** Optional function to determine if action should be disabled */\n    disabled?: (ctx: ComposerActionContext) => boolean;\n    /** Optional plugin id used for workspace policy lookup. */\n    pluginId?: string;\n    /** Optional access policy for this action. */\n    access?: PluginGatePolicy;\n}"
+              "text": "export interface ComposerAction extends ChromeAction<ComposerActionContext> {}"
             }
           ]
         },
@@ -3137,7 +3137,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useComposerActions.ts",
-              "line": 43,
+              "line": 12,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface ComposerActionContext {\n    /** The TipTap editor instance, if available */\n    editor?: Editor | null;\n    /** ID of the current thread, if any */\n    threadId?: string | null;\n    /** ID of the current pane, if any */\n    paneId?: string | null;\n    /** Whether AI content is currently streaming */\n    isStreaming?: boolean;\n    /** Host compaction controller belonging to this composer and pane. */\n    compactThread?: () => Promise<void>;\n    compactionBlockedReason?: string;\n    /** Additional context properties for extensibility */\n    [key: string]: unknown;\n}"
             }
@@ -3151,7 +3151,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useComposerActions.ts",
-              "line": 116,
+              "line": 30,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface ComposerActionEntry {\n    /** The composer action definition */\n    action: ComposerAction;\n    /** Whether the action is currently disabled based on context */\n    disabled: boolean;\n}"
             }
@@ -3401,7 +3401,7 @@
           "declarations": [
             {
               "source": "app/composables/editor/useDocumentAiActions.ts",
-              "line": 8,
+              "line": 6,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface DocumentAiAction {\n    id: string;\n    label: string;\n    prompt: string;\n    icon?: string;\n    defaultScope?: DocumentAiScope;\n    order?: number;\n    pluginId?: string;\n    access?: PluginGatePolicy;\n}"
             }
@@ -3471,7 +3471,7 @@
           "declarations": [
             {
               "source": "app/composables/editor/useDocumentAiActions.ts",
-              "line": 6,
+              "line": 4,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type DocumentAiScope = 'selection' | 'section' | 'document';"
             }
@@ -3555,7 +3555,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentHistoryActions.ts",
-              "line": 61,
+              "line": 6,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface DocumentHistoryAction\n    extends HistoryActionRegistryItem<Post> {}"
             }
@@ -3625,7 +3625,7 @@
           "declarations": [
             {
               "source": "app/composables/editor/useEditorInspectorPanels.ts",
-              "line": 6,
+              "line": 5,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface EditorInspectorPanel {\n    id: string;\n    label: string;\n    icon?: string;\n    component: Component;\n    order?: number;\n    pluginId?: string;\n    access?: PluginGatePolicy;\n}"
             }
@@ -4085,9 +4085,9 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useHeaderActions.ts",
-              "line": 64,
+              "line": 17,
               "syntaxKind": "InterfaceDeclaration",
-              "text": "export interface HeaderAction extends RegistryItem {\n    /** Unique identifier for the action */\n    id: string;\n    /** Icon name displayed in the header button */\n    icon: string;\n    /** Optional tooltip shown on hover/focus */\n    tooltip?: string;\n    /** Optional visible label (text inside button) */\n    label?: string;\n    /** Optional ordering (lower first). Defaults to 200. */\n    order?: number;\n    /** Optional color variant for the button */\n    color?: ChromeActionColor;\n    /** Handler called when the action button is clicked */\n    handler: (ctx: HeaderActionContext) => void | Promise<void>;\n    /** Optional function to determine if action should be visible */\n    visible?: (ctx: HeaderActionContext) => boolean;\n    /** Optional function to determine if action should be disabled */\n    disabled?: (ctx: HeaderActionContext) => boolean;\n    /** Optional plugin id used for workspace policy lookup. */\n    pluginId?: string;\n    /** Optional access policy for this action. */\n    access?: PluginGatePolicy;\n}"
+              "text": "export interface HeaderAction extends RegistryItem, ChromeAction<HeaderActionContext> {}"
             }
           ]
         },
@@ -4099,7 +4099,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useHeaderActions.ts",
-              "line": 39,
+              "line": 8,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface HeaderActionContext {\n    /** The current Vue Router route object */\n    route?: RouteLocationNormalizedLoaded | null;\n    /** Whether the application is in mobile view */\n    isMobile?: boolean;\n    /** Additional context properties for extensibility */\n    [key: string]: unknown;\n}"
             }
@@ -4113,7 +4113,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useHeaderActions.ts",
-              "line": 104,
+              "line": 19,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface HeaderActionEntry {\n    /** The header action definition */\n    action: HeaderAction;\n    /** Whether the action is currently disabled based on context */\n    disabled: boolean;\n}"
             }
@@ -4314,7 +4314,7 @@
               "resolvedReturnType": "string[]",
               "declaration": {
                 "source": "app/composables/sidebar/useComposerActions.ts",
-                "line": 294,
+                "line": 117,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function listRegisteredComposerActionIds(): string[];"
               }
@@ -4323,7 +4323,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useComposerActions.ts",
-              "line": 294,
+              "line": 117,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function listRegisteredComposerActionIds(): string[];"
             }
@@ -4366,7 +4366,7 @@
               "resolvedReturnType": "string[]",
               "declaration": {
                 "source": "app/composables/documents/useDocumentHistoryActions.ts",
-                "line": 166,
+                "line": 25,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function listRegisteredDocumentHistoryActionIds(): string[];"
               }
@@ -4375,7 +4375,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentHistoryActions.ts",
-              "line": 166,
+              "line": 25,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function listRegisteredDocumentHistoryActionIds(): string[];"
             }
@@ -4496,7 +4496,7 @@
               "resolvedReturnType": "string[]",
               "declaration": {
                 "source": "app/composables/sidebar/useHeaderActions.ts",
-                "line": 215,
+                "line": 45,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function listRegisteredHeaderActionIds(): string[];"
               }
@@ -4505,7 +4505,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useHeaderActions.ts",
-              "line": 215,
+              "line": 45,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function listRegisteredHeaderActionIds(): string[];"
             }
@@ -4548,7 +4548,7 @@
               "resolvedReturnType": "string[]",
               "declaration": {
                 "source": "app/composables/projects/useProjectTreeActions.ts",
-                "line": 85,
+                "line": 77,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function listRegisteredProjectTreeActionIds(): string[];"
               }
@@ -4557,7 +4557,7 @@
           "declarations": [
             {
               "source": "app/composables/projects/useProjectTreeActions.ts",
-              "line": 85,
+              "line": 77,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function listRegisteredProjectTreeActionIds(): string[];"
             }
@@ -4574,7 +4574,7 @@
               "resolvedReturnType": "string[]",
               "declaration": {
                 "source": "app/composables/sidebar/useSidebarSections.ts",
-                "line": 402,
+                "line": 102,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function listRegisteredSidebarFooterActionIds(): string[];"
               }
@@ -4583,7 +4583,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useSidebarSections.ts",
-              "line": 402,
+              "line": 102,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function listRegisteredSidebarFooterActionIds(): string[];"
             }
@@ -4600,7 +4600,7 @@
               "resolvedReturnType": "string[]",
               "declaration": {
                 "source": "app/composables/sidebar/useSidebarSections.ts",
-                "line": 383,
+                "line": 98,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function listRegisteredSidebarSectionIds(): string[];"
               }
@@ -4609,7 +4609,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useSidebarSections.ts",
-              "line": 383,
+              "line": 98,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function listRegisteredSidebarSectionIds(): string[];"
             }
@@ -4626,7 +4626,7 @@
               "resolvedReturnType": "string[]",
               "declaration": {
                 "source": "app/composables/threads/useThreadHistoryActions.ts",
-                "line": 94,
+                "line": 34,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function listRegisteredThreadHistoryActionIds(): string[];"
               }
@@ -4635,7 +4635,7 @@
           "declarations": [
             {
               "source": "app/composables/threads/useThreadHistoryActions.ts",
-              "line": 94,
+              "line": 34,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function listRegisteredThreadHistoryActionIds(): string[];"
             }
@@ -5025,7 +5025,7 @@
           "declarations": [
             {
               "source": "app/composables/projects/useProjectTreeActions.ts",
-              "line": 40,
+              "line": 38,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface ProjectTreeAction extends RegistryItem {\n    /** Unique id (stable across reloads). */\n    id: string;\n    /** Owning plugin used for enabled-state and server access checks. */\n    pluginId?: string;\n    /** Optional per-contribution access requirements. */\n    access?: PluginGatePolicy;\n    /** Icon name (passed to UButton icon prop). */\n    icon: string;\n    /** Label text. */\n    label: string;\n    /** Optional ordering (lower = earlier). Defaults to 200 (after built-ins). */\n    order?: number;\n    showOn?: ShowOnKind[]; // if present, limits visibility to these kinds\n    /** Handler invoked on click. */\n    handler: (ctx: ProjectTreeHandlerCtx) => void | Promise<void>;\n}"
             }
@@ -5039,7 +5039,7 @@
           "declarations": [
             {
               "source": "app/composables/projects/useProjectTreeActions.ts",
-              "line": 11,
+              "line": 9,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface ProjectTreeChild {\n    value: string; // id of the entry\n    label: string;\n    icon?: string;\n    kind?: ProjectTreeKind\n    parentId?: string;\n    onSelect?: (e: Event) => void;\n}"
             }
@@ -5053,7 +5053,7 @@
           "declarations": [
             {
               "source": "app/composables/projects/useProjectTreeActions.ts",
-              "line": 30,
+              "line": 28,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface ProjectTreeHandlerCtx {\n    // The tree row this action was invoked for (root or child)\n    treeRow: ProjectTreeRow;\n    // legacy/alternate shapes seen in the wild may include a `child` property\n    // but prefer to use `treeRow`.\n    child?: ProjectTreeChild;\n    root?: ProjectTreeRoot;\n}"
             }
@@ -5067,7 +5067,7 @@
           "declarations": [
             {
               "source": "app/composables/projects/useProjectTreeActions.ts",
-              "line": 8,
+              "line": 6,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type ProjectTreeKind = 'chat' | 'doc' | 'file';"
             }
@@ -5081,7 +5081,7 @@
           "declarations": [
             {
               "source": "app/composables/projects/useProjectTreeActions.ts",
-              "line": 20,
+              "line": 18,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface ProjectTreeRoot {\n    value: string; // project id\n    label: string; // project name\n    defaultExpanded?: boolean;\n    children?: ProjectTreeChild[];\n    onSelect?: (e: Event) => void;\n}"
             }
@@ -5095,7 +5095,7 @@
           "declarations": [
             {
               "source": "app/composables/projects/useProjectTreeActions.ts",
-              "line": 28,
+              "line": 26,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type ProjectTreeRow = ProjectTreeRoot | ProjectTreeChild;"
             }
@@ -5138,7 +5138,7 @@
               "resolvedReturnType": "RegistrationHandle",
               "declaration": {
                 "source": "app/composables/sidebar/useComposerActions.ts",
-                "line": 192,
+                "line": 73,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function registerComposerAction(action: ComposerAction): RegistrationHandle;"
               }
@@ -5147,7 +5147,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useComposerActions.ts",
-              "line": 192,
+              "line": 73,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function registerComposerAction(action: ComposerAction): RegistrationHandle;"
             }
@@ -5216,7 +5216,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/editor/useDocumentAiActions.ts",
-                "line": 23,
+                "line": 21,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function registerDocumentAiAction(action: DocumentAiAction);"
               }
@@ -5225,7 +5225,7 @@
           "declarations": [
             {
               "source": "app/composables/editor/useDocumentAiActions.ts",
-              "line": 23,
+              "line": 21,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function registerDocumentAiAction(action: DocumentAiAction);"
             }
@@ -5291,7 +5291,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/documents/useDocumentHistoryActions.ts",
-                "line": 95,
+                "line": 13,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function registerDocumentHistoryAction(action: DocumentHistoryAction);"
               }
@@ -5300,7 +5300,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentHistoryActions.ts",
-              "line": 95,
+              "line": 13,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function registerDocumentHistoryAction(action: DocumentHistoryAction);"
             }
@@ -5343,7 +5343,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/editor/useEditorInspectorPanels.ts",
-                "line": 20,
+                "line": 19,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function registerEditorInspectorPanel(panel: EditorInspectorPanel);"
               }
@@ -5352,7 +5352,7 @@
           "declarations": [
             {
               "source": "app/composables/editor/useEditorInspectorPanels.ts",
-              "line": 20,
+              "line": 19,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function registerEditorInspectorPanel(panel: EditorInspectorPanel);"
             }
@@ -5461,7 +5461,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/sidebar/useHeaderActions.ts",
-                "line": 140,
+                "line": 30,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function registerHeaderAction(action: HeaderAction);"
               }
@@ -5470,7 +5470,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useHeaderActions.ts",
-              "line": 140,
+              "line": 30,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function registerHeaderAction(action: HeaderAction);"
             }
@@ -5539,7 +5539,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/projects/useProjectTreeActions.ts",
-                "line": 64,
+                "line": 62,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function registerProjectTreeAction(action: ProjectTreeAction);"
               }
@@ -5548,7 +5548,7 @@
           "declarations": [
             {
               "source": "app/composables/projects/useProjectTreeActions.ts",
-              "line": 64,
+              "line": 62,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function registerProjectTreeAction(action: ProjectTreeAction);"
             }
@@ -5565,7 +5565,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/sidebar/useSidebarSections.ts",
-                "line": 268,
+                "line": 70,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function registerSidebarFooterAction(action: SidebarFooterAction);"
               }
@@ -5574,7 +5574,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useSidebarSections.ts",
-              "line": 268,
+              "line": 70,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function registerSidebarFooterAction(action: SidebarFooterAction);"
             }
@@ -5591,7 +5591,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/sidebar/useSidebarSections.ts",
-                "line": 230,
+                "line": 62,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function registerSidebarSection(section: SidebarSection);"
               }
@@ -5600,7 +5600,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useSidebarSections.ts",
-              "line": 230,
+              "line": 62,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function registerSidebarSection(section: SidebarSection);"
             }
@@ -5617,7 +5617,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/threads/useThreadHistoryActions.ts",
-                "line": 74,
+                "line": 19,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function registerThreadHistoryAction(action: ThreadHistoryAction);"
               }
@@ -5626,7 +5626,7 @@
           "declarations": [
             {
               "source": "app/composables/threads/useThreadHistoryActions.ts",
-              "line": 74,
+              "line": 19,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function registerThreadHistoryAction(action: ThreadHistoryAction);"
             }
@@ -6058,7 +6058,7 @@
           "declarations": [
             {
               "source": "app/composables/projects/useProjectTreeActions.ts",
-              "line": 9,
+              "line": 7,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type ShowOnKind = 'root' | 'all' | ProjectTreeKind;"
             }
@@ -6072,9 +6072,9 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useSidebarSections.ts",
-              "line": 142,
+              "line": 45,
               "syntaxKind": "InterfaceDeclaration",
-              "text": "export interface SidebarFooterAction extends RegistryItem {\n    /** Unique id (stable across reloads). */\n    id: string;\n    /** Icon name rendered inside the footer button. */\n    icon: string;\n    /** Optional visible label (text inside button). */\n    label?: string;\n    /** Optional tooltip shown on hover/focus. */\n    tooltip?: string;\n    /** Ordering (lower first). Defaults to 200. */\n    order?: number;\n    /** Optional variant hint passed through to button components. */\n    color?: ChromeActionColor;\n    /** Execute when the footer button is clicked. */\n    handler: (ctx: SidebarFooterActionContext) => void | Promise<void>;\n    /** Optionally hide the action for a given context. */\n    visible?: (ctx: SidebarFooterActionContext) => boolean;\n    /** Optionally disable the action for a given context. */\n    disabled?: (ctx: SidebarFooterActionContext) => boolean;\n    /** Optional plugin id used for workspace policy lookup. */\n    pluginId?: string;\n    /** Optional access policy for this action. */\n    access?: PluginGatePolicy;\n}"
+              "text": "export interface SidebarFooterAction extends RegistryItem, ChromeAction<SidebarFooterActionContext> {}"
             }
           ]
         },
@@ -6086,7 +6086,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useSidebarSections.ts",
-              "line": 96,
+              "line": 34,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface SidebarFooterActionContext {\n    /** ID of the currently active thread, if any */\n    activeThreadId?: string | null;\n    /** ID of the currently active document, if any */\n    activeDocumentId?: string | null;\n    /** Whether the sidebar is currently collapsed */\n    isCollapsed?: boolean;\n}"
             }
@@ -6100,7 +6100,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useSidebarSections.ts",
-              "line": 208,
+              "line": 55,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface SidebarFooterActionEntry {\n    /** The footer action definition */\n    action: SidebarFooterAction;\n    /** Whether the action is currently disabled based on context */\n    disabled: boolean;\n}"
             }
@@ -6114,7 +6114,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useSidebarSections.ts",
-              "line": 42,
+              "line": 10,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface SidebarSection extends RegistryItem {\n    /** Unique id (stable across reloads). */\n    id: string;\n    /** Async or synchronous component rendered inside the sidebar stack. */\n    component: Component | (() => Promise<Component>);\n    /** Ordering (lower first). Defaults to 200. */\n    order?: number;\n    /** Where the section should render relative to built-ins. Defaults to `main`. */\n    placement?: SidebarSectionPlacement;\n    /** Optional plugin id used for workspace policy lookup. */\n    pluginId?: string;\n    /** Optional access policy for this section. */\n    access?: PluginGatePolicy;\n}"
             }
@@ -6128,7 +6128,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useSidebarSections.ts",
-              "line": 72,
+              "line": 25,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface SidebarSectionGroups {\n    /** Sections that appear at the top of the sidebar */\n    top: SidebarSection[];\n    /** Main sections in the middle of the sidebar */\n    main: SidebarSection[];\n    /** Sections that appear at the bottom of the sidebar */\n    bottom: SidebarSection[];\n}"
             }
@@ -6142,7 +6142,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useSidebarSections.ts",
-              "line": 25,
+              "line": 8,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type SidebarSectionPlacement = 'top' | 'main' | 'bottom';"
             }
@@ -6236,7 +6236,7 @@
           "declarations": [
             {
               "source": "app/composables/threads/useThreadHistoryActions.ts",
-              "line": 61,
+              "line": 6,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface ThreadHistoryAction\n    extends HistoryActionRegistryItem<Thread> {\n    /** Reactive ephemeral reason; must be pure and perform no storage reads. */\n    disabledReason?: (ctx: { threadId: string }) => string | undefined;\n    /** Lazy read-only durable inspection, evaluated only while the menu is open. */\n    inspectDisabledReason?: (ctx: { document: Thread }) => Promise<string | undefined>;\n}"
             }
@@ -6293,7 +6293,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/sidebar/useComposerActions.ts",
-                "line": 232,
+                "line": 98,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function unregisterComposerAction(id: string);"
               }
@@ -6302,7 +6302,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useComposerActions.ts",
-              "line": 232,
+              "line": 98,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function unregisterComposerAction(id: string);"
             }
@@ -6371,7 +6371,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/editor/useDocumentAiActions.ts",
-                "line": 27,
+                "line": 25,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function unregisterDocumentAiAction(id: string);"
               }
@@ -6380,7 +6380,7 @@
           "declarations": [
             {
               "source": "app/composables/editor/useDocumentAiActions.ts",
-              "line": 27,
+              "line": 25,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function unregisterDocumentAiAction(id: string);"
             }
@@ -6397,7 +6397,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/documents/useDocumentHistoryActions.ts",
-                "line": 117,
+                "line": 17,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function unregisterDocumentHistoryAction(id: string);"
               }
@@ -6406,7 +6406,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentHistoryActions.ts",
-              "line": 117,
+              "line": 17,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function unregisterDocumentHistoryAction(id: string);"
             }
@@ -6449,7 +6449,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/editor/useEditorInspectorPanels.ts",
-                "line": 24,
+                "line": 23,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function unregisterEditorInspectorPanel(id: string);"
               }
@@ -6458,7 +6458,7 @@
           "declarations": [
             {
               "source": "app/composables/editor/useEditorInspectorPanels.ts",
-              "line": 24,
+              "line": 23,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function unregisterEditorInspectorPanel(id: string);"
             }
@@ -6553,7 +6553,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/sidebar/useHeaderActions.ts",
-                "line": 159,
+                "line": 34,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function unregisterHeaderAction(id: string);"
               }
@@ -6562,7 +6562,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useHeaderActions.ts",
-              "line": 159,
+              "line": 34,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function unregisterHeaderAction(id: string);"
             }
@@ -6631,7 +6631,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/projects/useProjectTreeActions.ts",
-                "line": 69,
+                "line": 67,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function unregisterProjectTreeAction(id: string);"
               }
@@ -6640,7 +6640,7 @@
           "declarations": [
             {
               "source": "app/composables/projects/useProjectTreeActions.ts",
-              "line": 69,
+              "line": 67,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function unregisterProjectTreeAction(id: string);"
             }
@@ -6657,7 +6657,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/sidebar/useSidebarSections.ts",
-                "line": 287,
+                "line": 74,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function unregisterSidebarFooterAction(id: string);"
               }
@@ -6666,7 +6666,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useSidebarSections.ts",
-              "line": 287,
+              "line": 74,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function unregisterSidebarFooterAction(id: string);"
             }
@@ -6683,7 +6683,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/sidebar/useSidebarSections.ts",
-                "line": 249,
+                "line": 66,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function unregisterSidebarSection(id: string);"
               }
@@ -6692,7 +6692,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useSidebarSections.ts",
-              "line": 249,
+              "line": 66,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function unregisterSidebarSection(id: string);"
             }
@@ -6709,7 +6709,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/threads/useThreadHistoryActions.ts",
-                "line": 79,
+                "line": 24,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function unregisterThreadHistoryAction(id: string);"
               }
@@ -6718,7 +6718,7 @@
           "declarations": [
             {
               "source": "app/composables/threads/useThreadHistoryActions.ts",
-              "line": 79,
+              "line": 24,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function unregisterThreadHistoryAction(id: string);"
             }
@@ -6839,7 +6839,7 @@
               "resolvedReturnType": "ComputedRef<ComposerActionEntry[]>",
               "declaration": {
                 "source": "app/composables/sidebar/useComposerActions.ts",
-                "line": 257,
+                "line": 107,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useComposerActions(\n    context: () => ComposerActionContext = () => ({})\n): ComputedRef<ComposerActionEntry[]>;"
               }
@@ -6848,7 +6848,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useComposerActions.ts",
-              "line": 257,
+              "line": 107,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useComposerActions(\n    context: () => ComposerActionContext = () => ({})\n): ComputedRef<ComposerActionEntry[]>;"
             }
@@ -6983,7 +6983,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/editor/useDocumentAiActions.ts",
-                "line": 31,
+                "line": 29,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useDocumentAiActions();"
               }
@@ -6992,7 +6992,7 @@
           "declarations": [
             {
               "source": "app/composables/editor/useDocumentAiActions.ts",
-              "line": 31,
+              "line": 29,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useDocumentAiActions();"
             }
@@ -7061,7 +7061,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/documents/useDocumentHistoryActions.ts",
-                "line": 139,
+                "line": 21,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useDocumentHistoryActions();"
               }
@@ -7070,7 +7070,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentHistoryActions.ts",
-              "line": 139,
+              "line": 21,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useDocumentHistoryActions();"
             }
@@ -7165,7 +7165,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/editor/useEditorInspectorPanels.ts",
-                "line": 28,
+                "line": 27,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useEditorInspectorPanels();"
               }
@@ -7174,7 +7174,7 @@
           "declarations": [
             {
               "source": "app/composables/editor/useEditorInspectorPanels.ts",
-              "line": 28,
+              "line": 27,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useEditorInspectorPanels();"
             }
@@ -7217,7 +7217,7 @@
               "resolvedReturnType": "ComputedRef<HeaderActionEntry[]>",
               "declaration": {
                 "source": "app/composables/sidebar/useHeaderActions.ts",
-                "line": 178,
+                "line": 38,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useHeaderActions(\n    context: () => HeaderActionContext = () => ({})\n): ComputedRef<HeaderActionEntry[]>;"
               }
@@ -7226,7 +7226,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useHeaderActions.ts",
-              "line": 178,
+              "line": 38,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useHeaderActions(\n    context: () => HeaderActionContext = () => ({})\n): ComputedRef<HeaderActionEntry[]>;"
             }
@@ -7599,7 +7599,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/projects/useProjectTreeActions.ts",
-                "line": 74,
+                "line": 72,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useProjectTreeActions();"
               }
@@ -7608,7 +7608,7 @@
           "declarations": [
             {
               "source": "app/composables/projects/useProjectTreeActions.ts",
-              "line": 74,
+              "line": 72,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useProjectTreeActions();"
             }
@@ -7677,7 +7677,7 @@
               "resolvedReturnType": "ComputedRef<SidebarFooterActionEntry[]>",
               "declaration": {
                 "source": "app/composables/sidebar/useSidebarSections.ts",
-                "line": 348,
+                "line": 91,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useSidebarFooterActions(\n    context: () => SidebarFooterActionContext = () => ({})\n): ComputedRef<SidebarFooterActionEntry[]>;"
               }
@@ -7686,7 +7686,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useSidebarSections.ts",
-              "line": 348,
+              "line": 91,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useSidebarFooterActions(\n    context: () => SidebarFooterActionContext = () => ({})\n): ComputedRef<SidebarFooterActionEntry[]>;"
             }
@@ -7729,7 +7729,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/sidebar/useSidebarSections.ts",
-                "line": 306,
+                "line": 78,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useSidebarSections();"
               }
@@ -7738,7 +7738,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useSidebarSections.ts",
-              "line": 306,
+              "line": 78,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useSidebarSections();"
             }
@@ -7781,7 +7781,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/threads/useThreadHistoryActions.ts",
-                "line": 84,
+                "line": 29,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useThreadHistoryActions();"
               }
@@ -7790,7 +7790,7 @@
           "declarations": [
             {
               "source": "app/composables/threads/useThreadHistoryActions.ts",
-              "line": 84,
+              "line": 29,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useThreadHistoryActions();"
             }
@@ -8284,7 +8284,7 @@
     },
     {
       "source": "app/composables/projects/useProjectTreeActions.ts",
-      "apiSha256": "5659b2ce3a19760b3deec8ce2b16c3b92224b2672abe7a88bf6097461de8e8dc",
+      "apiSha256": "7f62b2c6f31bfd3d5f06fb0673e6d8089db7862eb02799562be1ce6b867928cd",
       "runtime": "client",
       "publicPaths": [
         "~/composables/projects/useProjectTreeActions"
@@ -8308,7 +8308,7 @@
               "resolvedReturnType": "string[]",
               "declaration": {
                 "source": "app/composables/projects/useProjectTreeActions.ts",
-                "line": 85,
+                "line": 77,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function listRegisteredProjectTreeActionIds(): string[];"
               }
@@ -8317,7 +8317,7 @@
           "declarations": [
             {
               "source": "app/composables/projects/useProjectTreeActions.ts",
-              "line": 85,
+              "line": 77,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function listRegisteredProjectTreeActionIds(): string[];"
             }
@@ -8331,7 +8331,7 @@
           "declarations": [
             {
               "source": "app/composables/projects/useProjectTreeActions.ts",
-              "line": 40,
+              "line": 38,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface ProjectTreeAction extends RegistryItem {\n    /** Unique id (stable across reloads). */\n    id: string;\n    /** Owning plugin used for enabled-state and server access checks. */\n    pluginId?: string;\n    /** Optional per-contribution access requirements. */\n    access?: PluginGatePolicy;\n    /** Icon name (passed to UButton icon prop). */\n    icon: string;\n    /** Label text. */\n    label: string;\n    /** Optional ordering (lower = earlier). Defaults to 200 (after built-ins). */\n    order?: number;\n    showOn?: ShowOnKind[]; // if present, limits visibility to these kinds\n    /** Handler invoked on click. */\n    handler: (ctx: ProjectTreeHandlerCtx) => void | Promise<void>;\n}"
             }
@@ -8345,7 +8345,7 @@
           "declarations": [
             {
               "source": "app/composables/projects/useProjectTreeActions.ts",
-              "line": 11,
+              "line": 9,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface ProjectTreeChild {\n    value: string; // id of the entry\n    label: string;\n    icon?: string;\n    kind?: ProjectTreeKind\n    parentId?: string;\n    onSelect?: (e: Event) => void;\n}"
             }
@@ -8359,7 +8359,7 @@
           "declarations": [
             {
               "source": "app/composables/projects/useProjectTreeActions.ts",
-              "line": 30,
+              "line": 28,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface ProjectTreeHandlerCtx {\n    // The tree row this action was invoked for (root or child)\n    treeRow: ProjectTreeRow;\n    // legacy/alternate shapes seen in the wild may include a `child` property\n    // but prefer to use `treeRow`.\n    child?: ProjectTreeChild;\n    root?: ProjectTreeRoot;\n}"
             }
@@ -8373,7 +8373,7 @@
           "declarations": [
             {
               "source": "app/composables/projects/useProjectTreeActions.ts",
-              "line": 8,
+              "line": 6,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type ProjectTreeKind = 'chat' | 'doc' | 'file';"
             }
@@ -8387,7 +8387,7 @@
           "declarations": [
             {
               "source": "app/composables/projects/useProjectTreeActions.ts",
-              "line": 20,
+              "line": 18,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface ProjectTreeRoot {\n    value: string; // project id\n    label: string; // project name\n    defaultExpanded?: boolean;\n    children?: ProjectTreeChild[];\n    onSelect?: (e: Event) => void;\n}"
             }
@@ -8401,7 +8401,7 @@
           "declarations": [
             {
               "source": "app/composables/projects/useProjectTreeActions.ts",
-              "line": 28,
+              "line": 26,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type ProjectTreeRow = ProjectTreeRoot | ProjectTreeChild;"
             }
@@ -8418,7 +8418,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/projects/useProjectTreeActions.ts",
-                "line": 64,
+                "line": 62,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function registerProjectTreeAction(action: ProjectTreeAction);"
               }
@@ -8427,7 +8427,7 @@
           "declarations": [
             {
               "source": "app/composables/projects/useProjectTreeActions.ts",
-              "line": 64,
+              "line": 62,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function registerProjectTreeAction(action: ProjectTreeAction);"
             }
@@ -8441,7 +8441,7 @@
           "declarations": [
             {
               "source": "app/composables/projects/useProjectTreeActions.ts",
-              "line": 9,
+              "line": 7,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type ShowOnKind = 'root' | 'all' | ProjectTreeKind;"
             }
@@ -8458,7 +8458,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/projects/useProjectTreeActions.ts",
-                "line": 69,
+                "line": 67,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function unregisterProjectTreeAction(id: string);"
               }
@@ -8467,7 +8467,7 @@
           "declarations": [
             {
               "source": "app/composables/projects/useProjectTreeActions.ts",
-              "line": 69,
+              "line": 67,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function unregisterProjectTreeAction(id: string);"
             }
@@ -8484,7 +8484,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/projects/useProjectTreeActions.ts",
-                "line": 74,
+                "line": 72,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useProjectTreeActions();"
               }
@@ -8493,7 +8493,7 @@
           "declarations": [
             {
               "source": "app/composables/projects/useProjectTreeActions.ts",
-              "line": 74,
+              "line": 72,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useProjectTreeActions();"
             }
@@ -8639,7 +8639,7 @@
     },
     {
       "source": "app/composables/sidebar/useComposerActions.ts",
-      "apiSha256": "de4924a22229848c8e085a73135db78eac25f32b6fbfe57b93230d82da56eca4",
+      "apiSha256": "3190a26771214a84d95ae42bc8c455abe8bfb5ee56b72d48323dfb00ea0a5fa0",
       "runtime": "client",
       "publicPaths": [
         "~/composables/sidebar/useComposerActions"
@@ -8660,9 +8660,9 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useComposerActions.ts",
-              "line": 76,
+              "line": 28,
               "syntaxKind": "InterfaceDeclaration",
-              "text": "export interface ComposerAction {\n    /** Unique identifier for the action */\n    id: string;\n    /** Icon name displayed in the toolbar button */\n    icon: string;\n    /** Optional tooltip shown on hover/focus */\n    tooltip?: string;\n    /** Optional visible label (text inside button) */\n    label?: string;\n    /** Optional ordering (lower first). Defaults to 200. */\n    order?: number;\n    /** Optional color variant for the button */\n    color?: ChromeActionColor;\n    /** Handler called when the action button is clicked */\n    handler: (ctx: ComposerActionContext) => void | Promise<void>;\n    /** Optional function to determine if action should be visible */\n    visible?: (ctx: ComposerActionContext) => boolean;\n    /** Optional function to determine if action should be disabled */\n    disabled?: (ctx: ComposerActionContext) => boolean;\n    /** Optional plugin id used for workspace policy lookup. */\n    pluginId?: string;\n    /** Optional access policy for this action. */\n    access?: PluginGatePolicy;\n}"
+              "text": "export interface ComposerAction extends ChromeAction<ComposerActionContext> {}"
             }
           ]
         },
@@ -8674,7 +8674,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useComposerActions.ts",
-              "line": 43,
+              "line": 12,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface ComposerActionContext {\n    /** The TipTap editor instance, if available */\n    editor?: Editor | null;\n    /** ID of the current thread, if any */\n    threadId?: string | null;\n    /** ID of the current pane, if any */\n    paneId?: string | null;\n    /** Whether AI content is currently streaming */\n    isStreaming?: boolean;\n    /** Host compaction controller belonging to this composer and pane. */\n    compactThread?: () => Promise<void>;\n    compactionBlockedReason?: string;\n    /** Additional context properties for extensibility */\n    [key: string]: unknown;\n}"
             }
@@ -8688,7 +8688,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useComposerActions.ts",
-              "line": 116,
+              "line": 30,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface ComposerActionEntry {\n    /** The composer action definition */\n    action: ComposerAction;\n    /** Whether the action is currently disabled based on context */\n    disabled: boolean;\n}"
             }
@@ -8705,7 +8705,7 @@
               "resolvedReturnType": "string[]",
               "declaration": {
                 "source": "app/composables/sidebar/useComposerActions.ts",
-                "line": 294,
+                "line": 117,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function listRegisteredComposerActionIds(): string[];"
               }
@@ -8714,7 +8714,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useComposerActions.ts",
-              "line": 294,
+              "line": 117,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function listRegisteredComposerActionIds(): string[];"
             }
@@ -8731,7 +8731,7 @@
               "resolvedReturnType": "RegistrationHandle",
               "declaration": {
                 "source": "app/composables/sidebar/useComposerActions.ts",
-                "line": 192,
+                "line": 73,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function registerComposerAction(action: ComposerAction): RegistrationHandle;"
               }
@@ -8740,7 +8740,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useComposerActions.ts",
-              "line": 192,
+              "line": 73,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function registerComposerAction(action: ComposerAction): RegistrationHandle;"
             }
@@ -8757,7 +8757,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/sidebar/useComposerActions.ts",
-                "line": 232,
+                "line": 98,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function unregisterComposerAction(id: string);"
               }
@@ -8766,7 +8766,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useComposerActions.ts",
-              "line": 232,
+              "line": 98,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function unregisterComposerAction(id: string);"
             }
@@ -8783,7 +8783,7 @@
               "resolvedReturnType": "ComputedRef<ComposerActionEntry[]>",
               "declaration": {
                 "source": "app/composables/sidebar/useComposerActions.ts",
-                "line": 257,
+                "line": 107,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useComposerActions(\n    context: () => ComposerActionContext = () => ({})\n): ComputedRef<ComposerActionEntry[]>;"
               }
@@ -8792,7 +8792,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useComposerActions.ts",
-              "line": 257,
+              "line": 107,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useComposerActions(\n    context: () => ComposerActionContext = () => ({})\n): ComputedRef<ComposerActionEntry[]>;"
             }
@@ -8802,7 +8802,7 @@
     },
     {
       "source": "app/composables/sidebar/useHeaderActions.ts",
-      "apiSha256": "10911502238379a016aa0c7ac5c8d2317b48669657b3c9fa15a7f220d7d377be",
+      "apiSha256": "a46990f9c9e1c8f228d47f8ddbc3314c2a7a87f1693daa2a046fcd59e2a9c174",
       "runtime": "client",
       "publicPaths": [
         "~/composables/sidebar/useHeaderActions"
@@ -8823,9 +8823,9 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useHeaderActions.ts",
-              "line": 64,
+              "line": 17,
               "syntaxKind": "InterfaceDeclaration",
-              "text": "export interface HeaderAction extends RegistryItem {\n    /** Unique identifier for the action */\n    id: string;\n    /** Icon name displayed in the header button */\n    icon: string;\n    /** Optional tooltip shown on hover/focus */\n    tooltip?: string;\n    /** Optional visible label (text inside button) */\n    label?: string;\n    /** Optional ordering (lower first). Defaults to 200. */\n    order?: number;\n    /** Optional color variant for the button */\n    color?: ChromeActionColor;\n    /** Handler called when the action button is clicked */\n    handler: (ctx: HeaderActionContext) => void | Promise<void>;\n    /** Optional function to determine if action should be visible */\n    visible?: (ctx: HeaderActionContext) => boolean;\n    /** Optional function to determine if action should be disabled */\n    disabled?: (ctx: HeaderActionContext) => boolean;\n    /** Optional plugin id used for workspace policy lookup. */\n    pluginId?: string;\n    /** Optional access policy for this action. */\n    access?: PluginGatePolicy;\n}"
+              "text": "export interface HeaderAction extends RegistryItem, ChromeAction<HeaderActionContext> {}"
             }
           ]
         },
@@ -8837,7 +8837,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useHeaderActions.ts",
-              "line": 39,
+              "line": 8,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface HeaderActionContext {\n    /** The current Vue Router route object */\n    route?: RouteLocationNormalizedLoaded | null;\n    /** Whether the application is in mobile view */\n    isMobile?: boolean;\n    /** Additional context properties for extensibility */\n    [key: string]: unknown;\n}"
             }
@@ -8851,7 +8851,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useHeaderActions.ts",
-              "line": 104,
+              "line": 19,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface HeaderActionEntry {\n    /** The header action definition */\n    action: HeaderAction;\n    /** Whether the action is currently disabled based on context */\n    disabled: boolean;\n}"
             }
@@ -8868,7 +8868,7 @@
               "resolvedReturnType": "string[]",
               "declaration": {
                 "source": "app/composables/sidebar/useHeaderActions.ts",
-                "line": 215,
+                "line": 45,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function listRegisteredHeaderActionIds(): string[];"
               }
@@ -8877,7 +8877,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useHeaderActions.ts",
-              "line": 215,
+              "line": 45,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function listRegisteredHeaderActionIds(): string[];"
             }
@@ -8894,7 +8894,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/sidebar/useHeaderActions.ts",
-                "line": 140,
+                "line": 30,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function registerHeaderAction(action: HeaderAction);"
               }
@@ -8903,7 +8903,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useHeaderActions.ts",
-              "line": 140,
+              "line": 30,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function registerHeaderAction(action: HeaderAction);"
             }
@@ -8920,7 +8920,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/sidebar/useHeaderActions.ts",
-                "line": 159,
+                "line": 34,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function unregisterHeaderAction(id: string);"
               }
@@ -8929,7 +8929,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useHeaderActions.ts",
-              "line": 159,
+              "line": 34,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function unregisterHeaderAction(id: string);"
             }
@@ -8946,7 +8946,7 @@
               "resolvedReturnType": "ComputedRef<HeaderActionEntry[]>",
               "declaration": {
                 "source": "app/composables/sidebar/useHeaderActions.ts",
-                "line": 178,
+                "line": 38,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useHeaderActions(\n    context: () => HeaderActionContext = () => ({})\n): ComputedRef<HeaderActionEntry[]>;"
               }
@@ -8955,7 +8955,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useHeaderActions.ts",
-              "line": 178,
+              "line": 38,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useHeaderActions(\n    context: () => HeaderActionContext = () => ({})\n): ComputedRef<HeaderActionEntry[]>;"
             }
@@ -9687,7 +9687,7 @@
     },
     {
       "source": "app/composables/sidebar/useSidebarSections.ts",
-      "apiSha256": "7b263b3b6d221c3cac3815d5ce659c3075e661bc83d429ea6bbb04c133d75827",
+      "apiSha256": "ec957c82749e2f7410205fe73223e28e462816ac969260d5f775a3bdd136d5b7",
       "runtime": "client",
       "publicPaths": [
         "~/composables/sidebar/useSidebarSections"
@@ -9708,8 +9708,8 @@
           "signatures": [],
           "declarations": [
             {
-              "source": "app/composables/sidebar/useSidebarSections.ts",
-              "line": 117,
+              "source": "app/utils/plugins/chrome-actions.ts",
+              "line": 4,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type ChromeActionColor =\n    | 'neutral'\n    | 'primary'\n    | 'secondary'\n    | 'success'\n    | 'warning'\n    | 'error'\n    | 'info'\n    | 'inverse-primary';"
             }
@@ -9726,7 +9726,7 @@
               "resolvedReturnType": "string[]",
               "declaration": {
                 "source": "app/composables/sidebar/useSidebarSections.ts",
-                "line": 402,
+                "line": 102,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function listRegisteredSidebarFooterActionIds(): string[];"
               }
@@ -9735,7 +9735,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useSidebarSections.ts",
-              "line": 402,
+              "line": 102,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function listRegisteredSidebarFooterActionIds(): string[];"
             }
@@ -9752,7 +9752,7 @@
               "resolvedReturnType": "string[]",
               "declaration": {
                 "source": "app/composables/sidebar/useSidebarSections.ts",
-                "line": 383,
+                "line": 98,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function listRegisteredSidebarSectionIds(): string[];"
               }
@@ -9761,7 +9761,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useSidebarSections.ts",
-              "line": 383,
+              "line": 98,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function listRegisteredSidebarSectionIds(): string[];"
             }
@@ -9778,7 +9778,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/sidebar/useSidebarSections.ts",
-                "line": 268,
+                "line": 70,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function registerSidebarFooterAction(action: SidebarFooterAction);"
               }
@@ -9787,7 +9787,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useSidebarSections.ts",
-              "line": 268,
+              "line": 70,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function registerSidebarFooterAction(action: SidebarFooterAction);"
             }
@@ -9804,7 +9804,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/sidebar/useSidebarSections.ts",
-                "line": 230,
+                "line": 62,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function registerSidebarSection(section: SidebarSection);"
               }
@@ -9813,7 +9813,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useSidebarSections.ts",
-              "line": 230,
+              "line": 62,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function registerSidebarSection(section: SidebarSection);"
             }
@@ -9827,9 +9827,9 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useSidebarSections.ts",
-              "line": 142,
+              "line": 45,
               "syntaxKind": "InterfaceDeclaration",
-              "text": "export interface SidebarFooterAction extends RegistryItem {\n    /** Unique id (stable across reloads). */\n    id: string;\n    /** Icon name rendered inside the footer button. */\n    icon: string;\n    /** Optional visible label (text inside button). */\n    label?: string;\n    /** Optional tooltip shown on hover/focus. */\n    tooltip?: string;\n    /** Ordering (lower first). Defaults to 200. */\n    order?: number;\n    /** Optional variant hint passed through to button components. */\n    color?: ChromeActionColor;\n    /** Execute when the footer button is clicked. */\n    handler: (ctx: SidebarFooterActionContext) => void | Promise<void>;\n    /** Optionally hide the action for a given context. */\n    visible?: (ctx: SidebarFooterActionContext) => boolean;\n    /** Optionally disable the action for a given context. */\n    disabled?: (ctx: SidebarFooterActionContext) => boolean;\n    /** Optional plugin id used for workspace policy lookup. */\n    pluginId?: string;\n    /** Optional access policy for this action. */\n    access?: PluginGatePolicy;\n}"
+              "text": "export interface SidebarFooterAction extends RegistryItem, ChromeAction<SidebarFooterActionContext> {}"
             }
           ]
         },
@@ -9841,7 +9841,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useSidebarSections.ts",
-              "line": 96,
+              "line": 34,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface SidebarFooterActionContext {\n    /** ID of the currently active thread, if any */\n    activeThreadId?: string | null;\n    /** ID of the currently active document, if any */\n    activeDocumentId?: string | null;\n    /** Whether the sidebar is currently collapsed */\n    isCollapsed?: boolean;\n}"
             }
@@ -9855,7 +9855,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useSidebarSections.ts",
-              "line": 208,
+              "line": 55,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface SidebarFooterActionEntry {\n    /** The footer action definition */\n    action: SidebarFooterAction;\n    /** Whether the action is currently disabled based on context */\n    disabled: boolean;\n}"
             }
@@ -9869,7 +9869,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useSidebarSections.ts",
-              "line": 42,
+              "line": 10,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface SidebarSection extends RegistryItem {\n    /** Unique id (stable across reloads). */\n    id: string;\n    /** Async or synchronous component rendered inside the sidebar stack. */\n    component: Component | (() => Promise<Component>);\n    /** Ordering (lower first). Defaults to 200. */\n    order?: number;\n    /** Where the section should render relative to built-ins. Defaults to `main`. */\n    placement?: SidebarSectionPlacement;\n    /** Optional plugin id used for workspace policy lookup. */\n    pluginId?: string;\n    /** Optional access policy for this section. */\n    access?: PluginGatePolicy;\n}"
             }
@@ -9883,7 +9883,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useSidebarSections.ts",
-              "line": 72,
+              "line": 25,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface SidebarSectionGroups {\n    /** Sections that appear at the top of the sidebar */\n    top: SidebarSection[];\n    /** Main sections in the middle of the sidebar */\n    main: SidebarSection[];\n    /** Sections that appear at the bottom of the sidebar */\n    bottom: SidebarSection[];\n}"
             }
@@ -9897,7 +9897,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useSidebarSections.ts",
-              "line": 25,
+              "line": 8,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type SidebarSectionPlacement = 'top' | 'main' | 'bottom';"
             }
@@ -9914,7 +9914,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/sidebar/useSidebarSections.ts",
-                "line": 287,
+                "line": 74,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function unregisterSidebarFooterAction(id: string);"
               }
@@ -9923,7 +9923,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useSidebarSections.ts",
-              "line": 287,
+              "line": 74,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function unregisterSidebarFooterAction(id: string);"
             }
@@ -9940,7 +9940,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/sidebar/useSidebarSections.ts",
-                "line": 249,
+                "line": 66,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function unregisterSidebarSection(id: string);"
               }
@@ -9949,7 +9949,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useSidebarSections.ts",
-              "line": 249,
+              "line": 66,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function unregisterSidebarSection(id: string);"
             }
@@ -9966,7 +9966,7 @@
               "resolvedReturnType": "ComputedRef<SidebarFooterActionEntry[]>",
               "declaration": {
                 "source": "app/composables/sidebar/useSidebarSections.ts",
-                "line": 348,
+                "line": 91,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useSidebarFooterActions(\n    context: () => SidebarFooterActionContext = () => ({})\n): ComputedRef<SidebarFooterActionEntry[]>;"
               }
@@ -9975,7 +9975,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useSidebarSections.ts",
-              "line": 348,
+              "line": 91,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useSidebarFooterActions(\n    context: () => SidebarFooterActionContext = () => ({})\n): ComputedRef<SidebarFooterActionEntry[]>;"
             }
@@ -9992,7 +9992,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/sidebar/useSidebarSections.ts",
-                "line": 306,
+                "line": 78,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useSidebarSections();"
               }
@@ -10001,7 +10001,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useSidebarSections.ts",
-              "line": 306,
+              "line": 78,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useSidebarSections();"
             }
@@ -10011,7 +10011,7 @@
     },
     {
       "source": "app/composables/threads/useThreadHistoryActions.ts",
-      "apiSha256": "f5b9bbe0435bf30d206c2addf0a2831005c7d23d811ef424f96cf84199a4ed02",
+      "apiSha256": "e87c7615401ccf1558779d4ce5375e39693cf9114bc792c8b36ae90c8fc52a22",
       "runtime": "client",
       "publicPaths": [
         "~/composables/threads/useThreadHistoryActions"
@@ -10035,7 +10035,7 @@
               "resolvedReturnType": "string[]",
               "declaration": {
                 "source": "app/composables/threads/useThreadHistoryActions.ts",
-                "line": 94,
+                "line": 34,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function listRegisteredThreadHistoryActionIds(): string[];"
               }
@@ -10044,7 +10044,7 @@
           "declarations": [
             {
               "source": "app/composables/threads/useThreadHistoryActions.ts",
-              "line": 94,
+              "line": 34,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function listRegisteredThreadHistoryActionIds(): string[];"
             }
@@ -10061,7 +10061,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/threads/useThreadHistoryActions.ts",
-                "line": 74,
+                "line": 19,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function registerThreadHistoryAction(action: ThreadHistoryAction);"
               }
@@ -10070,7 +10070,7 @@
           "declarations": [
             {
               "source": "app/composables/threads/useThreadHistoryActions.ts",
-              "line": 74,
+              "line": 19,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function registerThreadHistoryAction(action: ThreadHistoryAction);"
             }
@@ -10084,7 +10084,7 @@
           "declarations": [
             {
               "source": "app/composables/threads/useThreadHistoryActions.ts",
-              "line": 61,
+              "line": 6,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface ThreadHistoryAction\n    extends HistoryActionRegistryItem<Thread> {\n    /** Reactive ephemeral reason; must be pure and perform no storage reads. */\n    disabledReason?: (ctx: { threadId: string }) => string | undefined;\n    /** Lazy read-only durable inspection, evaluated only while the menu is open. */\n    inspectDisabledReason?: (ctx: { document: Thread }) => Promise<string | undefined>;\n}"
             }
@@ -10101,7 +10101,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/threads/useThreadHistoryActions.ts",
-                "line": 79,
+                "line": 24,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function unregisterThreadHistoryAction(id: string);"
               }
@@ -10110,7 +10110,7 @@
           "declarations": [
             {
               "source": "app/composables/threads/useThreadHistoryActions.ts",
-              "line": 79,
+              "line": 24,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function unregisterThreadHistoryAction(id: string);"
             }
@@ -10127,7 +10127,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/threads/useThreadHistoryActions.ts",
-                "line": 84,
+                "line": 29,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useThreadHistoryActions();"
               }
@@ -10136,7 +10136,7 @@
           "declarations": [
             {
               "source": "app/composables/threads/useThreadHistoryActions.ts",
-              "line": 84,
+              "line": 29,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useThreadHistoryActions();"
             }

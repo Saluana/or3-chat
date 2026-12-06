@@ -36,7 +36,7 @@ export function createPaneDom(
         });
       if (
         typeof attrs.caret === "number" &&
-        (old?.attrs?.caret !== attrs.caret || old?.attrs?.value !== attrs.value)
+        (old?.attrs?.caret !== attrs.caret || old.attrs.value !== attrs.value)
       ) {
         const pos = attrs.caret;
         queueMicrotask(() => {

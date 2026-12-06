@@ -1,6 +1,6 @@
+import { assertChatWorkspace, workspaceToolsAvailable } from '~/utils/chat/workspace-access';
 import { resolveThreadProjection } from './compaction/history';
 import {
-    getActiveWorkspaceId,
     getDb,
     getWorkspaceGeneration,
     type Or3DB,
@@ -20,25 +20,6 @@ const MAX_TRANSCRIPT_CHARS = 18_000;
 const MAX_SEND_CHARS = 20_000;
 
 const READABLE_ROLES = new Set(['user', 'assistant']);
-
-function assertChatWorkspace(context: ToolExecutionContext): void {
-    if (
-        context.abortSignal.aborted
-        || !context.threadId
-        || !context.workspaceId
-        || context.workspaceId !== (getActiveWorkspaceId() ?? 'local')
-    ) {
-        throw new Error('This chat no longer belongs to the active workspace.');
-    }
-}
-
-function available(context: { workspaceId: string | null; threadId: string | null }): boolean {
-    return Boolean(
-        context.threadId
-        && context.workspaceId
-        && context.workspaceId === (getActiveWorkspaceId() ?? 'local'),
-    );
-}
 
 function assertWriteOrigin(context: ToolExecutionContext, db: Or3DB, generation: number): void {
     assertChatWorkspace(context);
@@ -279,23 +260,23 @@ async function sendMessageToThread(
 export function registerThreadChatTools(): () => void {
     const registry = useToolRegistry();
     const handles = [
-        registry.registerTool(delegationDefinition, delegateChat, { runtime: 'client', available, timeoutMs: delegationTimeoutMs }),
-        registry.registerTool(modelSearchDefinition, searchModels, { runtime: 'client', available }),
+        registry.registerTool(delegationDefinition, delegateChat, { runtime: 'client', available: workspaceToolsAvailable, timeoutMs: delegationTimeoutMs }),
+        registry.registerTool(modelSearchDefinition, searchModels, { runtime: 'client', available: workspaceToolsAvailable }),
         registry.registerTool(searchThreadsDefinition, ({ query }, context) =>
-            searchThreads(String(query), context), { runtime: 'client', available }),
+            searchThreads(String(query), context), { runtime: 'client', available: workspaceToolsAvailable }),
         registry.registerTool(readThreadDefinition, ({ threadId, limit }, context) =>
             readThread(
                 String(threadId),
                 typeof limit === 'number' ? limit : undefined,
                 context,
-            ), { runtime: 'client', available }),
+            ), { runtime: 'client', available: workspaceToolsAvailable }),
         registry.registerTool(sendMessageToThreadDefinition, ({ threadId, content, role }, context) =>
             sendMessageToThread(
                 String(threadId),
                 String(content),
                 typeof role === 'string' ? role : undefined,
                 context,
-            ), { runtime: 'client', available }),
+            ), { runtime: 'client', available: workspaceToolsAvailable }),
     ];
     return () => handles.forEach((handle) => handle.dispose());
 }

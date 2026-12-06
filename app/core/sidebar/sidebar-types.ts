@@ -17,3 +17,13 @@ export type SidebarRenamePayload =
 export type SidebarProject = Omit<Project, 'data'> & {
     data: ProjectEntry[];
 };
+
+export type SidebarDeleteTarget = {
+    id: string;
+    title: string;
+    generation: number;
+} & (
+    | { kind: 'chat'; hasDescendants: boolean }
+    | { kind: 'document' }
+    | { kind: 'project' }
+);

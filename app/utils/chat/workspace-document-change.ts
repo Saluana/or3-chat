@@ -243,18 +243,16 @@ export async function undoWorkspaceDocumentChange(ref: WorkspaceDocumentChangeRe
 export async function discardWorkspaceDocumentChange(ref: WorkspaceDocumentChangeRef): Promise<WorkspaceDocumentChange> {
     const { scope, message } = await loadWorkspaceDocumentChange(ref);
     scope.assertCurrent('write');
-    let changed = false;
-    const result = await scope.db.transaction('rw', getWriteTxTableNames(scope.db, 'messages'), async () => {
+    const { result, changed } = await scope.db.transaction('rw', getWriteTxTableNames(scope.db, 'messages'), async () => {
         const current = await scope.db.messages.get(message.id);
         scope.assertCurrent('write');
         if (!current || current.thread_id !== message.thread_id) throw new Error('The originating message is unavailable.');
         const change = changeValue(current, ref);
-        if (change.status !== 'pending') return change;
+        if (change.status !== 'pending') return { result: change, changed: false };
         const discarded: WorkspaceDocumentChange = { version: 1, inputDigest: change.inputDigest,
             documentId: change.documentId, status: 'discarded' };
         await scope.db.messages.put(receiptRow(current, WORKSPACE_CHANGE_KEY + ref.changeId, discarded));
-        changed = true;
-        return discarded;
+        return { result: discarded, changed: true };
     });
     if (changed) emitWorkspaceAction(['ai.document.edit:action:reviewed', { workspaceId: scope.workspaceId, origin: 'chat',
         documentId: ref.documentId, messageId: ref.messageId, changeId: ref.changeId, outcome: 'discarded' }]);
