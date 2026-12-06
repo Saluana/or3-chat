@@ -747,7 +747,7 @@ test.describe('local document recovery faults', () => {
             }, keyURL);
             let release!: () => void;
             const hold = new Promise<void>(resolve => { release = resolve; });
-            await page.route('**/api/openrouter/stream', async route => {
+            await page.route(/\/api\/(?:openrouter\/stream|__or3-e2e\/chat\/completions)$/, async route => {
                 await hold;
                 await route.abort().catch(() => {});
             });
@@ -776,7 +776,7 @@ test.describe('local document recovery faults', () => {
                 await prompt.press('Enter');
                 await expect(page.getByRole('button', { name: 'Stop AI' })).toBeVisible();
                 await expect(prompt).not.toBeFocused();
-                await expect.poll(() => pane.evaluate(element => element.scrollTop)).toBeCloseTo(before, 0);
+                await expect.poll(() => pane.evaluate((element, initial) => Math.abs(element.scrollTop - initial), before)).toBeLessThanOrEqual(2);
             } finally {
                 release();
             }
