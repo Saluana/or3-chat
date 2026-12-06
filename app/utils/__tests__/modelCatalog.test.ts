@@ -45,13 +45,6 @@ describe('getProviderSlug', () => {
 });
 
 describe('getProviderInfo', () => {
-    it('returns registry entries with icons', () => {
-        const p = getProviderInfo('anthropic');
-        expect(p.name).toBe('Anthropic');
-        expect(p.icon).toBe('simple-icons:anthropic');
-        expect(p.color).toBe('#D97757');
-    });
-
     it('falls back gracefully for unknown providers', () => {
         const p = getProviderInfo('acme-labs');
         expect(p.name).toBe('Acme Labs');

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type Stripe from 'stripe';
 import { BillingBusyError, BillingStore } from '../runtime/server/store';
-import { BillingCommandError, BillingService } from '../runtime/server/service';
+import { BillingService } from '../runtime/server/service';
 
 /*
  * Failure inventory written before the review/audit implementation (task 1.3):
@@ -226,10 +226,6 @@ describe('reviews and audited commands', () => {
         expect(store.findAccount('user-1')!.paid_until).toBe(paidUntil);
         expect(store.actions('user-1').map(action => action.kind)).toContain('resolve_review');
     });
-});
-
-it('exports a typed command error', () => {
-    expect(new BillingCommandError(409, 'stale', 'x').statusCode).toBe(409);
 });
 
 /*

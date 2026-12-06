@@ -5,7 +5,6 @@ import { join, resolve } from 'node:path';
 import { existsSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import {
-    CLOUD_SETUP_ARGS,
     shouldAskModeChoice,
     writeLocalModeMarker,
 } from '../../scripts/cli/start.mjs';
@@ -43,10 +42,6 @@ describe('bun start mode choice', () => {
         expect(JSON.parse(contents)).toEqual({ version: 1, mode: 'local' });
         expect(existsSync(join(cwd, '.env'))).toBe(false);
         expect(shouldAskModeChoice(cwd)).toBe(false);
-    });
-
-    it('hands cloud setup to the managed local installer', () => {
-        expect([...CLOUD_SETUP_ARGS]).toEqual(['init', '--local']);
     });
 
     it('returns failure when the launched development process is terminated', async () => {

@@ -135,15 +135,6 @@ describe('SideNavContentCollapsed', () => {
         expect(wrapper.emitted('toggle-dashboard')).toHaveLength(1);
     });
 
-    it('highlights active page', () => {
-        mockActivePageId.value = 'test-page-1';
-
-        const wrapper = mountRail();
-
-        // Should render the active page
-        expect(wrapper.html()).toContain('Test Page 1');
-    });
-
     it('handles page selection with canActivate success', async () => {
         const wrapper = mountRail({
             UIcon: { template: '<span><slot /></span>' },

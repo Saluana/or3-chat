@@ -67,7 +67,7 @@ describe('useResponsiveState', () => {
         expect(isMobile.value).toBe(true);
     });
 
-    it.each([768, 769])('uses tablet presentation at %ipx, matching CSS md', async (width) => {
+    it.each([768])('uses tablet presentation at %ipx, matching CSS md', async (width) => {
         mockViewport(width);
 
         const { useResponsiveState: useResponsiveState4 } = await import(

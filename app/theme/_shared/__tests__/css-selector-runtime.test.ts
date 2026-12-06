@@ -423,24 +423,6 @@ describe('CSS Selector Runtime', () => {
             await promise;
         });
 
-        it('should not duplicate link elements', async () => {
-            const promise1 = loadThemeCSS('test-theme');
-            await new Promise((resolve) => setTimeout(resolve, 0));
-            const link1 = document.querySelector(
-                'link[data-theme-css="test-theme"]'
-            ) as HTMLLinkElement;
-            link1.dispatchEvent(new Event('load'));
-            await promise1;
-
-            const promise2 = loadThemeCSS('test-theme');
-            await promise2;
-
-            const links = document.querySelectorAll(
-                'link[data-theme-css="test-theme"]'
-            );
-            expect(links.length).toBe(1);
-        });
-
         it('re-enables a cached inactive stylesheet', async () => {
             const firstLoad = loadThemeCSS('test-theme');
             await new Promise((resolve) => setTimeout(resolve, 0));

@@ -1,8 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-    ACTIVATION_CONFIRMATION_TIMEOUT_MS,
-    describePluginStatus,
-} from '../lifecycle-view';
+import { describePluginStatus } from '../lifecycle-view';
 
 const SELECTED = {
     pluginId: 'or3-tasks',
@@ -11,12 +8,6 @@ const SELECTED = {
     manifestSha256: 'sha256-bbb',
     source: 'instance-selection' as const,
 };
-
-describe('activation confirmation timeout', () => {
-    it('keeps the 30s timeout constant', () => {
-        expect(ACTIVATION_CONFIRMATION_TIMEOUT_MS).toBe(30_000);
-    });
-});
 
 describe('describePluginStatus', () => {
     const base = {

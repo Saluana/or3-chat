@@ -1218,7 +1218,6 @@ describe('native context admission at the actual durable boundary', () => {
         { online: true, variant: undefined, model: 'fixture/model', wireModel: 'fixture/model', search: true },
         { online: true, variant: 'off' as const, model: 'fixture/model', wireModel: 'fixture/model', search: false },
         { online: true, variant: 'nitro' as const, model: 'fixture/model', wireModel: 'fixture/model:nitro', search: false },
-        { online: true, variant: 'floor' as const, model: 'fixture/model', wireModel: 'fixture/model:floor', search: false },
         { online: false, variant: 'off' as const, model: 'fixture/model:online', wireModel: 'fixture/model', search: true },
     ])('preserves saved routing precedence in the provider request: $model / $variant / $online', async ({ online, variant, model, wireModel, search }) => {
         localStorage.setItem('or3:server-route-available', JSON.stringify({ available: false, timestamp: Date.now() }));

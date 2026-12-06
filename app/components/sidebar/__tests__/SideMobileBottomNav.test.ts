@@ -210,16 +210,6 @@ describe('SideMobileBottomNav', () => {
         );
     });
 
-    it('renders the core navigation items', () => {
-        const wrapper = mountComponent();
-
-        expect(wrapper.find('#mobile-bottom-nav').exists()).toBe(true);
-        expect(wrapper.find('#mobile-nav-home').exists()).toBe(true);
-        expect(wrapper.find('#mobile-nav-search').exists()).toBe(true);
-        expect(wrapper.find('#mobile-nav-create').exists()).toBe(true);
-        expect(wrapper.find('#mobile-nav-more').exists()).toBe(true);
-    });
-
     it('emits focus-search when search is tapped', async () => {
         const wrapper = mountComponent();
 

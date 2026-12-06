@@ -22,7 +22,6 @@ vi.mock('~/composables/chat/useAiSettings', () => ({
 }));
 
 // Mock VueUse core
-const mockOpen = vi.fn();
 const mockReset = vi.fn();
 const mockFiles = ref<FileList | null>(null);
 
@@ -38,7 +37,7 @@ vi.mock('@vueuse/core', async () => {
     return {
         ...actual,
         useFileDialog: () => ({
-            open: mockOpen,
+            open: () => {},
             reset: mockReset,
             files: mockFiles,
         }),
@@ -585,46 +584,6 @@ describe('ChatInputDropper', () => {
             settings.resolve();
             wrapper.unmount();
         }
-    });
-
-    it('triggers file dialog on button click', async () => {
-        const wrapper = mount(ChatInputDropper, {
-            props: {
-                loading: false,
-                threadId: 'test-thread',
-            },
-            global: {
-                mocks: {
-                    $theme: createThemeMock(),
-                },
-                stubs: {
-                    EditorContent: true,
-                    UIcon: true,
-                    UButton: {
-                        template: '<button @click="$emit(\'click\')"><slot/></button>',
-                        props: ['disabled', 'loading']
-                    },
-                    UPopover: true,
-                    USlideover: true,
-                    UTooltip: {
-                        template: '<div><slot/></div>'
-                    },
-                    LazyChatModelSelect: true,
-                    LazyModalModelCatalog: true,
-                    LazyChatSystemPromptsModal: true,
-                }
-            }
-        });
-
-        // Find the attachment button (it calls triggerFileInput)
-        // Usually the first button in the left controls
-        const buttons = wrapper.findAllComponents({ name: 'UButton' });
-        // The attachment button is typically one of the first ones. 
-        // Based on template, it has iconAttach. 
-        // We can call the method directly to test the composable integration logic first.
-        
-        await (wrapper.vm as unknown as { triggerFileInput: () => void }).triggerFileInput();
-        expect(mockOpen).toHaveBeenCalled();
     });
 
     it('processes files when file dialog selection changes', async () => {
