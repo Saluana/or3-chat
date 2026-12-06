@@ -35,6 +35,7 @@ export async function acceptUserTurn(input: {
     admissionThreadId: string;
     newPromptSelection: string;
     firstTurnPromptId?: string;
+    composerMessageId?: string;
     toolDraftId: string | undefined;
     reviewedToolRevision: number;
     chatToolPreferences: ChatToolPreferences;
@@ -151,7 +152,7 @@ export async function acceptUserTurn(input: {
         threadId: requestThreadId, draftId: toolDraftId, preferences: chatToolPreferences, revision: reviewedToolRevision, isValid,
         cloud: input.cloud,
     }) : undefined;
-    const nextUserMessageId = newId();
+    const nextUserMessageId = input.composerMessageId ?? newId();
     const nextAssistantId = newId();
     const streamId = newId();
     let stopAcceptanceHeartbeat = () => {};

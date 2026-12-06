@@ -153,6 +153,7 @@ describe('workspace tab transitions', () => {
         state = promoteBlankChat(state, second.tabId!, 'thread-a', f);
         expect(state.tabs[0]?.id).toBe(second.tabId);
         expect(state.tabs[0]?.resource).toEqual({ kind: 'chat', threadId: 'thread-a' });
+        expect(state.tabs[0]?.cachedTitle).toBe('New chat');
     });
 
     it('deletes active and hidden resources without leaving an invalid binding', () => {

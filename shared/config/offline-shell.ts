@@ -44,11 +44,14 @@ export function renderOfflineShell(
     return '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         + '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">'
         + '<title>OR3</title><link rel="manifest" href="./manifest.webmanifest">'
-        + '<style>@layer properties, theme, base, components, utilities;</style>'
+        + '<style>@layer properties, theme, base, components, utilities;'
+        // Theme variables arrive with the app; match the browser theme colors until then.
+        + 'html[lang]{background-color:var(--md-surface,#F1F4FB)}'
+        + 'html[lang].dark{background-color:var(--md-surface,#1A1F24);color-scheme:dark}</style>'
         + [...css].map(url => `<link rel="stylesheet" href="${url}" crossorigin>`).join('')
         + `<script type="importmap">${scriptJson({ imports })}</script>`
         + `<script>${colorModeScript.replace(/<\/script/gi, '<\\/script')}</script>`
-        + '</head><body><div id="__nuxt"></div><div id="teleports"></div>'
+        + '</head><body><div id="__nuxt"><div class="or3-boot-progress" role="progressbar" aria-label="Loading workspace"></div></div><div id="teleports"></div>'
         + '<script type="application/json" data-nuxt-data="nuxt-app" data-ssr="false" id="__NUXT_DATA__">[{"serverRendered":1},false]</script>'
         + `<script>window.__NUXT__={config:${scriptJson({ public: config.public, app: config.app })}};</script>`
         + `<script type="module" src="${entryUrl}" crossorigin></script></body></html>`;

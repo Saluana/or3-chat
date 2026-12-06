@@ -501,6 +501,7 @@ import { useMagicKeys, whenever, useEventListener } from '@vueuse/core';
 import {
     type Component,
     computed,
+    shallowReactive,
     shallowRef,
     markRaw,
     nextTick,
@@ -508,6 +509,7 @@ import {
     onDeactivated,
     provide,
     watch,
+    watchEffect,
 } from 'vue';
 import PaneUnknown from '~/components/PaneUnknown.vue';
 import PaneResizeHandle from '~/components/panes/PaneResizeHandle.vue';
@@ -687,13 +689,14 @@ const {
 } = multiPane;
 
 interface MountedPaneView {
+    visibleThreadId?: string;
     captureDraft?: () => void;
     captureViewState?: () => { scroll: WorkspaceTabScrollState };
     restoreViewState?: (state: { scroll?: WorkspaceTabScrollState }) => Promise<void>;
     scrollToMessage?: (target: { threadId: string; messageId: string; generation: number }) => void;
     compactThread?: () => Promise<void>;
 }
-const paneComponentRefs = new Map<string, MountedPaneView>();
+const paneComponentRefs = shallowReactive(new Map<string, MountedPaneView>());
 useDocumentSaveHooks(multiPane);
 const workspaceTabDrafts = useWorkspaceTabDrafts();
 const workspaceTabHost = useWorkspaceTabHost(multiPane);
@@ -943,8 +946,8 @@ watch(
 );
 const workspaceTabMetadata = useWorkspaceTabMetadata();
 watch(() => [...workspaceTabMetadata.metadata], () => {
-    for (const [tabId, metadata] of workspaceTabMetadata.metadata) {
-        workspaceTabs.updateCachedTitle(tabId, metadata.title);
+    for (const tab of workspaceTabs.tabs.value) {
+        workspaceTabs.updateCachedTitle(tab.id, workspaceTabMetadata.titleFor(tab).title);
     }
 });
 const workspaceTabIcons = computed(
@@ -2114,23 +2117,62 @@ async function onDocumentSelected(id: string) {
     closeSidebarIfMobile();
 }
 
-// Sidebar chat selection always puts pane in chat mode
-function onSidebarSelected(id: string) {
-    if (!id) return;
-    if (workspaceTabsEnabled.value) {
-        void workspaceTabs.openResource({ kind: 'chat', threadId: id });
-        closeSidebarIfMobile();
+const mobileSidebarOpen = computed(() => isMobile.value && layoutRef.value?.isOpen === true);
+let sidebarChatSelection = 0;
+let sidebarDrawerSession = 0;
+const sidebarChatToReveal = shallowRef<{ paneId: string; tabId: string; threadId: string; generation: number }>();
+watch([mobileSidebarOpen, workspaceScopeId], () => {
+    sidebarDrawerSession++;
+    sidebarChatToReveal.value = undefined;
+}, { flush: 'sync' });
+watchEffect(() => {
+    const target = sidebarChatToReveal.value;
+    if (!target) return;
+    const pane = panes.value[activePaneIndex.value];
+    if (!shellActive.value || pane?.id !== target.paneId || pane.mode !== 'chat'
+        || pane.threadId !== target.threadId || tabIdForPane(pane.id) !== target.tabId
+        || getWorkspaceGeneration() !== target.generation) {
+        sidebarChatToReveal.value = undefined;
         return;
     }
-    const target = activePaneIndex.value;
-    setPaneThread(target, id);
-    const pane = panes.value[target];
-    if (pane) {
-        pane.mode = 'chat';
-        pane.documentId = undefined;
-    }
-    if (target === activePaneIndex.value) updateUrl();
+    // Wait for the core renderer and any cached scroll restoration. Theme
+    // panes keep their existing contract and close after Vue patches the pane.
+    if (resolvePaneComponent(pane) === ChatContainer
+        && paneComponentRefs.get(pane.id)?.visibleThreadId !== target.threadId) return;
+    sidebarChatToReveal.value = undefined;
     closeSidebarIfMobile();
+}, { flush: 'post' });
+
+async function onSidebarSelected(id: string, title?: string) {
+    if (!id) return;
+    sidebarChatToReveal.value = undefined;
+    const selection = ++sidebarChatSelection;
+    const drawerSession = sidebarDrawerSession;
+    const generation = getWorkspaceGeneration();
+    const isCurrent = () => selection === sidebarChatSelection && generation === getWorkspaceGeneration();
+
+    // Start first-use Markdown loading alongside pane selection and history.
+    const renderer = themePlugin?.activeComponents.value['chat-message'] ?? CORE_APP_COMPONENT_DEFAULTS['chat-message'];
+    void loadAsyncComponent(renderer).catch(() => {});
+
+    if (workspaceTabsEnabled.value) {
+        const opened = await workspaceTabs.openResource({ kind: 'chat', threadId: id }, { title });
+        if (opened.status !== 'activated' || workspaceTabs.activeTabId.value !== opened.tabId) return;
+    } else {
+        const target = activePaneIndex.value;
+        if (!await setPaneThread(target, id, { isCurrent }) || !isCurrent() || target !== activePaneIndex.value) return;
+        updateUrl();
+    }
+
+    if (!isCurrent() || !mobileSidebarOpen.value || drawerSession !== sidebarDrawerSession) return;
+    const pane = panes.value[activePaneIndex.value];
+    if (pane?.mode !== 'chat') return;
+    sidebarChatToReveal.value = {
+        paneId: pane.id,
+        tabId: tabIdForPane(pane.id),
+        threadId: pane.threadId,
+        generation,
+    };
 }
 async function onCompactionSourceSelected(target: { threadId: string; messageId: string; originThreadId: string; scrollMessageId?: string; generation: number }, paneIndex: number) {
     const pane = panes.value[paneIndex];

@@ -58,19 +58,32 @@ export function useBottomSheetDrag(
         drag.lastAt = event.timeStamp;
     }
 
-    function onPointerup(event: PointerEvent): void {
-        if (!drag || event.pointerId !== drag.pointerId) return;
+    function finish(timeStamp: number, cancelled: boolean): void {
+        if (!drag) return;
         // Match the mobile navigation sheet's distance and flick thresholds.
         // Holding still before release must not count as a flick.
-        const shouldDismiss = offset.value >= 110 || (offset.value > 0 &&
-            event.timeStamp - drag.lastAt < 80 && drag.velocity >= 0.55);
+        const pastDistance = offset.value >= 110;
+        const flicked = !cancelled && offset.value > 0 &&
+            timeStamp - drag.lastAt < 80 && drag.velocity >= 0.55;
         release();
-        if (shouldDismiss) dismiss();
+        // WebKit cancels a long drag that reaches its toolbar or home
+        // indicator; a sheet already pulled past the threshold still closes.
+        if (pastDistance || flicked) dismiss();
         else offset.value = 0;
     }
 
+    function onPointerup(event: PointerEvent): void {
+        if (drag?.pointerId === event.pointerId) finish(event.timeStamp, false);
+    }
+
     function onPointercancel(event: PointerEvent): void {
-        if (drag?.pointerId === event.pointerId) reset();
+        if (drag?.pointerId === event.pointerId) finish(event.timeStamp, true);
+    }
+
+    // Touch events stay bound to the handle even when WebKit drops pointer
+    // capture without a pointerup, which otherwise strands the sheet mid-drag.
+    function onTouchend(event: TouchEvent): void {
+        if (drag && event.touches.length === 0) finish(event.timeStamp, event.type === 'touchcancel');
     }
 
     watch(open, value => {
@@ -85,6 +98,7 @@ export function useBottomSheetDrag(
             style: { touchAction: 'none' },
             onPointerdown, onPointermove, onPointerup, onPointercancel,
             onLostpointercapture: onPointercancel,
+            onTouchend, onTouchcancel: onTouchend,
         },
     };
 }

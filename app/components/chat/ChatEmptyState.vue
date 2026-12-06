@@ -332,11 +332,47 @@ const hasArtwork = computed(() =>
         font-size: 12px;
     }
 }
-/* Typing on a touch screen leaves room only for the composer. */
+/* Typing on a touch screen keeps a compact title and the quick actions above
+   the composer; artwork and copy give their space to the keyboard. */
 #page-container[data-keyboard-open] .chat-empty-artwork,
-#page-container[data-keyboard-open] .chat-empty-heading,
 #page-container[data-keyboard-open] .chat-empty-description,
-#page-container[data-keyboard-open] .chat-empty-actions {
+#page-container[data-keyboard-open] .chat-empty-action-icon,
+#page-container[data-keyboard-open] .chat-empty-action-description,
+#page-container[data-keyboard-open] .chat-empty-action-chevron {
     display: none;
+}
+#page-container[data-keyboard-open] .chat-empty-heading {
+    display: block;
+    margin: 0;
+    font-size: 20px;
+    line-height: 1.25;
+}
+#page-container[data-keyboard-open] .chat-empty-actions {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+    margin-top: 10px;
+}
+#page-container[data-keyboard-open] .chat-empty-action {
+    min-height: 40px;
+    justify-content: center;
+    align-items: center;
+    padding: 6px 8px;
+}
+#page-container[data-keyboard-open] .chat-empty-action-label {
+    font-size: 13px;
+    text-align: center;
+}
+@container chat-pane (max-height: 260px) {
+    #page-container[data-keyboard-open] .chat-empty-heading {
+        display: none;
+    }
+    #page-container[data-keyboard-open] .chat-empty-actions {
+        margin-top: 0;
+    }
+}
+@container chat-pane (max-height: 180px) {
+    #page-container[data-keyboard-open] .chat-empty-actions {
+        display: none;
+    }
 }
 </style>

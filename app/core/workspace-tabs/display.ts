@@ -9,9 +9,7 @@ export function workspaceTabTitle(tab: WorkspaceTab, tabs: readonly WorkspaceTab
         if (blanks.length > 1 && index >= 0) return `New chat ${index + 1}`;
     }
     if (tab.cachedTitle) return tab.cachedTitle;
-    if (tab.resource.kind === 'chat') {
-        return tab.resource.threadId ? 'Chat' : 'New chat';
-    }
+    if (tab.resource.kind === 'chat') return 'New chat';
     if (tab.resource.kind === 'document') return 'Untitled document';
     return tab.resource.appId;
 }

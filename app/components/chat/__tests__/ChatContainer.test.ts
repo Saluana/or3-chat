@@ -739,6 +739,14 @@ describe('ChatContainer', () => {
         // Simulate scroll event
         const scroller = wrapper.findComponent({ name: 'Or3Scroll' });
 
+        // On first layout, history can measure taller than the viewport before
+        // the virtualizer places the reader at the latest message.
+        scroller.vm.$emit('scroll', {
+            scrollTop: 0, scrollHeight: 1800, clientHeight: 800, isAtBottom: false,
+        });
+        await nextTick();
+        expect(wrapper.find('.absolute.bottom-full').isVisible()).toBe(false);
+
         // Initial state: at bottom
         scroller.vm.$emit('scroll', {
             scrollTop: 1000,
@@ -776,6 +784,7 @@ describe('ChatContainer', () => {
         expect(buttonContainer.isVisible()).toBe(false);
 
         // Scroll up
+        await scroller.trigger('wheel', { deltaY: -500 });
         scroller.vm.$emit('scroll', {
             scrollTop: 500,
             scrollHeight: 1800,
@@ -795,18 +804,23 @@ describe('ChatContainer', () => {
         // Check opacity calculation: Math.min(1, 500 / 150) = 1
         expect(buttonContainer.get('div').attributes('style')).toContain('opacity: 1');
 
-        // Scroll up just a little bit (partial opacity)
-        // distanceFromBottom = 75
+        // The last message is still visible inside the extra space above the composer.
         scroller.vm.$emit('scroll', {
-            scrollTop: 925,
+            scrollTop: 950,
             scrollHeight: 1800,
             clientHeight: 800,
             isAtBottom: false,
         });
         await nextTick();
 
-        // Opacity: 75 / 150 = 0.5
-        expect(buttonContainer.get('div').attributes('style')).toContain('opacity: 0.5');
+        expect(buttonContainer.isVisible()).toBe(false);
+
+        scroller.vm.$emit('scroll', {
+            scrollTop: 880, scrollHeight: 1800, clientHeight: 800, isAtBottom: false,
+        });
+        await nextTick();
+        expect(buttonContainer.isVisible()).toBe(true);
+        expect(buttonContainer.get('div').attributes('style')).toContain('opacity: 0.8');
     });
 
     it('requests smooth bottom navigation when the button is clicked', async () => {
@@ -818,6 +832,7 @@ describe('ChatContainer', () => {
         };
         const scroll = vi.spyOn(exposed, 'scrollToBottom');
         try {
+            await scroller.trigger('wheel', { deltaY: -500 });
             scroller.vm.$emit('scroll', {
                 scrollTop: 500,
                 scrollHeight: 1800,

@@ -5,7 +5,7 @@ import { useToast, useAppConfig, useRuntimeConfig, useUserApiKey, useActivePromp
 import { newId } from '~/db/util';
 import { getDb, getActiveWorkspaceId, getWorkspaceGeneration } from '~/db/client';
 import { parseHashes } from '~/utils/files/attachments';
-import type { ContentPart, ChatMessage, SendMessageParams, SendResult, ChatRequestState } from '~/utils/chat/types';
+import { COMPOSER_MESSAGE_ID, type ContentPart, type ChatMessage, type SendMessageParams, type SendResult, type ChatRequestState } from '~/utils/chat/types';
 import { ensureUiMessage, type UiChatMessage } from '~/utils/chat/uiMessages';
 import { deriveMessageContent } from '~/utils/chat/messages';
 import { associateUiToolResultMessages } from '~/utils/chat/transcript';
@@ -844,6 +844,12 @@ export function useChat(
         contentOrParams: string | (SendMessageParams & { content: string }),
         maybeParams?: SendMessageParams
     ): Promise<SendResult> {
+        let composerMessageId: string | undefined;
+        if (typeof contentOrParams !== 'string' && COMPOSER_MESSAGE_ID in contentOrParams) {
+            const { [COMPOSER_MESSAGE_ID]: id, ...params } = contentOrParams;
+            if (typeof id === 'string') composerMessageId = id;
+            contentOrParams = params;
+        }
         const preparation = await prepareTurn(requestScope, contentOrParams, maybeParams);
         if (preparation.done) return preparation.result;
         // Only a fully prepared native background turn can outlive navigation.
@@ -870,7 +876,7 @@ export function useChat(
         const accepted = await acceptUserTurn({ requestScope, content, outgoing, sendMessagesParams,
             admissionThreadId, newPromptSelection, firstTurnPromptId, toolDraftId, reviewedToolRevision, chatToolPreferences, workspaceGeneration, preparationSignal,
             cloud,
-            persistedUserText, parts, files, file_hashes, contextOmission, initialProjectId,
+            persistedUserText, parts, files, file_hashes, contextOmission, initialProjectId, composerMessageId,
             projectAttachmentScope, projectExtractionScope, resolveChatProject }, {
             view: { messages, rawMessages }, threadIdRef, hooks, limits: runtimeConfig.public.limits,
             getActivePaneContext, paneBindingOwnedByView: options.paneBindingOwnedByView,

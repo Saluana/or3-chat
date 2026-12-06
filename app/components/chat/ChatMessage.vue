@@ -261,7 +261,7 @@
                 <ChatToolBlock
                     v-if="
                         props.message.role === 'assistant' &&
-                        !hasOrderedAssistantParts &&
+                        !hasOrderedToolParts &&
                         messageToolCalls?.length
                     "
                     :tool-calls="messageToolCalls"
@@ -1020,6 +1020,9 @@ const orderedAssistantBlocks = computed<OrderedAssistantBlock[]>(() => {
 });
 const hasOrderedAssistantParts = computed(
     () => orderedAssistantParts.value.length > 0
+);
+const hasOrderedToolParts = computed(
+    () => orderedAssistantParts.value.some(part => part.type === 'tool')
 );
 const lastOrderedTextPartId = computed(
     () =>

@@ -39,6 +39,20 @@ function guardOutside(event: PointerDownOutsideEvent | FocusOutsideEvent) {
         pointer.clientX === -1 && pointer.clientY === -1) event.preventDefault();
 }
 
+// iOS 26 Safari tints its status bar from the fixed overlay at the top edge and
+// keeps that grey after the overlay leaves; this app's root never scrolls to
+// resample it. A brief page-surface strip at the edge (over the header's own
+// surface padding) makes Safari take the page colour again.
+function resampleStatusBarTint() {
+    if (!navigator.maxTouchPoints || !CSS.supports('-webkit-touch-callout', 'none')) return;
+    const strip = document.createElement('div');
+    strip.setAttribute('aria-hidden', 'true');
+    strip.style.cssText = 'position:fixed;inset:0 0 auto;height:12px;'
+        + 'background:var(--md-surface);pointer-events:none;z-index:2147483647';
+    document.body.append(strip);
+    setTimeout(() => strip.remove(), 500);
+}
+
 const surfaceProps = computed(() => props.mobile ? {
     side: 'bottom' as const,
     title: props.title,
@@ -52,7 +66,7 @@ const surfaceProps = computed(() => props.mobile ? {
         overlay: 'bg-black/40',
         content: 'chat-settings-sheet divide-y-0 h-[min(88svh,720px)] overflow-hidden rounded-t-[var(--md-border-radius-large,24px)] bg-[color:var(--md-surface)] pb-[env(safe-area-inset-bottom)]',
     },
-    'onAfter:leave': reset,
+    'onAfter:leave': () => { reset(); resampleStatusBarTint(); },
 } : {
     class: props.popoverClass,
     content: { side: 'top' as const, collisionPadding: 16, 'aria-label': props.title },

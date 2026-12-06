@@ -300,11 +300,21 @@ const { activePageId, resetToDefault } = useActiveSidebarPage();
 const activeDocumentIds = computed<string[]>(() => {
     return getOpenDocumentIds();
 });
-const activeThreadIds = computed<string[]>(() => {
+const openThreadIds = computed<string[]>(() => {
     const ids = getOpenThreadIds();
     if (ids.length) return ids;
     return props.activeThread ? [props.activeThread] : [];
 });
+// Opening a chat waits for its destination before the mobile drawer closes.
+// Mark the tapped row at once; the open pane takes over when it resolves.
+const pendingChatId = ref<string | null>(null);
+let pendingChatTimer: ReturnType<typeof setTimeout> | undefined;
+// Pane state churns while a chat opens; clear only when the open ids change.
+watch(() => openThreadIds.value.join('\n'), () => { pendingChatId.value = null; });
+const activeThreadIds = computed<string[]>(() =>
+    pendingChatId.value && !openThreadIds.value.includes(pendingChatId.value)
+        ? [pendingChatId.value]
+        : openThreadIds.value);
 
 const sidebarSections = useSidebarSections();
 const resolvedSidebarSections =
@@ -546,6 +556,7 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+    clearTimeout(pendingChatTimer);
     sidebarDisposed = true;
     workspaceQueriesMounted = false;
     searchBinding++;
@@ -557,7 +568,7 @@ onUnmounted(() => {
 });
 
 const emit = defineEmits<{
-    (e: 'chatSelected', id: string): void;
+    (e: 'chatSelected', id: string, title?: string): void;
     (e: 'newChat'): void;
     (e: 'newDocument', initial?: { title?: string }): void;
     (e: 'documentSelected', id: string): void;
@@ -843,11 +854,15 @@ async function onNewChat() {
 }
 
 async function selectChat(id: string) {
+    pendingChatId.value = id;
+    clearTimeout(pendingChatTimer);
+    // An abandoned or refused open must not leave a stale highlight.
+    pendingChatTimer = setTimeout(() => { pendingChatId.value = null; }, 2000);
     await hooks.doAction('ui.sidebar.select:action:before', {
         kind: 'chat',
         id,
     });
-    emit('chatSelected', id);
+    emit('chatSelected', id, items.value.find((thread) => thread.id === id)?.title ?? undefined);
     await hooks.doAction('ui.sidebar.select:action:after', {
         kind: 'chat',
         id,

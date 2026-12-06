@@ -123,4 +123,5 @@ export interface WorkspaceTabOpenOptions {
     reuseActiveBlank?: boolean;
     id?: string;
     now?: number;
+    title?: string;
 }

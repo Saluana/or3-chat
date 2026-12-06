@@ -1275,6 +1275,8 @@ const modelCatalogButtonProps = computed(() => {
 }
 
 .chat-settings-popover--sheet {
+    /* Safari's floating toolbar can cover the sheet above the safe area. */
+    --chat-settings-scroll-end: clamp(0.875rem, 100lvh - 100svh, 4rem);
     min-height: 0;
     max-height: none;
     border-radius: 0;
@@ -1283,6 +1285,7 @@ const modelCatalogButtonProps = computed(() => {
 
 .chat-settings-popover--sheet .chat-settings-body {
     overscroll-behavior-y: contain;
+    scroll-padding-bottom: var(--chat-settings-scroll-end);
 }
 
 /*
@@ -1358,7 +1361,7 @@ const modelCatalogButtonProps = computed(() => {
     gap: 0.75rem;
     min-height: 0;
     overflow-y: auto;
-    padding: 0.625rem 0.625rem 0.875rem;
+    padding: 0.625rem 0.625rem var(--chat-settings-scroll-end, 0.875rem);
 }
 
 .chat-settings-body > * {

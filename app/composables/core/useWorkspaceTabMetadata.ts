@@ -3,6 +3,7 @@ import { liveQuery, type Subscription } from 'dexie';
 import { getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
 import { usePaneApps } from '~/composables/core/usePaneApps';
 import type { WorkspaceTab } from '~/core/workspace-tabs/types';
+import { getCanonicalResourceKey } from '~/core/workspace-tabs/resource-key';
 
 export interface WorkspaceTabMetadata {
     title: string;
@@ -12,7 +13,8 @@ export interface WorkspaceTabMetadata {
 }
 
 function fallbackTitle(tab: WorkspaceTab): string {
-    if (tab.resource.kind === 'chat') return tab.resource.threadId ? 'Chat' : 'New chat';
+    // A thread without a stored title is still the new chat the user started.
+    if (tab.resource.kind === 'chat') return 'New chat';
     if (tab.resource.kind === 'document') return 'Untitled document';
     return tab.resource.appId;
 }
@@ -24,6 +26,7 @@ function fallbackTitle(tab: WorkspaceTab): string {
  */
 export function useWorkspaceTabMetadata() {
     const metadata = shallowReactive(new Map<string, WorkspaceTabMetadata>());
+    let metadataResources = new Map<string, string | null>();
     const { getPaneApp } = usePaneApps();
     let requestGeneration = 0;
     let workspaceGeneration = getWorkspaceGeneration();
@@ -46,6 +49,7 @@ export function useWorkspaceTabMetadata() {
         requestGeneration++;
         stopObservation();
         metadata.clear();
+        metadataResources.clear();
     }
 
     if (getCurrentScope()) {
@@ -66,6 +70,7 @@ export function useWorkspaceTabMetadata() {
         synchronizeScope();
         stopObservation();
         const generation = ++requestGeneration;
+        const resources = new Map(tabs.map(tab => [tab.id, getCanonicalResourceKey(tab.resource, tab.id)]));
         const threadIds = tabs.flatMap((tab) =>
             tab.resource.kind === 'chat' && tab.resource.threadId
                 ? [tab.resource.threadId]
@@ -132,6 +137,7 @@ export function useWorkspaceTabMetadata() {
         const apply = (next: Map<string, WorkspaceTabMetadata>) => {
             synchronizeScope();
             if (disposed || generation !== requestGeneration) return;
+            metadataResources = resources;
             metadata.clear();
             next.forEach((value, key) => metadata.set(key, value));
         };
@@ -152,7 +158,9 @@ export function useWorkspaceTabMetadata() {
 
     function titleFor(tab: WorkspaceTab): WorkspaceTabMetadata {
         synchronizeScope();
-        return metadata.get(tab.id) ?? {
+        const resource = getCanonicalResourceKey(tab.resource, tab.id);
+        const current = metadataResources.get(tab.id) === resource ? metadata.get(tab.id) : undefined;
+        return current ?? {
             title: tab.cachedTitle || fallbackTitle(tab),
             fullTitle: tab.cachedTitle || fallbackTitle(tab),
         };
