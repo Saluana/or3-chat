@@ -69,6 +69,10 @@
                     "
                     @mouseenter="emit('hover', row.result.key)"
                     @mousemove="emit('hover', row.result.key)"
+                    @touchstart.passive="mobileTouch && resultTouch.onTouchstart($event)"
+                    @touchmove.passive="resultTouch.onTouchmove"
+                    @touchcancel="resultTouch.onTouchcancel"
+                    @touchend="mobileTouch && resultTouch.onTouchend($event, row.result.key)"
                     @click="onRowClick(row.result.key)"
                     @keydown.enter.prevent="onRowClick(row.result.key)"
                     @keydown.space.prevent="onRowClick(row.result.key)"
@@ -177,6 +181,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue';
+import { useTouchActivation } from '~/composables/ui/useTouchActivation';
 import { useIcon } from '~/composables/useIcon';
 import type { PaletteResultGroup } from '~/composables/search/useCommandPalette';
 import type {
@@ -200,6 +205,7 @@ const props = defineProps<{
     loading: boolean;
     query: string;
     activeCategoryLabel?: string;
+    mobileTouch?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -265,6 +271,8 @@ const emptyHint = computed(() => {
 function sourceLabel(sourceId: string): string {
     return props.sourceLabels[sourceId] ?? sourceId;
 }
+
+const resultTouch = useTouchActivation(onRowClick);
 
 function onRowClick(key: string): void {
     emit('activate', key);

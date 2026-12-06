@@ -77,6 +77,34 @@ test.describe('mobile overlay touch targets', () => {
         await page.getByRole('option', { name: /New chat/ }).tap();
         await expect(page.getByRole('textbox', { name: 'Message input' })).toBeVisible();
         await expect(page.getByRole('region', { name: 'Workspace Files', exact: true })).toBeHidden();
+
+        // With search input focused, the document result should preview on the
+        // first touch, rather than dismissing search during keyboard blur.
+        const openSearch = async () => {
+            await page.getByRole('button', { name: 'Open sidebar', exact: true }).tap();
+            await page.getByRole('button', { name: 'Search everything', exact: true }).tap();
+            return page.getByRole('combobox', { name: /Search chats, documents/ });
+        };
+        const command = await openSearch();
+        await command.fill('cmd: new document');
+        await page.getByRole('option', { name: /New document Create a new document/ }).tap();
+        const title = page.getByRole('textbox', { name: 'Document title', exact: true });
+        await title.fill('Mobile overlay scratch');
+        await title.press('Tab');
+        await expect(page).toHaveURL(/\/docs\/.+/);
+        const documentUrl = page.url();
+
+        const query = await openSearch();
+        await query.fill('doc: Mobile overlay scratch');
+        await expect(query).toBeFocused();
+        await page.getByRole('option', { name: /Mobile overlay scratch/ }).tap();
+        const preview = page.getByRole('dialog', { name: 'Result preview', exact: true });
+        await expect(preview.getByRole('heading', { name: 'Mobile overlay scratch' })).toBeVisible();
+        await preview.getByRole('button', { name: 'Open', exact: true }).tap();
+        await expect(preview).toBeHidden();
+        await expect(page).toHaveURL(documentUrl);
+        await expect(title).toHaveValue('Mobile overlay scratch');
+
     });
 });
 
