@@ -1,23 +1,23 @@
 name: OR3 staging refresh (encrypted)
 on:
   push:
-    branches: [codex/staging-refresh-ddddaa00a796]
+    branches: [staging]
     paths: ['.github/workflows/staging-candidate-1127.yml', '.github/staging-1127/**']
 permissions:
   contents: read
 concurrency:
-  group: staging-candidate-final-ddddaa00a796
+  group: staging-candidate-canonical
   cancel-in-progress: false
 jobs:
   build:
-    if: github.event_name == 'push' && github.repository == 'Saluana/or3-chat' && github.ref == 'refs/heads/codex/staging-refresh-ddddaa00a796'
+    if: github.event_name == 'push' && github.repository == 'Saluana/or3-chat' && github.ref == 'refs/heads/staging'
     timeout-minutes: 35
     runs-on: ubuntu-latest
     env:
-      APP_SHA: ddddaa00a796cff701fd8f90653340b9fec88569
+      APP_SHA: 780091823d0c6a4048813c66d71d25a547c7c5d4
       CLERK_SHA: 50d86774b7d0d07b52ae81cebcf736724fc7790a
       SECURITY_SHA: cc4a80e4c324b9f64216112fc36945de10e8f798
-      IMAGE_TAG: or3-private-staging:final-ddddaa00a796-clerk-r2
+      IMAGE_TAG: or3-private-staging:final-780091823d0c-clerk-r2
     steps:
       - uses: actions/checkout@v7
         with:
@@ -39,7 +39,7 @@ jobs:
       - name: Upload encrypted archive and source-only receipt
         uses: actions/upload-artifact@v7
         with:
-          name: or3-staging-final-ddddaa00a796-r2-encrypted
+          name: or3-staging-final-780091823d0c-r2-encrypted
           path: |
             ${{ runner.temp }}/or3-encrypted-receipt/staging-candidate.cms
             ${{ runner.temp }}/or3-encrypted-receipt/receipt.json
