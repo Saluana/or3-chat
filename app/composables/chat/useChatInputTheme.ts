@@ -80,7 +80,7 @@ export function useChatInputTheme(closeIcon: Ref<string>) {
             size: 'xs' as const,
             square: true as const,
             icon: closeIcon.value,
-            class: 'chat-input-attachment-remove-btn flex items-center justify-center absolute top-1 right-1 h-[22px] w-[22px] opacity-0 group-hover:opacity-100 transition-opacity duration-200 text-white bg-[var(--md-error)]/85 hover:bg-[var(--md-error)]',
+            class: 'chat-input-attachment-remove-btn flex items-center justify-center absolute top-1 right-1 opacity-0 group-hover:opacity-100 transition-opacity duration-200 text-white bg-[var(--md-error)]/85 hover:bg-[var(--md-error)]',
         };
         const override =
             attachmentRemoveButtonOverrides.value as Record<string, unknown>;

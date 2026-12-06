@@ -78,10 +78,27 @@ textarea::-webkit-scrollbar-thumb:hover {
 }
 
 .chat-input-attachments {
-    grid-template-columns: repeat(auto-fill, minmax(min(5rem, 100%), 1fr));
-    max-height: min(12rem, 24cqh);
-    overflow-y: auto;
-    overscroll-behavior: contain;
+    grid-auto-flow: column;
+    grid-auto-columns: min(5rem, 100%);
+    justify-content: start;
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+}
+
+.chat-input-attachments.can-scroll-left {
+    --attachment-left-alpha: transparent;
+}
+
+.chat-input-attachments.can-scroll-right {
+    --attachment-right-alpha: transparent;
+}
+
+.chat-input-attachments:is(.can-scroll-left, .can-scroll-right) {
+    mask-image: linear-gradient(to right, var(--attachment-left-alpha, black),
+        black 1rem, black calc(100% - 1rem), var(--attachment-right-alpha, black));
 }
 
 .chat-input-main:has(.chat-input-attachments:not(:empty)) .chat-input-editor-container {
@@ -94,7 +111,7 @@ textarea::-webkit-scrollbar-thumb:hover {
     }
 
     .chat-input-attachments {
-        max-height: 16cqh;
+        grid-auto-columns: min(5rem, 16cqh, 100%);
     }
 }
 
@@ -109,6 +126,18 @@ textarea::-webkit-scrollbar-thumb:hover {
         .chat-input-main:has(.chat-input-attachments:not(:empty)) .chat-input-editor-container {
             --chat-input-mobile-max-height: 5rem;
         }
+    }
+}
+
+/* Themed text-button padding must not stretch the icon-only thumbnail badge. */
+@layer utilities {
+    .chat-input-attachments .chat-input-attachment-remove-btn {
+        box-sizing: border-box;
+        width: var(--attachment-remove-size, 22px) !important;
+        min-width: var(--attachment-remove-size, 22px) !important;
+        height: var(--attachment-remove-size, 22px) !important;
+        min-height: var(--attachment-remove-size, 22px) !important;
+        padding: 0 !important;
     }
 }
 
@@ -157,18 +186,9 @@ textarea::-webkit-scrollbar-thumb:hover {
         transform: translate(-50%, -50%);
     }
 
-    /* Keep the painted badge small in the tile corner; the 44px hit area is a
-       transparent pseudo-element so it doesn't cover the attachment preview.
-       Lives in the utilities layer so it can outrank the theme's important
-       44px button-size utility (layered !important beats unlayered). */
-    @layer utilities {
-        .chat-input-attachment-remove-btn {
-            opacity: 1;
-            width: 24px !important;
-            height: 24px !important;
-            min-width: 24px !important;
-            min-height: 24px !important;
-        }
+    .chat-input-attachment-remove-btn {
+        --attachment-remove-size: 24px;
+        opacity: 1;
     }
 
     .chat-input-attachment-remove-btn::before {

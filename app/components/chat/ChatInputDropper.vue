@@ -15,6 +15,26 @@
         :data-theme-matches="mainContainerProps?.['data-theme-matches']"
         @click="handleContainerClick"
     >
+        <PassageQuoteQueue :model-value="quotes" :added-id="addedQuoteId" @update:model-value="updateQuotes" />
+        <Teleport to="body">
+            <template v-if="quoteAnchor && !touchQuote && !alreadyQuoted">
+                <div v-if="editingQuote && passage" class="passage-popover passage-popover--reply or3-new-content" data-quote-control
+                    :style="quotePopoverStyle" @click.stop>
+                    <blockquote class="passage-excerpt">{{ passage.text }}</blockquote>
+                    <form class="passage-reply" @submit.prevent.stop="queuePassage">
+                        <input ref="quoteCommentInput" v-model="quoteComment" aria-label="Optional quote reply"
+                            placeholder="Add a reply…" />
+                        <button type="submit" aria-label="Add to draft" title="Add to draft">
+                            <UIcon :name="iconAddToDraft" aria-hidden="true" />
+                        </button>
+                    </form>
+                </div>
+                <button v-else type="button" class="passage-popover passage-trigger" data-quote-control
+                    :style="quotePopoverStyle" @pointerdown.prevent @click.stop="openQuote">
+                    Quote
+                </button>
+            </template>
+        </Teleport>
         <div class="chat-input-inner-container flex flex-col gap-3.5 m-3.5">
             <p v-if="!online" role="status" class="text-xs text-(--md-on-surface-variant)">
                 Offline. Keep drafting here and reconnect for AI replies.
@@ -250,7 +270,14 @@
                 <div class="chat-input-bottom-controls-right flex items-center gap-1">
                     <AttachmentCompatibilityPopover v-if="modelCannotReadAttachments && !streaming"
                         ref="attachmentWarningButton" :title="attachmentWarningTitle" @choose-model="showModelCatalog = true" />
-                    <div class="or3-view-stack">
+                    <UButton v-if="quoteAnchor && touchQuote && !streaming" key="quote" data-quote-control
+                            type="button" color="primary" class="passage-quote-button" :icon="iconQuote"
+                            @touchstart.prevent="quoteTouch.onTouchstart" @touchmove.passive="quoteTouch.onTouchmove"
+                            @touchend="quoteTouch.onTouchend($event, undefined)" @touchcancel="quoteTouch.onTouchcancel"
+                            :aria-disabled="alreadyQuoted" @pointerdown.prevent @click.stop="queuePassage">
+                            {{ alreadyQuoted ? 'Quoted' : 'Quote' }}
+                        </UButton>
+                    <div v-else class="or3-view-stack">
                         <Transition name="or3-fade" @before-leave="makeLeavingInert">
                         <UButton
                             class="chat-input-send-btn"
@@ -267,7 +294,7 @@
                                 sendBusy ||
                                 !!toolPolicyError ||
                                 viewOnly ||
-                                (!promptText.trim() &&
+                                (!quotes.length && !promptText.trim() &&
                                     uploadedImages.length === 0 &&
                                     largeTextBlocks.length === 0)
                             "
@@ -298,6 +325,10 @@
         <TransitionGroup
             tag="div"
             name="or3-reveal"
+            ref="attachmentGroup"
+            :class="{ 'can-scroll-left': canScrollLeft, 'can-scroll-right': canScrollRight }"
+            @scroll.passive="measureAttachmentScroll"
+            @after-leave="measureAttachmentScroll"
             class="chat-input-attachments relative mx-3.5 mb-3.5 grid gap-3"
             @before-leave="holdLeavingAttachment"
         >
@@ -532,6 +563,9 @@ import {
     type RegisterSendResult,
     type SendResult,
 } from '~/utils/chat/types';
+import PassageQuoteQueue from './chat-input/PassageQuoteQueue.vue';
+import { usePassageSelection } from './chat-input/usePassageSelection';
+import type { PassageQuote } from './chat-input/types';
 import { useWorkspaceTabDrafts, type WorkspaceChatTabDraft } from '~/composables/core/useWorkspaceTabDrafts';
 import { getLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
 import { useAiSettings } from '~/composables/chat/useAiSettings';
@@ -614,6 +648,8 @@ const iconLoading = useIcon('ui.loading');
 const iconNotice = useIcon('ui.info');
 const iconAttach = useIcon('chat.attach');
 const iconModelSettings = useIcon('chat.model.settings');
+const iconQuote = useIcon('editor.format.quote');
+const iconAddToDraft = useIcon('chat.quote.add');
 const iconSend = useIcon('chat.send');
 const iconStop = useIcon('chat.stop');
 const iconUpload = useIcon('chat.upload');
@@ -661,7 +697,7 @@ async function initializeEditor(replaceExisting = false) {
                 return {
                     Enter: () => {
                         // Disable auto-send on mobile; allow normal newline
-                        if (isMobile.value || policyString('workspaceDefaults.composer.desktopEnterBehavior', 'send') === 'newline') return false;
+                        if (quotes.value.length || isMobile.value || policyString('workspaceDefaults.composer.desktopEnterBehavior', 'send') === 'newline') return false;
                         // Respect Shift+Enter for newline
                         const ev = window.event as KeyboardEvent | undefined;
                         if (ev?.shiftKey) return false;
@@ -1036,9 +1072,41 @@ const previewReasoning = computed(() => {
     const { model: metadata } = previewModels.resolveKnownModel(selectedModel.value);
     return thinkingEnabled.value && modelSupportsThinking.value ? resolveReasoningConfig({ model: metadata, enabled: true, effort: reasoningEffort.value }) : undefined;
 });
+const quotes = ref<PassageQuote[]>([]);
+const { passage, touch: touchQuote, anchor: quoteAnchor, position: quotePosition, editing: editingQuote,
+    comment: quoteComment, clear: clearSelection, restoreRange } = usePassageSelection(
+    () => composerShell.value?.rootElement ?? null, () => inputActive.value && !viewOnly.value);
+const quotePopoverStyle = computed(() => ({
+    left: quotePosition.value.left + 'px',
+    top: quotePosition.value.top + 'px',
+    transform: quotePosition.value.above ? 'translateY(-100%)' : undefined,
+}));
+const addedQuoteId = ref('');
+let addedQuoteTimer: ReturnType<typeof setTimeout> | undefined;
+onBeforeUnmount(() => clearTimeout(addedQuoteTimer));
+const alreadyQuoted = computed(() => quotes.value.some(q => q.id === passage.value?.id && q.text === passage.value.text));
+const quoteCommentInput = ref<HTMLInputElement>();
+async function openQuote() {
+    editingQuote.value = true;
+    await nextTick();
+    quoteCommentInput.value?.focus({ preventScroll: true });
+}
+function queuePassage() {
+    if (!passage.value || alreadyQuoted.value) return;
+    updateQuotes([...quotes.value, { ...passage.value, comment: quoteComment.value.trim() }]);
+    addedQuoteId.value = passage.value.id;
+    clearTimeout(addedQuoteTimer);
+    addedQuoteTimer = setTimeout(() => { addedQuoteId.value = ''; }, 850);
+    editingQuote.value = false;
+    if (touchQuote.value) void nextTick(restoreRange);
+}
+const quoteTouch = useTouchActivation<void>(queuePassage);
+const quotedText = computed(() => quotes.value.map(q =>
+    [q.text.split(/\r?\n/u).map(line => '> ' + line).join('\n'), q.comment].filter(Boolean).join('\n\n')
+).join('\n\n'));
 const contextPreview = useContextPreview({ threadId: () => props.threadId, draftId: promptOwnerId, model: previewModel,
     enabled: () => inputActive.value && Boolean(props.threadId || connected.value || apiKey.value || hasInstanceKey.value || isOpenAiModel(selectedModel.value) || chatSettingsOpen.value || showModelCatalog.value),
-    text: promptText, extraText: () => largeTextBlocks.value.map((block) => block.text).join('\n\n'),
+    text: promptText, extraText: () => [quotedText.value, ...largeTextBlocks.value.map(block => block.text)].filter(Boolean).join('\n\n'),
     attachments: () => attachments.value, promptSelection: stagedPromptId,
     revision: () => [props.contextRevision, promptSelectionRevision.value], reasoning: previewReasoning });
 const compactionInProgress = computed(() => props.compactionState && ['capturing', 'generating', 'correcting', 'committing'].includes(props.compactionState.status));
@@ -1066,6 +1134,13 @@ function noteDraftEdit(textChanged: boolean): void {
     if (textChanged) draftTextRevision++;
     pendingStarter = undefined;
     draftRestoreFailed = false;
+}
+function updateQuotes(next: PassageQuote[]) {
+    quotes.value = next;
+    composerRevision++;
+    if (props.tabId) tabContentRevisions.set(props.tabId, (tabContentRevisions.get(props.tabId) ?? 0) + 1);
+    noteDraftEdit(false);
+    scheduleDraftCapture();
 }
 watch([promptText, () => attachments.value.slice(), () => largeTextBlocks.value.slice()],
     ([text, files, blocks], [previousText, previousFiles, previousBlocks]) => {
@@ -1121,7 +1196,7 @@ function requestConnectorStarter(text?: string) {
         pendingStarter = text;
         return;
     }
-    if (editor.value.isEmpty && !promptText.value && !attachments.value.length && !largeTextBlocks.value.length && !pendingTextImports.value)
+    if (editor.value.isEmpty && !promptText.value && !attachments.value.length && !largeTextBlocks.value.length && !quotes.value.length && !pendingTextImports.value)
         setText(text);
 }
 watch([() => props.paneId, () => props.tabId, () => props.threadId, draftAccountId, inputActive],
@@ -1160,8 +1235,8 @@ function captureDraft(tabId = props.tabId): void {
     if (!tabId || draftContentLoading) return;
     // Preserve unread content before initialization, while retaining files that
     // the user may already have selected through the attachment picker.
-    if (!editor.value && !promptText.value.trim() && !attachments.value.length && !largeTextBlocks.value.length) return;
-    if (draftRestoreFailed && !promptText.value.trim() && !attachments.value.length && !largeTextBlocks.value.length) return;
+    if (!editor.value && !promptText.value.trim() && !attachments.value.length && !largeTextBlocks.value.length && !quotes.value.length) return;
+    if (draftRestoreFailed && !promptText.value.trim() && !attachments.value.length && !largeTextBlocks.value.length && !quotes.value.length) return;
     draftRestoreFailed = false;
     const scope = draftScope ?? tabDrafts.scope();
     const saved = tabDrafts.read(tabId, scope);
@@ -1175,6 +1250,7 @@ function captureDraft(tabId = props.tabId): void {
         missingAttachments: saved?.missingAttachments,
         attachmentRefs: saved?.attachmentRefs,
         largeTextBlocks: largeTextBlocks.value,
+        quotes: quotes.value,
         composer: draftComposerSettings(tabId),
         updatedAt: Date.now(),
     }, scope);
@@ -1246,6 +1322,7 @@ function restoreDraftItems<T>(saved: T[], before: T[], current: T[]) {
 }
 
 async function restoreDraft(tabId = props.tabId, retry = false): Promise<void> {
+    clearSelection();
     const revision = ++draftRestoreRevision;
     draftHydrated = false;
     draftRestoreFailed = false;
@@ -1260,6 +1337,9 @@ async function restoreDraft(tabId = props.tabId, retry = false): Promise<void> {
     // The editor stays editable while saved content loads; anything typed meanwhile wins.
     const revisionBeforeLoad = draftEditRevision;
     const textBeforeLoad = draftTextRevision;
+    const tabRevisionBeforeLoad = tabContentRevisions.get(tabId);
+    const quotesBeforeLoad = retry ? quotes.value.slice() : [];
+    if (!retry) quotes.value = [];
     const filesBeforeLoad = attachments.value.slice();
     const blocksBeforeLoad = largeTextBlocks.value.slice();
     const promptBeforeLoad = getPanePendingPrompt(tabId);
@@ -1285,6 +1365,10 @@ async function restoreDraft(tabId = props.tabId, retry = false): Promise<void> {
         draftScope = scope;
         editedDuringRestore = draftEditRevision !== revisionBeforeLoad;
         // Text, attachments and pasted blocks are independently editable while IndexedDB is reading.
+        const removedQuoteIds = new Set(quotesBeforeLoad.filter(q => !quotes.value.some(current => current.id === q.id)).map(q => q.id));
+        const mergedQuotes = new Map((draft?.quotes ?? []).filter(q => !removedQuoteIds.has(q.id)).map(q => [q.id, q]));
+        for (const quote of quotes.value) mergedQuotes.set(quote.id, quote);
+        quotes.value = [...mergedQuotes.values()];
         if (draftTextRevision === textBeforeLoad) {
             promptText.value = draft?.text ?? '';
             editor.value?.commands.setContent(draft?.editorJson ?? draft?.text ?? '', { emitUpdate: false });
@@ -1370,7 +1454,7 @@ async function restoreDraft(tabId = props.tabId, retry = false): Promise<void> {
             if (restored) requestConnectorStarter(draftEditRevision === revisionBeforeLoad ? pendingStarter : undefined);
             autoResize();
             // Capture was paused while loading; what the user typed must still reach the store.
-            if (editedDuringRestore || (!props.threadId && getPanePendingPrompt(tabId) !== promptBeforeLoad)) {
+            if (editedDuringRestore || tabContentRevisions.get(tabId) !== tabRevisionBeforeLoad || (!props.threadId && getPanePendingPrompt(tabId) !== promptBeforeLoad)) {
                 scheduleDraftCapture(tabId);
             }
         }
@@ -1386,6 +1470,10 @@ watch(
     }
 );
 // A different account in the same workspace must not see, or inherit, this text.
+watch(() => props.threadId, () => {
+    clearSelection();
+    if (!props.tabId) quotes.value = [];
+});
 watch(draftAccountId, () => {
     clearDraftCaptureTimer();
     captureDraft(props.tabId);
@@ -1411,6 +1499,26 @@ function holdLeavingAttachment(element: Element) {
 const attachmentNameId = useId();
 const { imageAttachments, fileAttachments } =
     useChatAttachmentDisplay(uploadedImages);
+
+const attachmentGroup = shallowRef<{ $el: HTMLElement } | null>(null);
+const attachmentTray = computed(() => attachmentGroup.value?.$el);
+const canScrollLeft = ref(false);
+const canScrollRight = ref(false);
+
+function measureAttachmentScroll() {
+    const tray = attachmentTray.value;
+    if (!tray) return;
+    const extent = tray.scrollWidth - tray.clientWidth;
+    const left = getComputedStyle(tray).direction === 'rtl'
+        ? extent + tray.scrollLeft
+        : tray.scrollLeft;
+    canScrollLeft.value = left > 1;
+    canScrollRight.value = extent - left > 1;
+}
+
+useResizeObserver(attachmentTray, measureAttachmentScroll);
+watch(() => imageAttachments.value.length + fileAttachments.value.length + largeTextBlocks.value.length,
+    measureAttachmentScroll, { flush: 'post' });
 
 // hiddenFileInput removed
 // hiddenFileInputListener removed
@@ -1444,17 +1552,32 @@ function updateEditorMultiline() {
     }
     updateEditorOverflow();
 }
+// The wider Quote button can temporarily wrap a one-line draft. Measure it
+// again at the normal send width when the user resumes typing.
+watch(() => quoteAnchor.value && touchQuote.value, async (visible, previous) => {
+    if (visible || !previous || !editorMultiline.value) return;
+    editorMultiline.value = false;
+    await nextTick();
+    updateEditorMultiline();
+});
 let editorResizeObserver: ResizeObserver | undefined;
+let multilineFrame = 0;
 watch(editor, async (ed) => {
     editorResizeObserver?.disconnect();
     await nextTick();
     if (!ed || ed !== editor.value || ed.isDestroyed || typeof ResizeObserver === 'undefined') return;
-    editorResizeObserver ??= new ResizeObserver(updateEditorMultiline);
+    editorResizeObserver ??= new ResizeObserver(() => {
+        cancelAnimationFrame(multilineFrame);
+        multilineFrame = requestAnimationFrame(updateEditorMultiline);
+    });
     editorResizeObserver.observe(ed.view.dom);
     updateEditorMultiline();
 });
 watch(promptText, (text) => { if (!text) updateEditorMultiline(); });
-onBeforeUnmount(() => editorResizeObserver?.disconnect());
+onBeforeUnmount(() => {
+    editorResizeObserver?.disconnect();
+    if (multilineFrame) cancelAnimationFrame(multilineFrame);
+});
 
 const handlePromptInput = () => {
     emit('prompt-change', promptText.value);
@@ -1678,7 +1801,7 @@ watch([() => props.threadId, () => props.contextRevision, selectedModel, modelVa
     () => contextTools.listTools.value.map((tool) => [tool.definition, tool.enabled.value])], invalidateContextDecision);
 // Attachment processing mutates the existing array and its pending/hash fields.
 // A shallow ref watch misses those changes and leaves an obsolete decision visible.
-watch([attachments, largeTextBlocks, imageSettings], invalidateContextDecision, { deep: true });
+watch([quotes, attachments, largeTextBlocks, imageSettings], invalidateContextDecision, { deep: true });
 async function handleSend(decision: { inspectLossyRequest?: boolean; lossyConfirmation?: import('~/utils/chat/lossy-request').LossyRequestPreview } = {}, explicitText?: string): Promise<SendResult> {
     const result = await performSend(decision, explicitText);
     if (explicitText !== undefined) return result;
@@ -1762,7 +1885,7 @@ const performSend = async (decision: { inspectLossyRequest?: boolean; lossyConfi
         return { status: 'rejected', reason: 'missing_credentials' };
     }
     if (
-        independent ? explicitText.trim() : (promptText.value.trim() ||
+        independent ? explicitText.trim() : (quotes.value.length || promptText.value.trim() ||
         uploadedImages.value.length > 0 ||
         largeTextBlocks.value.length > 0)
     ) {
@@ -1774,13 +1897,15 @@ const performSend = async (decision: { inspectLossyRequest?: boolean; lossyConfi
         })) } : editor.value?.getJSON?.();
         const submittedEditorDoc = editorDoc ? structuredClone(editorDoc) : undefined;
         const submittedText = independent ? explicitText : promptText.value;
+        const submittedQuotes = independent ? [] : quotes.value.slice();
+        const messageText = independent ? explicitText : [quotedText.value, submittedText].filter(Boolean).join('\n\n');
         const submittedAttachments = independent ? [] : attachments.value.slice();
         const submittedLargeTexts = independent ? [] : largeTextBlocks.value.slice();
         const submittedTabId = props.tabId; const submittedThreadId = props.threadId;
         const submittedRevision = composerRevision;
         const submittedTabRevision = submittedTabId ? tabContentRevisions.get(submittedTabId) ?? 0 : 0;
         const submittedScope = draftScope;
-        const submittedContent = JSON.stringify({ text: submittedText, editorJson: submittedEditorDoc,
+        const submittedContent = JSON.stringify({ quotes: submittedQuotes, text: submittedText, editorJson: submittedEditorDoc,
             attachments: submittedAttachments, largeTextBlocks: submittedLargeTexts });
         const submittedWorkspaceGeneration = getWorkspaceGeneration();
         const submittedSettings = {
@@ -1812,7 +1937,7 @@ const performSend = async (decision: { inspectLossyRequest?: boolean; lossyConfi
             ...decision,
             ...submittedSettings,
             editorDoc: submittedEditorDoc,
-            text: submittedText,
+            text: messageText,
             images: submittedAttachments, // backward compatibility
             attachments: submittedAttachments,
             largeTexts: submittedLargeTexts,
@@ -1856,8 +1981,8 @@ const performSend = async (decision: { inspectLossyRequest?: boolean; lossyConfi
             if (!submittedTabId || (tabContentRevisions.get(submittedTabId) ?? 0) !== submittedTabRevision) return await sendResult;
             const saved = tabDrafts.read(submittedTabId, submittedScope);
             const currentContent = sameView
-                ? { text: promptText.value, editorJson: editor.value?.getJSON(), attachments: attachments.value, largeTextBlocks: largeTextBlocks.value }
-                : saved && { text: saved.text, editorJson: saved.editorJson, attachments: saved.attachments, largeTextBlocks: saved.largeTextBlocks };
+                ? { quotes: quotes.value, text: promptText.value, editorJson: editor.value?.getJSON(), attachments: attachments.value, largeTextBlocks: largeTextBlocks.value }
+                : saved && { quotes: saved.quotes ?? [], text: saved.text, editorJson: saved.editorJson, attachments: saved.attachments, largeTextBlocks: saved.largeTextBlocks };
             if (!currentContent || JSON.stringify(currentContent) !== submittedContent) return await sendResult;
             if (!sameView) {
                 tabDrafts.discard(submittedTabId, submittedScope);
@@ -1869,6 +1994,8 @@ const performSend = async (decision: { inspectLossyRequest?: boolean; lossyConfi
         // Touch release submits before iOS can move the target. Dismiss the
         // mobile keyboard only once this composer owns a durable acceptance.
         if (isMobile.value && editor.value?.isFocused) editor.value.view.dom.blur();
+        quotes.value = [];
+        clearSelection();
         // Reset local state and editor content so placeholder shows again
         promptText.value = '';
         try {
@@ -2054,5 +2181,62 @@ if (import.meta.client) {
     });
 }
 </script>
+
+<style>
+.chat-input-main .passage-quote-button { width: auto; min-width: max-content; min-height: 40px; padding-inline: .75rem; border-radius: var(--md-border-radius-large); color: var(--md-on-primary); background: var(--md-primary); }
+::highlight(or3-passage) { background-color: color-mix(in srgb, var(--md-primary) 32%, transparent); }
+.passage-popover {
+    position: fixed;
+    z-index: 60;
+    padding: .15rem;
+    zoom: calc(1 / var(--app-ui-zoom, 1));
+    border: var(--md-border-width, 1px) solid var(--md-outline-variant);
+    border-radius: var(--md-border-radius-large);
+    background: var(--md-surface);
+    color: var(--md-on-surface);
+    box-shadow: var(--app-elevation-medium, none);
+}
+.passage-trigger {
+    display: inline-flex; align-items: center; justify-content: center;
+    padding: .45rem .75rem; font-size: .875rem; font-weight: 400; cursor: pointer;
+}
+.passage-popover, .passage-reply button {
+    transition: background-color var(--app-motion-duration-fast, 100ms) var(--app-motion-easing-standard, ease),
+        border-color var(--app-motion-duration-fast, 100ms) var(--app-motion-easing-standard, ease);
+}
+.passage-reply input::placeholder { color: var(--md-on-surface-variant); }
+.passage-trigger:hover { background: var(--md-surface-hover); }
+.passage-trigger:active { background: var(--md-surface-active); }
+.passage-trigger:focus-visible { outline: var(--app-focus-ring-width) solid var(--md-focus-ring); outline-offset: var(--app-focus-ring-offset); }
+.passage-popover--reply {
+    width: min(21rem, calc(100vw - 16px));
+    padding: .8rem .65rem .45rem .95rem;
+}
+.passage-excerpt {
+    display: -webkit-box;
+    margin: 0 .25rem .45rem 0;
+    padding-inline-start: .65rem;
+    overflow: hidden;
+    border-inline-start: 2px solid var(--md-outline-variant);
+    color: var(--md-on-surface-variant);
+    font-size: .875rem;
+    line-height: 1.4;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+}
+.passage-reply { display: flex; align-items: center; gap: .5rem; }
+.passage-reply input {
+    flex: 1; min-width: 0; padding: .35rem 0; border: 0; background: transparent; font: inherit;
+}
+.passage-reply input:focus { outline: none !important; box-shadow: none; }
+.passage-reply input:focus-visible {
+    box-shadow: inset 0 -1px var(--md-outline);
+}
+.passage-reply button {
+    display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: var(--md-border-radius-small);
+    color: var(--md-on-surface-variant);
+}
+.passage-reply button:hover, .passage-reply button:focus-visible { background: var(--md-surface-container-high); }
+</style>
 
 <style scoped src="./ChatInputDropper.css"></style>

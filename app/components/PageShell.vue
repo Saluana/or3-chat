@@ -716,7 +716,7 @@ const workspaceTabs = useWorkspaceTabs({
         const draft = workspaceTabDrafts.read(tabId);
         return !draft || (!draft.text.trim() && !draft.attachments.length &&
             !draft.attachmentRefs?.length && !draft.missingAttachments?.length &&
-            !draft.largeTextBlocks.length && !draft.composer?.pendingPromptId);
+            !draft.largeTextBlocks.length && !draft.quotes?.length && !draft.composer?.pendingPromptId);
     },
     async captureOutgoing(tabId, paneId) {
         const tab = workspaceTabs.state.value.tabs.find((entry) => entry.id === tabId);
@@ -2217,6 +2217,7 @@ async function onCompactionCommitted(target: { threadId: string; messageId: stri
                 workspaceTabDrafts.write(childTab.tabId, { ...draft,
                     editorJson: draft.editorJson ? structuredClone(draft.editorJson) : undefined,
                     attachments: draft.attachments.map(file => ({ ...file, url: file.url.startsWith('blob:') ? URL.createObjectURL(file.file) : file.url })),
+                    quotes: draft.quotes?.map(quote => ({ ...quote })),
                     largeTextBlocks: draft.largeTextBlocks.map(block => ({ ...block })),
                     composer: draft.composer ? { ...draft.composer, imageSettings: { ...draft.composer.imageSettings } } : undefined,
                 }, draftScope);

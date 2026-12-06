@@ -19,6 +19,7 @@ export const DEFAULT_ICONS = {
     'shell.tab.close': 'i-lucide-x',
 
     // Chat Interface
+    'chat.quote.add': 'i-lucide-corner-down-left',
     'chat.send': 'pixelarticons:arrow-up',
     'chat.stop': 'pixelarticons:pause',
     'chat.attach': 'i-lucide:plus',
