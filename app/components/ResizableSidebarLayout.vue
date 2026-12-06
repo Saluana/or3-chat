@@ -179,60 +179,109 @@ import { useIcon } from '~/composables/useIcon';
 
 type Side = 'left' | 'right';
 
-// Safari's software keyboard changes the visual viewport without resizing dvh.
-// Keep the application frame inside the visible area, including Safari's pan.
+// Only the software keyboard should replace the shell's normal dvh frame.
 const visualViewportStyle = ref<CSSProperties>({});
 const keyboardOpen = ref(false);
 let viewportFrame: number | undefined;
+let panTimer: number | undefined;
 onMounted(() => {
     const viewport = window.visualViewport;
     if (!viewport) return;
-    const touchScreen = window.matchMedia('(pointer: coarse)');
-    const update = () => {
-        viewportFrame = undefined;
-        // Browser chrome can shrink this viewport slightly; a software keyboard
-        // removes substantially more space. Its top edge needs no home-bar inset.
-        // iOS WebKit may shrink innerHeight with the keyboard too, so a focused
-        // text field on a touch screen also counts as an open keyboard.
-        const active = document.activeElement as HTMLElement | null;
-        const editing = touchScreen.matches && !!active &&
-            (active.isContentEditable || /^(INPUT|TEXTAREA)$/.test(active.tagName));
-        keyboardOpen.value = Math.abs(viewport.scale - 1) <= 0.01 &&
-            (editing || window.innerHeight - viewport.height > 120);
-        // Let browser pinch zoom pan the normal page instead of reflowing it.
-        if (Math.abs(viewport.scale - 1) > 0.01 ||
-            (!touchScreen.matches && window.innerWidth >= 768 &&
-                Math.abs(viewport.height - window.innerHeight) < 1)) {
+    const touchScreen = window.matchMedia('(any-pointer: coarse)');
+    const primaryTouch = window.matchMedia('(pointer: coarse)');
+    let restingHeight = 0;
+    let layoutWidth = 0;
+    let settledTop = 0;
+    const update = (panSettled = false) => {
+        if (Math.abs(viewport.scale - 1) > 0.01) {
+            settledTop = 0;
+            keyboardOpen.value = false;
             visualViewportStyle.value = {};
+            restingHeight = 0;
+            return;
+        }
+        const widthChanged = layoutWidth !== window.innerWidth;
+        layoutWidth = window.innerWidth;
+        const active = document.activeElement;
+        const editing = active instanceof HTMLElement && active.inputMode !== 'none' && (
+            active.isContentEditable ||
+            (active instanceof HTMLTextAreaElement && !active.readOnly) ||
+            (active instanceof HTMLInputElement && !active.readOnly &&
+                /^(text|search|password|email|url|tel|number)$/.test(active.type))
+        );
+        if (widthChanged) {
+            restingHeight = 0;
+            settledTop = 0;
+        }
+        // WebKit can shrink innerHeight as well. Remember the unobscured
+        // height on touch-first devices while the same window geometry holds.
+        const baseline = Math.max(window.innerHeight, primaryTouch.matches && (editing || keyboardOpen.value) ? restingHeight : 0);
+        const wasOpen = keyboardOpen.value;
+        const obscured = viewport.height > 0 && baseline - viewport.height > 120;
+        // A touch-first software keyboard exists only for a focused field.
+        // WebKit reports the larger viewport after its hide animation, so
+        // release the frame on blur and let the keyboard slide off the composer.
+        keyboardOpen.value = obscured && (editing || !primaryTouch.matches);
+        if (!keyboardOpen.value) {
+            settledTop = 0;
+            if (!obscured) {
+                restingHeight = editing && !wasOpen ? Math.max(restingHeight, viewport.height) : viewport.height;
+            }
+            visualViewportStyle.value = {};
+            // Safari can leave the layout viewport scrolled after Done or after
+            // focusing with a hardware keyboard. Inner scrollers own navigation.
+            if (touchScreen.matches && (wasOpen || editing) && (window.scrollX || window.scrollY)) {
+                window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+            }
             return;
         }
         // The billing notice is in normal document flow above the shell. A
-        // fixed shell must leave room only for the part not already panned
-        // out of view, and fill the rest of Safari's visual viewport.
-        const localTop = `calc(${viewport.offsetTop}px / var(--app-ui-zoom, 1))`;
+        // shell stays in that flow while Safari animates the keyboard. A
+        // fixed layer would also receive WebKit's compositor translation.
+        // Height tracks the keyboard. A pan belongs to the settled viewport:
+        // Safari can briefly pair the new height with the previous offset.
+        const maxPan = baseline - viewport.height;
+        if (settledTop > maxPan) settledTop = 0;
+        if (panSettled && viewport.offsetTop >= 0 && viewport.offsetTop <= maxPan) {
+            settledTop = viewport.offsetTop;
+        }
+        const localTop = `calc(${settledTop}px / var(--app-ui-zoom, 1))`;
         const localHeight = `calc(${viewport.height}px / var(--app-ui-zoom, 1))`;
         const frameTop = `max(${localTop}, var(--or3-billing-banner-height, 0px))`;
         visualViewportStyle.value = {
-            position: 'fixed',
-            top: frameTop,
-            insetInline: '0',
-            paddingInlineStart: 'env(safe-area-inset-left)',
-            paddingInlineEnd: 'env(safe-area-inset-right)',
+            top: `calc(${frameTop} - var(--or3-billing-banner-height, 0px))`,
             height: `max(1px, calc(${localTop} + ${localHeight} - ${frameTop}))`,
             maxHeight: 'none',
         };
     };
     const queueUpdate = () => {
-        if (viewportFrame === undefined) viewportFrame = requestAnimationFrame(update);
+        if (viewportFrame === undefined) viewportFrame = requestAnimationFrame(() => {
+            viewportFrame = undefined;
+            update();
+            window.clearTimeout(panTimer);
+            if (keyboardOpen.value) panTimer = window.setTimeout(() => update(true), 100);
+        });
     };
-    useEventListener(viewport, ['resize', 'scroll'], queueUpdate, { passive: true });
-    useEventListener(window, 'resize', queueUpdate, { passive: true });
+    useEventListener(viewport, ['resize', 'scroll', 'scrollend'], queueUpdate, { passive: true });
+    useEventListener(window, ['resize', 'scroll'], queueUpdate, { passive: true });
+    // WebKit starts a second, native pan to reveal the caret on focus. The
+    // composer already fits the visual viewport. Skip that initial reveal
+    // while preserving the editable element, its selection and native focus.
+    useEventListener(document, 'focus', event => {
+        const field = event.target;
+        if (!(field instanceof HTMLElement) || !field.closest('.chat-input-editor') ||
+            !touchScreen.matches || !CSS.supports('-webkit-touch-callout', 'none')) return;
+        field.classList.add('or3-entering-composer');
+        requestAnimationFrame(() => requestAnimationFrame(() => field.classList.remove('or3-entering-composer')));
+    }, true);
     useEventListener(document, ['focusin', 'focusout'], queueUpdate);
     useEventListener(touchScreen, 'change', queueUpdate);
+    useEventListener(primaryTouch, 'change', queueUpdate);
     update();
 });
 onBeforeUnmount(() => {
     if (viewportFrame !== undefined) cancelAnimationFrame(viewportFrame);
+    window.clearTimeout(panTimer);
 });
 
 const sidebarHeaderRef = ref<ComponentPublicInstance | null>(null);
@@ -359,6 +408,15 @@ if (import.meta.server && props.storageKey === 'sidebar:width') {
 const mobileDrawerOpen = computed(() => hydrated.value && !isDesktop.value && open.value);
 let drawerTrigger: HTMLElement | null = null;
 
+// Drawer focus moves keep keyboard users oriented. After a tap, Safari would
+// otherwise draw a focus ring on the control that receives scripted focus.
+let pointerInput = false;
+useEventListener('pointerdown', () => { pointerInput = true; }, { capture: true, passive: true });
+useEventListener('keydown', () => { pointerInput = false; }, { capture: true });
+function moveDrawerFocus(element: HTMLElement | null | undefined): void {
+    element?.focus({ preventScroll: true, focusVisible: !pointerInput } as FocusOptions);
+}
+
 function drawerFocusableElements(): HTMLElement[] {
     return Array.from(sidebarElement.value?.querySelectorAll<HTMLElement>(
         'a[href], button, input, textarea, select, [tabindex]'
@@ -422,10 +480,10 @@ watch(mobileDrawerOpen, async (isOpen) => {
     }
     await nextTick();
     if (isOpen && mobileDrawerOpen.value) {
-        drawerFocusableElements()[0]?.focus({ preventScroll: true });
+        moveDrawerFocus(drawerFocusableElements()[0]);
     } else if (!isOpen && !mobileDrawerOpen.value) {
         if (drawerTrigger?.isConnected && drawerTrigger.getClientRects().length) {
-            drawerTrigger.focus({ preventScroll: true });
+            moveDrawerFocus(drawerTrigger);
         }
         drawerTrigger = null;
     }
@@ -437,8 +495,7 @@ watch(isDesktop, async (desktop, wasDesktop) => {
     close();
     await nextTick();
     if (sidebarHadFocus) {
-        mainElement.value?.querySelector<HTMLElement>('button[aria-label="Open sidebar"]')
-            ?.focus({ preventScroll: true });
+        moveDrawerFocus(mainElement.value?.querySelector<HTMLElement>('button[aria-label="Open sidebar"]'));
     }
 });
 
@@ -685,6 +742,13 @@ const toggleAria = computed(() =>
 </script>
 
 <style scoped>
+@media (any-pointer: coarse) {
+    :global(.or3-entering-composer) { opacity: 0; }
+    .resizable-sidebar-layout {
+        padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+    }
+}
+
 .sidebar-pending-preferences {
     visibility: var(--or3-sidebar-boot-visibility, visible);
 }
@@ -714,8 +778,8 @@ const toggleAria = computed(() =>
         padding-top: 0 !important;
     }
 
-    #page-container :deep(.chat-input-wrapper),
-    #page-container :deep(.chat-inner-input-container) {
+    #page-container[data-keyboard-open] :deep(.chat-input-wrapper),
+    #page-container[data-keyboard-open] :deep(.chat-inner-input-container) {
         min-height: 0 !important;
         padding-bottom: 0 !important;
     }

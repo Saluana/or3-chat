@@ -549,6 +549,33 @@ function forwardResize(payload: ResizePayload) {
     padding-right: 6rem !important;
 }
 
+/* A multiline draft takes the pill's full width; the controls move to a row
+   below it instead of narrowing every line between the icons. */
+@media (width < 768px), (pointer: coarse) {
+    :deep(.blank2-chat-dropper.chat-input-main--multiline .chat-input-inner-container) {
+        padding: 0.5rem 0.5rem 0 !important;
+    }
+
+    :deep(.blank2-chat-dropper.chat-input-main--multiline .chat-input-editor-container) {
+        padding: 0.25rem 0.5rem !important;
+    }
+
+    :deep(.blank2-chat-dropper.chat-input-main--multiline .chat-input-bottom-controls) {
+        position: static !important;
+        height: 3rem;
+        pointer-events: auto;
+    }
+
+    :deep(.blank2-chat-dropper.chat-input-main--multiline .chat-input-bottom-controls-left),
+    :deep(.blank2-chat-dropper.chat-input-main--multiline .chat-input-bottom-controls-right) {
+        position: static !important;
+    }
+
+    :deep(.blank2-chat-dropper.chat-input-main--multiline .chat-input-bottom-controls-left) {
+        flex: 1 !important;
+    }
+}
+
 @keyframes blank-mobile-caret-blink {
     0%,
     45% {

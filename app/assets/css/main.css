@@ -126,6 +126,62 @@ body {
 	touch-action: pan-y;
 }
 
+/* Cold-start feedback: a thin bar while the app hydrates or a saved tab
+   replaces the server-rendered blank chat. Fast starts never reveal it. */
+.or3-boot-progress {
+	display: none;
+}
+
+html:not([data-or3-booted]) .or3-boot-progress,
+html[data-or3-tab-restore] .or3-boot-progress {
+	position: fixed;
+	inset-inline: 0;
+	top: env(safe-area-inset-top, 0px);
+	z-index: 9999;
+	display: block;
+	/* It can be a direct #__nuxt child, which root sizing stretches. */
+	height: 2px;
+	max-height: 2px;
+	overflow: hidden;
+	pointer-events: none;
+	opacity: 0;
+	animation: or3-boot-reveal 200ms ease-out 400ms forwards;
+}
+
+.or3-boot-progress::before {
+	content: '';
+	position: absolute;
+	inset-block: 0;
+	width: 35%;
+	border-radius: 2px;
+	background: var(--md-primary, currentColor);
+	animation: or3-boot-slide 1.2s ease-in-out infinite;
+}
+
+@keyframes or3-boot-reveal {
+	to {
+		opacity: 0.85;
+	}
+}
+
+@keyframes or3-boot-slide {
+	from {
+		transform: translateX(-100%);
+	}
+
+	to {
+		transform: translateX(286%);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.or3-boot-progress::before {
+		width: 100%;
+		opacity: 0.5;
+		animation: none;
+	}
+}
+
 /* Size real roots, not attribute-less SSR placeholders. Avoid :empty here:
    WebKit would test it on every div and restyle a div's whole subtree whenever
    its children change, which stalls scrolling long chats on iOS. */

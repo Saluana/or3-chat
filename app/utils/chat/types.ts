@@ -29,6 +29,9 @@ export interface ChatMessage extends AiMessage {
     created_at?: number | null;
 }
 
+// Used only by the native composer to give its preview the durable row's key.
+export const COMPOSER_MESSAGE_ID = Symbol('composer message id');
+
 export interface SendMessageParams {
     cardOrigin?: import('~~/shared/chat/tool-card-data').CardOrigin;
     /** @deprecated Project-chat attachments are added automatically; this field is ignored. */

@@ -4,7 +4,7 @@
         data-marquee-host
         class="min-w-0 group flex items-center gap-2.5 px-2.5 py-2.5 group relative transition-colors duration-[var(--app-motion-duration-fast,100ms)] ease-[var(--app-motion-easing-standard,ease)] rounded-[var(--md-border-radius-small,var(--md-border-radius))] cursor-pointer focus-visible:outline-[length:var(--app-focus-ring-width,2px)] focus-visible:outline-[color:var(--md-focus-ring,var(--md-primary))] focus-visible:outline-offset-[var(--app-focus-ring-offset,2px)] animate-sidebar-item-enter unified-sb-item theme-btn retro-press"
         :class="{
-            'bg-[color:var(--md-primary)]/12 dark:bg-[color:var(--md-primary)]/20 text-[color:var(--md-primary)] unified-sb-item-active':
+            'bg-[color:var(--md-primary)]/12 dark:bg-[color:var(--md-primary)]/20 text-[color:var(--md-primary)] unified-sb-item-active transition-none!':
                 active,
             'text-[color:var(--md-on-surface)] hover:bg-[var(--md-surface-hover)]':
                 !active,
@@ -187,6 +187,8 @@ type ExtraAction = ThreadHistoryAction | DocumentHistoryAction;
 
 const props = defineProps<{
     item: UnifiedSidebarItem;
+    // Activation skips the colour fade: opening a chat can block the next
+    // frames, so a fade-in would not paint until the destination is ready.
     active: boolean;
     timeDisplay: string;
 }>();

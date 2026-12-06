@@ -61,6 +61,12 @@ textarea::-webkit-scrollbar-thumb:hover {
     overscroll-behavior: contain;
 }
 
+/* Soften lines scrolled out above the draft instead of slicing them. */
+.chat-input-editor-container[data-overflow-top] {
+    -webkit-mask-image: linear-gradient(to bottom, transparent, #000 1.25rem);
+    mask-image: linear-gradient(to bottom, transparent, #000 1.25rem);
+}
+
 .chat-input-bottom-controls-right .or3-view-stack > .or3-fade-leave-active {
     position: absolute;
     inset: 0;

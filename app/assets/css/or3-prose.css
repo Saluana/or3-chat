@@ -292,6 +292,43 @@
     white-space: nowrap;
 }
 
+/* Narrow chats scroll a wide table sideways instead of squeezing every
+   column down to a single word per line. */
+@container chat-pane (width < 640px) {
+    .or3-prose :deep([data-streamdown='table-wrapper']) {
+        overscroll-behavior-x: contain;
+        -webkit-overflow-scrolling: touch;
+    }
+
+    /* A fitting table has an inactive scroll timeline and uses the unmasked
+       end state. The last few pixels of horizontal travel clear the fade. */
+    @supports (animation-timeline: scroll(self x)) {
+        .or3-prose :deep([data-streamdown='table-wrapper']) {
+            mask-image: linear-gradient(to right, black calc(100% - 18px), transparent);
+            mask-size: calc(100% + 18px) 100%;
+            mask-repeat: no-repeat;
+            animation: table-scroll-edge linear both;
+            animation-timeline: scroll(self x);
+            animation-range: calc(100% - 18px) 100%;
+        }
+    }
+
+    .or3-prose :deep([data-streamdown='table']) {
+        width: max-content;
+    }
+
+    .or3-prose :deep([data-streamdown='td']) {
+        min-width: 6rem;
+        max-width: 16rem;
+        overflow-wrap: break-word;
+    }
+}
+
+@keyframes table-scroll-edge {
+    from { mask-size: 100% 100%; }
+    to { mask-size: calc(100% + 18px) 100%; }
+}
+
 .or3-prose :deep([data-streamdown='table'] [data-streamdown='tr'] > [data-streamdown='th']:first-child),
 .or3-prose :deep([data-streamdown='table'] [data-streamdown='tr'] > [data-streamdown='td']:first-child) {
     border-left: 0;

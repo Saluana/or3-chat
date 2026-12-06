@@ -43,6 +43,8 @@ not modify an existing chat or deploy the change.
 
 A send moves through admission, durable user-message persistence, response streaming, and a terminal result. Admission is single-flight for the controller; a busy request can be rejected before a message exists. An admitted request retains its originating workspace database and cancellation identity.
 
+When you send from the native composer, the chat immediately shows your message and scrolls it into view, even if you were reading earlier messages. You can scroll back up while the reply streams. The pending bubble keeps its identity when the message is saved. If admission fails before the save, the bubble disappears and the draft stays in the composer.
+
 The native composer clears submitted text and attachments once the matching request saves its user turn, without waiting for the provider, with a comparison that preserves edits made while preparation was pending. A refusal before that save, such as `context_full` or unavailable model metadata during admission, keeps the draft. After the save, a final filter or the provider can still refuse the request; Retry on the saved turn owns that recovery, so the composer is not restored. Accepted, completed, failed, aborted and detached remain distinct outcomes. See [send-result types](/documentation/types/chat-types#sending-and-request-state).
 
 When a pane plugin sends text through the native composer, the request uses the supplied text and the pane’s chat settings. The composer keeps its unsent text, mentions, large pasted blocks and attachments for the user’s next send.
@@ -52,6 +54,12 @@ Create `useChat()` during component setup and dispose it on unmount. A disposed 
 History synchronization and background-job recovery use browser-local storage.
 They must remain client-only even when a native chat route renders its shell on
 the server. Server rendering must never start IndexedDB reads or stream recovery.
+
+### Chat on a phone
+
+A focused new chat keeps its quick actions above the composer when space allows. In the blank theme, a multiline draft uses the full width and the attachment and tool controls sit underneath. Wide tables scroll sideways inside a reply. On supported browsers, the right edge fades while more columns are available.
+
+When you select a conversation in the sidebar, the row highlights immediately. The drawer starts closing once the conversation is ready to show at its restored scroll position. Scroll to bottom appears when you browse earlier messages or return to a saved reading position. Drag the handle at the top of Chat settings down to dismiss the sheet.
 
 ### Live history and message edits
 

@@ -75,7 +75,7 @@ function blankTab(id: string, timestamp: number): WorkspaceTab {
 }
 
 function defaultTitle(resource: WorkspaceResource): string {
-    if (resource.kind === 'chat') return resource.threadId ? 'Chat' : 'New chat';
+    if (resource.kind === 'chat') return 'New chat';
     if (resource.kind === 'document') return 'Untitled document';
     return resource.appId;
 }
@@ -295,6 +295,7 @@ export function openTab(
         }
     }
 
+    const title = options.title?.trim().slice(0, 300) || defaultTitle(resource);
     const activeIndex = state.tabs.findIndex((tab) => tab.id === state.activeTabId);
     const active = state.tabs[activeIndex];
     if (
@@ -303,7 +304,7 @@ export function openTab(
         !(resource.kind === 'chat' && resource.threadId === null)
     ) {
         active!.resource = cloneResource(resource);
-        active!.cachedTitle = defaultTitle(resource);
+        active!.cachedTitle = title;
         active!.ephemeral = false;
         active!.lastActivatedAt = timestamp;
         return {
@@ -319,7 +320,7 @@ export function openTab(
     const tab: WorkspaceTab = {
         id,
         resource: cloneResource(resource),
-        cachedTitle: defaultTitle(resource),
+        cachedTitle: title,
         createdAt: timestamp,
         lastActivatedAt: timestamp,
         ephemeral: resource.kind === 'chat' && resource.threadId === null,
@@ -446,7 +447,6 @@ export function promoteBlankChat(
     if (!tab || !isBlankChat(tab) || !threadId.trim()) return state;
     tab.resource = { kind: 'chat', threadId: threadId.trim() };
     tab.ephemeral = false;
-    tab.cachedTitle = 'Chat';
     tab.lastActivatedAt = now(factory);
     return repairState(state, factory);
 }

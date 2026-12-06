@@ -18,7 +18,8 @@
     min-height: 0;
     overflow-y: auto;
     overscroll-behavior-y: contain;
-    padding: 0.25rem 0.5rem 0.75rem;
+    padding: 0.25rem 0.5rem var(--chat-settings-scroll-end, 0.75rem);
+    scroll-padding-bottom: var(--chat-settings-scroll-end, 0);
 }
 
 .settings-page-heading {

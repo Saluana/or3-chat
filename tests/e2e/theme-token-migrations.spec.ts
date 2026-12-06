@@ -2,6 +2,7 @@ import { readFile, rm, writeFile } from 'node:fs/promises';
 import { expect, test, webkit, type Page, type TestInfo } from '@playwright/test';
 
 type ThemeName = 'blank' | 'retro' | 'cyberpunk';
+const phoneKeyboardTest = test.extend({ hasTouch: true });
 const themes: ThemeName[] = ['blank', 'retro', 'cyberpunk'];
 
 test('light composer styling remains consistent across OS color preferences', async ({ page }) => {
@@ -1175,7 +1176,7 @@ test.describe('chat responsive layout', () => {
         return { setVisualFrame, fitsVisualFrame };
     }
 
-    for (const theme of themes) test(`${theme} mobile draft grows to show four lines with the keyboard open`, async ({ page }) => {
+    for (const theme of themes) phoneKeyboardTest(`${theme} mobile draft grows to show four lines with the keyboard open`, async ({ page }) => {
         const { setVisualFrame, fitsVisualFrame } = await openChatWithMockKeyboard(page, theme);
         const editor = page.getByRole('textbox', { name: 'Message input' }).first();
         await setVisualFrame(360, 74);
@@ -1217,7 +1218,7 @@ test.describe('chat responsive layout', () => {
         })).toBe(true);
     });
 
-    for (const theme of themes) test(`${theme} composer follows the visible viewport when Safari opens its keyboard`, async ({ page }, info) => {
+    for (const theme of themes) phoneKeyboardTest(`${theme} composer follows the visible viewport when Safari opens its keyboard`, async ({ page }, info) => {
         const { setVisualFrame, fitsVisualFrame } = await openChatWithMockKeyboard(page, theme);
         const editor = page.getByRole('textbox', { name: 'Message input' }).first();
         await editor.fill('Safari keyboard draft '.repeat(60));
@@ -1225,6 +1226,15 @@ test.describe('chat responsive layout', () => {
         await expect.poll(fitsVisualFrame).toBe(true);
         await expect.poll(() => page.locator('#page-container').evaluate(el => el.getBoundingClientRect().height)).toBeCloseTo(360, 0);
         await captureChat(page, info, 'safari-keyboard-visible-frame');
+        // During Done, WebKit can report the previous pan (or overshoot it)
+        // even as the visible area grows back under a still-focused editor.
+        await setVisualFrame(640, 520);
+        const shell = page.locator('#page-container');
+        await expect.poll(() => shell.evaluate(el => el.getBoundingClientRect().height)).toBeCloseTo(640, 0);
+        expect(await shell.evaluate(el => el.getBoundingClientRect().top)).toBeLessThanOrEqual(110);
+        await setVisualFrame(844, 520);
+        await expect.poll(() => shell.evaluate(el => el.getBoundingClientRect().top)).toBeCloseTo(0, 0);
+        await expect(editor).toBeFocused();
         await setVisualFrame(360, 110);
         await expect.poll(fitsVisualFrame).toBe(true);
         await page.setViewportSize({ width: 844, height: 390 });
@@ -1946,7 +1956,7 @@ test('empty chat: theme changes and the first send preserve composer ownership',
 });
 
 
-test('a focused mobile Send touch submits once and shows first-turn progress until the message appears', async ({ page }) => {
+test('a focused mobile Send touch shows the first message before admission and submits once', async ({ page }, info) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await openResponsiveChat(page, 'blank', 'light');
     await page.goto('/__or3-chat-journey-test?workspace=1&turns=1');
@@ -1970,27 +1980,33 @@ test('a focused mobile Send touch submits once and shows first-turn progress unt
         // Reproduce a touch release with no subsequent click on the Send button.
         return dispatch('touchend', moved ? 145 : 100);
     }, moved);
-    const pending = page.getByRole('status').filter({ hasText: 'Sending message…' });
+    const firstMessage = page.locator('.cm-text-user').getByText('journey:admission-stop', { exact: true });
+    const firstRow = page.locator('[data-msg-id]').filter({ has: firstMessage });
     await input.fill('journey:admission-stop');
     await expect(input).toBeFocused();
     await expect(send).toBeEnabled();
     expect(await tap(true)).toBe(false);
-    await expect(pending).toBeHidden();
+    await expect(firstMessage).toBeHidden();
     expect(await tap(false)).toBe(true);
-    await expect(pending).toBeVisible();
-    await expect(page.locator('.cm-text-user')).toHaveCount(0);
+    await expect(firstMessage).toBeVisible();
     expect(await requestCount()).toBe(0);
-    await expect(page.locator('.cm-text-user').getByText('journey:admission-stop', { exact: true })).toBeVisible();
-    await expect(pending).toBeHidden();
+    const previewId = await firstRow.getAttribute('data-msg-id');
+    expect(previewId).toBeTruthy();
+    await expect(firstRow.getByRole('button', { name: 'Retry message' })).toBeHidden();
     await expect(page.getByText('Reply to journey:admission-stop', { exact: true })).toBeVisible();
+    await expect(firstRow).toHaveAttribute('data-msg-id', previewId!);
+    await expect(firstRow.getByRole('button', { name: 'Retry message' })).toBeHidden();
     expect(await requestCount()).toBe(1);
 
     await input.fill('Follow-up mobile touch send');
     expect(await tap(false)).toBe(true);
     await expect(page.locator('.cm-text-user').getByText('Follow-up mobile touch send', { exact: true })).toBeVisible();
     await expect(page.getByText('Reply to Follow-up mobile touch send', { exact: true })).toBeVisible();
-    await expect(pending).toBeHidden();
     expect(await requestCount()).toBe(2);
+    await info.attach('mobile-send', {
+        contentType: 'application/json',
+        body: JSON.stringify({ previewId, savedId: await firstRow.getAttribute('data-msg-id'), requests: await requestCount() }),
+    });
 });
 
 

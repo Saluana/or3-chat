@@ -343,6 +343,7 @@ export function useWorkspaceTabs(options: WorkspaceTabsOptions) {
             target?: 'active' | 'background' | 'split';
             allowDuplicate?: boolean;
             reuseActiveBlank?: boolean;
+            title?: string;
         } = {}
     ): Promise<WorkspaceNavigationResult> {
         if (disposed) return NO_TAB;
@@ -351,6 +352,7 @@ export function useWorkspaceTabs(options: WorkspaceTabsOptions) {
         if (options_.target === 'split') return openInSplit(resource, options_);
         const opened = openTab(state.value, resource, {
             allowDuplicate: options_.allowDuplicate,
+            title: options_.title,
             reuseActiveBlank: options_.target !== 'background' && options_.reuseActiveBlank !== false &&
                 resource.kind === 'chat' &&
                 options.canReuseActiveBlank?.(state.value.activeTabId) !== false,
@@ -359,6 +361,7 @@ export function useWorkspaceTabs(options: WorkspaceTabsOptions) {
         // Deduplication's pure transition has already selected the existing tab.
         if (!opened.existing) commit(opened.state);
         if (!opened.tabId) return NO_TAB;
+        if (opened.existing && options_.title) updateCachedTitle(opened.tabId, options_.title);
         if (options_.target === 'background') {
             return { status: 'created', tabId: opened.tabId };
         }

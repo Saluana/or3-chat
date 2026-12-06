@@ -20,14 +20,8 @@
             :fallback="{ background: emptyAppearance.background, src: emptyAppearance.background.image }"
             :light="emptyMediaVariants.light?.background && { background: emptyMediaVariants.light.background, src: emptyMediaVariants.light.background.image }"
             :dark="emptyMediaVariants.dark?.background && { background: emptyMediaVariants.dark.background, src: emptyMediaVariants.dark.background.image }" />
-        <div v-if="showFirstSendStatus" class="chat-message-list flex-1 min-h-0 px-4 pt-7 flex flex-col"
-            :style="{ ...scrollParentStyle, paddingBottom: `${bottomPad}px` }">
-            <p role="status" class="mx-auto w-full max-w-[780px] px-2 text-sm text-(--md-on-surface-variant)">
-                Sending message…
-            </p>
-        </div>
         <Or3Scroll
-            v-else-if="!emptyAppearance && mounted && (!messageRendererLoad || readyMessageRenderer)"
+            v-if="!emptyAppearance && mounted && (!messageRendererLoad || readyMessageRenderer || visibleSubmission)"
             ref="scroller"
             :items="scrollItems"
             :item-key="messageKey"
@@ -42,6 +36,11 @@
             :padding-top="28"
             class="chat-message-list"
             :style="scrollParentStyle"
+            @wheel.passive="historyNavigation = true"
+            @touchmove.passive="historyNavigation = true"
+            @pointerdown.self="historyNavigation = true"
+            @keydown="historyNavigation = true"
+            @focusin="historyNavigation = true"
             @scroll="onScroll"
             @prefetchRange="onPrefetchRange"
             @reachTop="emit('reached-top')"
@@ -52,10 +51,23 @@
                     :key="messageKey(item) || index"
                     :class="[CHAT_MESSAGE_ROW_CLASS, { 'or3-new-content': enteringMessageKeys.has(messageKey(item)) }]"
                     :data-msg-id="item.id"
+                    :ref="index === scrollItems.length - 1 ? setLastRowElement : undefined"
                     :data-stream-id="item.stream_id"
                     @animationend.self="onMessageArrivalEnd($event, item)"
                 >
+                    <div
+                        v-if="messageRendererLoad && !readyMessageRenderer && item.id === visibleSubmission?.message.id"
+                        class="chat-message-container cm-user retro-message-user bg-primary text-white dark:text-white/95 ml-auto w-fit min-w-[140px] max-w-full rounded-[var(--md-border-radius)] p-2 px-4 pb-5 first:mt-3 first:mb-6"
+                    >
+                        <ul v-if="visibleSubmission.attachmentNames.length" class="mb-3 text-sm">
+                            <li v-for="(name, i) in visibleSubmission.attachmentNames" :key="i">{{ name }}</li>
+                        </ul>
+                        <div class="cm-text-user whitespace-pre-wrap wrap-anywhere">
+                            <div class="line-clamp-6">{{ item.text }}</div>
+                        </div>
+                    </div>
                     <ChatMessageHost
+                        v-else
                         :renderer="readyMessageRenderer ?? messageRenderer"
                         :message="item"
                         :thread-id="props.threadId"
@@ -138,7 +150,7 @@
                     <!-- The distance fade lives on an inner layer so it cannot
                          override the wrapper's enter fade. -->
                     <div
-                        class="transition-opacity duration-200"
+                        class="chat-scroll-to-bottom-backdrop transition-opacity duration-200"
                         :style="{ opacity: scrollToBottomOpacity }"
                     >
                         <UButton
@@ -170,7 +182,7 @@
                         )
                     "
                     ref="cardComposer"
-                    :loading="inputLoading || compaction.active.value || showFirstSendStatus"
+                    :loading="inputLoading || compaction.active.value"
                     :streaming="streamingActive"
                     :container-width="containerWidth"
                     :thread-id="currentThreadId"
@@ -217,6 +229,7 @@ import {
     type Ref,
     type CSSProperties,
     type Component,
+    type ComponentPublicInstance,
     onActivated,
     onBeforeUnmount,
     onDeactivated,
@@ -259,9 +272,10 @@ import { useThemeOverrides } from '~/composables/useThemeResolver';
 import { useIcon } from '~/composables/useIcon';
 import { useToast, useHooks, useChat, useRuntimeConfig, useRoute, useState } from '#imports';
 import { getMaxMessageFileHashes } from '~/db/files-util';
+import { newId } from '~/db/util';
 import { kv } from '~/db';
 import { captureWorkspaceOperation } from '~/utils/chat/workspace-access';
-import { hasDurableSendAcceptance } from '~/utils/chat/types';
+import { COMPOSER_MESSAGE_ID, hasDurableSendAcceptance } from '~/utils/chat/types';
 import { getDb, getActiveWorkspaceId, getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
 import { useLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
 import { liveQuery, type Subscription } from 'dexie';
@@ -340,6 +354,7 @@ const bottomPad = computed(() => {
 // Use typed CSSProperties for template binding
 const scrollParentStyle = computed<CSSProperties>(() => ({
     scrollbarGutter: 'stable', // Prevent layout shift when scrollbar appears
+    '--composer-height': `${effectiveInputHeight.value}px`,
 }));
 
 // Mobile fixed wrapper classes/styles
@@ -556,17 +571,21 @@ watch(
             syncMessageHistory(mh);
             return;
         }
-        const rebindRevision = ++paneRebindRevision;
-        scrollContentKey.value = props.tabId ?? newId ?? 'new-thread';
         deferredHistory = undefined;
         const currentId = chat.value?.threadId?.value;
         // Avoid re-initializing if the composable already set the same id (first-send case)
         if (newId && currentId && newId === currentId) {
-            if (paneRebinding.value) void chat.value?.switchThread?.(newId);
+            if (paneRebinding.value) {
+                paneRebindRevision++;
+                scrollContentKey.value = newTabId ?? newId;
+                void chat.value?.switchThread?.(newId);
+            }
             paneRebinding.value = false;
             if (historyChanged) syncMessageHistory(mh);
             return;
         }
+        const rebindRevision = ++paneRebindRevision;
+        scrollContentKey.value = newTabId ?? newId ?? 'new-thread';
         // Rebind in place — never call useChat() outside setup (inject warning).
         paneRebinding.value = true;
         try {
@@ -663,6 +682,14 @@ watch(
 const messages = computed<UiChatMessage[]>(
     () => visibleChat.value?.messages?.value || []
 );
+const submission = shallowRef<{
+    token: object;
+    message: UiChatMessage;
+    attachmentNames: string[];
+    ownsView: () => boolean;
+    finished: boolean;
+}>();
+const visibleSubmission = computed(() => submission.value?.ownsView() ? submission.value : undefined);
 // Declare before every computed/watch that can run eagerly during setup.
 // Vue evaluates immediate effects synchronously, so this must not sit below
 // `workflowRunning` (which reads it during the first render).
@@ -903,7 +930,8 @@ const retryTargetId = computed(() => {
     const answer = rows.findLast((row, index) => row.role === 'assistant'
         && (!row.sourceThreadId || row.sourceThreadId === currentThreadId.value)
         && (row.parentTurnId ? row.parentTurnId === (prompt.turnId || prompt.id) : index > latest));
-    return answer?.id ?? prompt.id;
+    const submitting = visibleSubmission.value;
+    return answer?.id ?? (submitting?.message.id === prompt.id && !submitting.finished ? undefined : prompt.id);
 });
 // Only the scroller subscribes to tail slot writes. Its resize observer
 // measures height changes without synchronously measuring every mounted row.
@@ -994,14 +1022,22 @@ const threadCompactionBlockedReason = computed(() => {
 let renderedStableSnapshot: UiChatMessage[] | null = null;
 
 watch(
-    [stableMessagesWithWorkflow, stableMessageIdentities, streamingMessage],
-    ([stable, identities, tail]) => {
+    [stableMessagesWithWorkflow, stableMessageIdentities, streamingMessage, visibleSubmission],
+    ([stable, identities, tail, send]) => {
         const tailAlreadyStable =
             Boolean(tail?.id && identities.has(`id:${tail.id}`)) ||
             Boolean(
                 tail?.stream_id &&
                     identities.has(`stream:${tail.stream_id}`)
             );
+
+        if (send && !send.finished && !identities.has(`id:${send.message.id}`)) {
+            allMessages.value = tail && !tailAlreadyStable
+                ? [...stable, mergeWorkflowState(tail), send.message]
+                : [...stable, send.message];
+            renderedStableSnapshot = null;
+            return;
+        }
 
         if (!tail || tailAlreadyStable) {
             allMessages.value = stable;
@@ -1120,6 +1156,7 @@ watch([currentThreadId, allMessages, loading, compactionNavigation, scroller, vi
     // rows. Measure before the jump and let it supersede any saved scroll.
     cancelScrollRestore();
     viewport.refreshMeasurements?.();
+    historyNavigation.value = true;
     viewport.scrollToItemKey?.(target.messageId, { align: 'center', smooth: false });
     compactionNavigation.value = undefined;
 });
@@ -1143,7 +1180,9 @@ function onEndEdit(id: string) {
 }
 // Scroll state from VirtualMessageList (Task 5.1.2)
 const atBottom = ref(true);
-const stick = ref(true);
+// Initial row measurement and anchoring can emit scroll events. Offer the
+// shortcut once the reader navigates the list or returns to a saved position.
+const historyNavigation = ref(false);
 const distanceFromBottom = ref(0);
 const isScrollable = ref(false);
 const lastScrollTop = ref(0);
@@ -1166,7 +1205,11 @@ const scrollToBottomButtonProps = computed(() => ({
     ...scrollToBottomOverrides.value,
 }));
 
-const scrollToBottomVisible = computed(() => !atBottom.value && isScrollable.value && distanceFromBottom.value > 1);
+const scrollToBottomVisible = computed(() =>
+    historyNavigation.value && !atBottom.value && isScrollable.value &&
+    // Traversing the trailing padding still leaves the latest message visible.
+    distanceFromBottom.value > bottomPad.value - effectiveInputHeight.value
+);
 const scrollToBottomOpacity = computed(() => {
     // DOM height can grow before the virtualizer's measurement catches up.
     // Its bottom state remains authoritative while following that growth.
@@ -1176,11 +1219,6 @@ const scrollToBottomOpacity = computed(() => {
 
 function scrollToBottom() {
     scroller.value?.scrollToBottom?.({ smooth: disclosureMotionDuration() > 0 });
-}
-
-function onScrollState(s: { atBottom: boolean; stick: boolean }) {
-    atBottom.value = s.atBottom;
-    stick.value = s.stick;
 }
 
 function onScroll(payload: {
@@ -1197,16 +1235,6 @@ function onScroll(payload: {
     distanceFromBottom.value =
         payload.scrollHeight - payload.scrollTop - payload.clientHeight;
     isScrollable.value = payload.scrollHeight > payload.clientHeight;
-
-    // Simple stick logic: if we are at bottom, we stick. If user scrolls up, we unstick.
-    if (payload.isAtBottom) {
-        stick.value = true;
-    } else {
-        stick.value = false;
-    }
-
-    // We can emit scroll state if parent needs it, but here we ARE the parent.
-    // Logic that depended on 'scroll-state' event can now use local refs directly.
 }
 
 function captureViewState() {
@@ -1256,6 +1284,7 @@ async function restoreViewState(saved?: ReturnType<typeof captureViewState>) {
         scroller.value?.scrollToBottom?.({ smooth: false });
         return;
     }
+    historyNavigation.value = true;
     if (scroller.value?.restoreScrollState) {
         await scroller.value.restoreScrollState({
             version: 1,
@@ -1429,11 +1458,10 @@ onBeforeUnmount(() => {
 });
 
 const tabSendTokens = new Map<string, object>();
-// First-turn admission may bind a new route before the durable message paints.
-const firstSend = shallowRef<{ token: object; ownsView: () => boolean }>();
 
 function onSend(payload: ChatInputSendPayload) {
-    if (loading.value || retryPending.value || revisionPending.value || compaction.active.value || firstSend.value?.ownsView()) return;
+    if (loading.value || retryPending.value || revisionPending.value || compaction.active.value ||
+        visibleSubmission.value && !visibleSubmission.value.finished) return;
     model.value = appendModelVariant(stripLegacyThinkingSuffix(payload.model || model.value), payload.modelVariant ?? 'off');
     const attachments = payload.attachments?.length
         ? payload.attachments
@@ -1485,16 +1513,41 @@ function onSend(payload: ChatInputSendPayload) {
     const activeChat = chat.value;
     if (!activeChat) return;
     const originTabId = props.tabId;
-    const originWorkspace = getWorkspaceGeneration();
+    const originThreadId = activeChat.threadId.value;
+    const originWorkspace = delegatedWorkspaceGeneration.value;
+    const originRebind = paneRebindRevision;
     const sendToken = {};
-    const ownsSendMotion = () => props.tabId === originTabId && getWorkspaceGeneration() === originWorkspace &&
-        (!currentThreadId.value || currentThreadId.value === activeChat.threadId.value);
+    const ownsView = () => props.tabId === originTabId && delegatedWorkspaceGeneration.value === originWorkspace &&
+        paneRebindRevision === originRebind && (!originThreadId || originThreadId === activeChat.threadId.value);
+    const ownsSendMotion = () => viewActive.value && ownsView();
     if (originTabId) tabSendTokens.set(originTabId, sendToken);
-    if (!activeChat.threadId.value) {
-        newThreadOriginTabId = originTabId;
-        firstSend.value = { token: sendToken, ownsView: ownsSendMotion };
+    if (!originThreadId) newThreadOriginTabId = originTabId;
+    const messageId = payload.inspectLossyRequest ? undefined : newId();
+    if (messageId) {
+        submission.value = {
+            token: sendToken,
+            message: ensureUiMessage({
+                id: messageId,
+                role: 'user',
+                content: [payload.text, ...extraTextParts].filter(text => text.trim()).join('\n\n'),
+                data: { attachments: files },
+                file_hashes,
+                pending: true,
+            }),
+            attachmentNames: readyImages.map(image => image.name || 'Attachment'),
+            ownsView,
+            finished: false,
+        };
+        // Set the virtualizer back to following the bottom once, after the
+        // submitted row enters its DOM. Subsequent scrolling is user-owned.
+        void nextTick(() => {
+            if (ownsSendMotion() && submission.value?.token === sendToken) {
+                scroller.value?.scrollToBottom?.({ smooth: false });
+            }
+        });
     }
-    const result = activeChat.send({
+    const request = {
+        [COMPOSER_MESSAGE_ID]: messageId,
         editorDoc: payload.editorDoc,
         content: payload.text,
         model: payload.model || model.value,
@@ -1507,10 +1560,8 @@ function onSend(payload: ChatInputSendPayload) {
         context_hashes,
         inspectLossyRequest: payload.inspectLossyRequest,
         lossyConfirmation: payload.lossyConfirmation,
-        onUserPersisted: (id) => {
-            if (ownsSendMotion()) animateMessages([id]);
-        },
-    });
+    };
+    const result = activeChat.send(request);
     const acceptance = waitForDurableSendAcceptance(activeChat, result);
     payload.registerResult(result, acceptance);
     void acceptance.then((accepted) => {
@@ -1522,18 +1573,28 @@ function onSend(payload: ChatInputSendPayload) {
     }, () => {
         // The send result and composer own error handling.
     });
-    const finishTabSend = () => {
-        if (firstSend.value?.token === sendToken) firstSend.value = undefined;
+    const finishTabSend = (outcome?: SendResult) => {
+        const sent = submission.value;
+        if (sent?.token === sendToken) {
+            const rendererLoad = messageRendererLoad.value;
+            if (outcome && hasDurableSendAcceptance(outcome) && rendererLoad && !readyMessageRenderer.value) {
+                submission.value = { ...sent, finished: true };
+                void rendererLoad.then(() => {
+                    if (submission.value?.token === sendToken) submission.value = undefined;
+                });
+            } else submission.value = undefined;
+        }
+        if (!activeChat.threadId.value && ownsView()) newThreadOriginTabId = undefined;
         if (!originTabId || tabSendTokens.get(originTabId) !== sendToken) return;
         tabSendTokens.delete(originTabId);
         if (props.tabId !== originTabId) emit('tab-status', 'idle', originTabId);
     };
     void result
-        .then(() => {
-            finishTabSend();
+        .then((outcome) => {
+            finishTabSend(outcome);
             // Ensure layout is stable after sending (input shrink + new message)
-            nextTick(() => scroller.value?.refreshMeasurements?.());
-        }, finishTabSend);
+            if (ownsSendMotion()) void nextTick(() => scroller.value?.refreshMeasurements?.());
+        }, () => finishTabSend());
 }
 
 async function refreshAnswerHistory(activeChat: ChatInstance, threadId: string, ownsView: () => boolean) {
@@ -1803,10 +1864,8 @@ const mounted = ref(false);
 const emptyInitialMode = useState('chat-empty-initial-mode', () => emptyTheme.current.value);
 const emptyMode = computed(() => mounted.value ? emptyTheme.current.value : emptyInitialMode.value);
 onMounted(() => { mounted.value = true; });
-const showFirstSendStatus = computed(() => firstSend.value?.ownsView() === true &&
-    (!allMessages.value.length || !mounted.value || Boolean(messageRendererLoad.value && !readyMessageRenderer.value)));
 const emptyAppearance = computed(() => {
-    if (showFirstSendStatus.value || props.threadId || currentThreadId.value || allMessages.value.length || inputLoading.value || streamingActive.value || compaction.active.value) return null;
+    if (props.threadId || currentThreadId.value || allMessages.value.length || inputLoading.value || streamingActive.value || compaction.active.value) return null;
     void emptyTheme.resolversVersion.value;
     return resolveChatEmptyState(emptyTheme.getTheme(emptyTheme.activeTheme.value)?.chatEmptyState, emptyMode.value);
 });
@@ -1876,14 +1935,18 @@ useEventListener(() => (scroller.value as { $el?: HTMLElement } | null)?.$el, 's
 }, { passive: true });
 let scrollRestoreRevision = 0;
 const pendingScrollRestores = new Set<() => void>();
-let revealRestoringScroll: (() => void) | undefined;
+const revealRestoringScroll = shallowRef<() => void>();
 function cancelScrollRestore() {
     scrollRestoreRevision++;
     for (const finish of pendingScrollRestores) finish();
-    revealRestoringScroll?.();
-    revealRestoringScroll = undefined;
+    revealRestoringScroll.value?.();
+    revealRestoringScroll.value = undefined;
 }
-watch([() => props.threadId, () => props.tabId, scrollContentKey], () => { keptViewRestored = false; cancelScrollRestore(); }, { flush: 'sync' });
+watch([() => props.threadId, () => props.tabId, scrollContentKey], () => {
+    historyNavigation.value = false;
+    keptViewRestored = false;
+    cancelScrollRestore();
+}, { flush: 'sync' });
 onBeforeUnmount(cancelScrollRestore);
 onDeactivated(() => {
     cancelScrollRestore();
@@ -1897,33 +1960,51 @@ onActivated(async () => {
     hiddenView = null;
     if (!view || view.threadId !== props.threadId || view.tabId !== props.tabId) return;
     keptViewRestored = true;
+    historyNavigation.value = !view.bottom;
     // Hide the list until it is back in place, so the top of the thread does
     // not flash while rows re-measure (activation runs before paint).
     const root = (scroller.value as { $el?: HTMLElement } | null)?.$el;
     if (!root) return;
     const previousVisibility = root.style.visibility;
     const restoringScroller = scroller.value;
-    revealRestoringScroll = () => { root.style.visibility = previousVisibility; };
+    revealRestoringScroll.value = () => { root.style.visibility = previousVisibility; };
     root.style.visibility = 'hidden';
     const isCurrent = () => revision === scrollRestoreRevision
         && props.threadId === view.threadId && props.tabId === view.tabId
         && viewActive.value && root.isConnected && scroller.value === restoringScroller;
     try {
         await nextTick();
+        if (view.bottom) {
+            if (isCurrent()) restoringScroller?.scrollToBottom?.({ smooth: false });
+            return;
+        }
         // Retry until the list is tall enough to hold the position (≤ ~0.5s).
-        // Unchanged messages put the bottom at the same offset as before.
         for (let attempt = 0; attempt < 30 && isCurrent(); attempt++) {
             root.scrollTop = view.top;
             if (Math.abs(root.scrollTop - view.top) < 2) break;
             await new Promise(resolve => setTimeout(resolve, 16));
         }
-        if (isCurrent() && view.bottom) scroller.value?.scrollToBottom?.({ smooth: false });
     } finally {
         if (revision === scrollRestoreRevision) cancelScrollRestore();
     }
 });
 
-defineExpose({ captureViewState, restoreViewState, scrollToMessage, compactThread,
+// The virtualizer can mount with only the first row while it measures a new
+// list. Keep the drawer covering that frame when opening at the latest turn.
+const lastRowElement = shallowRef<HTMLElement | null>(null);
+function setLastRowElement(element: Element | ComponentPublicInstance | null) {
+    lastRowElement.value = element instanceof HTMLElement ? element : null;
+}
+const visibleThreadId = computed(() => {
+    if (!mounted.value || !viewActive.value || paneRebinding.value || revealRestoringScroll.value) return undefined;
+    const threadId = props.threadId ?? '';
+    if ((currentThreadId.value ?? '') !== threadId || (!scroller.value && !emptyAppearance.value)) return undefined;
+    const lastMessage = allMessages.value.at(-1);
+    if (lastMessage && !historyNavigation.value && lastRowElement.value?.dataset.msgId !== lastMessage.id) return undefined;
+    return threadId;
+});
+
+defineExpose({ visibleThreadId, captureViewState, restoreViewState, scrollToMessage, compactThread,
     captureDraft: () => cardComposer.value?.captureDraft?.(),
 });
 </script>
@@ -1939,6 +2020,30 @@ html[data-or3-tab-restore] .chat-container--empty > * { visibility: hidden; }
     display: grid;
     place-items: center;
     color: var(--md-on-surface-variant);
+}
+/* Patterned themes keep their backdrop visible through the message fade.
+   The blank theme draws this transition on its floating composer. */
+@media (width < 768px) {
+    html:not([data-theme='blank']) .chat-message-list {
+        mask-image: linear-gradient(to bottom, black calc(100% - var(--composer-height) - 12px),
+            transparent calc(100% - var(--composer-height)));
+    }
+}
+/* A soft, blurred surface ring keeps the control readable over message text,
+   including translucent theme buttons. */
+.chat-scroll-to-bottom-backdrop {
+    padding: 4px;
+    border-radius: 9999px;
+    background: color-mix(in srgb, var(--md-surface) 72%, transparent);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+}
+@media (prefers-reduced-transparency: reduce) {
+    .chat-scroll-to-bottom-backdrop {
+        background: var(--md-surface);
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+    }
 }
 /* Host layout must load even when a theme replaces ChatEmptyState. */
 .chat-container--empty .chat-empty-background {

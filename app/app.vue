@@ -5,6 +5,8 @@
         :tooltip="{ ignoreNonKeyboardFocus: true }"
     >
         <UTheme :props="componentDefaults">
+            <!-- Shown by main.css only until mount or a saved tab restores. -->
+            <div class="or3-boot-progress" role="progressbar" aria-label="Loading workspace" />
             <ClientOnly><component :is="billingBanner" v-if="billingBanner" /></ClientOnly>
             <!-- Register the PWA web manifest on all pages -->
             <VitePwaManifest />
@@ -92,6 +94,7 @@ onMounted(() => {
     const g = globalThis as typeof globalThis & {
         __OR3_APP_INIT_FIRED__?: boolean;
     };
+    document.documentElement.setAttribute('data-or3-booted', '');
     if (g.__OR3_APP_INIT_FIRED__) return;
     g.__OR3_APP_INIT_FIRED__ = true;
     const hooks = nuxtApp.$hooks;

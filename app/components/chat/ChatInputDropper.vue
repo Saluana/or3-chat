@@ -8,6 +8,7 @@
                 ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20'
                 : 'hover:border-(--md-primary) focus-within:border-(--md-primary) dark:focus-within:border-gray-600',
             loading ? 'opacity-90 pointer-events-auto' : '',
+            { 'chat-input-main--multiline': editorMultiline },
             mainContainerProps?.class || '',
         ]"
         :data-theme-target="mainContainerProps?.['data-theme-target']"
@@ -70,8 +71,11 @@
             <!-- Main Input Area -->
             <div class="relative">
                 <div
+                    ref="editorContainer"
                     class="chat-input-editor-container w-full overflow-y-auto wrap-anywhere min-h-4 md:min-h-12"
                     :class="editorProps?.class || ''"
+                    :data-overflow-top="editorOverflowTop || undefined"
+                    @scroll.passive="updateEditorOverflow"
                     :data-theme-target="editorProps?.['data-theme-target']"
                     :data-theme-matches="editorProps?.['data-theme-matches']"
                 >
@@ -1420,6 +1424,37 @@ const autoResize = async () => {
             Math.min(textareaRef.value.scrollHeight, 384) + 'px';
     }
 };
+
+// Multiline drafts get the full composer width; the layout returns to one
+// line only once the draft is cleared, so wrapping cannot flip it back and forth.
+const editorContainer = ref<HTMLElement | null>(null);
+const editorMultiline = ref(false);
+const editorOverflowTop = ref(false);
+function updateEditorOverflow() {
+    editorOverflowTop.value = (editorContainer.value?.scrollTop ?? 0) > 1;
+}
+function updateEditorMultiline() {
+    const ed = editor.value;
+    const dom = ed && !ed.isDestroyed ? ed.view.dom as HTMLElement : null;
+    if (!dom?.isConnected || ed!.isEmpty) {
+        editorMultiline.value = false;
+    } else if (!editorMultiline.value) {
+        const lineHeight = Number.parseFloat(getComputedStyle(dom).lineHeight) || 24;
+        editorMultiline.value = dom.scrollHeight > lineHeight * 1.6;
+    }
+    updateEditorOverflow();
+}
+let editorResizeObserver: ResizeObserver | undefined;
+watch(editor, async (ed) => {
+    editorResizeObserver?.disconnect();
+    await nextTick();
+    if (!ed || ed !== editor.value || ed.isDestroyed || typeof ResizeObserver === 'undefined') return;
+    editorResizeObserver ??= new ResizeObserver(updateEditorMultiline);
+    editorResizeObserver.observe(ed.view.dom);
+    updateEditorMultiline();
+});
+watch(promptText, (text) => { if (!text) updateEditorMultiline(); });
+onBeforeUnmount(() => editorResizeObserver?.disconnect());
 
 const handlePromptInput = () => {
     emit('prompt-change', promptText.value);
