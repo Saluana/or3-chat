@@ -619,7 +619,6 @@ const totalHunkCount = computed(() => props.proposal?.hunks?.length ?? pendingHu
 const acceptedHunkCount = computed(() =>
     (props.proposal?.hunks ?? []).filter((hunk) => hunk.status === 'accepted').length,
 );
-const agentStatus = computed(() => props.agentStatus ?? '');
 const accepting = computed(() => Boolean(props.accepting));
 const activeHunk = computed(() =>
     pendingHunks.value.find((hunk) => hunk.id === props.focusedHunkId) ?? pendingHunks.value[0] ?? null,
