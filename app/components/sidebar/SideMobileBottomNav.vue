@@ -37,7 +37,7 @@
         <!-- Create (center, prominent) -->
         <UPopover
             v-model:open="createOpen"
-            :reference="createFab"
+            :reference="createFab ?? undefined"
             :content="{ side: 'top', align: 'center', sideOffset: 5 }"
             :arrow="{ width: 14, height: 7, rounded: false }"
             :ui="{ arrow: 'mobile-nav-create-arrow stroke-[var(--md-border-color)]' }"
