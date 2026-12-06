@@ -394,6 +394,15 @@ test.describe('local document recovery faults', () => {
         const workers: string[] = [];
         page.on('pageerror', error => errors.push(error.message));
         page.on('worker', worker => workers.push(worker.url()));
+        if (control === 'dock') {
+            await page.addInitScript(() => {
+                localStorage.setItem('activeTheme', 'blank');
+                localStorage.setItem('theme', 'dark');
+            });
+            await page.reload();
+            await expect(page.locator('html')).toHaveClass(/\bdark\b/);
+            await expect(page.locator('html')).toHaveAttribute('data-theme', 'blank');
+        }
         const scripts = recoveryScripts.get(page) ?? [];
         const sessionsURL = scripts.find(url => /\/useDocumentEditorSessions\.ts(?:\?|$)/.test(url));
         const revisionsURL = scripts.find(url => /\/document-revisions\.ts(?:\?|$)/.test(url));
@@ -427,6 +436,30 @@ test.describe('local document recovery faults', () => {
             return parseFloat(heading.fontSize) > parseFloat(paragraph.fontSize)
                 && Number(strong.fontWeight) > Number(paragraph.fontWeight);
         })).toBe(true);
+        if (control === 'dock') {
+            const ratios = await page.locator('.document-ai-hunk-pane').evaluateAll(panes => {
+                const canvas = document.createElement('canvas');
+                canvas.width = canvas.height = 1;
+                const ctx = canvas.getContext('2d')!;
+                const luminance = (value: string) => {
+                    ctx.clearRect(0, 0, 1, 1);
+                    ctx.fillStyle = value;
+                    ctx.fillRect(0, 0, 1, 1);
+                    const [r = 0, g = 0, b = 0] = Array.from(ctx.getImageData(0, 0, 1, 1).data)
+                        .map(n => n / 255)
+                        .map(n => n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4);
+                    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                };
+                return panes.flatMap(pane => {
+                    const background = luminance(getComputedStyle(pane).backgroundColor);
+                    return Array.from(pane.querySelectorAll('.document-ai-hunk-pane-label, .document-ai-hunk-pane-text h2'))
+                        .map(text => luminance(getComputedStyle(text).color))
+                        .map(foreground => (Math.max(background, foreground) + 0.05) / (Math.min(background, foreground) + 0.05));
+                });
+            });
+            expect(ratios).toHaveLength(4);
+            for (const ratio of ratios) expect(ratio).toBeGreaterThanOrEqual(4.5);
+        }
         await page.screenshot({ path: info.outputPath('formatted-review.png'), animations: 'disabled' });
         if (control === 'inline') {
             // A transport-only failure uses the loaded codec automatically,
@@ -446,6 +479,25 @@ test.describe('local document recovery faults', () => {
             });
         }
         if (control === 'dock') {
+            const desktopViewport = page.viewportSize()!;
+            for (const width of [320, 390]) {
+                await page.setViewportSize({ width, height: 844 });
+                const card = page.locator('.document-ai-composer.reviewing');
+                const heading = card.getByText('Review changes', { exact: true });
+                const box = (await card.boundingBox())!;
+                const titleBox = (await heading.boundingBox())!;
+                expect(titleBox.x - box.x).toBeGreaterThanOrEqual(14);
+                const row = card.locator('.review-bar-decisions');
+                for (const label of ['Reject', 'Accept', 'Accept all']) {
+                    const button = row.getByRole('button', { name: label, exact: true });
+                    await expect(button).toBeInViewport({ ratio: 1 });
+                    const bounds = (await button.boundingBox())!;
+                    expect(bounds.x + bounds.width).toBeLessThanOrEqual(box.x + box.width - 14);
+                    expect(bounds.y + bounds.height).toBeLessThanOrEqual(box.y + box.height - 12);
+                }
+            }
+            await page.screenshot({ path: info.outputPath('review-card-phone.png'), animations: 'disabled' });
+            await page.setViewportSize(desktopViewport);
             // A rejected checkpoint must leave the proposal retryable without
             // mutating the body or leaking the button handler's rejection.
             await page.evaluate(() => {
@@ -583,6 +635,58 @@ test.describe('local document recovery faults', () => {
         expect(requests, 'Shift+Enter adds a line instead of sending').toBe(0);
         await page.keyboard.press('Enter');
         await expect.poll(() => requests).toBe(1);
+    });
+
+    test('document AI centers its working status above the input and stops pulsing on cancel', async ({ page }, info) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        const keyURL = recoveryScripts.get(page)?.find(url => /\/useUserApiKey\.ts(?:\?|$)/.test(url));
+        expect(keyURL).toBeTruthy();
+        await page.evaluate(async url => {
+            const { useUserApiKey } = await import(url!);
+            useUserApiKey().setKey('synthetic-document-ai-status-key');
+        }, keyURL);
+        let release!: () => void;
+        const hold = new Promise<void>(resolve => { release = resolve; });
+        await page.route('**/api/openrouter/stream', async route => {
+            await hold;
+            await route.abort().catch(() => {});
+        });
+        const body = page.locator('.document-content');
+        const prompt = page.getByRole('textbox', { name: 'Document AI prompt' });
+        const composer = page.getByLabel('Document AI', { exact: true });
+        const status = page.locator('.document-ai-status-pill');
+        const stop = page.getByRole('button', { name: 'Stop AI', exact: true });
+        try {
+            await prompt.fill('Make the document clearer.');
+            const before = (await composer.boundingBox())!;
+            await page.getByRole('button', { name: 'Send to document AI', exact: true }).click();
+            await expect(status).toBeVisible();
+            await expect(stop).toBeVisible();
+            await expect(body).toHaveCSS('animation-name', /^document-ai-content-pulse/);
+            await expect.poll(() => body.evaluate(el => Number(getComputedStyle(el).opacity))).toBeLessThan(0.98);
+            const assertLayout = async () => {
+                const badge = (await status.boundingBox())!;
+                const box = (await composer.boundingBox())!;
+                expect(badge.y + badge.height).toBeLessThan(box.y);
+                expect(Math.abs(badge.x + badge.width / 2 - (box.x + box.width / 2))).toBeLessThan(2);
+                return box;
+            };
+            const mobileBox = await assertLayout();
+            expect(Math.abs(mobileBox.height - before.height)).toBeLessThan(2);
+            await page.screenshot({ path: info.outputPath('document-ai-working-phone.png') });
+            await page.setViewportSize({ width: 1280, height: 900 });
+            await assertLayout();
+            await page.emulateMedia({ reducedMotion: 'reduce' });
+            await expect(body).toHaveCSS('animation-name', 'none');
+            await expect(status.locator('.document-ai-status-spinner')).toHaveCSS('animation-name', 'none');
+            await expect(status).toBeVisible();
+            await stop.click();
+            await expect(status).toBeHidden();
+            await expect(stop).toBeHidden();
+            await expect(page.getByRole('textbox', { name: 'Document body' })).toHaveAttribute('contenteditable', 'true');
+        } finally {
+            release();
+        }
     });
 
     test('document AI keeps an interrupted prompt, retries online, and accepts existing edits offline', async ({ context, page }, info) => {
@@ -894,22 +998,76 @@ test('document quick action edits persist after leaving the fields and reloading
     await page.goto('/__or3-document-journey-test');
     await expect(page.getByRole('textbox', { name: 'Document body' })).toBeVisible();
     await page.getByRole('button', { name: 'Document AI settings', exact: true }).click();
+    await page.getByRole('button', { name: 'Quick actions', exact: true }).click();
     await page.getByRole('button', { name: 'Add action', exact: true }).click();
     await page.getByRole('textbox', { name: 'Quick action label', exact: true }).fill('Journey quick action');
     await page.getByRole('textbox', { name: 'Quick action label', exact: true }).press('Tab');
     await page.getByRole('textbox', { name: 'Quick action prompt', exact: true }).fill('Preserve the scratch section and summarize it.');
-    await page.getByRole('textbox', { name: 'Quick action prompt', exact: true }).press('Tab');
     await page.getByRole('button', { name: 'Done', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Edit Journey quick action', exact: true })).toBeVisible();
     await page.reload();
     await expect(page.getByRole('textbox', { name: 'Document body' })).toBeVisible();
     await page.getByRole('button', { name: 'Document AI settings', exact: true }).click();
+    await page.getByRole('button', { name: 'Quick actions', exact: true }).click();
     await page.getByRole('button', { name: 'Edit Journey quick action', exact: true }).click();
     await expect(page.getByRole('textbox', { name: 'Quick action label', exact: true })).toHaveValue('Journey quick action');
     await expect(page.getByRole('textbox', { name: 'Quick action prompt', exact: true })).toHaveValue('Preserve the scratch section and summarize it.');
     const path = info.outputPath('quick-action-reloaded.png');
     await page.screenshot({ path, animations: 'disabled' });
     await info.attach('quick-action-reloaded', { path, contentType: 'image/png' });
+});
+
+test('document AI settings share the model picker and keep the phone sheet stable', async ({ page }, info) => {
+    await page.addInitScript(() => {
+        const model = (id: string, name: string, supported_parameters: string[]) => ({
+            id, canonical_slug: id, name, description: name, context_length: 32000, created: 1,
+            default_parameters: null, per_request_limits: {}, supported_voices: null, endpoints: ['/api/v1/chat/completions'],
+            links: {}, supported_parameters, top_provider: { context_length: 32000, max_completion_tokens: 8192, is_moderated: false },
+            architecture: { modality: 'text->text', input_modalities: ['text'], output_modalities: ['text'] },
+            pricing: { prompt: '0', completion: '0' },
+        });
+        localStorage.setItem('openrouter_model_catalog_v1', JSON.stringify({ fetchedAt: Date.now(), data: [
+            model('fixture/document-tools', 'Document Tools Fixture', ['tools']),
+            model('fixture/no-tools', 'No Tools Fixture', []),
+        ] }));
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/__or3-document-journey-test');
+    await expect(page.getByRole('textbox', { name: 'Document body' })).toBeVisible();
+    const trigger = page.getByRole('button', { name: 'Document AI settings', exact: true });
+    const settings = page.getByRole('dialog', { name: 'Document AI settings', exact: true });
+    await trigger.click();
+    await expect(settings).toBeVisible();
+    const startingHeight = (await settings.boundingBox())!.height;
+    await page.screenshot({ path: info.outputPath('document-settings-mobile.png'), animations: 'disabled' });
+    await settings.getByRole('button', { name: 'Document AI model', exact: true }).click();
+    const modelSearch = settings.getByRole('textbox', { name: 'Search models', exact: true });
+    await expect(modelSearch).toBeVisible();
+    await expect(modelSearch).not.toBeFocused();
+    await expect(settings.getByRole('button', { name: /No Tools Fixture/ })).toHaveCount(0);
+    await modelSearch.fill('Document Tools');
+    await settings.getByRole('button', { name: /Document Tools Fixture/ }).first().click();
+    await page.screenshot({ path: info.outputPath('document-models-mobile.png'), animations: 'disabled' });
+    await settings.getByRole('button', { name: /^Switch to Document Tools Fixture/ }).click();
+    await expect(settings.getByRole('button', { name: 'Document AI model', exact: true })).toContainText('Document Tools Fixture');
+    await settings.getByRole('button', { name: 'Instructions', exact: true }).click();
+    const instructions = settings.getByRole('textbox', { name: 'Document AI system instruction', exact: true });
+    await expect(instructions).toBeVisible();
+    expect((await settings.boundingBox())?.height).toBeCloseTo(startingHeight, 0);
+    await instructions.fill('Keep document settings separate.');
+    await settings.getByRole('button', { name: 'Back to Document AI settings', exact: true }).click();
+    await settings.getByRole('button', { name: 'Instructions', exact: true }).click();
+    await expect(instructions).toHaveValue('Keep document settings separate.');
+    await settings.getByRole('button', { name: 'Close Document AI settings', exact: true }).click();
+    await page.reload();
+    await expect(page.getByRole('textbox', { name: 'Document body' })).toBeVisible();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await trigger.click();
+    await expect(settings.getByRole('button', { name: 'Document AI model', exact: true })).toContainText('Document Tools Fixture');
+    await page.screenshot({ path: info.outputPath('document-settings-desktop.png'), animations: 'disabled' });
+    await settings.getByRole('button', { name: 'Document AI model', exact: true }).click();
+    await settings.getByRole('button', { name: 'Inherit chat default', exact: true }).click();
+    await expect(settings.getByRole('button', { name: 'Document AI model', exact: true })).toContainText('Inherit chat default');
 });
 
 test('outline navigation positions headings below the toolbar in the document viewport', async ({ page }, info) => {
@@ -993,6 +1151,11 @@ for (const theme of ['blank', 'retro', 'cyberpunk']) {
         await expect(dialog).toBeVisible();
         for (const size of [{ width: 320, height: 568 }, { width: 390, height: 320 }, { width: 844, height: 390 }, { width: 1440, height: 900 }]) {
             await page.setViewportSize(size);
+            if (size.width === 844) {
+                await expect(dialog).toBeHidden();
+                await settings.click();
+                await expect(dialog).toBeVisible();
+            }
             const path = info.outputPath(`modal-${theme}-light-${size.width}x${size.height}-document-settings.png`);
             await page.screenshot({ path, animations: 'disabled', scale: 'css' });
             await info.attach('document-settings', { path, contentType: 'image/png' });
@@ -1003,6 +1166,9 @@ for (const theme of ['blank', 'retro', 'cyberpunk']) {
             await expect(dialog.getByRole('button', { name: 'Close Document AI settings', exact: true })).toBeInViewport({ ratio: 1 });
         }
         await page.setViewportSize({ width: 390, height: 320 });
+        await expect(dialog).toBeHidden();
+        await settings.click();
+        await expect(dialog).toBeVisible();
         for (let i = 0; i < 24; i++) {
             await page.keyboard.press('Tab');
             await expect.poll(() => dialog.evaluate(e => {

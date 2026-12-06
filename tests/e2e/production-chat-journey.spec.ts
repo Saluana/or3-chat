@@ -1046,7 +1046,7 @@ test('project chat uploads become sources automatically without duplicate bindin
     await info.attach('automatic-project-attachments', { path: shot, contentType: 'image/png' });
 });
 
-for (const mode of ['native', 'reader-fails', 'both-reads-fail'] as const) {
+for (const mode of ['native', 'picker-file-expires', 'reader-fails', 'both-reads-fail'] as const) {
     test(`composer PNG send: ${mode}`, { tag: '@workspace-recovery' }, async ({ page }, info) => {
         test.setTimeout(90_000);
         await page.context().route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1'
@@ -1062,10 +1062,12 @@ for (const mode of ['native', 'reader-fails', 'both-reads-fail'] as const) {
         await expect(input).toBeVisible({ timeout: 45_000 });
         const send = pane.getByRole('button', { name: 'Send message', exact: true });
         let releaseCatalog: (() => void) | undefined;
-        if (hookModule) {
+        if (hookModule || mode === 'picker-file-expires') {
             await input.fill('Start the conversation.');
-            await input.press('Enter');
+            await send.click();
             await expect(page.getByText('Hello from deterministic stream.', { exact: true })).toBeVisible();
+        }
+        if (hookModule) {
             await page.getByRole('button', { name: 'New split', exact: true }).click();
             await expect(page.locator('.chat-container-root:visible')).toHaveCount(2);
             // Keep cataloging pending after the PNG bytes have been saved.
@@ -1098,7 +1100,7 @@ for (const mode of ['native', 'reader-fails', 'both-reads-fail'] as const) {
             const db = getDb();
             const meta = await db.file_meta.filter(row => row.name === name && !row.deleted).first();
             return meta ? Boolean(await db.file_blobs.get(meta.hash)) : false;
-        }, { url: dbUrl, name: fixturePng.name })).toBe(true);
+        }, { url: dbUrl, name: fixturePng.name }), { timeout: 20_000 }).toBe(true);
         if (releaseCatalog) {
             try {
                 await expect(send).toBeDisabled();
@@ -1108,8 +1110,9 @@ for (const mode of ['native', 'reader-fails', 'both-reads-fail'] as const) {
             }
         }
 
-        // Fault only the send-time read of the selected PNG. Intake, the blob
-        // store, and the deterministic provider still run their usual paths.
+        // Fault only the send-time read. The picker-expiry case simulates
+        // an OS-backed File losing its source after attachment intake, while
+        // a byte-backed Blob remains readable.
         const requests: unknown[] = [];
         let releaseReply!: () => void;
         const replyGate = new Promise<void>(resolve => { releaseReply = resolve; });
@@ -1118,7 +1121,8 @@ for (const mode of ['native', 'reader-fails', 'both-reads-fail'] as const) {
             await replyGate;
         });
         await page.evaluate(({ mode, size }) => {
-            const isFixture = (blob: Blob) => blob.type === 'image/png' && blob.size === size;
+            const isFixture = (blob: Blob) => blob.type === 'image/png' && blob.size === size
+                && (mode !== 'picker-file-expires' || blob instanceof File);
             const fetch = window.fetch.bind(window);
             window.fetch = async (input, init) => {
                 const url = input instanceof Request ? input.url : String(input);
@@ -1137,7 +1141,7 @@ for (const mode of ['native', 'reader-fails', 'both-reads-fail'] as const) {
                 failedReaders.add(blob);
                 queueMicrotask(() => this.dispatchEvent(new ProgressEvent('error')));
             };
-            if (mode === 'both-reads-fail') {
+            if (mode === 'both-reads-fail' || mode === 'picker-file-expires') {
                 const arrayBuffer = Blob.prototype.arrayBuffer;
                 Blob.prototype.arrayBuffer = function () {
                     if (!failedReaders.has(this)) return arrayBuffer.call(this);
@@ -1163,7 +1167,7 @@ for (const mode of ['native', 'reader-fails', 'both-reads-fail'] as const) {
             } finally {
                 releaseReply();
             }
-            await expect(page.getByText('Hello from deterministic stream.', { exact: true })).toHaveCount(mode === 'native' ? 2 : 1);
+            await expect(page.getByText('Hello from deterministic stream.', { exact: true })).toHaveCount(mode === 'native' || mode === 'picker-file-expires' ? 2 : 1);
             expect(requests).toHaveLength(1);
             expect(requests[0]).toMatchObject({
                 messages: expect.arrayContaining([{
@@ -1183,6 +1187,57 @@ for (const mode of ['native', 'reader-fails', 'both-reads-fail'] as const) {
             await expect(card).toHaveCount(0);
         }
         await info.attach('png-send', { contentType: 'application/json', body: JSON.stringify({ mode, requests }) });
+    });
+}
+
+for (const resizeFails of [false, true]) {
+    test(`a sent PNG opens its expanded preview (resize failure: ${resizeFails})`, { tag: '@workspace-recovery' }, async ({ page }) => {
+        test.setTimeout(90_000);
+        await page.goto(`${chatPage}?attachment=1&workspace=1`);
+        const pane = page.locator('.chat-container-root:visible').first();
+        const send = pane.getByRole('button', { name: 'Send message', exact: true });
+        const input = pane.getByRole('textbox', { name: 'Message input' });
+        await expect(input).toBeVisible({ timeout: 45_000 });
+        await input.fill('Start the conversation.');
+        await send.click();
+        await expect(page.getByText('Hello from deterministic stream.', { exact: true })).toHaveCount(1);
+
+        const base64 = await page.evaluate(() => {
+            const canvas = document.createElement('canvas');
+            canvas.width = 1200;
+            canvas.height = 900;
+            const context = canvas.getContext('2d')!;
+            context.fillStyle = '#946f67';
+            context.fillRect(0, 0, canvas.width, canvas.height);
+            context.fillStyle = '#b3c6aa';
+            context.fillRect(100, 50, 500, 400);
+            return canvas.toDataURL('image/png').split(',')[1]!;
+        });
+        const chooser = page.waitForEvent('filechooser');
+        await pane.getByRole('button', { name: 'Add attachments', exact: true }).click();
+        await (await chooser).setFiles({ name: 'expand-preview.png', mimeType: 'image/png', buffer: Buffer.from(base64, 'base64') });
+        await input.fill('Describe the attached image.');
+        await send.click({ timeout: 20_000 });
+        await expect(page.getByText('Hello from deterministic stream.', { exact: true })).toHaveCount(2);
+        const card = pane.getByRole('button', { name: 'View attachment 1' });
+        await expect.poll(() => card.locator('img').evaluateAll(images =>
+            images.some(image => (image as HTMLImageElement).naturalWidth > 0))).toBe(true);
+
+        if (resizeFails) await page.evaluate(() => {
+            // Fail only the resized gallery image, not the real stored PNG or
+            // the already working small thumbnail.
+            const real = OffscreenCanvas.prototype.convertToBlob;
+            OffscreenCanvas.prototype.convertToBlob = function (options) {
+                if (this.width !== 480) return real.call(this, options);
+                return Promise.resolve(new Blob([
+                    new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]),
+                ], { type: 'image/png' }));
+            };
+        });
+        await card.click();
+        const image = pane.locator('.message-attachment-image');
+        await expect.poll(() => image.evaluateAll(images =>
+            (images[0] as HTMLImageElement | undefined)?.naturalWidth || 0)).toBeGreaterThanOrEqual(resizeFails ? 1200 : 480);
     });
 }
 
@@ -2231,15 +2286,18 @@ for (const prompt of ['journey:workspace-find', 'journey:workspace-create', 'jou
     });
 }
 
-test('regular text upload keeps the chat draft and saves a reusable file reference', async ({ page }, info) => {
+for (const fixture of [
+    { name: 'chat-reference.md', mimeType: 'text/markdown', text: 'Reusable saffron upload marker.' },
+    { name: 'counts.csv', mimeType: 'text/csv', text: 'item,count\nbricks,38\nmulch,15\n' },
+]) test(`regular text upload (${fixture.name}) keeps the chat draft and saves a reusable file reference`, async ({ page }, info) => {
     await openChat(page);
     const input = page.getByRole('textbox', { name: 'Message input' });
     await input.fill('Keep my draft');
     const chooser = page.waitForEvent('filechooser');
     await page.getByRole('button', { name: 'Add attachments', exact: true }).click();
-    await (await chooser).setFiles({ name: 'chat-reference.md', mimeType: 'text/markdown', buffer: Buffer.from('Reusable saffron upload marker.') });
+    await (await chooser).setFiles({ name: fixture.name, mimeType: fixture.mimeType, buffer: Buffer.from(fixture.text) });
     await expect(input).toContainText('Keep my draft');
-    await expect(input).toContainText('chat-reference.md');
+    await expect(input).toContainText(fixture.name);
     await expect(page.locator('.cm-text-user')).toHaveCount(0);
     const path = info.outputPath('text-upload-reference.png');
     await page.screenshot({ path, animations: 'disabled' });

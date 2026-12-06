@@ -24,7 +24,7 @@ import {
 import { err, reportError } from '~/utils/errors';
 import { getActiveStorageProvider } from './provider-registry';
 import type { ObjectStorageProvider } from './types';
-import { cacheDownloadedFile, cleanupFileCache, markUploadedFileCached, touchFileCache } from './file-cache';
+import { cacheDownloadedFile, cleanupFileCache, markUploadedFileCached, usableFileBlob } from './file-cache';
 import { isCloudFileStorageConfigured, isCloudFileStorageEnabled, loadFilePolicy } from './file-policy';
 import type { FilePolicy } from '~~/shared/storage/file-policy';
 import { withStorageDeadline } from './storage-request';
@@ -405,16 +405,23 @@ export class FileTransferQueue {
     ): Promise<Blob | undefined> {
         const db = boundContext?.db ?? this.db;
         const workspaceId = boundContext?.workspaceId ?? this.workspaceId;
-        const capturedContext = workspaceId ? { workspaceId, db } : undefined;
+        const capturedContext = workspaceId ? { workspaceId, db, scopeGeneration: this.scopeGeneration } : undefined;
         const existing = await db.file_blobs.get(hash);
         if (capturedContext) this.assertBoundContext(capturedContext);
-        if (existing?.blob) {
-            await touchFileCache(db, hash);
-            if (capturedContext) this.assertBoundContext(capturedContext);
-            return existing.blob;
-        }
-        if (!workspaceId) return undefined;
+        const local = await usableFileBlob(existing);
         if (capturedContext) this.assertBoundContext(capturedContext);
+        if (local) return local;
+        if (!capturedContext || !workspaceId) return undefined;
+        if (existing?.blob && existing.cache_accessed_at) {
+            // Do not serve or delete an unreadable cached copy. Reuse the same
+            // authorized and hash-verified download path as non-admitted originals.
+            const now = nowSec();
+            return this.readFreshDownload({
+                id: createRuntimeUuid(), hash, workspace_id: workspaceId, direction: 'download',
+                state: 'queued', created_at: now, updated_at: now,
+                attempts: 0, bytes_total: 0, bytes_done: 0,
+            }, capturedContext);
+        }
         const transfer = await this.enqueue(hash, 'download', {
             workspaceId,
             db,
@@ -443,16 +450,29 @@ export class FileTransferQueue {
         if (transient) return transient;
         const row = await db.file_blobs.get(hash);
         if (capturedContext) this.assertBoundContext(capturedContext);
-        if (row?.blob) return row.blob;
+        const stored = await usableFileBlob(row);
+        this.assertBoundContext(capturedContext);
+        if (stored) return stored;
         // Cache admission may deliberately reject this file. The executing tab's
         // transient bytes are not shared, so retrieve and verify bytes for this caller.
+        return this.readFreshDownload(transfer, capturedContext);
+    }
+
+    private async readFreshDownload(
+        transfer: FileTransfer,
+        context: BoundQueueContext
+    ): Promise<Blob> {
+        this.assertBoundContext(context);
+        const { workspaceId, db } = context;
         const controller = new AbortController();
         const localTransfer = { ...transfer, id: createRuntimeUuid(), lease_token: undefined };
         this.abortControllers.set(localTransfer.id, controller);
         this.running.add(localTransfer.id);
         try {
-            return await withStorageDeadline(signal => this.doDownload(localTransfer, signal,
-                { workspaceId, dbName: db.name, db }), controller.signal, 300_000);
+            const blob = await withStorageDeadline(signal => this.doDownload(localTransfer, signal,
+                { ...context, workspaceId, dbName: db.name, db }), controller.signal, 300_000);
+            this.assertBoundContext(context);
+            return blob;
         } finally {
             this.abortControllers.delete(localTransfer.id);
             this.running.delete(localTransfer.id);
@@ -988,6 +1008,14 @@ export class FileTransferQueue {
             headers: uploadHeaders,
             body: blobRow.blob,
             signal,
+        }).catch((error: unknown) => {
+            // A transport can abort its request without aborting this transfer.
+            // Retry that interruption with backoff instead of marking the original
+            // permanently cancelled. The queue still owns explicit cancellations.
+            if (!signal.aborted && isAbortError(error)) {
+                throw new DOMException('The upload connection was interrupted.', 'NetworkError');
+            }
+            throw error;
         });
         await this.assertTransferActive(transfer, context.db, signal);
 

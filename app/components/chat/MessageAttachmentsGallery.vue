@@ -178,7 +178,7 @@ async function ensure(h: string, owner: object) {
         if (m.name) fileNames[h] = m.name;
     }
     if (
-        !m ||
+        !m || m.deleted ||
         m.kind !== 'image' ||
         !isSupportedRasterMimeType(m.mime_type)
     ) {
@@ -198,7 +198,9 @@ async function ensure(h: string, owner: object) {
         const blob = await getFileBlob(h);
         if (!cacheCurrent()) return null;
         thumbUrlCache.setIntrinsicSize(cacheKey(h), m.width, m.height);
-        return blob ? resizePreview(blob, 480, cacheCurrent, undefined, signal) : blob;
+        if (!blob) return null;
+        const preview = await resizePreview(blob, 480, cacheCurrent, undefined, signal);
+        return { preview, original: blob };
     });
     if (!current()) return;
     if (state) {

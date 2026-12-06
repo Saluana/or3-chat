@@ -201,15 +201,16 @@ export const documentsStyles = selectorStyles({
     },
     '.document-editor-root .document-ai-hunk-pane.is-before': {
         color: 'var(--md-on-surface)',
-        background: 'color-mix(in srgb, #f8e8e8 70%, var(--md-surface))',
-        borderLeftColor: '#c45c5c',
+        background: 'color-mix(in srgb, var(--md-surface) 92%, var(--md-error))',
+        borderLeftColor: 'var(--md-error)',
     },
     '.document-editor-root .document-ai-hunk-pane.is-after': {
         color: 'var(--md-on-surface)',
-        background: 'color-mix(in srgb, #e4f3e8 70%, var(--md-surface))',
-        borderLeftColor: '#2f9d6a',
+        background: 'color-mix(in srgb, var(--md-surface) 92%, var(--md-success, var(--md-primary)))',
+        borderLeftColor: 'var(--md-success, var(--md-primary))',
     },
     '.document-editor-root .document-ai-hunk-pane-mark': {
+        color: 'var(--md-on-surface)',
         marginTop: '0',
         fontSize: '14px',
         fontWeight: '600',
@@ -221,16 +222,11 @@ export const documentsStyles = selectorStyles({
         minWidth: '0',
     },
     '.document-editor-root .document-ai-hunk-pane-label': {
+        color: 'var(--md-on-surface)',
         fontSize: '12px',
         fontWeight: '600',
         letterSpacing: 'normal',
         textTransform: 'none',
-    },
-    '.document-editor-root .document-ai-hunk-pane.is-before .document-ai-hunk-pane-label, .document-editor-root .document-ai-hunk-pane.is-before .document-ai-hunk-pane-mark': {
-        color: '#a54848',
-    },
-    '.document-editor-root .document-ai-hunk-pane.is-after .document-ai-hunk-pane-label, .document-editor-root .document-ai-hunk-pane.is-after .document-ai-hunk-pane-mark': {
-        color: '#1f7a4d',
     },
     '.document-editor-root .document-ai-hunk-pane-text': {
         color: 'var(--md-on-surface)',

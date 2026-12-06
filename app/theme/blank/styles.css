@@ -1624,7 +1624,7 @@ html[data-theme='blank']
      * (ChatInput.vue): 3rem tall, 8px insets, 32px controls whose 44px hit
      * areas come from DocumentAiPanel.css pseudo-elements.
      */
-    html[data-theme="blank"] .document-ai-composer {
+    html[data-theme="blank"] .document-ai-composer:not(.reviewing) {
         padding: 0.375rem 0.5rem !important;
     }
 

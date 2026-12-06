@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { readFile, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 
 async function upload(page: Page, file: { name: string; mimeType: string; buffer: Buffer }): Promise<void> {
     await page.getByTestId('upload-input').setInputFiles(file);
@@ -140,6 +141,41 @@ test.describe('Storage Layer', () => {
         await expect(page.getByTestId('metadata-rows')).toContainText(file.name, { timeout: 30_000 });
         await expect(page.getByTestId('transfer-count')).toHaveText('1');
         await info.attach('attachment-transaction-recovery', { body: JSON.stringify({ fault, abortedBlobCounts: blobs, retryQueued: true }), contentType: 'application/json' });
+    });
+
+    test('Files opens and catalogs healthy images when legacy image metadata cannot be cataloged', async ({ page }, info) => {
+        const scripts: string[] = [];
+        page.on('request', request => scripts.push(request.url()));
+        await page.reload();
+        await expect(page.getByTestId('storage-ready')).toHaveText('true');
+        const clientUrl = scripts.find(url => /\/db\/client\.ts(?:\?|$)/.test(url));
+        expect(clientUrl).toBeTruthy();
+        const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aCZkAAAAASUVORK5CYII=', 'base64');
+        await page.evaluate(async ({ client, bytes, healthyHash }) => {
+            const { getDb } = await import(client!);
+            const db = getDb();
+            const blob = new Blob([Uint8Array.from(atob(bytes), ch => ch.charCodeAt(0))], { type: 'image/png' });
+            const base = { mime_type: 'image/png', kind: 'image', size_bytes: blob.size,
+                ref_count: 1, clock: 1, created_at: 1, updated_at: 1, deleted: false };
+            await db.file_meta.bulkPut([
+                { ...base, hash: 'legacy-missing-digest', name: 'broken-legacy.png' },
+                { ...base, hash: healthyHash, name: 'healthy-legacy.png' },
+            ]);
+            await db.file_blobs.put({ hash: healthyHash, blob });
+        }, { client: clientUrl, bytes: image.toString('base64'), healthyHash: 'sha256:' + createHash('sha256').update(image).digest('hex') });
+        await page.reload();
+        const files = page.getByRole('region', { name: 'Workspace Files', exact: true });
+        const healthyImage = files.getByRole('button', { name: 'Open healthy-legacy.png', exact: true });
+        await expect(healthyImage).toBeVisible();
+        await expect(files).not.toContainText('Files could not be loaded');
+        await expect(files).not.toContainText('broken-legacy.png');
+        await healthyImage.click();
+        const preview = page.getByRole('complementary', { name: 'File preview', exact: true });
+        const download = page.waitForEvent('download');
+        await preview.getByRole('button', { name: 'Download', exact: true }).click();
+        const path = info.outputPath('healthy-legacy.png');
+        await (await download).saveAs(path);
+        expect(await readFile(path)).toEqual(image);
     });
 
     test('offline file import preserves original bytes after reconnect and reload', async ({ context, page }, info) => {

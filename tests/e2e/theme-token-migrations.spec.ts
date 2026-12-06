@@ -52,6 +52,100 @@ for (const theme of themes) test(`UI audit: ${theme} phone model selection works
     await captureChat(page, info, 'ui-audit-phone-model');
 });
 
+test.describe('mobile overlay touch targets', () => {
+    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+    test('Chat Settings ignores off-page root pointer events but still dismisses normally', async ({ page }) => {
+        await openResponsiveChat(page, 'blank', 'dark');
+        const settings = page.getByRole('button', { name: 'Settings', exact: true });
+        const sheet = page.getByRole('dialog', { name: 'Chat settings', exact: true });
+        const current = sheet.getByRole('button', { name: 'Current model', exact: true });
+        await settings.tap();
+        // Wait for the portaled sheet and its outside listener to be mounted.
+        await current.tap({ trial: true });
+        await page.evaluate(async () => {
+            const root = document.documentElement;
+            const position = { bubbles: true, clientX: -1, clientY: -1, button: 0 };
+            root.dispatchEvent(new PointerEvent('pointerdown', { ...position, pointerType: 'mouse' }));
+            root.dispatchEvent(new MouseEvent('click', position));
+            await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+        });
+        await current.tap({ timeout: 3000 });
+        await expect(sheet.getByRole('button', { name: 'Back to chat settings' })).toBeVisible();
+        await page.touchscreen.tap(12, 40);
+        await expect(sheet).toBeHidden();
+
+        await settings.tap();
+        await expect(current).toBeVisible();
+        await page.keyboard.press('Escape');
+        await expect(sheet).toBeHidden();
+
+        await settings.tap();
+        const handle = sheet.locator('.chat-settings-sheet-handle');
+        await handle.click({ trial: true });
+        const bounds = (await handle.boundingBox())!;
+        const x = bounds.x + bounds.width / 2;
+        const y = bounds.y + bounds.height / 2;
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await page.mouse.move(x, y + 135, { steps: 10 });
+        await page.mouse.up();
+        await expect(sheet).toBeHidden();
+    });
+
+    test('opens the model picker and Files, then returns through Open tabs', async ({ page }) => {
+        await openResponsiveChat(page, 'blank', 'dark');
+        const settings = page.getByRole('button', { name: 'Settings', exact: true });
+        await settings.tap();
+        await page.getByRole('button', { name: 'Current model', exact: true }).tap();
+        await expect(page.getByRole('button', { name: 'Back to chat settings' })).toBeVisible();
+        await page.getByRole('button', { name: 'Back to chat settings' }).tap();
+        await page.getByRole('button', { name: 'Close chat settings' }).tap();
+
+        await page.getByRole('button', { name: 'Open sidebar', exact: true }).tap();
+        await page.getByRole('button', { name: 'Projects', exact: true }).tap();
+        await expect(page.getByText('No projects yet', { exact: true })).toBeVisible();
+        await page.getByRole('button', { name: 'More options', exact: true }).tap();
+        await page.getByRole('button', { name: 'Files', exact: true }).tap();
+        await expect(page.getByRole('region', { name: 'Workspace Files', exact: true })).toBeVisible();
+        await expect(page.getByRole('dialog', { name: 'More', exact: true })).toBeHidden();
+        await expect(page.getByText('No projects yet', { exact: true })).not.toBeInViewport();
+
+        await page.getByRole('button', { name: /^Open tabs, current: Files/ }).tap();
+        await page.getByRole('option', { name: /New chat/ }).tap();
+        await expect(page.getByRole('textbox', { name: 'Message input' })).toBeVisible();
+        await expect(page.getByRole('region', { name: 'Workspace Files', exact: true })).toBeHidden();
+
+        // With search input focused, the document result should preview on the
+        // first touch, rather than dismissing search during keyboard blur.
+        const openSearch = async () => {
+            await page.getByRole('button', { name: 'Open sidebar', exact: true }).tap();
+            await page.getByRole('button', { name: 'Search everything', exact: true }).tap();
+            return page.getByRole('combobox', { name: /Search chats, documents/ });
+        };
+        const command = await openSearch();
+        await command.fill('cmd: new document');
+        await page.getByRole('option', { name: /New document Create a new document/ }).tap();
+        const title = page.getByRole('textbox', { name: 'Document title', exact: true });
+        await title.fill('Mobile overlay scratch');
+        await title.press('Tab');
+        await expect(page).toHaveURL(/\/docs\/.+/);
+        const documentUrl = page.url();
+
+        const query = await openSearch();
+        await query.fill('doc: Mobile overlay scratch');
+        await expect(query).toBeFocused();
+        await page.getByRole('option', { name: /Mobile overlay scratch/ }).tap();
+        const preview = page.getByRole('dialog', { name: 'Result preview', exact: true });
+        await expect(preview.getByRole('heading', { name: 'Mobile overlay scratch' })).toBeVisible();
+        await preview.getByRole('button', { name: 'Open', exact: true }).tap();
+        await expect(preview).toBeHidden();
+        await expect(page).toHaveURL(documentUrl);
+        await expect(title).toHaveValue('Mobile overlay scratch');
+
+    });
+});
+
 test('UI audit: blank tabs have distinct names and retain independent drafts after reload', async ({ page }, info) => {
     await openResponsiveChat(page, 'blank', 'light');
     const input = page.getByRole('textbox', { name: 'Message input' });
@@ -348,6 +442,99 @@ async function expectDashboardGuttersAligned(page: Page): Promise<void> {
         });
     })).toBe(true);
 }
+
+test.describe('searchable selector focus', () => {
+    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+    test('phone taps browse before focusing search, but keyboard and desktop still autofocus', async ({ page }) => {
+        await openResponsiveChat(page, 'blank', 'dark');
+        await page.getByRole('button', { name: 'Settings', exact: true }).tap();
+        await page.getByRole('button', { name: 'Current model', exact: true }).tap();
+        await page.getByRole('button', { name: 'Open full catalog', exact: true }).tap();
+        const catalog = page.getByRole('dialog', { name: 'Model catalog', exact: true });
+        const sort = catalog.getByRole('button', { name: 'Sort models', exact: true });
+        const search = page.getByPlaceholder('Search…', { exact: true });
+        await sort.evaluate(element => {
+            document.addEventListener('focusin', event => {
+                if (event.target instanceof HTMLInputElement && event.target.matches('input[role="combobox"]')) {
+                    element.dataset.searchFocused = 'true';
+                }
+            });
+        });
+
+        await sort.tap();
+        await expect(search).toBeVisible();
+        await expect(search).not.toBeFocused();
+        await expect(sort).not.toHaveAttribute('data-search-focused', 'true');
+        await search.tap();
+        await expect(search).toBeFocused();
+        await search.fill('name');
+        await page.getByRole('option', { name: /Name A–Z/ }).tap();
+        await expect(sort).toHaveAttribute('aria-expanded', 'false');
+        await expect(search).toBeHidden();
+
+        await sort.press('Enter');
+        await expect(search).toBeFocused();
+        await page.getByRole('option', { name: /Newest first/ }).click();
+        await expect(sort).toHaveAttribute('aria-expanded', 'false');
+        await expect(search).toBeHidden();
+
+        await page.setViewportSize({ width: 1280, height: 844 });
+        await sort.click();
+        await expect(search).toBeFocused();
+    });
+});
+
+test('phone fullscreen dialogs keep their surface and controls usable with the keyboard', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.addInitScript(() => {
+        const viewport = Object.assign(new EventTarget(), {
+            width: innerWidth, height: innerHeight, offsetTop: 0, offsetLeft: 0, scale: 1,
+        });
+        Object.defineProperty(window, 'visualViewport', { configurable: true, value: viewport });
+    });
+    await openResponsiveChat(page, 'blank', 'dark');
+    const setFrame = (height: number, offsetTop = 0) => page.evaluate(({ height, offsetTop }) => {
+        Object.assign(window.visualViewport!, { height, offsetTop });
+        window.visualViewport!.dispatchEvent(new Event('resize'));
+    }, { height, offsetTop });
+
+    const check = async (name: string, inputName: string, fixedControlName: string) => {
+        const dialog = page.getByRole('dialog', { name, exact: true });
+        const input = dialog.getByRole('textbox', { name: inputName, exact: true });
+        const control = dialog.getByRole('button', { name: fixedControlName, exact: true });
+        const rect = () => dialog.evaluate(element => {
+            const { top, height } = element.getBoundingClientRect();
+            return { top, height };
+        });
+        const isAboveKeyboard = () => control.evaluate(element => {
+            const { top, bottom } = element.getBoundingClientRect();
+            const viewport = window.visualViewport!;
+            return top >= viewport.offsetTop - 1 && bottom <= viewport.offsetTop + viewport.height + 1;
+        });
+        await input.focus();
+        await expect.poll(async () => (await rect()).height).toBeCloseTo(844, 0);
+        for (const offset of [0, 74]) {
+            await setFrame(360, offset);
+            await expect.poll(async () => (await rect()).top).toBeCloseTo(offset, 0);
+            await expect.poll(async () => (await rect()).height).toBeCloseTo(844, 0);
+            await expect.poll(isAboveKeyboard).toBe(true);
+            await expect(input).toBeFocused();
+        }
+        await setFrame(844);
+        await expect.poll(async () => (await rect()).top).toBeCloseTo(0, 0);
+        await expect.poll(async () => (await rect()).height).toBeCloseTo(844, 0);
+        await control.click();
+        await expect(dialog).toBeHidden();
+    };
+
+    await page.getByRole('button', { name: /^Open tabs, current:/ }).click();
+    await check('Open tabs', 'Search open tabs', 'Done');
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByRole('button', { name: 'Current model', exact: true }).click();
+    await page.getByRole('button', { name: 'Open full catalog', exact: true }).click();
+    await check('Model catalog', 'Search models', 'Close model catalog');
+});
 
 test.describe('responsive modal layouts', () => {
     for (const theme of themes) test(`${theme} dialogs follow Safari keyboard height and panning`, async ({ page }, info) => {

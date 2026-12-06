@@ -103,6 +103,7 @@
                         :loading="loading"
                         :query="query"
                         :active-category-label="activeCategoryLabel"
+                        :mobile-touch="mobileViewport"
                         @hover="onHover"
                         @activate="onActivateResult"
                         @pointer-move="releaseHoverLock"

@@ -290,7 +290,7 @@
         "vue": "$vue",
         "source-map-js": "1.2.2",
         "ufo": "1.6.4",
-        "dompurify": "3.4.17",
+        "dompurify": "3.5.0",
         "markdown-it": "14.3.3",
         "katex": "$katex",
         "@clerk/nuxt": "1.13.34",

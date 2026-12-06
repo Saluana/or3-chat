@@ -26,7 +26,7 @@ export const useVisibleDialogFrame = createSharedComposable(() => {
     return frame;
 });
 
-export function useDialogViewport(layout: () => DialogLayout) {
+export function useDialogViewport(layout: () => DialogLayout, keepPhoneHeight = false) {
     const frame = useVisibleDialogFrame();
     return computed(() => {
         const visible = frame.value;
@@ -47,6 +47,23 @@ export function useDialogViewport(layout: () => DialogLayout) {
                     top: localPixels(visible.top),
                     translate: 'var(--tw-translate-x, 0) 0 !important',
                     '--dialog-keyboard-inset': `calc(${inset}px / var(--app-ui-zoom, 1))`,
+                } as CSSProperties,
+                'data-compact-viewport': undefined,
+            };
+        }
+        if (keepPhoneHeight && fullscreen && visible.width < (kind === 'fullscreen' ? 768 : 640)) {
+            // Keep the surface full size but bring its interactive contents
+            // above the keyboard. The surface follows visual viewport panning,
+            // so the inset is the difference in heights, not the page offset.
+            const inset = Math.max(0, visible.layoutHeight - visible.height);
+            return {
+                style: {
+                    top: localPixels(visible.top),
+                    height: localPixels(visible.layoutHeight),
+                    maxHeight: localPixels(visible.layoutHeight),
+                    translate: 'var(--tw-translate-x, 0) 0 !important',
+                    paddingBottom: inset ? localPixels(inset) : undefined,
+                    '--dialog-safe-area-bottom': inset ? '0px' : undefined,
                 } as CSSProperties,
                 'data-compact-viewport': undefined,
             };

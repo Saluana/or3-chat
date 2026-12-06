@@ -50,9 +50,9 @@ import {
     type FileKind,
 } from '~~/shared/files/file-kind';
 import { parseDocumentFileHashes } from '~/utils/documents/document-content';
-import { STATIC_FILE_CEILING } from '~~/shared/storage/file-policy';
+import { DEFAULT_FILE_POLICY, STATIC_FILE_CEILING } from '~~/shared/storage/file-policy';
 import { getVerifiedFilePolicy, isCloudFileStorageConfigured, isCloudFileStorageEnabled, loadFilePolicy } from '~/core/storage/file-policy';
-import { touchFileCache } from '~/core/storage/file-cache';
+import { usableFileBlob } from '~/core/storage/file-cache';
 import { getOfflineWorkspace } from '~/composables/auth/offline-workspace';
 
 /** Capture the owner before extension callbacks can yield or switch workspaces. */
@@ -326,6 +326,28 @@ export async function createOrRefFileWithStatus(
     const hooks = useHooks();
     const declaredMime = normalizeFileMimeType(file.type);
     let kind: FileKind = classifyFileKind(declaredMime);
+    // A picker File may refer to a temporary photo rather than own its bytes.
+    // Detach small, locally retained images before hashing or saving them.
+    // Do not buffer the direct upload path or large originals here.
+    const snapshotRaster = !direct && kind === 'image'
+        && file.size <= DEFAULT_FILE_POLICY.maxCachedFileBytes
+        && typeof File !== 'undefined' && file instanceof File;
+    if (snapshotRaster) {
+        const bytes = await file.arrayBuffer();
+        assertCurrentDb();
+        if (bytes.byteLength !== file.size) throw new Error('The selected image could not be read completely.');
+        file = new Blob([bytes], { type: declaredMime });
+    }
+    const retainLocalBlob = async (hash: string) => {
+        if (direct) return;
+        const current = await db.file_blobs.get(hash);
+        assertCurrentDb();
+        // Reselecting identical, verified bytes can repair an old picker-backed copy.
+        if (!current || (snapshotRaster && kind === 'image'
+            && (current.blob instanceof File || current.blob.size !== file.size))) {
+            await db.file_blobs.put({ ...current, hash, blob: file });
+        }
+    };
     let hash: string;
     if (kind === 'image') {
         const [computedHash, classification] = await Promise.all([
@@ -351,7 +373,7 @@ export async function createOrRefFileWithStatus(
         const changed = await db.transaction('rw',
             getWriteTxTableNames(db, 'file_meta', { include: ['sync_quarantine', 'file_blobs', 'file_transfers'] }), async () => {
                 assertCurrentDb();
-                if (!direct && !(await db.file_blobs.get(hash))) await db.file_blobs.put({ hash, blob: file });
+                await retainLocalBlob(hash);
                 const incremented = await changeFileRefRows(hash, 1, db);
                 if (incremented && !incremented.row.storage_id && !direct && queue && queueContext)
                     await queue.enqueue(hash, 'upload', queueContext);
@@ -444,7 +466,7 @@ export async function createOrRefFileWithStatus(
         if (concurrentExisting) {
             assertCurrentDb();
             if (direct) await db.file_meta.update(hash, { storage_id: mergedMeta.storage_id, storage_provider_id: mergedMeta.storage_provider_id });
-            if (!direct && !(await db.file_blobs.get(hash))) await db.file_blobs.put({ hash, blob: file });
+            await retainLocalBlob(hash);
             const changed = (await changeFileRefRows(hash, 1, db))!;
             referenceChanges.push(changed.notification);
             storedMeta = changed.row;
@@ -530,30 +552,21 @@ export async function getFileMeta(hash: string, db = getDb()): Promise<FileMeta 
  * - Does not guarantee a remote download.
  */
 export async function getFileBlob(hash: string, db = getDb(), options?: { localOnly?: boolean }): Promise<Blob | undefined> {
-    const row = await db.file_blobs.get(hash);
-    if (row?.blob) { if (row.cache_accessed_at) await touchFileCache(db, hash); return row.blob; }
-    return options?.localOnly ? undefined : ensureFileBlob(hash, db);
+    return options?.localOnly
+        ? usableFileBlob(await db.file_blobs.get(hash))
+        : ensureFileBlob(hash, db);
 }
 
 /**
- * Purpose:
- * Ensure a blob exists locally, downloading if required.
- *
- * Behavior:
- * Checks local storage first, then uses the transfer queue when available.
- *
- * Constraints:
- * - Client-only. Returns undefined in non-browser contexts.
- *
- * Non-Goals:
- * - Does not force a download when the queue is unavailable.
+ * Return a readable local original or retrieve it through the workspace queue.
  */
 export async function ensureFileBlob(
     hash: string,
     db = getDb()
 ): Promise<Blob | undefined> {
     const row = await db.file_blobs.get(hash);
-    if (row?.blob) { if (row.cache_accessed_at) await touchFileCache(db, hash); return row.blob; }
+    const local = await usableFileBlob(row);
+    if (local) return local;
     if (!import.meta.client) return undefined;
     try {
         const { getStorageTransferQueue } = await import(

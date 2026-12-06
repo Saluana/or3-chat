@@ -17,6 +17,8 @@ export interface ThumbIntrinsicSize {
     height: number;
 }
 
+type PreviewBlob = Blob | { preview: Blob; original: Blob };
+
 type GlobalThumbCache = {
     cache: Map<string, ThumbState>;
     inflight: Map<string, { promise: Promise<void>; controller: AbortController }>;
@@ -172,7 +174,7 @@ export function useThumbnailUrlCache(opts: { graceMs?: number } = {}) {
 
     const ensure = async (
         hash: string,
-        loader: (current: () => boolean, signal: AbortSignal) => Promise<Blob | null | undefined>
+        loader: (current: () => boolean, signal: AbortSignal) => Promise<PreviewBlob | null | undefined>
     ): Promise<ThumbState | undefined> => {
         const epoch = globalCache.epoch;
         const controller = new AbortController();
@@ -194,25 +196,31 @@ export function useThumbnailUrlCache(opts: { graceMs?: number } = {}) {
                 }
             };
             try {
-                const blob = await loader(current, controller.signal);
-                if (!blob || !current()) return;
-                url = URL.createObjectURL(blob);
-                globalCache.pendingUrls.add(url);
-                const classification = await classifyFileBlob(blob);
-                if (!current()) { discardUrl(); return; }
-                if (classification.kind !== 'image') {
-                    discardUrl();
-                    globalCache.cache.set(hash, { status: 'error' });
-                    return;
+                const loaded = await loader(current, controller.signal);
+                if (!loaded || !current()) return;
+                const blobs = 'preview' in loaded
+                    ? [loaded.preview, loaded.original] : [loaded];
+                for (const blob of new Set(blobs)) {
+                    if (!current()) return;
+                    try {
+                        if ((await classifyFileBlob(blob)).kind !== 'image') continue;
+                        if (!current()) return;
+                        const candidate = URL.createObjectURL(blob);
+                        url = candidate;
+                        globalCache.pendingUrls.add(candidate);
+                        await withPreviewAdmission(async () => {
+                            if (current()) await decodeImage(candidate, blob);
+                        }, controller.signal);
+                        if (!current()) { discardUrl(); return; }
+                        globalCache.pendingUrls.delete(candidate);
+                        const size = globalCache.intrinsicSizes.get(hash);
+                        globalCache.cache.set(hash, { status: 'ready', url: candidate, ...size });
+                        return;
+                    } catch {
+                        discardUrl();
+                    }
                 }
-                const previewUrl = url;
-                await withPreviewAdmission(async () => {
-                    if (current()) await decodeImage(previewUrl, blob);
-                }, controller.signal);
-                if (!current()) { discardUrl(); return; }
-                globalCache.pendingUrls.delete(url);
-                const size = globalCache.intrinsicSizes.get(hash);
-                globalCache.cache.set(hash, { status: 'ready', url, ...size });
+                if (current()) globalCache.cache.set(hash, { status: 'error' });
             } catch {
                 discardUrl();
                 if (current()) globalCache.cache.set(hash, { status: 'error' });

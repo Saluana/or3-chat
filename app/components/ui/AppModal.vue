@@ -18,7 +18,11 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{ 'update:open': [value: boolean] }>();
 const closeIcon = useIcon('ui.close');
-const dialogContent = useDialogFocus(() => props.content, () => props.size === 'workspace' ? 'workspace' : 'center');
+const dialogContent = useDialogFocus(
+    () => props.content,
+    () => props.size === 'workspace' ? 'workspace' : 'center',
+    { keepPhoneHeight: true },
+);
 // A contained dialog leaves neighboring controls available and lets its caller restore focus.
 const containedContent = computed<ModalProps['content']>(() => ({
     ...props.content,
@@ -137,7 +141,7 @@ const modalUi = computed<ModalProps['ui']>(() => ({
 
 .app-modal[data-compact-viewport] [data-slot='header'] { padding: 16px !important; gap: 8px; }
 .app-modal[data-compact-viewport] > [data-slot='body']:not(:has(.system-prompts-shell, .model-catalog-shell, .dashboard-shell)) { padding: 16px !important; }
-.app-modal[data-compact-viewport] [data-slot='footer'] { padding: 4px 16px max(16px, env(safe-area-inset-bottom)) !important; }
+.app-modal[data-compact-viewport] [data-slot='footer'] { padding: 4px 16px max(16px, var(--dialog-safe-area-bottom, env(safe-area-inset-bottom))) !important; }
 
 @media (max-width: 639px), (max-height: 500px) {
     .app-modal [data-slot='header'] {
@@ -148,7 +152,7 @@ const modalUi = computed<ModalProps['ui']>(() => ({
         padding: 16px !important;
     }
     .app-modal [data-slot='footer'] {
-        padding: 4px 16px max(16px, env(safe-area-inset-bottom)) !important;
+        padding: 4px 16px max(16px, var(--dialog-safe-area-bottom, env(safe-area-inset-bottom))) !important;
     }
 }
 

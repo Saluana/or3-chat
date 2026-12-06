@@ -1,5 +1,5 @@
 {
-  "sha256": "3127e3648c97c21b472356d62ec85ebc780b11decbb252b13cb2cff08d0f2654",
+  "sha256": "797f9c976e6623a93faf968a84ee294c40ff664d4b1d46ab8443cb63617afa72",
   "remove": [
     "node_modules/or3-provider-basic-auth",
     "node_modules/or3-provider-fs"

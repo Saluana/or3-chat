@@ -1343,13 +1343,12 @@ async function initialize(resumePreviewId?: string) {
         origin = scope;
         if (resumePreviewId) await nextTick();
         const initialPreview = previewGeneration;
-        if (explorerEnabled.value) await importPreviewExplorerRecords(origin, filesScope);
-        if (origin.writable) await catalogExistingImages(origin);
         origin.assertCurrent();
         if (disposed || origin !== scope) return;
         if (explorerEnabled.value) observeOrganization(origin);
         await refresh();
         if (disposed || origin !== scope) return;
+        if (origin.writable) void backfillFiles(origin, explorerEnabled.value);
         const recordId = resumePreviewId ?? props.recordId;
         if (recordId) {
             const row = await origin.db.posts.get(recordId);
@@ -1362,6 +1361,22 @@ async function initialize(resumePreviewId?: string) {
         clearPreview(); error.value = fileErrorMessage(caught, 'Files could not be loaded. Try again.'); loading.value = false;
     }
 }
+// The list and existing originals are read operations. A failed migration or
+// catalog write must not prevent opening either.
+async function backfillFiles(origin: WorkspaceOperationScope, importFolders: boolean) {
+    const active = () => !disposed && origin === scope;
+    if (importFolders) {
+        try { await importPreviewExplorerRecords(origin, filesScope); }
+        catch (cause) {
+            if (active()) reportError(cause, { toast: false, severity: 'warn', tags: { domain: 'files', stage: 'folder-backfill' } });
+        }
+    }
+    if (!active()) return;
+    try { await catalogExistingImages(origin); }
+    catch (cause) {
+        if (active()) reportError(cause, { toast: false, severity: 'warn', tags: { domain: 'files', stage: 'image-backfill' } });
+    }
+}
 async function catalogExistingImages(origin: WorkspaceOperationScope) {
     const { catalogWorkspaceFile, workspaceFileId } = await import('~/db/workspace-files');
     let cursor = '';
@@ -1370,10 +1385,20 @@ async function catalogExistingImages(origin: WorkspaceOperationScope) {
         const batch = await origin.db.file_meta.where('hash').above(cursor).limit(50).toArray();
         origin.assertCurrent('write');
         for (const meta of batch) {
-            if (!meta.deleted && meta.mime_type.startsWith('image/')) {
+            if (disposed || origin !== scope) return;
+            origin.assertCurrent('write');
+            if (meta.deleted || !meta.mime_type?.startsWith('image/')) continue;
+            try {
                 const existing = await origin.db.posts.get(workspaceFileId(meta.hash));
+                if (disposed || origin !== scope) return;
                 origin.assertCurrent('write');
                 if (!existing) await catalogWorkspaceFile(origin, meta.hash);
+            } catch (cause) {
+                if (disposed || origin !== scope) return;
+                // Don't continue under a changed authority. A single rejected
+                // or legacy record under the current authority can be skipped.
+                origin.assertCurrent('write');
+                reportError(cause, { toast: false, severity: 'warn', tags: { domain: 'files', stage: 'image-backfill-record' } });
             }
         }
         if (batch.length < 50) return;

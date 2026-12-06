@@ -215,7 +215,7 @@
                     "category": "Records",
                     "categoryOrder": 1,
                     "order": 5,
-                    "summary": "Create, edit, sync, recover, and manage native documents, including mobile editing and slash commands with the keyboard open, autosave during continuous typing, History recovery of displaced open-editor edits, normalized conflict checks, project association for documents created from chat messages, workspace navigation, and editor sessions."
+                    "summary": "Create, edit, sync, recover, and manage native documents, including mobile editing and slash commands with the keyboard open, autosave during continuous typing, History recovery of displaced open-editor edits, normalized conflict checks, project association for documents created from chat messages, AI edit progress and review, workspace navigation, and editor sessions."
                 },
                 {
                     "name": "prompts.md",

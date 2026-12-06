@@ -62,7 +62,231 @@
                 <input ref="attachmentInput" hidden tabindex="-1" aria-hidden="true" type="file" accept="image/*,application/pdf" multiple @change="onAttachmentInput" />
                 <div class="composer-actions composer-actions-leading">
                     <UButton :icon="icons.attach" color="neutral" variant="ghost" size="xs" square class="attachment-button max-md:min-h-8! max-md:min-w-8! max-md:max-h-8! max-md:max-w-8! max-md:h-8! max-md:w-8! max-md:p-0!" aria-label="Add image or PDF" title="Add image or PDF" :disabled="readOnly || working || attachments.length >= MAX_ATTACHMENTS" @click="attachmentInput?.click()" />
-                    <UButton :icon="icons.settings" color="neutral" :variant="customizeOpen ? 'soft' : 'ghost'" size="xs" square class="settings-button max-md:min-h-8! max-md:min-w-8! max-md:max-h-8! max-md:max-w-8! max-md:h-8! max-md:w-8! max-md:p-0!" :aria-expanded="customizeOpen" aria-label="Document AI settings" @click="customizeOpen = !customizeOpen" />
+                    <ResponsiveSettingsSurface
+                        v-model:open="customizeOpen"
+                        :mobile="isMobile"
+                        title="Document AI settings"
+                        description="Customize the model and behavior for document edits."
+                    >
+                        <UButton :icon="icons.settings" color="neutral" :variant="customizeOpen ? 'soft' : 'ghost'" size="xs" square class="settings-button max-md:min-h-8! max-md:min-w-8! max-md:max-h-8! max-md:max-w-8! max-md:h-8! max-md:w-8! max-md:p-0!" :aria-expanded="customizeOpen" aria-label="Document AI settings" />
+                        <template #content>
+                            <div ref="settingsPanel" v-theme="'document.ai'" class="document-ai-dialog-settings" :class="{ 'is-sheet': isMobile }">
+                                <header class="document-settings-header">
+                                    <UButton v-if="settingsPage !== 'main'" ref="settingsBack" :icon="icons.back" square color="neutral" variant="ghost" size="sm"
+                                        :aria-label="modelDetailId ? 'Back to models' : 'Back to Document AI settings'" @click="backFromSettingsPage" />
+                                    <h2>{{ settingsHeading }}</h2>
+                                    <UButton :icon="icons.close" square color="neutral" variant="ghost" size="sm"
+                                        aria-label="Close Document AI settings" @click="closeSettings" />
+                                </header>
+
+                                <div v-if="settingsPage === 'main'" class="document-settings-content">
+                                    <button ref="documentModelRow" type="button" class="document-settings-row" :disabled="readOnly || working"
+                                        aria-label="Document AI model" @touchstart.passive="modelPageTouch.onTouchstart" @touchmove.passive="modelPageTouch.onTouchmove"
+                                        @touchcancel="modelPageTouch.onTouchcancel" @touchend="modelPageTouch.onTouchend($event, 'models')" @click="showSettingsPage('models')">
+                                        <span><strong>Model</strong><small>{{ selectedModelLabel }}</small></span>
+                                        <UIcon :name="icons.next" aria-hidden="true" />
+                                    </button>
+                                    <section class="document-settings-row">
+                                        <span><strong>Autocomplete</strong><small>{{ autocomplete.error || 'Uses the Fast Model for suggestions.' }}</small></span>
+                                        <USwitch :model-value="autocomplete.enabled" :label="autocompleteLabel" :disabled="readOnly || autocomplete.loading" @update:model-value="setAutocomplete" />
+                                    </section>
+                                    <button v-for="item in settingsLinks" :key="item.page" type="button" class="document-settings-row" @click="showSettingsPage(item.page)">
+                                        <strong>{{ item.label }}</strong>
+                                        <UIcon :name="icons.next" aria-hidden="true" />
+                                    </button>
+                                </div>
+
+                                <div v-else-if="settingsPage === 'models'" class="document-settings-models">
+                                    <button v-if="!modelDetailId" type="button" class="document-settings-row" :disabled="readOnly || working"
+                                        :aria-pressed="!settings.modelId" @click="selectDocumentModel(INHERIT_MODEL_VALUE)">
+                                        <strong>Inherit chat default</strong>
+                                        <UIcon v-if="!settings.modelId" :name="icons.check" aria-hidden="true" />
+                                    </button>
+                                    <ChatSettingsModelsPage :selected-model="settings.modelId ?? undefined" :detail-id="modelDetailId"
+                                        :disabled="readOnly || working" :model-filter="documentModelFilter"
+                                        @select="selectDocumentModel" @open-detail="modelDetailId = $event" />
+                                </div>
+
+                                <div v-else class="document-settings-content">
+                                    <section v-if="settingsPage === 'instructions'" class="setting-card instruction-card">
+                                        <div class="setting-card-copy">
+                                            <strong>System instruction</strong><span>Guide how the AI changes your writing.</span>
+                                        </div>
+                                        <UTextarea :model-value="instructionDraft ?? settings.systemInstruction" :rows="3" :maxrows="8" autoresize :disabled="readOnly"
+                                            aria-label="Document AI system instruction" @update:model-value="draftInstruction" />
+                                    </section>
+                                    <section v-if="settingsPage === 'actions'" class="quick-action-settings">
+                                        <div class="settings-heading">
+                                            <div>
+                                                <strong>Quick actions</strong>
+                                                <span>Create and edit reusable document prompts.</span>
+                                            </div>
+                                            <UButton :icon="icons.plus" label="Add action" color="neutral" variant="outline" size="sm" :disabled="readOnly || settings.quickActions.length >= maxQuickActions" @click="addQuickAction" />
+                                        </div>
+
+                                        <div v-if="settings.quickActions.length" class="action-list" role="list">
+                                            <div
+                                                v-for="(action, index) in settings.quickActions"
+                                                :key="action.id"
+                                                class="quick-action-row"
+                                                :class="{ 'is-editing': editingActionId === action.id }"
+                                                role="listitem"
+                                            >
+                                                <template v-if="editingActionId === action.id">
+                                                    <div class="quick-action-edit">
+                                                        <div class="quick-action-edit-header">
+                                                            <div class="quick-action-edit-heading">
+                                                                <span>Editing action {{ index + 1 }}</span>
+                                                                <strong>{{ action.label || 'Untitled action' }}</strong>
+                                                            </div>
+                                                            <div class="action-buttons">
+                                                                <UButton :icon="icons.copy" color="neutral" variant="ghost" size="xs" square :aria-label="`Duplicate ${action.label}`" @click="duplicateQuickAction(index)" />
+                                                                <UButton :icon="icons.trash" color="error" variant="ghost" size="xs" square :aria-label="`Remove ${action.label}`" @click="removeQuickAction(index)" />
+                                                            </div>
+                                                        </div>
+
+                                                        <div class="quick-action-fields">
+                                                            <UFormField label="Button label" class="quick-action-label-field">
+                                                                <UInput class="w-full" :model-value="quickActionDraft?.id === action.id ? quickActionDraft.label : action.label" aria-label="Quick action label" @update:model-value="draftQuickAction(action, 'label', $event)" />
+                                                            </UFormField>
+                                                            <UFormField label="Prompt" description="The instruction sent when this action is used." class="quick-action-prompt-field">
+                                                                <UTextarea class="w-full" :model-value="quickActionDraft?.id === action.id ? quickActionDraft.prompt : action.prompt" :rows="2" :maxrows="6" autoresize aria-label="Quick action prompt" @update:model-value="draftQuickAction(action, 'prompt', $event)" />
+                                                            </UFormField>
+                                                        </div>
+
+                                                        <div class="quick-action-edit-footer">
+                                                            <span>Changes save automatically.</span>
+                                                            <UButton label="Done" color="primary" size="sm" @click="finishQuickActionEdit" />
+                                                        </div>
+                                                    </div>
+                                                </template>
+                                                <template v-else>
+                                                    <div class="quick-action-summary">
+                                                        <span class="quick-action-number" aria-hidden="true">{{ index + 1 }}</span>
+                                                        <div class="action-copy">
+                                                            <strong>{{ action.label }}</strong>
+                                                            <span>{{ action.prompt }}</span>
+                                                        </div>
+                                                        <div class="action-buttons">
+                                                            <UButton label="Use" color="primary" variant="soft" size="xs" @click="runAction(action)" />
+                                                            <UButton :icon="icons.edit" color="neutral" variant="ghost" size="xs" square :aria-label="`Edit ${action.label}`" @click="editingActionId = action.id" />
+                                                            <UButton :icon="icons.copy" color="neutral" variant="ghost" size="xs" square :aria-label="`Duplicate ${action.label}`" @click="duplicateQuickAction(index)" />
+                                                            <UButton :icon="icons.trash" color="error" variant="ghost" size="xs" square :aria-label="`Remove ${action.label}`" @click="removeQuickAction(index)" />
+                                                        </div>
+                                                    </div>
+                                                </template>
+                                            </div>
+                                        </div>
+
+                                        <div v-else class="quick-action-empty">
+                                            <div>
+                                                <strong>No quick actions yet</strong>
+                                                <span>Add a reusable prompt for edits you make often.</span>
+                                            </div>
+                                            <UButton :icon="icons.plus" label="Add first action" color="primary" variant="soft" size="sm" @click="addQuickAction" />
+                                        </div>
+
+                                        <div v-if="pluginActions.length" class="plugin-actions">
+                                            <span>Plugin actions</span>
+                                            <UButton v-for="action in pluginActions" :key="action.id" :label="action.label" color="neutral" variant="soft" size="xs" @click="runAction(action)" />
+                                        </div>
+                                    </section>
+                                    <div v-if="settingsPage === 'advanced'" class="advanced-body">
+                                        <div class="settings-grid">
+                                            <section class="setting-card">
+                                                <div class="setting-card-copy">
+                                                    <strong>Max steps</strong>
+                                                    <span>How many steps the AI can take for one request ({{ MIN_DOCUMENT_AI_MAX_ITERATIONS }}–{{ MAX_DOCUMENT_AI_MAX_ITERATIONS }}).</span>
+                                                </div>
+                                                <UInput
+                                                    type="number"
+                                                    :model-value="settings.maxIterations"
+                                                    :min="MIN_DOCUMENT_AI_MAX_ITERATIONS"
+                                                    :max="MAX_DOCUMENT_AI_MAX_ITERATIONS"
+                                                    class="w-full"
+                                                    aria-label="Document AI maximum steps"
+                                                    @change="setMaxIterations"
+                                                />
+                                            </section>
+
+                                            <section class="setting-card">
+                                                <div class="setting-card-copy">
+                                                    <strong>Words per read</strong>
+                                                    <span>About how much of the document the AI reads at once (default 5,000 words).</span>
+                                                </div>
+                                                <UInput
+                                                    type="number"
+                                                    :model-value="settings.chunkWordLimit"
+                                                    :min="MIN_DOCUMENT_AI_CHUNK_WORDS"
+                                                    :max="MAX_DOCUMENT_AI_CHUNK_WORDS"
+                                                    step="500"
+                                                    class="w-full"
+                                                    aria-label="Document AI words per read"
+                                                    @change="setChunkWordLimit"
+                                                />
+                                            </section>
+                                        </div>
+
+                                        <section class="tool-settings">
+                                            <div class="settings-heading">
+                                                <div>
+                                                    <strong>Tools</strong>
+                                                    <span>Choose what the document AI can do. You can also enable tools you use in chat.</span>
+                                                </div>
+                                            </div>
+
+                                            <div
+                                                v-for="group in toolToggleGroups"
+                                                :key="group.key"
+                                                class="tool-group"
+                                            >
+                                                <UButton
+                                                    color="neutral"
+                                                    variant="ghost"
+                                                    class="tool-group-header"
+                                                    :aria-expanded="!isToolGroupCollapsed(group.key)"
+                                                    @click="toggleToolGroup(group.key)"
+                                                >
+                                                    <div class="tool-group-copy">
+                                                        <strong>{{ group.label }}</strong>
+                                                        <span>{{ group.hint }}</span>
+                                                    </div>
+                                                    <span class="tool-group-count">{{ group.tools.length }}</span>
+                                                </UButton>
+                                                <Transition name="or3-disclosure">
+                                                    <div v-show="!isToolGroupCollapsed(group.key)" class="or3-disclosure" :inert="isToolGroupCollapsed(group.key)">
+                                                        <div class="tool-group-list">
+                                                    <div
+                                                        v-for="tool in group.tools"
+                                                        :key="tool.name"
+                                                        class="tool-row"
+                                                    >
+                                                        <div class="tool-row-main">
+                                                            <USwitch
+                                                                :model-value="tool.enabled"
+                                                                :label="tool.label"
+                                                                :disabled="readOnly || working"
+                                                                @update:model-value="(value: boolean) => setToolEnabled(tool.name, value)"
+                                                            />
+                                                            <UIcon
+                                                                v-if="tool.icon"
+                                                                :name="tool.icon"
+                                                                class="tool-row-icon"
+                                                            />
+                                                        </div>
+                                                        <p v-if="tool.description" class="tool-row-desc">{{ tool.description }}</p>
+                                                    </div>
+                                                            <p v-if="!group.tools.length" class="tool-group-empty">{{ group.empty }}</p>
+                                                        </div>
+                                                    </div>
+                                                </Transition>
+                                            </div>
+                                        </section>
+                                    </div>
+                                </div>
+                            </div>
+                        </template>
+                    </ResponsiveSettingsSurface>
                 </div>
                 <DocumentAiPromptEditor
                     ref="promptInput"
@@ -93,239 +317,10 @@
             </div>
         </template>
 
-        <AppModal
-            v-model:open="customizeOpen"
-            size="lg"
-            title="Document AI settings"
-            close-label="Close Document AI settings"
-            description="Customize models, context and quick actions for document edits."
-        >
-            <div v-theme="'document.ai'" class="document-ai-dialog-settings">
-                <div class="settings-grid">
-                    <section class="setting-card">
-                        <div class="setting-card-copy">
-                            <strong>Model</strong>
-                            <span>Choose the AI used for document edits.</span>
-                        </div>
-                        <USelectMenu
-                            :model-value="selectedModelValue"
-                            :items="modelItems"
-                            value-key="value"
-                            label-key="label"
-                            :search-input="!isMobile"
-                            class="w-full model-select"
-                            :content="{ align: 'start', side: 'bottom', sideOffset: 6 }"
-                            :ui="{
-                                content: 'z-[1100]! w-max! min-w-[var(--reka-combobox-trigger-width)] max-w-[min(28rem,calc(100vw-2rem))]!',
-                                item: 'min-h-9 px-3',
-                                itemLabel: 'whitespace-nowrap overflow-visible! text-clip!',
-                            }"
-                            aria-label="Document AI model"
-                            @update:model-value="setModel"
-                        />
-                        <p v-if="!favoriteToolModels.length" class="model-select-hint">
-                            Favorite a tool-capable model in chat to choose one here.
-                        </p>
-                    </section>
 
-                    <section class="setting-card autocomplete-card">
-                        <div class="setting-card-copy">
-                            <strong>Autocomplete</strong>
-                            <span>{{ autocomplete.error || 'Suggest completions while you type.' }}</span>
-                        </div>
-                        <USwitch :model-value="autocomplete.enabled" :label="autocompleteLabel" :disabled="readOnly || autocomplete.loading" @update:model-value="setAutocomplete" />
-                    </section>
-
-                    <section class="setting-card instruction-card">
-                        <div class="setting-card-copy">
-                            <strong>System instruction</strong>
-                            <span>Guide how the AI changes your writing.</span>
-                        </div>
-                        <UTextarea :model-value="settings.systemInstruction" :rows="2" :maxrows="5" autoresize aria-label="Document AI system instruction" @change="setInstruction" />
-                    </section>
-                </div>
-
-                <section class="quick-action-settings">
-                    <div class="settings-heading">
-                        <div>
-                            <strong>Quick actions</strong>
-                            <span>Create and edit reusable document prompts.</span>
-                        </div>
-                        <UButton :icon="icons.plus" label="Add action" color="neutral" variant="outline" size="sm" :disabled="readOnly || settings.quickActions.length >= maxQuickActions" @click="addQuickAction" />
-                    </div>
-
-                    <div v-if="settings.quickActions.length" class="action-list" role="list">
-                        <div
-                            v-for="(action, index) in settings.quickActions"
-                            :key="action.id"
-                            class="quick-action-row"
-                            :class="{ 'is-editing': editingActionId === action.id }"
-                            role="listitem"
-                        >
-                            <template v-if="editingActionId === action.id">
-                                <div class="quick-action-edit">
-                                    <div class="quick-action-edit-header">
-                                        <div class="quick-action-edit-heading">
-                                            <span>Editing action {{ index + 1 }}</span>
-                                            <strong>{{ action.label || 'Untitled action' }}</strong>
-                                        </div>
-                                        <div class="action-buttons">
-                                            <UButton :icon="icons.copy" color="neutral" variant="ghost" size="xs" square :aria-label="`Duplicate ${action.label}`" @click="duplicateQuickAction(index)" />
-                                            <UButton :icon="icons.trash" color="error" variant="ghost" size="xs" square :aria-label="`Remove ${action.label}`" @click="removeQuickAction(index)" />
-                                        </div>
-                                    </div>
-
-                                    <div class="quick-action-fields">
-                                        <UFormField label="Button label" class="quick-action-label-field">
-                                            <UInput class="w-full" :model-value="action.label" aria-label="Quick action label" @change="updateQuickActionFromEvent(index, 'label', $event)" />
-                                        </UFormField>
-                                        <UFormField label="Prompt" description="The instruction sent when this action is used." class="quick-action-prompt-field">
-                                            <UTextarea class="w-full" :model-value="action.prompt" :rows="2" :maxrows="6" autoresize aria-label="Quick action prompt" @change="updateQuickActionFromEvent(index, 'prompt', $event)" />
-                                        </UFormField>
-                                    </div>
-
-                                    <div class="quick-action-edit-footer">
-                                        <span>Changes save automatically.</span>
-                                        <UButton label="Done" color="primary" size="sm" @click="editingActionId = null" />
-                                    </div>
-                                </div>
-                            </template>
-                            <template v-else>
-                                <div class="quick-action-summary">
-                                    <span class="quick-action-number" aria-hidden="true">{{ index + 1 }}</span>
-                                    <div class="action-copy">
-                                        <strong>{{ action.label }}</strong>
-                                        <span>{{ action.prompt }}</span>
-                                    </div>
-                                    <div class="action-buttons">
-                                        <UButton label="Use" color="primary" variant="soft" size="xs" @click="runAction(action)" />
-                                        <UButton :icon="icons.edit" color="neutral" variant="ghost" size="xs" square :aria-label="`Edit ${action.label}`" @click="editingActionId = action.id" />
-                                        <UButton :icon="icons.copy" color="neutral" variant="ghost" size="xs" square :aria-label="`Duplicate ${action.label}`" @click="duplicateQuickAction(index)" />
-                                        <UButton :icon="icons.trash" color="error" variant="ghost" size="xs" square :aria-label="`Remove ${action.label}`" @click="removeQuickAction(index)" />
-                                    </div>
-                                </div>
-                            </template>
-                        </div>
-                    </div>
-
-                    <div v-else class="quick-action-empty">
-                        <div>
-                            <strong>No quick actions yet</strong>
-                            <span>Add a reusable prompt for edits you make often.</span>
-                        </div>
-                        <UButton :icon="icons.plus" label="Add first action" color="primary" variant="soft" size="sm" @click="addQuickAction" />
-                    </div>
-
-                    <div v-if="pluginActions.length" class="plugin-actions">
-                        <span>Plugin actions</span>
-                        <UButton v-for="action in pluginActions" :key="action.id" :label="action.label" color="neutral" variant="soft" size="xs" @click="runAction(action)" />
-                    </div>
-                </section>
-
-                <details class="or3-details advanced-settings">
-                    <summary>Advanced</summary>
-                    <div class="advanced-body">
-                        <div class="settings-grid">
-                            <section class="setting-card">
-                                <div class="setting-card-copy">
-                                    <strong>Max steps</strong>
-                                    <span>How many steps the AI can take for one request ({{ MIN_DOCUMENT_AI_MAX_ITERATIONS }}–{{ MAX_DOCUMENT_AI_MAX_ITERATIONS }}).</span>
-                                </div>
-                                <UInput
-                                    type="number"
-                                    :model-value="settings.maxIterations"
-                                    :min="MIN_DOCUMENT_AI_MAX_ITERATIONS"
-                                    :max="MAX_DOCUMENT_AI_MAX_ITERATIONS"
-                                    class="w-full"
-                                    aria-label="Document AI maximum steps"
-                                    @change="setMaxIterations"
-                                />
-                            </section>
-
-                            <section class="setting-card">
-                                <div class="setting-card-copy">
-                                    <strong>Words per read</strong>
-                                    <span>About how much of the document the AI reads at once (default 5,000 words).</span>
-                                </div>
-                                <UInput
-                                    type="number"
-                                    :model-value="settings.chunkWordLimit"
-                                    :min="MIN_DOCUMENT_AI_CHUNK_WORDS"
-                                    :max="MAX_DOCUMENT_AI_CHUNK_WORDS"
-                                    step="500"
-                                    class="w-full"
-                                    aria-label="Document AI words per read"
-                                    @change="setChunkWordLimit"
-                                />
-                            </section>
-                        </div>
-
-                        <section class="tool-settings">
-                            <div class="settings-heading">
-                                <div>
-                                    <strong>Tools</strong>
-                                    <span>Choose what the document AI can do. You can also enable tools you use in chat.</span>
-                                </div>
-                            </div>
-
-                            <div
-                                v-for="group in toolToggleGroups"
-                                :key="group.key"
-                                class="tool-group"
-                            >
-                                <UButton
-                                    color="neutral"
-                                    variant="ghost"
-                                    class="tool-group-header"
-                                    :aria-expanded="!isToolGroupCollapsed(group.key)"
-                                    @click="toggleToolGroup(group.key)"
-                                >
-                                    <div class="tool-group-copy">
-                                        <strong>{{ group.label }}</strong>
-                                        <span>{{ group.hint }}</span>
-                                    </div>
-                                    <span class="tool-group-count">{{ group.tools.length }}</span>
-                                </UButton>
-                                <Transition name="or3-disclosure">
-                                    <div v-show="!isToolGroupCollapsed(group.key)" class="or3-disclosure" :inert="isToolGroupCollapsed(group.key)">
-                                        <div class="tool-group-list">
-                                    <div
-                                        v-for="tool in group.tools"
-                                        :key="tool.name"
-                                        class="tool-row"
-                                    >
-                                        <div class="tool-row-main">
-                                            <USwitch
-                                                :model-value="tool.enabled"
-                                                :label="tool.label"
-                                                :disabled="readOnly || working"
-                                                @update:model-value="(value: boolean) => setToolEnabled(tool.name, value)"
-                                            />
-                                            <UIcon
-                                                v-if="tool.icon"
-                                                :name="tool.icon"
-                                                class="tool-row-icon"
-                                            />
-                                        </div>
-                                        <p v-if="tool.description" class="tool-row-desc">{{ tool.description }}</p>
-                                    </div>
-                                            <p v-if="!group.tools.length" class="tool-group-empty">{{ group.empty }}</p>
-                                        </div>
-                                    </div>
-                                </Transition>
-                            </div>
-                        </section>
-                    </div>
-                </details>
-            </div>
-        </AppModal>
 
         <p v-if="!online" class="offline-message" role="status">You're offline. Keep writing or review existing suggestions. Reconnect to send AI requests.</p>
         <p v-if="error" class="error-message" role="alert">{{ error }}</p>
-        <div v-if="working" class="stream-status" aria-live="polite">
-            <span class="status-dot" />
-            {{ agentStatus || (status === 'preparing' ? 'Preparing your request…' : 'Working on your document…') }}
-        </div>
     </ChatComposerShell>
 </template>
 
@@ -334,8 +329,14 @@ import { makeLeavingInert } from '~/utils/motion';
 import { policyNumber } from '~~/shared/config/operator-policy';
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useToast } from '#imports';
+import { getDb, getWorkspaceGeneration } from '~/db/client';
+import { getCachedSessionContext } from '~/composables/auth/useSessionContext';
 import { useOnline } from '@vueuse/core';
-import AppModal from '~/components/ui/AppModal.vue';
+import ResponsiveSettingsSurface from '~/components/ui/ResponsiveSettingsSurface.vue';
+import ChatSettingsModelsPage from '~/components/chat/ChatSettingsModelsPage.vue';
+import { useTouchActivation } from '~/composables/ui/useTouchActivation';
+import type { OpenRouterModel } from '~/core/auth/models-service';
+import { formatModelName } from '~/utils/modelCatalog';
 import ChatComposerShell from '~/components/chat/ChatComposerShell.vue';
 import type { DocumentAiAction, DocumentAiScope } from '~/composables/editor/useDocumentAiActions';
 import { useIcon } from '~/composables/useIcon';
@@ -370,6 +371,10 @@ interface PendingDocumentAiAttachment extends DocumentAiAttachment {
 }
 
 const toast = useToast();
+function useSettingsSaveError() {
+    toast.add({ title: 'Document settings weren’t saved', description: 'Reopen settings and try again.', color: 'error' });
+}
+
 const maxQuickActions = policyNumber('documents.ai.maxQuickActions', 12);
 const MAX_ATTACHMENTS = MAX_DOCUMENT_AI_ATTACHMENTS;
 const props = defineProps<{
@@ -377,7 +382,6 @@ const props = defineProps<{
     readOnly?: boolean;
     error: string;
     tokenEstimate: number;
-    agentStatus?: string;
     pendingHunkCount?: number;
     focusedHunkId?: string | null;
     proposal: {
@@ -414,6 +418,9 @@ const working = computed(() => props.status === 'preparing' || props.status === 
 
 const icons = reactive({
     close: useIcon('editor.close'),
+    back: useIcon('ui.chevron.left'),
+    next: useIcon('ui.chevron.right'),
+    check: useIcon('ui.check'),
     stop: useIcon('editor.stop'),
     send: useIcon('editor.send'),
     settings: useIcon('editor.settings'),
@@ -448,6 +455,92 @@ const prompt = ref('');
 const references = ref<DocumentAiContextReference[]>([]);
 const attachments = ref<PendingDocumentAiAttachment[]>([]);
 const customizeOpen = ref(false);
+type SettingsPage = 'main' | 'models' | 'instructions' | 'actions' | 'advanced';
+const settingsPage = ref<SettingsPage>('main');
+const modelDetailId = ref<string | null>(null);
+const settingsPanel = ref<HTMLElement>();
+const settingsBack = ref<{ $el?: HTMLElement }>();
+const documentModelRow = ref<HTMLButtonElement>();
+const settingsLinks = [
+    { page: 'instructions', label: 'Instructions' },
+    { page: 'actions', label: 'Quick actions' },
+    { page: 'advanced', label: 'Advanced' },
+] as const;
+const settingsHeading = computed(() => ({
+    main: 'Document AI settings', models: 'Models', instructions: 'Instructions',
+    actions: 'Quick actions', advanced: 'Advanced',
+})[settingsPage.value]);
+let settingsPageTrigger: HTMLElement | null = null;
+const instructionDraft = ref<string | null>(null);
+const quickActionDraft = ref<{ id: string; label: string; prompt: string } | null>(null);
+function settingsOrigin() {
+    return { db: getDb(), generation: getWorkspaceGeneration(),
+        account: getCachedSessionContext()?.user?.id ?? null };
+}
+let draftOrigin: ReturnType<typeof settingsOrigin> | undefined;
+function draftInstruction(value: string) {
+    draftOrigin ??= settingsOrigin();
+    instructionDraft.value = value;
+}
+function draftQuickAction(action: { id: string; label: string; prompt: string }, field: 'label' | 'prompt', value: string | number) {
+    draftOrigin ??= settingsOrigin();
+    const current = quickActionDraft.value?.id === action.id ? quickActionDraft.value : action;
+    quickActionDraft.value = { ...current, [field]: String(value) };
+}
+async function saveSettingsDrafts() {
+    const instruction = instructionDraft.value;
+    const action = quickActionDraft.value;
+    const origin = draftOrigin;
+    if (!origin) return;
+    const current = settingsOrigin();
+    if (props.readOnly || origin.db !== current.db || origin.generation !== current.generation || origin.account !== current.account) {
+        instructionDraft.value = null;
+        quickActionDraft.value = null;
+        draftOrigin = undefined;
+        return;
+    }
+    await update(previous => ({
+        ...(instruction !== null ? { systemInstruction: instruction } : {}),
+        ...(action ? { quickActions: previous.quickActions.map(item => item.id === action.id ? { ...item, ...action } : item) } : {}),
+    })).catch(() => useSettingsSaveError());
+    if (instructionDraft.value === instruction) instructionDraft.value = null;
+    if (quickActionDraft.value === action) quickActionDraft.value = null;
+    if (instructionDraft.value === null && quickActionDraft.value === null) draftOrigin = undefined;
+}
+function showSettingsPage(page: SettingsPage) {
+    const focused = document.activeElement;
+    settingsPageTrigger = page === 'models' ? documentModelRow.value ?? null
+        : focused instanceof HTMLElement ? focused : null;
+    settingsPage.value = page;
+    void nextTick(() => settingsBack.value?.$el?.focus({ preventScroll: true }));
+}
+const modelPageTouch = useTouchActivation(showSettingsPage);
+async function backFromSettingsPage() {
+    if (modelDetailId.value) {
+        modelDetailId.value = null;
+        return;
+    }
+    await saveSettingsDrafts();
+    settingsPage.value = 'main';
+    void nextTick(() => settingsPageTrigger?.focus({ preventScroll: true }));
+}
+async function closeSettings() {
+    await saveSettingsDrafts();
+    customizeOpen.value = false;
+}
+async function finishQuickActionEdit() {
+    await saveSettingsDrafts();
+    editingActionId.value = null;
+}
+watch(customizeOpen, (isOpen) => {
+    if (isOpen) {
+        settingsPage.value = 'main';
+        modelDetailId.value = null;
+        editingActionId.value = null;
+    } else {
+        void saveSettingsDrafts();
+    }
+});
 const editingActionId = ref<string | null>(null);
 const { isMobile } = useResponsiveState();
 const selectionExcerpt = computed(() => props.selectedText.replace(/\s+/gu, ' ').trim().slice(0, 200));
@@ -501,28 +594,22 @@ async function setToolEnabled(name: string, enabled: boolean) {
         },
     });
 }
-const favoriteToolModels = computed(() =>
-    favoriteModels.value.filter((model) => model.supported_parameters?.includes('tools'))
-);
-const modelItems = computed(() => {
-    const favorites = favoriteToolModels.value.map((model) => ({
-        label: model.name || model.id,
-        value: model.id,
-    }));
-    const currentId = settings.value.modelId;
-    if (currentId && !favorites.some((item) => item.value === currentId)) {
-        const current = catalog.value.find((model) => model.id === currentId)
-            ?? favoriteModels.value.find((model) => model.id === currentId);
-        if (current?.id) {
-            favorites.unshift({ label: current.name || current.id, value: current.id });
-        }
-    }
-    return [
-        { label: 'Inherit chat default', value: INHERIT_MODEL_VALUE },
-        ...favorites,
-    ];
+function documentModelFilter(model: OpenRouterModel) {
+    return model.supported_parameters?.includes('tools') === true;
+}
+const selectedModelLabel = computed(() => {
+    const id = settings.value.modelId;
+    if (!id) return 'Inherit chat default';
+    return catalog.value.find(model => model.id === id)?.name
+        || favoriteModels.value.find(model => model.id === id)?.name || formatModelName(id);
 });
-const selectedModelValue = computed(() => settings.value.modelId ?? INHERIT_MODEL_VALUE);
+function selectDocumentModel(id: string) {
+    if (props.readOnly || working.value) return;
+    if (id !== INHERIT_MODEL_VALUE && ![...catalog.value, ...favoriteModels.value].some(model => model.id === id && documentModelFilter(model))) return;
+    setModel(id);
+    modelDetailId.value = null;
+    backFromSettingsPage();
+}
 const autocompleteLabel = computed(() => (props.autocomplete.loading ? 'Updating…' : props.autocomplete.enabled ? 'On' : 'Off'));
 const pendingHunks = computed(() =>
     (props.proposal?.hunks ?? []).filter((hunk) => hunk.status === 'pending'),
@@ -532,7 +619,6 @@ const totalHunkCount = computed(() => props.proposal?.hunks?.length ?? pendingHu
 const acceptedHunkCount = computed(() =>
     (props.proposal?.hunks ?? []).filter((hunk) => hunk.status === 'accepted').length,
 );
-const agentStatus = computed(() => props.agentStatus ?? '');
 const accepting = computed(() => Boolean(props.accepting));
 const activeHunk = computed(() =>
     pendingHunks.value.find((hunk) => hunk.id === props.focusedHunkId) ?? pendingHunks.value[0] ?? null,
@@ -639,11 +725,6 @@ function runAction(action: DocumentAiAction) {
 function setModel(value: string) {
     void update({ modelId: !value || value === INHERIT_MODEL_VALUE ? null : value });
 }
-function setInstruction(event: Event) {
-    void update({
-        systemInstruction: (event.target as HTMLTextAreaElement).value,
-    });
-}
 function setMaxIterations(event: Event) {
     void update({
         maxIterations: Number((event.target as HTMLInputElement).value),
@@ -658,15 +739,6 @@ function setAutocomplete(value: boolean) {
     if (props.readOnly) return;
     if (value !== props.autocomplete.enabled) emit('toggle-autocomplete');
 }
-function updateQuickAction(index: number, field: 'label' | 'prompt', value: string | number | null | undefined) {
-    const id = settings.value.quickActions[index]?.id;
-    if (!id) return;
-    void update(current => ({ quickActions: current.quickActions.map(action => action.id === id
-        ? { ...action, [field]: String(value ?? '') } : action) }));
-}
-function updateQuickActionFromEvent(index: number, field: 'label' | 'prompt', event: Event) {
-    updateQuickAction(index, field, (event.target as HTMLInputElement | HTMLTextAreaElement).value);
-}
 function addQuickAction() {
     if (settings.value.quickActions.length >= maxQuickActions) return;
     const id = createRuntimeUuid();
@@ -676,7 +748,8 @@ function addQuickAction() {
     ] }));
     editingActionId.value = id;
 }
-function duplicateQuickAction(index: number) {
+async function duplicateQuickAction(index: number) {
+    await saveSettingsDrafts();
     if (settings.value.quickActions.length >= maxQuickActions) return;
     const sourceId = settings.value.quickActions[index]?.id;
     if (!sourceId) return;
@@ -691,7 +764,8 @@ function duplicateQuickAction(index: number) {
     });
     editingActionId.value = id;
 }
-function removeQuickAction(index: number) {
+async function removeQuickAction(index: number) {
+    await saveSettingsDrafts();
     const id = settings.value.quickActions[index]?.id;
     if (!id) return;
     if (id === editingActionId.value) editingActionId.value = null;

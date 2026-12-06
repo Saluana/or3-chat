@@ -342,12 +342,62 @@
     gap: 1rem;
 }
 
-/* The shared modal supplies the fixed header and scrolling body. */
 .document-ai-dialog-settings {
-    display: grid;
-    gap: 1rem;
+    display: flex;
+    flex-direction: column;
+    width: min(23rem, calc(100dvw - 2rem));
+    max-height: min(32rem, calc(100dvh - 2rem), calc(var(--reka-popper-available-height, 100dvh) - 1rem));
+    min-height: 0;
     min-width: 0;
+    color: var(--md-on-surface);
+    background: var(--md-surface);
 }
+.document-ai-dialog-settings.is-sheet {
+    width: 100%;
+    max-height: none;
+    flex: 1 1 0;
+}
+.document-settings-header {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.65rem 0.9rem;
+    border-bottom: var(--md-border-width) solid var(--md-border-color);
+    flex: none;
+}
+.document-settings-header h2 { flex: 1; min-width: 0; margin: 0; font-size: 0.9rem; font-weight: 600; }
+.document-settings-content,
+.document-settings-models {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: 0.7rem;
+}
+.document-settings-models .settings-models-page {
+    flex: 1 1 auto;
+    min-height: 0;
+}
+.document-settings-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    text-align: left;
+    gap: 0.75rem;
+    width: 100%;
+    min-height: 44px;
+    padding: 0.5rem 0.6rem;
+    border-radius: var(--md-border-radius);
+}
+button.document-settings-row { cursor: pointer; }
+button.document-settings-row:disabled { cursor: default; }
+button.document-settings-row:hover:not(:disabled) { background: var(--md-surface-container-low); }
+.document-settings-row span:not(.iconify) { display: grid; min-width: 0; }
+.document-settings-row strong { font-size: 0.82rem; font-weight: 600; }
+.document-settings-row small { color: var(--md-on-surface-variant); font-size: 0.72rem; }
+
 .advanced-settings > summary {
     display: flex;
     align-items: center;
@@ -691,27 +741,6 @@
     color: var(--ui-text-muted);
     font-size: 0.8125rem;
 }
-.stream-status {
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
-    color: var(--md-on-surface-variant);
-    font-size: 0.68rem;
-}
-.status-dot {
-    width: 0.42rem;
-    height: 0.42rem;
-    flex: 0 0 auto;
-    border-radius: 50%;
-    background: currentColor;
-    animation: document-ai-dot-pulse 1s ease infinite;
-}
-@keyframes document-ai-dot-pulse {
-    50% {
-        opacity: 0.3;
-        transform: scale(0.7);
-    }
-}
 @media (max-width: 900px) {
     .action-copy span {
         white-space: normal;
@@ -760,9 +789,6 @@
     }
 }
 @media (prefers-reduced-motion: reduce) {
-    .status-dot {
-        animation: none !important;
-    }
     .document-ai-composer {
         transition-duration: 1ms !important;
     }

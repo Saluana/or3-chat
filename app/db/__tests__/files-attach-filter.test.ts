@@ -1,5 +1,5 @@
 import Dexie from 'dexie';
-import { File as NativeFile } from 'node:buffer';
+import { Blob as NativeBlob, File as NativeFile } from 'node:buffer';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { setHookEngine, useHooks } from '~/core/hooks/useHooks';
 import { createHookEngine } from '~/core/hooks/hooks';
@@ -100,6 +100,29 @@ describe('files.attach:filter:input hook', () => {
             generation: getWorkspaceGeneration(), ...(legacyImage ? { kind: 'image' as const } : {}) }, owner);
         return { stored, owner, controller, post, next: { ...saved, file: stored.file, status: 'pending' as AttachmentLike['status'] } };
     }
+
+    it('copies selected raster bytes and repairs a previous picker-backed copy on reattach', async () => {
+        vi.stubGlobal('File', NativeFile);
+        vi.stubGlobal('Blob', NativeBlob);
+        const bytes = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+        const file = new NativeFile([bytes], 'picked.png', { type: 'image/png' }) as unknown as File;
+        const first: AttachmentLike = { file, name: file.name, status: 'pending', kind: 'image', mime: file.type };
+        await persistAttachment(first);
+        expect(first.status).toBe('ready');
+        const db = getDb();
+        const saved = await db.file_blobs.get(first.hash!);
+        expect(saved?.blob).not.toBeInstanceOf(NativeFile);
+        // Simulate the earlier format, then select the identical photo again.
+        await db.file_blobs.put({ hash: first.hash!, blob: file });
+        const next: AttachmentLike = { ...first, file, status: 'pending' };
+        await persistAttachment(next);
+        expect(next.status).toBe('ready');
+        expect(next.hash).toBe(first.hash);
+        const repaired = (await db.file_blobs.get(first.hash!))?.blob;
+        expect(repaired).not.toBeInstanceOf(NativeFile);
+        expect(new Uint8Array(await repaired!.arrayBuffer())).toEqual(bytes);
+        expect(await db.file_meta.count()).toBe(1);
+    });
 
     it('rejects file when filter returns false without persisting bytes', async () => {
         useHooks().addFilter('files.attach:filter:input', () => false as const);
