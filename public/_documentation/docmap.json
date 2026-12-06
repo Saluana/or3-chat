@@ -32,7 +32,7 @@
                     "category": "Start here",
                     "categoryOrder": 0,
                     "order": 2,
-                    "summary": "Search workspace records and saved-file excerpts, launch plugins visible in the workspace profile, navigate by keyboard, and preview results with workspace-scoped action feedback."
+                    "summary": "Search workspace records and saved-file excerpts, launch plugins visible in the workspace profile, open the first available match with Enter, and preview results with workspace-scoped action feedback."
                 },
                 {
                     "name": "projects.md",

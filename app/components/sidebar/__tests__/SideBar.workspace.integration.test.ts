@@ -463,7 +463,7 @@ describe('mounted sidebar workspace isolation', () => {
         const dbA = setActiveWorkspaceDb(idA);
         await createDocumentInDb(dbA, { title: 'Workspace A private title' });
         const dbB = setActiveWorkspaceDb(idB);
-        await createDocumentInDb(dbB, { title: 'Workspace B title' });
+        await createDocumentInDb(dbB, { title: 'Travel itinerary' });
         workspaces.push({ id: idA, name: dbA.name }, { id: idB, name: dbB.name });
         setActiveWorkspaceDb(idA);
         wrapper = shallowMount(SideBar, {
@@ -473,14 +473,14 @@ describe('mounted sidebar workspace isolation', () => {
             } },
         });
         const view = wrapper.getComponent(Content);
-        view.vm.$emit('update:sidebar-query', 'Workspace A private');
+        view.vm.$emit('update:sidebar-query', 'private');
         await vi.waitFor(() => expect(view.props('docs').map((doc: { title: string }) => doc.title)).toEqual(['Workspace A private title']));
         await vi.waitFor(() => expect(view.props('displayDocuments').map((doc: { title: string }) => doc.title)).toEqual(['Workspace A private title']));
         setActiveWorkspaceDb(idB);
-        await vi.waitFor(() => expect(view.props('docs').map((doc: { title: string }) => doc.title)).toEqual(['Workspace B title']));
+        await vi.waitFor(() => expect(view.props('docs').map((doc: { title: string }) => doc.title)).toEqual(['Travel itinerary']));
         await vi.waitFor(() => expect(view.props('displayDocuments')).toEqual([]));
-        view.vm.$emit('update:sidebar-query', 'Workspace B');
-        await vi.waitFor(() => expect(view.props('displayDocuments').map((doc: { title: string }) => doc.title)).toEqual(['Workspace B title']));
+        view.vm.$emit('update:sidebar-query', 'itinerary');
+        await vi.waitFor(() => expect(view.props('displayDocuments').map((doc: { title: string }) => doc.title)).toEqual(['Travel itinerary']));
     });
 
     // A rename supplies no editor snapshot, so an edit that lands while the update

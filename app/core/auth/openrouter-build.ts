@@ -437,7 +437,7 @@ const DEFAULT_MAX_IMAGE_INPUTS = policyNumber('chat.attachments.maxModelImagesPe
 
 interface ChatMessageLike {
     role: 'user' | 'assistant' | 'system' | 'tool';
-    content: string | ChatContentPart[]; // proper content typing
+    content: string | ChatContentPart[] | null;
     file_hashes?: string | null;
     tool_calls?: unknown[];
     tool_call_id?: string;

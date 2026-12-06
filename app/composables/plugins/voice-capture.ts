@@ -42,7 +42,7 @@ export async function startVoiceCapture(options: {
     onEnd(clip: CapturedVoice | null, reason: CaptureEnd): void;
 }): Promise<VoiceCapture> {
     options.signal.throwIfAborted();
-    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+    if (!window.isSecureContext || typeof navigator.mediaDevices === 'undefined' || typeof navigator.mediaDevices.getUserMedia !== 'function') {
         throw new Error('Open OR3 over HTTPS or localhost to use the microphone.');
     }
     if (typeof AudioContext === 'undefined' || typeof AudioWorkletNode === 'undefined') {

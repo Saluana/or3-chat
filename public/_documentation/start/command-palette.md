@@ -25,7 +25,9 @@ the most recently updated items winning ties. Matching text is shown as a
 snippet under each row, so you can tell *why* something matched.
 
 Results stay visible while you type and update when the next search finishes.
-During that interval, Enter cannot execute an action from the previous query.
+When a new query finishes, the palette selects the first available result. Press
+Enter to open it, or use the arrow keys to choose another. While the search is
+running, Enter cannot execute an action from the previous query.
 
 Select a plugin to read its full description in the preview. Choose **Pin to sidebar** beneath **Open plugin** to add its
 icon to the side rail. Pinned plugins offer **Unpin from sidebar** in the same place.
