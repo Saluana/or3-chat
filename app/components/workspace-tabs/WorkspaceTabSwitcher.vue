@@ -222,7 +222,7 @@ function shellOverrides(component: string, identifier: string) {
 }
 
 const modalProps = shellOverrides('modal', 'shell.tab-switcher');
-const dialogContent = useDialogFocus(undefined, () => 'fullscreen');
+const dialogContent = useDialogFocus(undefined, () => 'fullscreen', { keepPhoneHeight: true });
 
 /** Keep surface chrome even when a theme paints default modal headers primary. */
 const switcherModalUi = {
@@ -235,7 +235,7 @@ const switcherModalUi = {
     wrapper: 'min-w-0 flex-1',
     body: 'workspace-tab-switcher-body min-h-0 !bg-[var(--md-surface)] !text-[var(--md-on-surface)] px-4 sm:px-5',
     footer:
-        'workspace-tab-switcher-footer shrink-0 !border-t !border-[color:var(--md-border-color)] !bg-[var(--md-surface)] px-4 sm:px-5 pt-2.5 pb-[max(0.7rem,env(safe-area-inset-bottom))]',
+        'workspace-tab-switcher-footer shrink-0 !border-t !border-[color:var(--md-border-color)] !bg-[var(--md-surface)] px-4 sm:px-5 pt-2.5 pb-[max(0.7rem,var(--dialog-safe-area-bottom,env(safe-area-inset-bottom)))]',
     close: '!text-[var(--md-on-surface)]',
 };
 

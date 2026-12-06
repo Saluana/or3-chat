@@ -22,8 +22,9 @@ type DialogContent = NonNullable<ModalProps['content']> & HTMLAttributes & { 'da
 export function useDialogFocus(
     options: () => DialogContent | undefined = () => undefined,
     layout: () => DialogLayout = () => 'center',
+    { keepPhoneHeight = false }: { keepPhoneHeight?: boolean } = {}
 ) {
-    const viewport = useDialogViewport(layout);
+    const viewport = useDialogViewport(layout, keepPhoneHeight);
     const pointerOpener = useDialogOpener();
     let opener: HTMLElement | null = null;
     let openedByPointer = false;

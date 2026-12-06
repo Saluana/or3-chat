@@ -405,6 +405,57 @@ async function expectDashboardGuttersAligned(page: Page): Promise<void> {
     })).toBe(true);
 }
 
+test('phone fullscreen dialogs keep their surface and controls usable with the keyboard', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.addInitScript(() => {
+        const viewport = Object.assign(new EventTarget(), {
+            width: innerWidth, height: innerHeight, offsetTop: 0, offsetLeft: 0, scale: 1,
+        });
+        Object.defineProperty(window, 'visualViewport', { configurable: true, value: viewport });
+    });
+    await openResponsiveChat(page, 'blank', 'dark');
+    const setFrame = (height: number, offsetTop = 0) => page.evaluate(({ height, offsetTop }) => {
+        Object.assign(window.visualViewport!, { height, offsetTop });
+        window.visualViewport!.dispatchEvent(new Event('resize'));
+    }, { height, offsetTop });
+
+    const check = async (name: string, inputName: string, fixedControlName: string) => {
+        const dialog = page.getByRole('dialog', { name, exact: true });
+        const input = dialog.getByRole('textbox', { name: inputName, exact: true });
+        const control = dialog.getByRole('button', { name: fixedControlName, exact: true });
+        const rect = () => dialog.evaluate(element => {
+            const { top, height } = element.getBoundingClientRect();
+            return { top, height };
+        });
+        const isAboveKeyboard = () => control.evaluate(element => {
+            const { top, bottom } = element.getBoundingClientRect();
+            const viewport = window.visualViewport!;
+            return top >= viewport.offsetTop - 1 && bottom <= viewport.offsetTop + viewport.height + 1;
+        });
+        await input.focus();
+        await expect.poll(async () => (await rect()).height).toBeCloseTo(844, 0);
+        for (const offset of [0, 74]) {
+            await setFrame(360, offset);
+            await expect.poll(async () => (await rect()).top).toBeCloseTo(offset, 0);
+            await expect.poll(async () => (await rect()).height).toBeCloseTo(844, 0);
+            await expect.poll(isAboveKeyboard).toBe(true);
+            await expect(input).toBeFocused();
+        }
+        await setFrame(844);
+        await expect.poll(async () => (await rect()).top).toBeCloseTo(0, 0);
+        await expect.poll(async () => (await rect()).height).toBeCloseTo(844, 0);
+        await control.click();
+        await expect(dialog).toBeHidden();
+    };
+
+    await page.getByRole('button', { name: /^Open tabs, current:/ }).click();
+    await check('Open tabs', 'Search open tabs', 'Done');
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByRole('button', { name: 'Current model', exact: true }).click();
+    await page.getByRole('button', { name: 'Open full catalog', exact: true }).click();
+    await check('Model catalog', 'Search models', 'Close model catalog');
+});
+
 test.describe('responsive modal layouts', () => {
     for (const theme of themes) test(`${theme} dialogs follow Safari keyboard height and panning`, async ({ page }, info) => {
         test.setTimeout(90_000);
