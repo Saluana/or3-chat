@@ -198,7 +198,7 @@ function forwardResize(payload: ResizePayload) {
 /* ── Editor area ── */
 :deep(.blank2-chat-dropper .chat-input-editor-container) {
     min-height: 2.5rem !important;
-    max-height: min(10rem, 30cqh) !important;
+    max-height: var(--chat-input-mobile-max-height, min(10rem, 30cqh)) !important;
     padding: 0 3.25rem 0 5.5rem !important;
     background: transparent;
     overflow-y: auto;
@@ -207,12 +207,12 @@ function forwardResize(payload: ResizePayload) {
 }
 
 :deep(.blank2-chat-dropper:has(.chat-input-attachments) .chat-input-editor-container) {
-    max-height: min(10rem, 20cqh) !important;
+    max-height: var(--chat-input-mobile-max-height, min(10rem, 20cqh)) !important;
 }
 
 @container chat-pane (height <= 500px) {
     :deep(.blank2-chat-dropper:has(.chat-input-attachments) .chat-input-editor-container) {
-        max-height: 12cqh !important;
+        max-height: var(--chat-input-mobile-max-height, 12cqh) !important;
     }
 }
 

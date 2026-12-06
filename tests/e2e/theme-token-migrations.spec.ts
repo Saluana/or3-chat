@@ -1155,7 +1155,6 @@ test.describe('chat responsive layout', () => {
         });
         await openResponsiveChat(page, theme, 'light');
         const editor = page.getByRole('textbox', { name: 'Message input' }).first();
-        await editor.fill('Safari keyboard draft '.repeat(60));
         const setVisualFrame = async (height: number, offsetTop: number, scale = 1) => {
             await page.evaluate(({ height, offsetTop, scale }) => {
                 Object.assign(window.visualViewport!, { height, offsetTop, scale });
@@ -1177,6 +1176,28 @@ test.describe('chat responsive layout', () => {
         await setVisualFrame(360, 74);
         await expect.poll(fitsVisualFrame).toBe(true);
         await expect.poll(() => page.locator('#page-container').evaluate(el => el.getBoundingClientRect().height)).toBeCloseTo(360, 0);
+        const scrollport = page.locator('.chat-input-editor-container:visible').first();
+        const draftSize = () => scrollport.evaluate(el => ({
+            height: el.clientHeight, overflow: el.scrollHeight - el.clientHeight,
+        }));
+        await editor.fill('First line');
+        const singleLineHeight = (await draftSize()).height;
+        for (const line of ['Second line', 'Third line', 'Fourth line']) {
+            await editor.press('Shift+Enter');
+            await page.keyboard.insertText(line);
+        }
+        await expect(editor).toContainText('Fourth line');
+        expect((await draftSize()).height).toBeGreaterThan(singleLineHeight);
+        expect((await draftSize()).overflow).toBeLessThanOrEqual(1);
+        await expect.poll(fitsVisualFrame).toBe(true);
+        await editor.fill('Safari keyboard draft '.repeat(60));
+        await expect.poll(async () => (await draftSize()).overflow).toBeGreaterThan(0);
+        expect(await scrollport.evaluate(el => {
+            el.scrollTop = el.scrollHeight;
+            const canScroll = el.scrollTop > 0;
+            el.scrollTop = 0;
+            return canScroll && el.scrollTop === 0;
+        })).toBe(true);
         await captureChat(page, info, 'safari-keyboard-visible-frame');
         await setVisualFrame(360, 110);
         await expect.poll(fitsVisualFrame).toBe(true);
