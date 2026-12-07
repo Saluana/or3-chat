@@ -12,7 +12,7 @@ export function usePassageSelection(root: () => HTMLElement | null, enabled: () 
     let range: Range | undefined;
     let highlight: Highlight | undefined;
     let pointerType = '';
-    const anchor = computed(() => !!passage.value && !inComposer.value);
+    const anchor = computed(() => !!passage.value && (touch.value || !inComposer.value));
 
     function clear() {
         if (range && highlight) {
@@ -58,7 +58,9 @@ export function usePassageSelection(root: () => HTMLElement | null, enabled: () 
         const next = selection.getRangeAt(0);
         const start = next.startContainer.parentElement?.closest('.cm-markdown-assistant');
         if (!start || !pane?.contains(start) || !start.contains(next.endContainer)) {
-            if (!editing.value && !el?.contains(next.startContainer)) clear();
+            // Focusing a touch composer can move the browser selection away
+            // from the passage without dismissing OR3's saved highlight.
+            if (!(touch.value && inComposer.value) && !editing.value && !el?.contains(next.startContainer)) clear();
             return;
         }
         const message = start.closest<HTMLElement>('[data-msg-id]');
@@ -120,5 +122,5 @@ export function usePassageSelection(root: () => HTMLElement | null, enabled: () 
         document.removeEventListener('scroll', locate, true);
         window.removeEventListener('resize', locate);
     });
-    return { passage, touch, position, anchor, editing, comment, clear, restoreRange };
+    return { passage, touch, position, anchor, inComposer, editing, comment, clear, restoreRange };
 }
