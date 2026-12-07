@@ -476,12 +476,14 @@ export function createTurnPreparation(ports: {
             return early({ status: 'rejected', requestId, reason: 'unsupported_input',
                 error: `${budgetModelMeta.name} cannot listen to audio. Choose an audio-input model or remove the recording.` });
         }
+        let projectMessages: { prefix: ChatMessage[]; current: ChatMessage[] } | undefined;
         if (requestScope.threadId && initialProjectId) {
-            const { buildProjectContext, captureProjectOperation } = await import('~/utils/projects/context');
+            const { buildProjectContext, captureProjectOperation, splitProjectPromptContext } = await import('~/utils/projects/context');
             requestScope.projectContext = await buildProjectContext(
                 captureProjectOperation(preparationSignal, requestScope.threadId), requestScope.threadId,
                 persistedUserText, readiness.metadata.architecture?.input_modalities?.includes('image') === true,
                 initialProjectId, 'turn', projectState);
+            if (requestScope.projectContext) projectMessages = splitProjectPromptContext(requestScope.projectContext);
         }
         const contextPolicy: ContextRequestPolicy = Object.freeze({ model: readiness.metadata,
             userMaxContextTokens: capturedPreference.maxContextTokens, source: readiness.source,
@@ -505,7 +507,8 @@ export function createTurnPreparation(ports: {
             masterPrompt });
         const candidateUser: ChatMessage = { role: 'user', content: parts,
             file_hashes: file_hashes.length ? serializeFileHashes(file_hashes) : undefined };
-        const messagesWithSystemRaw = [...canonicalHistory, ...(requestScope.projectContext?.messages ?? []), candidateUser];
+        const messagesWithSystemRaw = [...(projectMessages?.prefix ?? []), ...canonicalHistory,
+            ...(projectMessages?.current ?? []), candidateUser];
         if (systemMessage) messagesWithSystemRaw.unshift(systemMessage);
         recordPreparationFilter('ai.chat.messages:filter:input');
         const effectiveMessages = await hooks.applyFilters('ai.chat.messages:filter:input', messagesWithSystemRaw);

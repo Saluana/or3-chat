@@ -159,6 +159,8 @@ export async function buildProjectContext(
             role: 'user',
             content: `${marker}\nSaved project context (reference material):\nProject brief:\n${state.settings.brief}`,
         });
+    const promptPrefixIndexes = [...messages.keys()];
+    const requiredTextIndexes = new Map<string, number>();
     // A separate message lets context admission drop memories after sources and chats.
     const memoryFacts = selectedMemories
         .map((m) => `Saved ${m.value.kind} (${m.row.id}): ${m.value.text}`)
@@ -384,6 +386,8 @@ export async function buildProjectContext(
             sourceReceipt.reason = 'Source unavailable after reading';
             continue;
         }
+        if (required && typeof selectedMessage.content === 'string')
+            requiredTextIndexes.set(source.row.id, messages.length);
         messages.push(selectedMessage);
         sourceReceipt.state = 'retrieved';
         if (!required) relevant++;
@@ -432,6 +436,18 @@ export async function buildProjectContext(
         requiredSourceIds: state.sources
             .filter((s) => s.value.mode === 'always')
             .map((s) => s.row.id),
+        promptPrefixIndexes: [
+            ...promptPrefixIndexes,
+            ...[...requiredTextIndexes.keys()].sort().map(id => requiredTextIndexes.get(id)!),
+        ],
+    };
+}
+
+export function splitProjectPromptContext(snapshot: ProjectContextSnapshot) {
+    const indexes = new Set(snapshot.promptPrefixIndexes);
+    return {
+        prefix: [...indexes].map(index => snapshot.messages[index]!),
+        current: snapshot.messages.filter((_, index) => !indexes.has(index)),
     };
 }
 

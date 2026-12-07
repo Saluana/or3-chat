@@ -33,7 +33,9 @@ async function fingerprint(value: unknown): Promise<string> {
     return (Dexie.currentTransaction as typeof Dexie.currentTransaction | undefined) ? Dexie.waitFor(pending) : pending;
 }
 export function recoveryProjectFingerprint(context: import('~/utils/projects/types').ProjectContextSnapshot): Promise<string> {
-    return fingerprint(context);
+    // Checkpoints hash the captured evidence and replay their saved wire order.
+    const { promptPrefixIndexes: _promptPrefixIndexes, ...capturedContext } = context;
+    return fingerprint(capturedContext);
 }
 export function recoveryInputFingerprint(content: string, params: SendMessageParams): Promise<string> {
     return fingerprint({ content, files: params.files ?? [], hashes: params.file_hashes ?? [],

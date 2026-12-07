@@ -12,5 +12,7 @@ export interface ProjectContextSnapshot {
     receipt: ProjectContextReceipt;
     marker: string;
     requiredSourceIds: string[];
+    /** Order of reusable instructions and text references in the model prompt. */
+    promptPrefixIndexes?: number[];
     purpose?: 'handoff';
 }
