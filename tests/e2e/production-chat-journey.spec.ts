@@ -4305,6 +4305,34 @@ test.describe('Mobile quote actions', () => {
     });
 
 
+    test('reveals a focused reply below a long quote before and after keyboard resize', async ({ page }, info) => {
+        await openChat(page, '?workspace=1&turns=1');
+        const passage = 'The morning markets are lively and the mountains are quiet. '.repeat(9).trim();
+        await send(page, passage);
+        const answer = page.locator('.cm-markdown-assistant').last();
+        await expect(answer).toContainText(passage);
+        await expect(page.getByRole('button', { name: 'Stop generation' })).toHaveCount(0);
+        await selectAssistantPassage(answer, passage);
+        await page.getByRole('button', { name: 'Quote', exact: true }).tap();
+        const queue = page.getByRole('region', { name: 'Queued passages' });
+        await queue.getByRole('button', { name: 'Reply', exact: true }).tap();
+        const reply = queue.getByRole('textbox', { name: 'Comment on this passage' });
+        await expect(reply).toBeFocused();
+        const replyFits = () => reply.evaluate(field => {
+            const fieldRect = field.getBoundingClientRect();
+            const queueRect = field.closest('.quote-list')!.getBoundingClientRect();
+            return fieldRect.top >= queueRect.top && fieldRect.bottom <= queueRect.bottom + 1;
+        });
+        await expect.poll(replyFits, { timeout: 3000 }).toBe(true);
+        await page.setViewportSize({ width: 390, height: 390 });
+        await expect(reply).toBeFocused();
+        await expect.poll(replyFits).toBe(true);
+        await page.screenshot({ path: info.outputPath('long-quote-reply.png') });
+        // The quote list can still be scrolled back to the quote while editing.
+        await queue.evaluate(el => { el.scrollTop = 0; });
+        await expect.poll(() => queue.evaluate(el => el.scrollTop)).toBe(0);
+    });
+
     test('keeps Send in place, edits a queued quote reply, and retries without losing the draft', async ({ page }, info) => {
         await openChat(page, '?workspace=1&turns=1');
         await send(page, 'Plan for mountain towns, Oaxaca, and local markets.');

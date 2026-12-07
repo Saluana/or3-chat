@@ -15,7 +15,25 @@ function measureEdges() {
     moreAbove.value = !!el && el.scrollTop > 1;
     moreBelow.value = !!el && el.scrollHeight - el.clientHeight - el.scrollTop > 1;
 }
-useResizeObserver([viewport, content], measureEdges);
+function revealReply(field: HTMLTextAreaElement) {
+    const el = viewport.value;
+    if (!el?.contains(field)) return;
+    const bounds = el.getBoundingClientRect();
+    const reply = field.getBoundingClientRect();
+    // Match the faded edges, but leave as much room as possible on short screens.
+    const padding = Math.min(16, Math.max(0, (bounds.height - reply.height) / 2));
+    if (reply.top < bounds.top + padding) el.scrollTop += reply.top - bounds.top - padding;
+    else if (reply.bottom > bounds.bottom - padding) el.scrollTop += reply.bottom - bounds.bottom + padding;
+}
+useResizeObserver([viewport, content], entries => {
+    // iOS can shrink the list after focus as its keyboard animates in. Keep
+    // this scoped to list resize, so the user can still scroll a long quote.
+    const field = document.activeElement;
+    if (field instanceof HTMLTextAreaElement && entries.some(entry => entry.target === viewport.value)) {
+        revealReply(field);
+    }
+    measureEdges();
+});
 watch(() => props.addedId, id => {
     const el = viewport.value;
     if (!id || !el) return;
@@ -35,6 +53,7 @@ async function toggleReply(id: string, event: MouseEvent) {
     if (!field) return;
     field.focus({ preventScroll: true });
     field.setSelectionRange(field.value.length, field.value.length);
+    revealReply(field);
 }
 function edit(id: string, comment: string) {
     quotes.value = quotes.value.map(q => q.id === id ? { ...q, comment } : q);
