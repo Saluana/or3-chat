@@ -27,10 +27,30 @@ cp "$root/or3-provider-clerk-0.0.12.tgz" "$ctx/provider-candidate.tgz"
 tar -xOzf "$ctx/provider-candidate.tgz" package/dist/runtime/plugins/session-logout-bridge.client.js | grep -F 'autoLoad: false' >/dev/null
 tar -xOzf "$ctx/provider-candidate.tgz" package/dist/runtime/plugins/session-logout-bridge.client.js | grep -F 'sessionId === observedSessionId' >/dev/null
 clerk_digest=$(sha256sum "$ctx/provider-candidate.tgz" | cut -d' ' -f1)
-python3 - "$ctx" "$clerk_digest" <<'PY'
+# Build the exact tested provider patch against the locked SQLite release.
+sqlite_base=5ac246c31c1841248903ed412a2066601e56d2c3
+sqlite_patch="$PWD/.github/staging-1127/sqlite-wake.patch"
+sqlite_patch_digest=$(sha256sum "$sqlite_patch" | cut -d' ' -f1)
+git init -q "$root/sqlite"
+git -C "$root/sqlite" remote add origin https://github.com/Saluana/or3-provider-sqlite.git
+git -C "$root/sqlite" fetch --quiet --no-tags --depth=1 origin "$sqlite_base"
+git -C "$root/sqlite" checkout --quiet --detach FETCH_HEAD
+test "$(git -C "$root/sqlite" rev-parse HEAD)" = "$sqlite_base"
+git -C "$root/sqlite" apply --check "$sqlite_patch"
+git -C "$root/sqlite" apply "$sqlite_patch"
+(
+  cd "$root/sqlite"
+  bun install --frozen-lockfile --ignore-scripts
+  bun run type-check:standalone
+  bun run build
+  npm pack --ignore-scripts --pack-destination "$root"
+)
+install -m 0644 "$root/or3-provider-sqlite-0.0.34.tgz" "$ctx/sqlite-candidate.tgz"
+sqlite_digest=$(sha256sum "$ctx/sqlite-candidate.tgz" | cut -d' ' -f1)
+python3 - "$ctx" "$clerk_digest" "$sqlite_digest" <<'PY'
 from pathlib import Path
 import sys
-ctx, clerk = sys.argv[1:]
+ctx, clerk, sqlite = sys.argv[1:]
 docker = Path(ctx) / 'Dockerfile'
 s = docker.read_text()
 assert '# Node supplies its own TLS.' in s, 'release runtime hardening missing'
@@ -44,7 +64,15 @@ provider = (
     "test -d /tmp/provider-candidate/package/dist && rm -rf node_modules/or3-provider-clerk/dist && "
     "cp -R /tmp/provider-candidate/package/dist node_modules/or3-provider-clerk/dist\n"
 )
-s = s.replace(point, provider + point)
+sqlite_provider = (
+    f"RUN echo '{sqlite}  sqlite-candidate.tgz' | sha256sum -c - && "
+    "mkdir /tmp/sqlite-candidate && tar --no-same-owner -xzf sqlite-candidate.tgz -C /tmp/sqlite-candidate && "
+    "node -e 'const a=require(\"./node_modules/or3-provider-sqlite/package.json\"),b=require(\"/tmp/sqlite-candidate/package/package.json\"); "
+    "for (const k of [\"name\",\"version\",\"dependencies\",\"peerDependencies\"]) if (JSON.stringify(a[k])!==JSON.stringify(b[k])) throw new Error(\"sqlite dependency differs: \"+k)' && "
+    "test -d /tmp/sqlite-candidate/package/dist && rm -rf node_modules/or3-provider-sqlite/dist && "
+    "cp -R /tmp/sqlite-candidate/package/dist node_modules/or3-provider-sqlite/dist\n"
+)
+s = s.replace(point, provider + sqlite_provider + point)
 copy = 'COPY . .\n'
 assert s.count(copy) == 1
 s = s.replace(copy, copy + 'RUN npm install --prefix packages/hosted-billing --ignore-scripts --package-lock=false --no-audit --no-fund\n')
@@ -56,6 +84,8 @@ PY
 docker buildx build --platform linux/amd64 --load --target runtime --tag "$IMAGE_TAG" \
   --label "org.opencontainers.image.revision=$APP_SHA" --label "org.opencontainers.image.version=final-${APP_SHA:0:12}-clerk" \
   --label "or3.staging.clerk-revision=$CLERK_SHA" --label "or3.staging.clerk-tarball-sha256=$clerk_digest" \
+  --label "or3.staging.sqlite-revision=$sqlite_base" --label "or3.staging.sqlite-patch-sha256=$sqlite_patch_digest" \
+  --label "or3.staging.sqlite-tarball-sha256=$sqlite_digest" \
   --label "or3.staging.runtime-security-overlay-revision=$SECURITY_SHA" \
   --build-arg OR3_DOCKER_PROFILE=clerk-sqlite-s3 \
   --build-arg SSR_AUTH_ENABLED=true --build-arg AUTH_PROVIDER=clerk \
@@ -77,6 +107,13 @@ docker run --rm --network none --entrypoint /nodejs/bin/node "$IMAGE_TAG" -e '
   const found = fs.readdirSync(assets).filter(n => n.endsWith(".js")).some(n =>
     fs.readFileSync(assets+"/"+n, "utf8").includes("[clerk-session-bridge] Could not refresh workspace session"));
   if (!found) throw new Error("Clerk #6 marker missing from shipped browser assets");
+  const server = "/app/.output/server";
+  const watcher = (dir) => fs.readdirSync(dir, {withFileTypes:true}).some(entry => {
+    const file = dir + "/" + entry.name;
+    return entry.isDirectory() ? watcher(file) :
+      /\.(?:mjs|js|cjs)$/.test(file) && fs.readFileSync(file, "utf8").includes("OR3_SQLITE_WAKE_RESEARCH");
+  });
+  if (!watcher(server)) throw new Error("SQLite wake flag missing from shipped runtime");
 
 '
 image_id=$(docker inspect --type image --format '{{.Id}}' "$IMAGE_TAG")
@@ -93,9 +130,10 @@ gzip -1c "$root/candidate.tar" | openssl cms -encrypt -binary -stream -outform D
 encrypted_sha=$(sha256sum "$DATA/staging-candidate.cms" | cut -d' ' -f1)
 test -s "$DATA/staging-candidate.cms"
 jq -n --arg app "$APP_SHA" --arg clerk "$CLERK_SHA" --arg clerk_digest "$clerk_digest" \
+  --arg sqlite "$sqlite_base" --arg sqlite_patch "$sqlite_patch_digest" --arg sqlite_digest "$sqlite_digest" \
   --arg security "$SECURITY_SHA" --arg image "$image_id" --arg tag "$IMAGE_TAG" --arg archive "$archive_sha" \
   --arg encrypted "$encrypted_sha" --arg run "$GITHUB_RUN_ID" \
-  '{app_source:$app,clerk_source:$clerk,clerk_tarball_sha256:$clerk_digest,runtime_security_overlay:$security,
+  '{app_source:$app,clerk_source:$clerk,clerk_tarball_sha256:$clerk_digest,sqlite_source:$sqlite,sqlite_patch_sha256:$sqlite_patch,sqlite_tarball_sha256:$sqlite_digest,runtime_security_overlay:$security,
     image_id:$image,image_tag:$tag,platform:"linux/amd64",archive_sha256:$archive,encrypted_sha256:$encrypted,
     github_run:$run,scan:"Trivy v0.70.0: zero HIGH/CRITICAL; no suppression",runtime_nonroot_files_verified:true,clerk_browser_marker_verified:true,
     runtime_libzstd_inventory:"1.5.7+dfsg-1+deb13u1",runtime_credentials:"none",published:false}' >"$DATA/receipt.json"
