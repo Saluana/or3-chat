@@ -13,6 +13,7 @@ import Mention from '@tiptap/extension-mention';
 import { Placeholder } from '@tiptap/extensions/placeholder';
 import { useAppConfig } from '#imports';
 import type { DocumentAiAction } from '~/composables/editor/useDocumentAiActions';
+import { useMediaQuery } from '@vueuse/core';
 import { useResponsiveState } from '~/composables/core/useResponsiveState';
 import { isMentionSourceEnabled } from '~/composables/useOr3Config';
 import {
@@ -47,6 +48,8 @@ const editor = shallowRef<Editor | null>(null);
 const references = ref<DocumentAiContextReference[]>([]);
 const appConfig = useAppConfig();
 const { isMobile } = useResponsiveState();
+// A landscape phone can cross the layout breakpoint without gaining a desktop keyboard.
+const touchPhone = useMediaQuery('(pointer: coarse) and (max-width: 959px)');
 const mentionConfig = ((appConfig as Record<string, unknown>).mentions ?? {}) as {
     debounceMs?: number;
     maxPerGroup?: number;
@@ -118,7 +121,7 @@ onMounted(() => {
                     emit('submit');
                     return true;
                 };
-                return { Enter: () => isMobile.value ? false : submit(), 'Mod-Enter': submit };
+                return { Enter: () => isMobile.value || touchPhone.value ? false : submit(), 'Mod-Enter': submit };
             },
         }),
         DocumentAiSlashCommand.configure({
