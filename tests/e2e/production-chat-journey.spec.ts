@@ -4322,6 +4322,13 @@ test.describe('Mobile quote actions', () => {
         await input.fill('Any good breakfast spots?');
         await expect(input).toHaveText('Any good breakfast spots?');
         await expect(sendMessage).toBeEnabled();
+        for (const button of [quote, cancel, sendMessage]) {
+            await expect(button).toBeVisible();
+            const { width, height } = (await button.boundingBox())!;
+            expect(Math.abs(width - height)).toBeLessThan(0.5);
+        }
+        await expect(quote).toHaveCSS('border-radius', '50%');
+        await expect(cancel).toHaveCSS('border-radius', '50%');
         await cancel.tap();
         await expect(quote).toHaveCount(0);
         await expect(input).toBeFocused();

@@ -2196,9 +2196,30 @@ if (import.meta.client) {
 </script>
 
 <style>
-.chat-input-main .passage-quote-button,
-.chat-input-main .passage-dismiss-button { display: inline-grid; place-items: center; flex: none; width: 44px; height: 44px; padding: 0; }
-.chat-input-main .passage-quote-button { width: 34px; min-height: 34px; height: 34px; margin-inline: 5px; border-radius: 50%; color: var(--md-on-primary); background: var(--md-primary); position: relative; }
+@layer utilities {
+    .chat-input-main .passage-quote-button,
+    .chat-input-main .passage-dismiss-button {
+        --passage-button-size: 44px;
+        display: inline-grid;
+        place-items: center;
+        box-sizing: border-box;
+        flex: none;
+        /* Themes can give text buttons a taller minimum than icon buttons. */
+        width: var(--passage-button-size) !important;
+        height: var(--passage-button-size) !important;
+        min-width: var(--passage-button-size) !important;
+        min-height: var(--passage-button-size) !important;
+        padding: 0 !important;
+        border-radius: 50% !important;
+    }
+}
+.chat-input-main .passage-quote-button {
+    --passage-button-size: 34px;
+    margin-inline: 5px;
+    color: var(--md-on-primary);
+    background: var(--md-primary);
+    position: relative;
+}
 .chat-input-main .passage-quote-button::before { content: ''; position: absolute; inset: -5px; }
 .chat-input-main .passage-quote-button--secondary { color: var(--md-on-surface-variant); background: var(--md-surface-variant); }
 .chat-input-main .passage-dismiss-button :where(svg, span) { width: 16px; height: 16px; }
