@@ -4113,6 +4113,25 @@ test('catalog keeps platform identity, honest prices, recent choices and mobile 
     await expect(catalog.getByRole('listitem').first()).toContainText('Catalog new');
 });
 
+async function selectAssistantPassage(answer: ReturnType<Page['locator']>, passage: string) {
+    await answer.evaluate((el, text) => {
+        const nodes = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        while (nodes.nextNode()) {
+            const node = nodes.currentNode;
+            const start = node.textContent?.indexOf(text) ?? -1;
+            if (start < 0) continue;
+            const range = document.createRange();
+            range.setStart(node, start);
+            range.setEnd(node, start + text.length);
+            const selection = window.getSelection()!;
+            selection.removeAllRanges();
+            selection.addRange(range);
+            return;
+        }
+        throw new Error('Assistant passage missing');
+    }, passage);
+}
+
 for (const mobile of [false, true]) {
     test.describe('Assistant passage quotes on ' + (mobile ? 'touch' : 'desktop'), () => {
         test.use({ hasTouch: mobile, isMobile: mobile, viewport: mobile
@@ -4138,22 +4157,7 @@ for (const mobile of [false, true]) {
             const passages = ['mountain towns', 'local markets', prompt];
             if (mobile) passages.push('Oaxaca', 'Plan a trip', 'with time', 'markets');
             for (const [index, text] of passages.entries()) {
-                await answer.evaluate((el, text) => {
-                    const nodes = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-                    while (nodes.nextNode()) {
-                        const node = nodes.currentNode;
-                        const start = node.textContent?.indexOf(text) ?? -1;
-                        if (start < 0) continue;
-                        const range = document.createRange();
-                        range.setStart(node, start);
-                        range.setEnd(node, start + text.length);
-                        const selection = window.getSelection()!;
-                        selection.removeAllRanges();
-                        selection.addRange(range);
-                        return;
-                    }
-                    throw new Error('Assistant passage missing');
-                }, text);
+                await selectAssistantPassage(answer, text);
                 const quote = page.getByRole('button', { name: 'Quote', exact: true });
                 await expect(quote).toBeVisible();
                 if (mobile) {
@@ -4255,6 +4259,7 @@ for (const mobile of [false, true]) {
             await expect(input).toContainText(draft);
             await page.getByRole('button', { name: 'Send message' }).click();
             await expect(queue).toHaveCount(0);
+            await expect(input).toHaveText('');
             const sent = page.locator('.cm-text-user').last();
             await expect(sent).toContainText('> mountain towns');
             await expect(sent).toContainText('> local markets');
@@ -4264,3 +4269,91 @@ for (const mobile of [false, true]) {
         });
     });
 }
+
+
+test.describe('Mobile quote actions', () => {
+    test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+    test('keeps a highlighted passage above the composer when the viewport shrinks', async ({ page }) => {
+        await openChat(page, '?workspace=1&turns=1');
+        const filler = 'There are good markets and quiet day trips. ';
+        const marker = 'A morning in Oaxaca';
+        await send(page, filler.repeat(13) + marker + '. ' + filler.repeat(23));
+        const answer = page.locator('.cm-markdown-assistant').last();
+        await expect(answer).toContainText(marker);
+        await expect(page.getByRole('button', { name: 'Stop generation' })).toHaveCount(0);
+        await selectAssistantPassage(answer, marker);
+        const positionSelected = () => page.evaluate(() => {
+            const range = globalThis.CSS?.highlights?.get('or3-passage')?.values().next().value as Range | undefined;
+            const list = document.querySelector('.chat-message-list');
+            const composer = document.querySelector('.chat-composer-shell');
+            if (!range?.startContainer.isConnected || !list || !composer) return false;
+            const selected = range.getBoundingClientRect();
+            return selected.top >= list.getBoundingClientRect().top - 1 && selected.bottom <= composer.getBoundingClientRect().top + 1;
+        });
+        await page.evaluate(() => {
+            const list = document.querySelector<HTMLElement>('.chat-message-list')!;
+            const selected = document.getSelection()!.getRangeAt(0).getBoundingClientRect();
+            list.scrollTop += selected.top - list.getBoundingClientRect().top - 35;
+        });
+        await expect.poll(positionSelected).toBe(true);
+        const input = page.getByRole('textbox', { name: 'Message input' });
+        await input.focus();
+        await page.evaluate(() => document.getSelection()?.removeAllRanges());
+        await page.setViewportSize({ width: 390, height: 425 });
+        await expect(page.getByRole('button', { name: 'Quote', exact: true })).toBeVisible();
+        await expect.poll(positionSelected).toBe(true);
+    });
+
+
+    test('dismisses a selection without changing the draft, then sends a new selection and clears both', async ({ page }) => {
+        await openChat(page, '?workspace=1&turns=1');
+        await send(page, 'Plan for mountain towns, Oaxaca, and local markets.');
+        const answer = page.locator('.cm-markdown-assistant').last();
+        await expect(answer).toContainText('local markets');
+        await expect(page.getByRole('button', { name: 'Stop generation' })).toHaveCount(0);
+        const input = page.getByRole('textbox', { name: 'Message input' });
+        const quote = page.getByRole('button', { name: 'Quote', exact: true });
+        const cancel = page.getByRole('button', { name: 'Dismiss quote selection' });
+        const sendMessage = page.getByRole('button', { name: 'Send message', exact: true });
+        await selectAssistantPassage(answer, 'mountain towns');
+        await expect(quote).toHaveText('');
+        await input.focus();
+        await page.evaluate(() => document.getSelection()?.removeAllRanges());
+        await input.fill('Any good breakfast spots?');
+        await expect(input).toHaveText('Any good breakfast spots?');
+        await expect(sendMessage).toBeEnabled();
+        for (const button of [quote, cancel, sendMessage]) {
+            await expect(button).toBeVisible();
+            const { width, height } = (await button.boundingBox())!;
+            expect(Math.abs(width - height)).toBeLessThan(0.5);
+        }
+        await expect(quote).toHaveCSS('border-radius', '50%');
+        await expect(cancel).toHaveCSS('border-radius', '50%');
+        await cancel.tap();
+        await expect(quote).toHaveCount(0);
+        await expect(input).toBeFocused();
+        await expect(input).toHaveText('Any good breakfast spots?');
+        await expect(page.getByRole('region', { name: 'Queued passages' })).toHaveCount(0);
+        await input.blur();
+        await selectAssistantPassage(answer, 'local markets');
+        await expect(quote).toBeVisible();
+        await page.context().setOffline(true);
+        await expect(page.getByText('Offline. Keep drafting here and reconnect for AI replies.')).toBeVisible();
+        await sendMessage.tap();
+        await expect(page.locator('.cm-text-user')).toHaveCount(1);
+        await expect(input).toHaveText('Any good breakfast spots?');
+        await expect(page.getByRole('region', { name: 'Queued passages' })).toContainText('local markets');
+        await page.context().setOffline(false);
+        await expect(page.getByText('Offline. Keep drafting here and reconnect for AI replies.')).toHaveCount(0);
+        await sendMessage.tap();
+        await expect(page.locator('.cm-text-user')).toHaveCount(2);
+        await expect(page.locator('.cm-text-user').last()).toContainText('> local markets');
+        await expect(page.locator('.cm-text-user').last()).not.toContainText('mountain towns');
+        await expect(input).toHaveText('');
+        await expect(page.getByRole('region', { name: 'Queued passages' })).toHaveCount(0);
+        await expect(page.getByRole('button', { name: 'Stop generation' })).toHaveCount(0);
+        await page.reload();
+        await expect(input).toHaveText('');
+        await expect(page.getByRole('region', { name: 'Queued passages' })).toHaveCount(0);
+    });
+});

@@ -586,8 +586,14 @@ function forwardResize(payload: ResizePayload) {
         opacity: 0;
     }
 }
-/* The labeled selection action occupies more space than the send arrow. */
-:deep(.blank2-chat-dropper:not(.chat-input-main--multiline):has(.passage-quote-button) .chat-input-editor-container) {
-    padding-inline-end: 6rem !important;
+/* Reserve space for the pending quote controls without covering draft text. */
+:deep(.blank2-chat-dropper:has(.chat-input-send-btn)) {
+    --blank-quote-send-space: 2.25rem;
+}
+:deep(.blank2-chat-dropper:has(.chat-input-compatibility-btn)) {
+    --blank-quote-warning-space: 3rem;
+}
+:deep(.blank2-chat-dropper:not(.chat-input-main--multiline):has(.passage-dismiss-button) .chat-input-editor-container) {
+    padding-inline-end: calc(7rem + var(--blank-quote-send-space, 0px) + var(--blank-quote-warning-space, 0px)) !important;
 }
 </style>
