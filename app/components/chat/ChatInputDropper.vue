@@ -270,7 +270,7 @@
                 <div class="chat-input-bottom-controls-right flex items-center gap-1">
                     <AttachmentCompatibilityPopover v-if="modelCannotReadAttachments && !streaming"
                         ref="attachmentWarningButton" :title="attachmentWarningTitle" @choose-model="showModelCatalog = true" />
-                    <UButton v-if="quoteAnchor && touchQuote && !streaming" key="quote" data-quote-control
+                    <UButton v-if="showTouchQuote" key="quote" data-quote-control
                             type="button" color="primary" class="passage-quote-button" :icon="iconQuote"
                             @touchstart.prevent="quoteTouch.onTouchstart" @touchmove.passive="quoteTouch.onTouchmove"
                             @touchend="quoteTouch.onTouchend($event, undefined)" @touchcancel="quoteTouch.onTouchcancel"
@@ -1073,7 +1073,7 @@ const previewReasoning = computed(() => {
     return thinkingEnabled.value && modelSupportsThinking.value ? resolveReasoningConfig({ model: metadata, enabled: true, effort: reasoningEffort.value }) : undefined;
 });
 const quotes = ref<PassageQuote[]>([]);
-const { passage, touch: touchQuote, anchor: quoteAnchor, position: quotePosition, editing: editingQuote,
+const { passage, touch: touchQuote, anchor: quoteAnchor, inComposer: quoteInComposer, position: quotePosition, editing: editingQuote,
     comment: quoteComment, clear: clearSelection, restoreRange } = usePassageSelection(
     () => composerShell.value?.rootElement ?? null, () => inputActive.value && !viewOnly.value);
 const quotePopoverStyle = computed(() => ({
@@ -1085,6 +1085,8 @@ const addedQuoteId = ref('');
 let addedQuoteTimer: ReturnType<typeof setTimeout> | undefined;
 onBeforeUnmount(() => clearTimeout(addedQuoteTimer));
 const alreadyQuoted = computed(() => quotes.value.some(q => q.id === passage.value?.id && q.text === passage.value.text));
+const showTouchQuote = computed(() => quoteAnchor.value && touchQuote.value && !streaming.value &&
+    !(quoteInComposer.value && alreadyQuoted.value));
 const quoteCommentInput = ref<HTMLInputElement>();
 async function openQuote() {
     editingQuote.value = true;
@@ -1554,7 +1556,7 @@ function updateEditorMultiline() {
 }
 // The wider Quote button can temporarily wrap a one-line draft. Measure it
 // again at the normal send width when the user resumes typing.
-watch(() => quoteAnchor.value && touchQuote.value, async (visible, previous) => {
+watch(showTouchQuote, async (visible, previous) => {
     if (visible || !previous || !editorMultiline.value) return;
     editorMultiline.value = false;
     await nextTick();
