@@ -4305,7 +4305,7 @@ test.describe('Mobile quote actions', () => {
     });
 
 
-    test('dismisses a selection without changing the draft, then sends a new selection and clears both', async ({ page }) => {
+    test('keeps Send in place, edits a queued quote reply, and retries without losing the draft', async ({ page }, info) => {
         await openChat(page, '?workspace=1&turns=1');
         await send(page, 'Plan for mountain towns, Oaxaca, and local markets.');
         const answer = page.locator('.cm-markdown-assistant').last();
@@ -4313,30 +4313,45 @@ test.describe('Mobile quote actions', () => {
         await expect(page.getByRole('button', { name: 'Stop generation' })).toHaveCount(0);
         const input = page.getByRole('textbox', { name: 'Message input' });
         const quote = page.getByRole('button', { name: 'Quote', exact: true });
-        const cancel = page.getByRole('button', { name: 'Dismiss quote selection' });
         const sendMessage = page.getByRole('button', { name: 'Send message', exact: true });
-        await selectAssistantPassage(answer, 'mountain towns');
+        await selectAssistantPassage(answer, 'local markets');
         await expect(quote).toHaveText('');
+        await expect(sendMessage).toBeVisible();
+        await expect(sendMessage).toBeDisabled();
+        const sendBefore = (await sendMessage.boundingBox())!;
         await input.focus();
         await page.evaluate(() => document.getSelection()?.removeAllRanges());
         await input.fill('Any good breakfast spots?');
         await expect(input).toHaveText('Any good breakfast spots?');
         await expect(sendMessage).toBeEnabled();
-        for (const button of [quote, cancel, sendMessage]) {
+        expect((await sendMessage.boundingBox())!.x).toBeCloseTo(sendBefore.x, 0);
+        for (const button of [quote, sendMessage]) {
             await expect(button).toBeVisible();
             const { width, height } = (await button.boundingBox())!;
             expect(Math.abs(width - height)).toBeLessThan(0.5);
         }
         await expect(quote).toHaveCSS('border-radius', '50%');
-        await expect(cancel).toHaveCSS('border-radius', '50%');
-        await cancel.tap();
-        await expect(quote).toHaveCount(0);
-        await expect(input).toBeFocused();
+        await expect(page.getByRole('button', { name: 'Dismiss quote selection' })).toHaveCount(0);
+        await page.screenshot({ path: info.outputPath('01-selection-and-send.png') });
+        await quote.tap();
         await expect(input).toHaveText('Any good breakfast spots?');
-        await expect(page.getByRole('region', { name: 'Queued passages' })).toHaveCount(0);
-        await input.blur();
-        await selectAssistantPassage(answer, 'local markets');
-        await expect(quote).toBeVisible();
+        await expect(page.locator('.cm-text-user')).toHaveCount(1);
+        const queue = page.getByRole('region', { name: 'Queued passages' });
+        const replyButton = queue.getByRole('button', { name: 'Reply', exact: true });
+        await page.screenshot({ path: info.outputPath('02-queued-quote.png') });
+        await replyButton.tap();
+        const reply = queue.getByRole('textbox', { name: 'Comment on this passage' });
+        await expect(reply).toBeFocused();
+        await reply.fill('Let’s go early.');
+        const done = queue.getByRole('button', { name: 'Done', exact: true });
+        const remove = queue.getByRole('button', { name: 'Remove quote 1' });
+        const doneBox = (await done.boundingBox())!;
+        const removeBox = (await remove.boundingBox())!;
+        expect(doneBox.y + doneBox.height / 2).toBeCloseTo(removeBox.y + removeBox.height / 2, 1);
+        await page.screenshot({ path: info.outputPath('03-reply-open.png') });
+        await done.tap();
+        await expect(reply).toHaveCount(0);
+        await expect(queue.getByRole('button', { name: 'Edit reply', exact: true })).toBeVisible();
         await page.context().setOffline(true);
         await expect(page.getByText('Offline. Keep drafting here and reconnect for AI replies.')).toBeVisible();
         await sendMessage.tap();
@@ -4348,7 +4363,8 @@ test.describe('Mobile quote actions', () => {
         await sendMessage.tap();
         await expect(page.locator('.cm-text-user')).toHaveCount(2);
         await expect(page.locator('.cm-text-user').last()).toContainText('> local markets');
-        await expect(page.locator('.cm-text-user').last()).not.toContainText('mountain towns');
+        await expect(page.locator('.cm-text-user').last()).toContainText('Let’s go early.');
+        await expect(page.locator('.cm-text-user').last()).toContainText('Any good breakfast spots?');
         await expect(input).toHaveText('');
         await expect(page.getByRole('region', { name: 'Queued passages' })).toHaveCount(0);
         await expect(page.getByRole('button', { name: 'Stop generation' })).toHaveCount(0);

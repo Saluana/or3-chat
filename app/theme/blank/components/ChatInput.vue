@@ -587,13 +587,10 @@ function forwardResize(payload: ResizePayload) {
     }
 }
 /* Reserve space for the pending quote controls without covering draft text. */
-:deep(.blank2-chat-dropper:has(.chat-input-send-btn)) {
-    --blank-quote-send-space: 2.25rem;
-}
 :deep(.blank2-chat-dropper:has(.chat-input-compatibility-btn)) {
     --blank-quote-warning-space: 3rem;
 }
-:deep(.blank2-chat-dropper:not(.chat-input-main--multiline):has(.passage-dismiss-button) .chat-input-editor-container) {
-    padding-inline-end: calc(7rem + var(--blank-quote-send-space, 0px) + var(--blank-quote-warning-space, 0px)) !important;
+:deep(.blank2-chat-dropper:not(.chat-input-main--multiline):has(.passage-quote-button) .chat-input-editor-container) {
+    padding-inline-end: calc(6.5rem + var(--blank-quote-warning-space, 0px)) !important;
 }
 </style>
