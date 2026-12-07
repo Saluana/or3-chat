@@ -446,6 +446,7 @@ const hoistedUiMenuIcon = useIcon('ui.menu');
 const hoistedShellPaneAddIcon = useIcon('shell.pane.add');
 const hoistedShellPaneCloseIcon = useIcon('shell.pane.close');
 
+import { openShopPane, SHOP_PANE_ID, useShopListingIntent } from '~/composables/shop/useShopNavigation';
 import { presentError } from '~~/shared/errors';
 import { isVisibleWorkspaceItem } from '~~/shared/posts/workspace-item';
 // Generic PageShell merging chat + docs functionality.
@@ -605,7 +606,7 @@ watch(showDashboardModal, (open) => {
         const query = { ...route.query };
         const keys = query.dashboard === 'marketplace'
             ? ['dashboard', 'page', 'plugin', 'workspace', 'version', 'installRequest', 'setup', 'from', 'acquisition', 'rollout']
-            : ['dashboard', 'page'];
+            : query.dashboard === 'shop' ? ['dashboard', 'page', 'plugin'] : ['dashboard', 'page'];
         for (const key of keys) delete query[key];
         void router.replace({ query });
     }
@@ -1955,7 +1956,9 @@ async function onRouteTarget() {
         routeTargetsInFlight--;
     }
 }
-watch(() => route.fullPath, onRouteTarget);
+// Opening or dismissing a dashboard changes only the query. It leaves the
+// workspace resource alone. Same-path tab history is handled by popstate below.
+watch(() => route.path, onRouteTarget);
 if (import.meta.client) {
     const onHistoryPop = () => {
         if (window.location.pathname === route.path) void nextTick(onRouteTarget);
@@ -2409,6 +2412,8 @@ let disposeWorkspaceResourceNavigation: (() => void) | null = null;
 let disposeSidebarLayout: (() => void) | null = null;
 let disposeCorePaletteCommands: (() => void) | null = null;
 let paletteHostActive = false;
+let openingShopLink = false;
+const shopListingIntent = useShopListingIntent();
 
 watch(sidebarPluginPages, () => {
     if (paletteHostActive) {
@@ -2457,6 +2462,28 @@ async function consumeDashboardDeepLink(): Promise<void> {
     if (!dashboardEnabled.value) return;
     const link = parseDashboardDeepLink(route.query);
     if (!link) return;
+    // Restoring the saved layout can select its previous tab. Launch the Shop
+    // pane only once that restore and its signed-in registration have finished.
+    if (link.pluginId === 'shop') {
+        if (!paletteHostActive || !shopPaneReady.value || openingShopLink) return;
+        openingShopLink = true;
+        try {
+            const result = await openShopPane(SHOP_PANE_ID);
+            if (!paletteHostActive || route.query.dashboard !== 'shop') return;
+            if (!result?.ok) {
+                toast.add({ title: 'The Shop pane could not open.', color: 'error' });
+                return;
+            }
+            shopListingIntent.value = typeof route.query.plugin === 'string' ? route.query.plugin : null;
+            const query = { ...route.query };
+            for (const key of ['dashboard', 'page', 'plugin']) delete query[key];
+            await router.replace({ path: route.path, query, hash: route.hash });
+            setDashboardOpen(false);
+        } finally {
+            openingShopLink = false;
+        }
+        return;
+    }
     const pageId = dashboardDeepLinkPageId(
         link,
         listDashboardPluginPages(link.pluginId).map((page) => page.id)
@@ -2594,6 +2621,9 @@ function deactivatePaletteHost() {
     disposeWorkspaceTabPaletteProvider = null;
 }
 
+const shopPaneReady = computed(() => workspaceTabsHydrated.value &&
+    listPaneApps.value.some(app => app.id === SHOP_PANE_ID));
+
 onMounted(activatePaletteHost);
 onActivated(activatePaletteHost);
 onDeactivated(deactivatePaletteHost);
@@ -2614,6 +2644,7 @@ watch(() => emptySession.value?.session?.role, () => {
 watch(
     [
         () => route.query.dashboard,
+        () => route.query.dashboard === 'shop' && shopPaneReady.value,
         () => route.query.page,
         () => route.query.plugin,
         () => route.query.version,

@@ -337,6 +337,9 @@ export default defineEventHandler(
                           ? eligibility.blockCode
                           : access.reasons[0] ?? eligibility.blockCode,
                 lifecycleCoverage: 'managed-v2' as const,
+                ...(eligibility.status === 'ready' && eligibility.planEndsAt !== undefined
+                    ? { planEndsAt: eligibility.planEndsAt }
+                    : {}),
             };
                 if (eligibility.status === 'blocked') {
                 const blockCode = eligibility.blockCode ?? 'package-dependency-blocked';

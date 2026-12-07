@@ -193,7 +193,7 @@ async function refreshAdmins() {
     pending.value = true;
     error.value = null;
     try {
-        const response = await $fetch<{ admins: Admin[]; grantsEnforced?: boolean }>('/api/admin/admin-users', {
+        const response = await $fetch<{ admins: Admin[]; grantsEnforced?: boolean }, '/api/admin/admin-users'>('/api/admin/admin-users', {
             credentials: 'include',
         });
         admins.value = response.admins ?? [];
@@ -253,7 +253,7 @@ async function grantAdmin(userId: string, email?: string) {
     
     grantingUserId.value = userId;
     try {
-        await $fetch('/api/admin/admin-users/grant', {
+        await $fetch<void, '/api/admin/admin-users/grant'>('/api/admin/admin-users/grant', {
             method: 'POST',
             credentials: 'include',
             headers: ADMIN_HEADERS,
@@ -291,7 +291,7 @@ async function revokeAdmin(userId: string, email?: string) {
 
     revokingUserId.value = userId;
     try {
-        await $fetch('/api/admin/admin-users/revoke', {
+        await $fetch<void, '/api/admin/admin-users/revoke'>('/api/admin/admin-users/revoke', {
             method: 'POST',
             credentials: 'include',
             headers: ADMIN_HEADERS,

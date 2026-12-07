@@ -381,7 +381,7 @@ async function uninstallTheme(themeId: string) {
 
         if (defaultTheme.value === themeId) throw new Error("Choose a different site default in UI & Branding before removing this theme.");
 
-        await $fetch('/api/admin/extensions/uninstall', {
+        await $fetch<void, '/api/admin/extensions/uninstall'>('/api/admin/extensions/uninstall', {
             method: 'POST',
             headers: ADMIN_HEADERS,
             body: { id: themeId, kind: 'theme' },

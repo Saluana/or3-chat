@@ -116,7 +116,7 @@ async function refreshWorkspaces() {
     pending.value = true;
     error.value = null;
     try {
-        const response = await $fetch<{ items: Workspace[] }>('/api/admin/workspaces', {
+        const response = await $fetch<{ items: Workspace[] }, '/api/admin/workspaces'>('/api/admin/workspaces', {
             credentials: 'include',
             query: { perPage: '100' },
         });

@@ -100,6 +100,10 @@ export default defineEventHandler(async (event) => {
     const appAccessAllowed = session.authenticated && can(session, 'workspace.read', {
         kind: 'workspace', id: session.workspace?.id,
     }).allowed;
+    const shopEnabled = session.authenticated && useRuntimeConfig(event).public.features.shop.enabled;
+    const canManageWorkspacePlugins = appAccessAllowed && Boolean(session.workspace) && can(session, 'plugins.manage', {
+        kind: 'workspace', id: session.workspace?.id,
+    }).allowed;
     const sync = getActiveSyncGatewayAdapter();
     const workspaceItemCapability = appAccessAllowed && sync?.capabilities?.workspaceItems === 'v1' ? 'v1' : undefined;
     const explorerCapability = appAccessAllowed && session.workspace && sync
@@ -111,6 +115,7 @@ export default defineEventHandler(async (event) => {
     return {
         session: clientSession,
         appAccessAllowed,
+        ...(session.authenticated ? { shopEnabled, canManageWorkspacePlugins } : {}),
         ...(appAccessAllowed && templateHostEnabled(event) ? { workspaceTemplatesEnabled: true } : {}),
         ...(appAccessAllowed && config.auth.offlineWorkspaceAccess === true ? { offlineWorkspaceAccess: true } : {}),
         ...(cloudAccess ? { cloudAccess } : {}),

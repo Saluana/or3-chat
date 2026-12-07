@@ -114,7 +114,7 @@ export async function assertBackupSourceProfile(directory: string, state: Manage
   const declared = (service.volumes ?? []).filter(mount => mount.target === configTarget);
   const attached = mounts.filter(mount => mount.Destination === configTarget);
   if ((declared.length || attached.length) && (declared.length !== 1 || attached.length !== 1 ||
-      declared[0]?.type !== 'bind' || declared[0]?.source !== configSource || declared[0]?.read_only !== true ||
+      declared[0].type !== 'bind' || declared[0].source !== configSource || declared[0].read_only !== true ||
       attached[0].Type !== 'bind' || attached[0].Source !== configSource || attached[0].RW !== false)) {
     throw new Error('Backup source configuration must use the managed read-only file.');
   }

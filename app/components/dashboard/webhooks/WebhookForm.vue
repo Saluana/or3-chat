@@ -445,7 +445,7 @@ async function submit() {
 
     try {
         if (props.webhook) {
-            const response = await $fetch<{ webhook: ManagedWebhook }>(
+            const response = await $fetch<{ webhook: ManagedWebhook }, `${typeof basePath}/${string}`>(
                 `${basePath}/${props.webhook.id}`,
                 {
                     method: 'PATCH',
@@ -462,7 +462,7 @@ async function submit() {
         const response = await $fetch<{
             webhook: ManagedWebhook;
             signing_secret: string;
-        }>(basePath, {
+        }, typeof basePath>(basePath, {
             method: 'POST',
             headers: { 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT, 'Content-Type': 'application/json' },
             body,

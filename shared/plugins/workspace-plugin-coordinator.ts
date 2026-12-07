@@ -14,7 +14,32 @@ export interface WorkspacePluginAdapter {
     /** Enter a verified offline session for the same user and workspace. */
     disconnect?(): Promise<void>;
     reconcile(manifest: PluginRuntimeManifestResponse, isCurrent: () => boolean): Promise<void>;
+    /**
+     * Access could not be checked. The last accepted manifest arrives with ended plans denied,
+     * so it may only take access away. Without this, the adapter reconciles it instead.
+     */
+    pause?(manifest: PluginRuntimeManifestResponse): Promise<void>;
 }
+
+/** How long a check may take once a plan has ended, and the wait before the next try. */
+const ENDED_PLAN_CHECK_MS = 10_000;
+const CHECK_RETRY_MS = 30_000;
+
+/** The same manifest without the plugins whose plan has ended, or null when none has. */
+function withoutEndedPlans(manifest: PluginRuntimeManifestResponse | null): PluginRuntimeManifestResponse | null {
+    const ended = manifest?.enabledPluginIds.filter((id) => (manifest.runtime[id]?.planEndsAt ?? Infinity) <= Date.now()) ?? [];
+    if (!manifest || !ended.length) return null;
+    const runtime = { ...manifest.runtime };
+    for (const id of ended) {
+        const { hasServerRoutes, lifecycleCoverage } = runtime[id]!;
+        runtime[id] = { hasServerRoutes, lifecycleCoverage, loadAllowed: false, loadDeniedReason: 'shop-unavailable',
+            descriptorStatus: 'blocked', blockCode: 'package-policy-denied' };
+    }
+    return { ...manifest, enabledPluginIds: manifest.enabledPluginIds.filter((id) => !ended.includes(id)), runtime };
+}
+
+/** Offline, an open plugin carries on until the person reconnects. */
+const isOnline = () => navigator.onLine !== false;
 
 /** Common approval/workspace gate; adapters retain their execution-specific checks. */
 export function eligibleWorkspacePluginDescriptors(
@@ -65,6 +90,8 @@ export class WorkspacePluginCoordinator {
     #cleanup: Promise<void> = Promise.resolve();
     #cleanupFailed = false;
     #disposed = false;
+    #accepted: PluginRuntimeManifestResponse | null = null;
+    #planTimer: ReturnType<typeof setTimeout> | undefined;
 
     constructor(private readonly options: {
         fetchManifest(signal: AbortSignal): Promise<unknown>;
@@ -78,13 +105,24 @@ export class WorkspacePluginCoordinator {
             try {
                 await this.#cleanup;
                 if (!current() || !value.context.workspaceId || value.context.offline) return;
-                const input = await this.options.fetchManifest(value.controller.signal);
-                if (!current()) return;
-                const manifest = acceptManifest(input, value.context.workspaceId);
+                let manifest: PluginRuntimeManifestResponse | null = null;
+                try {
+                    const input = await this.#fetchManifest(value.controller.signal);
+                    if (!current()) return;
+                    manifest = this.#accepted = acceptManifest(input, value.context.workspaceId);
+                } catch (error) {
+                    if (!current()) return;
+                    this.options.onError(error);
+                }
+                const checked = manifest !== null;
+                this.#schedulePlanCheck(checked);
+                if (!checked && isOnline()) manifest = withoutEndedPlans(this.#accepted);
+                if (!manifest) return;
                 for (const adapter of this.#adapters) {
                     if (!current()) return;
                     try {
-                        await adapter.reconcile(manifest, () => current() && this.#adapters.has(adapter));
+                        if (!checked && adapter.pause) await adapter.pause(manifest);
+                        else await adapter.reconcile(manifest, () => current() && this.#adapters.has(adapter));
                     } catch (error) {
                         if (current()) this.options.onError(new Error(`${adapter.name} reconciliation failed`, { cause: error }));
                     }
@@ -93,6 +131,28 @@ export class WorkspacePluginCoordinator {
                 if (current()) this.options.onError(error);
             }
         });
+    }
+
+    /** A site that never answers must not keep a plugin open after its plan ended. */
+    async #fetchManifest(signal: AbortSignal): Promise<unknown> {
+        const request = this.options.fetchManifest(signal);
+        if (!withoutEndedPlans(this.#accepted)) return request;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const timeout = new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error('Plugin access check timed out')), ENDED_PLAN_CHECK_MS);
+        });
+        return Promise.race([request, timeout]).finally(() => clearTimeout(timer));
+    }
+
+    /** Ask again when a plan that plugins depend on ends. The server decides; this only picks the moment. */
+    #schedulePlanCheck(checked: boolean): void {
+        clearTimeout(this.#planTimer);
+        const ends = Object.values(this.#accepted?.runtime ?? {}).flatMap((entry) => entry.planEndsAt ?? []);
+        // Reconnecting asks again by itself.
+        if (!ends.length || (!checked && !isOnline())) return;
+        const left = Math.min(...ends) - Date.now() + 500;
+        const wait = checked ? Math.max(left, 5_000) : left > 0 ? left : CHECK_RETRY_MS;
+        this.#planTimer = setTimeout(() => { void this.refresh(this.#context); }, Math.min(wait, 86_400_000));
     }
 
     register(adapter: WorkspacePluginAdapter): () => Promise<void> {
@@ -108,6 +168,10 @@ export class WorkspacePluginCoordinator {
         const changed = context.workspaceId !== this.#context.workspaceId || context.sessionKey !== this.#context.sessionKey;
         const disconnecting = !changed && !this.#context.offline && context.offline === true && !this.#cleanupFailed;
         this.#context = { ...context };
+        if (changed) {
+            this.#accepted = null;
+            clearTimeout(this.#planTimer);
+        }
         ++this.#generation;
         this.#controller.abort('manifest-superseded');
         this.#controller = new AbortController();
@@ -140,6 +204,7 @@ export class WorkspacePluginCoordinator {
 
     async dispose(): Promise<void> {
         this.#disposed = true;
+        clearTimeout(this.#planTimer);
         ++this.#generation;
         this.#controller.abort('coordinator-disposed');
         await this.#stopAdapters();

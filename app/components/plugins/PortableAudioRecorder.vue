@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue';
 import { liveQuery, type Subscription } from 'dexie';
 import { useRuntimeConfig } from '#imports';
 import { joinURL } from 'ufo';
@@ -12,7 +12,7 @@ import {
 } from '~/composables/plugins/voice-capture';
 import type { WorkspaceOperationScope } from '~/utils/chat/workspace-access';
 
-const props = defineProps<{ assertCurrent: () => void }>();
+const props = defineProps<{ assertCurrent: () => void; /** Access paused: the current take is finished and saved, and no new one starts. */ paused?: boolean }>();
 const worklet = joinURL(useRuntimeConfig().app.baseURL, 'audio/recorder-processor.js');
 const nameId = useId();
 type Phase = 'ready' | 'requesting' | 'recording' | 'paused' | 'saving' | 'retry';
@@ -155,7 +155,7 @@ function ended(clip: CapturedVoice | null, reason: CaptureEnd) {
     }
 }
 async function start() {
-    if (phase.value !== 'ready') return;
+    if (phase.value !== 'ready' || props.paused) return;
     closePlayer();
     feedback.value = '';
     error.value = '';
@@ -225,6 +225,11 @@ function stop() {
     phase.value = 'saving';
     capture?.stop();
 }
+watch(() => props.paused, (paused) => {
+    if (!paused) return;
+    if (phase.value === 'requesting') cancelRequest();
+    else stop();
+});
 function guardLeaving(event: BeforeUnloadEvent) {
     if (!active.value && phase.value !== 'saving' && !draft) return;
     event.preventDefault();
@@ -296,7 +301,7 @@ onBeforeUnmount(() => {
                             placeholder="Untitled voice note" :disabled="phase === 'saving'" />
                     </div>
                     <div class="buttons">
-                        <button v-if="phase === 'ready'" type="button" class="action record" :disabled="!!recordingUnavailable" @click="start">
+                        <button v-if="phase === 'ready'" type="button" class="action record" :disabled="!!recordingUnavailable || paused" @click="start">
                             <span class="record-dot" aria-hidden="true" />Record
                         </button>
                         <button v-if="phase === 'requesting'" type="button" class="action secondary" @click="cancelRequest">

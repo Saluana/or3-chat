@@ -449,7 +449,7 @@ async function getDocumentation(path: string) {
     try {
         const normalized = path.startsWith('/') ? path : `/${path}`;
         // Use $fetch for consistency and configured defaults
-        const text = await $fetch<string>(`/_documentation${normalized}.md`, {
+        const text = await $fetch<string, `/_documentation${string}.md`>(`/_documentation${normalized}.md`, {
             responseType: 'text',
         });
         return text;
@@ -511,7 +511,7 @@ async function sendMessage() {
     try {
         const workspaceId = getActiveWorkspaceId();
         const toolIterationLimit = runtimeConfig.public.ssrAuthEnabled && runtimeConfig.public.sync.enabled && workspaceId && workspaceId !== 'local'
-            ? (await $fetch<ChatLimits>('/api/chat/limits', { query: { workspaceId } })).toolIterations
+            ? (await $fetch<ChatLimits, '/api/chat/limits'>('/api/chat/limits', { query: { workspaceId } })).toolIterations
             : configuredToolRoundLimit(runtimeConfig.public.chatToolIterations);
         // Fetch docmap for tool context
         let docmapJson = '';
@@ -520,7 +520,7 @@ async function sendMessage() {
         } else {
             try {
                 // Use $fetch for automatic JSON parsing and error handling
-                const docmapData = await $fetch<any>(
+                const docmapData = await $fetch<any, '/_documentation/docmap.json'>(
                     '/_documentation/docmap.json'
                 );
                 docmapJson = JSON.stringify(docmapData, null, 2);

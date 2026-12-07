@@ -31,10 +31,10 @@ async function load() {
     const next: Item[] = [];
     const missing: string[] = [];
     const [pauses, activity, health, storage] = await Promise.allSettled([
-        $fetch<{ available: boolean; pauses: Array<{ kind: string; active: boolean; startedAt: number }> }>('/api/admin/system/pauses', { credentials: 'include' }),
-        $fetch<{ items: Array<{ outcome: string; at: number }> }>('/api/admin/activity', { credentials: 'include', query: { limit: 100 } }),
-        billingEnabled ? $fetch<{ openReviewAccounts: number; failedOutcomes: number; reviews: Array<{ openedAt: number }> }>('/api/admin/hosted-billing/health', { credentials: 'include' }) : Promise.resolve(null),
-        billingEnabled ? $fetch<{ largest: Array<{ chargedBytes: number; access: { nominalStorageLimitBytes: number } }> }>('/api/admin/hosted-billing/storage', { credentials: 'include' }) : Promise.resolve(null),
+        $fetch<{ available: boolean; pauses: Array<{ kind: string; active: boolean; startedAt: number }> }, '/api/admin/system/pauses'>('/api/admin/system/pauses', { credentials: 'include' }),
+        $fetch<{ items: Array<{ outcome: string; at: number }> }, '/api/admin/activity'>('/api/admin/activity', { credentials: 'include', query: { limit: 100 } }),
+        billingEnabled ? $fetch<{ openReviewAccounts: number; failedOutcomes: number; reviews: Array<{ openedAt: number }> }, '/api/admin/hosted-billing/health'>('/api/admin/hosted-billing/health', { credentials: 'include' }) : Promise.resolve(null),
+        billingEnabled ? $fetch<{ largest: Array<{ chargedBytes: number; access: { nominalStorageLimitBytes: number } }> }, '/api/admin/hosted-billing/storage'>('/api/admin/hosted-billing/storage', { credentials: 'include' }) : Promise.resolve(null),
     ]);
     if (pauses.status === 'fulfilled') {
         if (!pauses.value.available) next.push({ key: 'pause-policy', priority: 'High', title: 'Pause policy unreadable', detail: 'New uploads, jobs, registrations and purchases are refused until it is replaced.', to: '/admin/advanced#pauses', action: 'Open pauses' });

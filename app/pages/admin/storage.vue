@@ -158,7 +158,7 @@ const breakdownLabel = computed(() => parts.value.map(part => `${part.label} ${f
 
 async function load() {
     error.value = '';
-    try { data.value = await $fetch<StorageData>('/api/admin/hosted-billing/storage', { credentials: 'include' }); }
+    try { data.value = await $fetch<StorageData, '/api/admin/hosted-billing/storage'>('/api/admin/hosted-billing/storage', { credentials: 'include' }); }
     catch (err) { error.value = getMessage(err) || 'Try again.'; }
 }
 onMounted(() => { if (billingEnabled) void load(); });

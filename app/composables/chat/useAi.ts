@@ -115,8 +115,8 @@ export function useChat(
     const publicChatConfig: { chatToolIterations?: number; chatGeneratedImages?: number } = runtimeConfig.public;
     const resolveChatLimits = async (workspaceId: string, signal?: AbortSignal) => runtimeConfig.public.ssrAuthEnabled === true && runtimeConfig.public.sync.enabled && workspaceId !== 'local'
         ? await resolveWorkspaceChatLimits(workspaceId,
-            // An explicit result type keeps Nitro's typed-route inference shallow.
-            loadSignal => $fetch<unknown>('/api/chat/limits', { query: { workspaceId }, signal: loadSignal }), signal)
+            // Keep Nitro's inference scoped to this route before validating the result.
+            loadSignal => $fetch<unknown, '/api/chat/limits'>('/api/chat/limits', { query: { workspaceId }, signal: loadSignal }), signal)
         : { toolIterations: configuredToolRoundLimit(publicChatConfig.chatToolIterations),
             generatedImages: publicChatConfig.chatGeneratedImages ?? DEFAULT_CHAT_LIMITS.generatedImages };
     // Nuxt UI resolves its toast service through Vue injection. Capture it

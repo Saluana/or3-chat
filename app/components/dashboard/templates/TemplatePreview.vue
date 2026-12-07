@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useResizeObserver } from '@vueuse/core';
 import { DialogTitle } from 'reka-ui';
+import type { TemplatePluginList } from '~~/shared/shop/view';
 import type { Choice, PublicTemplatePage, TemplatePage } from '~~/shared/workspace-templates/schema';
 import TemplateAccentPicker from './TemplateAccentPicker.vue';
 import TemplateLanding from './TemplateLanding.vue';
@@ -9,6 +10,7 @@ defineProps<{
     page: PublicTemplatePage;
     available: Array<Choice & { key: string }>;
     prompts: Choice[];
+    plugins: TemplatePluginList['items'];
     busy: boolean;
     canPublish: boolean;
     itemToReveal?: { section: string; index: number };
@@ -378,6 +380,7 @@ const fontOptions = [{label:'Modern',value:'modern'},{label:'Editorial',value:'e
                                     :page="page"
                                     :available="available"
                                     :prompts="prompts"
+                                    :plugins="plugins"
                                     :item-to-reveal="itemToReveal"
                                     :editable="mode === 'edit'"
                                     preview

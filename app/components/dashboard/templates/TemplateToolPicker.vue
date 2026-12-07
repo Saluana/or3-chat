@@ -4,6 +4,7 @@ import type { Category, Choice } from '~~/shared/workspace-templates/schema';
 import { normalizePluginLibraryCategory, PLUGIN_LIBRARY_CATEGORIES, PLUGIN_LIBRARY_CATEGORY_LABELS } from '~~/shared/plugins/library-categories';
 import AppIcon from '~/components/ui/AppIcon.vue';
 import { sidebarPluginPages } from '~/composables/sidebar/useActiveSidebarPage';
+import type { TemplatePluginOptions } from './template-drafts';
 import { groupTemplateTools } from './template-inventory';
 import TemplatePickerSearch from './TemplatePickerSearch.vue';
 
@@ -13,10 +14,13 @@ const props = defineProps<{
     tools: string[];
     toolOwners: ReadonlyMap<string, string | undefined>;
     unavailable: Choice[];
+    details: Array<{ id: string; canBeOptional: boolean }>;
 }>();
+const options = defineModel<TemplatePluginOptions>('options', { required: true });
 const emit = defineEmits<{ change: [category: 'plugins' | 'tools', ids: string[]]; done: [] }>();
 const initialPlugins = [...props.plugins];
 const initialTools = [...props.tools];
+const initialOptions = options.value;
 const plugins = ref(initialPlugins);
 const tools = ref(initialTools);
 watch(plugins, (ids) => emit('change', 'plugins', ids), { flush: 'sync' });
@@ -149,6 +153,16 @@ function togglePlugin(item: Item) {
     if (!item.tools.some((tool) => selectedTools.value.has(tool.id)))
         tools.value = [...tools.value, ...item.tools.map(({ id }) => id)];
 }
+const optionalPlugins = computed(() => new Set(props.details.filter(({ canBeOptional }) => canBeOptional).map(({ id }) => id)));
+const levels = [{ label: 'Required', value: 'required' }, { label: 'Optional', value: 'optional' }];
+function setOptional(id: string, optional: boolean) {
+    const others = options.value.optional.filter((key) => key !== id);
+    options.value = { ...options.value, optional: optional ? [...others, id] : others };
+}
+function setDescription(id: string, text: string) {
+    const { [id]: _, ...others } = options.value.descriptions;
+    options.value = { ...options.value, descriptions: text ? { ...others, [id]: text } : others };
+}
 function toggleTool(id: string) {
     tools.value = selectedTools.value.has(id) ? tools.value.filter((key) => key !== id) : [...tools.value, id];
 }
@@ -169,10 +183,12 @@ function toggleGroup(item: Item) {
 function changed(initial: string[], current: Set<string>) {
     return initial.length !== current.size || initial.some((id) => !current.has(id));
 }
-const hasChanges = computed(() => changed(initialPlugins, selectedPlugins.value) || changed(initialTools, selectedTools.value));
+const hasChanges = computed(() => changed(initialPlugins, selectedPlugins.value) || changed(initialTools, selectedTools.value)
+    || options.value !== initialOptions && JSON.stringify(options.value) !== JSON.stringify(initialOptions));
 function reset() {
     plugins.value = initialPlugins;
     tools.value = initialTools;
+    options.value = initialOptions;
 }
 const total = computed(() => {
     const pluginCount = plugins.value.length;
@@ -188,6 +204,9 @@ const total = computed(() => {
 <template>
     <div class="tool-picker flex min-h-0 flex-1 flex-col">
         <div class="shrink-0 space-y-3 pb-5">
+            <p v-if="optionalPlugins.size" class="text-sm text-pretty text-muted">
+                Required plugins are turned on when someone can use them. Optional plugins wait for them to choose. Your descriptions appear on the template page.
+            </p>
             <TemplatePickerSearch
                 v-model:search="search"
                 v-model:order="order"
@@ -278,6 +297,26 @@ const total = computed(() => {
                                 @click="toggleOpen(item)"
                             />
                         </div>
+                        <div v-if="item.plugin && !item.missing && selectedPlugins.has(item.id)" class="picker-options">
+                            <USelect
+                                v-if="optionalPlugins.has(item.id)"
+                                :model-value="options.optional.includes(item.id) ? 'optional' : 'required'"
+                                :items="levels"
+                                size="sm"
+                                class="w-28 shrink-0"
+                                :aria-label="item.label + ' is required or optional'"
+                                @update:model-value="setOptional(item.id, $event === 'optional')"
+                            />
+                            <UInput
+                                :model-value="options.descriptions[item.id] ?? ''"
+                                :placeholder="item.description || 'What it adds to this workspace'"
+                                :maxlength="160"
+                                size="sm"
+                                class="min-w-0 flex-1 basis-48"
+                                :aria-label="'What ' + item.label + ' adds'"
+                                @update:model-value="setDescription(item.id, String($event))"
+                            />
+                        </div>
                         <ul
                             v-if="item.tools.length > 1 && isOpen(item)"
                             :id="'tools-' + item.id"
@@ -365,6 +404,19 @@ const total = computed(() => {
 .picker-row:hover,
 .picker-tool-row:hover {
     background: var(--md-surface-hover);
+}
+
+.picker-options {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 0 12px 12px 54px;
+}
+
+@container (max-width: 519px) {
+    .picker-options {
+        padding-inline-start: 12px;
+    }
 }
 
 .picker-icon {

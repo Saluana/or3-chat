@@ -27,7 +27,7 @@ export function useWorkspaceModels() {
         if (pending) return pending;
         if (!options.force && loadedAt && Date.now() - loadedAt < MAX_AGE_MS) return;
         const owner = generation;
-        const request = $fetch('/api/workspaces/models').then(result => {
+        const request = $fetch<unknown, '/api/workspaces/models'>('/api/workspaces/models').then(result => {
             if (generation === owner && getWorkspaceGeneration() === owner) {
                 policy.value = WorkspaceModelsSchema.parse(result);
                 loadedAt = Date.now();

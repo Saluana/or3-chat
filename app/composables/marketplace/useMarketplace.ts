@@ -751,6 +751,8 @@ export function useMarketplaceInstall() {
         readonly workspaceId?: string;
         readonly expectedWorkspaceId?: string;
         readonly installRequestId?: string;
+        readonly installOnly?: true;
+        readonly expectedRelease?: Pick<AcquisitionStatusView['release'], 'releaseId' | 'packageTreeSha256'>;
     }): Promise<AcquisitionStatusView | null> => {
         if (running.value) return null;
         const generation = ++operationGeneration;
@@ -767,13 +769,20 @@ export function useMarketplaceInstall() {
                         ...(input.workspaceId === undefined ? {} : { workspaceId: input.workspaceId }),
                         ...(input.expectedWorkspaceId === undefined ? {} : { expectedWorkspaceId: input.expectedWorkspaceId }),
                         ...(input.installRequestId === undefined ? {} : { installRequestId: input.installRequestId }),
+                        ...(input.installOnly ? { installOnly: true } : {}),
+                        ...(input.expectedRelease ? { expectedRelease: input.expectedRelease } : {}),
                     },
                 }
             );
             if (generation !== operationGeneration) return null;
             const started = unwrapAcquisitionOperation(response);
             if (!started || started.pluginId !== input.pluginId ||
-                (input.workspaceId !== undefined && started.workspaceId !== input.workspaceId)) {
+                (input.workspaceId !== undefined && started.workspaceId !== input.workspaceId) ||
+                (input.installOnly && !started.installOnly) ||
+                (input.expectedRelease && (
+                    started.release.releaseId !== input.expectedRelease.releaseId ||
+                    started.release.packageTreeSha256 !== input.expectedRelease.packageTreeSha256
+                ))) {
                 error.value = 'The server did not return an operation for this install.';
                 return null;
             }

@@ -1,0 +1,129 @@
+<script setup lang="ts">
+import { computed, useId } from 'vue';
+import { NuxtLink } from '#components';
+import { browserEngineQualified, detectBrowserEngine } from '~~/shared/plugins/isolation/portable-bootstrap';
+import type { ShopCardPlugin } from './shop-ui';
+import ShopArtwork from './ShopArtwork.vue';
+
+const props = defineProps<{ plugin: ShopCardPlugin; to?: string; preview?: boolean }>();
+defineEmits<{ open: [] }>();
+const id = useId();
+const describedBy = computed(() => props.plugin.summary ? `${id}-summary ${id}` : id);
+const price = computed(() => {
+    if (props.plugin.terms?.kind === 'free') return props.plugin.externalCostNote ? 'Free to install' : 'Free';
+    return props.plugin.terms ? 'Included in plan' : 'Unlisted';
+});
+const footerPrice = computed(() => {
+    const note = props.plugin.externalCostNote?.trim();
+    if (!note) return price.value;
+    // Only shorten an unambiguous recurring price. A conditional or usage-based note needs the full listing.
+    const recurring = /^(?:needs (?:a|an) [\w &.-]+ account,\s*)?(from )?([$€£]\d+(?:[.,]\d{2})?) (?:a|per) (month|year)\.?$/i.exec(note);
+    if (!recurring) return 'See requirements';
+    const [, from, amount, period] = recurring;
+    return `${from ? 'From ' : ''}${amount}/${period?.toLowerCase() === 'year' ? 'yr' : 'mo'} extra`;
+});
+const pill = computed(() => {
+    const { action, inLibrary, portableClient } = props.plugin;
+    switch (action) {
+        case 'get-free':
+        case 'add-to-library':
+            if (!props.preview && portableClient && !browserEngineQualified(detectBrowserEngine())) return 'View details';
+            return action === 'get-free' ? 'Get' : 'Add';
+        case 'open': return 'Installed';
+        case 'upgrade': return 'Upgrade';
+        case 'unavailable': return 'Unavailable';
+        case 'cannot-check': return 'Check access';
+        case 'ask-owner': return 'Ask owner';
+        case 'needs-approval': return 'Needs approval';
+        case 'finish-setup': return 'Finish setup';
+        case 'turn-on': return inLibrary ? 'Added' : 'Turn on';
+    }
+});
+const ownedStatus = computed(() => pill.value === 'Installed' || pill.value === 'Added');
+</script>
+
+<template>
+    <article class="shop-card flex flex-col justify-between" :class="{ 'is-interactive': !preview }" data-testid="shop-card">
+        <div>
+            <div class="flex items-center gap-3">
+                <ShopArtwork :plugin="plugin" tile class="size-14 shrink-0 rounded-2xl" />
+                <div class="min-w-0">
+                    <h4 :id="id + '-name'" class="text-base leading-tight font-semibold wrap-anywhere">{{ plugin.name }}</h4>
+                    <p v-if="plugin.publisherName" class="mt-0.5 truncate text-xs text-(--ui-text-muted)">{{ plugin.publisherName }}</p>
+                </div>
+            </div>
+            <p v-if="plugin.summary" :id="id + '-summary'" class="mt-3 line-clamp-2 text-sm leading-snug wrap-anywhere">{{ plugin.summary }}</p>
+        </div>
+        <footer :id="id" class="shop-card-footer">
+            <p class="min-w-0 truncate text-xs font-medium">
+                <span :aria-hidden="plugin.externalCostNote ? true : undefined">{{ footerPrice }}</span>
+                <span v-if="plugin.externalCostNote" class="sr-only">{{ price }}. {{ plugin.externalCostNote }}</span>
+            </p>
+            <component
+                :is="preview ? 'span' : to ? NuxtLink : 'button'"
+                v-bind="preview ? {} : to ? { to } : { type: 'button' }"
+                class="shop-card-pill"
+                :class="{ 'shop-card-open': !preview, quiet: ownedStatus, primary: pill === 'Get' || pill === 'Add' }"
+                :data-shop-plugin="preview ? undefined : plugin.pluginId"
+                :aria-labelledby="preview ? undefined : id + '-name'"
+                :aria-describedby="preview ? undefined : describedBy"
+                @click="!preview && $emit('open')"
+            >
+                <span v-if="to" class="sr-only">{{ plugin.name }}</span>
+                <UIcon v-if="ownedStatus" name="i-lucide-check" class="size-3.5" aria-hidden="true" />
+                <span>{{ pill }}</span>
+            </component>
+        </footer>
+    </article>
+</template>
+
+<style scoped>
+.shop-card {
+    position: relative;
+    height: 100%;
+    min-width: 0;
+    padding: 1rem;
+    gap: 0.875rem;
+    border: 1px solid var(--ui-border);
+    border-radius: var(--md-border-radius);
+    background: var(--ui-bg);
+}
+.shop-card-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 2.5rem;
+    flex-shrink: 0;
+    gap: 0.625rem;
+    padding-top: 0.625rem;
+    border-top: 1px solid color-mix(in srgb, var(--ui-border) 70%, transparent);
+}
+.shop-card-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    flex-shrink: 0;
+    white-space: nowrap;
+    border-radius: 999px;
+    padding: 0.3rem 0.625rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    line-height: 1rem;
+    background: var(--ui-bg-elevated);
+    color: var(--ui-text);
+}
+.shop-card-pill.primary {
+    background: var(--ui-text-highlighted);
+    color: var(--ui-bg);
+}
+.shop-card-pill.quiet {
+    padding-inline: 0;
+    background: transparent;
+    color: var(--ui-text-muted);
+    font-weight: 500;
+}
+.shop-card.is-interactive:hover { border-color: var(--ui-primary); }
+.shop-card-open { text-align: start; cursor: pointer; outline: none; }
+.shop-card-open::after { position: absolute; inset: 0; content: ''; border-radius: inherit; }
+.shop-card:has(:focus-visible) { outline: 2px solid var(--ui-primary); outline-offset: 2px; }
+</style>

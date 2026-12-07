@@ -11,9 +11,13 @@ import { prepareS3TestBucket } from './s3-test-bucket';
 const sourceRoot = process.cwd();
 const development = process.argv.includes('--development-providers');
 const journeys = process.argv.includes('--journeys');
-const billing = process.argv.includes('--billing');
+const shop = process.argv.includes('--shop');
+const shopAdmin = shop && process.argv.includes('--admin');
+// Build once and test the small Node server. Uses far less memory than the development server.
+const compiled = process.argv.includes('--compiled');
+const billing = shop || process.argv.includes('--billing');
 const grepIndex = process.argv.indexOf('--grep');
-const grep = grepIndex < 0 ? null : process.argv[grepIndex + 1];
+const grep = grepIndex < 0 ? (shopAdmin ? 'Shop admin' : null) : process.argv[grepIndex + 1];
 if (grepIndex >= 0 && !grep) throw new Error('--grep requires a Playwright test pattern.');
 const stripeEnvIndex = process.argv.indexOf('--stripe-env');
 const stripeEnv = stripeEnvIndex < 0 ? null : parseEnv(await readFile(resolve(process.argv[stripeEnvIndex + 1] || ''), 'utf8'));
@@ -35,6 +39,7 @@ const storagePackage = storageProvider === 'convex' ? syncPackage : await resolv
 const providers = [syncPackage, ...(storagePackage === syncPackage ? [] : [storagePackage])];
 if (convex && (convex as { provider?: typeof syncPackage }).provider?.mode !== syncPackage.mode)
     throw new Error('Convex sandbox template and app provider qualification modes must match. Recreate the sandbox in the selected mode.');
+let registry: { origin: string; releaseKeys: string; stop(): unknown } | undefined;
 let bucket: Awaited<ReturnType<typeof prepareS3TestBucket>> | undefined;
 const root = await mkdtemp(join(tmpdir(), 'or3-workspace-cloud-e2e-'));
 async function removeOverlay() {
@@ -62,6 +67,9 @@ try {
                 const allow = "allow: [resolve(__dirname, '..')]";
                 if (!contents.includes(allow)) throw new Error('The disposable profile must preserve the source Vite allow tree.');
                 contents = contents.replace(allow, `allow: [resolve(__dirname, '..'), ${JSON.stringify(resolve(sourceRoot, '..'))}]`);
+                if (compiled) contents = contents.replace('export default defineNuxtConfig({', 'export default defineNuxtConfig({ sourcemap: false,')
+                    .replace("minify: 'terser'", 'minify: false, reportCompressedSize: false')
+                    .replace('compressPublicAssets: true', 'compressPublicAssets: false, sourceMap: false, minify: false');
             }
             await writeFile(join(root, name), contents);
         } else if (['scripts', 'app', 'server', 'shared', 'utils', 'plugins', 'extensions', 'official-plugins', 'modules', 'types'].includes(name)) {
@@ -104,18 +112,27 @@ export function applyTemplate(...args: Parameters<typeof apply>) {
         billingHttpsPort = httpsProbe.port!;
         await httpsProbe.stop(true);
         const certificate = Bun.spawn(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
-            '-keyout', join(root, 'dev.key'), '-out', join(root, 'dev.crt'), '-days', '1', '-subj', '/CN=localhost'],
+            '-keyout', join(root, 'dev.key'), '-out', join(root, 'dev.crt'), '-days', '1', '-subj', '/CN=localhost', '-addext', 'subjectAltName=IP:127.0.0.1,DNS:localhost'],
         { stdout: 'ignore', stderr: 'ignore' });
         if (await certificate.exited) throw new Error('Disposable HTTPS certificate generation failed.');
+    }
+    if (shop) {
+        // Aliases resolve through the tsconfig override in the package script.
+        const { startShopRegistry } = await import('../../tests/e2e/fixtures/shop-registry');
+        registry = await startShopRegistry({
+            root: join(root, 'registry'),
+            cert: await readFile(join(root, 'dev.crt'), 'utf8'),
+            key: await readFile(join(root, 'dev.key'), 'utf8'),
+        });
     }
     if (storageProvider === 's3') bucket = await prepareS3TestBucket(`http://127.0.0.1:${port}`);
     await writeFile(join(root, 'profile.json'), JSON.stringify({ root, origin: `http://127.0.0.1:${port}`, syncProvider: convex ? 'convex' : 'sqlite', storageProvider, providers }));
     const watch = process.argv.includes('--watch');
     const command = process.argv.includes('--build') ? ['bun', 'run', 'build']
         : watch ? ['bun', 'run', 'dev', '--host', '127.0.0.1', '--port', String(port)]
-        : ['bunx', 'playwright', 'test', ...(billing ? ['tests/e2e/hosted-billing.spec.ts'] : ['tests/e2e/or3-cloud-auth.spec.ts', '--grep', 'workspace cloud profile']), ...(grep ? ['--grep', grep] : []), '--workers=1', '--reporter=line', '--trace=on', '--output', join(root, 'test-results')];
+        : ['bunx', 'playwright', 'test', ...(shop ? [`tests/e2e/${shopAdmin ? 'shop-admin' : 'shop'}.spec.ts`, '--grep-invert', grep ? 'Shop without hosted billing' : '@shop-catalog|@shop-ui|@shop-display|Shop closed|Shop without hosted billing'] : billing ? ['tests/e2e/hosted-billing.spec.ts'] : ['tests/e2e/or3-cloud-auth.spec.ts', '--grep', 'workspace cloud profile']), ...(grep ? ['--grep', grep] : []), '--workers=1', '--reporter=line', '--trace=on', '--output', join(root, 'test-results')];
     if (watch) console.log(`Disposable cloud Chrome profile: http://127.0.0.1:${port}/`);
-    const child = Bun.spawn(command, {
+    const run = (command: string[], hostedBilling = billing, extra: Record<string, string> = {}) => Bun.spawn(command, {
         cwd: root, stdout: 'inherit', stderr: 'inherit', env: {
             ...process.env,
             // The automated workspace scenarios send every simulated device through the same loopback IP.
@@ -141,11 +158,11 @@ export function applyTemplate(...args: Parameters<typeof apply>) {
             OR3_BACKGROUND_STREAMING_ENABLED: 'false', OR3_WORKSPACE_CLOUD_E2E: 'true', OR3_WORKSPACE_CLOUD_E2E_DIR: root,
             // This disposable profile does not persist personal model credentials.
             NUXT_SECRETS_PROVIDER: '',
-            OR3_ADMIN_DATA_DIR: join(root, 'admin'), PW_PORT: String(port), PW_SKIP_WEB_SERVER: 'false',
+            OR3_ADMIN_DATA_DIR: join(root, 'admin'), PW_PORT: String(port), PW_SKIP_WEB_SERVER: String(compiled),
             OR3_ADMIN_USERNAME: 'workspace-e2e-admin', OR3_ADMIN_PASSWORD: 'DisposableAdminE2e!123',
-            OR3_HOSTED_BILLING_ENABLED: billing ? 'true' : 'false',
-            ...(billing ? {
-                ...(billingHttpsPort ? {
+            OR3_HOSTED_BILLING_ENABLED: hostedBilling ? 'true' : 'false',
+            ...(hostedBilling ? {
+                ...(billingHttpsPort && !compiled ? {
                     OR3_TRUST_PROXY: 'true', OR3_FORWARDED_FOR_HEADER: 'x-forwarded-for',
                     OR3_DEV_HTTPS_CERT: join(root, 'dev.crt'), OR3_DEV_HTTPS_KEY: join(root, 'dev.key'),
                     OR3_DEV_HTTPS_PORT: String(billingHttpsPort),
@@ -156,14 +173,53 @@ export function applyTemplate(...args: Parameters<typeof apply>) {
                 OR3_BILLING_BASE_URL: `http://127.0.0.1:${port}`,
                 OR3_BILLING_SQLITE_PATH: join(root, 'billing.sqlite'),
             } : {}),
+            ...(registry ? {
+                OR3_SHOP_ENABLED: 'true',
+                OR3_PLUGIN_MODULE_LOADER_V2_ENABLED: 'true', OR3_PLUGIN_RUNTIME_V2_ENABLED: 'true', OR3_PLUGIN_ISOLATION_ENABLED: 'true',
+                OR3_MARKETPLACE_REGISTRY_ORIGIN: registry.origin, OR3_MARKETPLACE_RELEASE_KEYS: registry.releaseKeys,
+                OR3_MARKETPLACE_INSTALL_ENABLED: 'true', NODE_EXTRA_CA_CERTS: join(root, 'dev.crt'),
+            } : {}),
             OPENROUTER_API_KEY: '', OR3_OPENROUTER_API_KEY: '', NUXT_OPENROUTER_API_KEY: '',
+            ...extra,
         },
     });
-    process.exitCode = await child.exited;
-    const output = join(sourceRoot, billing ? 'output/hosted-billing' : `output/workspace-assistant-files/review-fixes/cloud-${convex ? 'convex' : 'sqlite'}-${storageProvider}-${development ? 'development' : 'installed'}`);
+    const server = compiled && await run(['bun', 'run', 'build'], billing, { NODE_OPTIONS: '--max-old-space-size=2200' }).exited === 0
+        ? run(['node', '--max-old-space-size=768', '.output/server/index.mjs'], billing, { NODE_ENV: 'production', HOST: '127.0.0.1', PORT: String(port), OR3_ADMIN_JWT_SECRET: crypto.randomUUID() + crypto.randomUUID() }) : null;
+    if (compiled && !server) throw new Error('The compiled test site could not be built.');
+    for (let attempt = 0; server && attempt < 60; attempt++) {
+        if (await fetch(`http://127.0.0.1:${port}/api/health`).catch(() => null)) break;
+        await Bun.sleep(1_000);
+    }
+    process.exitCode = await run(command).exited;
+    server?.kill();
+    await server?.exited;
+    if (shop && process.exitCode === 0 && process.argv.includes('--managed')) {
+        const drill = Bun.spawn(['bun', 'scripts/test/run-shop-managed-record-drill.ts', root], {
+            cwd: sourceRoot, stdout: 'inherit', stderr: 'inherit',
+        });
+        process.exitCode = await drill.exited;
+    }
+    // Reuse the disposable deployment and reset Nuxt and Chromium between journeys.
+    // This also proves the storefront switch and rights survive a server restart.
+    if (shop && !grep && !watch && !compiled && !process.argv.includes('--build')) {
+        for (const [pattern, folder, hosted] of [
+            ['@shop-catalog', 'test-results-catalog', true],
+            ['@shop-ui', 'test-results-ui', true],
+            ['@shop-display', 'test-results-display', true],
+            ['Shop closed', 'test-results-closed', true],
+            ['Shop without hosted billing', 'test-results-free-only', false],
+        ] as const) {
+            if (process.exitCode !== 0) break;
+            process.exitCode = await run(['bunx', 'playwright', 'test', 'tests/e2e/shop.spec.ts',
+                '--grep', pattern, '--workers=1', '--reporter=line', '--trace=on', '--output', join(root, folder)], hosted).exited;
+        }
+    }
+    const output = join(sourceRoot, shop ? `output/${shopAdmin ? 'shop-admin' : 'shop'}` : billing ? 'output/hosted-billing' : `output/workspace-assistant-files/review-fixes/cloud-${convex ? 'convex' : 'sqlite'}-${storageProvider}-${development ? 'development' : 'installed'}`);
     await mkdir(output, { recursive: true });
-    try { await cp(join(root, 'test-results'), join(output, 'test-results'), { recursive: true }); }
-    catch (error) { if ((error as { code?: string }).code !== 'ENOENT') throw error; }
+    for (const results of ['test-results', 'test-results-catalog', 'test-results-ui', 'test-results-display', 'test-results-closed', 'test-results-free-only']) {
+        try { await cp(join(root, results), join(output, results), { recursive: true }); }
+        catch (error) { if ((error as { code?: string }).code !== 'ENOENT') throw error; }
+    }
     const s3Prefix = bucket?.prefix;
     const bucketToRemove = bucket;
     bucket = undefined;
@@ -175,5 +231,6 @@ export function applyTemplate(...args: Parameters<typeof apply>) {
         temporaryDataRemoved: true, s3Prefix, s3CleanupComplete: s3Prefix ? true : undefined, exitCode: process.exitCode,
     }, null, 2) + '\n');
 } finally {
+    await registry?.stop();
     try { await bucket?.cleanup(); } finally { await removeOverlay(); }
 }

@@ -618,7 +618,7 @@ const { data: docmapData } = await useAsyncData(
                 );
                 return bundled.default as Docmap;
             }
-            const map = await $fetch<Docmap | null>(
+            const map = await $fetch<Docmap | null, '/_documentation/docmap.json'>(
                 '/_documentation/docmap.json'
             );
             return map ?? null;
@@ -651,7 +651,7 @@ onMounted(async () => {
 
     if (!docmapData.value) {
         try {
-            const map = await $fetch<Docmap | null>('/_documentation/docmap.json');
+            const map = await $fetch<Docmap | null, '/_documentation/docmap.json'>('/_documentation/docmap.json');
             if (map) {
                 docmapData.value = map;
             }

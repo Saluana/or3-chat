@@ -1,5 +1,6 @@
 import { useSessionContext } from '~/composables/auth/useSessionContext';
 import { isFeatureEnabled } from '~/composables/useOr3Config';
+import { TEMPLATE_READY_KEY } from '~/utils/template-ready';
 
 export default defineNuxtPlugin(() => {
     const runtimeConfig = useRuntimeConfig();
@@ -76,5 +77,55 @@ export default defineNuxtPlugin(() => {
             });
             else unregisterDashboardPluginPage('workspaces', 'template-setup');
         }, { immediate: true });
+        registerRecommendedPlugins();
     }
 });
+
+/** Workspaces made from a template list its plugins, and say once what is left to choose. */
+function registerRecommendedPlugins() {
+    const app = useNuxtApp();
+    const session = useSessionContext({ autoLoad: false });
+    const route = useRoute();
+    const router = useRouter();
+    const toast = useToast();
+    const navigation = useDashboardNavigation();
+    // Moves when template setup finishes in a workspace that is already open.
+    const setupRevision = useState('workspace-template-appearance-revision', () => 0);
+    const pageId = 'recommended-plugins';
+    const open = () => router.push({ path: route.path, query: { ...route.query, dashboard: 'workspaces', page: pageId } });
+
+    app.hook('app:mounted', () => {
+        watch([
+            () => session.data.value?.session?.user?.id,
+            () => session.data.value?.session?.workspace?.id,
+            setupRevision,
+            () => route.path.startsWith('/s/'),
+        ], async ([user, workspace, , onTemplatePage], previous, onCleanup) => {
+            let current = true;
+            onCleanup(() => { current = false; });
+            if (user !== previous[0] || workspace !== previous[1]) unregisterDashboardPluginPage('workspaces', pageId);
+            if (!user || !workspace || onTemplatePage) return;
+            const result = await $fetch<unknown, '/api/shop/recommended'>('/api/shop/recommended', { cache: 'no-store' }).catch(() => null);
+            if (!current || !result) return;
+            const ready = sessionStorage.getItem(TEMPLATE_READY_KEY) === workspace;
+            if (ready) sessionStorage.removeItem(TEMPLATE_READY_KEY);
+            if (!result.items.length) return;
+            registerDashboardPluginPage('workspaces', {
+                id: pageId, order: 198.2, title: 'Recommended plugins', icon: 'i-lucide-blocks',
+                description: 'Plugins that go with this workspace’s template.',
+                component: () => import('~/components/dashboard/workspace/WorkspaceRecommendedPlugins.vue'),
+            });
+            // A link to the page may have been followed before the page existed.
+            if (route.query.dashboard === 'workspaces' && route.query.page === pageId && navigation.state.error)
+                void navigation.openPage('workspaces', pageId);
+            const left = result.items.filter(({ plugin }) => plugin.action !== 'open').length;
+            if (ready && left) toast.add({
+                title: 'Your workspace is ready',
+                description: left === 1 ? 'There is 1 more plugin you can add.' : `There are ${left} more plugins you can add.`,
+                icon: 'i-lucide-circle-check',
+                duration: 15_000,
+                actions: [{ label: 'See recommended plugins', color: 'neutral', variant: 'outline', onClick: () => { void open(); } }],
+            });
+        }, { immediate: true });
+    });
+}

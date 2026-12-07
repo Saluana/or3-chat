@@ -1,6 +1,6 @@
 import { createError, defineEventHandler } from 'h3';
 import { z } from 'zod';
-import { templateSlug } from '~~/shared/workspace-templates/schema';
+import { templateSlug, templateTermsSchema } from '~~/shared/workspace-templates/schema';
 import { requireTemplateHost } from '../../workspace-templates/access';
 import { requireWorkspaceSession, resolveTargetWorkspaceSession, resolveWorkspaceStore } from '../workspaces/_helpers';
 import { requireCan } from '../../auth/can';
@@ -16,6 +16,7 @@ const inputSchema = z.object({
     requestId: z.string().uuid(),
     account: z.string().min(1).max(160),
     action: z.enum(['inspect', 'create']),
+    terms: templateTermsSchema.optional(),
 });
 
 export default defineEventHandler(async (event) => {
@@ -38,7 +39,7 @@ export default defineEventHandler(async (event) => {
     let id = existing?.id ?? pending?.id;
     if (action === 'inspect') return { resume: !!pending || !!existing && !existing.complete, requestId: id ?? requestId };
     if (!id) {
-        id = await beginSetup(event, user, slug, requestId, await published(event, slug, 'setup')) ?? undefined;
+        id = await beginSetup(event, user, slug, requestId, await published(event, slug, 'setup'), input.data.terms) ?? undefined;
         if (!id) throw createError({ statusCode: 409 });
     }
     const claim = await claimSetup(event, user, id);

@@ -57,6 +57,7 @@ import {
     createRemoteCapabilityMethods,
 } from '~~/shared/plugins/isolation/capability-bridge';
 import { requestWorkspacePluginReconcile } from './workspace-plugin-coordinator';
+import { isPluginPauseReason, type PluginPauseReason } from '~~/shared/plugins/access-policy';
 import { resolvePackageDescriptor } from '~~/shared/plugins/descriptor-resolver';
 import { getKvByName, getKvRecordByName, setKvByName, tombstoneKvByName } from '~/db/kv';
 import { getActiveWorkspaceId, getDb, getWorkspaceGeneration } from '~/db/client';
@@ -318,6 +319,7 @@ export function createPortableSettingsServices(
         deleted: boolean,
         context?: Pick<HostRpcHandlerContext, 'emitEvent' | 'markCommitted'>
     ) {
+        assertNotPaused(pluginId);
         const key = readKey(params, 'settings');
         const url: string = `/api/plugins/${pluginId}/setup-values?slot=current`;
         try {
@@ -407,6 +409,7 @@ export function createPortableSettingsServices(
                 }
             },
             async set(params, context) {
+                assertNotPaused(pluginId);
                 if (context?.signal.aborted) {
                     throw Object.assign(new Error('Storage operation was revoked'), {
                         rpcCode: 'cancelled',
@@ -489,6 +492,7 @@ export function createPortableSettingsServices(
                 };
             },
             async delete(params, context) {
+                assertNotPaused(pluginId);
                 if (context?.signal.aborted) {
                     throw Object.assign(new Error('Storage operation was revoked'), {
                         rpcCode: 'cancelled',
@@ -871,7 +875,10 @@ export async function activatePortableClient(
         },
         methods: createRemoteCapabilityMethods({
             transport,
-            session: () => ({ activationId }),
+            session: () => {
+                assertNotPaused(pluginId);
+                return { activationId };
+            },
             grants,
             capabilities: Object.values(REMOTE_CAPABILITY_METHODS),
             // A lifecycle refusal means the handle itself is dead: stop the
@@ -960,6 +967,43 @@ const clientDrafts = new Map<string, Map<string, {
     viewKey?: string | null;
 }>>();
 
+/**
+ * Plugins held open because the person's plan ended, or could not be checked.
+ * The typed text stays and the loaded worker answers one last download. Every
+ * other request is refused here as well as on the server.
+ */
+const clientPauses = shallowReactive(new Map<string, PluginPauseReason>());
+
+export function getPortableClientPause(pluginId: string): PluginPauseReason | null {
+    return clientPauses.get(pluginId) ?? null;
+}
+
+export function pausePortableClient(pluginId: string, reason: PluginPauseReason): void {
+    clientPauses.set(pluginId, reason);
+    cancelPortableClientRecovery(pluginId);
+}
+
+/** Access came back: start again in the same surfaces, with the typed text. */
+export async function resumePortableClient(pluginId: string): Promise<void> {
+    if (!clientPauses.delete(pluginId)) return;
+    const source = clientSources.get(pluginId);
+    if (source) await activatePortableClient(source);
+}
+
+/** The last download is done, so the worker has nothing left to do. */
+export function finishPausedPortableClient(pluginId: string): void {
+    const reason = clientPauses.get(pluginId);
+    if (reason) stopKeepingView(pluginId, reason);
+}
+
+function assertNotPaused(pluginId: string): void {
+    const reason = clientPauses.get(pluginId);
+    if (reason) throw Object.assign(
+        new Error(reason === 'plan-required' ? 'Your plan has ended.' : 'We can\u2019t check access right now.'),
+        { rpcCode: 'policy-denied' },
+    );
+}
+
 export function getPortableClientDraft(pluginId: string, workspaceId: string, surface: string) {
     let surfaces = clientDrafts.get(pluginId);
     if (!surfaces) {
@@ -985,12 +1029,14 @@ export function setPortableClientSource(source: PortableClientSource): void {
 
 export function removePortableClientSource(pluginId: string, preserveDrafts = false): void {
     clientSources.delete(pluginId);
+    clientPauses.delete(pluginId);
     if (!preserveDrafts) clientDrafts.delete(pluginId);
     cancelPortableClientRecovery(pluginId);
 }
 
 export function clearPortableClientSources(): void {
     clientSources.clear();
+    clientPauses.clear();
     clientDrafts.clear();
     for (const key of [...recoveryTimers.keys()]) {
         clearTimeout(recoveryTimers.get(key));
@@ -1015,7 +1061,7 @@ export async function ensurePortableClientActivation(
     pluginId: string
 ): Promise<PortableActivation | null> {
     const current = activations.get(pluginId);
-    if (current && current.status !== 'stopped') return snapshot(pluginId);
+    if (current && (current.status !== 'stopped' || clientPauses.has(pluginId))) return snapshot(pluginId);
     const source = clientSources.get(pluginId);
     if (!source) return current ? snapshot(pluginId) : null;
     return await activatePortableClient(source);
@@ -1105,7 +1151,7 @@ const recoveryTimers = new Map<string, ReturnType<typeof setTimeout>>();
 export function schedulePortableClientRecovery(pluginId: string): boolean {
     const current = activations.get(pluginId);
     const source = clientSources.get(pluginId);
-    if (!current || current.status !== 'stopped' || !source) return false;
+    if (!current || current.status !== 'stopped' || !source || clientPauses.has(pluginId)) return false;
     if (!isRecoverablePortableStop(current.blockCode)) return false;
     if (source.workspaceId !== current.workspaceId) return false;
     const key = recoveryKey(pluginId, current.workspaceId);
@@ -1223,6 +1269,14 @@ function markPortableClientActivationStale(
     const current = activations.get(pluginId);
     if (!current || current.epoch !== epoch || current.generation !== generation) return;
     if (current.status !== 'active' && current.status !== 'starting') return;
+    // The server already refuses a paused plugin; its worker stays for the last download.
+    if (clientPauses.has(pluginId)) return;
+    if (isPluginPauseReason(code) && current.view) pausePortableClient(pluginId, code);
+    else stopKeepingView(pluginId, code);
+    requestWorkspacePluginReconcile('manifest-revision-change');
+}
+
+function stopKeepingView(pluginId: string, code: string): void {
     claimActivationEpoch(pluginId);
     const stopped = activations.get(pluginId);
     if (!stopped) return;
@@ -1237,7 +1291,6 @@ function markPortableClientActivationStale(
     });
     runtime?.dispose();
     if (activationId) void revokeHostActivationHandle(activationId);
-    requestWorkspacePluginReconcile('manifest-revision-change');
 }
 
 /**
@@ -1447,6 +1500,7 @@ export async function invokePortableUiEvent(
     payload: Readonly<Record<string, unknown>>,
     expected?: PortableUiEventTarget
 ): Promise<unknown> {
+    assertNotPaused(pluginId);
     const current = activations.get(pluginId);
     if (!current?.runtime) {
         throw new Error('Plugin is not active');
@@ -1467,6 +1521,7 @@ export async function invokePortableUiEvent(
 
 /** Requests from a mounted pane can only reach the worker generation that rendered it. */
 export async function invokePortablePaneEvent(pluginId: string, payload: Record<string,unknown>, target: PortableUiEventTarget): Promise<void> {
+    assertNotPaused(pluginId);
     const current = activations.get(pluginId);
     if (!current?.runtime || current.status !== 'active' || current.workspaceId !== target.workspaceId ||
         current.generation !== target.generation || current.packageDigest !== target.packageDigest) {
@@ -1531,6 +1586,7 @@ export function bindPortableFileRequests(
     const workspaceGeneration = getWorkspaceGeneration();
     const requiresConnection = grant === PORTABLE_FILE_GRANTS.workspace || grant === PORTABLE_FILE_GRANTS.save;
     function assertCurrent(discard = false) {
+        if (grant !== PORTABLE_FILE_GRANTS.download) assertNotPaused(pluginId);
         if (requiresConnection && !discard && (getOfflineWorkspace() || navigator.onLine === false)) {
             throw new Error('Connect to use workspace files.');
         }
@@ -1570,7 +1626,9 @@ export async function invokePortableToolRequest(
     method: 'runtime.tools' | 'runtime.tool',
     payload: Readonly<Record<string, unknown>> = {},
 ): Promise<unknown> {
+    assertNotPaused(pluginId);
     const activation = await ensurePortableClientActivation(pluginId);
+    assertNotPaused(pluginId);
     const current = activations.get(pluginId);
     if (activation?.status !== 'active' || !current?.runtime || !current.approvedGrants.includes('tools.register.client')) {
         throw new Error('This plugin is not approved to provide chat tools in this workspace.');

@@ -149,7 +149,7 @@ export async function restoreCloudWorkspace(file: Blob, session: ReturnType<type
         destination.assertCurrent();
         if (policy && largestFile > policy.maxUploadBytes) {
             // The restoring user owns this new workspace. Admit its verified originals.
-            await $fetch('/api/admin/workspace/file-policy', { method: 'POST', headers: ADMIN_HEADERS,
+            await $fetch<void, '/api/admin/workspace/file-policy'>('/api/admin/workspace/file-policy', { method: 'POST', headers: ADMIN_HEADERS,
                 body: { workspaceId: target.id, policy: { ...policy, maxUploadBytes: largestFile } } });
             destination.assertCurrent();
         }

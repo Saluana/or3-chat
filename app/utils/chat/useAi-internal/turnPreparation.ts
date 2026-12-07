@@ -467,12 +467,12 @@ export function createTurnPreparation(ports: {
             return early({ status: 'rejected', requestId, reason: 'unsupported_input',
                 error: unsupportedImageInputMessage(budgetModelMeta.name) });
         const videoInput = acceptsVideoInput(budgetModelMeta);
-        if (!videoInput && parts.some(part => part.type === 'file' && part.mediaType?.startsWith('video/'))) {
+        if (!videoInput && parts.some(part => part.type === 'file' && part.mediaType.startsWith('video/'))) {
             return early({ status: 'rejected', requestId, reason: 'unsupported_input',
                 error: `${budgetModelMeta.name} cannot read video. Choose a video-input model or remove the video.` });
         }
         const audioInput = acceptsAudioInput(budgetModelMeta);
-        if (!audioInput && parts.some(part => part.type === 'file' && part.mediaType?.startsWith('audio/'))) {
+        if (!audioInput && parts.some(part => part.type === 'file' && part.mediaType.startsWith('audio/'))) {
             return early({ status: 'rejected', requestId, reason: 'unsupported_input',
                 error: `${budgetModelMeta.name} cannot listen to audio. Choose an audio-input model or remove the recording.` });
         }
@@ -568,7 +568,7 @@ export function createTurnPreparation(ports: {
         const eligibleTools = JSON.parse(JSON.stringify(getTurnTools(chatToolPreferences))) as ToolDefinition[];
         recordPreparationFilter('ai.tool.catalog:filter:turn');
         const advertisedToolDefs = await filterTurnCatalog(eligibleTools, {
-            workspaceId: requestScope.workspaceId ?? 'local', threadId: admissionThreadId ?? null, requestId,
+            workspaceId: requestScope.workspaceId, threadId: admissionThreadId, requestId,
         });
         const connectorForeground = (ports.ssrAuthEnabled() || capturedPreference.experimentalToolRouting) &&
             advertisedToolDefs.some(tool => isConnectorToolName(tool.function.name));

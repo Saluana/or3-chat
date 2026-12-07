@@ -196,7 +196,7 @@
                 </div>
             </div>
             
-            <div class="max-w-5xl mx-auto p-4 sm:p-6 lg:p-8">
+            <div class="mx-auto p-4 sm:p-6 lg:p-8" :class="route.path.startsWith('/admin/shop') ? 'max-w-7xl' : 'max-w-5xl'">
                 <NuxtPage />
             </div>
         </main>
@@ -350,7 +350,7 @@ async function handleLogout() {
         clearWorkspace();
         
         // Call server logout (this will clear httpOnly cookie server-side)
-        await $fetch('/api/admin/auth/logout', { method: 'POST', credentials: 'include' });
+        await $fetch<void, '/api/admin/auth/logout'>('/api/admin/auth/logout', { method: 'POST', credentials: 'include' });
         
         toast.add({
             title: 'Logged out',
@@ -405,6 +405,7 @@ const navLinks = computed<NavLink[]>(() => {
             { label: 'Features', to: '/admin/features', icon: featuresIcon, section: 'Experience' },
             { label: 'Themes', to: '/admin/themes', icon: settingsIcon.value, section: 'Experience' },
             { label: 'Plugins', to: '/admin/plugins', icon: pluginsIcon.value, section: 'Extensions' },
+            { label: 'Shop', to: '/admin/shop', icon: 'i-lucide-store', section: 'Extensions' },
             { label: 'Webhooks', to: '/admin/webhooks', icon: pluginsIcon.value, section: 'Extensions' },
             { label: 'Operations', to: '/admin/system', icon: systemIcon.value, section: 'Operations' },
             { label: 'Storage', to: '/admin/storage', icon: 'i-lucide-database', section: 'Operations' },

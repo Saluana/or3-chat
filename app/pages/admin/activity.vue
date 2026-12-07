@@ -69,7 +69,7 @@ interface Page { items: Item[]; nextCursor: string | null; coverageStart: number
 
 const billingEnabled = useRuntimeConfig().public.hostedBillingEnabled === true;
 const activeSources: Source[] = billingEnabled ? ['admin', 'billing'] : ['admin'];
-const endpoints: Record<Source, string> = { admin: '/api/admin/activity', billing: '/api/admin/hosted-billing/activity' };
+const endpoints = { admin: '/api/admin/activity', billing: '/api/admin/hosted-billing/activity' } as const satisfies Record<Source, string>;
 const sourceLabels: Record<Source, string> = { admin: 'Administration journal', billing: 'Billing decisions' };
 const actionLabels: Record<string, string> = {
     ...accountActionLabels,
@@ -89,7 +89,7 @@ const hasMore = computed(() => activeSources.some(source => cursors[source] !== 
 async function fetchSource(source: Source): Promise<Item[]> {
     if (cursors[source] === null) return [];
     try {
-        const page = await $fetch<Page>(endpoints[source], {
+        const page = await $fetch<Page, (typeof endpoints)[Source]>(endpoints[source], {
             credentials: 'include',
             query: {
                 limit: 25, cursor: cursors[source] || undefined, targetId: filters.targetId.trim() || undefined,

@@ -498,6 +498,12 @@ describe('GET /api/plugins/runtime-manifest', () => {
             },
         ]);
         getEnabledPluginsMock.mockResolvedValue(['dependency', 'dependent']);
+        const dependencyEnd = Date.now() + 60_000;
+        checkPluginAccessMock.mockImplementation(async (_event, { pluginId }) => ({
+            session: { authenticated: true },
+            decision: { allowed: true, reasons: [], effectivePolicy: defaultEffectivePolicy },
+            ...(pluginId === 'dependency' ? { planEndsAt: dependencyEnd } : {}),
+        }));
 
         const handler = (await import('../runtime-manifest.get')).default as (
             event: H3Event
@@ -505,6 +511,7 @@ describe('GET /api/plugins/runtime-manifest', () => {
         const result = await handler(makeEvent());
 
         expect(result.enabledPluginIds).toEqual(['dependency', 'dependent']);
+        expect(result.runtime.dependent.planEndsAt).toBe(dependencyEnd);
         expect(result.runtime.dependent.descriptor.resolvedDependencyKeys).toEqual([
             dependencyDigest,
         ]);

@@ -47,6 +47,7 @@ import {
     ensurePortableClientActivation,
     getPortableActivation,
     getPortableClientDraft,
+    pausePortableClient,
     removePortableClientSource,
     isPortableActivationReady,
     isRecoverablePortableStop,
@@ -644,6 +645,32 @@ describe('stale handle lifecycle', () => {
         expect(stopped?.view?.nodes).toHaveLength(1);
         expect(revocationRequests).toEqual(['act_test_1']);
         expect(reconcileMock).toHaveBeenCalledWith('manifest-revision-change');
+    });
+
+    it('refuses writes and remote calls from a worker kept open for its last download', async () => {
+        const remote = vi.fn();
+        const previousFetch = globalThis.fetch;
+        vi.stubGlobal('fetch', vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+            if (String(url) !== '/api/plugins/isolation/capability') return (previousFetch as typeof fetch)(url, init);
+            remote();
+            return new Response(JSON.stringify({ ok: true, result: {} }), { headers: { 'content-type': 'application/json' } });
+        }));
+        startPortableWorkerMock.mockResolvedValue(startedRuntime('paused'));
+        const { generation } = await activatePortableClient({ descriptor: networkDescriptor(), workspaceId: 'ws-1' });
+        const call = startPortableWorkerMock.mock.calls[0]![0] as StartedCall & { services: ReturnType<typeof createPortableSettingsServices> };
+        const context = { pluginId: 'sample.plugin', workspaceId: 'ws-1', generation, requestId: 'rpc-1', signal: new AbortController().signal, deadlineMs: 5_000 };
+        pausePortableClient('sample.plugin', 'shop-unavailable');
+
+        const { settings, storage } = call.services;
+        const complete = call.methods.find(({ method }) => method === 'ai.complete')!;
+        for (const write of [
+            () => settings.set({ key: 'tone', value: 'x' }), () => settings.delete({ key: 'tone' }),
+            () => storage.set({ key: 'note', value: 'x' }), () => storage.delete({ key: 'note' }),
+            () => complete.handler({ model: 'm', prompt: 'p' }, context),
+        ]) await expect(write()).rejects.toMatchObject({ rpcCode: 'policy-denied' });
+        expect(fetchMock).not.toHaveBeenCalled();
+        expect(remote).not.toHaveBeenCalled();
+        expect(getPortableActivation('sample.plugin')?.status).toBe('active');
     });
 
     it('ignores a stale refusal for a superseded generation', async () => {

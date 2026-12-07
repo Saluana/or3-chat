@@ -1,0 +1,71 @@
+<script setup lang="ts">
+import { computed, shallowRef, watch } from 'vue';
+import type { ShopPlugin, ShopPluginDetails } from '~~/shared/shop/view';
+import ShopPluginPage from '~/components/shop/ShopPluginPage.vue';
+import { shopError } from '~/components/shop/shop-ui';
+import { useSessionContext } from '~/composables/auth/useSessionContext';
+
+definePageMeta({ lockPageProtected: true, lockPageSignInRequired: true, keepalive: false, key: (route) => route.path });
+
+const route = useRoute();
+const pluginId = String(route.params.id ?? '');
+const request = useRequestFetch();
+const session = useSessionContext();
+if (import.meta.server) {
+    const cacheControl = useResponseHeader('Cache-Control');
+    cacheControl.value = 'private, no-store';
+}
+const { data, error, status, refresh } = await useAsyncData(`shop-listing:${pluginId}`, () =>
+    request<ShopPluginDetails>(`/api/shop/plugins/${encodeURIComponent(pluginId)}`, { query: { listing: '1' } }),
+    { getCachedData: (key, app) => app.isHydrating ? app.payload.data[key] : undefined },
+);
+
+const actionUpdate = shallowRef<ShopPlugin | null>(null);
+const plugin = computed(() => error.value ? null : actionUpdate.value ?? data.value?.plugin ?? null);
+const missing = computed(() => error.value?.statusCode === 404);
+const failure = computed(() => shopError(error.value).message);
+useHead({ title: computed(() => plugin.value ? `${plugin.value.name} · Shop` : 'Shop') });
+
+watch(data, () => { actionUpdate.value = null; });
+watch(() => session.data.value?.session?.workspace?.id, (next, previous) => {
+    if (!previous || next === previous) return;
+    actionUpdate.value = null;
+    data.value = undefined;
+    void refresh();
+});
+</script>
+
+<template>
+    <main class="shop-listing scrollbars" aria-label="Shop listing">
+        <div class="mx-auto flex w-full max-w-6xl flex-col gap-5 px-4 py-6 sm:px-8 sm:py-10">
+            <UButton to="/chat?dashboard=shop" class="self-start" color="neutral" variant="ghost" icon="i-lucide-arrow-left">Shop</UButton>
+            <ShopPluginPage
+                v-if="plugin"
+                :plugin="plugin"
+                :details="data ?? null"
+                :failed="false"
+                shareable
+                standalone
+                @updated="actionUpdate = $event"
+                @refresh="refresh()"
+            />
+            <p v-else-if="status === 'pending'" role="status">Loading listing…</p>
+            <div v-else class="space-y-3" role="status">
+                <h1 class="text-2xl font-semibold">{{ missing ? 'Plugin unavailable' : 'Could not load the listing' }}</h1>
+                <p>{{ missing ? 'This plugin is no longer available in this Shop.' : failure }}</p>
+                <UButton v-if="!missing" color="neutral" variant="soft" @click="refresh()">Try again</UButton>
+            </div>
+        </div>
+    </main>
+</template>
+
+<style scoped>
+/* The document itself never scrolls. */
+.shop-listing {
+    height: 100dvh;
+    overflow-y: auto;
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    container: shop / inline-size;
+}
+</style>

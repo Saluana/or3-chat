@@ -218,6 +218,8 @@ export const CONFIG_METADATA: Record<string, ConfigMetadata> = {
             'Reference another conversation in a chat. Requires Chat references.', 'boolean'],
         ['OR3_DASHBOARD_ENABLED', 10, 'Dashboard',
             'Make the dashboard available in the app.', 'boolean'],
+        ['OR3_SHOP_ENABLED', 11, 'Shop',
+            'Let people browse and add the plugins you list. Turning this off never removes plugins people already have.', 'boolean'],
     ]),
 
     ...settings('Limits & Security', [

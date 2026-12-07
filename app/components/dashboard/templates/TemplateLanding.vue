@@ -7,6 +7,8 @@ import { contrastingTextColor } from '~/utils/theme-colors';
 import blankTheme from '~/theme/blank/theme';
 import { COLOR_TOKEN_REGISTRY } from '~/theme/_shared/design-token-registry';
 import TemplateIcon from './TemplateIcon.vue';
+import TemplatePluginNeeds from './TemplatePluginNeeds.vue';
+import type { TemplatePluginList } from '~~/shared/shop/view';
 import { checkTemplateImageBudget, readScreenshot, readTemplateImage, screenshotTypes } from './template-image';
 import { move, removeSection, sectionMenu } from './template-sections';
 import {
@@ -36,6 +38,8 @@ const props = defineProps<{
     actionDisabled?: boolean;
     itemToReveal?: { section: string; index: number };
     prompts?: Choice[];
+    /** The plugins in the setup with their current terms. */
+    plugins?: TemplatePluginList['items'];
     /** Turns the page into a visual editor that writes to `source`. */
     editable?: boolean;
     /** Included items that are not highlighted yet. */
@@ -732,7 +736,7 @@ const [DefineItemTools, ItemTools] = createReusableTemplate<{ what: string; inde
             </template>
         </header>
 
-        <div class="hero-copy mx-auto max-w-3xl px-5 @3xl:px-8" :class="sections.length || editing ? '' : 'pb-16'">
+        <div class="hero-copy mx-auto max-w-3xl px-5 @3xl:px-8" :class="sections.length || editing || plugins?.length ? '' : 'pb-16'">
             <TemplateEditableText
                 v-if="editing || page.headline"
                 tag="p"
@@ -783,6 +787,8 @@ const [DefineItemTools, ItemTools] = createReusableTemplate<{ what: string; inde
                 <UButton v-if="page.secondary && sections.some(({ s }) => s.id === page.secondary?.target)" as="a" :href="'#section-' + page.secondary.target" block size="xl" variant="outline" @click="jumpToSection">{{ page.secondary.label }}</UButton>
             </div>
         </div>
+
+        <TemplatePluginNeeds v-if="plugins?.length" :items="plugins" :class="{ 'mb-16': !sections.length && !editing }" />
 
         <div v-if="sections.length || editing" class="flex flex-col gap-16 py-16 @3xl:gap-20 @3xl:py-20">
             <section

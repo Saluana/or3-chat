@@ -27,7 +27,7 @@ const props = defineProps<{
     readonly pluginId: string;
     readonly plan: SetupPlan;
     readonly status: { status: string; label: string; nextAction?: string; blocked?: boolean };
-    readonly firstAction: {
+    readonly firstAction?: {
         operationId: string;
         label: string;
         contextKind: 'selected' | 'sample' | 'workspace';
@@ -361,7 +361,7 @@ function canConnect(connection: SetupConnectionPlan): boolean {
             </div>
         </div>
 
-        <div class="flex flex-col gap-2">
+        <div v-if="firstAction" class="flex flex-col gap-2">
             <h3 class="text-sm font-medium">First action</h3>
             <div class="flex flex-wrap items-center gap-2">
                 <UButton

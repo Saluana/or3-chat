@@ -605,7 +605,7 @@ export async function buildOpenRouterMessages(
             continue;
         }
         const content: ChatContentPart[] = typeof message.content === 'string'
-            ? [{ type: 'text', text: message.content }] : [...(message.content ?? [])];
+            ? [{ type: 'text', text: message.content }] : [...message.content];
         const files = new Set(content.filter(part => part.type === 'file').map(part => part.data));
         const candidates: string[] = [];
         for (const hash of new Set(parseFileHashes(message.file_hashes))) {
@@ -653,7 +653,7 @@ export async function buildOpenRouterMessages(
         };
         const parts: ORContentPart[] = [];
         let hasTextPart = false;
-        const content: readonly ChatContentPart[] = typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : (m.content ?? []);
+        const content: readonly ChatContentPart[] = typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : m.content;
         for (const part of content) {
             if (part.type === 'text') {
                 parts.push({ type: 'text', text: await toolText(part.text || '') });

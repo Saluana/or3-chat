@@ -3,14 +3,19 @@ import { computed, nextTick, ref, onMounted, onUnmounted } from 'vue';
 import TemplateLanding from '~/components/dashboard/templates/TemplateLanding.vue';
 import { resolveLockPageAdapter } from '~/core/lock-page/registry';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
+import type { TemplatePluginList } from '~~/shared/shop/view';
+import { TEMPLATE_READY_KEY } from '~/utils/template-ready';
 import type { PublicTemplatePage } from '~~/shared/workspace-templates/schema';
 definePageMeta({ layout: false, key: (route) => route.path });
 const route = useRoute(),
     slug = String(route.params.slug);
 const siteName = useRuntimeConfig().public.branding?.appName ?? 'OR3';
-const { data: page, error: missing } = await useFetch<PublicTemplatePage>(
-    '/api/workspace-templates/public/' + encodeURIComponent(slug),
-);
+const publicUrl = `/api/workspace-templates/public/${encodeURIComponent(slug)}` as const;
+// Terms are read on every visit. Without them the page still works and nothing is accepted.
+const [{ data: page, error: missing }, { data: needs, error: needsError, refresh: refreshNeeds }] = await Promise.all([
+    useFetch<PublicTemplatePage>(publicUrl),
+    useFetch<TemplatePluginList>(publicUrl + '/plugins'),
+]);
 // Shared links preview with the title, headline and cover.
 const url = useRequestURL({ xForwardedProto: true });
 const cover = computed(() => page.value?.cover ? new URL(page.value.cover, url.origin).href : undefined);
@@ -32,8 +37,7 @@ const auth = ref(false),
     confirm = ref(false),
     busy = ref(false),
     choosing = ref(false),
-    error = ref(''),
-    warnings = ref<string[]>([]);
+    error = ref('');
 const authProvider = useRuntimeConfig().public.authProvider;
 const authComponent = computed(() => resolveLockPageAdapter(authProvider)?.component);
 const landing = ref<HTMLElement>();
@@ -55,11 +59,11 @@ const appearanceRevision = useState('workspace-template-appearance-revision', ()
 const headers = { 'x-or3-cloud-intent': 'mutation' };
 const setupRequest = new AbortController();
 async function useAction(action: 'inspect' | 'create') {
-    const body = { action, slug, account: account.value, requestId: id.value };
+    const body = { action, slug, account: account.value, requestId: id.value, terms: needs.value?.terms };
     const delays = [400, 800, 1600];
     for (let attempt = 0; ; attempt++) {
         try {
-            return await $fetch('/api/workspace-templates/use', {
+            return await $fetch<{ requestId: string; target?: string; resume?: boolean }, '/api/workspace-templates/use'>('/api/workspace-templates/use', {
                 method: 'POST',
                 headers,
                 body,
@@ -91,14 +95,15 @@ async function create() {
         sessionStorage.setItem(storageKey.value, id.value);
         if (session.data.value?.session?.workspace?.id !== result.target) {
             const change = await changeActiveWorkspace(result.target, async (id) => {
-                await $fetch('/api/workspaces/active', { method: 'POST', headers, body: { id } });
+                await $fetch<void, '/api/workspaces/active'>('/api/workspaces/active', { method: 'POST', headers, body: { id } });
             });
             if (!change.committed) throw new Error('Workspace selection changed.');
         }
         appearanceRevision.value++;
-        warnings.value = result.warnings ?? [];
         sessionStorage.removeItem(storageKey.value);
-        if (!warnings.value.length) window.location.assign('/chat');
+        // The workspace itself says what is left to choose.
+        sessionStorage.setItem(TEMPLATE_READY_KEY, result.target);
+        window.location.assign('/chat');
     } catch (e) {
         failed(e);
     } finally {
@@ -110,8 +115,8 @@ async function recordStart(signup: boolean) {
     const key = 'template-start:' + slug;
     const counted = !!sessionStorage.getItem(key);
     if (counted && !signup) return;
-    await $fetch(`/api/workspace-templates/public/${encodeURIComponent(slug)}/start`, {
-        method: 'POST', headers, body: { signup, counted },
+    await $fetch<void, `${typeof publicUrl}/start`>(`${publicUrl}/start`, {
+        method: 'POST', headers, body: { signup, counted, terms: needs.value?.terms },
     });
     sessionStorage.setItem(key, '1');
 }
@@ -182,29 +187,13 @@ onUnmounted(() => {
             <p class="mt-1 text-sm text-muted">Check the address or ask the person who shared it for a current link.</p>
             <UButton class="mt-6" to="/chat" color="neutral" variant="outline">Open {{ siteName }}</UButton>
         </div>
-        <TemplateLanding v-else v-slot="{ buttonStyle }" :page="page" :action-disabled="!hydrated || busy || choosing" @use="choose()" @sign-in="promptSignIn">
+        <TemplateLanding v-else v-slot="{ buttonStyle }" :page="page" :plugins="needs?.items" :action-disabled="!hydrated || busy || choosing" @use="choose()" @sign-in="promptSignIn">
             <UAlert v-if="error" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="error" />
-            <div
-                v-if="warnings.length"
-                role="status"
-                class="rounded-xl border border-default bg-elevated/50 p-4"
-            >
-                <div class="flex items-start gap-3">
-                    <span class="flex size-8 shrink-0 items-center justify-center rounded-full bg-success/15 text-success">
-                        <UIcon name="i-lucide-check" class="size-4.5" aria-hidden="true" />
-                    </span>
-                    <div class="min-w-0">
-                        <h2 class="font-medium text-highlighted">Your workspace is ready</h2>
-                        <p class="mt-0.5 text-sm text-muted">Everything is set up and waiting for you.</p>
-                    </div>
-                </div>
-                <UButton class="mt-4" :style="buttonStyle" block size="lg" to="/chat" trailing-icon="i-lucide-arrow-right">Open workspace</UButton>
-                <p class="mt-3 flex items-start gap-2 text-xs text-muted">
-                    <UIcon name="i-lucide-info" class="mt-px size-3.5 shrink-0" aria-hidden="true" />
-                    <span>When you have a moment, finish setting up {{ warnings.join(', ') }} in Dashboard → Marketplace.</span>
-                </p>
-            </div>
-            <div v-else-if="auth" ref="actionPanel" tabindex="-1">
+            <p v-if="needsError" class="text-sm text-muted" role="status">
+                The plugin details didn’t load. You can still create the workspace.
+                <UButton color="neutral" variant="link" class="p-0 text-highlighted hover:underline" @click="refreshNeeds()">Try again</UButton>
+            </p>
+            <div v-if="auth" ref="actionPanel" tabindex="-1">
                 <ClientOnly>
                     <component :is="authComponent" v-if="authComponent" />
                     <UButton v-else block size="lg" to="/welcome">Continue to sign in</UButton>

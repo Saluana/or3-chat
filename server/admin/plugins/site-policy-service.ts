@@ -43,7 +43,8 @@ async function displayFromDetail(pluginId: string, entry: unknown): Promise<Appr
     };
 }
 
-export async function signedRelease(pluginId: string, version: string) {
+/** The verified signed document, with what is needed to download exactly that release. */
+export async function resolveSignedRelease(pluginId: string, version: string) {
     const stateStore = new RegistryStateStore();
     const state = await stateStore.read();
     const client = registryClientFor(acquisitionConfig(), state.acceptedAdvisorySequence, stateStore, state.acceptedAdvisoryCheckpoint);
@@ -54,8 +55,10 @@ export async function signedRelease(pluginId: string, version: string) {
         error.retryable = result.failure.retryable;
         throw error;
     }
-    return result.value.document;
+    return { client, resolved: result.value };
 }
+
+export const signedRelease = async (pluginId: string, version: string) => (await resolveSignedRelease(pluginId, version)).resolved.document;
 
 export async function verifiedReleaseForSite(pluginId: string, version: string): Promise<ApprovedSiteRelease> {
     const document = await signedRelease(pluginId, version);

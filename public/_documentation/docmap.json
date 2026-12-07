@@ -673,7 +673,7 @@
                     "title": "Workspace signup templates",
                     "category": "Workspaces",
                     "order": 1,
-                    "summary": "Publish signup pages, share model selections and workspace configuration, and resume template setup or replace a deleted unfinished workspace."
+                    "summary": "Publish signup pages, share workspace configuration, show plugin terms and recommendations, and resume interrupted template setup."
                 },
                 {
                     "name": "provider-sqlite.md",
@@ -928,6 +928,15 @@
                     "categoryOrder": 1,
                     "order": 1,
                     "summary": "Connect a marketplace account, browse purchases and coverage, understand reversals, and reconnect after an account restriction."
+                },
+                {
+                    "name": "shop.md",
+                    "path": "/plugins/shop",
+                    "title": "OR3 Shop",
+                    "category": "Using plugins",
+                    "categoryOrder": 1,
+                    "order": 2,
+                    "summary": "Browse Free and Included in plan plugins, manage personal entries, review offers and understand plan expiry."
                 },
                 {
                     "name": "first-plugin.md",

@@ -12,7 +12,7 @@ export default defineNuxtPlugin((nuxtApp) => {
     const session = useSessionContext();
     const offline = useOfflineWorkspace();
     const coordinator = new WorkspacePluginCoordinator({
-        fetchManifest: (signal) => $fetch<PluginRuntimeManifestResponse>('/api/plugins/runtime-manifest', { cache: 'no-store', signal }),
+        fetchManifest: (signal) => $fetch<PluginRuntimeManifestResponse, '/api/plugins/runtime-manifest'>('/api/plugins/runtime-manifest', { cache: 'no-store', signal }),
         onError: (error) => console.error('[workspace-plugins] reconciliation failed', error),
     });
     installWorkspacePluginCoordinator(coordinator);
@@ -41,6 +41,7 @@ export default defineNuxtPlugin((nuxtApp) => {
         ], refresh, { immediate: true, flush: 'sync' });
     });
     window.addEventListener('focus', refresh);
+    window.addEventListener('online', refresh);
     window.addEventListener('pageshow', refresh);
     window.addEventListener('pagehide', stop);
     window.addEventListener(WORKSPACE_PLUGIN_RECONCILE_EVENT, refresh);
@@ -49,6 +50,7 @@ export default defineNuxtPlugin((nuxtApp) => {
             removeMountedHook();
             stopWatcher();
             window.removeEventListener('focus', refresh);
+            window.removeEventListener('online', refresh);
             window.removeEventListener('pageshow', refresh);
             window.removeEventListener('pagehide', stop);
             window.removeEventListener(WORKSPACE_PLUGIN_RECONCILE_EVENT, refresh);

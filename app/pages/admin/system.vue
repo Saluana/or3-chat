@@ -240,7 +240,7 @@ async function runProviderAction(action: {
     try {
         runningActionId.value = action.kind + ':' + action.id;
         providerActionResult.value = null;
-        const response = await $fetch<{ ok: boolean; result: unknown }>('/api/admin/system/provider-action', {
+        const response = await $fetch<{ ok: boolean; result: unknown }, '/api/admin/system/provider-action'>('/api/admin/system/provider-action', {
             method: 'POST',
             headers: ADMIN_HEADERS,
             body: { kind: action.kind, actionId: action.id, workspaceId: workspace?.id },

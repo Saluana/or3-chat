@@ -105,7 +105,7 @@ async function loadSettings() {
     loading.value = true;
     loadError.value = '';
     try {
-        const next = await $fetch<RegistrationSettings>('/api/admin/registration');
+        const next = await $fetch<RegistrationSettings, '/api/admin/registration'>('/api/admin/registration');
         const preserveDraft = hasChanges.value;
         settings.value = next;
         if (!preserveDraft) form.mode = settings.value.savedMode;
@@ -118,7 +118,7 @@ async function saveSettings() {
     saved.value = false;
     saveError.value = '';
     try {
-        settings.value = await $fetch<RegistrationSettings>('/api/admin/registration', { method: 'POST', headers: ADMIN_HEADERS, body: { mode: form.mode, expectedRevision: settings.value?.savedRevision } });
+        settings.value = await $fetch<RegistrationSettings, '/api/admin/registration'>('/api/admin/registration', { method: 'POST', headers: ADMIN_HEADERS, body: { mode: form.mode, expectedRevision: settings.value?.savedRevision } });
         saved.value = true;
         try { sessionStorage.removeItem(draftKey); } catch { /* Non-secret draft only. */ }
     } catch (error) { saveError.value = parseErrorMessage(error, 'Please try again.'); }

@@ -414,7 +414,7 @@ async function loadRequest() {
     busy.value = true;
     error.value = '';
     try {
-        const loaded = await $fetch<ConnectRequest>('/api/connect/device/request', {
+        const loaded = await $fetch<ConnectRequest, '/api/connect/device/request'>('/api/connect/device/request', {
             query: { code: code.value },
             credentials: 'include',
             cache: 'no-store',
@@ -451,7 +451,7 @@ async function approve() {
     busy.value = true;
     error.value = '';
     try {
-        const approved = await $fetch<ConnectApprovalResponse>(
+        const approved = await $fetch<ConnectApprovalResponse, '/api/connect/device/approve'>(
             '/api/connect/device/approve',
             {
                 method: 'POST',
@@ -530,7 +530,7 @@ async function deny() {
     busy.value = true;
     error.value = '';
     try {
-        await $fetch('/api/connect/device/deny', {
+        await $fetch<void, '/api/connect/device/deny'>('/api/connect/device/deny', {
             method: 'POST',
             headers: connectMutationHeaders('deny'),
             body: { code: request.value.code },
@@ -555,7 +555,7 @@ async function monitorComputer() {
         const result = await waitForConnectOnline({
             signal: controller.signal,
             probe: () =>
-                $fetch<ConnectSetupStatus>('/api/connect/device/status', {
+                $fetch<ConnectSetupStatus, '/api/connect/device/status'>('/api/connect/device/status', {
                     query: {
                         code: request.value?.code,
                         environmentId: environmentId.value,

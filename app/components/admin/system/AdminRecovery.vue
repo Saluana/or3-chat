@@ -21,7 +21,7 @@ const pending = ref(false);
 const labels: Record<string, string> = { canonical: 'Canonical data', auth: 'Authentication', files: 'File originals', configuration: 'Configuration & managed assets', billing_trials_support: 'Billing, trials, support & audit', credential_escrow: 'Credential recovery keys', independent_copy: 'Independent backup copy' };
 async function load() {
     pending.value = true;
-    try { result.value = await $fetch<NonNullable<typeof result.value>>('/api/admin/system/recovery', { credentials: 'include' }); }
+    try { result.value = await $fetch<NonNullable<typeof result.value>, '/api/admin/system/recovery'>('/api/admin/system/recovery', { credentials: 'include' }); }
     catch { result.value = { available: false, reason: 'Recovery evidence could not be loaded. Verify backups on the host.' }; }
     finally { pending.value = false; }
 }

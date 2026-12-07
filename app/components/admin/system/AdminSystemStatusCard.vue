@@ -45,7 +45,7 @@ async function refreshChecks() {
     checking.value = true;
     error.value = '';
     try {
-        const result = await $fetch<{ providers: Pick<SystemStatus, 'auth' | 'sync' | 'storage'> }>('/api/admin/system/checks', { method: 'POST', headers: ADMIN_HEADERS });
+        const result = await $fetch<{ providers: Pick<SystemStatus, 'auth' | 'sync' | 'storage'> }, '/api/admin/system/checks'>('/api/admin/system/checks', { method: 'POST', headers: ADMIN_HEADERS });
         fresh.value = { ...props.status, ...result.providers };
     } catch { error.value = 'Checks could not be refreshed. Previous observations are kept.'; }
     finally { checking.value = false; }

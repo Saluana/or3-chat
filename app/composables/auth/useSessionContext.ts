@@ -26,6 +26,8 @@ export type SessionPayload = {
     cloudAccess?: CloudAccess;
     deviceConnectorsAllowed?: true;
     workspaceTemplatesEnabled?: true;
+    shopEnabled?: boolean;
+    canManageWorkspacePlugins?: boolean;
 };
 type SessionRefreshOptions = {
     dedupe?: 'defer';

@@ -33,6 +33,7 @@ export const APP_VERSION = '0.1.0';
  *   OR3_MENTIONS_CONVERSATIONS     - Enable chat mentions
  *   OR3_DASHBOARD_ENABLED          - Enable dashboard
  *   OR3_WORKSPACE_TABS_ENABLED     - Enable workspace tabs
+ *   OR3_SHOP_ENABLED               - Open the plugin Shop (off unless 'true')
  *
  * - Limits:
  *   OR3_MAX_FILE_SIZE_BYTES        - Max upload size in bytes (default: 20MB)
@@ -67,7 +68,7 @@ export const or3Config = defineOr3Config({
             : [],
     },
 
-    // All features enabled by default. Set OR3_*_ENABLED=false to disable.
+    // Features are on by default, except the Shop. Set OR3_*_ENABLED=false to disable.
     features: {
         workflows: {
             enabled: env.OR3_WORKFLOWS_ENABLED !== 'false',
@@ -91,6 +92,9 @@ export const or3Config = defineOr3Config({
         },
         workspaceTabs: {
             enabled: env.OR3_WORKSPACE_TABS_ENABLED !== 'false',
+        },
+        shop: {
+            enabled: env.OR3_SHOP_ENABLED === 'true',
         },
     },
 

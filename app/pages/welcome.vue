@@ -31,7 +31,7 @@ definePageMeta({
 
 import { computed } from 'vue';
 import { makeLeavingInert } from '~/utils/motion';
-import { navigateTo, useRoute } from '#imports';
+import { navigateTo, useRoute, useRouter } from '#imports';
 import DefaultLockPage from '~/components/lock-page/DefaultLockPage.vue';
 import LockPageShell from '~/components/lock-page/LockPageShell.vue';
 import { resolveLockPageAccess } from '~/core/lock-page/access';
@@ -46,7 +46,10 @@ import {
 
 const route = useRoute();
 const lockPageConfig = useLockPageRuntimeConfig();
-const access = await resolveLockPageAccess();
+const router = useRouter();
+const requestedDestination = resolvePostAuthRedirectTarget(route.query.next, lockPageConfig.route);
+const requireSignIn = router.resolve(requestedDestination).meta.lockPageSignInRequired === true;
+const access = await resolveLockPageAccess(requireSignIn);
 const showAccessNotice = access.reason === 'session-error' || access.reason === 'session-rate-limited' || access.reason === 'forbidden';
 
 if (access.allowed) {

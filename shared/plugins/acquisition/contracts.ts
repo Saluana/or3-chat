@@ -162,6 +162,8 @@ export interface PluginAcquisitionOperation {
     readonly requesterUserId: string;
     /** Local Chat user whose workspace connections satisfy candidate setup. */
     readonly setupOwnerUserId?: string;
+    /** Install for the site and leave the plugin off in every workspace. */
+    readonly installOnly?: true;
     /** A buyer-approved exact-release request; identity only, never a credential. */
     readonly libraryGrant?: {
         readonly requestId: string;
@@ -258,6 +260,8 @@ export interface AcquisitionStatusView {
     readonly pluginId: string;
     /** The workspace this operation installs into. */
     readonly workspaceId: string;
+    /** A site installation that leaves the workspace plugin off. */
+    readonly installOnly?: true;
     readonly version: string;
     readonly stage: PluginAcquisitionStage;
     readonly status: PluginAcquisitionStatus;
@@ -295,6 +299,7 @@ export function describeAcquisitionStatus(
         operationId: operation.operationId,
         pluginId: operation.pluginId,
         workspaceId: operation.workspaceId,
+        ...(operation.installOnly ? { installOnly: true } : {}),
         version: operation.version,
         stage: operation.stage,
         status: operation.status,

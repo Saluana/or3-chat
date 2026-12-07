@@ -453,7 +453,7 @@ async function saveConfig() {
     savedMessage.value = '';
     saveConflict.value = false;
     try {
-        const response = await $fetch<{ ok: boolean; restartRequired?: boolean; savedRevision: string }>(
+        const response = await $fetch<{ ok: boolean; restartRequired?: boolean; savedRevision: string }, '/api/admin/system/config/write'>(
             '/api/admin/system/config/write',
             {
                 method: 'POST',

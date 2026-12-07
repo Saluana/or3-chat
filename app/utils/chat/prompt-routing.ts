@@ -45,7 +45,7 @@ export async function selectFirstMessagePrompt(options: {
         });
         if (response.ok) decision = (await response.json() as { decision?: unknown }).decision;
     } else if (options.apiKey && isCurrent()) {
-        decision = await decideSystemPrompt(state, { ...preference, apiKey: options.apiKey, baseUrl: config.openRouter?.baseUrl, signal,
+        decision = await decideSystemPrompt(state, { ...preference, apiKey: options.apiKey, baseUrl: config.openRouter.baseUrl, signal,
             beforeDispatch: async () => { if (!isCurrent()) throw new DOMException('Chat request cancelled.', 'AbortError'); } });
     }
 

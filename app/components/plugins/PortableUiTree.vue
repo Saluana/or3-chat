@@ -96,6 +96,8 @@ const props = defineProps<{
      * tree refuses interaction, so a double click cannot start a second write.
      */
     readonly disabled?: boolean;
+    /** Access paused. `ready` still allows one download. */
+    readonly paused?: 'ready' | 'done';
     readonly activationId?: string | null;
     readonly liveUpdating?: boolean;
     readonly recorderAuthority?: () => void;
@@ -142,6 +144,7 @@ const childTreeProps = computed(() => ({
     form: props.form,
     dirtyKeys: dirty.value,
     disabled: props.disabled,
+    paused: props.paused,
     activationId: props.activationId,
     liveUpdating: props.liveUpdating,
     recorderAuthority: props.recorderAuthority,
@@ -621,7 +624,7 @@ defineOptions({ name: 'PortableUiTree' });
             :model-value="String(values[node.id] ?? '')" :disabled="disabled" :live-updating="liveUpdating"
             @edit="onTextFieldChange(node, $event)" @action="action => onKeypadAction(node.id, action)" />
         <template v-else-if="node.type === 'audio.recorder'">
-            <PortableAudioRecorder v-if="recorderAuthority" :assert-current="recorderAuthority" />
+            <PortableAudioRecorder v-if="recorderAuthority" :assert-current="recorderAuthority" :paused="!!paused" />
             <p v-else role="status" class="text-sm text-(--ui-text-muted)">Recording is unavailable in this pane.</p>
         </template>
         <hr v-else-if="node.type === 'divider'" class="w-full border-(--ui-border)" />
@@ -1032,7 +1035,7 @@ defineOptions({ name: 'PortableUiTree' });
                 color="primary"
                 size="sm"
                 type="button"
-                :disabled="disabled"
+                :disabled="disabled && paused !== 'ready'"
                 @click="emit('ui-event', { kind: 'file-download', id: node.id })"
             />
             <p v-else class="text-sm text-muted">This plugin has no approved download permission.</p>

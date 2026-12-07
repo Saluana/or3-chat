@@ -19,9 +19,9 @@
             </p>
         </div>
 
-        <nav class="flex gap-2" aria-label="Plugin scope">
-            <UButton v-if="session?.kind === 'super_admin'" :variant="workspaceScope ? 'soft' : 'solid'" @click="changeScope('instance')">Instance</UButton>
-            <UButton :variant="workspaceScope ? 'solid' : 'soft'" @click="changeScope('workspace')">Workspace</UButton>
+        <nav class="flex flex-wrap gap-2" aria-label="Plugin scope">
+            <UButton v-if="session?.kind === 'super_admin'" :variant="workspaceScope ? 'soft' : 'solid'" :aria-current="workspaceScope ? undefined : 'page'" @click="changeScope('instance')">Instance</UButton>
+            <UButton :variant="workspaceScope ? 'solid' : 'soft'" :aria-current="workspaceScope ? 'page' : undefined" @click="changeScope('workspace')">Workspace</UButton>
             <UButton v-if="workspaceScope && session?.kind === 'super_admin'" color="neutral" variant="soft" @click="showWorkspaceSelector = true">Choose workspace</UButton>
         </nav>
         <p v-if="workspaceScope && !selectedWorkspaceId" class="text-sm opacity-70">Choose a workspace to manage its enablement, permissions, and setup.</p>
@@ -484,7 +484,8 @@ import { getCachedSessionContext } from '~/composables/auth/useSessionContext';
 
 definePageMeta({
     layout: 'admin',
-    middleware: ['admin-auth'],
+    // Shop listings moved to their own page. Old links keep working.
+    middleware: ['admin-auth', (to) => to.query.scope === 'shop' ? navigateTo('/admin/shop/plugins', { replace: true }) : undefined],
 });
 
 type ManagedV2Package = {
@@ -580,7 +581,7 @@ async function loadSiteCatalog() {
     siteCatalogLoading.value = true;
     siteCatalogError.value = null;
     try {
-        const result = await $fetch<{ configured: boolean; catalog: { items?: SiteCatalogCard[]; total?: number } | null; policies: SiteCatalogPolicy[] }>('/api/admin/plugins/site-catalog', {
+        const result = await $fetch<{ configured: boolean; catalog: { items?: SiteCatalogCard[]; total?: number } | null; policies: SiteCatalogPolicy[] }, '/api/admin/plugins/site-catalog'>('/api/admin/plugins/site-catalog', {
             query: { search: siteCatalogSearch.value.trim(), page: siteCatalogPage.value, pageSize: 24 },
         });
         siteCatalogConfigured.value = result.configured;
@@ -607,7 +608,7 @@ async function reviewSiteRelease(pluginId: string, version?: string) {
             releaseId: string; packageTreeSha256: string; authoritySha256: string;
             requestedGrants: string[]; authority: { trust?: string; destinations?: unknown[]; dataScopes?: string[]; connectionScopes?: string[]; writes?: string[] } | null;
             current: { revision: number } | null;
-        }>(`/api/admin/plugins/site-catalog/${encodeURIComponent(pluginId)}`, { query: { version } });
+        }, `/api/admin/plugins/site-catalog/${string}`>(`/api/admin/plugins/site-catalog/${encodeURIComponent(pluginId)}`, { query: { version } });
         const access = [
             `Trust: ${preview.authority?.trust ?? 'unknown'}`,
             `Grants: ${preview.requestedGrants.map(describePluginGrant).join('\n') || 'none'}`,
@@ -625,7 +626,7 @@ async function reviewSiteRelease(pluginId: string, version?: string) {
             confirmText: 'Approve for site',
         });
         if (!accepted) return;
-        await $fetch('/api/admin/plugins/site-catalog', {
+        await $fetch<void, '/api/admin/plugins/site-catalog'>('/api/admin/plugins/site-catalog', {
             method: 'POST', headers: ADMIN_HEADERS,
             body: { pluginId, action: 'approve', expectedRevision: preview.current?.revision ?? 0, version,
                 expectedReleaseId: preview.releaseId, expectedPackageTreeSha256: preview.packageTreeSha256, expectedAuthoritySha256: preview.authoritySha256 },
@@ -648,7 +649,7 @@ async function hideSiteRelease(pluginId: string) {
     if (!accepted) return;
     siteCatalogBusy.value = pluginId;
     try {
-        await $fetch('/api/admin/plugins/site-catalog', { method: 'POST', headers: ADMIN_HEADERS,
+        await $fetch<void, '/api/admin/plugins/site-catalog'>('/api/admin/plugins/site-catalog', { method: 'POST', headers: ADMIN_HEADERS,
             body: { pluginId, action: 'hide', expectedRevision: policy.revision } });
         await Promise.all([loadSiteCatalog(), refreshPage()]);
     } catch (error) {
@@ -817,7 +818,7 @@ onMounted(() => {
 async function setEnabled(pluginId: string, enabled: boolean) {
     if (!selectedWorkspaceId.value) return;
     const target = selectedWorkspaceId.value;
-    const res = await $fetch<{ ok: boolean; enabled: string[] }>(
+    const res = await $fetch<{ ok: boolean; enabled: string[] }, '/api/admin/plugins/workspace-enable'>(
         '/api/admin/plugins/workspace-enable',
         {
             method: 'POST',
@@ -858,7 +859,7 @@ async function runV2PackageAction(
     if ((action === 'canary' || action === 'promote') && !workspaceId) return;
     v2ActionLoading[pluginId] = true;
     try {
-        const result = await $fetch<{ ok: boolean; code?: string }>(
+        const result = await $fetch<{ ok: boolean; code?: string }, `/api/admin/plugins/packages/${string}/${string}`>(
             `/api/admin/plugins/packages/${encodeURIComponent(pluginId)}/${action}`,
             {
                 method: 'POST',
@@ -904,7 +905,7 @@ async function reviewV2Permissions(pluginId: string, target: 'current' | 'candid
             requestedGrants: string[];
             reviewStatus: string;
             version: string;
-        }>(`/api/admin/plugins/packages/${encodeURIComponent(pluginId)}/review`, {
+        }, `/api/admin/plugins/packages/${string}/review`>(`/api/admin/plugins/packages/${encodeURIComponent(pluginId)}/review`, {
             query: { workspaceId: targetWorkspaceId, target },
         });
         if (review.reviewStatus === 'current') {
@@ -921,7 +922,7 @@ async function reviewV2Permissions(pluginId: string, target: 'current' | 'candid
             confirmText: 'Approve permissions',
         });
         if (!approved || selectedWorkspaceId.value !== targetWorkspaceId) return;
-        await $fetch(`/api/admin/plugins/packages/${encodeURIComponent(pluginId)}/grants`, {
+        await $fetch<void, `/api/admin/plugins/packages/${string}/grants`>(`/api/admin/plugins/packages/${encodeURIComponent(pluginId)}/grants`, {
             method: 'POST',
             headers: ADMIN_HEADERS,
             body: {
@@ -960,7 +961,7 @@ async function rollbackV2Package(pluginId: string) {
             currentDigest: string; previousDigest: string; pointerRevision: number;
             enabledWorkspaces: number; enabledWorkspaceSha256: string;
             blocking: { workspaceId: string; code: string }[];
-        }>(`/api/admin/plugins/packages/${encodeURIComponent(pluginId)}/rollback-review`);
+        }, `/api/admin/plugins/packages/${string}/rollback-review`>(`/api/admin/plugins/packages/${encodeURIComponent(pluginId)}/rollback-review`);
         if (!review.ok) throw new Error(`Rollback is blocked in ${review.blocking.length} workspace(s): ${review.blocking.slice(0, 3).map((item) => `${item.workspaceId} (${item.code})`).join(', ')}.`);
         const approved = await confirm({
             title: `Restore ${pluginId} ${review.previousVersion}?`,
@@ -969,7 +970,7 @@ async function rollbackV2Package(pluginId: string) {
             noteTone: 'warning', confirmText: 'Restore previous version',
         });
         if (!approved) return;
-        await $fetch(`/api/admin/plugins/packages/${encodeURIComponent(pluginId)}/rollback`, {
+        await $fetch<void, `/api/admin/plugins/packages/${string}/rollback`>(`/api/admin/plugins/packages/${encodeURIComponent(pluginId)}/rollback`, {
             method: 'POST', headers: ADMIN_HEADERS,
             body: { expectedCurrentDigest: review.currentDigest,
                 expectedPreviousDigest: review.previousDigest, expectedPointerRevision: review.pointerRevision,
@@ -1008,7 +1009,7 @@ async function loadSettings(pluginId: string) {
             requiredEntitlements?: string[];
             requiredWorkspaceRoles?: string[];
         };
-    }>(
+    }, '/api/admin/plugins/workspace-settings'>(
         '/api/admin/plugins/workspace-settings',
         {
             query: {
@@ -1041,7 +1042,7 @@ async function saveSettings(pluginId: string) {
     
     try {
         const accessEditor = getAccessEditor(pluginId);
-        await $fetch('/api/admin/plugins/workspace-settings', {
+        await $fetch<void, '/api/admin/plugins/workspace-settings'>('/api/admin/plugins/workspace-settings', {
             method: 'POST',
             body: {
                 pluginId,

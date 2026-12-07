@@ -125,14 +125,15 @@ async function observeAcceptedJob(result: string, current: Owner, context: ToolE
 
 export async function pollCloudConnectorJob(target: ConnectorJobTarget, card: ConnectorRequestCard, signal: AbortSignal) {
     let failures = 0;
-    while (!signal.aborted) {
+    const isAborted = () => signal.aborted;
+    while (!isAborted()) {
         try {
             const status = await readCloudConnectorJob(target, card, signal);
             if (status.state !== 'working') return status;
             failures = 0;
             await abortableDelay(Math.max(1000, status.retryIn ?? 4000), signal);
         } catch {
-            if (signal.aborted || ++failures >= 3) break;
+            if (isAborted() || ++failures >= 3) break;
             await abortableDelay(5000 * failures, signal);
         }
     }

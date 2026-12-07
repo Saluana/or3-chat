@@ -9,7 +9,7 @@ import { eligibleTemplatePlugins } from './inventory';
 import type { TemplateUse } from './store';
 import { getWorkspaceSettingsStore } from '../admin/stores/registry';
 import { setPluginEnabled } from '../admin/plugins/workspace-plugin-store';
-import { rolloutCandidateFor, rolloutCoordinatorFor } from '../admin/plugins/rollout-route-support';
+import { saveRecommended, setUpTemplatePlugin, templateTerms } from '../shop/templates';
 import { connectorAccess } from '../connectors/access';
 import { createService } from '../connectors/service';
 import { requireCan } from '../auth/can';
@@ -111,8 +111,17 @@ export async function applyTemplate(event: H3Event, session: SessionContext, use
     if (setup.models) await settings.set(workspace, WORKSPACE_MODEL_CHOICES_KEY, JSON.stringify(setup.models));
     await settings.set(workspace, 'template.appearance', JSON.stringify(setup.appearance));
     const warnings: string[] = [];
+    const failed: string[] = [];
+    const optional = new Set(setup.optionalPlugins);
     const eligible = await eligibleTemplatePlugins(setup.plugins);
+    const nameOf = (id: string) => snapshot.pluginNames?.[id] ?? eligible.find((plugin) => plugin.id === id)?.label ?? 'Unnamed plugin';
+    // Plugins built into the site need no decision from the person, so they are not recommendations.
+    await saveRecommended(event, workspace, setup.plugins.filter((id) => !eligible.some((plugin) => plugin.id === id && plugin.source))
+        .map((pluginId) => ({ pluginId, name: nameOf(pluginId), description: setup.pluginDescriptions?.[pluginId] ?? '', optional: optional.has(pluginId) })));
+    const { terms, offers } = await templateTerms(event, setup.plugins, new Set(eligible.map(({ id }) => id)));
+    const accepted = use.terms === terms ? offers : null;
     for (const id of setup.plugins) {
+        if (optional.has(id)) continue;
         try {
             const plugin = eligible.find((entry) => entry.id === id);
             if (!plugin) {
@@ -122,44 +131,13 @@ export async function applyTemplate(event: H3Event, session: SessionContext, use
             if (plugin.source) {
                 await setPluginEnabled(settings, workspace, id, true, { requireCas: true });
             } else {
-                const { candidate, policy } = await rolloutCandidateFor(id);
                 // A template cannot introduce new privileged grants into a recipient's workspace.
-                const grants =
-                    policy?.futureDefault?.enabled &&
-                    policy.futureDefault.packageTreeSha256 === candidate.packageDigest &&
-                    policy.futureDefault.authoritySha256 === candidate.authoritySha256
-                        ? policy.futureDefault.approvedGrants
-                        : [];
-                if (candidate.requestedGrants.some((g) => !grants.includes(g))) {
-                    warnings.push(id);
-                    continue;
-                }
-                const coordinator = rolloutCoordinatorFor(event);
-                const preview = await coordinator.createPreview({
-                    pluginId: id,
-                    actorId: session.user!.id,
-                    selection: { kind: 'selected', workspaceIds: [workspace] },
-                    enabled: true,
-                    includeFutureWorkspaces: false,
-                    approvedGrants: grants,
-                    ...(grants.length && policy?.futureDefault
-                        ? {
-                              provisioningGuard: {
-                                  policyRevision: policy.revision,
-                                  futureDefault: policy.futureDefault,
-                              },
-                          }
-                        : {}),
-                    candidate,
+                const result = await setUpTemplatePlugin(event, session, id, {
+                    review: accepted?.get(id)?.review,
+                    requestId: stableId(use.id + '/plugin/' + id),
                 });
-                await coordinator.start(preview.id, candidate);
-                const result = await coordinator.continue(preview.id, candidate);
-                if (
-                    result.targets.some(
-                        (t) => !['applied', 'already-applied'].includes(t.outcome.state),
-                    )
-                )
-                    warnings.push(id);
+                if (result !== 'enabled') warnings.push(id);
+                if (result === 'retry') failed.push(id);
             }
         } catch (error) {
             console.warn(
@@ -168,6 +146,7 @@ export async function applyTemplate(event: H3Event, session: SessionContext, use
                 error instanceof Error ? error.message : 'unknown error',
             );
             warnings.push(id);
+            failed.push(id);
         }
     }
     const connectorUrls = new Set<string>();
@@ -179,17 +158,17 @@ export async function applyTemplate(event: H3Event, session: SessionContext, use
             requestId: stableId(use.id + '/connector/' + i),
         });
     }
-    if (warnings.length)
+    if (failed.length)
         await settings.set(
             workspace,
             'plugins.provisioning.repairs',
             JSON.stringify(
-                warnings.map((pluginId) => ({
+                failed.map((pluginId) => ({
                     pluginId,
                     operationId: null,
                     message: 'Review this template plugin before enabling it.',
                 })),
             ),
         );
-    return warnings.map(id => snapshot.pluginNames?.[id] ?? eligible.find(plugin => plugin.id === id)?.label ?? 'Unnamed plugin');
+    return warnings.map(nameOf);
 }

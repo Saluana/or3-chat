@@ -28,6 +28,7 @@ import { defineAsyncComponent, h, watch } from 'vue';
 import { useRuntimeConfig } from '#imports';
 import type { PluginRuntimeManifestResponse } from '~~/shared/plugins/runtime-manifest';
 import type { PackageV2PluginDescriptor } from '~~/shared/plugins/runtime-descriptor';
+import { isPluginPauseReason } from '~~/shared/plugins/access-policy';
 import { buildPluginPackageAssetUrl } from '~~/shared/plugins/module-v2-loader';
 import {
     registerDashboardPlugin,
@@ -125,6 +126,10 @@ export default defineNuxtPlugin(async () => {
             clearPortableSurfaceRegistrations,
             deactivatePortableClient,
             ensurePortableClientActivation,
+            getPortableActivation,
+            getPortableClientPause,
+            pausePortableClient,
+            resumePortableClient,
             usePortableActivations,
             listPortableActivations,
             listPortableClientSources,
@@ -170,14 +175,58 @@ export default defineNuxtPlugin(async () => {
 
     const registeredPages = new Set<string>();
     const surfaceDisposers = new Map<string, () => void>();
+    const toolDisposers = new Map<string, () => void>();
+
+    const removeTools = (pluginId: string): void => {
+        toolDisposers.get(pluginId)?.();
+        toolDisposers.delete(pluginId);
+    };
+
+    const registerTools = ({ id: pluginId, descriptorKey, effectiveGrants }: PackageV2PluginDescriptor, workspaceId: string): void => {
+        if (!effectiveGrants.includes('tools.register.client')) return;
+        let disposeTools = () => {};
+        let disposed = false;
+        toolDisposers.set(pluginId, () => {
+            disposed = true;
+            disposeTools();
+        });
+        void registerPortableTools(pluginId)
+            .then((dispose) => {
+                if (disposed) return dispose();
+                try {
+                    const disposeCards = registerPortableToolCards(pluginId);
+                    disposeTools = () => {
+                        disposeCards();
+                        dispose();
+                    };
+                } catch (error) {
+                    dispose();
+                    throw error;
+                }
+                reportPortableContributionReadiness(pluginId, 'tools', 'ready', { descriptorKey, workspaceId });
+            })
+            .catch((error) => {
+                console.warn('[portable-clients] tool registration failed', pluginId, error);
+                reportPortableContributionReadiness(pluginId, 'tools', 'failed', { descriptorKey, workspaceId, code: toolDiscoveryCode(error) });
+            });
+    };
 
     const stop = async (pluginId: string, preserveDrafts = false): Promise<void> => {
+        removeTools(pluginId);
         surfaceDisposers.get(pluginId)?.();
         surfaceDisposers.delete(pluginId);
         registeredPages.delete(pluginId);
         removePortableClientSource(pluginId, preserveDrafts);
         clearPortableSurfaceRegistrations(pluginId);
         await deactivatePortableClient(pluginId);
+    };
+
+    /** An open plugin keeps its surfaces and typed text while access is paused. */
+    const pauseIfOpen = (pluginId: string, reason: unknown): boolean => {
+        if (!isPluginPauseReason(reason) || !getPortableActivation(pluginId)?.view) return false;
+        removeTools(pluginId);
+        pausePortableClient(pluginId, reason);
+        return true;
     };
 
     const syncManifest = async (
@@ -210,6 +259,8 @@ export default defineNuxtPlugin(async () => {
             ) {
                 continue;
             }
+            if (!next && source.workspaceId === workspaceId &&
+                pauseIfOpen(source.descriptor.id, manifest.runtime[source.descriptor.id]?.loadDeniedReason)) continue;
             await stop(source.descriptor.id, Boolean(next && source.workspaceId === workspaceId));
         }
 
@@ -220,7 +271,13 @@ export default defineNuxtPlugin(async () => {
                 workspaceId,
                 runtimeEntry: manifest.runtime[pluginId],
             });
-            if (registeredPages.has(pluginId)) continue;
+            if (registeredPages.has(pluginId)) {
+                if (getPortableClientPause(pluginId)) {
+                    await resumePortableClient(pluginId);
+                    registerTools(descriptor, workspaceId);
+                }
+                continue;
+            }
             registeredPages.add(pluginId);
             const image = packageIconUrl(descriptor);
             const icon = packageIconName(descriptor, 'i-lucide-app-window');
@@ -267,11 +324,7 @@ export default defineNuxtPlugin(async () => {
                       pages: [createSurfacePage(descriptor)],
                   })
                 : undefined;
-            let disposeTools = () => {};
-            let disposed = false;
             surfaceDisposers.set(pluginId, () => {
-                disposed = true;
-                disposeTools();
                 sidebar();
                 pane.dispose();
                 dashboard?.dispose();
@@ -288,39 +341,7 @@ export default defineNuxtPlugin(async () => {
                 descriptorKey: descriptor.descriptorKey,
                 workspaceId,
             });
-            if (descriptor.effectiveGrants.includes('tools.register.client')) {
-                void registerPortableTools(pluginId)
-                    .then((dispose) => {
-                        if (disposed) dispose();
-                        else {
-                            try {
-                                const disposeCards =
-                                    registerPortableToolCards(pluginId);
-                                disposeTools = () => {
-                                    disposeCards();
-                                    dispose();
-                                };
-                            } catch (error) {
-                                dispose();
-                                throw error;
-                            }
-                        }
-                        if (!disposed) {
-                        reportPortableContributionReadiness(pluginId, 'tools', 'ready', {
-                            descriptorKey: descriptor.descriptorKey,
-                            workspaceId,
-                        });
-                    }
-                    })
-                    .catch(error => {
-                    console.warn("[portable-clients] tool registration failed", pluginId, error);
-                    reportPortableContributionReadiness(pluginId, 'tools', 'failed', {
-                        descriptorKey: descriptor.descriptorKey,
-                        workspaceId,
-                        code: toolDiscoveryCode(error),
-                    });
-                });
-            }
+            registerTools(descriptor, workspaceId);
         }
     };
 
@@ -331,6 +352,7 @@ export default defineNuxtPlugin(async () => {
             const active = new Map(listPortableActivations().map(activation => [activation.pluginId, activation]));
             const ids = new Set([...active.keys(), ...listPortableClientSources().map(source => source.descriptor.id)]);
             await Promise.all(Array.from(ids, id => {
+                if (getPortableClientPause(id)) return;
                 const activation = active.get(id);
                 const approved = activation?.approvedGrants ?? [];
                 // Preserve only loaded workers whose entire authority fits the mediated file workflow.
@@ -348,6 +370,14 @@ export default defineNuxtPlugin(async () => {
             await Promise.all(Array.from(ids, (id) => stop(id)));
         },
         reconcile: syncManifest,
+        async pause(manifest) {
+            for (const { descriptor: { id } } of listPortableClientSources()) {
+                const denied = manifest.runtime[id]?.loadDeniedReason;
+                // A plugin that is already paused keeps the reason the server gave.
+                if (!isPluginPauseReason(denied) || getPortableClientPause(id)) continue;
+                if (!pauseIfOpen(id, denied)) await stop(id);
+            }
+        },
     });
     if (import.meta.hot)
         import.meta.hot.dispose(() => {

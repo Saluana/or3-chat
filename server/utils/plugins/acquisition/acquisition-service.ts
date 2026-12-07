@@ -111,6 +111,8 @@ export interface StartAcquisitionInput {
     readonly workspaceId: string;
     readonly requesterUserId: string;
     readonly setupOwnerUserId?: string;
+    readonly installOnly?: true;
+    readonly expectedRelease?: Pick<PluginAcquisitionOperation['release'], 'releaseId' | 'packageTreeSha256'>;
     readonly libraryGrant?: PluginAcquisitionOperation['libraryGrant'];
     readonly instanceId: string;
 }
@@ -295,6 +297,12 @@ export class PluginAcquisitionService {
         }
 
         const document = resolved.value.document;
+        if (input.expectedRelease && (
+            document.releaseId !== input.expectedRelease.releaseId ||
+            document.packageTreeSha256 !== input.expectedRelease.packageTreeSha256
+        )) {
+            return { ok: false, failure: restFailure('resolved', 'release-not-found', 'The signed release changed. Review it again.', false) };
+        }
         if (input.libraryGrant && (document.releaseId !== input.libraryGrant.releaseId ||
             document.archiveSha256 !== input.libraryGrant.archiveSha256)) {
             return { ok: false, failure: restFailure('resolved', 'release-not-found', 'The requested release changed. Ask the buyer for a new install request.', false) };
@@ -307,6 +315,7 @@ export class PluginAcquisitionService {
                 workspaceId: input.workspaceId,
                 requesterUserId: input.requesterUserId,
                 ...(input.setupOwnerUserId ? { setupOwnerUserId: input.setupOwnerUserId } : {}),
+                ...(input.installOnly ? { installOnly: true as const } : {}),
                 ...(input.libraryGrant ? { libraryGrant: input.libraryGrant } : {}),
                 instanceId: input.instanceId,
                 stage: 'resolved',
@@ -1560,7 +1569,7 @@ export class PluginAcquisitionService {
         record: PluginAcquisitionOperation,
         wasInstalled: boolean
     ): Promise<{ readonly ok: true } | { readonly ok: false; readonly code: 'internal-error' | 'package-policy-mismatch'; readonly message: string }> {
-        if (wasInstalled) return { ok: true };
+        if (wasInstalled || record.installOnly) return { ok: true };
         try {
             const approved = await this.#deps.services.packages.runPluginOperation(record.pluginId, async () => {
                 if (this.#deps.verifySiteApproval && !await this.#deps.verifySiteApproval(record.release)) return false;

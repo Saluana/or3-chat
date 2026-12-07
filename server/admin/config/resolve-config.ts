@@ -198,6 +198,9 @@ export function buildOr3ConfigFromEnv(env: EnvMap) {
             dashboard: {
                 enabled: readEnvFeature(env.OR3_DASHBOARD_ENABLED),
             },
+            shop: {
+                enabled: env.OR3_SHOP_ENABLED === 'true',
+            },
         },
         limits: {
             maxFileSizeBytes: envNum(env.OR3_MAX_FILE_SIZE_BYTES),

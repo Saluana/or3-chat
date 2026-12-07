@@ -9,20 +9,22 @@ import type {
 import { useApiError } from '~/composables/useApiError';
 
 export interface ManagedWebhooksWorkspaceOptionsConfig {
-    endpoint: string;
+    endpoint: '/api/admin/workspaces';
     query?: Record<string, string>;
 }
 
 export interface ManagedWebhooksBulkDisableConfig {
-    endpoint: string;
+    endpoint: '/api/webhooks/disable-all';
     confirmMessage: string;
     successTitle: string;
     successDescription: (disabled: number) => string;
     failureDescription: string;
 }
 
+type WebhookEndpoint = '/api/webhooks' | '/api/admin/webhooks';
+
 export interface UseManagedWebhooksOptions {
-    endpoint: string;
+    endpoint: WebhookEndpoint;
     loadErrorMessage: string;
     deleteErrorMessage: string;
     updateErrorMessage: string;
@@ -102,7 +104,7 @@ export async function useManagedWebhooks(options: UseManagedWebhooksOptions) {
         }
 
         try {
-            await $fetch(`${options.endpoint}/${webhook.id}`, {
+            await $fetch<void, `${WebhookEndpoint}/${string}`>(`${options.endpoint}/${webhook.id}`, {
                 method: 'DELETE',
                 headers: { 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT, 'Content-Type': 'application/json' },
                 credentials: 'include',
@@ -123,7 +125,7 @@ export async function useManagedWebhooks(options: UseManagedWebhooksOptions) {
 
     async function toggleWebhook(webhook: ManagedWebhook) {
         try {
-            await $fetch(`${options.endpoint}/${webhook.id}/toggle`, {
+            await $fetch<void, `${WebhookEndpoint}/${string}/toggle`>(`${options.endpoint}/${webhook.id}/toggle`, {
                 method: 'POST',
                 headers: { 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT, 'Content-Type': 'application/json' },
                 credentials: 'include',
@@ -150,7 +152,7 @@ export async function useManagedWebhooks(options: UseManagedWebhooksOptions) {
 
         bulkDisabling.value = true;
         try {
-            const result = await $fetch<{ disabled: number }>(
+            const result = await $fetch<{ disabled: number }, ManagedWebhooksBulkDisableConfig['endpoint']>(
                 options.bulkDisable.endpoint,
                 {
                     method: 'POST',
@@ -185,7 +187,8 @@ export async function useManagedWebhooks(options: UseManagedWebhooksOptions) {
 
         try {
             const result = await $fetch<
-                Omit<ManagedWebhookTestResult, 'webhookId'>
+                Omit<ManagedWebhookTestResult, 'webhookId'>,
+                `${WebhookEndpoint}/${string}/test`
             >(`${options.endpoint}/${webhook.id}/test`, {
                 method: 'POST',
                 headers: { 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT, 'Content-Type': 'application/json' },

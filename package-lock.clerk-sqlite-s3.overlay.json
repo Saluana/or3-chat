@@ -1,5 +1,5 @@
 {
-  "sha256": "797f9c976e6623a93faf968a84ee294c40ff664d4b1d46ab8443cb63617afa72",
+  "sha256": "34fef33c91d1f62231fcb4c8b9675c27e21e63cd0a8dd316d0b188582d5b7ff1",
   "remove": [
     "node_modules/or3-provider-basic-auth",
     "node_modules/or3-provider-fs"
@@ -40,6 +40,7 @@
         "exsolve": "^1.2.0",
         "fflate": "^0.8.3",
         "h3": "1.15.11",
+        "image-meta": "^0.3.0",
         "jsonwebtoken": "^9.0.3",
         "katex": "^0.19.1",
         "lru-cache": "^11.5.2",

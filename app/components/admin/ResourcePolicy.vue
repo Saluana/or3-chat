@@ -23,5 +23,5 @@ const groups = [
     { title: 'Features & plugins', description: 'Site feature settings apply after refresh. Plugin settings and permissions use their existing administration and audit paths.', keys: [], to: '/admin/features', action: 'Feature controls' },
     { title: 'Registration', description: 'The saved registration mode applies through the managed restart workflow; a registration pause only stops new registrations.', keys: ['OR3_AUTH_REGISTRATION_MODE'], to: '/admin/registration', action: 'Registration controls' },
 ];
-onMounted(async () => { try { entries.value = (await $fetch<{ entries: typeof entries.value }>('/api/admin/system/config/enriched')).entries; } catch { error.value = 'Resource settings unavailable. No policy values have been inferred.'; } });
+onMounted(async () => { try { entries.value = (await $fetch<{ entries: typeof entries.value }, '/api/admin/system/config/enriched'>('/api/admin/system/config/enriched')).entries; } catch { error.value = 'Resource settings unavailable. No policy values have been inferred.'; } });
 </script>

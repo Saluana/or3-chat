@@ -240,6 +240,10 @@ export const setupSchema = z.object({
     models: WorkspaceModelChoicesSchema.optional(),
     appearance: appearanceSchema,
     plugins: z.array(text(128)).max(48),
+    /** Offered to people instead of being turned on. Everything else in `plugins` is required. */
+    optionalPlugins: z.array(text(128)).max(48).optional(),
+    /** What each plugin adds, in the creator's words. */
+    pluginDescriptions: z.record(text(128), z.string().trim().max(160)).optional(),
     tools: z.array(z.object({ name: text(128).regex(/^[A-Za-z0-9_-]+$/), included: z.boolean() })).max(256),
     connectors: z.array(text(128)).max(32),
     prompts: z.array(z.object({ id: text(128), title: text(150), text: text(12000) })).max(32),
@@ -267,6 +271,8 @@ const publicationSchema = z.object({
 const revision = z.string().regex(/^[a-f0-9]{64}$/);
 export const publishSchema = publicationSchema.extend({ revision: revision.nullable() });
 export const unpublishSchema = z.object({ workspaceId: publicationSchema.shape.workspaceId, revision });
+/** Fingerprint of the plugin terms shown to a visitor. */
+export const templateTermsSchema = z.string().regex(/^[a-f0-9]{32}$/);
 export type Publication = z.infer<typeof publicationSchema>;
 
 export function publicTemplatePage(page: TemplatePage, appearance?: Appearance): PublicTemplatePage {

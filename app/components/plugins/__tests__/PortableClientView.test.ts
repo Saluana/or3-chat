@@ -17,6 +17,7 @@ const scheduleRecoveryMock = vi.fn();
 const sourceMock = vi.fn();
 const getDocumentInDbMock = vi.fn();
 const activations = reactive(new Map<string, unknown>());
+const pause = ref<string | null>(null);
 const routeQuery: Record<string, unknown> = {};
 const fetchMock = vi.fn();
 const navigateToMock = vi.fn();
@@ -30,6 +31,8 @@ vi.mock('~/composables/plugins/portable-client-runtime', () => ({
     ensurePortableClientActivation: (...args: unknown[]) => ensureMock(...args),
     schedulePortableClientRecovery: (...args: unknown[]) => scheduleRecoveryMock(...args),
     getPortableClientSource: (...args: unknown[]) => sourceMock(...args),
+    getPortableClientPause: () => pause.value,
+    finishPausedPortableClient: () => {},
     getPortableClientDraft: (pluginId: string, workspaceId: string, surface: string) => {
         const key = `${workspaceId}:${pluginId}:${surface}`;
         if (!drafts.has(key)) drafts.set(key, { values: reactive({}), dirty: new Set() });
@@ -80,6 +83,7 @@ function prepared(overrides: Record<string, unknown> = {}) {
 
 beforeEach(() => {
     drafts.clear();
+    pause.value = null;
     invokeMock.mockReset();
     prepareMock.mockReset();
     executeMock.mockReset();
@@ -271,6 +275,31 @@ describe('PortableClientView host actions', () => {
         await flushPromises();
         expect(executeMock).toHaveBeenCalledTimes(1);
     })
+
+    it.each(['while the confirmation is open', 'while the result is being prepared'])('drops a pending replacement when access pauses %s', async (when) => {
+        const replacement = { ok: true, prepared: prepared({ action: 'host.document.replace', requiresConfirmation: true }) };
+        let answer!: (value: unknown) => void;
+        prepareMock.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+        const wrapper = shell([
+            { type: 'button', id: 'replace', label: 'Replace', action: 'host.document.replace' },
+        ]);
+        await wrapper.get('button[data-action="host.document.replace"]').trigger('click');
+        if (when === 'while the confirmation is open') {
+            answer(replacement);
+            await flushPromises();
+            expect(wrapper.find('[data-testid="portable-host-confirm"]').exists()).toBe(true);
+        }
+        pause.value = 'plan-required';
+        answer(replacement);
+        await flushPromises();
+        expect(wrapper.find('[data-testid="portable-host-confirm"]').exists()).toBe(false);
+
+        // Renewing must not bring the old question back.
+        pause.value = null;
+        await flushPromises();
+        expect(wrapper.find('[data-testid="portable-host-confirm"]').exists()).toBe(false);
+        expect(executeMock).not.toHaveBeenCalled();
+    });
 
     it('disables the plugin tree while a confirmation is pending', async () => {
         routeQuery.documentId = 'doc_1';

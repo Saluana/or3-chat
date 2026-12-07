@@ -13,7 +13,7 @@ export function setupBusy(): never {
     throw createError({ statusCode: 409, statusMessage: 'Wait a moment, then select Create workspace again to resume setup.', data: { code: 'TEMPLATE_SETUP_BUSY' } });
 }
 export async function beginSetup(event: H3Event, user: string, slug: string, id: string,
-    publication: Awaited<ReturnType<typeof published>>, firstWorkspace?: string) {
+    publication: Awaited<ReturnType<typeof published>>, terms?: string, firstWorkspace?: string) {
     const { db, source } = publication;
     const key = useKey(user, id);
     const pendingKey = 'pending:' + user;
@@ -26,7 +26,7 @@ export async function beginSetup(event: H3Event, user: string, slug: string, id:
     if (firstWorkspace && signup) return null;
     const snapshot = parseRecord<Snapshot>(publication.value);
     if (!snapshot) throw createError({ statusCode: 404 });
-    const record: SetupRecord = { id, user, slug, source, target: firstWorkspace ?? null, signup: !!firstWorkspace, created: Date.now(), complete: false };
+    const record: SetupRecord = { id, user, slug, source, target: firstWorkspace ?? null, signup: !!firstWorkspace, ...(terms ? { terms } : {}), created: Date.now(), complete: false };
     const checks: Record<string, string | null> = { [key]: null, [pendingKey]: pendingRaw ?? null, ['pub:' + source]: publication.raw, ['block:' + source]: null };
     const set: Record<string, string> = {
         [key]: JSON.stringify(record), ['seed:' + key]: JSON.stringify(freezeSetup(snapshot)),

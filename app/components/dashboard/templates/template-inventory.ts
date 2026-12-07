@@ -119,7 +119,7 @@ export function useWorkspaceTemplateInventory() {
     return async (id: string, workspaceName: string, displayName: string, assertCurrent: () => void) => {
         const db = getDb();
         const [editor, prompts, presets, excludedTools] = await Promise.all([
-            $fetch('/api/workspace-templates/editor'),
+            $fetch<unknown, '/api/workspace-templates/editor'>('/api/workspace-templates/editor'),
             listPrompts(),
             listSavedThemes(db),
             readTemplateToolExclusions(db),
