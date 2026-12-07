@@ -92,7 +92,7 @@ export default defineEventHandler(async (event) => {
     // code, so a release that reads documents needs an approved review before
     // this route mints one. Unselected reads (no handle) and unapproved writes
     // (host action executor) fail on their own boundaries too.
-    if ('manifestVersion' in manifest && manifest.manifestVersion === 2) {
+    if ('manifestVersion' in manifest) {
         const candidate = await packageGrantCandidate({
             packagePath,
             packageDigest: installed.digest,

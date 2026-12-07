@@ -427,16 +427,16 @@ export class FileTransferQueue {
             db,
         });
         if (!transfer) return undefined;
-        if (capturedContext) this.assertBoundContext(capturedContext);
+        this.assertBoundContext(capturedContext);
         try {
             await this.waitForTransfer(transfer.id, transferDeadlineMs((await db.file_meta.get(hash))?.size_bytes ?? 0) + 60_000, db);
-            if (capturedContext) this.assertBoundContext(capturedContext);
+            this.assertBoundContext(capturedContext);
         } catch (error) {
-            if (capturedContext) this.assertBoundContext(capturedContext);
+            this.assertBoundContext(capturedContext);
             // Pre-commit / temporary remote gaps are expected; caller retries later.
             if (isRecoverableTransferError(error)) return undefined;
             const parked = await db.file_transfers.get(transfer.id);
-            if (capturedContext) this.assertBoundContext(capturedContext);
+            this.assertBoundContext(capturedContext);
             if (
                 parked?.state === 'pending_upload' ||
                 parked?.state === 'remote_missing'
@@ -445,11 +445,11 @@ export class FileTransferQueue {
             }
             throw error;
         }
-        if (capturedContext) this.assertBoundContext(capturedContext);
+        this.assertBoundContext(capturedContext);
         const transient = this.completedDownloads.get(transfer.id);
         if (transient) return transient;
         const row = await db.file_blobs.get(hash);
-        if (capturedContext) this.assertBoundContext(capturedContext);
+        this.assertBoundContext(capturedContext);
         const stored = await usableFileBlob(row);
         this.assertBoundContext(capturedContext);
         if (stored) return stored;

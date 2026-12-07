@@ -1,0 +1,134 @@
+<script setup lang="ts">
+import { nextTick, ref, watch } from 'vue';
+import { useResizeObserver } from '@vueuse/core';
+import { useIcon } from '~/composables/useIcon';
+import type { PassageQuote } from './types';
+const quotes = defineModel<PassageQuote[]>({ required: true });
+const props = defineProps<{ addedId: string }>();
+const closeIcon = useIcon('ui.close');
+const viewport = ref<HTMLElement>();
+const content = ref<HTMLElement>();
+const moreAbove = ref(false);
+const moreBelow = ref(false);
+function measureEdges() {
+    const el = viewport.value;
+    moreAbove.value = !!el && el.scrollTop > 1;
+    moreBelow.value = !!el && el.scrollHeight - el.clientHeight - el.scrollTop > 1;
+}
+useResizeObserver([viewport, content], measureEdges);
+watch(() => props.addedId, id => {
+    const el = viewport.value;
+    if (!id || !el) return;
+    el.scrollTop = el.scrollHeight;
+    measureEdges();
+}, { flush: 'post' });
+const open = ref('');
+async function toggleReply(id: string, event: MouseEvent) {
+    if (open.value === id) {
+        open.value = '';
+        return;
+    }
+    const card = (event.currentTarget as HTMLElement).closest('.quote-card');
+    open.value = id;
+    await nextTick();
+    const field = card?.querySelector('textarea');
+    if (!field) return;
+    field.focus({ preventScroll: true });
+    field.setSelectionRange(field.value.length, field.value.length);
+}
+function edit(id: string, comment: string) {
+    quotes.value = quotes.value.map(q => q.id === id ? { ...q, comment } : q);
+}
+</script>
+<template>
+    <section v-if="quotes.length" ref="viewport" class="quote-list" aria-label="Queued passages"
+        :data-more-above="moreAbove || undefined" :data-more-below="moreBelow || undefined"
+        :tabindex="moreAbove || moreBelow ? 0 : undefined" @scroll.passive="measureEdges" @click.stop>
+        <div ref="content" class="grid grid-cols-1 gap-1">
+            <div v-for="(q, i) in quotes" :key="q.id" class="quote-card" :class="{ 'quote-card--added': addedId === q.id }">
+                <div class="flex" :class="open === q.id ? 'items-start' : 'items-center'">
+                    <button type="button" class="quote-summary" :aria-expanded="open === q.id" @click="open = open === q.id ? '' : q.id">
+                        <span :class="open === q.id ? 'whitespace-pre-wrap wrap-anywhere' : 'truncate'">{{ q.text }}</span>
+                    </button>
+                    <button v-if="q.comment || open === q.id" type="button" class="quote-edit"
+                        :aria-expanded="open === q.id" @click="toggleReply(q.id, $event)">
+                        {{ open === q.id ? 'Done' : 'Edit reply' }}
+                    </button>
+                    <button type="button" class="quote-remove" :aria-label="'Remove quote ' + (i + 1)"
+                        @click="quotes = quotes.filter(item => item.id !== q.id)">
+                        <span><UIcon :name="closeIcon" class="size-4" aria-hidden="true" /></span>
+                    </button>
+                </div>
+                <UTextarea v-if="open === q.id" :model-value="q.comment" autoresize :rows="1" variant="none"
+                    class="quote-field or3-new-content" :ui="{ base: 'resize-none px-0 py-1 text-sm leading-relaxed text-(--md-on-surface)' }"
+                    aria-label="Comment on this passage" placeholder="Add a reply…" @update:model-value="edit(q.id, String($event))" />
+            </div>
+        </div>
+    </section>
+</template>
+<style scoped>
+.quote-list {
+    margin: .5rem .6rem;
+    max-height: min(25dvh, 10rem);
+    min-inline-size: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    scroll-padding-block: 1rem;
+}
+.quote-list[data-more-above] { --quote-top-alpha: transparent; }
+.quote-list[data-more-below] { --quote-bottom-alpha: transparent; }
+.quote-list:is([data-more-above], [data-more-below]) {
+    mask-image: linear-gradient(to bottom, var(--quote-top-alpha, black), black 1rem,
+        black calc(100% - 1rem), var(--quote-bottom-alpha, black));
+}
+.quote-card {
+    padding: .05rem .25rem .05rem .6rem;
+    border-radius: var(--md-border-radius-small);
+    background: var(--md-surface-container-high);
+    color: var(--md-on-surface-variant);
+    font-size: .875rem;
+}
+.quote-summary {
+    display: flex; align-items: center; gap: .5rem; flex: 1; min-width: 0;
+    min-height: 2rem; padding-block: .35rem; text-align: start;
+}
+.quote-summary::before {
+    content: ''; flex: 0 0 2px; height: 1rem; border-radius: 1px;
+    background: color-mix(in srgb, var(--md-on-surface-variant) 50%, transparent);
+}
+.quote-edit {
+    flex-shrink: 0; padding: .25rem .45rem; margin-block: .2rem;
+    border-radius: var(--md-border-radius-small); color: var(--md-on-surface-variant); font-size: .75rem;
+}
+.quote-edit, .quote-remove > span {
+    transition: background-color var(--app-motion-duration-fast, 100ms) var(--app-motion-easing-standard, ease);
+}
+.quote-edit:hover, .quote-edit:focus-visible { color: var(--md-on-surface); background: var(--md-surface-hover); }
+.quote-remove {
+    display: grid; place-items: center; flex: none; width: 2rem; height: 2rem; padding: 0;
+}
+.quote-remove > span {
+    display: grid; place-items: center; width: 1.5rem; height: 1.5rem; border-radius: var(--md-border-radius-small);
+}
+.quote-remove:hover > span, .quote-remove:focus-visible > span { background: var(--md-surface-hover); }
+@media (pointer: coarse) {
+    .quote-remove { width: 44px; height: 44px; }
+}
+.quote-field { display: block; margin: 0 .4rem .35rem calc(2px + .5rem); }
+.quote-field :deep(textarea) {
+    border: 0 !important; box-shadow: none !important; background: transparent;
+    outline: 0 !important; border-radius: 0; resize: none;
+}
+.quote-field:focus-within {
+    box-shadow: 0 1px var(--md-focus-ring);
+}
+.quote-card--added { animation: quote-added var(--app-motion-duration-slow, 200ms) var(--app-motion-easing-standard, ease); }
+@keyframes quote-added {
+    from { background: color-mix(in srgb, var(--md-primary) 18%, var(--md-surface)); }
+}
+:global(html[data-motion-resolved='reduced']) .quote-card--added { animation: none; box-shadow: inset 0 0 0 1px var(--md-outline); }
+@media (prefers-reduced-motion: reduce) {
+    .quote-card--added { animation: none; box-shadow: inset 0 0 0 1px var(--md-outline); }
+}
+</style>

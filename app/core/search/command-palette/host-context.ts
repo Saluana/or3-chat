@@ -50,18 +50,8 @@ export interface PaletteHostContextDeps {
     };
 }
 
-function mapDashboardResult(
-    result: DashboardNavigationResult
-): PaletteActionResult {
-    if (result.ok) return { ok: true };
-    return {
-        ok: false,
-        error: {
-            code: 'navigation-failed',
-            message: result.error.message,
-            cause: result.error,
-        },
-    };
+function mapDashboardResult(result: DashboardNavigationResult): PaletteActionResult {
+    return result.ok ? { ok: true } : failure('navigation-failed', result.error.message, result.error);
 }
 
 function failure(
@@ -72,6 +62,10 @@ function failure(
     return { ok: false, error: { code, message, cause } };
 }
 
+function navigationFailure(error: unknown, fallback: string): PaletteActionResult {
+    return failure('navigation-failed', error instanceof Error ? error.message : fallback, error);
+}
+
 /**
  * Create a narrow host navigation context for palette actions.
  * PageShell (UI phase) supplies expand/sidebar/dashboard wiring via deps.
@@ -80,15 +74,7 @@ export function createPaletteHostContext(
     deps: PaletteHostContextDeps = {}
 ): PaletteHostContext {
     const getMultiPane = deps.getMultiPaneApi ?? getGlobalMultiPaneApi;
-    const getDashboardNav =
-        deps.getDashboardNavigation ??
-        (() => {
-            const nav = useDashboardNavigation();
-            return {
-                openPlugin: nav.openPlugin,
-                openPage: nav.openPage,
-            };
-        });
+    const getDashboardNav = deps.getDashboardNavigation ?? useDashboardNavigation;
 
     async function openWorkspaceResource(
         resource: WorkspaceResource,
@@ -108,136 +94,47 @@ export function createPaletteHostContext(
             closeSidebarIfMobile();
             return { ok: true };
         } catch (error) {
-            return failure(
-                'navigation-failed',
-                error instanceof Error ? error.message : 'Failed to open resource',
-                error
-            );
+            return navigationFailure(error, 'Failed to open resource');
+        }
+    }
+
+    async function openResource(
+        resource: WorkspaceResource,
+        destination: 'active' | 'new-pane',
+    ): Promise<PaletteActionResult> {
+        const tabResult = await openWorkspaceResource(resource, destination);
+        if (tabResult) return tabResult;
+        const api = getMultiPane();
+        if (!api) return failure('navigation-failed', 'Multi-pane host unavailable');
+        try {
+            const split = destination === 'new-pane';
+            if (split && !api.canAddPane.value) return failure('disabled', 'Pane capacity reached');
+            if (resource.kind === 'app') {
+                if (split) await api.newPaneForApp(resource.appId, { initialRecordId: resource.recordId });
+                else await api.setPaneApp(api.activePaneIndex.value, resource.appId, { recordId: resource.recordId });
+            } else {
+                const index = split ? api.panes.value.length : api.activePaneIndex.value;
+                if (split) api.addPane();
+                if (resource.kind === 'chat') await api.setPaneThread(index, resource.threadId ?? '');
+                else api.updatePane(index, { mode: 'doc', documentId: resource.documentId, threadId: '', messages: [] });
+            }
+            closeSidebarIfMobile();
+            return { ok: true };
+        } catch (error) {
+            const label = resource.kind === 'app' ? 'pane app' : resource.kind;
+            return navigationFailure(error, `Failed to open ${label}`);
         }
     }
 
     return {
         canOpenNewPane() {
-            if (deps.canOpenNewPane) return deps.canOpenNewPane();
-            return getMultiPane()?.canAddPane.value ?? false;
+            return deps.canOpenNewPane?.() ?? getMultiPane()?.canAddPane.value ?? false;
         },
-
-        async openChat(threadId, destination) {
-            const tabResult = await openWorkspaceResource(
-                { kind: 'chat', threadId },
-                destination
-            );
-            if (tabResult) return tabResult;
-            const api = getMultiPane();
-            if (!api) {
-                return failure('navigation-failed', 'Multi-pane host unavailable');
-            }
-            try {
-                if (destination === 'new-pane') {
-                    if (!api.canAddPane.value) {
-                        return failure('disabled', 'Pane capacity reached');
-                    }
-                    const index = api.panes.value.length;
-                    api.addPane();
-                    await api.setPaneThread(index, threadId ?? '');
-                    closeSidebarIfMobile();
-                    return { ok: true };
-                }
-                await api.setPaneThread(api.activePaneIndex.value, threadId ?? '');
-                closeSidebarIfMobile();
-                return { ok: true };
-            } catch (error) {
-                return failure(
-                    'navigation-failed',
-                    error instanceof Error ? error.message : 'Failed to open chat',
-                    error
-                );
-            }
-        },
-
-        async openDocument(documentId, destination) {
-            const tabResult = await openWorkspaceResource(
-                { kind: 'document', documentId },
-                destination
-            );
-            if (tabResult) return tabResult;
-            const api = getMultiPane();
-            if (!api) {
-                return failure('navigation-failed', 'Multi-pane host unavailable');
-            }
-            try {
-                if (destination === 'new-pane') {
-                    if (!api.canAddPane.value) {
-                        return failure('disabled', 'Pane capacity reached');
-                    }
-                    const index = api.panes.value.length;
-                    api.addPane();
-                    api.updatePane(index, {
-                        mode: 'doc',
-                        documentId,
-                        threadId: '',
-                        messages: [],
-                    });
-                    closeSidebarIfMobile();
-                    return { ok: true };
-                }
-                api.updatePane(api.activePaneIndex.value, {
-                    mode: 'doc',
-                    documentId,
-                    threadId: '',
-                    messages: [],
-                });
-                closeSidebarIfMobile();
-                return { ok: true };
-            } catch (error) {
-                return failure(
-                    'navigation-failed',
-                    error instanceof Error
-                        ? error.message
-                        : 'Failed to open document',
-                    error
-                );
-            }
-        },
-
+        openChat: (threadId, destination) => openResource({ kind: 'chat', threadId }, destination),
+        openDocument: (documentId, destination) => openResource({ kind: 'document', documentId }, destination),
         async openPaneApp(appId, recordId, destination) {
-            const tabResult = await openWorkspaceResource(
-                {
-                    kind: 'app',
-                    appId,
-                    recordId,
-                    instanceKey: recordId ? undefined : createRuntimeUuid(),
-                },
-                destination
-            );
-            if (tabResult) return tabResult;
-            const api = getMultiPane();
-            if (!api) {
-                return failure('navigation-failed', 'Multi-pane host unavailable');
-            }
-            try {
-                if (destination === 'new-pane') {
-                    if (!api.canAddPane.value) {
-                        return failure('disabled', 'Pane capacity reached');
-                    }
-                    await api.newPaneForApp(appId, { initialRecordId: recordId });
-                    closeSidebarIfMobile();
-                    return { ok: true };
-                }
-                await api.setPaneApp(api.activePaneIndex.value, appId, {
-                    recordId,
-                });
-                closeSidebarIfMobile();
-                return { ok: true };
-            } catch (error) {
-                return failure(
-                    'navigation-failed',
-                    error instanceof Error
-                        ? error.message
-                        : 'Failed to open pane app',
-                    error
-                );
-            }
+            const instanceKey = recordId ? undefined : createRuntimeUuid();
+            return openResource({ kind: 'app', appId, recordId, instanceKey }, destination);
         },
 
         async openWorkspaceTab(tabId) {
@@ -254,11 +151,7 @@ export function createPaletteHostContext(
                     ? { ok: true }
                     : failure('not-found', 'This tab is no longer open');
             } catch (error) {
-                return failure(
-                    'navigation-failed',
-                    error instanceof Error ? error.message : 'Failed to open tab',
-                    error
-                );
+                return navigationFailure(error, 'Failed to open tab');
             }
         },
 
@@ -285,13 +178,7 @@ export function createPaletteHostContext(
                 requestPaletteProjectReveal(projectId);
                 return { ok: true };
             } catch (error) {
-                return failure(
-                    'navigation-failed',
-                    error instanceof Error
-                        ? error.message
-                        : 'Failed to reveal project',
-                    error
-                );
+                return navigationFailure(error, 'Failed to reveal project');
             }
         },
 
@@ -306,13 +193,7 @@ export function createPaletteHostContext(
                 await deps.openSystemPrompts(options);
                 return { ok: true };
             } catch (error) {
-                return failure(
-                    'navigation-failed',
-                    error instanceof Error
-                        ? error.message
-                        : 'Failed to open system prompts',
-                    error
-                );
+                return navigationFailure(error, 'Failed to open system prompts');
             }
         },
 
@@ -325,13 +206,7 @@ export function createPaletteHostContext(
                 }
                 return mapDashboardResult(await nav.openPlugin(pluginId));
             } catch (error) {
-                return failure(
-                    'navigation-failed',
-                    error instanceof Error
-                        ? error.message
-                        : 'Failed to open dashboard',
-                    error
-                );
+                return navigationFailure(error, 'Failed to open dashboard');
             }
         },
 
@@ -342,13 +217,7 @@ export function createPaletteHostContext(
                 return { ok: true };
             } catch (error) {
                 clearPendingPaletteImageSelection(hash);
-                return failure(
-                    'navigation-failed',
-                    error instanceof Error
-                        ? error.message
-                        : 'Failed to open image',
-                    error
-                );
+                return navigationFailure(error, 'Failed to open image');
             }
         },
 

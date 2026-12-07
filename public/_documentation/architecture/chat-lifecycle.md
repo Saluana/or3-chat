@@ -39,6 +39,10 @@ credentials and prompt text are excluded. Set `OR3_OPENAI_E2E_OUTPUT_DIR` to
 override that directory. This qualifies the adapter/provider boundary; it does
 not modify an existing chat or deploy the change.
 
+## Quoting assistant passages
+
+Select text within an assistant reply. On desktop, choose **Quote**, optionally add a comment and choose **Add to draft**. On touch screens, tap **Quote** in the composer. Repeat to collect more passages. Scroll within a long quote list. Faded edges indicate more passages above or below. Open a queued excerpt to read it, choose **Edit reply** to focus its saved comment, and choose **Done** to close the editor with your changes saved. The queue belongs to the current draft. Choose **Send** to submit the passages, their comments and your message together. With quotes queued, Enter in the editor inserts a line break.
+
 ## Admission, durability, and completion
 
 A send moves through admission, durable user-message persistence, response streaming, and a terminal result. Admission is single-flight for the controller; a busy request can be rejected before a message exists. An admitted request retains its originating workspace database and cancellation identity.

@@ -37,13 +37,6 @@ describe('blank theme mobile control sizing', () => {
         );
     });
 
-    it('keeps switch tracks compact while their surrounding rows remain touch sized', () => {
-        expect(blankStyles).toContain('.chat-settings-switch');
-        expect(blankStyles).toContain(
-            '[data-slot="root"]:has([role="switch"])',
-        );
-    });
-
     it('uses a readable but compact mobile hierarchy for sidebar content', () => {
         expect(blankStyles).toContain('.sb-group-header-action');
         expect(blankStyles).toContain('.page-link-label');

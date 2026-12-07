@@ -155,6 +155,8 @@ function scheduleCoordinatorIdleDispose(): void {
     }, COORDINATOR_IDLE_DISPOSE_MS);
 }
 
+let settledQuery = '';
+
 function applySnapshot(snapshot: PaletteCoordinatorSnapshot): void {
     const previousActive = activeResult.value;
     // Keep the last list and preview painted during the debounce. Workspace
@@ -170,7 +172,9 @@ function applySnapshot(snapshot: PaletteCoordinatorSnapshot): void {
         pointerArmedKey.value = null;
         if (hoverLock.value === 'pointer') hoverLock.value = 'keyboard';
     }
-    reconcileActiveKey();
+    const queryChanged = !snapshot.loading && settledQuery !== snapshot.query;
+    if (!snapshot.loading) settledQuery = snapshot.query;
+    reconcileActiveKey(queryChanged);
     if (isOpen.value && previousActive?.key === activeResult.value?.key
         && previousActive !== activeResult.value) {
         void hydrateActivePreview();
@@ -338,13 +342,13 @@ function isSelectable(result: PaletteResult): boolean {
     return !result.primaryAction.disabled;
 }
 
-function reconcileActiveKey(): void {
+function reconcileActiveKey(queryChanged: boolean): void {
     const list = flatResults.value;
     if (!list.length) {
         if (activeKey.value !== null) setActiveKey(null);
         return;
     }
-    if (activeKey.value && list.some((r) => r.key === activeKey.value)) return;
+    if (!queryChanged && activeKey.value && list.some((r) => r.key === activeKey.value)) return;
     const first = list.find(isSelectable) ?? list[0];
     setActiveKey(first ? first.key : null);
 }

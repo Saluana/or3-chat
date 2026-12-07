@@ -51,7 +51,7 @@ export function parseFlags(argv: string[]) {
   return { positionals, flags };
 }
 
-const COMMAND_FLAGS: Record<string, readonly string[]> = {
+const COMMAND_FLAGS = {
   init: ['local', 'public', 'domain', 'admin-email', 'admin-password', 'admin-password-file', 'port'],
   update: ['to', 'dry-run', 'json'],
   backup: ['keep', 'force', 'yes', 'json'],
@@ -69,7 +69,13 @@ const COMMAND_FLAGS: Record<string, readonly string[]> = {
   stop: [],
   restart: [],
   remove: ['purge-data', 'yes'],
-};
+} satisfies Record<string, readonly string[]>;
+
+export type CloudCommand = keyof typeof COMMAND_FLAGS;
+
+export function isCloudCommand(command: string): command is CloudCommand {
+  return Object.hasOwn(COMMAND_FLAGS, command);
+}
 
 /**
  * Explicit command mutation policy (R4.AC4). Read-only invocation bypasses the
@@ -82,7 +88,7 @@ export function verifyIsReadOnly(flags: Flags) {
 
 /** Reject typos before they can silently produce an unexpected deployment. */
 export function assertCommandFlags(command: string, flags: Flags) {
-  const allowed = new Set(['help', ...(COMMAND_FLAGS[command] ?? [])]);
+  const allowed = new Set(['help', ...(isCloudCommand(command) ? COMMAND_FLAGS[command] : [])]);
   const unknown = Object.keys(flags).filter((flag) => !allowed.has(flag));
   if (unknown.length > 0) {
     throw new Error(`Unknown option${unknown.length === 1 ? '' : 's'} for ${command}: ${unknown.map((flag) => `--${flag}`).join(', ')}. Run npx @or3/cloud ${command} --help.`);

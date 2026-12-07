@@ -13,6 +13,7 @@ import Mention from '@tiptap/extension-mention';
 import { Placeholder } from '@tiptap/extensions/placeholder';
 import { useAppConfig } from '#imports';
 import type { DocumentAiAction } from '~/composables/editor/useDocumentAiActions';
+import { useResponsiveState } from '~/composables/core/useResponsiveState';
 import { isMentionSourceEnabled } from '~/composables/useOr3Config';
 import {
     searchDocumentAiMentions,
@@ -45,6 +46,7 @@ const emit = defineEmits<{
 const editor = shallowRef<Editor | null>(null);
 const references = ref<DocumentAiContextReference[]>([]);
 const appConfig = useAppConfig();
+const { isMobile } = useResponsiveState();
 const mentionConfig = ((appConfig as Record<string, unknown>).mentions ?? {}) as {
     debounceMs?: number;
     maxPerGroup?: number;
@@ -110,13 +112,13 @@ onMounted(() => {
         Extension.create({
             name: 'documentAiSubmit',
             // Declared before the slash and mention menus so they take Enter
-            // first; Shift+Enter still adds a line.
+            // first. On mobile, plain Return uses the editor's newline behavior.
             addKeyboardShortcuts() {
                 const submit = () => {
                     emit('submit');
                     return true;
                 };
-                return { Enter: submit, 'Mod-Enter': submit };
+                return { Enter: () => isMobile.value ? false : submit(), 'Mod-Enter': submit };
             },
         }),
         DocumentAiSlashCommand.configure({
@@ -161,6 +163,7 @@ onMounted(() => {
         editorProps: {
             attributes: {
                 'aria-label': 'Document AI prompt',
+                'aria-multiline': 'true',
                 role: 'textbox',
             },
         },

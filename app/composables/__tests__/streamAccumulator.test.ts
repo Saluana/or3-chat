@@ -1,8 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import {
-    createStreamAccumulator,
-    useStreamAccumulator,
-} from '../chat/useStreamAccumulator';
+import { createStreamAccumulator } from '../chat/useStreamAccumulator';
 
 // Helper to flush queued microtasks / rAF fallback
 async function nextFrame() {
@@ -239,12 +236,6 @@ describe('createStreamAccumulator', () => {
         clearTimeoutSpy.mockRestore();
     });
 
-    it('provides the convenience accumulator factory', () => {
-        const acc = useStreamAccumulator();
-
-        expect(acc.state.isActive).toBe(true);
-        expect(acc.state.text).toBe('');
-    });
 });
 
 describe('long stream scheduling', () => {

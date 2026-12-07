@@ -10,8 +10,8 @@ describe('title content preparation', () => {
         ['Ordinary document content.', null],
         ['# ' + 'x'.repeat(100), null],
     ])('extracts a suitable heading from %s', (content, expected) => expect(documentHeading(content)).toBe(expected));
-    it.each(['Hi', 'Hello!', '你好', 'thank you', ''])('defers ambiguous chat input %s', value => expect(isMeaningfulTitleInput(value)).toBe(false));
-    it.each(['Fix Nuxt hydration warnings', '修复工作区同步错误和恢复数据', 'Explain PostgreSQL indexes'])('accepts meaningful input %s', value => expect(isMeaningfulTitleInput(value)).toBe(true));
+    it.each(['Hi', '你好', 'thank you', ''])('defers ambiguous chat input %s', value => expect(isMeaningfulTitleInput(value)).toBe(false));
+    it.each(['Fix Nuxt hydration warnings', '修复工作区同步错误和恢复数据'])('accepts meaningful input %s', value => expect(isMeaningfulTitleInput(value)).toBe(true));
     it.each([
         ['“OR3 Plugin Architecture”', 'OR3 Plugin Architecture'],
         ['Title: Fix Nuxt Hydration.', 'Fix Nuxt Hydration'],

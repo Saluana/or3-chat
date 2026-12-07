@@ -5,6 +5,9 @@ import { emitPaletteTelemetry } from './telemetry';
 import type {
     PaletteAction,
     PaletteActionResult,
+    PaletteActionErrorCode,
+    PaletteSearchSource,
+    RegisteredPaletteCommand,
     PaletteHostContext,
 } from './types';
 
@@ -26,106 +29,10 @@ export async function executePaletteAction(
     const started = performance.now();
     const { host, action } = options;
 
-    if (action.disabled) {
-        const result: PaletteActionResult = {
-            ok: false,
-            error: {
-                code: 'disabled',
-                message: action.disabledReason || 'Action is disabled',
-            },
-        };
-        emitFailure(started, result);
-        return result;
-    }
-
-    if (options.sourceId) {
-        const source = getPaletteSource(options.sourceId, {
-            includeInaccessible: true,
-        });
-        if (!source) {
-            const result: PaletteActionResult = {
-                ok: false,
-                error: {
-                    code: 'not-found',
-                    message: `Source "${options.sourceId}" is no longer available`,
-                },
-            };
-            emitFailure(started, result);
-            return result;
-        }
-        if (
-            source.access &&
-            !getPluginGateDecision(source.pluginId, source.access).allowed
-        ) {
-            const result: PaletteActionResult = {
-                ok: false,
-                error: {
-                    code: 'forbidden',
-                    message: 'Source is no longer accessible',
-                },
-            };
-            emitFailure(started, result);
-            return result;
-        }
-        if (
-            typeof options.expectedPluginGeneration === 'number' &&
-            options.expectedPluginGeneration !== source.pluginGeneration
-        ) {
-            const result: PaletteActionResult = {
-                ok: false,
-                error: {
-                    code: 'stale-plugin',
-                    message: 'Plugin contribution is stale',
-                },
-            };
-            emitFailure(started, result);
-            return result;
-        }
-    }
-
-    if (action.target.kind === 'command') {
-        const command = getPaletteCommand(action.target.commandId, {
-            includeInaccessible: true,
-        });
-        if (!command) {
-            const result: PaletteActionResult = {
-                ok: false,
-                error: {
-                    code: 'not-found',
-                    message: `Command "${action.target.commandId}" is no longer available`,
-                },
-            };
-            emitFailure(started, result);
-            return result;
-        }
-        if (
-            command.access &&
-            !getPluginGateDecision(command.pluginId, command.access).allowed
-        ) {
-            const result: PaletteActionResult = {
-                ok: false,
-                error: {
-                    code: 'forbidden',
-                    message: 'Command is no longer accessible',
-                },
-            };
-            emitFailure(started, result);
-            return result;
-        }
-        if (
-            typeof action.target.expectedPluginGeneration === 'number' &&
-            action.target.expectedPluginGeneration !== command.pluginGeneration
-        ) {
-            const result: PaletteActionResult = {
-                ok: false,
-                error: {
-                    code: 'stale-plugin',
-                    message: 'Plugin command contribution is stale',
-                },
-            };
-            emitFailure(started, result);
-            return result;
-        }
+    const failure = checkAction(options);
+    if (failure) {
+        emitFailure(started, failure);
+        return failure;
     }
 
     try {
@@ -167,6 +74,40 @@ export async function executePaletteAction(
     }
 }
 
+type ActionFailure = Extract<PaletteActionResult, { ok: false }>;
+
+function fail(code: PaletteActionErrorCode, message: string): ActionFailure {
+    return { ok: false, error: { code, message } };
+}
+
+function checkContribution(
+    label: 'Source' | 'Command',
+    id: string,
+    contribution: PaletteSearchSource | RegisteredPaletteCommand | undefined,
+    expectedGeneration?: number,
+): ActionFailure | undefined {
+    if (!contribution) return fail('not-found', `${label} "${id}" is no longer available`);
+    if (contribution.access && !getPluginGateDecision(contribution.pluginId, contribution.access).allowed) {
+        return fail('forbidden', `${label} is no longer accessible`);
+    }
+    if (typeof expectedGeneration === 'number' && expectedGeneration !== contribution.pluginGeneration) {
+        return fail('stale-plugin', label === 'Source' ? 'Plugin contribution is stale' : 'Plugin command contribution is stale');
+    }
+}
+
+function checkAction({ action, sourceId, expectedPluginGeneration }: ExecutePaletteActionOptions) {
+    if (action.disabled) return fail('disabled', action.disabledReason || 'Action is disabled');
+    const lookup = { includeInaccessible: true };
+    if (sourceId) {
+        const failure = checkContribution('Source', sourceId, getPaletteSource(sourceId, lookup), expectedPluginGeneration);
+        if (failure) return failure;
+    }
+    if (action.target.kind === 'command') {
+        const { commandId, expectedPluginGeneration } = action.target;
+        return checkContribution('Command', commandId, getPaletteCommand(commandId, lookup), expectedPluginGeneration);
+    }
+}
+
 async function dispatch(
     host: PaletteHostContext,
     action: PaletteAction
@@ -197,43 +138,25 @@ async function dispatch(
         case 'workspace-tab':
             return host.openWorkspaceTab
                 ? host.openWorkspaceTab(target.tabId)
-                : {
-                      ok: false,
-                      error: {
-                          code: 'navigation-failed',
-                          message: 'Workspace tab host unavailable',
-                      },
-                  };
+                : fail('navigation-failed', 'Workspace tab host unavailable');
         case 'sidebar-plugin':
             if (target.pinned !== undefined) {
                 return host.setSidebarPluginPinned?.(target.pageId, target.pinned)
-                    ?? { ok: false, error: { code: 'navigation-failed', message: 'Sidebar pinning is unavailable' } };
+                    ?? fail('navigation-failed', 'Sidebar pinning is unavailable');
             }
             return host.openSidebarPlugin
                 ? host.openSidebarPlugin(target.pageId)
-                : {
-                      ok: false,
-                      error: {
-                          code: 'navigation-failed',
-                          message: 'Plugin navigation is unavailable',
-                      },
-                  };
+                : fail('navigation-failed', 'Plugin navigation is unavailable');
         case 'command':
             return host.executeCommand(target.commandId);
         default: {
             const _exhaustive: never = target;
-            return {
-                ok: false,
-                error: {
-                    code: 'execution-failed',
-                    message: `Unknown action target: ${String(_exhaustive)}`,
-                },
-            };
+            return fail('execution-failed', `Unknown action target: ${String(_exhaustive)}`);
         }
     }
 }
 
-function emitFailure(started: number, result: Extract<PaletteActionResult, { ok: false }>): void {
+function emitFailure(started: number, result: ActionFailure): void {
     emitPaletteTelemetry({
         kind: 'action',
         durationMs: performance.now() - started,

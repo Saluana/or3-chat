@@ -978,8 +978,8 @@ function blockActionLabel(block: { action: string }): string | null {
         </section>
         <UAlert
             v-else-if="!catalog.configured.value"
-            color="info"
-            variant="subtle"
+            color="neutral"
+            variant="soft"
             title="Marketplace is not set up yet"
             description="Ask an administrator to connect the marketplace for this site."
             data-testid="marketplace-unconfigured"

@@ -10,7 +10,7 @@ function settings(): Values {
         };
         return payload.__NUXT__?.config?.public?.operatorPolicy ?? built;
     }
-    if (typeof process !== 'undefined' && process.env?.OR3_RESOLVED_POLICY) {
+    if (typeof process !== 'undefined' && process.env.OR3_RESOLVED_POLICY) {
         return JSON.parse(process.env.OR3_RESOLVED_POLICY) as Values;
     }
     return built;
