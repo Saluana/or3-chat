@@ -270,20 +270,14 @@
                 <div class="chat-input-bottom-controls-right flex items-center gap-1">
                     <AttachmentCompatibilityPopover v-if="modelCannotReadAttachments && !streaming"
                         ref="attachmentWarningButton" :title="attachmentWarningTitle" @choose-model="showModelCatalog = true" />
-                    <UButton v-if="showTouchQuote && !alreadyQuoted" data-quote-control
-                            type="button" color="neutral" variant="ghost" class="passage-dismiss-button" :icon="iconClose"
-                            aria-label="Dismiss quote selection"
-                            @touchstart.prevent="dismissQuoteTouch.onTouchstart" @touchmove.passive="dismissQuoteTouch.onTouchmove"
-                            @touchend="dismissQuoteTouch.onTouchend($event, undefined)" @touchcancel="dismissQuoteTouch.onTouchcancel"
-                            @pointerdown.prevent @click.stop="dismissPassage" />
                     <UButton v-if="showTouchQuote" key="quote" data-quote-control
                             type="button" color="primary" class="passage-quote-button"
-                            :class="{ 'passage-quote-button--secondary': hasSendableDraft }" :icon="iconQuote"
+                            :icon="iconQuote"
                             @touchstart.prevent="quoteTouch.onTouchstart" @touchmove.passive="quoteTouch.onTouchmove"
                             @touchend="quoteTouch.onTouchend($event, undefined)" @touchcancel="quoteTouch.onTouchcancel"
                             :aria-label="alreadyQuoted ? 'Quoted' : 'Quote'"
                             :aria-disabled="alreadyQuoted" @pointerdown.prevent @click.stop="queuePassage" />
-                    <div v-if="!showTouchQuote || hasSendableDraft" class="or3-view-stack">
+                    <div class="or3-view-stack">
                         <Transition name="or3-fade" @before-leave="makeLeavingInert">
                         <UButton
                             class="chat-input-send-btn"
@@ -1112,7 +1106,6 @@ function queuePassage() {
     }
 }
 const quoteTouch = useTouchActivation<void>(queuePassage);
-const dismissQuoteTouch = useTouchActivation<void>(dismissPassage);
 const quotedText = computed(() => quotes.value.map(q =>
     [q.text.split(/\r?\n/u).map(line => '> ' + line).join('\n'), q.comment].filter(Boolean).join('\n\n')
 ).join('\n\n'));
@@ -2197,9 +2190,7 @@ if (import.meta.client) {
 
 <style>
 @layer utilities {
-    .chat-input-main .passage-quote-button,
-    .chat-input-main .passage-dismiss-button {
-        --passage-button-size: 44px;
+    .chat-input-main .passage-quote-button {
         display: inline-grid;
         place-items: center;
         box-sizing: border-box;
@@ -2216,14 +2207,11 @@ if (import.meta.client) {
 .chat-input-main .passage-quote-button {
     --passage-button-size: 34px;
     margin-inline: 5px;
-    color: var(--md-on-primary);
-    background: var(--md-primary);
+    color: var(--md-on-surface-variant);
+    background: var(--md-surface-variant);
     position: relative;
 }
 .chat-input-main .passage-quote-button::before { content: ''; position: absolute; inset: -5px; }
-.chat-input-main .passage-quote-button--secondary { color: var(--md-on-surface-variant); background: var(--md-surface-variant); }
-.chat-input-main .passage-dismiss-button :where(svg, span) { width: 16px; height: 16px; }
-.chat-input-main .passage-dismiss-button { color: var(--md-on-surface-variant); }
 ::highlight(or3-passage) { background-color: color-mix(in srgb, var(--md-primary) 32%, transparent); }
 .passage-popover {
     position: fixed;

@@ -46,13 +46,13 @@ function edit(id: string, comment: string) {
         :tabindex="moreAbove || moreBelow ? 0 : undefined" @scroll.passive="measureEdges" @click.stop>
         <div ref="content" class="grid grid-cols-1 gap-1">
             <div v-for="(q, i) in quotes" :key="q.id" class="quote-card" :class="{ 'quote-card--added': addedId === q.id }">
-                <div class="flex" :class="open === q.id ? 'items-start' : 'items-center'">
+                <div class="quote-row">
                     <button type="button" class="quote-summary" :aria-expanded="open === q.id" @click="open = open === q.id ? '' : q.id">
                         <span :class="open === q.id ? 'whitespace-pre-wrap wrap-anywhere' : 'truncate'">{{ q.text }}</span>
                     </button>
-                    <button v-if="q.comment || open === q.id" type="button" class="quote-edit"
+                    <button type="button" class="quote-edit"
                         :aria-expanded="open === q.id" @click="toggleReply(q.id, $event)">
-                        {{ open === q.id ? 'Done' : 'Edit reply' }}
+                        <span>{{ open === q.id ? 'Done' : q.comment ? 'Edit reply' : 'Reply' }}</span>
                     </button>
                     <button type="button" class="quote-remove" :aria-label="'Remove quote ' + (i + 1)"
                         @click="quotes = quotes.filter(item => item.id !== q.id)">
@@ -89,31 +89,38 @@ function edit(id: string, comment: string) {
     color: var(--md-on-surface-variant);
     font-size: .875rem;
 }
+.quote-row { display: flex; align-items: flex-start; --quote-action-size: 2rem; }
 .quote-summary {
     display: flex; align-items: center; gap: .5rem; flex: 1; min-width: 0;
-    min-height: 2rem; padding-block: .35rem; text-align: start;
+    min-height: var(--quote-action-size); padding-block: calc((var(--quote-action-size) - 1.25rem) / 2); line-height: 1.25rem; text-align: start;
 }
 .quote-summary::before {
     content: ''; flex: 0 0 2px; height: 1rem; border-radius: 1px;
     background: color-mix(in srgb, var(--md-on-surface-variant) 50%, transparent);
 }
-.quote-edit {
-    flex-shrink: 0; padding: .25rem .45rem; margin-block: .2rem;
-    border-radius: var(--md-border-radius-small); color: var(--md-on-surface-variant); font-size: .75rem;
+.quote-edit, .quote-remove {
+    display: grid; place-items: center; flex: none; height: var(--quote-action-size); padding: 0;
 }
-.quote-edit, .quote-remove > span {
+.quote-edit {
+    min-width: var(--quote-action-size); color: var(--md-on-surface-variant); font-size: .75rem;
+}
+.quote-edit > span {
+    display: grid; place-items: center; height: 1.5rem; padding-inline: .45rem;
+    border-radius: var(--md-border-radius-small);
+}
+.quote-edit > span, .quote-remove > span {
     transition: background-color var(--app-motion-duration-fast, 100ms) var(--app-motion-easing-standard, ease);
 }
-.quote-edit:hover, .quote-edit:focus-visible { color: var(--md-on-surface); background: var(--md-surface-hover); }
+.quote-edit:hover > span, .quote-edit:focus-visible > span { color: var(--md-on-surface); background: var(--md-surface-hover); }
 .quote-remove {
-    display: grid; place-items: center; flex: none; width: 2rem; height: 2rem; padding: 0;
+    width: var(--quote-action-size);
 }
 .quote-remove > span {
     display: grid; place-items: center; width: 1.5rem; height: 1.5rem; border-radius: var(--md-border-radius-small);
 }
 .quote-remove:hover > span, .quote-remove:focus-visible > span { background: var(--md-surface-hover); }
 @media (pointer: coarse) {
-    .quote-remove { width: 44px; height: 44px; }
+    .quote-row { --quote-action-size: 44px; }
 }
 .quote-field { display: block; margin: 0 .4rem .35rem calc(2px + .5rem); }
 .quote-field :deep(textarea) {
