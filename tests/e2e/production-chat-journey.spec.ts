@@ -4226,7 +4226,7 @@ for (const mobile of [false, true]) {
                 }
             }
             if (!mobile) {
-                await queue.getByRole('button', { name: 'Edit reply' }).click();
+                await queue.getByRole('button', { name: 'Edit', exact: true }).click();
                 const reply = queue.getByRole('textbox', { name: 'Comment on this passage' });
                 await expect(reply).toBeFocused();
                 expect(await reply.evaluate(el => (el as HTMLTextAreaElement).selectionStart)).toBe('Start here.'.length);
@@ -4241,7 +4241,7 @@ for (const mobile of [false, true]) {
                 await page.locator('.chat-composer-shell').last().screenshot({ path: info.outputPath('expanded-reply.png'), animations: 'disabled' });
                 await queue.getByRole('button', { name: 'Done', exact: true }).click();
                 await expect(reply).toHaveCount(0);
-                await expect(queue.getByRole('button', { name: 'Edit reply' })).toHaveAttribute('aria-expanded', 'false');
+                await expect(queue.getByRole('button', { name: 'Edit', exact: true })).toHaveAttribute('aria-expanded', 'false');
             }
             await input.click();
             await expect(page.getByRole('button', { name: 'Send message' })).toBeVisible();
@@ -4379,7 +4379,7 @@ test.describe('Mobile quote actions', () => {
         await page.screenshot({ path: info.outputPath('03-reply-open.png') });
         await done.tap();
         await expect(reply).toHaveCount(0);
-        await expect(queue.getByRole('button', { name: 'Edit reply', exact: true })).toBeVisible();
+        await expect(queue.getByRole('button', { name: 'Edit', exact: true })).toBeVisible();
         await page.context().setOffline(true);
         await expect(page.getByText('Offline. Keep drafting here and reconnect for AI replies.')).toBeVisible();
         await sendMessage.tap();

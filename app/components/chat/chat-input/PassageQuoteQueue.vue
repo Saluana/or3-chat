@@ -71,7 +71,7 @@ function edit(id: string, comment: string) {
                     </button>
                     <button type="button" class="quote-edit"
                         :aria-expanded="open === q.id" @click="toggleReply(q.id, $event)">
-                        <span>{{ open === q.id ? 'Done' : q.comment ? 'Edit reply' : 'Reply' }}</span>
+                        <span>{{ open === q.id ? 'Done' : q.comment ? 'Edit' : 'Reply' }}</span>
                     </button>
                     <button type="button" class="quote-remove" :aria-label="'Remove quote ' + (i + 1)"
                         @click="quotes = quotes.filter(item => item.id !== q.id)">
