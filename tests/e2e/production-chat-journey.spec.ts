@@ -4130,7 +4130,10 @@ for (const mobile of [false, true]) {
             const input = page.getByRole('textbox', { name: 'Message input' });
             const draft = 'Could we fit both into five days?';
             await input.fill(draft);
-            if (mobile) await page.locator('.chat-composer-shell').last().screenshot({ path: info.outputPath('mobile-default.png'), animations: 'disabled' });
+            if (mobile) {
+                await input.blur();
+                await page.locator('.chat-composer-shell').last().screenshot({ path: info.outputPath('mobile-default.png'), animations: 'disabled' });
+            }
             const queue = page.getByRole('region', { name: 'Queued passages' });
             const passages = ['mountain towns', 'local markets', prompt];
             if (mobile) passages.push('Oaxaca', 'Plan a trip', 'with time', 'markets');
@@ -4155,9 +4158,21 @@ for (const mobile of [false, true]) {
                 await expect(quote).toBeVisible();
                 if (mobile) {
                     if (!index) await page.screenshot({ path: info.outputPath('mobile-selection.png'), animations: 'disabled' });
-                    await quote.tap();
-                    await expect(page.getByRole('button', { name: 'Quoted', exact: true })).toBeVisible();
-                    expect(await page.evaluate(() => getSelection()?.toString())).toBe(text);
+                    if (!index) {
+                        await input.focus();
+                        await expect(input).toBeFocused();
+                        // iOS can collapse the DOM selection when the keyboard opens.
+                        await page.evaluate(() => document.getSelection()?.removeAllRanges());
+                        await expect(quote).toBeVisible();
+                        await quote.tap();
+                        await expect(input).toBeFocused();
+                        await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeEnabled();
+                        await expect(page.getByRole('button', { name: 'Stop generation' })).toHaveCount(0);
+                    } else {
+                        await quote.tap();
+                        await expect(page.getByRole('button', { name: 'Quoted', exact: true })).toBeVisible();
+                        expect(await page.evaluate(() => getSelection()?.toString())).toBe(text);
+                    }
                 } else {
                     if (!index) {
                         await quote.hover();
