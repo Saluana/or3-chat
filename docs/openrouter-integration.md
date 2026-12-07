@@ -42,6 +42,11 @@ builder and existing plugin hooks still use their documented OpenRouter-shaped
 message contract. A different production router and its connection/UI handling
 are not provided by this refactor.
 
+Project chat requests share a stable prompt opening across routers. Project
+instructions, the brief, and required text sources precede conversation history.
+OR3 orders required text sources by source ID and appends turn-specific retrieval
+after the history. Model adapters still apply their own cache controls.
+
 ## Direct OpenAI adapter
 
 `@openai/<model>` IDs select OpenAI. [Models](../shared/openai/models.ts) maps

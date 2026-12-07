@@ -889,6 +889,55 @@ describe('native context admission at the actual durable boundary', () => {
             await owner.continueMessage(result.assistantMessageId, 'fixture/model');
         expect(JSON.stringify(external.bodies.at(-1)?.messages)).toContain('launch is September 2032');
     });
+
+    it('reuses the same project prompt opening when a later question changes retrieval ranking', async () => {
+        const db = getDb();
+        await db.projects.put({ id: 'project', name: 'Project', data: [], clock: 0,
+            created_at: 1, updated_at: 1, deleted: false });
+        const thread = await createThreadInDb(db, { title: 'Research', project_id: 'project' });
+        const project = captureProjectOperation(undefined, thread.id);
+        const { defaultProjectSettings } = await import('~~/shared/projects/workspace');
+        await saveProjectSettings(project, 'project', { ...defaultProjectSettings(),
+            instructions: 'Use the color index.', brief: 'Read-only evidence.' }, null);
+        for (const [id, title, text, mode] of [
+            ['a', 'Saffron', 'Saffron catalog badge: amber.', 'always'],
+            ['z', 'Indigo', 'Indigo catalog badge: violet.', 'always'],
+            ['r', 'Indigo Saffron supplement', 'Current retrieval evidence.', 'relevant'],
+        ] as const) {
+            await db.posts.put({ id: `doc-${id}`, title, postType: 'doc', meta: '', file_hashes: '[]',
+                content: JSON.stringify({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] }),
+                clock: 0, created_at: 1, updated_at: 1, deleted: false });
+            await saveProjectSource(project, 'project', { item_id: `doc-${id}`, title, kind: 'document', mode,
+                current_revision_id: '1', revisions: [{ id: '1', status: 'ready', coverage: 'full', created_at: 1 }] }, id);
+        }
+        const owner = chat(thread.id);
+        const first = 'Explain Indigo';
+        const second = 'Explain Saffron';
+        expect(await owner.sendMessage(first, { model: 'fixture/model' })).toMatchObject({ status: 'complete' });
+        const result = await owner.sendMessage(second, { model: 'fixture/model' });
+        expect(result).toMatchObject({ status: 'complete' });
+        const wire = (body: Record<string, unknown>) => (body.messages as Array<{
+            role: string; content: Array<{ text: string }>;
+        }>).flatMap(({ role, content }) => content.map(({ text }) => ({ role, text })));
+        const [opening, followup] = external.bodies.map(wire);
+        const sources = (messages: ReturnType<typeof wire>) => messages.filter(({ text }) => text.includes('catalog badge:'));
+        expect(sources(followup!)).toEqual(sources(opening!));
+        expect(sources(followup!).map(({ role, text }) => [role, text.split('\n').at(-1)])).toEqual([
+            ['user', 'Saffron catalog badge: amber.'], ['user', 'Indigo catalog badge: violet.'],
+        ]);
+        const firstTurn = followup!.findIndex(({ text }) => text === first);
+        expect(followup!.slice(0, firstTurn)).toEqual(expect.arrayContaining(sources(followup!)));
+        expect(followup!.slice(firstTurn).map(({ text }) => text).join('\n')).toContain('Current retrieval evidence.');
+        expect(followup!.at(-1)?.text).toBe(second);
+
+        if (result.status !== 'complete') throw new Error('Second turn did not complete');
+        await owner.continueMessage(result.assistantMessageId, 'fixture/model');
+        expect(external.bodies).toHaveLength(3);
+        const continuation = wire(external.bodies[2]!);
+        expect(continuation.slice(0, continuation.findIndex(({ text }) => text === first)))
+            .toEqual(expect.arrayContaining(sources(followup!)));
+        expect(continuation.at(-1)).toMatchObject({ role: 'user', text: expect.stringContaining('Scripted answer') });
+    });
     // Preparation hooks are another authorization boundary after registry
     // admission. Refusal must precede durable host mutations, not just delivery.
     it.each(['unchanged', 'owner', 'policy', 'registration', 'enabled', 'legacy-enabled'] as const)('refuses a host document write after %s changes during preparation', async change => {

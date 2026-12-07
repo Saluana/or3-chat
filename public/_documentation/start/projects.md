@@ -46,6 +46,8 @@ Automatic search has a fixed work budget. In larger libraries it prioritizes
 matching titles and may leave additional files unsearched for that turn. Choose
 Always include for essential references; those sources must still fit completely.
 
+Project chats send instructions, the brief, and **Always include** text sources before the conversation history. This gives models that cache the start of a prompt a stable section to reuse. Recalled memories and relevant excerpts stay near the current turn.
+
 Replacing a source retains originals and extraction revisions. A failed replacement leaves the previous working revision current. Preview or download previous revisions from Knowledge. Changes made to an OR3 document are read from its current saved version.
 
 Files sent in a project chat automatically become reusable project sources, including uploaded images, PDFs, and saved-file references. No destination selection or separate add action is required. Re-uploading identical bytes, even under another filename, reuses the existing source and preserves its settings and revisions. You can remove a source from Knowledge later. Files sent outside a project remain chat attachments.
