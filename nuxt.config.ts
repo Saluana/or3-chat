@@ -23,6 +23,7 @@ import { hostEsmFacadeImportMapScript, HOST_ESM_FACADE_IMPORTS } from './shared/
 import { renderOfflineShell } from './shared/config/offline-shell';
 import blankSolarIcons from './app/theme/blank/icon-collection';
 import materialIcons from './app/theme/_shared/material-icon-collection';
+import materialThemeIcons from './app/theme/material/icon-collection';
 import { DEFAULT_ICONS } from './app/config/icon-tokens';
 import cyberpunkIcons from './app/theme/cyberpunk/icons.config';
 import blankIcons from './app/theme/blank/icons.config';
@@ -380,7 +381,8 @@ export default defineNuxtConfig({
             // Only bundle the iconify collections we actually use
             // (pixelarticons and pixel = retro theme tokens, tabler/lucide/carbon = inline
             // prefixes, heroicons = admin controls, simple-icons = provider brand logos).
-            // Blank's Solar subset is registered as a custom collection below.
+            // Blank's Solar and Material's Symbols subsets are registered as
+            // custom collections below.
             collections: [
                 'pixelarticons',
                 'pixel',
@@ -391,7 +393,7 @@ export default defineNuxtConfig({
                 'simple-icons',
             ],
         },
-        customCollections: [blankSolarIcons, materialIcons],
+        customCollections: [blankSolarIcons, materialIcons, materialThemeIcons],
         clientBundle: {
             // Custom icons must also work in static builds without an icon API.
             includeCustomCollections: true,
@@ -416,7 +418,7 @@ export default defineNuxtConfig({
                 ...Object.values(blankIcons),
             ].filter((icon): icon is string => typeof icon === 'string').map((icon) => icon.startsWith('i-')
                 ? icon.slice(2).replace(/^([^:-]+)-/, '$1:')
-                : icon).filter((icon) => !icon.startsWith('blank-solar:') && !icon.startsWith('or3-material:')))],
+                : icon).filter((icon) => !icon.startsWith('blank-solar:') && !icon.startsWith('or3-material:') && !icon.startsWith('m3-symbols:')))],
         },
     },
     // Nuxt UI registers this module as a dependency. Keep its resolver local so

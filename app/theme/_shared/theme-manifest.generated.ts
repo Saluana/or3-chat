@@ -37,6 +37,17 @@ export const GENERATED_THEME_METADATA: readonly GeneratedThemeMetadata[] = [
         "hasCssSelectorStyles": true
     },
     {
+        "name": "material",
+        "dirName": "material",
+        "displayName": "Material",
+        "description": "Google Material Design 3: dynamic color roles, Roboto type scale, tonal surfaces, state layers and Material Symbols",
+        "isDefault": false,
+        "stylesheets": [
+            "~/theme/material/styles.css"
+        ],
+        "hasCssSelectorStyles": true
+    },
+    {
         "name": "retro",
         "dirName": "retro",
         "displayName": "Retro theme",
