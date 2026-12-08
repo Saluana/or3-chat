@@ -428,7 +428,8 @@ for (const eviction of [false, true]) {
             await cold.goto(url, { waitUntil: 'domcontentloaded' });
             await expect.poll(() => paused && captures.length === 2, { timeout: 30_000 }).toBe(true);
             expect(await readRows(cold)).toEqual([]);
-            await expect(cold.getByRole('status').filter({ hasText: 'Syncing this workspace' })).toBeVisible();
+            await expect(cold.getByRole('link', { name: 'Back to documents' })).toBeVisible();
+            await expect(cold.getByTestId('workspace-bootstrap-status')).toBeVisible();
             await expect(cold).toHaveURL(origin + url);
             await context.setOffline(true);
             release();
@@ -531,19 +532,19 @@ test('a new document stays open and editable while the first sync is still downl
         await tab.getByRole('button', { name: /Create a document/ }).first().click();
         await expect(tab).toHaveURL(/\/docs\/[0-9a-f-]{36}$/);
         const url = tab.url();
-        const notice = tab.getByRole('status').filter({ hasText: /Syncing this workspace|Catching up|Waiting for a connection/ });
+        const waitLink = tab.getByRole('link', { name: 'Back to documents' });
         const editor = tab.locator('[aria-label="Document body"]');
         await editor.click({ timeout: 10_000 });
         await tab.keyboard.type('Written during the first sync');
         await expect(editor).toContainText('Written during the first sync');
-        await expect(notice).toHaveCount(0);
+        await expect(waitLink).toHaveCount(0);
         await tab.screenshot({ path: info.outputPath('editing-during-first-sync.png') });
 
         // A direct link to the local document must not wait for the download.
         await tab.waitForTimeout(2_000);
         await tab.reload({ waitUntil: 'domcontentloaded' });
         await expect(editor).toContainText('Written during the first sync', { timeout: 20_000 });
-        await expect(notice).toHaveCount(0);
+        await expect(waitLink).toHaveCount(0);
         await expect(tab).toHaveURL(url);
 
         release();
