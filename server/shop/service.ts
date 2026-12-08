@@ -5,7 +5,7 @@ import { normalizePluginLibraryCategory } from '~~/shared/plugins/library-catego
 import { isLiveGrant } from '~~/shared/shop/access';
 import type { ShopLibraryItem, ShopOffer } from '~~/shared/shop/contracts';
 import { pluginGroups } from '~~/shared/shop/storefront';
-import type { ShopAction, ShopPlugin, ShopSetupResult } from '~~/shared/shop/view';
+import type { ShopAction, ShopItem, ShopPlugin, ShopSetupResult } from '~~/shared/shop/view';
 import { PluginPackageRouteCatalog } from '../admin/plugins/package-route-catalog';
 import { evaluateSelectedPackageRuntimeEligibility, shopRuntimeDecision } from '../admin/plugins/package-runtime-eligibility';
 import { enableApprovedPlugin } from '../admin/plugins/enable-approved-plugin';
@@ -19,6 +19,7 @@ import { requireWorkspaceSession } from '../api/workspaces/_helpers';
 import { forgetShopRecords, grantsFor, libraryFor, offerFor, resolveShopAccess, taxonomyFor } from './access';
 import { ShopStoreError } from './files';
 import { claimPlugin, readLibrary } from './library';
+import { listListings, publicListing } from './listings';
 import { listOffers, readOffer } from './offers';
 import { installedRelease, reviewProblem, type InstalledRelease } from './release';
 
@@ -125,6 +126,7 @@ export async function shopPlugin(event: H3Event, visitor: ShopVisitor, pluginId:
 
     const display = release?.approved.display;
     return {
+        kind: 'plugin',
         pluginId,
         name: display?.name ?? pluginId,
         summary: display?.summary ?? '',
@@ -159,6 +161,11 @@ export async function listedPlugins(event: H3Event, visitor: ShopVisitor): Promi
         return typeof release === 'string' || paused(offer, release) ? null : offer.pluginId;
     }));
     return Promise.all(ready.filter((id) => id !== null).map((id) => shopPlugin(event, visitor, id)));
+}
+
+export async function listedItems(event: H3Event, visitor: ShopVisitor): Promise<ShopItem[]> {
+    const [plugins, { listings }, taxonomy] = await Promise.all([listedPlugins(event, visitor), listListings(), taxonomyFor(event)]);
+    return [...plugins, ...listings.filter(({ listed }) => listed).map((listing) => publicListing(listing, taxonomy))];
 }
 
 /** Claims and kept plugins, including unlisted ones, whether or not the Shop is open. */

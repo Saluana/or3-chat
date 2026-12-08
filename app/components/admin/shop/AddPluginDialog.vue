@@ -91,7 +91,7 @@
                     <pre tabindex="0" role="region" aria-label="License text" class="max-h-56 overflow-y-auto rounded-[var(--md-border-radius-small,0.375rem)] border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-low)] p-3 text-xs whitespace-pre-wrap break-words">{{ review.license.text }}</pre>
                     <template v-if="licenseDecision">
                         <URadioGroup v-if="alternatives.length > 1" v-model="alternative" legend="License you are relying on" :items="alternatives" :disabled="Boolean(step)" color="neutral" variant="card" />
-                        <UCheckbox v-if="rule === 'needs-confirmation' && (alternatives.length < 2 || alternative)" v-model="confirmed" label="I have read this license and it lets this site charge" description="Limiting a plugin to people on the plan counts as charging." :disabled="Boolean(step)" />
+                        <UCheckbox v-if="rule === 'needs-confirmation' && (alternatives.length < 2 || alternative)" v-model="confirmed" :ui="{ base: 'app-modal-row-target' }" label="I have read this license and it lets this site charge" description="Limiting a plugin to people on the plan counts as charging." :disabled="Boolean(step)" />
                     </template>
                 </div>
             </details>

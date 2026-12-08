@@ -1,9 +1,10 @@
 <script setup lang="ts">
-/** The Shop and My plugins. My plugins also works while the Shop is closed. */
+/** The Shop and My plugins. My plugins also works while the Shop is closed. Prompts and connectors live in their own places. */
 import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from 'vue';
 import type { PanePluginApi } from '~/plugins/pane-plugin-api.client';
 import { SHOP_SHELF_PREVIEW_SIZE, type ShopGroup } from '~~/shared/shop/storefront';
-import type { ShopCatalogPage, ShopPlugin, ShopPluginDetails } from '~~/shared/shop/view';
+import { SHOP_KIND_LABELS, type ShopItemKind } from '~~/shared/shop/listings';
+import type { ShopCatalogPage, ShopItem, ShopPlugin, ShopPluginDetails } from '~~/shared/shop/view';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
 import { useShopListingIntent } from '~/composables/shop/useShopNavigation';
 import ShopCard from './ShopCard.vue';
@@ -11,7 +12,7 @@ import ShopFeatured from './ShopFeatured.vue';
 import ShopLibrary from './ShopLibrary.vue';
 import ShopPluginPage from './ShopPluginPage.vue';
 import ShopStorefront from './ShopStorefront.vue';
-import { shopError } from './shop-ui';
+import { shopError, shopNoun } from './shop-ui';
 
 const props = withDefaults(defineProps<{
     initialView?: 'home' | 'library';
@@ -32,35 +33,43 @@ const root = useTemplateRef<HTMLElement>('root');
 const view = ref<'home' | 'library'>(props.initialView);
 const shopOpen = ref(session.data.value?.shopEnabled === true);
 const catalog = shallowRef<ShopCatalogPage | null>(null);
-const rows = shallowRef<(ShopGroup & { items: ShopPlugin[] })[]>([]);
+const rows = shallowRef<(ShopGroup & { items: ShopItem[] })[]>([]);
 const library = shallowRef<{ items: ShopPlugin[]; complete: boolean } | null>(null);
 const search = ref('');
 const category = ref('');
+const kind = ref<ShopItemKind | ''>('');
 const loading = ref(true);
 const loadingMore = ref(false);
 const failure = ref('');
 
-const selected = shallowRef<ShopPlugin | null>(null);
+const selected = shallowRef<ShopItem | null>(null);
 const details = shallowRef<ShopPluginDetails | null>(null);
 const detailsFailed = ref(false);
 
 // Commit filters with their results so pending requests cannot relabel the previous grid.
-const displayedFilters = shallowRef({ search: '', category: '' });
-const filtering = computed(() => Boolean(displayedFilters.value.search || displayedFilters.value.category));
+const displayedFilters = shallowRef<{ search: string; category: string; kind: ShopItemKind | '' }>({ search: '', category: '', kind: '' });
+const filtering = computed(() => Object.values(displayedFilters.value).some(Boolean));
 const featured = computed(() => {
     const page = catalog.value;
     return page?.featured.length ? page.featured : page?.items.slice(0, 1) ?? [];
 });
 const resultCount = computed(() => {
     const total = catalog.value?.total ?? 0;
-    return `${total} ${total === 1 ? 'plugin' : 'plugins'}`;
+    return `${total} ${noun(total)}`;
 });
+const noun = (count?: number) => shopNoun(displayedFilters.value.kind ? [displayedFilters.value.kind] : catalog.value?.kinds ?? [], count);
+const searchLabel = computed(() => `Search ${(catalog.value?.kinds.length ?? 1) > 1 ? 'the Shop' : shopNoun(catalog.value?.kinds ?? ['plugin'])}`);
+/** The type filter appears once there is more than one type to choose from. */
+const kindFilters = computed<{ id: ShopItemKind | ''; name: string }[]>(() => (catalog.value?.kinds.length ?? 0) > 1
+    ? [{ id: '', name: 'Everything' }, ...catalog.value!.kinds.map((id) => ({ id, name: SHOP_KIND_LABELS[id].many }))]
+    : []);
 
 let generation = 0;
 let detailGeneration = 0;
 let searchTimer: ReturnType<typeof setTimeout> | undefined;
 
-const fetchCatalog = (query: { search?: string; category?: string; page?: number }) =>
+const filters = () => ({ search: search.value.trim() || undefined, category: category.value || undefined, kind: kind.value || undefined });
+const fetchCatalog = (query: Partial<ReturnType<typeof filters>> & { page?: number }) =>
     $fetch<ShopCatalogPage, '/api/shop/catalog'>('/api/shop/catalog', { query });
 
 /** Every plugin when they fit on one page, otherwise the first page of each category. */
@@ -83,11 +92,11 @@ async function load(): Promise<void> {
             const answer = await $fetch<{ items: ShopPlugin[]; complete: boolean }, '/api/shop/library'>('/api/shop/library');
             if (current === generation) library.value = answer;
         } else {
-            const query = { search: search.value.trim() || undefined, category: category.value || undefined };
+            const query = filters();
             const page = await fetchCatalog(query);
-            const grouped = query.search || query.category ? [] : await categoryRows(page);
+            const grouped = query.search || query.category || query.kind ? [] : await categoryRows(page);
             if (current !== generation) return;
-            displayedFilters.value = { search: query.search ?? '', category: query.category ?? '' };
+            displayedFilters.value = { search: query.search ?? '', category: query.category ?? '', kind: query.kind ?? '' };
             catalog.value = page;
             rows.value = grouped;
             shopOpen.value = true;
@@ -111,7 +120,7 @@ async function loadMore(): Promise<void> {
     loadingMore.value = true;
     failure.value = '';
     try {
-        const next = await fetchCatalog({ search: search.value.trim() || undefined, category: category.value || undefined, page: before.page + 1 });
+        const next = await fetchCatalog({ ...filters(), page: before.page + 1 });
         if (current !== generation) return;
         const known = new Set(before.items.map((plugin) => plugin.pluginId));
         const added = next.items.filter((plugin) => !known.has(plugin.pluginId));
@@ -137,9 +146,14 @@ function chooseCategory(id: string): void {
     category.value = id;
     void load();
 }
+function chooseKind(id: ShopItemKind | ''): void {
+    kind.value = id;
+    // The chosen category may hold nothing of this type.
+    chooseCategory('');
+}
 function clearFilters(): void {
     search.value = '';
-    chooseCategory('');
+    chooseKind('');
     root.value?.querySelector<HTMLElement>('[data-testid="shop-search"] input, input[data-testid="shop-search"]')?.focus();
 }
 
@@ -157,13 +171,18 @@ async function loadDetails(): Promise<void> {
         if (current !== detailGeneration) return;
         detailsFailed.value = true;
         // Unlisted since the list was loaded, so its action no longer applies.
-        if ((error as { statusCode?: number }).statusCode === 404) selected.value = { ...plugin, action: 'unavailable' };
+        if ((error as { statusCode?: number }).statusCode !== 404) return;
+        if (plugin.kind === 'plugin') selected.value = { ...plugin, action: 'unavailable' };
+        else {
+            selected.value = { ...plugin, listed: false };
+            details.value = null;
+        }
     }
 }
 
 /** One answer updates every place this plugin is shown. */
-function replace(plugin: ShopPlugin): void {
-    const swap = (items: ShopPlugin[]) => items.map((item) => item.pluginId === plugin.pluginId ? plugin : item);
+function replace(plugin: ShopItem): void {
+    const swap = <T extends ShopItem>(items: T[]) => items.map((item) => item.pluginId === plugin.pluginId ? plugin as T : item);
     if (selected.value?.pluginId === plugin.pluginId) selected.value = plugin;
     if (catalog.value) {
         const { items, featured: picks, storefront } = catalog.value;
@@ -191,7 +210,7 @@ async function focusHeading(): Promise<void> {
     await nextTick();
     root.value?.querySelector<HTMLElement>('[data-shop-heading], input[type="search"], [data-testid="shop-open-library"]')?.focus({ preventScroll: true });
 }
-async function openPlugin(plugin: ShopPlugin): Promise<void> {
+async function openPlugin(plugin: ShopItem): Promise<void> {
     returnTo = { pluginId: plugin.pluginId, top: root.value?.scrollTop ?? 0 };
     selected.value = plugin;
     details.value = null;
@@ -299,12 +318,15 @@ onBeforeUnmount(() => {
                         type="search"
                         icon="i-lucide-search"
                         size="lg"
-                        placeholder="Search plugins"
-                        aria-label="Search plugins"
+                        :placeholder="searchLabel"
+                        :aria-label="searchLabel"
                         maxlength="80"
                         data-testid="shop-search"
                         @update:model-value="onSearch"
                     />
+                    <div v-if="kindFilters.length" class="flex flex-wrap gap-2" role="group" aria-label="Type">
+                        <UButton v-for="{ id, name } in kindFilters" :key="id" color="neutral" :variant="kind === id ? 'solid' : 'outline'" :aria-pressed="kind === id" @click="chooseKind(id)">{{ name }}</UButton>
+                    </div>
                     <div v-if="catalog?.categories.length" class="flex flex-wrap items-center gap-2" role="group" aria-label="Categories">
                         <span aria-hidden="true" class="mr-1 text-sm text-(--ui-text-muted)">Categories</span>
                         <UButton
@@ -347,15 +369,15 @@ onBeforeUnmount(() => {
                     <template v-if="filtering">
                         <p role="status" class="text-sm text-(--ui-text-muted)">{{ loading ? 'Searching…' : resultCount }}</p>
                         <div v-if="!catalog.total && !loading && !failure" class="shop-message" data-testid="shop-no-results">
-                            <h3 class="text-lg font-semibold">No plugins match</h3>
+                            <h3 class="text-lg font-semibold">No {{ noun() }} match</h3>
                             <p class="text-(--ui-text-muted)">Try another word or category.</p>
-                            <UButton color="neutral" variant="soft" @click="clearFilters">Show all plugins</UButton>
+                            <UButton color="neutral" variant="soft" @click="clearFilters">Show everything</UButton>
                         </div>
                     </template>
                     <ShopStorefront v-else-if="catalog.storefront?.sections.length" :front="catalog.storefront" @open="openPlugin" />
                     <div v-else-if="!catalog.categories.length" class="shop-message" data-testid="shop-empty">
                         <h3 class="text-lg font-semibold">Nothing in the Shop yet</h3>
-                        <p class="text-(--ui-text-muted)">Plugins appear here when an administrator adds them.</p>
+                        <p class="text-(--ui-text-muted)">Things appear here when an administrator adds them.</p>
                     </div>
                     <ShopFeatured v-else-if="!catalog.storefront && featured.length" :plugins="featured" @open="openPlugin" />
 
@@ -370,8 +392,8 @@ onBeforeUnmount(() => {
                             </ul>
                         </section>
                     </template>
-                    <section v-else-if="catalog.items.length && (filtering || catalog.storefront || catalog.total > 1)" aria-label="Plugins" data-shop-results>
-                        <h3 class="mb-3 text-lg font-semibold">{{ displayedFilters.category ? catalog.categories.find(({ id }) => id === displayedFilters.category)?.name : filtering ? 'Results' : 'All plugins' }}</h3>
+                    <section v-else-if="catalog.items.length && (filtering || catalog.storefront || catalog.total > 1)" :aria-label="filtering ? 'Results' : `All ${noun()}`" data-shop-results>
+                        <h3 class="mb-3 text-lg font-semibold">{{ displayedFilters.category ? catalog.categories.find(({ id }) => id === displayedFilters.category)?.name : filtering ? displayedFilters.kind && !displayedFilters.search ? SHOP_KIND_LABELS[displayedFilters.kind].many : 'Results' : `All ${noun()}` }}</h3>
                         <ul class="shop-grid">
                             <li v-for="plugin in catalog.items" :key="plugin.pluginId"><ShopCard :plugin="plugin" @open="openPlugin(plugin)" /></li>
                         </ul>

@@ -31,6 +31,8 @@ const route = useRoute();
 const pages = [
     { label: 'Storefront', to: '/admin/shop' },
     { label: 'Plugins', to: '/admin/shop/plugins' },
+    { label: 'Connectors', to: '/admin/shop/connectors' },
+    { label: 'Prompts', to: '/admin/shop/prompts' },
     { label: 'Categories and tags', to: '/admin/shop/categories' },
 ];
 const current = computed(() => pages.find((page) => page.to === route.path.replace(/\/$/, '')) ?? pages[0]!);

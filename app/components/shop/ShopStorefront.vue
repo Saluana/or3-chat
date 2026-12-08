@@ -1,8 +1,8 @@
-<script setup lang="ts" generic="T extends ShopCardPlugin">
+<script setup lang="ts" generic="T extends ShopCardItem">
 import { SHOP_SHELF_PREVIEW_SIZE, shopPluginPath, shopShelfPath, type ShopBannerDestination, type ShopFront } from '~~/shared/shop/storefront';
 import ShopCard from './ShopCard.vue';
 import ShopBanner from './ShopBanner.vue';
-import type { ShopCardPlugin } from './shop-ui';
+import type { ShopCardItem } from './shop-ui';
 
 /** The banner and shelves an administrator chose. The admin preview draws the same thing without links. */
 defineProps<{ front: ShopFront<T>; preview?: boolean; highlightedId?: string }>();
@@ -32,7 +32,7 @@ const bannerLink = (destination: ShopBannerDestination, headline: string) => des
                 </div>
                 <p v-if="section.subtitle" class="text-(--ui-text-muted) wrap-anywhere">{{ section.subtitle }}</p>
                 <p v-if="preview && !section.visible" class="mt-2 text-sm font-medium text-(--ui-text-muted)">Hidden from the Shop</p>
-                <p v-if="preview && !section.items.length" class="mt-2 rounded-(--md-border-radius) border border-dashed border-(--ui-border) p-4 text-sm text-(--ui-text-muted)">No listed plugins match this shelf.</p>
+                <p v-if="preview && !section.items.length" class="mt-2 rounded-(--md-border-radius) border border-dashed border-(--ui-border) p-4 text-sm text-(--ui-text-muted)">Nothing in the Shop matches this shelf.</p>
                 <ul v-if="section.items.length" class="shop-shelf">
                     <li v-for="plugin in section.items.slice(0, SHOP_SHELF_PREVIEW_SIZE)" :key="plugin.pluginId">
                         <ShopCard :plugin="plugin" :preview="preview" @open="$emit('open', plugin)" />

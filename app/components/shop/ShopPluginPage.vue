@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, useTemplateRef } from 'vue';
 import { shopPluginPath } from '~~/shared/shop/storefront';
-import type { ShopPlugin, ShopPluginDetails } from '~~/shared/shop/view';
+import { SHOP_KIND_LABELS } from '~~/shared/shop/listings';
+import type { ShopItem, ShopPlugin, ShopPluginDetails } from '~~/shared/shop/view';
 import ShopActionButton from './ShopActionButton.vue';
 import ShopArtwork from './ShopArtwork.vue';
+import ShopListingAction from './ShopListingAction.vue';
 import ShopPermissions from './ShopPermissions.vue';
 import { shopCostNote, shopTerms } from './shop-ui';
 
-const props = defineProps<{ plugin: ShopPlugin; details: ShopPluginDetails | null; failed: boolean; shareable?: boolean; standalone?: boolean }>();
+const props = defineProps<{ plugin: ShopItem; details: ShopPluginDetails | null; failed: boolean; shareable?: boolean; standalone?: boolean }>();
 defineEmits<{ updated: [plugin: ShopPlugin]; refresh: [] }>();
 const linkFeedback = ref('');
 const manualLink = ref('');
@@ -29,13 +31,36 @@ async function copyLink(): Promise<void> {
 }
 
 const cost = computed(() => shopCostNote(props.plugin));
-const facts = computed(() => [
-    ['Developer', props.plugin.publisherName],
-    ['Category', props.plugin.categoryName],
-    ['Version', props.plugin.version],
-    ['License', props.plugin.license],
-    ['Offline', props.plugin.worksOffline ? 'Works offline once open' : null],
-].filter((fact): fact is [string, string] => Boolean(fact[1])));
+const facts = computed(() => {
+    const { plugin } = props;
+    const rows: [string, string | null][] = plugin.kind === 'plugin' ? [
+        ['Developer', plugin.publisherName],
+        ['Category', plugin.categoryName],
+        ['Version', plugin.version],
+        ['License', plugin.license],
+        ['Offline', plugin.worksOffline ? 'Works offline once open' : null],
+    ] : [
+        ['Type', SHOP_KIND_LABELS[plugin.kind].one],
+        ['Made by', plugin.publisherName],
+        ['Category', plugin.categoryName],
+        ...(plugin.kind === 'connector' ? [
+            ['Connects to', new URL(plugin.connector.url).host],
+            ['Sign-in', plugin.connector.signIn === 'members' ? 'Your own account' : 'Not needed'],
+        ] satisfies [string, string][] : []),
+    ];
+    return rows.filter((fact): fact is [string, string] => Boolean(fact[1]));
+});
+/** The plain answer to "what happens if I add this?", where a plugin lists its permissions. */
+const expectations = computed(() => {
+    const { plugin } = props;
+    if (plugin.kind === 'prompt') return ['You get your own copy in this workspace.', 'Change it however you like.', 'Choose it in any chat, or make it your default.'];
+    if (plugin.kind === 'plugin') return [];
+    return [
+        'The assistant can use it in this workspace’s chats.',
+        ...(plugin.connector.signIn === 'members' ? ['Each person signs in with their own account.'] : []),
+        'You choose which actions it can take.',
+    ];
+});
 </script>
 
 <template>
@@ -51,20 +76,35 @@ const facts = computed(() => [
         <aside class="shop-buy" :aria-label="`Get ${plugin.name}`">
             <p class="text-lg font-semibold">{{ shopTerms(plugin) }}</p>
             <p v-if="cost" class="text-sm" data-testid="shop-cost-note">{{ cost }}</p>
-            <UButton v-if="standalone && plugin.action === 'open'" :to="workspaceLink" size="lg" block>Continue in workspace</UButton>
+            <ShopListingAction v-if="plugin.kind !== 'plugin'" :item="plugin" :prompt-text="details?.promptText" :standalone="standalone" />
+            <UButton v-else-if="standalone && plugin.action === 'open'" :to="workspaceLink" size="lg" block>Continue in workspace</UButton>
             <ShopActionButton v-else :plugin="plugin" size="lg" block @updated="$emit('updated', $event)" @refresh="$emit('refresh')" />
             <div v-if="shareable && plugin.listed" class="space-y-2">
                 <UButton color="neutral" variant="outline" icon="i-lucide-link" size="sm" block @click="copyLink">Copy link</UButton>
                 <p role="status" class="text-sm text-(--ui-text-muted) empty:hidden">{{ linkFeedback }}</p>
-                <input v-if="manualLink" ref="copy-control" :value="manualLink" aria-label="Plugin link" readonly class="w-full rounded-(--md-border-radius) border border-(--ui-border) px-2 py-1 text-sm" @focus="copyControl?.select()">
+                <input v-if="manualLink" ref="copy-control" :value="manualLink" :aria-label="`${SHOP_KIND_LABELS[plugin.kind].one} link`" readonly class="w-full rounded-(--md-border-radius) border border-(--ui-border) px-2 py-1 text-sm" @focus="copyControl?.select()">
             </div>
-            <ShopPermissions :permissions="plugin.permissions" class="border-t border-(--ui-border) pt-4" />
+            <ShopPermissions v-if="plugin.kind === 'plugin'" :permissions="plugin.permissions" class="border-t border-(--ui-border) pt-4" />
+            <div v-else class="border-t border-(--ui-border) pt-4">
+                <p class="text-sm font-medium">What to expect</p>
+                <ul class="mt-2 flex flex-col gap-2">
+                    <li v-for="line in expectations" :key="line" class="flex items-start gap-2 text-sm text-(--ui-text-muted)">
+                        <UIcon name="i-lucide-check" class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                        <span class="min-w-0">{{ line }}</span>
+                    </li>
+                </ul>
+            </div>
         </aside>
 
         <div class="shop-about">
             <p class="max-w-[65ch] text-base">{{ plugin.summary }}</p>
 
-            <div v-if="!details && !failed" class="shop-shots" role="status" aria-label="Loading screenshots">
+            <section v-if="plugin.kind === 'prompt' && (details?.promptText || !failed)">
+                <h3 class="text-base font-semibold">The prompt</h3>
+                <p v-if="details?.promptText" class="shop-prompt" data-testid="shop-prompt-text">{{ details.promptText }}</p>
+                <USkeleton v-else class="or3-loading-delay mt-2 h-40 w-full max-w-[65ch]" role="status" aria-label="Loading the prompt" />
+            </section>
+            <div v-else-if="plugin.kind === 'plugin' && !details && !failed" class="shop-shots" role="status" aria-label="Loading screenshots">
                 <USkeleton class="or3-loading-delay aspect-video w-full" />
             </div>
             <ul v-else-if="details?.screenshots.length" class="shop-shots" aria-label="Screenshots">
@@ -83,8 +123,8 @@ const facts = computed(() => [
                 </li>
             </ul>
 
-            <div v-if="failed || details?.detailsAvailable === false" class="flex flex-wrap items-center gap-3 text-sm text-(--ui-text-muted)" role="status" data-testid="shop-details-unavailable">
-                <span>Screenshots and the full description are temporarily unavailable.</span>
+            <div v-if="(failed && (plugin.kind === 'plugin' || plugin.listed)) || details?.detailsAvailable === false" class="flex flex-wrap items-center gap-3 text-sm text-(--ui-text-muted)" role="status" data-testid="shop-details-unavailable">
+                <span>{{ plugin.kind === 'plugin' ? 'Screenshots and the full description are' : 'The full details are' }} temporarily unavailable.</span>
                 <UButton size="sm" color="neutral" variant="soft" @click="$emit('refresh')">Try again</UButton>
             </div>
             <section v-if="details?.description">
@@ -131,6 +171,19 @@ const facts = computed(() => [
     flex-direction: column;
     gap: 1.5rem;
     min-width: 0;
+}
+
+.shop-prompt {
+    max-width: 65ch;
+    margin-top: 0.5rem;
+    padding: 1rem;
+    border: 1px solid var(--ui-border);
+    border-radius: var(--md-border-radius);
+    background: var(--md-surface-container-low, var(--ui-bg-elevated));
+    font-size: 0.875rem;
+    line-height: 1.6;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
 }
 
 .shop-shots {

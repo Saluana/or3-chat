@@ -23,11 +23,11 @@
                 <template #default="{ item }">
                     <button type="button" class="group-row" :aria-current="item.id === selected?.id ? 'true' : undefined" :data-group="item.id" @click="selectedId = item.id">
                         <span class="min-w-0 flex-1 wrap-anywhere">{{ item.name || 'Untitled' }}</span>
-                        <span class="text-sm text-[var(--md-on-surface-variant)]">{{ members(item.id).length }}<span class="sr-only"> {{ members(item.id).length === 1 ? 'plugin' : 'plugins' }}</span></span>
+                        <span class="text-sm text-[var(--md-on-surface-variant)]">{{ members(item.id).length }}<span class="sr-only"> {{ members(item.id).length === 1 ? 'item' : 'items' }}</span></span>
                     </button>
                 </template>
             </SortableList>
-            <p v-else class="text-sm text-[var(--md-on-surface-variant)]">No tags yet. Use tags to fill a shelf with plugins from different categories.</p>
+            <p v-else class="text-sm text-[var(--md-on-surface-variant)]">No tags yet. Use tags to fill a shelf with items from different categories.</p>
         </section>
 
         <div class="min-w-0 space-y-6 md:border-s md:border-[var(--md-outline-variant)] md:ps-8">
@@ -36,7 +36,7 @@
                 <UFormField label="Name"><UInput ref="nameInput" v-model="selected.name" maxlength="40" class="w-full" /></UFormField>
 
                 <section class="space-y-3 border-t border-[var(--md-outline-variant)] pt-5" aria-labelledby="group-plugins">
-                    <h3 id="group-plugins" class="text-lg font-semibold">{{ kind === 'categories' ? 'Plugins in this category' : 'Plugins with this tag' }}</h3>
+                    <h3 id="group-plugins" class="text-lg font-semibold">{{ kind === 'categories' ? 'In this category' : 'With this tag' }}</h3>
                     <ul v-if="members(selected.id).length" class="divide-y divide-[var(--md-outline-variant)] rounded-[var(--md-border-radius)] border border-[var(--md-outline-variant)]">
                         <li v-for="plugin in members(selected.id)" :key="plugin.pluginId" :data-shop-plugin="plugin.pluginId" class="space-y-3 p-4">
                             <div class="plugin-row">
@@ -45,8 +45,8 @@
                                     <span class="min-w-0 font-medium wrap-anywhere">{{ plugin.name }}</span>
                                 </div>
                                 <div class="min-w-0 text-sm">
-                                    <p class="text-[var(--md-on-surface-variant)]">Developer category</p>
-                                    <p class="mt-1.5">{{ plugin.developerCategory.name }}</p>
+                                    <p class="text-[var(--md-on-surface-variant)]">{{ 'kind' in plugin ? 'Type' : 'Developer category' }}</p>
+                                    <p class="mt-1.5">{{ 'kind' in plugin ? SHOP_KIND_LABELS[plugin.kind].one : plugin.developerCategory.name }}</p>
                                 </div>
                                 <UFormField label="Shop category">
                                     <USelect :model-value="categoryOf(plugin)" :items="categoryItems" class="w-full" @update:model-value="setCategory(plugin, $event)" />
@@ -74,22 +74,22 @@
                                     size="sm"
                                     placeholder="Add tag"
                                     :aria-label="`Add a tag to ${plugin.name}`"
-                                    class="w-32"
+                                    class="w-32 ring-0"
                                     @update:model-value="(id?: string) => id && setTag(plugin, id, true)"
                                 />
                                 <span v-else-if="!draft.tags.length" class="text-sm">None. Create tags in the Tags list.</span>
                             </div>
                         </li>
                     </ul>
-                    <p v-else class="text-sm text-[var(--md-on-surface-variant)]">No plugins yet. Empty {{ kind === 'categories' ? 'categories' : 'tags' }} do not appear in the Shop.</p>
+                    <p v-else class="text-sm text-[var(--md-on-surface-variant)]">Nothing here yet. Empty {{ kind === 'categories' ? 'categories' : 'tags' }} do not appear in the Shop.</p>
                     <USelectMenu
                         v-if="outsiders.length"
                         model-value=""
                         :items="outsiders"
                         value-key="value"
-                        placeholder="Add a plugin"
-                        :aria-label="`Add a plugin to ${selected.name}`"
-                        class="w-full sm:w-72"
+                        placeholder="Add an item"
+                        :aria-label="`Add an item to ${selected.name}`"
+                        class="w-full sm:w-72 ring-0"
                         @update:model-value="addPlugin"
                     />
                 </section>
@@ -111,7 +111,8 @@
 </template>
 
 <script setup lang="ts">
-import type { AdminShop, AdminShopPlugin } from '~~/server/api/admin/shop/offers/index.get';
+import type { AdminShop } from '~~/server/api/admin/shop/offers/index.get';
+import { SHOP_KIND_LABELS } from '~~/shared/shop/listings';
 import { pluginGroups, type ShopTaxonomy } from '~~/shared/shop/storefront';
 import SortableList from '~/components/admin/shop/SortableList.vue';
 import MarketplaceCatalogIcon from '~/components/marketplace/MarketplaceCatalogIcon.vue';
@@ -123,7 +124,8 @@ const KINDS = [{ value: 'categories', label: 'Categories' }, { value: 'tags', la
 type Kind = (typeof KINDS)[number]['value'];
 
 const { draft, saving, failure, dirty, reset, save, discard } = useShopDraft<ShopTaxonomy>('/api/admin/shop/categories');
-const plugins = shallowRef<AdminShopPlugin[]>([]);
+type Item = AdminShop['plugins'][number] | AdminShop['listings'][number];
+const plugins = shallowRef<Item[]>([]);
 const loading = ref(false);
 const loadError = ref('');
 const problem = ref('');
@@ -139,7 +141,7 @@ async function load() {
     problem.value = '';
     try {
         const [shop, settings] = await Promise.all([$fetch<AdminShop, '/api/admin/shop/offers'>('/api/admin/shop/offers'), $fetch<unknown, '/api/admin/shop/storefront'>('/api/admin/shop/storefront')]);
-        plugins.value = [...shop.plugins].sort((a, b) => a.name.localeCompare(b.name));
+        plugins.value = [...shop.plugins, ...shop.listings].sort((a, b) => a.name.localeCompare(b.name));
         reset(settings.taxonomy.value, settings.taxonomy.revision);
     } catch (error) {
         loadError.value = shopAdminError(error, 'Check your connection and try again.').message;
@@ -157,22 +159,22 @@ async function discardEdits() {
     result.value = 'Changes discarded.';
 }
 
-const groupsOf = (plugin: AdminShopPlugin) => pluginGroups(draft.value!, plugin.pluginId, plugin.developerCategory.id);
-const categoryOf = (plugin: AdminShopPlugin) => groupsOf(plugin).category;
-const tagsOf = (plugin: AdminShopPlugin) => groupsOf(plugin).tags;
+const groupsOf = (plugin: Item) => pluginGroups(draft.value!, plugin.pluginId, plugin.developerCategory.id);
+const categoryOf = (plugin: Item) => groupsOf(plugin).category;
+const tagsOf = (plugin: Item) => groupsOf(plugin).tags;
 const members = (id: string) => plugins.value.filter((plugin) => kind.value === 'categories' ? categoryOf(plugin) === id : tagsOf(plugin).some((tag) => tag.id === id));
 const categoryItems = computed(() => draft.value!.categories.map(({ id, name }) => ({ value: id, label: name || 'Untitled' })));
-const otherTags = (plugin: AdminShopPlugin) => draft.value!.tags.filter(({ id }) => !tagsOf(plugin).some((tag) => tag.id === id)).map(({ id, name }) => ({ value: id, label: name || 'Untitled' }));
+const otherTags = (plugin: Item) => draft.value!.tags.filter(({ id }) => !tagsOf(plugin).some((tag) => tag.id === id)).map(({ id, name }) => ({ value: id, label: name || 'Untitled' }));
 const outsiders = computed(() => {
     const inside = new Set(selected.value ? members(selected.value.id) : []);
     return plugins.value.filter((plugin) => !inside.has(plugin)).map(({ pluginId, name }) => ({ value: pluginId, label: name }));
 });
 
-const choiceFor = (plugin: AdminShopPlugin) => (draft.value!.plugins[plugin.pluginId] ??= { tagIds: [] });
-function setCategory(plugin: AdminShopPlugin, id: string) {
+const choiceFor = (plugin: Item) => (draft.value!.plugins[plugin.pluginId] ??= { tagIds: [] });
+function setCategory(plugin: Item, id: string) {
     choiceFor(plugin).categoryId = id;
 }
-function setTag(plugin: AdminShopPlugin, id: string, on: boolean) {
+function setTag(plugin: Item, id: string, on: boolean) {
     const choice = choiceFor(plugin);
     choice.tagIds = on ? [...choice.tagIds, id] : choice.tagIds.filter((tag) => tag !== id);
 }

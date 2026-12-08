@@ -854,7 +854,7 @@ test('catalog layout handles loading, retry, empty, one listing and fifty listin
         const categories = [...new Map(items.map(item => [item.category, { id: item.category, name: item.categoryName }])).values()];
         const category = new URL(route.request().url()).searchParams.get('category');
         const matches = category ? items.filter(item => item.category === category) : items;
-        await route.fulfill({ json: { items: matches.slice(0, 24), categories, storefront: null, featured: items.slice(0, 1),
+        await route.fulfill({ json: { items: matches.slice(0, 24), categories, kinds: items.length ? ['plugin'] : [], storefront: null, featured: items.slice(0, 1),
             total: matches.length, page: 1, pageSize: 24 } });
     });
     try {

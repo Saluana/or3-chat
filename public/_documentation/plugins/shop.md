@@ -1,8 +1,8 @@
 # OR3 Shop
 
-On a supported signed-in site, open **Plugins → Shop** in the main sidebar or select **Shop** in the dashboard. Both open the same workspace pane. Use it to browse the shelves your admin set up, search by name, description or tag, or filter by category below the search field. The filter shows each category with a listed plugin, even when there is only one. Open a listing to see its terms, requested permissions, and any separate costs disclosed by the developer.
+The Shop is where people find plugins, connectors and prompts for their workspace. On a supported signed-in site, open **Plugins → Shop** in the main sidebar or select **Shop** in the dashboard. Both open the same workspace pane. Use it to browse the shelves your admin set up, search by name, description or tag, or filter by category below the search field. When the Shop has more than one type of item, you can also show only **Plugins**, **Connectors** or **Prompts**. The category filter shows each category with a listed item, even when there is only one. Open a listing to see its terms, requested permissions, and any separate costs disclosed by the developer.
 
-Browse cards show the developer’s summary, a one-line price or requirements label, and the workspace status. Open the listing for the developer’s full cost note and Shop terms. **Installed** means you can open the plugin in this workspace. **Added** means it is in My plugins and can be turned on here. Select **Get** or **Add** on a card to review the plugin before confirming. The detail page includes the version.
+Browse cards show the developer’s summary, a one-line price or requirements label, and the workspace status. Open the listing for the developer’s full cost note and Shop terms. For plugins, **Installed** means you can open the plugin in this workspace, and **Added** means it is in My plugins and can be turned on here. Select **Get** or **Add** on a card to review it before confirming. A plugin’s detail page includes the version and one of two offers:
 
 - **Free** saves a personal claim when you select **Get free**.
 - **Included in plan** uses your own current OR3 Cloud plan or trial. Select **Add to My plugins** to save the entry.
@@ -12,6 +12,15 @@ Free plugins and plugins you kept can use their declared server actions after yo
 Getting a plugin and turning it on in a workspace are separate. If setup needs approval, fails, or requires someone with permission to manage plugins, the entry stays in **My plugins**. Return there to finish setup or turn the plugin on in another workspace where you can manage plugins.
 
 Use **Copy link** on a listing to share it. The address uses this site’s domain and the plugin’s ID, for example `/shop/pdf-reader` for a plugin whose ID is `pdf-reader`. Recipients sign in with their own account and see the access and setup options for their workspace.
+
+## Prompts and connectors
+
+Prompts and connectors have the same kind of page as plugins and are always free to add. An outside service may still charge for its own account, and the page says so when the site admin noted it.
+
+- **Add prompt** puts an editable copy in **System prompts** in the current workspace. You can read the full prompt first. Later changes to the listing, or its removal, never change your copy. **Open prompt** replaces the button once you have it.
+- **Connect** opens the **Connectors** page with the service filled in. Confirm that you trust it to finish. If the service uses sign-in, each person connects their own account. In a shared workspace, someone who manages the workspace adds the connector first. See [Chat connectors](/documentation/plugins/chat-connectors) for what connectors can do and the access they need.
+
+Prompts and connectors do not appear in **My plugins**. Find them under **System prompts** and **Connectors**.
 
 ## My plugins
 
@@ -33,6 +42,20 @@ Enable the storefront under **Admin → Features → Shop**. Site admins prepare
 
 The plugin appears in the Shop only after every step succeeds for the release you reviewed. If a step fails, the dialog says why, and selecting **Add to Shop** again continues the matching Shop installation. If an installation is already in progress elsewhere, finish or cancel it in **Admin → Plugins** first. When a plugin needs settings before it can be checked, use **Open setup**, then return to the dialog. Required plugins must be added first.
 
+### Add a prompt or connector
+
+You write these listings yourself. They need no marketplace package or license review.
+
+1. Open **Admin → Shop → Prompts** or **Connectors** and select **Add prompt** or **Add connector**.
+2. For a connector, paste the service’s MCP address and select **Check**. OR3 reports whether the service answers, whether people need to sign in, and which actions an open service offers. The address must use HTTPS and cannot point at a private network. A service that does not let apps register themselves, or that signs people in through another address, also needs a sign-in client ID.
+3. Enter a name and a short description, and for a prompt, the prompt itself. Choose an icon or upload a PNG, JPEG, WebP or SVG logo. The preview shows the card as people will see it.
+4. Choose a category, and add tags, a longer description, the maker or a note about outside costs if you need them.
+5. Select **Add to Shop**. Turn off **Show in the Shop** first to save it hidden.
+
+Use a connector yourself once before you promote it. The check does not sign in or run any actions.
+
+**Hidden** removes a listing from browsing, shelves and shared links. **Delete** removes the listing for good. People who already added the prompt or connector keep it in both cases.
+
 ### Change access and visibility
 
 Use the **Access** and **Visibility** lists beside each plugin. Moving a plugin from Free to In plan shows about how many people keep it before you confirm. Confirmation checks which current users can run the plugin in any workspace, including whether its permissions and required plugins allow it to run, and preserves their qualifying rights.
@@ -48,17 +71,17 @@ A change to the reviewed license or requested permissions can pause new claims u
 
 **Admin → Shop → Storefront** shows a preview beside the controls. Add shelves and banners, drag them into order or choose **Move up** or **Move down** from a section’s **⋯** menu, and select **Save changes** to publish the arrangement. Until the first save, people see the standard Shop.
 
-A shelf has a title and an optional subtitle. Fill it with plugins you choose and order yourself, everything in a category, everything with a tag, or the newest plugins in the Shop. The storefront shows the first four plugins on each shelf. On longer shelves, **See all** opens a dedicated page with the full collection in the same order. Turn off **Show this shelf** to prepare one before people see it. Empty shelves, and plugins that are hidden or need a review, stay out of the Shop.
+A shelf has a title and an optional subtitle. Fill it with plugins, connectors and prompts you choose and order yourself, everything of one type, everything in a category, everything with a tag, or the newest items in the Shop. The storefront shows the first four items on each shelf. On longer shelves, **See all** opens a dedicated page with the full collection in the same order. Turn off **Show this shelf** to prepare one before people see it. Empty shelves, and items that are hidden or need a review, stay out of the Shop.
 
-Each banner has its own headline, image and visibility. Set its link to **Plugin** to open a listed plugin, or **Custom URL** to open a web address in a new tab. If a linked plugin leaves the Shop, the banner stays visible and its link is removed until the plugin returns. Choose bundled artwork or select **Upload your own image**. PNG, JPEG and WebP images up to 1 MiB and 4096 pixels per side are supported. Wide images work best because the banner crops to fit. **Replace image** previews another file. **Remove image** restores the selected preset. Save to publish either change.
+Each banner has its own headline, image and visibility. Set its link to **Shop item** to open a plugin, connector or prompt, or **Custom URL** to open a web address in a new tab. If a linked item leaves the Shop, the banner stays visible and its link is removed until the item returns. Choose bundled artwork or select **Upload your own image**. PNG, JPEG and WebP images up to 1 MiB and 4096 pixels per side are supported. Wide images work best because the banner crops to fit. **Replace image** previews another file. **Remove image** restores the selected preset. Save to publish either change.
 
 You can place several banners between shelves. Drag the six-dot grip and drop the row in the marked gap. You can also focus the grip and use the arrow keys. After you reorder a section, the preview briefly outlines it.
 
-The preview labels hidden sections and shelves waiting for plugins. Visitors see visible banners and populated shelves, followed by the catalog. **Discard changes** restores the saved layout in the editor and preview. **Cancel** in the confirmation keeps your draft.
+The preview labels hidden sections and shelves waiting for items. Visitors see visible banners and populated shelves, followed by the catalog. **Discard changes** restores the saved layout in the editor and preview. **Cancel** in the confirmation keeps your draft.
 
 ### Categories and tags
 
-**Admin → Shop → Categories and tags** controls the names and order used by your site. Each plugin starts in the category its developer chose. Set **Shop category** or add **Shop tags** to organize it differently here. Categories and tags can be renamed and reordered. Those with no visible plugins do not appear in the Shop.
+**Admin → Shop → Categories and tags** controls the names and order used by your site. Each plugin starts in the category its developer chose. Set **Shop category** or add **Shop tags** to organize it differently here. Prompts and connectors use the same categories and tags. Categories and tags can be renamed and reordered. Those with no visible items do not appear in the Shop.
 
 If another admin saves first, your save is refused and you can load the latest version.
 

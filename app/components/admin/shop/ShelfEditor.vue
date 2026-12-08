@@ -15,8 +15,11 @@
         <div v-if="open" data-sort-body class="mt-3 space-y-4 pe-2 pb-2">
             <UFormField label="Title"><UInput v-model="shelf.title" maxlength="60" class="w-full" /></UFormField>
             <UFormField label="Subtitle" hint="Optional"><UInput v-model="shelf.subtitle" maxlength="140" class="w-full" /></UFormField>
-            <UFormField label="Plugins on this shelf">
+            <UFormField label="Items on this shelf">
                 <USelect :model-value="shelf.source.kind" :items="kinds" class="w-full" @update:model-value="changeSource" />
+            </UFormField>
+            <UFormField v-if="shelf.source.kind === 'type'" label="Type">
+                <USelect v-model="shelf.source.type" :items="typeItems" class="w-full" />
             </UFormField>
             <UFormField v-if="shelf.source.kind === 'category' || shelf.source.kind === 'tag'" :label="shelf.source.kind === 'category' ? 'Category' : 'Tag'">
                 <USelect v-model="shelf.source.id" :items="groupItems" class="w-full" />
@@ -34,24 +37,24 @@
                     <template #default="{ item: id }">
                         <div class="flex items-center gap-2 py-1 pe-1">
                             <MarketplaceCatalogIcon :listing="{ manifestIcon: pluginOf(id)?.icon, icon: pluginOf(id)?.icon }" class="size-6 shrink-0 text-xl" />
-                            <span class="min-w-0 flex-1 wrap-anywhere">{{ nameOf(id) }}</span>
+                            <span class="min-w-0 flex-1 wrap-anywhere">{{ nameOf(id) }}<span v-if="pluginOf(id)" class="block text-xs text-[var(--md-on-surface-variant)]">{{ SHOP_KIND_LABELS[pluginOf(id)!.kind].one }}</span></span>
                             <UBadge v-if="!pluginOf(id)?.ready" size="sm" color="neutral" variant="soft">Not shown</UBadge>
                             <UButton icon="i-lucide-x" color="neutral" variant="ghost" :aria-label="`Remove ${nameOf(id)} from ${shelf.title}`" @click="remove(id)" />
                         </div>
                     </template>
                 </SortableList>
-                <p v-else class="text-sm text-[var(--md-on-surface-variant)]">Add plugins to fill this shelf.</p>
+                <p v-else class="text-sm text-[var(--md-on-surface-variant)]">Add plugins, connectors or prompts to fill this shelf.</p>
                 <USelectMenu
                     v-if="available.length"
                     model-value=""
                     :items="available"
                     value-key="value"
-                    placeholder="Add a plugin"
-                    :aria-label="`Add a plugin to ${shelf.title}`"
-                    class="w-full"
+                    placeholder="Add an item"
+                    :aria-label="`Add an item to ${shelf.title}`"
+                    class="w-full ring-0"
                     @update:model-value="add"
                 />
-                <p v-if="shelf.source.pluginIds.some((id) => !pluginOf(id)?.ready)" class="text-sm text-[var(--md-on-surface-variant)]">“Not shown” plugins are hidden or need a review. They appear here once they are shown in the Shop.</p>
+                <p v-if="shelf.source.pluginIds.some((id) => !pluginOf(id)?.ready)" class="text-sm text-[var(--md-on-surface-variant)]">“Not shown” items are hidden, removed or need a review. They appear here once they are shown in the Shop.</p>
             </template>
 
             <div class="flex flex-wrap items-center justify-between gap-3">
@@ -63,6 +66,7 @@
 </template>
 
 <script setup lang="ts">
+import { SHOP_ITEM_KINDS, SHOP_KIND_LABELS } from '~~/shared/shop/listings';
 import type { ShopShelf, ShopTaxonomy } from '~~/shared/shop/storefront';
 import MarketplaceCatalogIcon from '~/components/marketplace/MarketplaceCatalogIcon.vue';
 import type { PreviewPlugin } from '~/utils/admin/shop-offers';
@@ -77,28 +81,32 @@ const pluginOf = (id: string) => props.plugins.find(({ pluginId }) => pluginId =
 const nameOf = (id: string) => pluginOf(id)?.name ?? id;
 const groupItems = computed(() => props.taxonomy[shelf.value.source.kind === 'tag' ? 'tags' : 'categories'].map(({ id, name }) => ({ value: id, label: name })));
 const kinds = computed<{ value: ShopShelf['source']['kind']; label: string; disabled?: boolean }[]>(() => [
-    { value: 'manual', label: 'Choose plugins' },
+    { value: 'manual', label: 'Choose items' },
+    { value: 'type', label: 'Everything of one type' },
     { value: 'category', label: 'Everything in a category' },
     { value: 'tag', label: 'Everything with a tag', disabled: !props.taxonomy.tags.length },
     { value: 'newest', label: 'Newest in the Shop' },
 ]);
+const typeItems = SHOP_ITEM_KINDS.map((value) => ({ value, label: SHOP_KIND_LABELS[value].many }));
 const sourceLabel = computed(() => {
     const { source } = shelf.value;
     if (source.kind === 'manual') return 'Manual shelf';
     if (source.kind === 'newest') return 'Newest shelf';
+    if (source.kind === 'type') return `Type shelf: ${SHOP_KIND_LABELS[source.type].many}`;
     const name = groupItems.value.find(({ value }) => value === source.id)?.label ?? 'None';
     return `${source.kind === 'tag' ? 'Tag' : 'Category'} shelf: ${name}`;
 });
 const available = computed(() => {
     const { source } = shelf.value;
     return source.kind === 'manual' && source.pluginIds.length < 50
-        ? props.plugins.filter(({ pluginId }) => !source.pluginIds.includes(pluginId)).map(({ pluginId, name, ready }) => ({ value: pluginId, label: ready ? name : `${name} (not shown)` }))
+        ? props.plugins.filter(({ pluginId }) => !source.pluginIds.includes(pluginId)).map(({ pluginId, name, kind, ready }) => ({ value: pluginId, label: ready ? name : `${name} (not shown)`, description: SHOP_KIND_LABELS[kind].one }))
         : [];
 });
 
 function changeSource(kind: ShopShelf['source']['kind']) {
     shelf.value.source = kind === 'manual' ? { kind, pluginIds: [] }
         : kind === 'newest' ? { kind }
+        : kind === 'type' ? { kind, type: 'connector' }
         : { kind, id: props.taxonomy[kind === 'tag' ? 'tags' : 'categories'][0]!.id };
 }
 function add(id?: string) {

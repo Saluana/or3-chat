@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import type { ShopPlugin, ShopPluginDetails } from '~~/shared/shop/view';
+import { SHOP_KIND_LABELS } from '~~/shared/shop/listings';
+import type { ShopItem, ShopPluginDetails } from '~~/shared/shop/view';
 import ShopArtwork from './ShopArtwork.vue';
 import { shopCardLabel, shopCostNote } from './shop-ui';
 
-const props = defineProps<{ plugins: readonly ShopPlugin[] }>();
-defineEmits<{ open: [plugin: ShopPlugin] }>();
+const props = defineProps<{ plugins: readonly ShopItem[] }>();
+defineEmits<{ open: [plugin: ShopItem] }>();
 const selectedId = ref('');
 const selected = computed(() => props.plugins.find((plugin) => plugin.pluginId === selectedId.value) ?? props.plugins[0]!);
 const cost = computed(() => shopCostNote(selected.value));
@@ -13,7 +14,8 @@ const cost = computed(() => shopCostNote(selected.value));
 /** Listing artwork is optional. The icon panel stays when there is none. */
 const artwork = ref<Record<string, string | undefined>>({});
 watch(() => selected.value.pluginId, async (id) => {
-    if (id in artwork.value) return;
+    // Prompts and connectors have no screenshots.
+    if (id in artwork.value || selected.value.kind !== 'plugin') return;
     const details = await $fetch<ShopPluginDetails, `/api/shop/plugins/${string}`>(`/api/shop/plugins/${encodeURIComponent(id)}`).catch(() => null);
     artwork.value[id] = details?.screenshots[0]?.url;
 }, { immediate: true });
@@ -29,7 +31,7 @@ watch(() => selected.value.pluginId, async (id) => {
                 <p class="mt-2 line-clamp-3 max-w-[45ch]">{{ selected.summary }}</p>
                 <p class="mt-3 text-sm font-medium">{{ shopCardLabel(selected) }}</p>
                 <p v-if="cost" class="text-sm text-(--ui-text-muted)">{{ cost }}</p>
-                <UButton class="mt-4 self-start" size="lg" :data-shop-plugin="selected.pluginId" :aria-label="`View ${selected.name}`" @click="$emit('open', selected)">View plugin</UButton>
+                <UButton class="mt-4 self-start" size="lg" :data-shop-plugin="selected.pluginId" :aria-label="`View ${selected.name}`" @click="$emit('open', selected)">View {{ SHOP_KIND_LABELS[selected.kind].one.toLowerCase() }}</UButton>
             </div>
         </article>
         <ul v-if="plugins.length > 1" class="shop-hero-picks" aria-label="Choose a featured plugin">

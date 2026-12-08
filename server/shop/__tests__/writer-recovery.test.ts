@@ -34,7 +34,8 @@ it.each(['node', 'bun'])('serializes a live %s writer and releases the lock on p
         import { withShopLock } from './server/shop/files.ts';
         await withShopLock('storefront', async () => {
             process.stdout.write('locked');
-            await new Promise(() => setInterval(() => {}, 60_000));
+            // The timer must hold the promise, or garbage collection can drop this writer and its lock.
+            await new Promise((resolve) => setTimeout(resolve, 60_000));
         });
     `;
     const child = spawn(runtime, runtime === 'bun' ? ['-e', writer] : ['--import', 'tsx', '--input-type=module', '-e', writer], {

@@ -13,6 +13,9 @@ import { useIcon } from '~/composables/useIcon';
 import ConnectorKeyForm from './ConnectorKeyForm.vue';
 import { connectorCheckMessage, connectorErrorMessage, connectorLastUsed, connectorStatusBadge, savedSignInsFirst } from './connector-status';
 import { connectorActionChip, connectorActionCopy, isMicrosoftLearn, microsoftLearn } from '~/utils/connectors/preset';
+import { useConnectorIntent } from '~/composables/connectors/useConnectorIntent';
+import { useSessionContext } from '~/composables/auth/useSessionContext';
+import type { ShopConnectorSettings } from '~~/shared/shop/listings';
 const icons = reactive({
     bookOpen: useIcon('ui.book'),
     calendar: useIcon('ui.calendar'),
@@ -58,9 +61,10 @@ const closeDashboard = inject<() => void>('or3:dashboard:close', () => {});
 const view = ref<'list' | 'add' | 'configure'>('list');
 const configuringId = ref<string | null>(null);
 const configuring = computed(() => connectors.value.find(item => item.id === configuringId.value));
-watch([view, () => configuring.value?.name], ([current, name]) => {
+const addTitle = ref('Add a custom connector');
+watch([view, () => configuring.value?.name, addTitle], ([current, name]) => {
     if (!subpage) return;
-    subpage.value = current === 'add' ? { title: 'Add a custom connector', back: () => void cancelAdd() }
+    subpage.value = current === 'add' ? { title: addTitle.value, back: () => void cancelAdd() }
         : current === 'configure' && name ? { title: name, back: () => void closeConfigure() } : null;
 });
 // A removed connector has no settings page to stay on.
@@ -336,12 +340,14 @@ let keyEdited = false;
 let keyVerified = false;
 
 let returnToPreset = false;
-async function openAdd(preset = false) {
-    returnToPreset = preset;
+async function openAdd(preset?: { name: string; url: string } & Partial<ShopConnectorSettings>, title = 'Add a custom connector') {
+    returnToPreset = preset === microsoftLearn;
+    addTitle.value = title;
     addSession++;
-    draft.value = { name: preset ? microsoftLearn.name : '', url: preset ? microsoftLearn.url : '',
-        auth: cloudMode.value && !preset ? 'members' : 'none', key: '',
-        clientId: '', issuer: '', trusted: false };
+    const signIn = preset ? preset.signIn === 'members' : cloudMode.value;
+    draft.value = { name: preset?.name ?? '', url: preset?.url ?? '',
+        auth: signIn ? cloudMode.value ? 'members' : 'key' : 'none', key: '',
+        clientId: preset?.clientId ?? '', issuer: preset?.issuer ?? '', trusted: false };
     showSignInSettings.value = false;
     addedId.value = null;
     addedCloudSettings = undefined;
@@ -354,6 +360,18 @@ async function openAdd(preset = false) {
     await nextTick();
     document.getElementById(`${formId}-${preset ? 'trust' : 'name'}`)?.focus();
 }
+
+const intent = useConnectorIntent();
+const session = useSessionContext();
+onBeforeUnmount(() => { intent.value = null; });
+watch([intent, ready, connectors], ([next]) => {
+    if (!next || !ready.value || error.value || cloudPlanRequired.value) return;
+    intent.value = null;
+    if (next.workspaceId !== session.data.value?.session?.workspace?.id) return;
+    const saved = connectors.value.find(item => !item.retired && ('openId' in next ? item.id === next.openId : item.url === next.add.url));
+    if (saved) void openConfigure(saved.id);
+    else if ('add' in next && supported.value && canManage.value) void openAdd(next.add, `Connect ${next.add.name}`);
+}, { immediate: true });
 
 async function closeAdd(focusId?: string) {
     addSession++;
@@ -816,7 +834,7 @@ async function submitDraft() {
                             :block="narrow"
                             class="connectors-offer-connect"
                             :aria-label="`Connect ${microsoftLearn.name}: ${microsoftLearn.task}`"
-                            @click="openAdd(true)"
+                            @click="openAdd(microsoftLearn)"
                         />
                     </div>
                 </div>
@@ -836,7 +854,7 @@ async function submitDraft() {
             </section>
         </template>
 
-        <form v-else class="connectors-form" novalidate aria-label="Add a custom connector" @submit.prevent="submitDraft">
+        <form v-else class="connectors-form" novalidate :aria-label="addTitle" @submit.prevent="submitDraft">
             <UButton v-if="!subpage" color="neutral" variant="link" class="self-start" :icon="backIcon" label="Connectors" @click="cancelAdd" />
 
             <div class="dashboard-list connectors-form-card">

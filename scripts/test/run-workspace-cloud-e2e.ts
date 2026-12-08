@@ -40,6 +40,7 @@ const providers = [syncPackage, ...(storagePackage === syncPackage ? [] : [stora
 if (convex && (convex as { provider?: typeof syncPackage }).provider?.mode !== syncPackage.mode)
     throw new Error('Convex sandbox template and app provider qualification modes must match. Recreate the sandbox in the selected mode.');
 let registry: { origin: string; releaseKeys: string; stop(): unknown } | undefined;
+let connectorService: { url: URL; stop(force: boolean): unknown } | undefined;
 let bucket: Awaited<ReturnType<typeof prepareS3TestBucket>> | undefined;
 const root = await mkdtemp(join(tmpdir(), 'or3-workspace-cloud-e2e-'));
 async function removeOverlay() {
@@ -125,6 +126,10 @@ export function applyTemplate(...args: Parameters<typeof apply>) {
             key: await readFile(join(root, 'dev.key'), 'utf8'),
         });
     }
+    if (shopAdmin) {
+        const { startCloudConnectorFixture } = await import('../../tests/e2e/fixtures/connectors-cloud');
+        connectorService = startCloudConnectorFixture(crypto.randomUUID(), async () => null);
+    }
     if (storageProvider === 's3') bucket = await prepareS3TestBucket(`http://127.0.0.1:${port}`);
     await writeFile(join(root, 'profile.json'), JSON.stringify({ root, origin: `http://127.0.0.1:${port}`, syncProvider: convex ? 'convex' : 'sqlite', storageProvider, providers }));
     const watch = process.argv.includes('--watch');
@@ -179,6 +184,8 @@ export function applyTemplate(...args: Parameters<typeof apply>) {
                 OR3_MARKETPLACE_REGISTRY_ORIGIN: registry.origin, OR3_MARKETPLACE_RELEASE_KEYS: registry.releaseKeys,
                 OR3_MARKETPLACE_INSTALL_ENABLED: 'true', NODE_EXTRA_CA_CERTS: join(root, 'dev.crt'),
             } : {}),
+            // Lets the server reach this one loopback service, which its address checks otherwise refuse.
+            ...(connectorService ? { TEST: 'true', OR3_CONNECTORS_E2E_ORIGIN: connectorService.url.origin } : {}),
             OPENROUTER_API_KEY: '', OR3_OPENROUTER_API_KEY: '', NUXT_OPENROUTER_API_KEY: '',
             ...extra,
         },
@@ -232,5 +239,6 @@ export function applyTemplate(...args: Parameters<typeof apply>) {
     }, null, 2) + '\n');
 } finally {
     await registry?.stop();
+    await connectorService?.stop(true);
     try { await bucket?.cleanup(); } finally { await removeOverlay(); }
 }

@@ -33,10 +33,10 @@
             </UFormField>
             <div v-if="banner.destination" data-banner-destination class="space-y-2">
                 <template v-if="banner.destination.kind === 'plugin'">
-                    <UFormField label="Plugin">
-                        <USelectMenu v-model="banner.destination.pluginId" :items="pluginItems" value-key="value" placeholder="Choose a plugin" class="w-full" />
+                    <UFormField label="Shop item">
+                        <USelectMenu v-model="banner.destination.pluginId" :items="pluginItems" value-key="value" placeholder="Choose an item" class="w-full ring-0" />
                     </UFormField>
-                    <p v-if="unavailable" role="status" class="text-sm text-[var(--md-on-surface-variant)]">{{ linkedPlugin?.name ?? banner.destination.pluginId }} is not shown in the Shop, so this banner has no link. Choose another plugin, or show this one in the Shop again.</p>
+                    <p v-if="unavailable" role="status" class="text-sm text-[var(--md-on-surface-variant)]">{{ linkedPlugin?.name ?? banner.destination.pluginId }} is not shown in the Shop, so this banner has no link. Choose another item, or show this one in the Shop again.</p>
                 </template>
                 <UFormField v-else label="URL" help="Opens in a new tab." :error="urlChecked && !validLink ? 'Enter a full web address that starts with https:// or http://.' : undefined">
                     <UInput v-model="linkUrl" inputmode="url" autocomplete="off" maxlength="2048" placeholder="https://example.com" class="w-full" @blur="urlChecked = true" />
@@ -51,6 +51,7 @@
 </template>
 
 <script setup lang="ts">
+import { SHOP_KIND_LABELS } from '~~/shared/shop/listings';
 import { SHOP_BANNER_ARTWORKS, ShopBannerDestinationSchema, type ShopBannerArtwork, type ShopBannerSection } from '~~/shared/shop/storefront';
 import BannerImageInput from '~/components/admin/shop/BannerImageInput.vue';
 import ShopBanner from '~/components/shop/ShopBanner.vue';
@@ -70,15 +71,15 @@ const linkUrl = computed({
 const linkedId = computed(() => banner.value.destination?.kind === 'plugin' ? banner.value.destination.pluginId : '');
 const linkedPlugin = computed(() => props.plugins.find(({ pluginId }) => pluginId === linkedId.value));
 const unavailable = computed(() => Boolean(linkedId.value && !linkedPlugin.value?.ready));
-/** Only plugins people can open, plus a saved choice that has since left the Shop. */
+/** Only items people can open, plus a saved choice that has since left the Shop. */
 const pluginItems = computed(() => [
     ...(unavailable.value ? [{ value: linkedId.value, label: `${linkedPlugin.value?.name ?? linkedId.value} (not shown)` }] : []),
-    ...props.plugins.filter(({ ready }) => ready).map(({ pluginId, name }) => ({ value: pluginId, label: name })).sort((a, b) => a.label.localeCompare(b.label)),
+    ...props.plugins.filter(({ ready }) => ready).map(({ pluginId, name, kind }) => ({ value: pluginId, label: name, description: SHOP_KIND_LABELS[kind].one })).sort((a, b) => a.label.localeCompare(b.label)),
 ]);
 type LinkKind = 'none' | 'plugin' | 'url';
 const linkKinds = computed<{ value: LinkKind; label: string; disabled?: boolean }[]>(() => [
     { value: 'none', label: 'None' },
-    { value: 'plugin', label: 'Plugin', disabled: !pluginItems.value.length },
+    { value: 'plugin', label: 'Shop item', disabled: !pluginItems.value.length },
     { value: 'url', label: 'Custom URL' },
 ]);
 

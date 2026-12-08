@@ -41,7 +41,7 @@
                     />
                 </template>
             </SortableList>
-            <p v-else class="text-sm text-[var(--md-on-surface-variant)]">No shelves or banners yet. People still find every plugin by search and category.</p>
+            <p v-else class="text-sm text-[var(--md-on-surface-variant)]">No shelves or banners yet. People still find everything by search and category.</p>
             <div class="flex flex-wrap gap-3">
                 <UButton color="neutral" variant="soft" icon="i-lucide-plus" :disabled="count('shelf') >= SHOP_MAX_SHELVES" @click="addSection('shelf')">Add shelf</UButton>
                 <UButton color="neutral" variant="soft" icon="i-lucide-plus" :disabled="count('banner') >= SHOP_MAX_BANNERS" @click="addSection('banner')">Add banner</UButton>
@@ -62,7 +62,10 @@
             <div class="preview scrollbars min-h-0 overflow-y-auto p-4">
                 <div class="flex flex-col gap-5">
                     <template v-if="shown.length">
-                        <UInput v-model="search" type="search" icon="i-lucide-search" size="lg" placeholder="Search plugins" aria-label="Search plugins" maxlength="80" />
+                        <UInput v-model="search" type="search" icon="i-lucide-search" size="lg" :placeholder="searchLabel" :aria-label="searchLabel" maxlength="80" />
+                        <div v-if="kinds.length > 1" class="flex flex-wrap gap-2" role="group" aria-label="Type">
+                            <UButton v-for="id in ['' as const, ...kinds]" :key="id" color="neutral" :variant="kind === id ? 'solid' : 'outline'" :aria-pressed="kind === id" @click="chooseKind(id)">{{ id ? SHOP_KIND_LABELS[id].many : 'Everything' }}</UButton>
+                        </div>
                         <div v-if="categories.length" class="flex flex-wrap items-center gap-2" role="group" aria-label="Categories">
                             <span aria-hidden="true" class="mr-1 text-sm text-(--ui-text-muted)">Categories</span>
                             <UButton
@@ -79,8 +82,8 @@
                         </div>
                     </template>
                     <ShopStorefront v-if="!filtering" :front="front" :highlighted-id="highlightedId" preview />
-                    <section v-if="matches.length" aria-label="Plugins" :class="{ 'mt-3': !filtering }">
-                        <h3 class="mb-3 text-lg font-semibold">{{ category ? categories.find(({ id }) => id === category)?.name : filtering ? 'Results' : 'All plugins' }}</h3>
+                    <section v-if="matches.length" :aria-label="filtering ? 'Results' : `All ${noun}`" :class="{ 'mt-3': !filtering }">
+                        <h3 class="mb-3 text-lg font-semibold">{{ category ? categories.find(({ id }) => id === category)?.name : filtering ? kind && !search.trim() ? SHOP_KIND_LABELS[kind].many : 'Results' : `All ${noun}` }}</h3>
                         <ul class="preview-grid">
                             <li v-for="plugin in matches.slice(0, limit)" :key="plugin.pluginId">
                                 <ShopCard :plugin="plugin" preview />
@@ -89,8 +92,8 @@
                         <UButton v-if="matches.length > limit" class="mt-6" color="neutral" variant="soft" @click="limit += PAGE_SIZE">Show more</UButton>
                     </section>
                     <div v-else>
-                        <h3 class="text-lg font-semibold">{{ filtering ? 'No plugins match' : 'Nothing in the Shop yet' }}</h3>
-                        <p class="text-(--ui-text-muted)">{{ filtering ? 'Try another word or category.' : 'Plugins appear here when you add them to the Shop.' }}</p>
+                        <h3 class="text-lg font-semibold">{{ filtering ? `No ${noun} match` : 'Nothing in the Shop yet' }}</h3>
+                        <p class="text-(--ui-text-muted)">{{ filtering ? 'Try another word or category.' : 'Add plugins, connectors or prompts, and they appear here.' }}</p>
                     </div>
                 </div>
             </div>
@@ -99,6 +102,7 @@
 </template>
 
 <script setup lang="ts">
+import { SHOP_ITEM_KINDS, SHOP_KIND_LABELS, type ShopItemKind } from '~~/shared/shop/listings';
 import type { AdminShop } from '~~/server/api/admin/shop/offers/index.get';
 import { ShopBannerDestinationSchema, shopFront, SHOP_MAX_BANNERS, SHOP_MAX_SHELVES, type ShopSection, type ShopStorefront as Storefront, type ShopTaxonomy } from '~~/shared/shop/storefront';
 import BannerEditor from '~/components/admin/shop/BannerEditor.vue';
@@ -106,6 +110,7 @@ import ShelfEditor from '~/components/admin/shop/ShelfEditor.vue';
 import SortableList from '~/components/admin/shop/SortableList.vue';
 import ShopCard from '~/components/shop/ShopCard.vue';
 import ShopStorefront from '~/components/shop/ShopStorefront.vue';
+import { shopNoun } from '~/components/shop/shop-ui';
 import { useShopDraft } from '~/composables/admin/useShopDraft';
 import { newId } from '~/db/util';
 import { previewPlugins, shopAdminError, type PreviewPlugin } from '~/utils/admin/shop-offers';
@@ -132,20 +137,29 @@ function highlightSection(id: string) {
 onBeforeUnmount(() => clearTimeout(highlightTimer));
 const search = ref('');
 const category = ref('');
+const kind = ref<ShopItemKind | ''>('');
 const limit = ref(PAGE_SIZE);
 
 /** The same plugins, order and matching as the public Shop, with the draft in place of the saved layout. */
 const shown = computed(() => plugins.value.filter(({ ready }) => ready).sort((a, b) => a.name.localeCompare(b.name)));
 const front = computed(() => shopFront(draft.value!, shown.value, true));
-const categories = computed(() => taxonomy.value?.categories.filter(({ id }) => shown.value.some((plugin) => plugin.category === id)) ?? []);
-const filtering = computed(() => Boolean(search.value.trim() || category.value));
+const kinds = computed(() => SHOP_ITEM_KINDS.filter((id) => shown.value.some((plugin) => plugin.kind === id)));
+const ofKind = computed(() => kind.value ? shown.value.filter((plugin) => plugin.kind === kind.value) : shown.value);
+const categories = computed(() => taxonomy.value?.categories.filter(({ id }) => ofKind.value.some((plugin) => plugin.category === id)) ?? []);
+const filtering = computed(() => Boolean(search.value.trim() || category.value || kind.value));
+const noun = computed(() => shopNoun(kind.value ? [kind.value] : kinds.value));
+const searchLabel = computed(() => `Search ${kinds.value.length > 1 ? 'the Shop' : shopNoun(kinds.value)}`);
+function chooseKind(id: ShopItemKind | '') {
+    kind.value = id;
+    category.value = '';
+}
 const matches = computed(() => {
     const words = search.value.trim().toLocaleLowerCase();
-    return shown.value.filter((plugin) =>
+    return ofKind.value.filter((plugin) =>
         (!category.value || plugin.category === category.value) &&
         (!words || [plugin.name, plugin.summary, plugin.publisherName, ...plugin.tags.map(({ name }) => name)].some((text) => text.toLocaleLowerCase().includes(words))));
 });
-watch([search, category], () => { limit.value = PAGE_SIZE; });
+watch([search, category, kind], () => { limit.value = PAGE_SIZE; });
 
 const sectionLabel = (section: ShopSection) => section.kind === 'banner' ? section.headline || 'Untitled banner' : section.title || 'Untitled shelf';
 const count = (kind: ShopSection['kind']) => draft.value!.sections.filter((section) => section.kind === kind).length;

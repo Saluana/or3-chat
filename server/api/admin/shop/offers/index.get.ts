@@ -6,16 +6,20 @@ import { requireAdminApiContext } from '../../../../admin/api';
 import { SitePluginPolicyStore } from '../../../../admin/plugins/site-policy';
 import { personalPlanReader } from '../../../../cloud/access';
 import { taxonomyFor } from '../../../../shop/access';
+import { adminListing, listListings } from '../../../../shop/listings';
 import { listOffers } from '../../../../shop/offers';
 import { installedRelease, reviewProblem, withRequirements } from '../../../../shop/release';
 import { shopOpen } from '../../../../shop/service';
 
 export type AdminShop = Awaited<ReturnType<typeof readAdminShop>>;
 export type AdminShopPlugin = AdminShop['plugins'][number];
+export type AdminShopListing = ReturnType<typeof adminListing>;
 
 /** Every plugin approved for the site, with what it needs before it can be listed. */
 async function readAdminShop(event: H3Event) {
-    const [policies, { offers, damaged }, taxonomy] = await Promise.all([new SitePluginPolicyStore().list(), listOffers(), taxonomyFor(event)]);
+    const [policies, { offers, damaged }, taxonomy, { listings, damagedListings }] = await Promise.all([
+        new SitePluginPolicyStore().list(), listOffers(), taxonomyFor(event), listListings(),
+    ]);
     const ids = new Set([...policies.filter((policy) => policy.catalogVisible).map((policy) => policy.pluginId), ...offers.map((offer) => offer.pluginId), ...damaged]);
     const displayOf = (pluginId: string) => policies.find((policy) => policy.pluginId === pluginId)?.approvedRelease.display;
     const plugins = await Promise.all([...ids].sort().map(async (pluginId) => {
@@ -61,7 +65,13 @@ async function readAdminShop(event: H3Event) {
             },
         };
     }));
-    return { shopOpen: shopOpen(event), planAvailable: personalPlanReader() !== null, plugins };
+    return {
+        shopOpen: shopOpen(event),
+        planAvailable: personalPlanReader() !== null,
+        plugins,
+        listings: listings.map((listing) => adminListing(listing, taxonomy)).sort((a, b) => a.name.localeCompare(b.name)),
+        damagedListings,
+    };
 }
 
 export default defineEventHandler(async (event) => {

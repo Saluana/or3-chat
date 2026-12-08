@@ -2,14 +2,25 @@
 import { computed, useId } from 'vue';
 import { NuxtLink } from '#components';
 import { browserEngineQualified, detectBrowserEngine } from '~~/shared/plugins/isolation/portable-bootstrap';
-import type { ShopCardPlugin } from './shop-ui';
+import { useConnectors } from '~/composables/connectors/useConnectors';
+import { usePromptCopies } from '~/composables/shop/usePromptCopies';
+import { SHOP_KIND_LABELS } from '~~/shared/shop/listings';
+import type { ShopCardItem } from './shop-ui';
 import ShopArtwork from './ShopArtwork.vue';
 
-const props = defineProps<{ plugin: ShopCardPlugin; to?: string; preview?: boolean }>();
+const props = defineProps<{ plugin: ShopCardItem; to?: string; preview?: boolean }>();
 defineEmits<{ open: [] }>();
 const id = useId();
 const describedBy = computed(() => props.plugin.summary ? `${id}-summary ${id}` : id);
+const maker = computed(() => {
+    const { kind, publisherName } = props.plugin;
+    return kind === 'plugin' ? publisherName : [SHOP_KIND_LABELS[kind].one, publisherName].filter(Boolean).join(' · ');
+});
+// The administrator's preview has no workspace to look in.
+const promptCopies = props.preview ? null : usePromptCopies();
+const connectors = props.preview ? null : useConnectors().connectors;
 const price = computed(() => {
+    if (props.plugin.kind !== 'plugin') return 'Free';
     if (props.plugin.terms?.kind === 'free') return props.plugin.externalCostNote ? 'Free to install' : 'Free';
     return props.plugin.terms ? 'Included in plan' : 'Unlisted';
 });
@@ -23,7 +34,10 @@ const footerPrice = computed(() => {
     return `${from ? 'From ' : ''}${amount}/${period?.toLowerCase() === 'year' ? 'yr' : 'mo'} extra`;
 });
 const pill = computed(() => {
-    const { action, inLibrary, portableClient } = props.plugin;
+    const { plugin } = props;
+    if (plugin.kind === 'prompt') return promptCopies?.value.has(plugin.pluginId) ? 'Added' : 'Add';
+    if (plugin.kind === 'connector') return connectors?.value.some((row) => !row.retired && row.url === plugin.connector.url) ? 'Added' : 'Connect';
+    const { action, inLibrary, portableClient } = plugin;
     switch (action) {
         case 'get-free':
         case 'add-to-library':
@@ -49,7 +63,7 @@ const ownedStatus = computed(() => pill.value === 'Installed' || pill.value === 
                 <ShopArtwork :plugin="plugin" tile class="size-14 shrink-0 rounded-2xl" />
                 <div class="min-w-0">
                     <h4 :id="id + '-name'" class="text-base leading-tight font-semibold wrap-anywhere">{{ plugin.name }}</h4>
-                    <p v-if="plugin.publisherName" class="mt-0.5 truncate text-xs text-(--ui-text-muted)">{{ plugin.publisherName }}</p>
+                    <p v-if="maker" class="mt-0.5 truncate text-xs text-(--ui-text-muted)">{{ maker }}</p>
                 </div>
             </div>
             <p v-if="plugin.summary" :id="id + '-summary'" class="mt-3 line-clamp-2 text-sm leading-snug wrap-anywhere">{{ plugin.summary }}</p>
@@ -63,7 +77,7 @@ const ownedStatus = computed(() => pill.value === 'Installed' || pill.value === 
                 :is="preview ? 'span' : to ? NuxtLink : 'button'"
                 v-bind="preview ? {} : to ? { to } : { type: 'button' }"
                 class="shop-card-pill"
-                :class="{ 'shop-card-open': !preview, quiet: ownedStatus, primary: pill === 'Get' || pill === 'Add' }"
+                :class="{ 'shop-card-open': !preview, quiet: ownedStatus, primary: ['Get', 'Add', 'Connect'].includes(pill) }"
                 :data-shop-plugin="preview ? undefined : plugin.pluginId"
                 :aria-labelledby="preview ? undefined : id + '-name'"
                 :aria-describedby="preview ? undefined : describedBy"

@@ -1,7 +1,7 @@
 import type { AdminShop, AdminShopPlugin } from '~~/server/api/admin/shop/offers/index.get';
 import type { ShopTerms } from '~~/shared/shop/contracts';
 import type { ShelfPlugin } from '~~/shared/shop/storefront';
-import type { ShopCardPlugin } from '~/components/shop/shop-ui';
+import type { ShopCardItem } from '~/components/shop/shop-ui';
 import { parseErrorMessage } from './parse-error';
 
 const STALE = 'This listing or its release changed since you opened it. Review the current version before saving.';
@@ -36,9 +36,10 @@ export function shopAdminError(error: unknown, fallback: string): { code?: strin
 }
 
 /** A listing as a new visitor would see it. `ready` is false while people cannot add it. */
-export type PreviewPlugin = ShopCardPlugin & ShelfPlugin & { ready: boolean };
-export function previewPlugins({ plugins }: AdminShop): PreviewPlugin[] {
-    return plugins.flatMap(({ offer, problem, ...plugin }) => offer ? [{
+export type PreviewPlugin = ShopCardItem & ShelfPlugin & { ready: boolean };
+export function previewPlugins({ plugins, listings }: AdminShop): PreviewPlugin[] {
+    return [...plugins.flatMap(({ offer, problem, ...plugin }) => offer ? [{
+        kind: 'plugin' as const,
         pluginId: plugin.pluginId, name: plugin.name, publisherName: plugin.publisherName, icon: plugin.icon,
         category: plugin.category, tags: plugin.tags,
         summary: plugin.summary,
@@ -48,7 +49,7 @@ export function previewPlugins({ plugins }: AdminShop): PreviewPlugin[] {
         action: offer.terms.kind === 'free' ? 'get-free' as const : 'add-to-library' as const,
         inLibrary: false,
         ready: offer.listed && !problem && !offer.review,
-    }] : []);
+    }] : []), ...listings.map((listing) => ({ ...listing, ready: listing.listed }))];
 }
 
 const names = (plugins: readonly { name: string }[]) => plugins.map(({ name }) => name).join(', ');

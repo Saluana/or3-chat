@@ -1,17 +1,17 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import type { ShopPlugin } from '~~/shared/shop/view';
+import type { ShopItem } from '~~/shared/shop/view';
 import MarketplaceCatalogIcon from '~/components/marketplace/MarketplaceCatalogIcon.vue';
 
 /** A screenshot, or the plugin's icon on a theme-colored panel. The caller sets the size. */
-const props = defineProps<{ plugin: Pick<ShopPlugin, 'pluginId' | 'category' | 'icon'>; image?: string; tile?: boolean }>();
+const props = defineProps<{ plugin: Pick<ShopItem, 'pluginId' | 'category' | 'icon'>; image?: string; tile?: boolean }>();
 const failed = ref(false);
 watch(() => props.image, () => { failed.value = false; });
 
 const listing = computed(() => ({
     iconName: props.plugin.icon.name,
     iconUrl: props.plugin.icon.url,
-    icon: { glyph: props.plugin.icon.glyph },
+    icon: { glyph: props.plugin.icon.glyph, image: props.plugin.icon.image },
 }));
 const TONES = ['primary', 'secondary', 'tertiary'];
 const tileColors = ['#0d9488', '#f27660', '#4381bf', '#c99023', '#a855a4', '#768f37', '#358daa', '#7166d8'];
@@ -28,7 +28,7 @@ const tone = computed(() => {
 <template>
     <div class="shop-artwork" :style="tone" :class="{ 'shop-icon-tile': tile }" aria-hidden="true">
         <img v-if="image && !failed" :src="image" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" @error="failed = true">
-        <MarketplaceCatalogIcon v-else :listing="listing" class="shop-artwork-icon" />
+        <MarketplaceCatalogIcon v-else :listing="listing" class="shop-artwork-icon" :class="{ 'shop-artwork-logo': plugin.icon.image }" />
     </div>
 </template>
 
@@ -57,5 +57,11 @@ const tone = computed(() => {
     height: 46cqmin;
     font-size: 38cqmin;
     line-height: 1;
+}
+
+.shop-artwork-logo {
+    width: 64cqmin;
+    height: 64cqmin;
+    border-radius: 12cqmin;
 }
 </style>

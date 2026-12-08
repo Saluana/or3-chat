@@ -1,12 +1,17 @@
 import { defineEventHandler, readBody, setResponseHeader } from 'h3';
 import { z } from 'zod';
 import { ShopPluginIdSchema, ShopTermsSchema } from '~~/shared/shop/contracts';
+import { ShopListingIdSchema } from '~~/shared/shop/listings';
 import { requireAdminApiContext } from '../../../../admin/api';
 import { parseAdminInput } from '../../../../admin/input';
 import { changeOffer } from '../../../../shop/admin';
 import { requesterIdentity } from '../../../../utils/plugins/acquisition/route-identity';
 
-const base = { pluginId: ShopPluginIdSchema, expectedRevision: z.number().int().nonnegative() };
+const base = {
+    // Prompts and connectors own ids of that form.
+    pluginId: ShopPluginIdSchema.refine((id) => !ShopListingIdSchema.safeParse(id).success),
+    expectedRevision: z.number().int().nonnegative(),
+};
 const listing = {
     ...base,
     terms: ShopTermsSchema,

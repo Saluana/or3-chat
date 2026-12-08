@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, shallowRef, watch } from 'vue';
-import type { ShopPlugin, ShopPluginDetails } from '~~/shared/shop/view';
+import { SHOP_KIND_LABELS, ShopListingIdSchema, type ShopListingKind } from '~~/shared/shop/listings';
+import type { ShopItem, ShopPluginDetails } from '~~/shared/shop/view';
 import ShopPluginPage from '~/components/shop/ShopPluginPage.vue';
 import { shopError } from '~/components/shop/shop-ui';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
@@ -9,6 +10,8 @@ definePageMeta({ lockPageProtected: true, lockPageSignInRequired: true, keepaliv
 
 const route = useRoute();
 const pluginId = String(route.params.id ?? '');
+const kind = ShopListingIdSchema.safeParse(pluginId).success ? pluginId.split('.')[0] as ShopListingKind : 'plugin';
+const kindName = SHOP_KIND_LABELS[kind].one;
 const request = useRequestFetch();
 const session = useSessionContext();
 if (import.meta.server) {
@@ -20,7 +23,7 @@ const { data, error, status, refresh } = await useAsyncData(`shop-listing:${plug
     { getCachedData: (key, app) => app.isHydrating ? app.payload.data[key] : undefined },
 );
 
-const actionUpdate = shallowRef<ShopPlugin | null>(null);
+const actionUpdate = shallowRef<ShopItem | null>(null);
 const plugin = computed(() => error.value ? null : actionUpdate.value ?? data.value?.plugin ?? null);
 const missing = computed(() => error.value?.statusCode === 404);
 const failure = computed(() => shopError(error.value).message);
@@ -51,8 +54,8 @@ watch(() => session.data.value?.session?.workspace?.id, (next, previous) => {
             />
             <p v-else-if="status === 'pending'" role="status">Loading listing…</p>
             <div v-else class="space-y-3" role="status">
-                <h1 class="text-2xl font-semibold">{{ missing ? 'Plugin unavailable' : 'Could not load the listing' }}</h1>
-                <p>{{ missing ? 'This plugin is no longer available in this Shop.' : failure }}</p>
+                <h1 class="text-2xl font-semibold">{{ missing ? `${kindName} unavailable` : 'Could not load the listing' }}</h1>
+                <p>{{ missing ? `This ${kindName.toLowerCase()} is no longer available in this Shop.` : failure }}</p>
                 <UButton v-if="!missing" color="neutral" variant="soft" @click="refresh()">Try again</UButton>
             </div>
         </div>

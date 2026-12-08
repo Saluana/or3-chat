@@ -1,10 +1,10 @@
 <script setup lang="ts">
-/** Every plugin on one Shop shelf. The Shop itself shows only the first few. */
+/** Everything on one Shop shelf. The Shop itself shows only the first few. */
 import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from 'vue';
 import { shopPluginPath } from '~~/shared/shop/storefront';
-import type { ShopPlugin, ShopShelfPage } from '~~/shared/shop/view';
+import type { ShopItem, ShopShelfPage } from '~~/shared/shop/view';
 import ShopCard from '~/components/shop/ShopCard.vue';
-import { shopError } from '~/components/shop/shop-ui';
+import { shopError, shopNoun } from '~/components/shop/shop-ui';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
 
 definePageMeta({ layout: false, lockPageProtected: true, lockPageSignInRequired: true, key: (route) => route.path });
@@ -23,6 +23,8 @@ const moreFailure = ref('');
 const loadingMore = ref(false);
 let generation = 0;
 
+// Pages that are not loaded yet may hold another type.
+const noun = computed(() => shopNoun(shelf.value && shelf.value.items.length === shelf.value.total ? shelf.value.items.map(({ kind }) => kind) : [], shelf.value?.total));
 useHead({ title: () => shelf.value ? `${shelf.value.title} · Shop` : 'Shop' });
 
 const fetchPage = (page: number) =>
@@ -33,7 +35,7 @@ function explain(error: unknown): Failure {
     const status = (error as { statusCode?: number } | null)?.statusCode;
     if (code === 'shop_closed') return { title: 'The Shop is closed', message: 'Plugins you already have are still in My plugins.', action: null };
     if (status === 401) return { title: 'Sign in to see this shelf', message: 'The Shop is for people with an account on this site.', action: 'sign-in' };
-    if (status === 404) return { title: 'This shelf isn’t in the Shop', message: 'It may have been removed or have no plugins right now.', action: null };
+    if (status === 404) return { title: 'This shelf isn’t in the Shop', message: 'It may have been removed or be empty right now.', action: null };
     return { title: 'Couldn’t load this shelf', message, action: 'retry' };
 }
 
@@ -82,7 +84,7 @@ function focusPlugin(pluginId: string, preventScroll = false): void {
 }
 
 let returnTo: { pluginId: string; top: number } | null = null;
-function rememberPosition({ pluginId }: ShopPlugin) {
+function rememberPosition({ pluginId }: ShopItem) {
     returnTo = { pluginId, top: root.value?.scrollTop ?? 0 };
 }
 
@@ -131,7 +133,7 @@ onBeforeUnmount(() => { generation++; });
                 <header>
                     <h1 class="text-2xl font-semibold wrap-anywhere">{{ shelf.title }}</h1>
                     <p v-if="shelf.subtitle" class="mt-1 text-(--ui-text-muted) wrap-anywhere">{{ shelf.subtitle }}</p>
-                    <p class="mt-1 text-sm text-(--ui-text-muted)">{{ shelf.total }} {{ shelf.total === 1 ? 'plugin' : 'plugins' }}</p>
+                    <p class="mt-1 text-sm text-(--ui-text-muted)">{{ shelf.total }} {{ noun }}</p>
                 </header>
                 <ul class="shelf-grid" :aria-label="shelf.title" :aria-busy="loading || loadingMore">
                     <li v-for="plugin in shelf.items" :key="plugin.pluginId"><ShopCard :plugin="plugin" :to="shopPluginPath(plugin.pluginId)" @open="rememberPosition(plugin)" /></li>

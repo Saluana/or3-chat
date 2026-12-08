@@ -43,6 +43,8 @@ const said = (text: string | RegExp) => expect(page.getByRole('status').filter({
 async function pick(control: Locator, option: string) {
     await control.click();
     await page.getByRole('option', { name: option, exact: true }).click();
+    // A closing list still covers what is under it, and raw mouse steps do not wait for that.
+    await expect(page.getByRole('option')).toHaveCount(0);
 }
 async function openPage(path: string, heading: string) {
     await page.goto(path);
@@ -384,13 +386,13 @@ test('Shop admin organizes categories, tags and the storefront', async ({}, info
     await page.keyboard.press('ArrowDown');
     await expect(handle).toBeFocused();
     await expect(page.getByText('Food, position 2 of 13')).toBeAttached();
-    await pick(page.getByRole('combobox', { name: 'Add a plugin to Food' }).or(page.getByRole('button', { name: 'Add a plugin to Food' })), 'Quick Notes');
+    await pick(page.getByRole('combobox', { name: 'Add an item to Food' }).or(page.getByRole('button', { name: 'Add an item to Food' })), 'Quick Notes');
     await expect(row(NOTES)).toContainText('Developer category');
     await expect(row(NOTES)).toContainText('Writing');
     await page.getByRole('button', { name: 'Tags', exact: true }).click();
     await page.getByRole('button', { name: 'Add tag' }).click();
     await page.keyboard.type('Cooking');
-    await pick(page.getByRole('combobox', { name: 'Add a plugin to Cooking' }).or(page.getByRole('button', { name: 'Add a plugin to Cooking' })), 'Calendar Helper');
+    await pick(page.getByRole('combobox', { name: 'Add an item to Cooking' }).or(page.getByRole('button', { name: 'Add an item to Cooking' })), 'Calendar Helper');
     await page.getByRole('button', { name: 'Categories', exact: true }).click();
     await page.locator('[data-group="writing"]').click();
     await page.getByLabel('Name', { exact: true }).fill('Words');
@@ -431,8 +433,8 @@ test('Shop admin organizes categories, tags and the storefront', async ({}, info
     await expect(page.getByLabel('Title', { exact: true })).toBeFocused();
     await page.getByLabel('Title', { exact: true }).fill('Developer picks');
     await page.getByLabel('Subtitle').fill('Small tools we use every day');
-    const addPlugin = page.getByRole('combobox', { name: 'Add a plugin to Developer picks' }).or(page.getByRole('button', { name: 'Add a plugin to Developer picks' }));
-    for (const name of ['Quick Notes', 'Color Cards', 'Theme Pack']) await pick(addPlugin, name);
+    const addPlugin = page.getByRole('combobox', { name: 'Add an item to Developer picks' }).or(page.getByRole('button', { name: 'Add an item to Developer picks' }));
+    for (const name of ['Quick Notes', 'Color Cards', 'Theme Pack']) await pick(addPlugin, `${name} Plugin`);
     await page.getByRole('switch', { name: 'Show this shelf' }).click();
     // Drag the last plugin to the top, then use the keyboard to move it down one place.
     const from = (await page.getByRole('button', { name: 'Move Theme Pack', exact: true }).boundingBox())!;
@@ -455,7 +457,7 @@ test('Shop admin organizes categories, tags and the storefront', async ({}, info
     for (const [title, kind, value] of [['Loved by foodies', 'Everything with a tag', 'Cooking'], ['In the kitchen', 'Everything in a category', 'Food']] as const) {
         await page.getByRole('button', { name: 'Add shelf' }).click();
         await page.getByLabel('Title', { exact: true }).fill(title);
-        await pick(page.getByRole('combobox', { name: 'Plugins on this shelf' }), kind);
+        await pick(page.getByRole('combobox', { name: 'Items on this shelf' }), kind);
         await pick(page.getByRole('combobox', { name: kind.endsWith('tag') ? 'Tag' : 'Category', exact: true }), value);
         if (title === 'In the kitchen') await page.getByRole('switch', { name: 'Show this shelf' }).click();
     }
@@ -524,7 +526,7 @@ test('Shop admin previews, reorders and discards mixed storefront sections', asy
     await form.getByRole('button', { name: 'Add shelf' }).click();
     await form.getByLabel('Title', { exact: true }).fill('Work in progress');
     const empty = preview.getByRole('region', { name: 'Work in progress' });
-    await expect(empty).toContainText('No listed plugins match');
+    await expect(empty).toContainText('Nothing in the Shop matches');
     await expect(empty).toContainText('Hidden from the Shop');
     await discard.click();
     await dialog().getByRole('button', { name: 'Cancel' }).click();
@@ -706,8 +708,8 @@ test('Shop admin publishes banner destinations, full shelves and shareable listi
         return editor;
     };
     const spotlight = await editBanner(banner.id);
-    await pick(spotlight.getByLabel('Banner link'), 'Plugin');
-    await pick(spotlight.getByLabel('Plugin', { exact: true }), target.name);
+    await pick(spotlight.getByLabel('Banner link'), 'Shop item');
+    await pick(spotlight.getByLabel('Shop item', { exact: true }), `${target.name} Plugin`);
     const guide = await editBanner(webBanner.id);
     await pick(guide.getByLabel('Banner link'), 'Custom URL');
     await guide.getByLabel('URL', { exact: true }).fill(webBanner.destination.url);
@@ -769,17 +771,370 @@ test('Shop admin publishes banner destinations, full shelves and shareable listi
     await shopper.close();
 });
 
+/** Listings as an administrator sees them. */
+const listing = async (name: string) => (await admin('/api/admin/shop/offers')).listings.find((entry: { name: string }) => entry.name === name);
+const PROMPT = 'You are a friendly editor.\n\nFix grammar and spelling, and keep the writer’s voice.';
+const LOGO = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#1f6feb"/><path d="M18 20h28v6H18zm0 10h28v6H18zm0 10h18v6H18z" fill="#fff"/></svg>';
+
+test('Shop admin writes prompts and connectors and puts them on shelves', async ({}, info) => {
+    const service = process.env.OR3_CONNECTORS_E2E_ORIGIN!;
+    const shot = (name: string) => page.screenshot({ path: info.outputPath(`${name}.png`), animations: 'disabled' });
+
+    await openPage('/admin/shop/prompts', 'Prompts');
+    await expect(page.getByText('No prompts yet')).toBeVisible();
+    await page.getByRole('button', { name: 'Add prompt' }).click();
+    await addToShop().click();
+    await expect(dialog()).toContainText('Give it a name.');
+    await expect(dialog().getByLabel('Name', { exact: true })).toBeFocused();
+    await dialog().getByLabel('Name', { exact: true }).fill('Friendly editor');
+    await dialog().getByLabel('Short description').fill('Fixes grammar and keeps your voice.');
+    await dialog().getByRole('textbox', { name: 'Prompt', exact: true }).fill(PROMPT);
+    await dialog().getByRole('radio', { name: 'pencil line' }).check({ force: true });
+    await pick(dialog().getByRole('combobox', { name: 'Category' }), 'Research');
+    await expect(dialog().getByTestId('shop-card')).toContainText('Friendly editor');
+    await shot('prompt-editor');
+    // Closing by accident asks first.
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Cancel' }).last().click();
+    await expect(dialog().getByLabel('Name', { exact: true })).toHaveValue('Friendly editor');
+    // P1: a double press adds one.
+    await addToShop().dblclick();
+    await said('Friendly editor is in the Shop.');
+    await expect(dialog()).toBeHidden();
+    expect((await admin('/api/admin/shop/offers')).listings).toHaveLength(1);
+    const prompt = await listing('Friendly editor');
+    expect(prompt).toMatchObject({ kind: 'prompt', text: PROMPT, category: 'research', listed: true });
+
+    // P4: an address on a private network never reaches the Shop, from the form or the API.
+    await page.getByRole('link', { name: 'Connectors', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Connectors', level: 1 })).toBeVisible();
+    await page.getByRole('button', { name: 'Add connector' }).click();
+    const address = dialog().getByRole('textbox', { name: 'Web address', exact: true });
+    await address.fill('http://10.0.0.8/mcp');
+    await dialog().getByRole('button', { name: 'Check' }).click();
+    await expect(dialog()).toContainText('Enter the service’s full https:// address.');
+    // One check answers whether people sign in.
+    await address.fill(`${service}/mcp-notes`);
+    await dialog().getByRole('button', { name: 'Check' }).click();
+    await expect(page.getByTestId('connector-check')).toContainText('People sign in with their own account');
+    // A service that signs people in somewhere else can still be set up.
+    await page.route('**/api/admin/shop/connector-check', (route) => route.fulfill({ json: { status: 'key-only' } }), { times: 1 });
+    await address.fill(`${service}/mcp-status`);
+    await dialog().getByRole('button', { name: 'Check' }).click();
+    await dialog().getByLabel('Sign-in client ID').fill('or3-shop');
+    const rechecked = page.waitForRequest('**/api/admin/shop/connector-check');
+    await dialog().getByLabel('Sign-in web address').fill(service);
+    await dialog().getByLabel('Sign-in web address').blur();
+    await expect(dialog().getByLabel('Sign-in web address')).toHaveAttribute('aria-invalid', 'false');
+    expect((await rechecked).postDataJSON()).toEqual({ url: `${service}/mcp-status`, issuer: service });
+    await expect(page.getByTestId('connector-check')).toContainText('People sign in with their own account');
+    await address.fill(`${service}/mcp-public`);
+    await dialog().getByRole('button', { name: 'Check' }).click();
+    await expect(page.getByTestId('connector-check')).toContainText('nobody needs to sign in');
+    await expect(page.getByTestId('connector-check')).toContainText('Read public notes');
+    await expect(dialog().getByRole('radio', { name: 'No sign-in needed' })).toBeChecked();
+    await dialog().getByLabel('Name', { exact: true }).fill('Team Notes');
+    await dialog().getByLabel('Short description').fill('Find shared notes from any chat.');
+    await dialog().getByLabel('Upload a logo').setInputFiles({ name: 'notes.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(LOGO) });
+    await expect(dialog().getByRole('button', { name: 'Remove logo' })).toBeVisible();
+    await expect(dialog().locator('.icon-grid :checked')).toHaveCount(0);
+    await dialog().getByText('More details').click();
+    await dialog().getByLabel('About').fill('Search notes your team has published, and bring them into a chat.');
+    await dialog().getByLabel('Made by').fill('Notes Co');
+    await dialog().getByLabel('Outside costs').fill('Needs a Team Notes account.');
+    await shot('connector-editor');
+    await addToShop().click();
+    await said('Team Notes is in the Shop.');
+    const connector = await listing('Team Notes');
+    expect(connector).toMatchObject({ kind: 'connector', connector: { url: `${service}/mcp-public`, signIn: 'none' } });
+    await expect.poll(() => row(connector.pluginId).locator('img').evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+    await shot('connectors');
+
+    const change = (entry: typeof connector, content: object = {}) => ({
+        action: 'save', id: entry.pluginId, requestId: crypto.randomUUID(), expectedRevision: entry.revision, listed: entry.listed, categoryId: entry.category, tagIds: [],
+        content: { kind: entry.kind, name: entry.name, summary: entry.summary, description: entry.description, publisherName: entry.publisherName, externalCostNote: entry.externalCostNote, icon: entry.icon.name,
+            ...(entry.kind === 'prompt' ? { text: entry.text } : { connector: entry.connector }), ...content },
+    });
+    await admin('/api/admin/shop/listings', change(connector, { connector: { url: 'https://user:pass@notes.example.com/mcp', signIn: 'none' } }), 400);
+    await admin('/api/admin/shop/listings', change(connector, { connector: { url: 'https://192.168.1.4/mcp', signIn: 'none' } }), 400);
+    // P5: a logo must be a real image.
+    await admin('/api/admin/shop/listings', { ...change(connector), image: `data:image/png;base64,${Buffer.from(LOGO).toString('base64')}` }, 400);
+    expect(await listing('Team Notes')).toEqual(connector);
+    // A repeated request returns the first result.
+    const requestId = crypto.randomUUID();
+    const create = { ...change(prompt, { name: 'Temporary' }), id: null, expectedRevision: 0, requestId, listed: false };
+    let first = await admin('/api/admin/shop/listings', create);
+    expect((await admin('/api/admin/shop/listings', create)).pluginId).toBe(first.pluginId);
+
+    // P18: thousands of short lines would make a copy that cannot sync.
+    await admin('/api/admin/shop/listings', change(prompt, { text: 'a\n'.repeat(2_000) }), 400);
+    // P16: an editor opened before someone else moved the listing does not move it back.
+    const groups = { categoryId: first.category, tagIds: [] };
+    const { taxonomy } = await admin('/api/admin/shop/storefront');
+    await admin('/api/admin/shop/categories', { expectedRevision: taxonomy.revision, value: { ...taxonomy.value, plugins: { ...taxonomy.value.plugins, [first.pluginId]: { categoryId: 'design', tagIds: [] } } } });
+    const older = { ...change(first), expectedGroups: groups };
+    expect(await admin('/api/admin/shop/listings', { ...older, categoryId: 'data' }, 409)).toMatchObject({ data: { code: 'listing_conflict' } });
+    first = await admin('/api/admin/shop/listings', older);
+    expect(first.category).toBe('design');
+
+    // P2: the second of two editors keeps their text and is told why.
+    await page.getByRole('link', { name: 'Prompts', exact: true }).click();
+    await page.getByRole('button', { name: 'Temporary', exact: true }).click();
+    await dialog().getByLabel('Short description').fill('Typed in the slower tab.');
+    await admin('/api/admin/shop/listings', { action: 'visibility', id: first.pluginId, expectedRevision: first.revision, listed: true });
+    await dialog().getByRole('button', { name: 'Save changes' }).click();
+    await expect(dialog().getByRole('alert')).toContainText('Someone else changed this listing.');
+    await expect(dialog().getByLabel('Short description')).toHaveValue('Typed in the slower tab.');
+    // A reload that fails keeps the text too.
+    await page.route('**/api/admin/shop/offers', (route) => route.abort());
+    await dialog().getByRole('button', { name: 'Load the latest version' }).click();
+    await expect(page.getByText('Could not load the prompts')).toBeAttached();
+    await page.unroute('**/api/admin/shop/offers');
+    await expect(dialog().getByLabel('Short description')).toHaveValue('Typed in the slower tab.');
+    await dialog().getByRole('button', { name: 'Load the latest version' }).click();
+    await expect(dialog().getByLabel('Short description')).toHaveValue('Fixes grammar and keeps your voice.');
+    await page.keyboard.press('Escape');
+    await expect(dialog()).toBeHidden();
+
+    // Shelves take any mix, or everything of one type. A banner can open a prompt.
+    await openPage('/admin/shop', 'Storefront');
+    await page.getByRole('button', { name: 'Add shelf' }).click();
+    await page.getByLabel('Title', { exact: true }).fill('Useful picks');
+    for (const name of ['Friendly editor', 'Temporary', 'Team Notes']) {
+        await pick(page.getByRole('combobox', { name: 'Add an item to Useful picks' }).or(page.getByRole('button', { name: 'Add an item to Useful picks' })), `${name} ${name === 'Team Notes' ? 'Connector' : 'Prompt'}`);
+    }
+    await shot('shelf-editor');
+    await page.getByRole('switch', { name: 'Show this shelf' }).click();
+    await page.getByRole('button', { name: 'Add shelf' }).click();
+    await page.getByLabel('Title', { exact: true }).fill('Connect your tools');
+    await pick(page.getByRole('combobox', { name: 'Items on this shelf' }), 'Everything of one type');
+    await pick(page.getByRole('combobox', { name: 'Type', exact: true }), 'Connectors');
+    await page.getByRole('switch', { name: 'Show this shelf' }).click();
+    await page.getByRole('button', { name: 'Add banner' }).click();
+    await page.getByLabel('Headline').fill('Write with a friendly editor');
+    await pick(page.getByLabel('Banner link'), 'Shop item');
+    await pick(page.getByRole('button', { name: 'Shop item', exact: true }), 'Friendly editor Prompt');
+    await page.getByRole('switch', { name: 'Show this banner' }).click();
+    await page.getByRole('button', { name: 'Save changes' }).click();
+    await said('Saved. People see this in the Shop now.');
+    await shot('storefront');
+
+    let shop = await catalog();
+    expect(shop.kinds).toEqual(expect.arrayContaining(['connector', 'prompt']));
+    const shelf = (title: string) => shop.storefront.sections.find((section: { title?: string }) => section.title === title);
+    expect(shelf('Useful picks').items.map((item: { name: string }) => item.name)).toEqual(['Friendly editor', 'Temporary', 'Team Notes']);
+    expect(shelf('Connect your tools').items.map((item: { name: string }) => item.name)).toEqual(['Team Notes']);
+    expect(JSON.stringify(shop)).not.toContain('Fix grammar and spelling');
+    expect((await (await visitor.request.get('/api/shop/catalog?kind=prompt')).json()).items.map((item: { name: string }) => item.name)).toEqual(['Friendly editor', 'Temporary']);
+
+    // The category page moves listings with the same control as plugins.
+    await openPage('/admin/shop/categories', 'Categories and tags');
+    await page.locator('[data-group="research"]').click();
+    await expect(row(prompt.pluginId)).toContainText('Prompt');
+
+    // P3: hidden means nobody can read it, by any address.
+    const detail = `/api/shop/plugins/${prompt.pluginId}`;
+    const logo = `/api/shop/listings/${connector.pluginId}/image`;
+    expect((await visitor.request.get(detail)).status()).toBe(200);
+    const served = await visitor.request.get(logo);
+    expect([served.status(), served.headers()['x-content-type-options']]).toEqual([200, 'nosniff']);
+    for (const [name, path, reader] of [['Friendly editor', '/admin/shop/prompts', detail], ['Team Notes', '/admin/shop/connectors', logo]] as const) {
+        const { pluginId } = await listing(name);
+        await page.goto(path);
+        await pick(page.getByRole('combobox', { name: `Visibility of ${name}` }), 'Hidden');
+        await said(`${name} is hidden.`);
+        expect((await visitor.request.get(reader)).status()).toBe(404);
+        shop = await catalog();
+        expect(JSON.stringify(shop.items) + JSON.stringify(shop.storefront.sections.filter((section: { kind: string }) => section.kind === 'shelf'))).not.toContain(pluginId);
+        await pick(page.getByRole('combobox', { name: `Visibility of ${name}` }), 'Shown');
+        await said(`${name} is shown in the Shop.`);
+    }
+
+    // P12: a listing is never a plugin claim.
+    for (const [step, code, data] of [
+        ['get', 'not_listed', { workspaceId, offerRevision: 1, requestId: crypto.randomUUID() }],
+        ['enable', 'not_in_library', { workspaceId }],
+    ] as const) {
+        const refused = await page.request.post(`${detail}/${step}`, { headers: { origin, 'x-or3-cloud-intent': 'mutation' }, data });
+        expect((await refused.json()).data.code).toBe(code);
+    }
+
+    // P11: deleting asks first, and leaves no hole on the shelf.
+    await openPage('/admin/shop/prompts', 'Prompts');
+    await page.getByRole('button', { name: 'More actions for Temporary' }).click();
+    await page.getByRole('menuitem', { name: 'Delete' }).click();
+    await dialog().getByRole('button', { name: 'Delete' }).click();
+    await said('Temporary was deleted.');
+    shop = await catalog();
+    expect(shelf('Useful picks').items.map((item: { name: string }) => item.name)).toEqual(['Friendly editor', 'Team Notes']);
+
+    // P6 and P19: one damaged record hides itself, is named here and is never replaced.
+    const file = join(root, 'admin', 'shop', 'listings', `${connector.pluginId}.json`);
+    const healthy = await readFile(file, 'utf8');
+    for (const damaged of ['{"schemaVersion":1', healthy.replace(connector.connector.url, 'not an address')]) {
+        await writeFile(file, damaged);
+        await openPage('/admin/shop/connectors', 'Connectors');
+        await expect(page.getByRole('alert')).toContainText(connector.pluginId);
+        const names = (await catalog()).items.map((item: { name: string }) => item.name);
+        expect(names).toContain('Friendly editor');
+        expect(names).not.toContain('Team Notes');
+        await admin('/api/admin/shop/listings', { action: 'visibility', id: connector.pluginId, expectedRevision: JSON.parse(healthy).revision, listed: false }, 409);
+        expect(await readFile(file, 'utf8')).toBe(damaged);
+    }
+    await writeFile(file, healthy);
+});
+
+test('Shop admin prompts and connectors can be found, added and used', async ({ browser }, info) => {
+    const person = await page.context().newPage();
+    const shot = (name: string) => person.screenshot({ path: info.outputPath(`${name}.png`), animations: 'disabled' });
+    const pane = person.getByTestId('shop-pane');
+    const card = (name: string, scope: Locator = pane.locator('[data-shop-results]')) => scope.getByTestId('shop-card').filter({ has: person.getByRole('heading', { name, exact: true }) });
+    const action = person.getByTestId('shop-action');
+    try {
+        await person.goto('/chat?dashboard=shop');
+        const shelf = pane.getByTestId('shop-shelf').filter({ has: person.getByRole('heading', { name: 'Useful picks' }) });
+        await expect(shelf.getByTestId('shop-card')).toHaveCount(2, { timeout: 90_000 });
+        await shelf.scrollIntoViewIfNeeded();
+        await shot('shop-shelf');
+
+        // One press narrows the Shop to a type.
+        await pane.getByRole('group', { name: 'Type' }).getByRole('button', { name: 'Prompts' }).click();
+        await expect(pane.getByRole('status').filter({ hasText: '1 prompt' })).toBeVisible();
+        await expect(card('Friendly editor')).toContainText('Prompt');
+        await card('Friendly editor').getByRole('button').click();
+        await expect(person.getByTestId('shop-prompt-text')).toHaveText(PROMPT);
+        await shot('prompt-page');
+
+        const promptLink = `/chat?dashboard=shop&plugin=${(await listing('Friendly editor')).pluginId}`;
+        const other = await person.context().newPage();
+        const otherAction = other.getByTestId('shop-action');
+        // P15: a view-only member's copy could never sync, so there is nothing to press.
+        const sessionApi = /\/api\/auth\/session(\?|$)/;
+        await other.route(sessionApi, async (route) => {
+            const response = await route.fetch();
+            const answer = await response.json();
+            await route.fulfill({ response, json: { ...answer, session: { ...answer.session, role: 'viewer' } } });
+        });
+        await other.goto(promptLink);
+        await expect(otherAction).toContainText('You have view-only access to this workspace.', { timeout: 90_000 });
+        await expect(otherAction.getByRole('button')).toHaveCount(0);
+        await other.unroute(sessionApi);
+
+        // P8 and P14: a double press here and a press in another tab make one copy, and the page then offers to open it.
+        await other.goto(promptLink);
+        await expect(otherAction.getByRole('button', { name: 'Add prompt' })).toBeEnabled({ timeout: 90_000 });
+        await Promise.all([
+            action.getByRole('button', { name: 'Add prompt' }).dblclick(),
+            otherAction.getByRole('button', { name: 'Add prompt' }).click(),
+        ]);
+        await expect(otherAction.getByRole('button', { name: 'Open prompt' })).toBeVisible();
+        await other.close();
+        await expect(action.getByRole('button', { name: 'Open prompt' })).toBeVisible();
+        expect(await person.evaluate(async () => {
+            const done = <T>(request: IDBRequest<T>) => new Promise<T>((resolve, reject) => { request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
+            let copies = 0;
+            for (const { name } of await indexedDB.databases()) {
+                const db = await done(indexedDB.open(name!));
+                for (const store of [...db.objectStoreNames].filter((id) => id.endsWith('posts'))) {
+                    copies += (await done(db.transaction(store).objectStore(store).getAll())).filter((post) => post.postType === 'prompt' && post.title === 'Friendly editor').length;
+                }
+                db.close();
+            }
+            return copies;
+        })).toBe(1);
+        await expect(action).toContainText('Added to System prompts in this workspace.');
+        await action.getByRole('button', { name: 'Open prompt' }).click();
+        const editor = person.getByRole('dialog');
+        await expect(editor).toContainText('Fix grammar and spelling');
+        await shot('prompt-copy');
+
+        // P7: their copy stays when the listing changes or leaves.
+        const before = await listing('Friendly editor');
+        await admin('/api/admin/shop/listings', {
+            action: 'save', id: before.pluginId, requestId: crypto.randomUUID(), expectedRevision: before.revision, listed: true, categoryId: before.category, tagIds: [],
+            content: { kind: 'prompt', name: before.name, summary: before.summary, description: '', publisherName: '', externalCostNote: null, icon: before.icon.name, text: 'A different prompt.' },
+        });
+        await person.goto('/chat?dashboard=shop&plugin=' + before.pluginId);
+        await expect(person.getByTestId('shop-prompt-text')).toHaveText('A different prompt.', { timeout: 90_000 });
+        await action.getByRole('button', { name: 'Open prompt' }).click();
+        await expect(editor).toContainText('Fix grammar and spelling');
+        await expect(editor).not.toContainText('A different prompt.');
+
+        // P9: Connect opens the real form, filled in, and still asks whether the person trusts it.
+        await person.goto('/chat?dashboard=shop');
+        await pane.getByRole('group', { name: 'Type' }).getByRole('button', { name: 'Connectors' }).click({ timeout: 90_000 });
+        await card('Team Notes').getByRole('button').click();
+        await expect(pane).toContainText('Needs a Team Notes account.');
+        await expect(pane).toContainText('Search notes your team has published');
+        await shot('connector-page');
+
+        // P10: someone who cannot manage connectors is told who can, as the server answers for a member.
+        const connectorsApi = /\/api\/connectors(\?|$)/;
+        await person.route(connectorsApi, async (route) => {
+            const response = await route.fetch();
+            const answer = await response.json().catch(() => null);
+            await route.fulfill(answer && 'canManage' in answer ? { response, json: { ...answer, canManage: false } } : { response });
+        });
+        const notesLink = `/chat?dashboard=shop&plugin=${(await listing('Team Notes')).pluginId}`;
+        await person.goto(notesLink);
+        await expect(action).toContainText('Ask a workspace owner to add this connector.', { timeout: 90_000 });
+        await expect(action.getByRole('button')).toHaveCount(0);
+        await person.unroute(connectorsApi);
+        await person.goto(notesLink);
+        await action.getByRole('button', { name: 'Connect' }).click({ timeout: 90_000 });
+        const form = person.getByRole('form', { name: 'Connect Team Notes' });
+        await expect(form.getByLabel('Web address')).toHaveValue(`${process.env.OR3_CONNECTORS_E2E_ORIGIN}/mcp-public`);
+        await expect(form.getByRole('checkbox', { name: 'I trust this service' })).not.toBeChecked();
+        await expect(form.locator('button[type="submit"]')).toBeDisabled();
+        await shot('connector-form');
+        await form.getByRole('checkbox', { name: 'I trust this service' }).click();
+        await form.locator('button[type="submit"]').click();
+        await expect(person.getByRole('group', { name: 'Team Notes' })).toContainText('Read public notes');
+        await shot('connector-connected');
+        await person.goto('/chat?dashboard=shop');
+        await pane.getByRole('group', { name: 'Type' }).getByRole('button', { name: 'Connectors' }).click({ timeout: 90_000 });
+        await expect(card('Team Notes')).toContainText('Added');
+        await card('Team Notes').getByRole('button').click();
+        await expect(action.getByRole('button', { name: 'Open connector' })).toBeVisible();
+
+        // A shared link works on a phone, signed in as someone else, without sideways scrolling.
+        const phone = await browser.newContext({ baseURL: origin, viewport: { width: 360, height: 740 }, storageState: await visitor.storageState() });
+        try {
+            const small = await phone.newPage();
+            for (const name of ['Friendly editor', 'Team Notes']) {
+                const { pluginId, kind } = await listing(name);
+                await small.goto(`/shop/${pluginId}`);
+                await expect(small.getByRole('heading', { name, level: 1 })).toBeVisible({ timeout: 90_000 });
+                await expect(small.getByTestId('shop-action').getByRole('button').or(small.getByTestId('shop-action').getByRole('link'))).not.toHaveText('Loading…', { timeout: 30_000 });
+                // P10: without Cloud access, a connector says what it needs.
+                if (kind === 'connector') await expect(small.getByTestId('shop-action')).toContainText('Connectors need Cloud access.');
+                expect(await small.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+                await small.screenshot({ path: info.outputPath(`${kind}-phone.png`), animations: 'disabled' });
+            }
+            await small.goto('/shop/prompt.nothing-00000000');
+            await expect(small.getByRole('heading', { name: 'Prompt unavailable' })).toBeVisible();
+        } finally {
+            await phone.close();
+        }
+    } finally {
+        await person.close();
+    }
+});
+
 test('Shop admin settings are protected and survive damage', async ({}, info) => {
     // S4: a signed-in person who is not a site administrator.
     const headers = { origin, 'x-or3-admin-intent': 'admin' };
     const { storefront, taxonomy } = await admin('/api/admin/shop/storefront');
-    for (const path of ['/api/admin/shop/storefront', '/api/admin/shop/offers', `/api/admin/shop/marketplace/${COLORS}`]) {
+    const notes = await listing('Team Notes');
+    for (const path of ['/api/admin/shop/storefront', '/api/admin/shop/offers', `/api/admin/shop/marketplace/${COLORS}`, notes.icon.image]) {
         expect([401, 403]).toContain((await visitor.request.get(path, { headers })).status());
     }
     for (const [path, data] of [
         ['/api/admin/shop/storefront', { expectedRevision: storefront.revision, value: storefront.value }],
         ['/api/admin/shop/categories', { expectedRevision: taxonomy.revision, value: taxonomy.value }],
         ['/api/admin/shop/offers', { action: 'unlist', pluginId: COLORS, expectedRevision: 1 }],
+        ['/api/admin/shop/listings', { action: 'delete', id: notes.pluginId, expectedRevision: notes.revision }],
+        ['/api/admin/shop/connector-check', { url: notes.connector.url }],
     ] as const) expect([401, 403]).toContain((await visitor.request.post(path, { headers, data })).status());
 
     // S5: an unknown tag. S3: a stale revision.
@@ -808,6 +1163,8 @@ test('Shop admin settings are protected and survive damage', async ({}, info) =>
             for (const [path, heading, ready] of [
                 ['/admin/shop', 'Storefront', page.getByRole('region', { name: 'Shop preview' })],
                 ['/admin/shop/plugins', 'Plugins', row(COLORS)],
+                ['/admin/shop/connectors', 'Connectors', row(notes.pluginId)],
+                ['/admin/shop/prompts', 'Prompts', page.getByRole('button', { name: 'Friendly editor', exact: true })],
                 ['/admin/shop/categories', 'Categories and tags', row(NOTES)],
             ] as const) {
                 await openPage(path, heading);
@@ -823,6 +1180,13 @@ test('Shop admin settings are protected and survive damage', async ({}, info) =>
             await page.screenshot({ path: info.outputPath(`edit-listing-${colorScheme}-${width}.png`) });
             await page.keyboard.press('Escape');
             await expect(dialog()).toBeHidden();
+            await page.goto('/admin/shop/connectors');
+            await page.getByRole('button', { name: 'Team Notes', exact: true }).click();
+            await expect(dialog().getByRole('textbox', { name: 'Web address' })).toHaveValue(notes.connector.url);
+            expect(await dialog().evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
+            await page.screenshot({ path: info.outputPath(`edit-connector-${colorScheme}-${width}.png`) });
+            await page.keyboard.press('Escape');
+            await expect(dialog()).toBeHidden();
         }
     }
 
@@ -834,6 +1198,7 @@ test('Shop admin settings are protected and survive damage', async ({}, info) =>
     await page.getByRole('button', { name: 'Save changes' }).click();
     expect((await written).ok()).toBe(true);
     expect((await visitor.request.get('/api/shop/catalog')).status()).toBe(404);
+    expect((await visitor.request.get(`/api/shop/plugins/${notes.pluginId}`)).status()).toBe(404);
     await openPage('/admin/shop', 'Storefront');
     await expect(page.getByText('The Shop is closed, so nobody sees this yet.')).toBeVisible();
     await page.locator('[data-banner="banner"]').getByRole('button', { name: / Banner(?: Hidden)?$/ }).click();

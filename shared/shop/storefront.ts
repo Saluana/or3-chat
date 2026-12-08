@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { PLUGIN_LIBRARY_CATEGORIES, PLUGIN_LIBRARY_CATEGORY_LABELS } from '../plugins/library-categories';
 import { ShopPluginIdSchema } from './contracts';
+import { SHOP_ITEM_KINDS, type ShopItemKind } from './listings';
 
 const Id = z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/);
 const unique = (values: readonly string[]) => new Set(values).size === values.length;
@@ -77,6 +78,7 @@ export const ShopShelfSchema = z
             z.object({ kind: z.literal('category'), id: Id }).strict(),
             z.object({ kind: z.literal('tag'), id: Id }).strict(),
             z.object({ kind: z.literal('newest') }).strict(),
+            z.object({ kind: z.literal('type'), type: z.enum(SHOP_ITEM_KINDS) }).strict(),
         ]),
     })
     .strict();
@@ -149,6 +151,7 @@ export const SHOP_SHELF_PREVIEW_SIZE = 4;
 
 export interface ShelfPlugin {
     pluginId: string;
+    kind: ShopItemKind;
     name: string;
     category: string;
     tags: readonly ShopGroup[];
@@ -158,8 +161,10 @@ export interface ShelfPlugin {
 export function shelfPlugins<T extends ShelfPlugin>({ source }: ShopShelf, plugins: readonly T[]): T[] {
     if (source.kind === 'manual') return source.pluginIds.flatMap((id) => plugins.find(({ pluginId }) => pluginId === id) ?? []);
     const byName = (a: T, b: T) => a.name.localeCompare(b.name);
-    return source.kind === 'newest' ? [...plugins].sort((a, b) => b.listedAt - a.listedAt || byName(a, b))
-        : plugins.filter((plugin) => source.kind === 'category' ? plugin.category === source.id : plugin.tags.some(({ id }) => id === source.id)).sort(byName);
+    if (source.kind === 'newest') return [...plugins].sort((a, b) => b.listedAt - a.listedAt || byName(a, b));
+    return plugins.filter((plugin) => source.kind === 'type' ? plugin.kind === source.type
+        : source.kind === 'category' ? plugin.category === source.id
+        : plugin.tags.some(({ id }) => id === source.id)).sort(byName);
 }
 
 export interface ShopFront<T> {

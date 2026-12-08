@@ -30,6 +30,11 @@ export async function readTaxonomy(): Promise<{ revision: number; taxonomy: Shop
 }
 export const defaultTaxonomy = (): ShopTaxonomy => ({ categories: [...DEFAULT_SHOP_CATEGORIES], tags: [], plugins: {} });
 
+/** Listing changes already hold the storefront writer lock. */
+export function writeTaxonomy(revision: number, taxonomy: ShopTaxonomy, actor: string): Promise<void> {
+    return writeShopFile(taxonomyPath(), { schemaVersion: 1, revision, updatedBy: actor, updatedAt: Date.now(), taxonomy });
+}
+
 function refuse(code: string, statusMessage: string, statusCode = 409): never {
     throw createError({ statusCode, statusMessage, data: { code } });
 }

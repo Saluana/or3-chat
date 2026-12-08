@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import type { z } from 'zod';
 import { resolveAdminDataDir } from '../admin/auth/data-paths';
 
-export type ShopStoreErrorCode = 'offer-invalid' | 'kept-invalid' | 'library-invalid' | 'storefront-invalid' | 'categories-invalid' | 'offer-conflict';
+export type ShopStoreErrorCode = 'offer-invalid' | 'listing-invalid' | 'kept-invalid' | 'library-invalid' | 'storefront-invalid' | 'categories-invalid' | 'offer-conflict';
 
 export class ShopStoreError extends Error {
     constructor(readonly code: ShopStoreErrorCode, message: string) {

@@ -36,19 +36,18 @@ function invalidImage(): never {
     });
 }
 
-function decodeImage(source: string): Buffer {
+export function decodeShopImage(source: string, maxBytes: number) {
+    if (source.length > 4 * Math.ceil(maxBytes / 3) + 32) return;
     const match = dataUrl.exec(source);
-    if (!match || !match[2]) return invalidImage();
+    if (!match?.[2]) return;
     const bytes = Buffer.from(match[2], 'base64');
-    if (bytes.length > SHOP_BANNER_IMAGE_MAX_BYTES || bytes.toString('base64') !== match[2]) return invalidImage();
-    let detected: ReturnType<typeof imageType>;
+    if (bytes.length > maxBytes || bytes.toString('base64') !== match[2]) return;
     try {
-        detected = imageType(bytes);
+        const contentType = imageType(bytes);
+        if (contentType && contentType === match[1]) return { bytes, contentType };
     } catch {
-        return invalidImage();
+        return;
     }
-    if (detected !== match[1]) return invalidImage();
-    return bytes;
 }
 
 function referencedImages(storefront: ShopStorefront | null): Set<string> {
@@ -63,7 +62,7 @@ export async function storeBannerImages(storefront: ShopStorefront, previous: Sh
     const sections = storefront.sections.map((section) => {
         if (section.kind !== 'banner' || section.image === undefined) return section;
         if (references.has(section.image)) return section;
-        const bytes = decodeImage(section.image);
+        const { bytes } = decodeShopImage(section.image, SHOP_BANNER_IMAGE_MAX_BYTES) ?? invalidImage();
         total += bytes.length;
         if (total > SHOP_BANNER_IMAGE_SAVE_MAX_BYTES) {
             throw createError({ statusCode: 413, statusMessage: 'Save up to 8 MiB of new banner images at a time.' });

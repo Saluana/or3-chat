@@ -47,7 +47,7 @@
                 <template v-if="license && terms === 'plan' && rule !== 'must-be-free'">
                     <URadioGroup v-if="alternatives.length > 1" v-model="alternative" legend="License you are relying on" :items="alternatives" :disabled="saving" color="neutral" variant="card" />
                     <p v-if="rule === 'allowed'" class="text-sm opacity-70">This open-source license lets you charge.</p>
-                    <UCheckbox v-else-if="alternatives.length < 2 || alternative" v-model="confirmed" label="I have read this license and it lets this site charge" description="Limiting a plugin to people on the plan counts as charging." :disabled="saving" />
+                    <UCheckbox v-else-if="alternatives.length < 2 || alternative" v-model="confirmed" :ui="{ base: 'app-modal-row-target' }" label="I have read this license and it lets this site charge" description="Limiting a plugin to people on the plan counts as charging." :disabled="saving" />
                 </template>
             </section>
         </div>
