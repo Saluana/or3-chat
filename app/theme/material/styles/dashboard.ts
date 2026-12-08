@@ -17,7 +17,7 @@ export const dashboardOverrides = {
         class: 'w-full',
         ui: {
             content:
-                'z-[30] ring-0! border-0! rounded-[var(--md-border-radius-large,var(--md-border-radius))] bg-[var(--md-surface)] shadow-lg text-[14px]!',
+                'z-[30] ring-0! border-0! rounded-[var(--md-sys-shape-corner-extra-small)] bg-[var(--md-sys-color-surface-container)] shadow-[var(--md-sys-elevation-level2)] text-[14px]!',
         },
     },
     'button#images.gallery.download': {
@@ -30,32 +30,36 @@ export const dashboardOverrides = {
     'button#images.delete-selection': destructiveOutlineButton,
 };
 export const dashboardStyles = selectorStyles({
-    // Same surface as the app's icon rail (see styles/sidebar.ts).
+    // Same surface as the app's navigation rail (see styles/sidebar.ts); M3
+    // separates surfaces by tone, not dividers.
     '#dashboard-sidebar': {
         backgroundColor: 'var(--m3-rail-bg)',
-        borderRight: '1px solid color-mix(in srgb, var(--md-border-color) 70%, transparent)',
+        borderRight: '0',
     },
     '.dashboard-page-scroll': {
-        backgroundColor: 'var(--md-surface) !important',
+        backgroundColor: 'var(--md-sys-color-surface) !important',
     },
+    // Plugin launchers: tonal (secondary-container) tiles with large corners.
     '.dashboard-plugin-icon-button': {
-        border: 'var(--md-border-width) solid var(--md-border-color)',
-        borderRadius: 'var(--md-border-radius-large, var(--md-border-radius)) !important',
-        backgroundColor: 'var(--md-surface)',
-        color: 'var(--md-on-surface)',
+        border: '0',
+        borderRadius: 'var(--md-sys-shape-corner-large) !important',
+        backgroundColor: 'var(--md-sys-color-secondary-container)',
+        color: 'var(--md-sys-color-on-secondary-container)',
+        transition: 'background-color var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard)',
     },
     '.dashboard-plugin-icon-button:hover': {
-        backgroundColor: 'var(--md-surface-hover)',
+        backgroundColor: 'color-mix(in srgb, var(--md-sys-color-on-secondary-container) 8%, var(--md-sys-color-secondary-container))',
     },
     '.dashboard-plugin-icon-button:active': {
-        backgroundColor: 'var(--md-surface-active)',
+        backgroundColor: 'color-mix(in srgb, var(--md-sys-color-on-secondary-container) 10%, var(--md-sys-color-secondary-container))',
     },
+    // M3 outlined card: surface, 1dp outline-variant, 12dp corners, level 0.
     '.section-card': {
-        backgroundColor: 'var(--md-surface)',
-        border: 'var(--md-border-width) solid var(--md-border-color) !important',
-        borderRadius: 'var(--md-border-radius-large, var(--md-border-radius)) !important',
+        backgroundColor: 'var(--md-sys-color-surface)',
+        border: '1px solid var(--md-sys-color-outline-variant) !important',
+        borderRadius: 'var(--md-sys-shape-corner-medium) !important',
         padding: '16px',
-        boxShadow: 'var(--app-elevation-low)',
+        boxShadow: 'none',
         minWidth: '0',
         maxWidth: '100%',
         boxSizing: 'border-box',

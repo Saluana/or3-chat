@@ -58,8 +58,14 @@ when the result differs from your expectation.
 
 ## Examples in the checkout
 
-`app/theme/blank`, `app/theme/retro`, and `app/theme/cyberpunk` are trusted source
-themes. Study their tokens and recipes; copying their TypeScript/Vue files into
+`app/theme/blank`, `app/theme/retro`, `app/theme/cyberpunk`, and `app/theme/material`
+are trusted source themes. Study their tokens and recipes; copying their TypeScript/Vue files into
 a declarative ZIP will be refused. A packaged workspace profile is offered as a
 choice, not applied automatically when its theme is selected. See
 [Workspace profiles](/documentation/architecture/workspace-profiles).
+
+Material implements Google's Material Design 3. Its stylesheet publishes the M3
+system tokens (`--md-sys-color-*`, `--md-sys-typescale-*`, `--md-sys-shape-*`,
+`--md-sys-motion-*`, `--md-sys-elevation-*`), it ships Roboto (SIL OFL 1.1) as a
+local variable font, and every icon token maps to a bundled `m3-symbols` subset
+of [Material Symbols](https://github.com/google/material-design-icons) (Apache 2.0).

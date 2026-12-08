@@ -133,7 +133,7 @@ the Pixelarticons collection. The Pixel Icon collection is bundled locally, with
 the Retro glyphs included in the client bundle, so its existing controls can
 render without the external Iconify API or a local icon server. The client bundle
 also includes the dynamically selected built-in theme token glyphs, so Retro,
-Cyberpunk, and Blank controls can render when icon services are unavailable.
+Cyberpunk, Blank, and Material controls can render when icon services are unavailable.
 
 ## Generic control recipes
 

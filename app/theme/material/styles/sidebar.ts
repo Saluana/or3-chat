@@ -304,10 +304,19 @@ export const sidebarCssSelectors = selectorStyles({
         backgroundColor: 'var(--md-sys-color-surface-container)',
         borderTop: '0',
     },
+    // M3 forbids a FAB inside the navigation bar, so Create becomes a
+    // destination whose 64×32 indicator is always filled with primary-container.
     '#mobile-bottom-nav .mobile-nav-create-fab': {
-        borderRadius: 'var(--md-sys-shape-corner-large)',
+        width: '64px',
+        height: '32px',
+        marginTop: '0',
+        marginBottom: '0',
+        border: '0',
+        borderRadius: 'var(--md-sys-shape-corner-full)',
         background: 'var(--md-sys-color-primary-container)',
         color: 'var(--md-sys-color-on-primary-container)',
-        boxShadow: 'var(--md-sys-elevation-level3)',
+        boxShadow: 'none',
+        transform: 'none',
+        filter: 'none',
     },
 });

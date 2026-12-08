@@ -50,7 +50,7 @@ describe('theme manifest app config integration', () => {
         });
     });
 
-    it.each(['blank', 'retro', 'cyberpunk'])(
+    it.each(['blank', 'retro', 'cyberpunk', 'material'])(
         '%s authors Nuxt UI config in theme.ts only',
         async (themeName) => {
             const { entries: manifest } = await loadThemeManifest();

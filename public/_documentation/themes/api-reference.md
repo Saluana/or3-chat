@@ -189,6 +189,8 @@ The generated variables are:
 Blank, Retro, and Cyberpunk use 100 ms for control feedback and 200 ms for
 disclosures and most surfaces. The medium and slow tokens both resolve to
 200 ms. Enter and leave use the same `cubic-bezier(0, 0, 0.2, 1)` easing.
+Material follows the M3 motion scheme instead: 200/300/500 ms with the
+emphasized `cubic-bezier(0.2, 0, 0, 1)` easing.
 
 The globally user-controlled `--app-focus-ring-width` is separate from the
 theme DSL and is constrained to 1–4px.

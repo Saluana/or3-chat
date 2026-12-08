@@ -1,10 +1,10 @@
 import { selectorStyles } from '../../_shared/selector-styles';
 
-// ChatGPT-style button config: minimal, borderless, round
+// M3 standard icon buttons: on-surface-variant glyph, full-corner state layer.
 const chatInputButtonConfig = {
     variant: 'ghost' as const,
     size: 'sm' as const,
-    class: 'min-h-[32px] w-[32px] text-[var(--md-on-surface-variant)] flex items-center justify-center p-0 rounded-full hover:bg-[var(--md-surface-hover)] active:bg-[var(--md-surface-active)] border-0 max-md:min-h-[40px]! max-md:min-w-[40px]!',
+    class: 'min-h-[32px] w-[32px] text-[var(--md-on-surface-variant)] flex items-center justify-center p-0 rounded-full hover:bg-[var(--m3-state-hover)] active:bg-[var(--m3-state-pressed)] border-0 max-md:min-h-[40px]! max-md:min-w-[40px]!',
 };
 
 export const chatOverrides = {
@@ -13,23 +13,25 @@ export const chatOverrides = {
     },
     'button#chat.scroll-to-bottom': {
         trailing: true,
-        class: 'text-xs bg-[var(--md-surface)] text-[var(--md-on-surface)] hover:bg-[var(--md-surface-hover)] active:bg-[var(--md-surface-active)] shadow-md rounded-full  p-2 flex items-center justify-center',
+        // Small FAB (surface variant): 40dp, 12dp corners, level 3.
+        class: 'text-xs size-10 bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-primary)] hover:bg-[color-mix(in_srgb,var(--md-sys-color-primary)_8%,var(--md-sys-color-surface-container-high))] active:bg-[color-mix(in_srgb,var(--md-sys-color-primary)_10%,var(--md-sys-color-surface-container-high))] shadow-[var(--md-sys-elevation-level3)] hover:shadow-[var(--md-sys-elevation-level4)] rounded-[var(--md-sys-shape-corner-medium)]! p-2 flex items-center justify-center',
         label: 'Scroll to bottom',
     },
-    // Message action buttons: subtle gray icons
+    // Message actions: M3 standard icon buttons (on-surface-variant, full corners).
     // Disabled actions (retry/branch/edit while a reply streams) dim and take no hover
     // fill, so they read as unavailable rather than as filled buttons.
     'button.message': {
-        class: 'flex items-center justify-center bg-transparent disabled:bg-transparent aria-disabled:bg-transparent disabled:hover:bg-transparent aria-disabled:hover:bg-transparent disabled:active:bg-transparent disabled:opacity-40 aria-disabled:opacity-40 text-[var(--md-on-surface-variant)] hover:bg-[var(--md-surface-hover)] active:bg-[var(--md-surface-active)] border-0 rounded-[var(--md-border-radius-small,var(--md-border-radius))]',
+        class: 'flex items-center justify-center bg-transparent disabled:bg-transparent aria-disabled:bg-transparent disabled:hover:bg-transparent aria-disabled:hover:bg-transparent disabled:active:bg-transparent disabled:opacity-38 aria-disabled:opacity-38 text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--m3-state-hover)] active:bg-[var(--m3-state-pressed)] border-0 rounded-full',
     },
     'button#message.reasoning-toggle': {
-        class: 'flex items-center justify-center bg-transparent text-[var(--md-on-surface-variant)] hover:bg-[var(--md-surface-hover)] active:bg-[var(--md-surface-active)] border-0 rounded-[var(--md-border-radius-small,var(--md-border-radius))]',
+        class: 'flex items-center justify-center bg-transparent text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--m3-state-hover)] active:bg-[var(--m3-state-pressed)] border-0 rounded-[var(--md-sys-shape-corner-small)]',
     },
     /* --- Chat Input --- */
     'button#chat.send': {
         variant: 'solid',
         color: 'primary',
-        class: 'theme-btn flex items-center justify-center bg-[var(--md-on-surface)] hover:bg-[var(--md-on-surface)]/80! active:bg-[var(--md-on-surface)]/70! disabled:opacity-30! aria-disabled:opacity-30! text-[var(--md-surface)]! rounded-full! border-0!',
+        // Filled icon button (primary); disabled uses M3's 12% container / 38% content.
+        class: 'theme-btn flex items-center justify-center bg-[var(--md-sys-color-primary)] hover:bg-[var(--md-primary-hover)]! active:bg-[var(--md-primary-active)]! disabled:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_12%,transparent)]! disabled:text-[color-mix(in_srgb,var(--md-sys-color-on-surface)_38%,transparent)]! aria-disabled:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_12%,transparent)]! aria-disabled:text-[color-mix(in_srgb,var(--md-sys-color-on-surface)_38%,transparent)]! text-[var(--md-sys-color-on-primary)]! rounded-full! border-0!',
     },
     'button#chat.stop': {
         variant: 'solid',
@@ -42,7 +44,8 @@ export const chatOverrides = {
     'button#chat.attach': chatInputButtonConfig,
     'button#chat.settings': chatInputButtonConfig,
     'selectmenu#chat.model-select': {
-        class: 'h-[36px] rounded-full border-[length:var(--md-border-width)] border-[color:var(--md-border-color)] px-3 bg-transparent w-full min-w-[100px] max-w-[320px] ring-0! hover:bg-[var(--md-surface-hover)]! cursor-pointer text-[14px]! max-md:min-h-[40px]! max-md:text-[16px]!',
+        // Assist-chip shape: 32dp, 8dp corners, outline-variant border.
+        class: 'h-8 rounded-[var(--md-sys-shape-corner-small)]! border border-[color:var(--md-sys-color-outline-variant)] px-3 bg-transparent w-full min-w-[100px] max-w-[320px] ring-0! hover:bg-[var(--m3-state-hover)]! cursor-pointer text-[14px]! max-md:min-h-[40px]! max-md:text-[16px]!',
         ui: {
             base: 'text-[14px]! max-md:min-h-[40px]! max-md:text-[16px]!',
             value: 'text-[14px]! max-md:text-[16px]!',
@@ -50,26 +53,26 @@ export const chatOverrides = {
             item: 'text-[14px]! max-md:min-h-[40px]! max-md:text-[16px]!',
             itemLabel: 'text-[14px]! max-md:text-[16px]!',
             content:
-                'ring-0! border-[length:var(--md-border-width)] border-[color:color-mix(in_srgb,var(--md-border-color)_45%,transparent)] rounded-[var(--md-border-radius-large,var(--md-border-radius))] bg-[var(--md-surface)] shadow-lg text-[14px]! max-md:text-[16px]!',
+                'ring-0! border-0! rounded-[var(--md-sys-shape-corner-extra-small)] bg-[var(--md-sys-color-surface-container)] shadow-[var(--md-sys-elevation-level2)] text-[14px]! max-md:text-[16px]!',
         },
         searchInput: {
             ui: {
-                base: 'text-[14px]! rounded-none shadow-none! rounded-t-[var(--md-border-radius-large,var(--md-border-radius))]! max-md:min-h-[40px]! max-md:text-[16px]!',
+                base: 'text-[14px]! rounded-none shadow-none! rounded-t-[var(--md-sys-shape-corner-extra-small)]! max-md:min-h-[40px]! max-md:text-[16px]!',
             },
         },
     },
     'button.settings': {
-        class: 'rounded-none text-[var(--md-on-surface)] hover:bg-[var(--md-surface-hover)] active:bg-[var(--md-surface-active)] border-0',
+        class: 'rounded-none text-[var(--md-sys-color-on-surface)] hover:bg-[var(--m3-state-hover)] active:bg-[var(--m3-state-pressed)] border-0',
         ui: {
             label: 'text-[14px]! max-md:text-[16px]!',
         },
     },
-    // Full-width rows are rounded by their group; the header's icon buttons keep the theme radius.
+    // Full-width rows are rounded by their group; header actions are standard icon buttons.
     'button.settings#settings.header-action': {
-        class: 'rounded-[var(--md-border-radius-small,var(--md-border-radius))]',
+        class: 'rounded-full!',
     },
     'button.settings#settings.close': {
-        class: 'rounded-[var(--md-border-radius-small,var(--md-border-radius))]',
+        class: 'rounded-full!',
     },
     'modal#dashboard.shell': {
         ui: {
@@ -77,23 +80,24 @@ export const chatOverrides = {
         },
     },
     'div#message.user-container': {
-        class: 'px-4! py-3! bg-[var(--md-surface-hover)] rounded-[var(--m3-radius-xl,20px)]',
+        class: 'px-4! py-3! bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] rounded-[20px_20px_4px_20px]',
     },
 };
 
 export const chatCssSelectors = selectorStyles({
+    // Reasoning toggle is an assist chip; the trace sits on a filled card.
     '#btn-reasoning-toggle': {
-        backgroundColor: 'var(--md-surface-hover)',
-        border: 'none',
-        borderRadius: 'var(--md-border-radius-small, var(--md-border-radius))',
+        backgroundColor: 'transparent',
+        border: '1px solid var(--md-sys-color-outline-variant)',
+        borderRadius: 'var(--md-sys-shape-corner-small)',
     },
     '#btn-reasoning-toggle:hover': {
-        backgroundColor: 'var(--md-surface-active)',
+        backgroundColor: 'var(--m3-state-hover)',
     },
     '.reasoning-box': {
-        background: 'var(--md-surface-hover)',
+        background: 'var(--md-sys-color-surface-container-low)',
         border: 'none',
-        borderRadius: 'var(--md-border-radius-small, var(--md-border-radius))',
+        borderRadius: 'var(--md-sys-shape-corner-medium)',
     },
     '.cm-text-user': {
         color: 'var(--md-on-surface)',
@@ -104,10 +108,10 @@ export const chatCssSelectors = selectorStyles({
         boxShadow: 'none',
     },
     '.chat-container-root:not(:last-child)': {
-        borderRight: 'var(--md-border-width-subtle, var(--md-border-width)) solid var(--md-border-color)',
+        borderRight: '1px solid var(--md-sys-color-outline-variant)',
     },
     '.chat-container-root:not(:first-child)': {
-        borderTop: 'var(--md-border-width-subtle, var(--md-border-width)) solid var(--md-border-color) !important',
+        borderTop: '1px solid var(--md-sys-color-outline-variant) !important',
     },
     '.cm-assistant': {
         backgroundColor: 'transparent',
@@ -148,9 +152,9 @@ export const chatCssSelectors = selectorStyles({
         backgroundColor: 'transparent',
     },
     '.retro-tool-call-content': {
-        backgroundColor: 'var(--md-surface-hover) !important',
+        backgroundColor: 'var(--md-sys-color-surface-container-low) !important',
         border: 'none !important',
-        borderRadius: 'var(--md-border-radius-small, var(--md-border-radius)) !important',
+        borderRadius: 'var(--md-sys-shape-corner-medium) !important',
         fontFamily: 'var(--font-mono) !important',
         fontSize: '12px !important',
         padding: '12px !important',
@@ -168,10 +172,10 @@ export const chatCssSelectors = selectorStyles({
         fontWeight: '500',
         textTransform: 'none',
         letterSpacing: 'normal',
-        backgroundColor: 'var(--md-surface-active)',
-        color: 'var(--md-on-surface) !important',
+        backgroundColor: 'var(--md-sys-color-secondary-container)',
+        color: 'var(--md-sys-color-on-secondary-container) !important',
         padding: '2px 8px',
-        borderRadius: '999px',
+        borderRadius: 'var(--md-sys-shape-corner-small)',
         border: 'none',
     },
     '.tool-call-indicator-summary-icon': {

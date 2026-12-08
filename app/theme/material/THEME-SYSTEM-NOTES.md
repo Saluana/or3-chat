@@ -79,3 +79,31 @@ than it should be. Ordered roughly by impact.
     inline, so a theme cannot adopt M3's 80dp navigation rail; Material had to
     fit the 56×32 active indicator into Blank's 64px rail. Exposing the rail
     width as a theme token (consumed by the layout) would fix this.
+
+12. **Component-scoped CSS a theme has to undo.** `SideMobileBottomNav.vue`
+    bakes a raised, circular "Create" FAB (`margin-top: -26px`, primary glow,
+    hover lift) into scoped styles, and its destinations get their 54px,
+    small-radius, `primary/10` active look from hard-coded class strings.
+    M3 forbids a FAB inside a navigation bar, so Material has to cancel each
+    property through `cssSelectors`/stylesheet rules. Override classes are
+    also concatenated without tailwind-merge here (unlike Nuxt UI recipes),
+    so a theme must `!`-suffix every utility it changes.
+
+13. **Hard-coded sub-controls without an override identifier.** The search
+    field's shortcut hint (`Ctrl+K`) in `SidebarSearchField.vue` is a raw
+    `<button>` with its own fixed classes; a theme can only move it by
+    padding the input's `trailing` slot. The `New chat` / `Home` buttons in
+    `SidebarChatsPage.vue` are similar (inline primary/5 tint, no identifier).
+
+14. **Shared prose tables double their bottom edge.** `or3-prose.css` gives
+    the table wrapper a border *and* lets the last row's cells keep their
+    bottom rule, so the bottom edge renders 2px while rounded corners stay
+    1px (the corners look faded). Material corrects this in its own
+    stylesheet; the shared rule is unchanged so other themes are unaffected,
+    but it likely deserves a core fix.
+
+15. **No tokens for the navigation bar or the M3 small/large FAB sizes.**
+    The rail's create button and the phone bar's create button are styled
+    via unrelated selectors (`button#sidebar.new-chat`,
+    `.mobile-nav-create-fab`), so keeping "one FAB" consistent across
+    layouts relies on duplicated values.
