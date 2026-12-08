@@ -62,7 +62,7 @@ vi.mock('#imports', () => ({
 }));
 
 function makeEvent(testQuery?: Record<string, string>): H3Event {
-    return { context: { testQuery }, node: { req: { headers: {} } } } as H3Event;
+    return { context: { testQuery }, node: { req: { headers: {} } } } as unknown as H3Event;
 }
 
 function legacyEntry(entry: Record<string, unknown>) {

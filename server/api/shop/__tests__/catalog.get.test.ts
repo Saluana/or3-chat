@@ -41,7 +41,7 @@ vi.mock('../../../shop/service', () => ({
 }));
 
 const request = (query: Record<string, string> = {}, userId = 'owner') =>
-    catalog({ context: { query, userId } } as H3Event);
+    catalog({ context: { query, userId } } as unknown as H3Event);
 
 describe('shop catalog page', () => {
     beforeEach(() => {
