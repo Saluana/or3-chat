@@ -42,13 +42,15 @@ export function useDeepLinkSyncGate() {
                 db.sync_state, db.snapshot_staging, target.kind === 'doc' ? db.posts : db.threads,
             ], async () => {
                 const pending = await readSnapshotBootstrapProgress(db, scope);
-                if (pending) return pending;
-                if (!allowColdWait || await db.sync_state.get(getSyncStateId(scope))) return null;
-
-                // A locally created item can exist before this device ever
-                // talks to Cloud. Don't make known offline data wait on sync.
+                // Only a link that had to wait for its item also waits for the
+                // catch-up. Staging never changes live records, so an item already
+                // on this device opens at once: a new chat, offline data, or a
+                // workspace refreshing an old copy.
+                if (pending && waited && navigator.onLine) return pending;
                 const record = target.kind === 'doc' ? await db.posts.get(target.id) : await db.threads.get(target.id);
                 if (record && !record.deleted && (target.kind !== 'doc' || ('postType' in record && record.postType === 'doc'))) return null;
+                if (pending) return pending;
+                if (!allowColdWait || await db.sync_state.get(getSyncStateId(scope))) return null;
                 return { phase: 'downloading', downloadedRecords: 0 } as const;
             });
             const publish = (db: Or3DB, state: Awaited<ReturnType<typeof read>>) => {

@@ -2964,7 +2964,9 @@ onMounted(async () => {
             restoredWorkspaceTabs = await workspaceTabs.restore();
         }
         deepLinkMountPending.value = false;
-        if (applyInitialRoute && startPath === route.path && startBinding === deepLinkScopeKey.value)
+        // Only a linked item depends on the account and workspace it was checked in.
+        const linkGeneration = getWorkspaceGeneration();
+        if (applyInitialRoute && startPath === route.path && (!initialLink || startBinding === deepLinkScopeKey.value))
             await initInitial(restoredWorkspaceTabs);
         hasSyncedInitial.value = true;
         syncTheme();
@@ -2979,7 +2981,9 @@ onMounted(async () => {
             workspaceTabsReady.value = true;
         }
         workspaceTabsHydrated.value = true;
-        if (startPath !== route.path || startBinding !== deepLinkScopeKey.value) await onRouteTarget();
+        // Reapply a link that a database rebind or account change interrupted.
+        if (startPath !== route.path || (initialLink && (startBinding !== deepLinkScopeKey.value ||
+            linkGeneration !== getWorkspaceGeneration()))) await onRouteTarget();
     } finally {
         deepLinkMountPending.value = false;
         // Never leave the blank chat hidden if restoring the saved tabs fails.
