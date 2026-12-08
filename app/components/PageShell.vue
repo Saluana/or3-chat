@@ -1,5 +1,5 @@
 <template>
-    <resizable-sidebar-layout :collapsed-width="64" :initial-collapsed="or3Config.ui.sidebarCollapsedByDefault" ref="layoutRef">
+    <resizable-sidebar-layout :collapsed-width="railWidth" :initial-collapsed="or3Config.ui.sidebarCollapsedByDefault" ref="layoutRef">
         <template #sidebar-expanded>
             <component
                 :is="sidebarExpandedComponent"
@@ -16,7 +16,7 @@
             <component
                 :is="sidebarCollapsedComponent"
                 :active-thread="activeChatThreadId"
-                class="w-[64px]"
+                class="w-[var(--app-rail-width,64px)]"
                 @new-chat="onNewChat"
                 @new-document="createCollapsedDocument"
                 @new-project="openCollapsedCreateProjectModal"
@@ -467,6 +467,7 @@ import { isVisibleWorkspaceItem } from '~~/shared/posts/workspace-item';
 // Generic PageShell merging chat + docs functionality.
 // Props allow initializing with a thread OR a document and choosing default mode.
 import ResizableSidebarLayout from '~/components/ResizableSidebarLayout.vue';
+import { useThemeLayout } from '~/composables/useThemeLayout';
 import ChatContainer from '~/components/chat/ChatContainer.vue';
 import { useMultiPane, type PaneState } from '~/composables/core/useMultiPane';
 import { useWorkspaceTabHost } from '~/composables/core/useWorkspaceTabHost';
@@ -615,6 +616,7 @@ const route = useRoute();
 const runtimeConfig = useRuntimeConfig();
 const notificationBellIcon = useIcon('notification.bell');
 const layoutRef = ref<InstanceType<typeof ResizableSidebarLayout> | null>(null);
+const { railWidth } = useThemeLayout();
 const sideNavExpandedRef = ref<any | null>(null);
 const showDashboardModal = ref(false);
 provide('or3:dashboard-modal-open', showDashboardModal);

@@ -346,16 +346,7 @@ onBeforeUnmount(() => {
     padding: calc(var(--welcome-space) * 1.5);
     border: var(--md-border-width-subtle, var(--md-border-width)) solid var(--welcome-border);
     border-radius: var(--md-border-radius);
-    background: var(--welcome-provider-surface, var(--md-surface-variant));
-}
-
-:global(html[data-theme="blank"]:not(.dark)) .welcome-card {
-    --welcome-provider-surface: var(--md-surface-active);
-}
-
-:global(html[data-theme="blank"]) .welcome-card {
-    /* Blank intentionally removes subtle borders; this separator still needs a visible rule. */
-    --welcome-separator-width: var(--md-border-width);
+    background: var(--app-welcome-provider-surface, var(--md-surface-variant));
 }
 
 .welcome-card-provider-logo {
@@ -410,7 +401,7 @@ onBeforeUnmount(() => {
 .welcome-card-separator::before,
 .welcome-card-separator::after {
     content: '';
-    height: var(--welcome-separator-width, var(--md-border-width-subtle, var(--md-border-width)));
+    height: var(--app-welcome-separator-width, var(--md-border-width-subtle, var(--md-border-width)));
     flex: 1;
     background: var(--welcome-border);
 }

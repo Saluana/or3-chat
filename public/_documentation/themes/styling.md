@@ -14,11 +14,60 @@ visual fields as `theme.ts`, but cannot contain imports, functions, or Vue code.
 | `cssSelectors` | Third-party or other DOM that needs scoped rules |
 | Local stylesheet | CSS effects, media/container queries, and complex selectors |
 | `customComponents` | Structural Vue replacement; trusted-code only |
+| `behavior` | Client interaction feedback CSS cannot express; trusted-code only |
 
 Theme fields and token names are listed in
 [Theme reference](/documentation/themes/api-reference). Custom camelCase color
 keys become `--md-kebab-case` variables. Tokens contain full CSS values; use
-`var(--md-primary)`, not `rgb(var(--md-primary))`.
+`var(--md-primary)`, not `rgb(var(--md-primary))`. A palette entry may also
+reference other tokens, for example
+`color-mix(in srgb, var(--md-on-surface) 8%, var(--md-surface))`.
+
+## Cascade layers and `!important`
+
+Tailwind 4 places utilities, including arbitrary ones such as `bg-[…]!`, in
+`@layer utilities`. Theme stylesheets are unlayered. For normal declarations an
+unlayered rule beats a layered one, but for `!important` declarations the order
+reverses: a layered `!important` beats an unlayered `!important`. So a
+stylesheet rule like `.x { border-radius: 0 !important; }` silently loses to a
+core `rounded-full!` utility.
+
+When a stylesheet must beat an `!important` utility, put the override in the
+same layer, after Tailwind:
+
+```css
+@layer utilities {
+  html[data-theme='my-theme'] .x {
+    border-radius: 0 !important;
+  }
+}
+```
+
+Prefer the hooks below, which avoid the fight entirely. Also avoid sharing one
+override object between unrelated identifiers: an `…!` utility in a shared
+recipe applies to every control that spreads it, and no stylesheet rule can
+undo it.
+
+## Core component hooks
+
+Core components expose these hooks so a theme does not need name checks or
+`!important` overrides:
+
+| Hook | Default | Use |
+| --- | --- | --- |
+| `--app-chat-list-mask` | Fade above the composer on phones | Set to `none` when the theme draws its own composer fade |
+| `--app-welcome-provider-surface` | `--md-surface-variant` | Provider surface in the chat welcome card |
+| `--app-welcome-separator-width` | `--md-border-width-subtle` | Divider width in the chat welcome card |
+| `--sb-welcome-secondary-bg`, `-fg`, `-hover`, `--sb-welcome-radius` | Accent tint over the surface | Secondary buttons in the sidebar welcome card |
+| `--app-radius-pill` | `9999px` | Pill-shaped chips, badges and buttons (`borderRadiusPill`) |
+| `--app-rail-width`, `--app-fab-*`, `--app-nav-*` | Current geometry | Rail, create button and phone navigation bar (`layout`) |
+| `button#sidebar.search-shortcut` | Compact key hint | The `Ctrl K` hint inside the sidebar search field |
+| `button#sidebar.chats-home`, `button#sidebar.chats-new-chat` | Ghost buttons | Home and New chat on the sidebar Chats page |
+
+Override classes for plain elements (`useThemeOverrides({ isNuxtUI: false })`,
+such as the phone navigation bar) are merged with tailwind-merge, like Nuxt UI
+recipes: a theme's `rounded-full` replaces the base `rounded-[…]` without a
+`!` suffix.
 
 ## Action menus
 
@@ -212,7 +261,22 @@ fallbacks because Solar lacks equivalent glyphs.
 
 The host installs `@iconify-json/solar` and registers the subset with Nuxt Icon's
 `customCollections`, including it in both the local server and client bundles so
-it also works in static builds. Solar is by
+it also works in static builds.
+
+Theme icons are discovered by convention, so a theme never edits
+`nuxt.config.ts`. When the Nuxt config is evaluated,
+`shared/config/theme-icon-sources.ts` scans each `app/theme/<name>/` directory:
+
+- `icon-collection.ts` default-exports a custom Iconify collection
+  (`{ prefix, icons, width?, height? }`). It is registered with Nuxt Icon and
+  bundled for the client.
+- `icons.config.ts` default-exports the theme's token map. Its icon names are
+  added to the client bundle; names from custom collections are already
+  bundled.
+
+Both files are imported at config time, outside Nuxt's alias resolution, so use
+relative imports rather than `~/`. A new theme's icons are bundled on the next
+dev-server start; until then the dev icon API serves them. Solar is by
 [480 Design](https://www.figma.com/community/file/1166831539721848736), licensed
 under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); Blank modifies
 the Linear stroke widths. Main rail icons render at 22px in `onSurfaceVariant` inside 40px

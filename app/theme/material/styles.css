@@ -27,6 +27,13 @@
     initial-value: 0%;
 }
 
+/* How far the ripple has grown toward the farthest corner (0% at rest). */
+@property --m3-ripple-extent {
+    syntax: '<percentage>';
+    inherits: false;
+    initial-value: 0%;
+}
+
 html[data-theme="material"] {
     /*
      * ── Material Design 3 system tokens ──
@@ -69,53 +76,54 @@ html[data-theme="material"] {
     --md-sys-color-scrim: var(--md-scrim, #000);
     --md-sys-color-shadow: var(--md-shadow, #000);
 
-    /* Typescale (md.sys.typescale.*): Roboto, size / line height / tracking / weight. */
+    /* Typescale (md.sys.typescale.*): authored once as `typography` in theme.ts,
+       which emits the --app-type-* variables these aliases read. */
     --md-ref-typeface-brand: var(--app-font-heading-current, var(--font-heading));
     --md-ref-typeface-plain: var(--app-font-sans-current, var(--font-sans));
-    --md-sys-typescale-display-large-size: 57px;
-    --md-sys-typescale-display-large-line-height: 64px;
-    --md-sys-typescale-display-large-tracking: -0.25px;
-    --md-sys-typescale-display-medium-size: 45px;
-    --md-sys-typescale-display-medium-line-height: 52px;
-    --md-sys-typescale-display-small-size: 36px;
-    --md-sys-typescale-display-small-line-height: 44px;
-    --md-sys-typescale-headline-large-size: 32px;
-    --md-sys-typescale-headline-large-line-height: 40px;
-    --md-sys-typescale-headline-medium-size: 28px;
-    --md-sys-typescale-headline-medium-line-height: 36px;
-    --md-sys-typescale-headline-small-size: 24px;
-    --md-sys-typescale-headline-small-line-height: 32px;
-    --md-sys-typescale-title-large-size: 22px;
-    --md-sys-typescale-title-large-line-height: 28px;
-    --md-sys-typescale-title-medium-size: 16px;
-    --md-sys-typescale-title-medium-line-height: 24px;
-    --md-sys-typescale-title-medium-tracking: 0.15px;
-    --md-sys-typescale-title-medium-weight: 500;
-    --md-sys-typescale-title-small-size: 14px;
-    --md-sys-typescale-title-small-line-height: 20px;
-    --md-sys-typescale-title-small-tracking: 0.1px;
-    --md-sys-typescale-title-small-weight: 500;
-    --md-sys-typescale-body-large-size: 16px;
-    --md-sys-typescale-body-large-line-height: 24px;
-    --md-sys-typescale-body-large-tracking: 0.5px;
-    --md-sys-typescale-body-medium-size: 14px;
-    --md-sys-typescale-body-medium-line-height: 20px;
-    --md-sys-typescale-body-medium-tracking: 0.25px;
-    --md-sys-typescale-body-small-size: 12px;
-    --md-sys-typescale-body-small-line-height: 16px;
-    --md-sys-typescale-body-small-tracking: 0.4px;
-    --md-sys-typescale-label-large-size: 14px;
-    --md-sys-typescale-label-large-line-height: 20px;
-    --md-sys-typescale-label-large-tracking: 0.1px;
-    --md-sys-typescale-label-large-weight: 500;
-    --md-sys-typescale-label-medium-size: 12px;
-    --md-sys-typescale-label-medium-line-height: 16px;
-    --md-sys-typescale-label-medium-tracking: 0.5px;
-    --md-sys-typescale-label-medium-weight: 500;
-    --md-sys-typescale-label-small-size: 11px;
-    --md-sys-typescale-label-small-line-height: 16px;
-    --md-sys-typescale-label-small-tracking: 0.5px;
-    --md-sys-typescale-label-small-weight: 500;
+    --md-sys-typescale-display-large-size: var(--app-type-display-large-size);
+    --md-sys-typescale-display-large-line-height: var(--app-type-display-large-line-height);
+    --md-sys-typescale-display-large-tracking: var(--app-type-display-large-tracking);
+    --md-sys-typescale-display-medium-size: var(--app-type-display-medium-size);
+    --md-sys-typescale-display-medium-line-height: var(--app-type-display-medium-line-height);
+    --md-sys-typescale-display-small-size: var(--app-type-display-small-size);
+    --md-sys-typescale-display-small-line-height: var(--app-type-display-small-line-height);
+    --md-sys-typescale-headline-large-size: var(--app-type-headline-large-size);
+    --md-sys-typescale-headline-large-line-height: var(--app-type-headline-large-line-height);
+    --md-sys-typescale-headline-medium-size: var(--app-type-headline-medium-size);
+    --md-sys-typescale-headline-medium-line-height: var(--app-type-headline-medium-line-height);
+    --md-sys-typescale-headline-small-size: var(--app-type-headline-small-size);
+    --md-sys-typescale-headline-small-line-height: var(--app-type-headline-small-line-height);
+    --md-sys-typescale-title-large-size: var(--app-type-title-large-size);
+    --md-sys-typescale-title-large-line-height: var(--app-type-title-large-line-height);
+    --md-sys-typescale-title-medium-size: var(--app-type-title-medium-size);
+    --md-sys-typescale-title-medium-line-height: var(--app-type-title-medium-line-height);
+    --md-sys-typescale-title-medium-tracking: var(--app-type-title-medium-tracking);
+    --md-sys-typescale-title-medium-weight: var(--app-type-title-medium-weight);
+    --md-sys-typescale-title-small-size: var(--app-type-title-small-size);
+    --md-sys-typescale-title-small-line-height: var(--app-type-title-small-line-height);
+    --md-sys-typescale-title-small-tracking: var(--app-type-title-small-tracking);
+    --md-sys-typescale-title-small-weight: var(--app-type-title-small-weight);
+    --md-sys-typescale-body-large-size: var(--app-type-body-large-size);
+    --md-sys-typescale-body-large-line-height: var(--app-type-body-large-line-height);
+    --md-sys-typescale-body-large-tracking: var(--app-type-body-large-tracking);
+    --md-sys-typescale-body-medium-size: var(--app-type-body-medium-size);
+    --md-sys-typescale-body-medium-line-height: var(--app-type-body-medium-line-height);
+    --md-sys-typescale-body-medium-tracking: var(--app-type-body-medium-tracking);
+    --md-sys-typescale-body-small-size: var(--app-type-body-small-size);
+    --md-sys-typescale-body-small-line-height: var(--app-type-body-small-line-height);
+    --md-sys-typescale-body-small-tracking: var(--app-type-body-small-tracking);
+    --md-sys-typescale-label-large-size: var(--app-type-label-large-size);
+    --md-sys-typescale-label-large-line-height: var(--app-type-label-large-line-height);
+    --md-sys-typescale-label-large-tracking: var(--app-type-label-large-tracking);
+    --md-sys-typescale-label-large-weight: var(--app-type-label-large-weight);
+    --md-sys-typescale-label-medium-size: var(--app-type-label-medium-size);
+    --md-sys-typescale-label-medium-line-height: var(--app-type-label-medium-line-height);
+    --md-sys-typescale-label-medium-tracking: var(--app-type-label-medium-tracking);
+    --md-sys-typescale-label-medium-weight: var(--app-type-label-medium-weight);
+    --md-sys-typescale-label-small-size: var(--app-type-label-small-size);
+    --md-sys-typescale-label-small-line-height: var(--app-type-label-small-line-height);
+    --md-sys-typescale-label-small-tracking: var(--app-type-label-small-tracking);
+    --md-sys-typescale-label-small-weight: var(--app-type-label-small-weight);
 
     /* Shape scale (md.sys.shape.corner.*). */
     --md-sys-shape-corner-none: 0px;
@@ -127,13 +135,14 @@ html[data-theme="material"] {
     --md-sys-shape-corner-extra-large: 28px;
     --md-sys-shape-corner-extra-large-increased: 32px;
     --md-sys-shape-corner-extra-extra-large: 48px;
-    --md-sys-shape-corner-full: 9999px;
+    --md-sys-shape-corner-full: var(--app-radius-pill);
 
-    /* Motion (md.sys.motion.*): easing curves and the duration ladder. */
-    --md-sys-motion-easing-emphasized: cubic-bezier(0.2, 0, 0, 1);
-    --md-sys-motion-easing-emphasized-decelerate: cubic-bezier(0.05, 0.7, 0.1, 1);
-    --md-sys-motion-easing-emphasized-accelerate: cubic-bezier(0.3, 0, 0.8, 0.15);
-    --md-sys-motion-easing-standard: cubic-bezier(0.2, 0, 0, 1);
+    /* Motion (md.sys.motion.*): the four curves the host knows come from theme.ts
+       `motion`, so the reduced-motion preference flattens them; the rest stay local. */
+    --md-sys-motion-easing-emphasized: var(--app-motion-easing-emphasized);
+    --md-sys-motion-easing-emphasized-decelerate: var(--app-motion-easing-entrance);
+    --md-sys-motion-easing-emphasized-accelerate: var(--app-motion-easing-exit);
+    --md-sys-motion-easing-standard: var(--app-motion-easing-standard);
     --md-sys-motion-easing-standard-decelerate: cubic-bezier(0, 0, 0, 1);
     --md-sys-motion-easing-standard-accelerate: cubic-bezier(0.3, 0, 1, 1);
     --md-sys-motion-easing-legacy: cubic-bezier(0.4, 0, 0.2, 1);
@@ -1010,12 +1019,6 @@ html[data-theme="material"] {
         border-radius: var(--md-sys-shape-corner-medium);
         border: 1px solid var(--md-sys-color-outline-variant);
         overflow: hidden;
-    }
-
-    /* The wrapper draws the outer edge: the last row's own bottom rule
-       would double it to 2px while the rounded corners stay 1px. */
-    .or3-prose [data-streamdown='table'] > :last-child > tr:last-child > :is(th, td) {
-        border-bottom-width: 0;
     }
 
     .or3-prose :is(th, td) {
@@ -2240,13 +2243,13 @@ html[data-theme='material'] .chat-empty-action {
         background-color var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard);
 }
 
+/* The shared state layer (::after, below) draws the 8% hover overlay and the
+   pressed ripple; the card only adds its elevation change. */
 html[data-theme='material'] .chat-empty-action:hover {
-    background: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, var(--md-sys-color-surface-container));
     box-shadow: var(--md-sys-elevation-level1);
 }
 
 html[data-theme='material'] .chat-empty-action:active {
-    background: color-mix(in srgb, var(--md-sys-color-on-surface) 10%, var(--md-sys-color-surface-container));
     box-shadow: none;
 }
 
@@ -2890,9 +2893,10 @@ html[data-theme='material'][data-custom-sidebar-background] #sidebar-container-o
 /*
  * ── State layers and ripple ──
  * M3 interaction feedback is an overlay in the content color: 8% on hover,
- * 10% on keyboard focus and press. The ripple radiates from the centre on
- * press (emphasized-decelerate) and fades out on release; with no theme
- * behaviour hook the pointer origin cannot be tracked, so it starts centred.
+ * 10% on keyboard focus and press. On press the ripple radiates from the
+ * pointer (behavior.ts writes --m3-ripple-x/y and holds data-m3-pressed for
+ * the minimum press) to the farthest corner on emphasized-decelerate, then
+ * fades out on release. Keyboard presses start from the centre.
  * Position lives in the base layer so a component's `absolute`/`fixed`
  * utility still wins.
  */
@@ -2922,17 +2926,15 @@ html[data-theme='material'] :is(
     pointer-events: none;
     background-color: transparent;
     background-image: radial-gradient(
-        circle farthest-side,
-        color-mix(in srgb, currentColor var(--m3-ripple-alpha), transparent) 99%,
-        transparent 100%
+        circle farthest-corner at var(--m3-ripple-x, 50%) var(--m3-ripple-y, 50%),
+        color-mix(in srgb, currentColor var(--m3-ripple-alpha), transparent) var(--m3-ripple-extent),
+        transparent calc(var(--m3-ripple-extent) + 1%)
     );
-    background-position: center;
     background-repeat: no-repeat;
-    background-size: 0% 0%;
     transition:
         background-color var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard),
         --m3-ripple-alpha var(--md-sys-motion-duration-medium2) linear,
-        background-size 0s linear var(--md-sys-motion-duration-medium2);
+        --m3-ripple-extent 0s linear var(--md-sys-motion-duration-medium2);
 }
 
 /* Unified rows paint their own hover/active fill; only the ripple is added. */
@@ -2956,13 +2958,13 @@ html[data-theme='material'] :is(
     .unified-sb-item > button:first-child,
     .workspace-tab,
     .chat-empty-action
-):active:not(:disabled, [aria-disabled='true'])::after {
+):is(:active, [data-m3-pressed]):not(:disabled, [aria-disabled='true'])::after {
     --m3-ripple-alpha: var(--md-sys-state-pressed-state-layer-opacity);
-    background-size: 200% 200%;
+    --m3-ripple-extent: 100%;
     transition:
         background-color var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard),
         --m3-ripple-alpha 0s,
-        background-size var(--md-sys-motion-duration-long1) var(--md-sys-motion-easing-emphasized-decelerate);
+        --m3-ripple-extent var(--md-sys-motion-duration-long1) var(--md-sys-motion-easing-emphasized-decelerate);
 }
 
 /* Keep button content above its state layer. */

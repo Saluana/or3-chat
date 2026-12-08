@@ -6,6 +6,32 @@ authors recorded what got in the way. This file merges the two reports and
 removes duplicates. Each item gives the problem, where it lives, which fork hit
 it, and a suggested fix. Items are ordered roughly by impact.
 
+## Status
+
+All items except the Blank stylesheet split are now addressed. Defaults match
+the previous behaviour, so Blank, Retro and Cyberpunk render the same unless
+noted.
+
+| # | Item | Status |
+|---|---|---|
+| 1 | Forking copies ~6,000 lines | **Deferred** (Blank stylesheet split skipped for now). Items 2–4 and 13 remove the parts that forced copying: name checks, hard-coded visuals, copied tests. |
+| 2 | Core special-cases Blank by name | **Done.** `--app-chat-list-mask`, `--app-welcome-provider-surface` and `--app-welcome-separator-width` hooks (Blank sets them in its stylesheet); the publish-ready rules moved into Blank's stylesheet; the wizard and template pages use `NEUTRAL_THEME` from `_shared/neutral-theme.ts`. |
+| 3 | Hard-coded core visuals | **Done.** New identifiers `button#sidebar.search-shortcut`, `button#sidebar.chats-home`, `button#sidebar.chats-new-chat`; `--sb-welcome-secondary-*` and `--sb-welcome-radius`; the phone nav FAB reads `--app-fab-*` and `--app-nav-fab-*`; plain-element override classes are merged with tailwind-merge (`mergeOverrideClasses`). |
+| 3a | Side effect of tailwind-merge | Merging changed which class wins where stylesheet order used to decide. The phone-nav overrides in Blank, Retro and Cyberpunk were trimmed so every control computes the same styles as before (checked at rest, hover, active and hover+active in light and dark). |
+| 4 | `!important` and cascade layers | **Documented** in `themes/styling.md` ("Cascade layers and `!important`"), with the shared-recipe pitfall. |
+| 5 | Coarse token vocabulary | **Done.** `motion.easingEntrance/Exit/Emphasized`, a 15-role `typography` scale (`--app-type-*`). Material now authors its type scale and curves once in `theme.ts`. |
+| 6 | Literal-only colours | **Done.** Palette entries may be `var()` or `color-mix()` over tokens (cycles rejected, `THEME_031`); Theme Studio resolves them for its swatches. `textMuted/Dimmed/Toned/Highlighted` write `--ui-text-*`. `info` is documented as a quiet utility fill. Material's state layers now reference their role tokens. |
+| 7 | Hard-coded radii | **Done.** `borderRadiusPill` → `--app-radius-pill`, used by core pill surfaces and Blank's pills. True circles keep `50%`. (Radius and border-width *tiers* were already user-adjustable in Dashboard → Theme → Shape & borders.) |
+| 8 | Focus tokens | **Done.** `focus.insetColor` → `--md-focus-ring-inset`; `ringOffset` accepts -4px…8px. |
+| 9 | Mode-specific focus/elevation | **Done.** `focus.dark` and `elevation.dark`. |
+| 10 | Icon bundling edits `nuxt.config.ts` | **Done.** `icon-collection.ts` and `icons.config.ts` are discovered by `shared/config/theme-icon-sources.ts`. |
+| 11 | No behaviour code | **Done.** `behavior: './behavior.ts'` with `defineThemeBehavior({ setup(ctx) })`, owner-scoped cleanup, source themes only (fail closed). Material uses it for a pointer-origin ripple. |
+| 12 | Navigation geometry | **Done.** `layout.railWidth` (read by the shell via `useThemeLayout()`), `fabSize`, `fabRadius`, `navItemHeight`. |
+| 13 | Hard-coded theme lists and tests | **Done.** Fallback lists use `GENERATED_THEME_METADATA`; `theme-conformance.test.ts` runs for every manifest theme (it found and fixed a missing 16px mobile input size in Cyberpunk, which moves content below the phone search field down by 1px). |
+| 14 | Quiet failures in development | **Done.** Unregistered stored themes warn in the server and browser consoles; validation errors show in the Vite overlay instead of exiting; new `theme.ts` folders trigger a rebuild. |
+| 15 | Double table bottom edge | **Done** in `or3-prose.css` for every theme; Material's local fix was removed. |
+| 16 | Documentation drift | **Done.** README example rewritten; layer rule, hooks, icon discovery, new tokens and behavior documented. |
+
 ---
 
 ## 1. Forking means copying about 6,000 lines of undocumented contract

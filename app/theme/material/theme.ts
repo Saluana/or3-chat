@@ -52,6 +52,8 @@ export default defineTheme({
     borderRadiusSmall: '8px',
     borderRadius: '12px',
     borderRadiusLarge: '16px',
+    // md.sys.shape.corner.full: chips, badges and pill buttons.
+    borderRadiusPill: '9999px',
     density: {
         // M3 chips 32, buttons and icon buttons 40, list items and text fields 56.
         controlHeightSmall: '32px',
@@ -71,6 +73,10 @@ export default defineTheme({
         durationMedium: '300ms',
         durationSlow: '500ms',
         easingStandard: 'cubic-bezier(0.2, 0, 0, 1)',
+        // md.sys.motion.easing.emphasized(-decelerate / -accelerate).
+        easingEntrance: 'cubic-bezier(0.05, 0.7, 0.1, 1)',
+        easingExit: 'cubic-bezier(0.3, 0, 0.8, 0.15)',
+        easingEmphasized: 'cubic-bezier(0.2, 0, 0, 1)',
     },
     elevation: {
         // md.sys.elevation.level1 / level2 / level3 shadows.
@@ -78,10 +84,30 @@ export default defineTheme({
         medium: '0 1px 2px 0 rgb(0 0 0 / 0.3), 0 2px 6px 2px rgb(0 0 0 / 0.15)',
         high: '0 1px 3px 0 rgb(0 0 0 / 0.3), 0 4px 8px 3px rgb(0 0 0 / 0.15)',
     },
+    typography: {
+        // md.sys.typescale.*: emitted as --app-type-<role>-*; styles.css aliases them as --md-sys-typescale-*.
+        displayLarge: { fontSize: '57px', lineHeight: '64px', letterSpacing: '-0.25px' },
+        displayMedium: { fontSize: '45px', lineHeight: '52px' },
+        displaySmall: { fontSize: '36px', lineHeight: '44px' },
+        headlineLarge: { fontSize: '32px', lineHeight: '40px' },
+        headlineMedium: { fontSize: '28px', lineHeight: '36px' },
+        headlineSmall: { fontSize: '24px', lineHeight: '32px' },
+        titleLarge: { fontSize: '22px', lineHeight: '28px' },
+        titleMedium: { fontSize: '16px', lineHeight: '24px', fontWeight: 500, letterSpacing: '0.15px' },
+        titleSmall: { fontSize: '14px', lineHeight: '20px', fontWeight: 500, letterSpacing: '0.1px' },
+        bodyLarge: { fontSize: '16px', lineHeight: '24px', letterSpacing: '0.5px' },
+        bodyMedium: { fontSize: '14px', lineHeight: '20px', letterSpacing: '0.25px' },
+        bodySmall: { fontSize: '12px', lineHeight: '16px', letterSpacing: '0.4px' },
+        labelLarge: { fontSize: '14px', lineHeight: '20px', fontWeight: 500, letterSpacing: '0.1px' },
+        labelMedium: { fontSize: '12px', lineHeight: '16px', fontWeight: 500, letterSpacing: '0.5px' },
+        labelSmall: { fontSize: '11px', lineHeight: '16px', fontWeight: 500, letterSpacing: '0.5px' },
+    },
     stylesheets: ['~/theme/material/styles.css'],
     customComponents: {
         'chat-input': './components/ChatInput.vue',
     },
+    // Pointer-origin ripple (see behavior.ts and "State layers and ripple" in styles.css).
+    behavior: './behavior.ts',
     componentContractVersion: 1,
     // No brand art: M3's empty state is type and tonal cards on the surface.
     chatEmptyState: {
@@ -98,9 +124,10 @@ export default defineTheme({
         onPrimary: '#FFFFFF',
         primaryContainer: '#EADDFF',
         onPrimaryContainer: '#4F378B',
-        // Pre-blended state layers: on-primary at 8% (hover) / 10% (pressed).
-        primaryHover: '#735EAB',
-        primaryActive: '#7662AD',
+        // State layers: on-primary at 8% (hover) / 10% (pressed). They reference
+        // the role tokens, so they follow Theme Studio edits and the dark palette.
+        primaryHover: 'color-mix(in srgb, var(--md-on-primary) 8%, var(--md-primary))',
+        primaryActive: 'color-mix(in srgb, var(--md-on-primary) 10%, var(--md-primary))',
         primaryBorder: '#CAC4D0',
         inversePrimary: '#D0BCFF',
 
@@ -118,8 +145,8 @@ export default defineTheme({
         onError: '#FFFFFF',
         errorContainer: '#F9DEDC',
         onErrorContainer: '#8C1D18',
-        errorHover: '#B93730',
-        errorActive: '#BB3C35',
+        errorHover: 'color-mix(in srgb, var(--md-on-error) 8%, var(--md-error))',
+        errorActive: 'color-mix(in srgb, var(--md-on-error) 10%, var(--md-error))',
 
         surface: '#FEF7FF',
         onSurface: '#1D1B20',
@@ -133,8 +160,8 @@ export default defineTheme({
         surfaceContainerHigh: '#ECE6F0',
         surfaceContainerHighest: '#E6E0E9',
         // on-surface state layers over surface: 8% hover, 10% pressed.
-        surfaceHover: '#ECE5ED',
-        surfaceActive: '#E8E1E9',
+        surfaceHover: 'color-mix(in srgb, var(--md-on-surface) 8%, var(--md-surface))',
+        surfaceActive: 'color-mix(in srgb, var(--md-on-surface) 10%, var(--md-surface))',
         inverseSurface: '#322F35',
         inverseOnSurface: '#F5EFF7',
         menuSurface: '#F3EDF7',
@@ -161,8 +188,6 @@ export default defineTheme({
             onPrimary: '#381E72',
             primaryContainer: '#4F378B',
             onPrimaryContainer: '#EADDFF',
-            primaryHover: '#C4AFF4',
-            primaryActive: '#C1ACF1',
             primaryBorder: '#49454F',
             inversePrimary: '#6750A4',
 
@@ -180,8 +205,6 @@ export default defineTheme({
             onError: '#601410',
             errorContainer: '#8C1D18',
             onErrorContainer: '#F9DEDC',
-            errorHover: '#E6ABA8',
-            errorActive: '#E3A8A5',
 
             surface: '#141218',
             onSurface: '#E6E0E9',
@@ -194,8 +217,6 @@ export default defineTheme({
             surfaceContainer: '#211F26',
             surfaceContainerHigh: '#2B2930',
             surfaceContainerHighest: '#36343B',
-            surfaceHover: '#252229',
-            surfaceActive: '#29272D',
             inverseSurface: '#E6E0E9',
             inverseOnSurface: '#322F35',
             menuSurface: '#211F26',

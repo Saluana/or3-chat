@@ -445,6 +445,7 @@ import { useSidebarPages } from '~/composables/sidebar/useSidebarPages';
 import { useActiveSidebarPage } from '~/composables/sidebar/useActiveSidebarPage';
 import { useProjectSidebar } from '~/composables/sidebar/useProjectSidebar';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
+import { mergeOverrideClasses } from '~/theme/_shared/merge-override-classes';
 import { useIcon } from '~/composables/useIcon';
 import AppIcon from '~/components/ui/AppIcon.vue';
 import { useOr3Config } from '~/composables/useOr3Config';
@@ -762,10 +763,10 @@ function navigateToCredits() {
    through unchanged. */
 
 const NAV_ITEM_BASE_CLASS =
-    'mobile-nav-item group flex flex-1 min-w-0 flex-col items-center justify-center gap-[3px] rounded-[var(--md-border-radius-small,var(--md-border-radius))] px-1 py-1.5 min-h-[54px] text-[var(--md-on-surface-variant)] hover:bg-[var(--md-surface-hover)] hover:text-[var(--md-on-surface)] active:bg-[var(--md-surface-active)] transition-colors duration-[var(--app-motion-duration-fast,150ms)] ease-[var(--app-motion-easing-standard,ease)] cursor-pointer focus-visible:outline-[length:var(--app-focus-ring-width,2px)] focus-visible:outline-[color:var(--md-focus-ring,var(--md-primary))] focus-visible:outline-offset-[var(--app-focus-ring-offset,2px)]';
+    'mobile-nav-item group flex flex-1 min-w-0 flex-col items-center justify-center gap-[3px] rounded-[var(--md-border-radius-small,var(--md-border-radius))] px-1 py-1.5 min-h-[var(--app-nav-item-height,54px)] text-[var(--md-on-surface-variant)] hover:bg-[var(--md-surface-hover)] hover:text-[var(--md-on-surface)] active:bg-[var(--md-surface-active)] transition-colors duration-[var(--app-motion-duration-fast,150ms)] ease-[var(--app-motion-easing-standard,ease)] cursor-pointer focus-visible:outline-[length:var(--app-focus-ring-width,2px)] focus-visible:outline-[color:var(--md-focus-ring,var(--md-primary))] focus-visible:outline-offset-[var(--app-focus-ring-offset,2px)]';
 
 const NAV_ITEM_ACTIVE_CLASS =
-    'mobile-nav-item group flex flex-1 min-w-0 flex-col items-center justify-center gap-[3px] rounded-[var(--md-border-radius-small,var(--md-border-radius))] px-1 py-1.5 min-h-[54px] text-[var(--md-primary)] bg-[var(--md-primary)]/10 hover:bg-[var(--md-primary)]/15 hover:text-[var(--md-primary)] active:bg-[var(--md-primary)]/20 transition-colors duration-[var(--app-motion-duration-fast,150ms)] ease-[var(--app-motion-easing-standard,ease)] cursor-pointer focus-visible:outline-[length:var(--app-focus-ring-width,2px)] focus-visible:outline-[color:var(--md-focus-ring,var(--md-primary))] focus-visible:outline-offset-[var(--app-focus-ring-offset,2px)]';
+    'mobile-nav-item group flex flex-1 min-w-0 flex-col items-center justify-center gap-[3px] rounded-[var(--md-border-radius-small,var(--md-border-radius))] px-1 py-1.5 min-h-[var(--app-nav-item-height,54px)] text-[var(--md-primary)] bg-[var(--md-primary)]/10 hover:bg-[var(--md-primary)]/15 hover:text-[var(--md-primary)] active:bg-[var(--md-primary)]/20 transition-colors duration-[var(--app-motion-duration-fast,150ms)] ease-[var(--app-motion-easing-standard,ease)] cursor-pointer focus-visible:outline-[length:var(--app-focus-ring-width,2px)] focus-visible:outline-[color:var(--md-focus-ring,var(--md-primary))] focus-visible:outline-offset-[var(--app-focus-ring-offset,2px)]';
 
 function createNavItemProps(state?: 'active') {
     const overrides = useThemeOverrides({
@@ -780,12 +781,10 @@ function createNavItemProps(state?: 'active') {
         const { class: overrideClass, ...restOverrides } = overrideValue;
         return {
             ...restOverrides,
-            class: [
-                state === 'active'
-                    ? NAV_ITEM_ACTIVE_CLASS
-                    : NAV_ITEM_BASE_CLASS,
-                overrideClass,
-            ],
+            class: mergeOverrideClasses(
+                state === 'active' ? NAV_ITEM_ACTIVE_CLASS : NAV_ITEM_BASE_CLASS,
+                overrideClass
+            ),
         };
     });
 }
@@ -809,10 +808,10 @@ const createButtonProps = computed(() => {
     const { class: overrideClass, ...restOverrides } = overrideValue;
     return {
         ...restOverrides,
-        class: [
-            'mobile-nav-item mobile-nav-create group flex flex-1 min-w-0 flex-col items-center justify-center gap-[3px] rounded-[var(--md-border-radius-small,var(--md-border-radius))] px-1 py-1.5 min-h-[54px] text-[var(--md-on-surface-variant)] hover:text-[var(--md-on-surface)] transition-colors duration-[var(--app-motion-duration-fast,150ms)] ease-[var(--app-motion-easing-standard,ease)] cursor-pointer focus-visible:outline-[length:var(--app-focus-ring-width,2px)] focus-visible:outline-[color:var(--md-focus-ring,var(--md-primary))] focus-visible:outline-offset-[var(--app-focus-ring-offset,2px)]',
-            overrideClass,
-        ],
+        class: mergeOverrideClasses(
+            'mobile-nav-item mobile-nav-create group flex flex-1 min-w-0 flex-col items-center justify-center gap-[3px] rounded-[var(--md-border-radius-small,var(--md-border-radius))] px-1 py-1.5 min-h-[var(--app-nav-item-height,54px)] text-[var(--md-on-surface-variant)] hover:text-[var(--md-on-surface)] transition-colors duration-[var(--app-motion-duration-fast,150ms)] ease-[var(--app-motion-easing-standard,ease)] cursor-pointer focus-visible:outline-[length:var(--app-focus-ring-width,2px)] focus-visible:outline-[color:var(--md-focus-ring,var(--md-primary))] focus-visible:outline-offset-[var(--app-focus-ring-offset,2px)]',
+            overrideClass
+        ),
     };
 });
 
@@ -831,7 +830,7 @@ const createItemProps = computed(() => {
     const { class: overrideClass, ...restOverrides } = overrideValue;
     return {
         ...restOverrides,
-        class: [MENU_ITEM_CLASS, overrideClass],
+        class: mergeOverrideClasses(MENU_ITEM_CLASS, overrideClass),
     };
 });
 </script>
@@ -873,19 +872,23 @@ const createItemProps = computed(() => {
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 44px;
-    height: 44px;
-    margin-top: -26px;
+    width: var(--app-fab-size, 44px);
+    height: var(--app-fab-size, 44px);
+    /* Themes whose design system keeps the FAB inside the bar set
+       --app-nav-fab-raise: 0 and --app-nav-fab-shadow: none. */
+    margin-top: var(--app-nav-fab-raise, -26px);
     margin-bottom: 2px;
     flex-shrink: 0;
-    border-radius: 9999px;
+    border-radius: var(--app-fab-radius, var(--app-radius-pill, 9999px));
     border: var(--md-border-width-strong, var(--md-border-width, 2px)) solid
         var(--md-border-color, transparent);
     background: var(--md-primary);
     color: var(--md-on-primary);
-    box-shadow:
+    box-shadow: var(
+        --app-nav-fab-shadow,
         0 4px 12px color-mix(in srgb, var(--md-primary) 35%, transparent),
-        0 1px 3px rgb(0 0 0 / 0.15);
+        0 1px 3px rgb(0 0 0 / 0.15)
+    );
     transition:
         transform 120ms ease,
         box-shadow 120ms ease,
@@ -893,8 +896,8 @@ const createItemProps = computed(() => {
 }
 
 .group:hover .mobile-nav-create-fab {
-    filter: brightness(1.06);
-    transform: translateY(-1px);
+    filter: var(--app-nav-fab-hover-filter, brightness(1.06));
+    transform: var(--app-nav-fab-hover-transform, translateY(-1px));
 }
 
 .group:active .mobile-nav-create-fab {

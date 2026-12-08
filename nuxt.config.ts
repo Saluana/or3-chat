@@ -21,14 +21,15 @@ import { resolveDevProviderModule } from './shared/dev/local-providers';
 import { resolveLocalPackageAliases } from './shared/dev/local-packages';
 import { hostEsmFacadeImportMapScript, HOST_ESM_FACADE_IMPORTS } from './shared/plugins/host-esm-facade';
 import { renderOfflineShell } from './shared/config/offline-shell';
-import blankSolarIcons from './app/theme/blank/icon-collection';
 import materialIcons from './app/theme/_shared/material-icon-collection';
-import materialThemeIcons from './app/theme/material/icon-collection';
 import { DEFAULT_ICONS } from './app/config/icon-tokens';
-import cyberpunkIcons from './app/theme/cyberpunk/icons.config';
-import blankIcons from './app/theme/blank/icons.config';
+import { clientBundleIconNames, loadThemeIconSources } from './shared/config/theme-icon-sources';
 
 const env = operator.environment;
+// Source themes register their icon collections and token maps by convention
+// (see shared/config/theme-icon-sources.ts); no per-theme edits are needed here.
+const themeIconSources = await loadThemeIconSources(resolve(__dirname, 'app/theme'));
+const customIconCollections = [materialIcons, ...themeIconSources.collections];
 const runtimeCredentials = resolve(__dirname, 'server/secrets/runtime-environment.mjs');
 
 // The build user may lack search access to custody. Resolve the closest
@@ -381,8 +382,8 @@ export default defineNuxtConfig({
             // Only bundle the iconify collections we actually use
             // (pixelarticons and pixel = retro theme tokens, tabler/lucide/carbon = inline
             // prefixes, heroicons = admin controls, simple-icons = provider brand logos).
-            // Blank's Solar and Material's Symbols subsets are registered as
-            // custom collections below.
+            // Theme-shipped subsets (e.g. Blank's Solar, Material's Symbols)
+            // are discovered from app/theme/*/icon-collection.ts below.
             collections: [
                 'pixelarticons',
                 'pixel',
@@ -393,7 +394,7 @@ export default defineNuxtConfig({
                 'simple-icons',
             ],
         },
-        customCollections: [blankSolarIcons, materialIcons, materialThemeIcons],
+        customCollections: customIconCollections,
         clientBundle: {
             // Custom icons must also work in static builds without an icon API.
             includeCustomCollections: true,
@@ -410,15 +411,13 @@ export default defineNuxtConfig({
             // Theme tokens are resolved at runtime and cannot be discovered by
             // Nuxt Icon's source scan. Bundle the selected glyphs for static and
             // offline use; custom collections are already included above.
-            icons: [...new Set([
+            // Every theme's icons.config.ts is discovered automatically.
+            icons: clientBundleIconNames([
                 // Provider UI lives outside the app source scanned above.
                 ...(isSsrAuthEnabled ? ['lucide:log-in'] : []),
                 ...Object.values(DEFAULT_ICONS),
-                ...Object.values(cyberpunkIcons),
-                ...Object.values(blankIcons),
-            ].filter((icon): icon is string => typeof icon === 'string').map((icon) => icon.startsWith('i-')
-                ? icon.slice(2).replace(/^([^:-]+)-/, '$1:')
-                : icon).filter((icon) => !icon.startsWith('blank-solar:') && !icon.startsWith('or3-material:') && !icon.startsWith('m3-symbols:')))],
+                ...themeIconSources.tokenIcons,
+            ], customIconCollections),
         },
     },
     // Nuxt UI registers this module as a dependency. Keep its resolver local so

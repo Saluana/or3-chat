@@ -197,12 +197,20 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         }
     }
 
-    const cookieTheme = sanitize(
-        readCookie(
-            nuxtApp.ssrContext?.event.node.req.headers.cookie,
-            ACTIVE_THEME_COOKIE
-        )
+    const requestedTheme = readCookie(
+        nuxtApp.ssrContext?.event.node.req.headers.cookie,
+        ACTIVE_THEME_COOKIE
     );
+    const cookieTheme = sanitize(requestedTheme);
+    if (import.meta.dev && requestedTheme && !cookieTheme) {
+        // Usually a theme folder added while the dev server was running
+        // before it was compiled, or a typo in a theme name.
+        console.warn(
+            `[theme] Requested theme "${requestedTheme}" is not registered; rendering "${DEFAULT_THEME}". ` +
+                `Registered themes: ${[...availableThemes].join(', ') || '(none)'}. ` +
+                'Run `bun run theme:validate` or restart the dev server after adding a theme.'
+        );
+    }
 
     // If previous default changed and the cookie theme equals the previous default,
     // prefer the new DEFAULT_THEME (treat as a default migration rather than an explicit user choice).
