@@ -133,13 +133,11 @@ export async function approvedCatalogPage(store: SitePluginPolicyStore, query: U
     const tag = text(query.get('tag'), 64);
     const page = Math.max(1, Math.min(10_000, Number(query.get('page')) || 1));
     const pageSize = Math.max(1, Math.min(48, Number(query.get('pageSize')) || 24));
-    const visible = (await store.list())
-        .filter((record) => record.catalogVisible)
+    const visible = (await store.listVisibleForCatalog())
         .filter((record) => !category || (normalizePluginLibraryCategory(record.approvedRelease.display.category) ?? 'other') === category)
         .filter((record) => !tag || record.approvedRelease.display.tags.includes(tag))
         .filter((record) => !search || [record.pluginId, record.approvedRelease.display.name, record.approvedRelease.display.summary, record.approvedRelease.display.publisherName, ...record.approvedRelease.display.tags]
-            .some((value) => value.toLocaleLowerCase().includes(search)))
-        .sort((a, b) => b.updatedAt - a.updatedAt || a.pluginId.localeCompare(b.pluginId));
+            .some((value) => value.toLocaleLowerCase().includes(search)));
     return {
         total: visible.length,
         page,

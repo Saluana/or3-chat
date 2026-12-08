@@ -1125,7 +1125,7 @@ describe('explicit startup recovery and draft identity', () => {
         const fresh = {...identity, descriptorKey: await createDescriptorKey(identity)};
         const entry = {descriptorStatus: 'ready', descriptor: fresh, loadAllowed: true, hasServerRoutes: false, lifecycleCoverage: 'managed-v2'};
         vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
-            if (url === '/api/plugins/runtime-manifest') return new Response(JSON.stringify({workspaceId: 'ws-1', enabledPluginIds: ['sample.plugin'], runtime: {'sample.plugin': entry}}));
+            if (url === '/api/plugins/runtime-manifest?scope=enabled') return new Response(JSON.stringify({workspaceId: 'ws-1', enabledPluginIds: ['sample.plugin'], runtime: {'sample.plugin': entry}}));
             if (url === '/api/plugins/isolation/activation' && init?.method === 'POST' && first) {
                 first = false;
                 if (failure === 'transport') throw new Error('offline');

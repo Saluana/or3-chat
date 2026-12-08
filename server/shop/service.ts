@@ -1,11 +1,13 @@
 import { createError, type H3Event } from 'h3';
+import { join } from 'node:path';
 import { useRuntimeConfig } from '#imports';
 import type { SessionContext } from '~~/shared/hooks/hook-domain-types';
 import { normalizePluginLibraryCategory } from '~~/shared/plugins/library-categories';
 import { isLiveGrant } from '~~/shared/shop/access';
 import type { ShopLibraryItem, ShopOffer } from '~~/shared/shop/contracts';
 import { pluginGroups } from '~~/shared/shop/storefront';
-import type { ShopAction, ShopItem, ShopPlugin, ShopSetupResult } from '~~/shared/shop/view';
+import type { ShopAction, ShopItem, ShopListing, ShopPlugin, ShopSetupResult } from '~~/shared/shop/view';
+import { EXTENSIONS_BASE_DIR } from '../admin/extensions/paths';
 import { PluginPackageRouteCatalog } from '../admin/plugins/package-route-catalog';
 import { evaluateSelectedPackageRuntimeEligibility, shopRuntimeDecision } from '../admin/plugins/package-runtime-eligibility';
 import { enableApprovedPlugin } from '../admin/plugins/enable-approved-plugin';
@@ -16,8 +18,9 @@ import { getWorkspaceSettingsStore } from '../admin/stores/registry';
 import { can } from '../auth/can';
 import { resolveEntitlements } from '../auth/entitlements/registry';
 import { requireWorkspaceSession } from '../api/workspaces/_helpers';
+import { fileSnapshot } from '../utils/file-snapshot';
 import { forgetShopRecords, grantsFor, libraryFor, offerFor, resolveShopAccess, taxonomyFor } from './access';
-import { ShopStoreError } from './files';
+import { shopPath, ShopStoreError } from './files';
 import { claimPlugin, readLibrary } from './library';
 import { listListings, publicListing } from './listings';
 import { listOffers, readOffer } from './offers';
@@ -57,7 +60,7 @@ function refuse(code: string, statusMessage: string, statusCode = 409, data: obj
 
 function workspaceRuntime(event: H3Event, { userId, workspaceId }: ShopVisitor, enabledPluginIds: string[]) {
     const key = `__or3_shop_workspace_runtime_${JSON.stringify([userId, workspaceId])}`;
-    return (event.context[key] ??= new PluginPackageRouteCatalog().listSelected().then(
+    return (event.context[key] ??= new PluginPackageRouteCatalog().listSelected(enabledPluginIds).then(
         (catalogs) => evaluateSelectedPackageRuntimeEligibility({
             event, workspaceId, enabledPluginIds,
             settingsStore: getWorkspaceSettingsStore(event),
@@ -75,7 +78,8 @@ export async function shopPlugin(event: H3Event, visitor: ShopVisitor, pluginId:
         offerFor(event, pluginId),
         libraryFor(event, userId),
         installedRelease(pluginId),
-        getEnabledPlugins(getWorkspaceSettingsStore(event), workspaceId),
+        (event.context[`__or3_shop_enabled_${workspaceId}`] ??=
+            getEnabledPlugins(getWorkspaceSettingsStore(event), workspaceId)) as Promise<string[]>,
         resolveShopAccess(event, pluginId, userId),
         taxonomyFor(event),
     ]);
@@ -153,19 +157,68 @@ export async function shopPlugin(event: H3Event, visitor: ShopVisitor, pluginId:
     };
 }
 
-/** Listed plugins people can add now. Ones waiting for an admin's review are left out. */
-export async function listedPlugins(event: H3Event, visitor: ShopVisitor): Promise<ShopPlugin[]> {
-    const { offers } = await listOffers();
-    const ready = await Promise.all(offers.filter((offer) => offer.listed).map(async (offer) => {
-        const release = await installedRelease(offer.pluginId);
-        return typeof release === 'string' || paused(offer, release) ? null : offer.pluginId;
-    }));
-    return Promise.all(ready.filter((id) => id !== null).map((id) => shopPlugin(event, visitor, id)));
+export type ShopCatalogItem = ShopListing | Pick<ShopPlugin,
+    'kind' | 'pluginId' | 'name' | 'summary' | 'publisherName' | 'category' | 'tags' | 'listedAt' | 'featured'>;
+
+const catalogSnapshot = fileSnapshot<readonly ShopCatalogItem[]>(30_000);
+
+/** Site-wide listing metadata only. Never cache member rights, actions, or workspace state here. */
+export function listedItems(event: H3Event): Promise<readonly ShopCatalogItem[]> {
+    return catalogSnapshot([
+        shopPath('offers'), shopPath('listings'), shopPath('categories.json'),
+        join(EXTENSIONS_BASE_DIR, '.plugin-admin'), join(EXTENSIONS_BASE_DIR, '.active'),
+    ], async () => {
+        const [{ offers }, { listings }, taxonomy] = await Promise.all([listOffers(), listListings(), taxonomyFor(event)]);
+        const items: ShopCatalogItem[] = listings.filter(({ listed }) => listed).map((listing) => publicListing(listing, taxonomy));
+        const listedOffers = offers.filter(({ listed }) => listed);
+        // Limit cold-start verification I/O instead of opening every package at once.
+        for (let start = 0; start < listedOffers.length; start += 16) {
+            const batch = await Promise.all(listedOffers.slice(start, start + 16).map(async (offer): Promise<ShopCatalogItem | null> => {
+                const release = await installedRelease(offer.pluginId);
+                if (typeof release === 'string' || paused(offer, release)) return null;
+                const { pluginId } = offer;
+                const { name, summary, publisherName, category } = release.approved.display;
+                return {
+                    kind: 'plugin', pluginId, name, summary, publisherName,
+                    ...pluginGroups(taxonomy, pluginId, normalizePluginLibraryCategory(category) ?? 'other'),
+                    listedAt: offer.listedAt ?? offer.updatedAt, featured: offer.featured,
+                };
+            }));
+            for (const item of batch) if (item) items.push(item);
+        }
+        return items.sort((a, b) => a.name.localeCompare(b.name));
+    });
 }
 
-export async function listedItems(event: H3Event, visitor: ShopVisitor): Promise<ShopItem[]> {
-    const [plugins, { listings }, taxonomy] = await Promise.all([listedPlugins(event, visitor), listListings(), taxonomyFor(event)]);
-    return [...plugins, ...listings.filter(({ listed }) => listed).map((listing) => publicListing(listing, taxonomy))];
+/** Personalize only cards being returned, once even if they appear on several shelves. */
+export function catalogItemReader(event: H3Event, visitor: ShopVisitor) {
+    const pending = new Map<string, Promise<ShopPlugin | null>>();
+    // A home view can return many shelves, but should not issue their per-card reads all at once.
+    const lanes = Array.from({ length: 16 }, () => Promise.resolve());
+    let nextLane = 0;
+    const readPlugin = (item: Pick<ShopPlugin, 'pluginId'>): Promise<ShopPlugin | null> => {
+        let plugin = pending.get(item.pluginId);
+        if (!plugin) {
+            const lane = nextLane++ % lanes.length;
+            plugin = lanes[lane]!.then(() => shopPlugin(event, visitor, item.pluginId, 'listing')).catch((error: unknown) => {
+                // An administrator can unlist an item while a browse request is in flight.
+                if (typeof error === 'object' && error !== null && 'statusCode' in error && error.statusCode === 404) return null;
+                throw error;
+            });
+            lanes[lane] = plugin.then(() => undefined, () => undefined);
+            pending.set(item.pluginId, plugin);
+        }
+        return plugin;
+    };
+    return {
+        async items(items: readonly ShopCatalogItem[]): Promise<ShopItem[]> {
+            return (await Promise.all(items.map((item) => item.kind === 'plugin' ? readPlugin(item) : item)))
+                .filter((item): item is ShopItem => item !== null);
+        },
+        async plugins(items: readonly Pick<ShopPlugin, 'pluginId'>[]): Promise<ShopPlugin[]> {
+            return (await Promise.all(items.map(readPlugin))).filter((item): item is ShopPlugin => item !== null);
+        },
+    };
 }
 
 /** Claims and kept plugins, including unlisted ones, whether or not the Shop is open. */

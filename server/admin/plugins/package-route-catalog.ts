@@ -146,10 +146,15 @@ export class PluginPackageRouteCatalog {
         });
     }
 
-    async listSelected(): Promise<readonly SelectedPackageRouteCatalog[]> {
+    async listSelected(onlyPluginIds?: readonly string[]): Promise<readonly SelectedPackageRouteCatalog[]> {
+        if (onlyPluginIds?.length === 0) return Object.freeze([]);
+        const only = onlyPluginIds && new Set(onlyPluginIds);
         const pluginIds = await this.pointers.listPluginIds();
+        // Intersect regular filenames before opening pointers. A missing
+        // pointer must not shadow an enabled legacy plugin of the same name.
+        const selectedIds = only ? pluginIds.filter((id) => only.has(id)) : pluginIds;
         return Object.freeze(
-            await Promise.all(pluginIds.map((pluginId) => this.readSelected(pluginId)))
+            await Promise.all(selectedIds.map((pluginId) => this.readSelected(pluginId)))
         );
     }
 }

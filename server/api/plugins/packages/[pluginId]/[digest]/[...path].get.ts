@@ -97,7 +97,7 @@ export default defineEventHandler(async (event) => {
                     workspaceId,
                     settingsStore,
                     enabledPluginIds: enabled,
-                    selectedPackages: (await catalog.listSelected()).filter(
+                    selectedPackages: (await catalog.listSelected(enabled)).filter(
                         (entry): entry is Extract<typeof entry, { status: 'ready' }> =>
                             entry.status === 'ready'
                     ),

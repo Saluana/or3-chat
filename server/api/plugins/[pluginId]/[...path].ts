@@ -253,10 +253,8 @@ export default defineEventHandler(async (event) => {
     }
     const workspaceId = session.workspace?.id;
     const settingsStore = getWorkspaceSettingsStore(event);
-    if (
-        !workspaceId ||
-        !(await getEnabledPlugins(settingsStore, workspaceId)).includes(pluginId)
-    ) {
+    const enabled = workspaceId ? await getEnabledPlugins(settingsStore, workspaceId) : [];
+    if (!workspaceId || !enabled.includes(pluginId)) {
         throw createError({ statusCode: 404, statusMessage: 'Plugin not found' });
     }
 
@@ -264,7 +262,8 @@ export default defineEventHandler(async (event) => {
         event,
         workspaceId,
         settingsStore,
-        selectedPackages: (await packageRouteCatalog.listSelected()).filter(
+        enabledPluginIds: enabled,
+        selectedPackages: (await packageRouteCatalog.listSelected(enabled)).filter(
             (catalog): catalog is Extract<typeof catalog, { status: 'ready' }> =>
                 catalog.status === 'ready'
         ),
