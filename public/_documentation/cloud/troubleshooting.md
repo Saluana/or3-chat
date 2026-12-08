@@ -151,6 +151,8 @@ Sync error warnings are the only sync-related notification type, and they are:
 - Slow network connections
 - First-time sync on new device
 
+During first sync or full recovery, the workspace shows a status after one second. The bottom border fills as records arrive when the provider supplies a consistent snapshot total. Otherwise it animates while the total is unknown. Dismissing a paused notice leaves sync running when the connection returns.
+
 **Monitor Progress:**
 ```typescript
 hooks.addAction('sync.bootstrap:action:progress', (data) => {
@@ -163,7 +165,6 @@ hooks.addAction('sync.bootstrap:action:complete', (data) => {
 ```
 
 **Solutions:**
-- Add a loading indicator during bootstrap
 - Consider pagination for large workspaces
 - Check network speed
 

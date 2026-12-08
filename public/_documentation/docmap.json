@@ -736,7 +736,7 @@
                     "category": "Operations",
                     "categoryOrder": 3,
                     "order": 15,
-                    "summary": "Diagnose Cloud authentication, sync, storage, and notifications, including redacted public health codes and administrative provider diagnostics."
+                    "summary": "Diagnose Cloud authentication, first-sync progress, storage, and notifications, including redacted public health codes and administrative provider diagnostics."
                 },
                 {
                     "name": "waitlist.md",
