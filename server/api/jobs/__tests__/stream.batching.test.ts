@@ -101,6 +101,8 @@ describe('fresh authorization of bounded, ordered SSE batches', () => {
             ],
         });
         vi.setSystemTime(0);
+        // These fake-clock scenarios schedule revocation and live updates relative to the first poll.
+        vi.spyOn(Math, 'random').mockReturnValue(0.5);
         for (const name of [
             'defineEventHandler',
             'getRouterParam',
