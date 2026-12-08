@@ -31,6 +31,7 @@ import { errorDiagnostics, presentError, type ErrorMetadata } from '~~/shared/er
  * @see shared/sync/circuit-breaker for circuit breaker implementation
  * @see shared/sync/sanitize for payload sanitization
  */
+import type { Transaction } from 'dexie';
 import type { Or3DB, SyncQuarantineRow } from '~/db/client';
 import type { SyncProvider, SyncScope, PendingOp, PushWinner } from '~~/shared/sync/types';
 import { observeSyncAction } from './sync-observers';
@@ -62,6 +63,7 @@ const MAX_AUTH_RETRY_DELAY_MS = 60_000;
 
 /** Default flush interval */
 const DEFAULT_FLUSH_INTERVAL_MS = 1000;
+const COMMITTED_OUTBOX_WAKE_MS = 40;
 
 /** Default max batch size */
 const DEFAULT_MAX_BATCH_SIZE = 50;
@@ -245,6 +247,9 @@ export class OutboxManager {
     private circuitBreakerKey: string;
 
     private flushTimeout: ReturnType<typeof setTimeout> | null = null;
+    private idleFlushDueAt: number | undefined;
+    private lastPushAt = -Infinity;
+    private unsubscribeCommittedWrites: (() => void) | undefined;
     private flushOwner: symbol | null = null;
     private pushAbortController: AbortController | null = null;
     private isRunning = false;
@@ -285,6 +290,7 @@ export class OutboxManager {
         this.needsSyncingRecovery = true;
         this.providerRateLimitedUntil = 0;
         this.authFailures = 0;
+        if (this.provider.mode === 'gateway') this.observeCommittedWrites(generation);
         this.scheduleNextFlush(0, generation);
     }
 
@@ -294,6 +300,9 @@ export class OutboxManager {
     stop(): void {
         this.lifecycleGeneration++;
         this.isRunning = false;
+        this.unsubscribeCommittedWrites?.();
+        this.unsubscribeCommittedWrites = undefined;
+        this.idleFlushDueAt = undefined;
         this.pushAbortController?.abort(new Error('Sync push stopped'));
         if (this.flushTimeout) {
             clearTimeout(this.flushTimeout);
@@ -301,11 +310,43 @@ export class OutboxManager {
         }
     }
 
-    private scheduleNextFlush(delay: number, generation: number): void {
+    private observeCommittedWrites(generation: number): void {
+        const pending = this.db.pending_ops;
+        const observed = new WeakSet<Transaction>();
+        const onCreate = (_key: unknown, row: PendingOp, transaction: Transaction): void => {
+            if (row.status !== 'pending' || getReadyAt(row) > Date.now() || observed.has(transaction)) return;
+            observed.add(transaction);
+            transaction.on('complete', () => this.expediteIdleFlush(generation));
+        };
+        pending.hook('creating', onCreate);
+        this.unsubscribeCommittedWrites = () => pending.hook('creating').unsubscribe(onCreate);
+    }
+
+    private expediteIdleFlush(generation: number): void {
+        const now = performance.now();
+        // The first edit after a pause goes out at once. Steady small writes,
+        // or edits made while pushes are refused, keep the heartbeat's pace so
+        // they cannot exhaust the server's rate limit or outrun auth backoff.
+        const wakeAt = Math.max(now + COMMITTED_OUTBOX_WAKE_MS, this.lastPushAt + this.config.flushIntervalMs);
+        if (!this.isRunning || generation !== this.lifecycleGeneration ||
+            !this.flushTimeout || this.flushOwner || this.idleFlushDueAt === undefined ||
+            this.idleFlushDueAt <= wakeAt ||
+            (typeof navigator !== 'undefined' && navigator.onLine === false) ||
+            Date.now() < this.providerRateLimitedUntil) return;
+        // Only advance an idle heartbeat. Subsequent commits share this wake;
+        // the ordinary flush still owns eligibility, claims, retries and ACKs.
+        clearTimeout(this.flushTimeout);
+        this.flushTimeout = null;
+        this.scheduleNextFlush(wakeAt - now, generation);
+    }
+
+    private scheduleNextFlush(delay: number, generation: number, idle = false): void {
         if (!this.isRunning || generation !== this.lifecycleGeneration || this.flushTimeout) return;
 
+        this.idleFlushDueAt = idle ? performance.now() + delay : undefined;
         this.flushTimeout = setTimeout(async () => {
             this.flushTimeout = null;
+            this.idleFlushDueAt = undefined;
             if (!this.isRunning || generation !== this.lifecycleGeneration) return;
 
             let didWork = false;
@@ -317,7 +358,7 @@ export class OutboxManager {
 
             // If work was found, retry quickly, otherwise behave like a heartbeat
             const nextDelay = didWork ? 100 : this.config.flushIntervalMs;
-            this.scheduleNextFlush(nextDelay, generation);
+            this.scheduleNextFlush(nextDelay, generation, !didWork);
         }, delay);
     }
 
@@ -448,6 +489,7 @@ export class OutboxManager {
             controller.signal.addEventListener('abort', cancelProbe, { once: true });
             if (controller.signal.aborted) probe.cancel();
             let probeSettled = false;
+            this.lastPushAt = performance.now();
 
             try {
                 const outcome = await this.pushBatchWithSplit(
