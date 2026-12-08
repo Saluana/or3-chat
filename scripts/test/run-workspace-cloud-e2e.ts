@@ -15,6 +15,22 @@ const billing = process.argv.includes('--billing');
 const grepIndex = process.argv.indexOf('--grep');
 const grep = grepIndex < 0 ? null : process.argv[grepIndex + 1];
 if (grepIndex >= 0 && !grep) throw new Error('--grep requires a Playwright test pattern.');
+// The real Basic Auth limiter counts all browser fixtures under one loopback
+// address. Keep it enabled and give the registration-heavy cases a separate
+// real server/database instead of sharing the main group's fixture state.
+const sharingCases = 'owner-paid sharing|Free Local Connectors';
+const otherBillingCases = `^(?!.*(?:${sharingCases}))`;
+if (billing && !grep && !process.argv.some(arg => ['--build', '--watch', '--stripe-env'].includes(arg))) {
+    let code = 0;
+    for (const pattern of [otherBillingCases, sharingCases]) {
+        const child = Bun.spawn([...process.argv, '--grep', pattern], {
+            cwd: sourceRoot, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit',
+        });
+        const result = await child.exited;
+        if (result) code = result;
+    }
+    process.exit(code);
+}
 const stripeEnvIndex = process.argv.indexOf('--stripe-env');
 const stripeEnv = stripeEnvIndex < 0 ? null : parseEnv(await readFile(resolve(process.argv[stripeEnvIndex + 1] || ''), 'utf8'));
 if (stripeEnv && (!billing ||
@@ -169,7 +185,9 @@ export function applyTemplate(...args: Parameters<typeof apply>) {
     bucket = undefined;
     await bucketToRemove?.cleanup();
     await removeOverlay();
-    await writeFile(join(output, 'profile.json'), JSON.stringify({
+    const profileFileName = billing && grep === otherBillingCases ? 'profile-main.json'
+        : billing && grep === sharingCases ? 'profile-sharing.json' : 'profile.json';
+    await writeFile(join(output, profileFileName), JSON.stringify({
         profile: `Basic Auth + ${convex ? 'Convex' : 'native SQLite'} + ${storageProvider} storage`,
         sourceRoot, providers, port,
         temporaryDataRemoved: true, s3Prefix, s3CleanupComplete: s3Prefix ? true : undefined, exitCode: process.exitCode,
