@@ -2,11 +2,11 @@
     <UAlert v-if="loadError" role="alert" color="error" variant="soft" title="Could not load the storefront" :description="loadError">
         <template #actions><UButton color="neutral" variant="outline" :loading="loading" @click="load">Try again</UButton></template>
     </UAlert>
-    <p v-else-if="!draft || !taxonomy" role="status" class="text-sm text-[var(--md-on-surface-variant)]">Loading the storefront…</p>
-    <div v-else class="grid min-w-0 items-start gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+    <p v-else-if="!draft || !taxonomy" role="status" class="or3-loading-delay text-sm text-[var(--md-on-surface-variant)]">Loading…</p>
+    <div v-else class="or3-new-content grid min-w-0 items-start gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <form class="min-w-0 space-y-4" @submit.prevent="submit">
             <p v-if="!shopOpen" class="text-sm text-[var(--md-on-surface-variant)]">The Shop is closed, so nobody sees this yet. Open it in <ULink to="/admin/features" class="underline">Features</ULink>.</p>
-            <p v-else-if="!saved" class="text-sm text-[var(--md-on-surface-variant)]">This is a starting point. People see the standard Shop until you save.</p>
+            <p v-else-if="!saved" class="text-sm text-[var(--md-on-surface-variant)]">Here is a layout to start from. People see the standard Shop until you save.</p>
 
             <SortableList
                 v-if="draft.sections.length"
@@ -50,15 +50,15 @@
             <UAlert v-if="failure" role="alert" color="error" variant="soft" title="Not saved" :description="failure.message">
                 <template v-if="failure.conflict" #actions><UButton color="neutral" variant="outline" @click="reload">Load the latest version</UButton></template>
             </UAlert>
-            <p ref="status" role="status" tabindex="-1" class="text-sm font-medium outline-none empty:hidden">{{ result }}</p>
-            <div class="flex flex-wrap justify-end gap-3 border-t border-[var(--md-outline-variant)] pt-4">
+            <div class="flex flex-wrap items-center justify-end gap-3 border-t border-[var(--md-outline-variant)] pt-4">
+                <p ref="status" role="status" tabindex="-1" class="me-auto min-w-0 flex-1 text-sm font-medium outline-none"><span v-if="result" :key="result" class="or3-new-content block">{{ result }}</span></p>
                 <UButton v-if="dirty" color="neutral" variant="outline" :disabled="saving" @click="discardChanges">Discard changes</UButton>
                 <UButton type="submit" color="neutral" :loading="saving" :disabled="saving || (saved && !dirty)">Save changes</UButton>
             </div>
         </form>
 
         <section class="flex min-w-0 flex-col overflow-hidden rounded-[var(--md-border-radius)] border border-[var(--md-outline-variant)] bg-[var(--md-surface)] lg:sticky lg:top-4 lg:max-h-[calc(100dvh-6rem)]" aria-label="Shop preview">
-            <h2 class="shrink-0 bg-[var(--md-surface-container)] px-4 py-3 font-semibold">Shop preview</h2>
+            <h2 class="shrink-0 bg-[var(--md-surface-container)] px-4 py-3 font-semibold">Preview</h2>
             <div class="preview scrollbars min-h-0 overflow-y-auto p-4">
                 <div class="flex flex-col gap-5">
                     <template v-if="shown.length">
@@ -67,7 +67,6 @@
                             <UButton v-for="id in ['' as const, ...kinds]" :key="id" color="neutral" :variant="kind === id ? 'solid' : 'outline'" :aria-pressed="kind === id" @click="chooseKind(id)">{{ id ? SHOP_KIND_LABELS[id].many : 'Everything' }}</UButton>
                         </div>
                         <div v-if="categories.length" class="flex flex-wrap items-center gap-2" role="group" aria-label="Categories">
-                            <span aria-hidden="true" class="mr-1 text-sm text-(--ui-text-muted)">Categories</span>
                             <UButton
                                 v-for="{ id, name } in [{ id: '', name: 'All' }, ...categories]"
                                 :key="id"
@@ -81,8 +80,8 @@
                             </UButton>
                         </div>
                     </template>
-                    <ShopStorefront v-if="!filtering" :front="front" :highlighted-id="highlightedId" preview />
-                    <section v-if="matches.length" :aria-label="filtering ? 'Results' : `All ${noun}`" :class="{ 'mt-3': !filtering }">
+                    <ShopStorefront v-if="!filtering" :front="front" :highlighted-id="highlightedId" preview class="or3-new-content" />
+                    <section v-if="matches.length" :key="`${kind}:${category}:${filtering}`" class="or3-new-content" :aria-label="filtering ? 'Results' : `All ${noun}`" :class="{ 'mt-3': !filtering }">
                         <h3 class="mb-3 text-lg font-semibold">{{ category ? categories.find(({ id }) => id === category)?.name : filtering ? kind && !search.trim() ? SHOP_KIND_LABELS[kind].many : 'Results' : `All ${noun}` }}</h3>
                         <ul class="preview-grid">
                             <li v-for="plugin in matches.slice(0, limit)" :key="plugin.pluginId">
@@ -202,13 +201,13 @@ async function submit() {
     const unfinished = draft.value!.sections.find((section) =>
         section.kind === 'banner' && section.destination && !ShopBannerDestinationSchema.safeParse(section.destination).success);
     if (unfinished) {
-        failure.value = { message: `Finish the link for “${sectionLabel(unfinished)}”, or set it to None.`, conflict: false };
+        failure.value = { message: `Finish the link for “${sectionLabel(unfinished)}”, or set it to open nothing.`, conflict: false };
         openSection.value = unfinished.id;
         return focusSection(unfinished.id, '[data-banner-destination] :is(input, button)');
     }
     if (!(await save())) return;
     saved.value = true;
-    result.value = shopOpen.value ? 'Saved. People see this in the Shop now.' : 'Saved. People see this when the Shop opens.';
+    result.value = shopOpen.value ? 'Saved. People see it now.' : 'Saved. People see it when the Shop opens.';
 }
 async function discardChanges() {
     if (!(await discard())) return;

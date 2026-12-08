@@ -8,14 +8,14 @@
         @update:open="(value: boolean) => { if (!saving) emit('update:open', value); }"
         @after:leave="emit('closed')"
     >
-        <div v-if="preview !== null" ref="impact" tabindex="-1" class="space-y-3 outline-none" data-testid="shop-offer-impact">
+        <div v-if="preview !== null" ref="impact" tabindex="-1" class="or3-new-content space-y-3 outline-none" data-testid="shop-offer-impact">
             <p class="text-lg font-medium">{{ keeps(preview, 'About ') }}</p>
             <p class="text-sm">This covers everyone who can use it now in a workspace, even if they never opened it, and everyone who already added it. Each person is counted once, and it stays theirs.</p>
             <p class="text-sm"><strong>New users will need the plan.</strong> A current trial counts.</p>
             <p class="text-sm opacity-70">The list is fixed when you confirm, so the final number can differ if people join or leave before then.</p>
         </div>
 
-        <div v-else class="space-y-6">
+        <div v-else class="or3-new-content space-y-6">
             <div class="space-y-2">
                 <URadioGroup v-model="terms" legend="Who can use it" :items="termItems" :disabled="saving" color="neutral" variant="card" />
                 <UAlert v-for="warning in dependencyWarnings(plugin, terms, plugins)" :key="warning" color="warning" variant="soft" title="Required plugin" :description="warning" />
@@ -23,22 +23,17 @@
 
             <section aria-labelledby="shop-review-permissions">
                 <h3 id="shop-review-permissions" class="text-sm font-medium">Permissions</h3>
-                <p v-if="!plugin.release?.permissions.length" class="mt-1 text-sm opacity-70">This plugin asks for no permissions.</p>
-                <template v-else>
-                    <p class="mt-1 text-sm opacity-70">Listing it approves these for every workspace that adds it.</p>
-                    <ul class="mt-2 list-disc space-y-1 ps-5 text-sm break-words">
-                        <li v-for="grant in plugin.release.permissions" :key="grant">{{ describePluginGrant(grant) }}</li>
-                    </ul>
-                </template>
+                <p v-if="plugin.release?.permissions.length" class="mt-1 mb-3 text-sm opacity-70">Every workspace that adds it allows these.</p>
+                <ShopPermissions :permissions="plugin.release?.permissions ?? []" />
             </section>
 
             <section aria-labelledby="shop-review-license" class="space-y-3">
                 <div>
                     <h3 id="shop-review-license" class="text-sm font-medium">License</h3>
-                    <p class="mt-1 text-sm break-words">Version {{ plugin.release?.version }} declares <code>{{ license?.expression ?? plugin.release?.license.expression }}</code></p>
+                    <p class="mt-1 text-sm break-words">{{ license?.expression ?? plugin.release?.license.expression }}, version {{ plugin.release?.version }}</p>
                     <p v-if="plugin.offer?.review === 'license'" class="mt-1 text-sm">This differs from the license you reviewed before.</p>
                 </div>
-                <p v-if="licenseLoading" role="status" class="text-sm opacity-70">Loading the license text…</p>
+                <p v-if="licenseLoading" role="status" class="or3-loading-delay text-sm opacity-70">Loading the license text…</p>
                 <UAlert v-else-if="!license && !failure?.stale" role="alert" color="error" variant="soft" title="Could not load the license text" description="You need to be able to read it before listing the plugin.">
                     <template #actions><UButton color="neutral" variant="outline" @click="loadLicense">Try again</UButton></template>
                 </UAlert>
@@ -67,8 +62,8 @@
 <script setup lang="ts">
 import type { AdminShopPlugin } from '~~/server/api/admin/shop/offers/index.get';
 import type { ShopOffer, ShopTerms } from '~~/shared/shop/contracts';
-import { describePluginGrant } from '~~/shared/plugins/grant-description';
 import { chargeRule, licenseAlternatives } from '~~/shared/shop/license';
+import ShopPermissions from '~/components/shop/ShopPermissions.vue';
 import AppModal from '~/components/ui/AppModal.vue';
 import { ADMIN_HEADERS } from '~/composables/admin/useAdminExtensions';
 import { dependencyWarnings, shopOfferError } from '~/utils/admin/shop-offers';

@@ -24,8 +24,8 @@ watch(() => selected.value.pluginId, async (id) => {
 <template>
     <section aria-label="Featured" data-testid="shop-featured">
         <article class="shop-hero">
-            <ShopArtwork :plugin="selected" :image="artwork[selected.pluginId]" class="shop-hero-art" />
-            <div class="shop-hero-copy">
+            <ShopArtwork :key="`${selected.pluginId}:${artwork[selected.pluginId]}`" :plugin="selected" :image="artwork[selected.pluginId]" class="or3-new-content shop-hero-art" />
+            <div :key="selected.pluginId" class="or3-new-content shop-hero-copy">
                 <h3 class="text-2xl font-semibold leading-tight wrap-anywhere">{{ selected.name }}</h3>
                 <p class="text-sm text-(--ui-text-muted)">{{ selected.publisherName }}</p>
                 <p class="mt-2 line-clamp-3 max-w-[45ch]">{{ selected.summary }}</p>
@@ -85,6 +85,7 @@ watch(() => selected.value.pluginId, async (id) => {
     border: 1px solid var(--ui-border);
     border-radius: var(--md-border-radius);
     cursor: pointer;
+    transition: border-color var(--app-motion-duration-fast, 100ms), box-shadow var(--app-motion-duration-fast, 100ms);
 }
 
 .shop-hero-pick[aria-pressed='true'] {

@@ -2,6 +2,9 @@
     <section class="space-y-4" :aria-label="`${labels.many} in the Shop`">
         <div class="flex flex-wrap items-center justify-between gap-3">
             <UInput v-model="search" type="search" icon="i-lucide-search" :placeholder="`Search ${many}`" :aria-label="`Search ${many}`" maxlength="80" class="w-full sm:w-80" />
+            <p role="status" class="order-last w-full min-w-0 text-sm font-medium empty:hidden sm:order-none sm:w-auto sm:flex-1">
+                <span v-if="result" :key="result" class="or3-new-content block">{{ result }} <ULink v-if="offerShelf" to="/admin/shop" class="underline">Put it on a shelf</ULink></span>
+            </p>
             <UButton ref="addButton" color="neutral" icon="i-lucide-plus" :disabled="!taxonomy" @click="edit(null)">Add {{ one }}</UButton>
         </div>
 
@@ -10,12 +13,9 @@
         </UAlert>
         <UAlert v-if="changeError" role="alert" color="error" variant="soft" title="Nothing was changed" :description="changeError" />
         <UAlert v-for="id in damaged" :key="id" role="alert" color="warning" variant="soft" :title="`A saved ${one} is damaged`" :description="`It is not shown in the Shop. Restore shop/listings/${id}.json in the admin data folder from a backup.`" />
-        <p role="status" class="text-sm font-medium empty:hidden">
-            <template v-if="result">{{ result }} <ULink v-if="offerShelf" to="/admin/shop" class="underline">Put it on a shelf</ULink></template>
-        </p>
 
-        <p v-if="!shop && loading" role="status" class="text-sm text-[var(--md-on-surface-variant)]">Loading {{ many }}…</p>
-        <template v-if="shop">
+        <p v-if="!shop && loading" role="status" class="or3-loading-delay text-sm text-[var(--md-on-surface-variant)]">Loading…</p>
+        <div v-if="shop" class="or3-new-content space-y-4">
             <p v-if="!shop.shopOpen" class="text-sm text-[var(--md-on-surface-variant)]">The Shop is closed. You can prepare it now and open it in <ULink to="/admin/features" class="underline">Features</ULink>.</p>
             <div v-if="!items.length" class="rounded-[var(--md-border-radius)] border border-[var(--md-outline-variant)] p-6 text-center">
                 <p class="font-medium">No {{ many }} yet</p>
@@ -48,7 +48,7 @@
                     </UDropdownMenu>
                 </li>
             </ul>
-        </template>
+        </div>
 
         <ShopListingEditor
             v-if="editing && taxonomy"

@@ -10,43 +10,48 @@
                     <UBadge v-if="unavailable" size="sm" color="warning" variant="soft">Link unavailable</UBadge>
                 </span>
             </span>
-            <UIcon :name="open ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'" class="size-5 shrink-0 text-[var(--md-on-surface-variant)]" aria-hidden="true" />
+            <UIcon name="i-lucide-chevron-down" class="size-5 shrink-0 text-[var(--md-on-surface-variant)] transition-transform duration-200" :class="{ 'rotate-180': open }" aria-hidden="true" />
         </button>
 
-        <div v-if="open" data-sort-body class="mt-3 space-y-4 pe-2 pb-2">
-            <UFormField label="Headline"><UInput v-model="banner.headline" maxlength="80" class="w-full" /></UFormField>
-            <fieldset>
-                <legend class="mb-2 text-sm font-medium">Image</legend>
-                <div class="grid grid-cols-2 gap-2">
-                    <label v-for="{ id, label } in SHOP_BANNER_ARTWORKS" :key="id" class="banner-choice">
-                        <input type="radio" :name="`shop-banner-artwork-${banner.id}`" :value="id" :checked="!banner.image && banner.artwork === id" class="sr-only" @change="choosePreset(id)">
-                        <ShopBanner :artwork="id" class="banner-thumbnail" />
-                        <span class="flex items-center gap-1.5 px-2 py-1.5 text-sm">
-                            <UIcon v-if="!banner.image && banner.artwork === id" name="i-lucide-check" class="size-4" aria-hidden="true" />{{ label }}
-                        </span>
-                    </label>
-                </div>
-                <BannerImageInput v-model="banner" />
-            </fieldset>
-            <UFormField label="Banner link">
-                <USelect :model-value="banner.destination?.kind ?? 'none'" :items="linkKinds" class="w-full" @update:model-value="changeLink" />
-            </UFormField>
-            <div v-if="banner.destination" data-banner-destination class="space-y-2">
-                <template v-if="banner.destination.kind === 'plugin'">
-                    <UFormField label="Shop item">
-                        <USelectMenu v-model="banner.destination.pluginId" :items="pluginItems" value-key="value" placeholder="Choose an item" class="w-full ring-0" />
+        <!-- `appear` opens a section that was just added. -->
+        <Transition name="or3-disclosure" appear @before-leave="makeLeavingInert">
+            <div v-if="open" data-sort-body class="or3-disclosure">
+                <div class="space-y-4 ps-1 pt-3 pe-2 pb-2">
+                    <UFormField label="Headline"><UInput v-model="banner.headline" maxlength="80" class="w-full" /></UFormField>
+                    <fieldset>
+                        <legend class="mb-2 text-sm font-medium">Image</legend>
+                        <div class="grid grid-cols-2 gap-2">
+                            <label v-for="{ id, label } in SHOP_BANNER_ARTWORKS" :key="id" class="banner-choice">
+                                <input type="radio" :name="`shop-banner-artwork-${banner.id}`" :value="id" :checked="!banner.image && banner.artwork === id" class="sr-only" @change="choosePreset(id)">
+                                <ShopBanner :artwork="id" class="banner-thumbnail" />
+                                <span class="flex items-center gap-1.5 px-2 py-1.5 text-sm">
+                                    <UIcon v-if="!banner.image && banner.artwork === id" name="i-lucide-check" class="size-4" aria-hidden="true" />{{ label }}
+                                </span>
+                            </label>
+                        </div>
+                        <BannerImageInput v-model="banner" />
+                    </fieldset>
+                    <UFormField label="Opens when clicked">
+                        <USelect :model-value="banner.destination?.kind ?? 'none'" :items="linkKinds" class="w-full" @update:model-value="changeLink" />
                     </UFormField>
-                    <p v-if="unavailable" role="status" class="text-sm text-[var(--md-on-surface-variant)]">{{ linkedPlugin?.name ?? banner.destination.pluginId }} is not shown in the Shop, so this banner has no link. Choose another item, or show this one in the Shop again.</p>
-                </template>
-                <UFormField v-else label="URL" help="Opens in a new tab." :error="urlChecked && !validLink ? 'Enter a full web address that starts with https:// or http://.' : undefined">
-                    <UInput v-model="linkUrl" inputmode="url" autocomplete="off" maxlength="2048" placeholder="https://example.com" class="w-full" @blur="urlChecked = true" />
-                </UFormField>
+                    <div v-if="banner.destination" data-banner-destination class="space-y-2">
+                        <template v-if="banner.destination.kind === 'plugin'">
+                            <UFormField label="Shop item">
+                                <USelectMenu v-model="banner.destination.pluginId" :items="pluginItems" value-key="value" placeholder="Choose an item" class="w-full ring-default" />
+                            </UFormField>
+                            <p v-if="unavailable" role="status" class="text-sm text-[var(--md-on-surface-variant)]">{{ linkedPlugin?.name ?? banner.destination.pluginId }} is not shown in the Shop, so this banner has no link. Choose another item, or show this one in the Shop again.</p>
+                        </template>
+                        <UFormField v-else label="Web address" help="Opens in a new tab." :error="urlChecked && !validLink ? 'Enter a full web address that starts with https:// or http://.' : undefined">
+                            <UInput v-model="linkUrl" inputmode="url" autocomplete="off" maxlength="2048" placeholder="https://example.com" class="w-full" @blur="urlChecked = true" />
+                        </UFormField>
+                    </div>
+                    <div class="flex flex-wrap items-center justify-between gap-3">
+                        <USwitch v-model="banner.visible" label="Show this banner" />
+                        <UButton color="error" variant="ghost" @click="$emit('remove')">Remove banner</UButton>
+                    </div>
+                </div>
             </div>
-            <div class="flex flex-wrap items-center justify-between gap-3">
-                <USwitch v-model="banner.visible" label="Show this banner" />
-                <UButton color="error" variant="ghost" @click="$emit('remove')">Remove banner</UButton>
-            </div>
-        </div>
+        </Transition>
     </div>
 </template>
 
@@ -56,6 +61,7 @@ import { SHOP_BANNER_ARTWORKS, ShopBannerDestinationSchema, type ShopBannerArtwo
 import BannerImageInput from '~/components/admin/shop/BannerImageInput.vue';
 import ShopBanner from '~/components/shop/ShopBanner.vue';
 import type { PreviewPlugin } from '~/utils/admin/shop-offers';
+import { makeLeavingInert } from '~/utils/motion';
 
 const banner = defineModel<ShopBannerSection>({ required: true });
 const open = defineModel<boolean>('open', { required: true });
@@ -78,9 +84,9 @@ const pluginItems = computed(() => [
 ]);
 type LinkKind = 'none' | 'plugin' | 'url';
 const linkKinds = computed<{ value: LinkKind; label: string; disabled?: boolean }[]>(() => [
-    { value: 'none', label: 'None' },
+    { value: 'none', label: 'Nothing' },
     { value: 'plugin', label: 'Shop item', disabled: !pluginItems.value.length },
-    { value: 'url', label: 'Custom URL' },
+    { value: 'url', label: 'Web page' },
 ]);
 
 function changeLink(kind: LinkKind) {

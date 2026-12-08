@@ -3,6 +3,7 @@ import { computed, nextTick, ref, useTemplateRef } from 'vue';
 import { CLOUD_MUTATION_INTENT } from '~~/shared/sync/types';
 import type { ShopPlugin } from '~~/shared/shop/view';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
+import { holdLeavingPosition } from '~/utils/motion';
 import ShopActionButton from './ShopActionButton.vue';
 import ShopArtwork from './ShopArtwork.vue';
 import { shopCostNote, shopError, shopTerms } from './shop-ui';
@@ -42,7 +43,7 @@ async function setHidden(plugin: ShopPlugin, value: boolean): Promise<void> {
 
 <template>
     <div class="flex flex-col gap-4" data-testid="shop-library">
-        <div ref="notice" tabindex="-1" role="status" class="shop-notice empty:hidden">
+        <div ref="notice" tabindex="-1" role="status" class="shop-notice">
             <template v-if="failure">{{ failure }}</template>
             <template v-else-if="lastChange">
                 <span v-if="lastChange.hidden">{{ lastChange.plugin.name }} is hidden from this list. You still have it, and it stays on wherever it’s on.</span>
@@ -56,9 +57,9 @@ async function setHidden(plugin: ShopPlugin, value: boolean): Promise<void> {
             <UButton size="sm" color="neutral" variant="soft" @click="$emit('refresh')">Try again</UButton>
         </div>
 
-        <ul v-if="items.length" class="flex flex-col border-t border-(--ui-border)">
+        <TransitionGroup v-if="items.length" tag="ul" name="or3-reveal" class="relative flex flex-col border-t border-(--ui-border)" @before-leave="holdLeavingPosition">
             <li v-for="plugin in items" :key="plugin.pluginId" class="shop-owned" data-testid="shop-library-item">
-                <ShopArtwork :plugin="plugin" class="size-14 rounded-(--md-border-radius)" />
+                <ShopArtwork :plugin="plugin" tile class="size-14 rounded-2xl" />
                 <div class="min-w-0">
                     <h3 class="font-semibold wrap-anywhere">
                         <button type="button" class="shop-owned-name" :data-shop-plugin="plugin.pluginId" @click="$emit('open', plugin)">{{ plugin.name }}</button>
@@ -75,8 +76,8 @@ async function setHidden(plugin: ShopPlugin, value: boolean): Promise<void> {
                     </UButton>
                 </div>
             </li>
-        </ul>
-        <div v-else-if="complete" class="flex flex-col items-start gap-3 py-8" data-testid="shop-library-empty">
+        </TransitionGroup>
+        <div v-else-if="complete" class="or3-new-content flex flex-col items-start gap-3 py-8" data-testid="shop-library-empty">
             <h3 class="text-lg font-semibold">No plugins here yet</h3>
             <p class="max-w-[55ch] text-(--ui-text-muted)">
                 {{ shopOpen ? 'Plugins you add from the Shop are saved here and follow you to every workspace.' : 'Plugins you own appear here and follow you to every workspace.' }}

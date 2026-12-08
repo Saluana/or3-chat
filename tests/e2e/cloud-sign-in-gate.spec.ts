@@ -330,9 +330,9 @@ test('instance admin controls load without a Chat account or selected workspace'
     expect(inventory.ok()).toBe(true);
     expect((await inventory.json()).workspaceState).toBeNull();
     await page.goto('/admin/plugins');
-    await expect(page.getByRole('button', { name: 'Instance', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Whole site', exact: true })).toBeVisible();
     await expect(page.getByRole('dialog', { name: 'Select a Workspace' })).not.toBeVisible();
-    await expect(page.getByText('Site catalog approvals', { exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Allowed plugins', exact: true })).toBeVisible();
     const historyLoaded = page.waitForResponse(r => new URL(r.url()).pathname === '/api/admin/signup-invites/list');
     await page.goto('/admin/signup-invites');
     await historyLoaded;
@@ -461,10 +461,10 @@ test('registration settings preserve saved and active modes across tabs and relo
     await expect(page.getByRole('heading', { name: 'Registration', exact: true })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Registration', exact: true })).toBeVisible();
     await expect(page.getByRole('tab', { name: 'Settings', exact: true })).toHaveAttribute('aria-selected', 'true');
-    await page.getByRole('radio', { name: 'Open registration', exact: true }).click();
+    await page.getByRole('radio', { name: 'Open registration' }).click();
     await page.getByRole('button', { name: 'Save settings', exact: true }).click();
     await expect(page.getByRole('alert')).toContainText('Unable to save registration settings');
-    await expect(page.getByRole('radio', { name: 'Open registration', exact: true })).toBeChecked();
+    await expect(page.getByRole('radio', { name: 'Open registration' })).toBeChecked();
     failSave = false;
     await page.getByRole('button', { name: 'Save settings', exact: true }).click();
     await expect(page.getByText('Restart required', { exact: true })).toBeVisible();
@@ -479,7 +479,7 @@ test('registration settings preserve saved and active modes across tabs and relo
     await expect(page.getByText('Invites are optional', { exact: true })).toHaveCount(0);
     await page.goBack();
     await expect(page.getByRole('tab', { name: 'Settings', exact: true })).toHaveAttribute('aria-selected', 'true');
-    await expect(page.getByRole('radio', { name: 'Open registration', exact: true })).toBeChecked();
+    await expect(page.getByRole('radio', { name: 'Open registration' })).toBeChecked();
     await page.setViewportSize({ width: 390, height: 844 });
     await saveEvidence(info, 'registration-settings-pending-mobile', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' });
     currentMode = savedMode;
@@ -527,11 +527,11 @@ test('registration settings recover from load failures and explain missing invit
     failLoad = false;
     await page.getByRole('button', { name: 'Try again', exact: true }).click();
     await expect(page.getByText('Invitations need one-time setup', { exact: true })).toBeVisible();
-    await page.getByRole('radio', { name: 'Invite only', exact: true }).click();
+    await page.getByRole('radio', { name: 'Invite only' }).click();
     await expect(page.getByRole('button', { name: 'Save settings', exact: true })).toBeDisabled();
     await expect(page.getByText('Set up invitations before choosing Invite only.', { exact: true })).toBeVisible();
     await expect(page.getByRole('link', { name: 'View invite setup instructions' })).toHaveAttribute('href', '/documentation/cloud/environment-reference#invite-signing-setup');
-    await page.getByRole('radio', { name: 'Registration closed', exact: true }).click();
+    await page.getByRole('radio', { name: 'Registration closed' }).click();
     await expect(page.getByRole('button', { name: 'Save settings', exact: true })).toBeEnabled();
     await saveEvidence(info, 'registration-settings-invitation-setup', { body: await page.screenshot(), contentType: 'image/png' });
 });
@@ -825,7 +825,7 @@ test('plugin workspace target stays explicit while instance controls have no sel
     }
     await page.goto(`/admin/plugins?scope=workspace&workspaceId=${targets[0].id}&plugin=retained-link&rollout=retained-rollout`);
     await expect(page.getByText(targets[0].name, { exact: true })).toBeVisible();
-    await expect(page.getByText('Site catalog approvals', { exact: true })).not.toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Allowed plugins', exact: true })).not.toBeVisible();
     await page.getByRole('button', { name: 'Choose workspace', exact: true }).click();
     const selector = page.getByRole('dialog', { name: 'Select a Workspace' });
     await expect(selector).toBeVisible();
@@ -839,7 +839,7 @@ test('plugin workspace target stays explicit while instance controls have no sel
     expect((await (await page.request.get('/api/auth/session')).json()).session.workspace.id).toBe(chat.workspace.id);
     // Exercise the actual upload control and candidate endpoint with an explicit
     // admin target distinct from Chat. Scope navigation alone missed this flow.
-    await page.getByText('Advanced source plugins and development admission', { exact: true }).click();
+    await page.getByText('For developers: install from source', { exact: true }).click();
     await expect(page.getByRole('button', { name: 'Add from .zip', exact: true })).toBeVisible();
     const pluginId = `scope-upload-${crypto.randomUUID()}`;
     const archive = Buffer.from(zipSync({
@@ -866,9 +866,9 @@ test('plugin workspace target stays explicit while instance controls have no sel
     const workspaceInventory = await (await page.request.get(`/api/admin/plugins-page?workspaceId=${targets[1].id}`)).json();
     expect(workspaceInventory.packagePlugins.find((entry: { pluginId: string }) => entry.pluginId === pluginId).pointer.candidate.packageDigest).toBe(candidate.packageDigest);
     await saveEvidence(info, 'workspace-upload-receipt', { body: JSON.stringify({ workspaceId: targets[1].id, pluginId, candidate }), contentType: 'application/json' });
-    await page.getByRole('button', { name: 'Instance', exact: true }).click();
+    await page.getByRole('button', { name: 'Whole site', exact: true }).click();
     await expect.poll(() => new URL(page.url()).searchParams.get('scope')).toBe('instance');
-    await expect(page.getByText('Site catalog approvals', { exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Allowed plugins', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Choose workspace', exact: true })).not.toBeVisible();
     expect(new URL(page.url()).searchParams.has('workspaceId')).toBe(false);
     const inventory = await page.request.get('/api/admin/plugins-page');

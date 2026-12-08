@@ -22,6 +22,18 @@ export function makeLeavingInert(element: Element): void {
     if (element instanceof HTMLElement) element.inert = true;
 }
 
+/** Keep a departing view in place on screen while its scroller moves to where the next view starts. */
+export function holdLeavingView(element: Element): void {
+    makeLeavingInert(element);
+    if (!(element instanceof HTMLElement)) return;
+    const { top } = element.getBoundingClientRect();
+    // The scroller moves after this update and before the next paint.
+    requestAnimationFrame(() => {
+        const moved = top - element.getBoundingClientRect().top;
+        if (moved) element.style.marginTop = `${moved / ((element as { currentCSSZoom?: number }).currentCSSZoom ?? 1)}px`;
+    });
+}
+
 type Box = Pick<HTMLElement, 'offsetLeft' | 'offsetTop' | 'offsetWidth' | 'offsetHeight'>;
 let siblingBoxes: WeakMap<Element, Box> | null = null;
 

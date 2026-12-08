@@ -129,7 +129,7 @@ onBeforeUnmount(() => { generation++; });
                 <UButton v-else-if="failure.action === 'sign-in'" @click="promptSignIn">Sign in</UButton>
             </div>
 
-            <template v-else-if="shelf">
+            <div v-else-if="shelf" class="or3-new-content flex flex-col gap-5">
                 <header>
                     <h1 class="text-2xl font-semibold wrap-anywhere">{{ shelf.title }}</h1>
                     <p v-if="shelf.subtitle" class="mt-1 text-(--ui-text-muted) wrap-anywhere">{{ shelf.subtitle }}</p>
@@ -140,12 +140,12 @@ onBeforeUnmount(() => { generation++; });
                 </ul>
                 <p v-if="moreFailure" role="alert" class="text-sm">{{ moreFailure }}</p>
                 <UButton v-if="shelf.page * shelf.pageSize < shelf.total" class="self-start" color="neutral" variant="soft" :loading="loadingMore" :disabled="loading" @click="loadMore">Show more</UButton>
-            </template>
+            </div>
 
             <div v-else class="or3-loading-delay flex flex-col gap-5" role="status">
                 <span class="sr-only">Loading…</span>
                 <USkeleton aria-hidden="true" class="h-9 w-56 max-w-full" />
-                <div class="shelf-grid" aria-hidden="true"><USkeleton v-for="index in 8" :key="index" class="h-64 w-full" /></div>
+                <div class="shelf-grid" aria-hidden="true"><USkeleton v-for="index in 8" :key="index" class="h-44 w-full" /></div>
             </div>
         </div>
     </main>

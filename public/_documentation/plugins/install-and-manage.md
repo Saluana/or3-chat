@@ -15,11 +15,11 @@ shared by the instance; whether it is enabled is decided per workspace.
 
 ## Administrator scope
 
-**Admin → Plugins → Instance** loads without selecting a workspace. It contains site catalog approvals, shared package inventory, rollouts/defaults, source installation, rollback, and uninstall. Shared rollback checks every enabled workspace; uninstall disables the package across all workspaces and retains saved data. Both keep their existing exact-package and lifecycle protections.
+**Admin → Plugins → Whole site** loads without selecting a workspace. It contains the allowed plugins, shared package inventory, rollouts/defaults, source installation, rollback, and uninstall. Shared rollback checks every enabled workspace; uninstall disables the package across all workspaces and retains saved data. Both keep their existing exact-package and lifecycle protections.
 
 **Workspace** contains enablement, configuration, permission grants, development admission, and canary/promotion checks for the explicitly selected workspace. Workspace details link directly here. The URL preserves the target and plugin/rollout links; changing the Chat workspace does not change an admin target. A restricted workspace administrator remains limited to their authorized workspace.
 
-For a V2 ZIP or URL upload, a system administrator first opens **Workspace** and chooses the target workspace. Expand **Advanced source plugins and development admission**, then use **Add from .zip** or **Add from URL**. The upload prepares an inactive candidate for that explicit workspace; review permissions, run its canary, and promote it before activation. The source-install setting and V2 package loader must both be enabled. If the upload reports that package loading is disabled, the site administrator must enable `OR3_PLUGIN_MODULE_LOADER_V2_ENABLED` and include the target workspace in any configured module-loader allowlist before retrying. Instance uploads remain available for legacy source plugins, and restricted workspace administrators cannot upload site code.
+For a V2 ZIP or URL upload, a system administrator first opens **One workspace** and chooses the target workspace. Expand **For developers: install from source**, then use **Add from .zip** or **Add from URL**. The upload prepares an inactive candidate for that explicit workspace; review permissions, run its canary, and promote it before activation. The source-install setting and V2 package loader must both be enabled. If the upload reports that package loading is disabled, the site administrator must enable `OR3_PLUGIN_MODULE_LOADER_V2_ENABLED` and include the target workspace in any configured module-loader allowlist before retrying. Whole-site uploads remain available for legacy source plugins, and restricted workspace administrators cannot upload site code.
 
 ## Before installing
 
@@ -55,7 +55,7 @@ an arbitrary download URL. The installation records its progress, so refreshing
 or closing the page does not erase completed work.
 
 An empty Discover list can mean the administrator has not approved any releases
-for the site. In **Admin → Plugins → Instance → Site catalog**, a system administrator
+for the site. In **Admin → Plugins → Whole site → Allowed plugins**, a system administrator
 reviews a signed exact release and chooses **Approve for this site**. Hiding a
 listing blocks new acquisition and enablement; it does not stop workspaces
 already running it. A purchase in Library does not bypass site approval.

@@ -62,11 +62,11 @@
                 <div class="grid gap-5 sm:grid-cols-2">
                     <UFormField label="Category"><USelect v-model="form.categoryId" :items="groupItems(taxonomy.categories)" class="w-full" /></UFormField>
                     <UFormField v-if="taxonomy.tags.length" label="Tags" hint="Optional">
-                        <USelectMenu v-model="form.tagIds" :items="groupItems(taxonomy.tags)" value-key="value" multiple placeholder="Choose tags" class="w-full ring-0" />
+                        <USelectMenu v-model="form.tagIds" :items="groupItems(taxonomy.tags)" value-key="value" multiple placeholder="Choose tags" class="w-full ring-default" />
                     </UFormField>
                 </div>
 
-                <details :open="hasExtras" class="rounded-[var(--md-border-radius)] border border-[var(--md-outline-variant)]">
+                <details :open="hasExtras" class="or3-details rounded-[var(--md-border-radius)] border border-[var(--md-outline-variant)]">
                     <summary class="cursor-pointer px-4 py-3 text-sm font-medium">More details <span class="font-normal text-[var(--md-on-surface-variant)]">(optional)</span></summary>
                     <div class="space-y-5 px-4 pb-4">
                         <UFormField label="About" help="Shown on its page, below the short description.">

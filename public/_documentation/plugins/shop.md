@@ -4,7 +4,7 @@ The Shop is where people find plugins, connectors and prompts for their workspac
 
 Browse cards show the developer’s summary, a one-line price or requirements label, and the workspace status. Open the listing for the developer’s full cost note and Shop terms. For plugins, **Installed** means you can open the plugin in this workspace, and **Added** means it is in My plugins and can be turned on here. Select **Get** or **Add** on a card to review it before confirming. A plugin’s detail page includes the version and one of two offers:
 
-- **Free** saves a personal claim when you select **Get free**.
+- **Free** saves a personal claim when you select **Get**.
 - **Included in plan** uses your own current OR3 Cloud plan or trial. Select **Add to My plugins** to save the entry.
 
 Free plugins and plugins you kept can use their declared server actions after your Cloud plan ends. Workspace permissions, required plugins and any separate developer costs still apply.
@@ -73,7 +73,7 @@ A change to the reviewed license or requested permissions can pause new claims u
 
 A shelf has a title and an optional subtitle. Fill it with plugins, connectors and prompts you choose and order yourself, everything of one type, everything in a category, everything with a tag, or the newest items in the Shop. The storefront shows the first four items on each shelf. On longer shelves, **See all** opens a dedicated page with the full collection in the same order. Turn off **Show this shelf** to prepare one before people see it. Empty shelves, and items that are hidden or need a review, stay out of the Shop.
 
-Each banner has its own headline, image and visibility. Set its link to **Shop item** to open a plugin, connector or prompt, or **Custom URL** to open a web address in a new tab. If a linked item leaves the Shop, the banner stays visible and its link is removed until the item returns. Choose bundled artwork or select **Upload your own image**. PNG, JPEG and WebP images up to 1 MiB and 4096 pixels per side are supported. Wide images work best because the banner crops to fit. **Replace image** previews another file. **Remove image** restores the selected preset. Save to publish either change.
+Each banner has its own headline, image and visibility. Set **Opens when clicked** to **Shop item** to open a plugin, connector or prompt, or **Web page** to open a web address in a new tab. If a linked item leaves the Shop, the banner stays visible and its link is removed until the item returns. Choose bundled artwork or select **Upload your own image**. PNG, JPEG and WebP images up to 1 MiB and 4096 pixels per side are supported. Wide images work best because the banner crops to fit. **Replace image** previews another file. **Remove image** restores the selected preset. Save to publish either change.
 
 You can place several banners between shelves. Drag the six-dot grip and drop the row in the marked gap. You can also focus the grip and use the arrow keys. After you reorder a section, the preview briefly outlines it.
 
@@ -81,7 +81,7 @@ The preview labels hidden sections and shelves waiting for items. Visitors see v
 
 ### Categories and tags
 
-**Admin → Shop → Categories and tags** controls the names and order used by your site. Each plugin starts in the category its developer chose. Set **Shop category** or add **Shop tags** to organize it differently here. Prompts and connectors use the same categories and tags. Categories and tags can be renamed and reordered. Those with no visible items do not appear in the Shop.
+**Admin → Shop → Categories and tags** controls the names and order used by your site. Each plugin starts in the category its developer chose. Set its **Category** or add **Tags** to organize it differently here. Prompts and connectors use the same categories and tags. Categories and tags can be renamed and reordered. Those with no visible items do not appear in the Shop.
 
 If another admin saves first, your save is refused and you can load the latest version.
 
