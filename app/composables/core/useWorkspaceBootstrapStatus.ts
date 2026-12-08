@@ -26,15 +26,14 @@ export function useWorkspaceBootstrapStatus(
         const current = scope.value;
         return current ? JSON.stringify([current.workspaceId, current.principalId, current.role, current.allowColdWait]) : '';
     });
-    watch(key, (binding, _, onCleanup) => {
+    watch([key, () => scope.value ? getDatabase() : null], ([, db], _, onCleanup) => {
         visible.value = null;
         const current = scope.value;
-        if (!current) return;
+        if (!current || !db) return;
 
         let disposed = false;
         let pending: ConnectedState | null = null;
         let reveal: ReturnType<typeof setTimeout> | undefined;
-        let check: ReturnType<typeof setTimeout> | undefined;
         const read = (db: Or3DB) => db.transaction('r', [db.sync_state, db.snapshot_staging], async () => {
             const progress = await readSnapshotBootstrapProgress(db, current);
             const covered = await db.sync_state.get(getSyncStateId(current));
@@ -47,50 +46,30 @@ export function useWorkspaceBootstrapStatus(
                 finishing: progress?.phase === 'catching-up' || recordProgress === 1 };
         });
 
-        function publish(db: Or3DB, state: ConnectedState | null) {
-            if (disposed || key.value !== binding) return;
-            if (db !== getDatabase()) { scheduleCheck(); return; }
+        function publish(state: ConnectedState | null) {
+            if (disposed) return;
             pending = state;
             if (!state) {
                 clearTimeout(reveal);
-                clearTimeout(check);
-                reveal = check = undefined;
+                reveal = undefined;
                 visible.value = null;
                 return;
             }
             if (visible.value) visible.value = state;
             else if (!reveal) reveal = setTimeout(() => {
                 reveal = undefined;
-                if (!disposed && key.value === binding) visible.value = pending;
-            }, 1000);
-            scheduleCheck();
-        }
-
-        // IndexedDB observers can miss a handle replacement during an archive install.
-        // Read only local readiness records, and only while initial sync is outstanding.
-        function scheduleCheck() {
-            if (disposed || check) return;
-            check = setTimeout(async () => {
-                const db = getDatabase();
-                try { publish(db, await read(db)); }
-                catch { /* The next check can observe the replacement handle. */ }
-                finally {
-                    check = undefined;
-                    if (!disposed && (pending || db !== getDatabase())) scheduleCheck();
-                }
+                if (!disposed) visible.value = pending;
             }, 1000);
         }
 
-        const db = getDatabase();
         const subscription = liveQuery(() => read(db)).subscribe({
-            next: state => publish(db, state),
-            error: scheduleCheck,
+            next: publish,
+            error: () => publish(null),
         });
         onCleanup(() => {
             disposed = true;
             subscription.unsubscribe();
             clearTimeout(reveal);
-            clearTimeout(check);
         });
     }, { immediate: true, flush: 'sync' });
 

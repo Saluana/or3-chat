@@ -944,7 +944,8 @@ const deepLinkScope = computed(() => {
     return null;
 });
 const workspaceBootstrapStatusRef = ref<InstanceType<typeof WorkspaceBootstrapStatus> | null>(null);
-const workspaceBootstrapStatus = useWorkspaceBootstrapStatus(deepLinkScope, () => deepLinkOnline.value, getDb);
+const bootstrapDatabase = shallowRef(getDb());
+const workspaceBootstrapStatus = useWorkspaceBootstrapStatus(deepLinkScope, () => deepLinkOnline.value, () => bootstrapDatabase.value);
 const bootstrapWorkspaceName = computed(() => {
     const workspace = deepLinkSession.value?.session?.workspace;
     return workspace?.id === deepLinkScope.value?.workspaceId ? workspace?.name : undefined;
@@ -974,6 +975,7 @@ let activeWorkspaceTabsScope = '';
 const workspaceTabsTransitioning = ref(false);
 const disposeWorkspaceScopeSubscription = process.client
     ? subscribeActiveWorkspaceDb(({ newWorkspaceId }) => {
+          bootstrapDatabase.value = getDb();
           workspaceScopeId.value = newWorkspaceId;
           if (workspaceTabsReady.value && workspaceTabsEnabled.value) {
               requestWorkspaceTabsScope(
