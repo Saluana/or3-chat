@@ -125,11 +125,15 @@ past filtered changes, and requires durable unavailable handling for records bey
 single-record ceiling when the matched recovery contract is enabled. Existing clients continue to follow the same cursors and tokens.
 The client stages each validated page in a local IndexedDB table, then installs
 the completed chain and cursor in one transaction before replaying strictly
-after the watermark. Interrupted staging leaves materialized data untouched;
-ordinary restarted attempts discard incomplete staging rows; a storage pause
-retains the current attempt for explicit retry. Pending local operations
-are read and merged in the install transaction, including writes made while
-pages were fetched. Cross-provider coverage verifies deterministic rows,
+after the watermark. In a supported authenticated workspace, each validated
+page and its resume point commit together. Going offline or reopening the
+browser can resume the same provider snapshot rather than redownloading
+committed pages. The client rechecks the current scope, access and history;
+an expired or missing snapshot can restart the download without discarding
+pending edits. Interrupted staging never changes the live records. The chat or
+document link stays in place while the initial snapshot is downloading and
+until replay of later changes finishes. Pending local operations are read and
+merged in the install transaction, including writes made while pages were fetched. Cross-provider coverage verifies deterministic rows,
 tombstones, intervening writes, duplicate boundaries, and fresh-device recovery
 after the original log entries have been pruned. Change-log and tombstone
 retention is enabled for adapters that declare the `snapshot-v1` retention
