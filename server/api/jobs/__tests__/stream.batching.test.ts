@@ -101,6 +101,8 @@ describe('fresh authorization of bounded, ordered SSE batches', () => {
             ],
         });
         vi.setSystemTime(0);
+        // These fake-clock scenarios schedule revocation and live updates relative to the first poll.
+        vi.spyOn(Math, 'random').mockReturnValue(0.5);
         for (const name of [
             'defineEventHandler',
             'getRouterParam',
@@ -221,6 +223,8 @@ describe('fresh authorization of bounded, ordered SSE batches', () => {
     }
 
     it.each([false, true])('sends unchanged tool state according to negotiated delta mode: %s', async stateDeltas => {
+        // Deliver the first reconciliation after the first live delta.
+        vi.spyOn(Math, 'random').mockReturnValue(0.12);
         const stream = await attach(undefined, undefined, '', undefined, stateDeltas);
         const tool_calls: NonNullable<BackgroundJob['tool_calls']> = [{ id: 'tool', name: 'tool', status: 'complete', result: 'x'.repeat(20000) }];
         emitJobDelta(stream.jobId, 'a', { contentLength: 1, chunksReceived: 1, attempt: 0, tool_calls });

@@ -135,6 +135,7 @@ export default defineEventHandler(async (event) => {
         body: { ...execution.body, messages },
         pendingToolCalls: remaining.length > 0 ? remaining : undefined,
         clientToolCall: undefined,
+        ...(!execution.delegationRecoveryPolicy ? { modelDispatch: 'ready' as const } : {}),
         normalizedToolState,
         checkpointedToolCallIds: Array.from(
             new Set([...(execution.checkpointedToolCallIds ?? []), callId])

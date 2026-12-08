@@ -161,6 +161,7 @@ const DEFAULT_OR3_CLOUD_CONFIG: Or3CloudConfig = {
         storageProvider: DEFAULT_BACKGROUND_PROVIDER_ID,
         maxConcurrentJobs: DEFAULT_BACKGROUND_MAX_JOBS,
         maxConcurrentJobsPerUser: DEFAULT_BACKGROUND_MAX_JOBS_PER_USER,
+        maxConcurrentJobsPerWorkspace: 10,
         jobTimeoutSeconds: DEFAULT_BACKGROUND_JOB_TIMEOUT_SECONDS,
     },
     webhooks: {
@@ -316,6 +317,7 @@ const cloudConfigSchema = z.looseObject({
             storageProvider: z.string().min(1).optional(),
             maxConcurrentJobs: z.number().int().min(1).optional(),
             maxConcurrentJobsPerUser: z.number().int().min(1).optional(),
+            maxConcurrentJobsPerWorkspace: z.number().int().min(1).optional(),
             jobTimeoutSeconds: z.number().int().min(1).optional(),
         })
         .optional(),

@@ -383,7 +383,7 @@ export default defineEventHandler(async (event) => {
             }
             if (
                 err instanceof Error &&
-                err.name === 'BackgroundHistoryAdmissionError'
+                (err.name === 'BackgroundHistoryAdmissionError' || ('code' in err && err.code === 'CONFLICT'))
             ) {
                 setResponseStatus(event, 409);
                 return {
@@ -391,9 +391,9 @@ export default defineEventHandler(async (event) => {
                     code: 'background_history_conflict',
                 };
             }
-            if (err instanceof Error && err.message.includes('Max concurrent')) {
-                setResponseStatus(event, 503);
-                return { error: 'Server busy, try again later' };
+            if (err instanceof Error && err.name === 'BackgroundCapacityError') {
+                setResponseStatus(event, 429);
+                return { code: 'background_capacity_exceeded', error: err.message };
             }
             setResponseStatus(event, 500);
             return { error: err instanceof Error ? err.message : 'Background stream failed' };

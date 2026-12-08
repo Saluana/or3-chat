@@ -4,6 +4,7 @@ import { requireJobWorkspaceAccess } from '../../utils/background-jobs/access';
 import { getJobProvider } from '../../utils/background-jobs/store';
 import { resolveSessionContext } from '../../auth/session';
 import { isSsrAuthEnabled } from '../../utils/auth/is-ssr-auth-enabled';
+import { signalBackgroundStop } from '../../utils/background-jobs/lifecycle';
 import { emitJobStatus } from '../../utils/background-jobs/viewers';
 import { getScopedAdmissionKey, markAdmissionCancelled } from '../../utils/background-jobs/admission-cancels';
 import { logBackgroundEvent } from '../../utils/background-jobs/logging';
@@ -62,15 +63,19 @@ export default defineEventHandler(async (event) => {
         }
     }
     if (result.aborted && result.jobId) {
+        signalBackgroundStop(result.jobId);
         const job = await provider.getJob(result.jobId, userId).catch(() => null);
-        if (job) {
-            emitJobStatus(job.id, 'aborted', {
-                content: job.content,
-                contentLength: job.content.length,
-                chunksReceived: job.chunksReceived,
-                completedAt: Date.now(),
-            });
+        if (!job || job.status === 'streaming') {
+            setResponseStatus(event, 202);
+            return { ...result, aborted: false, pending: true, state: 'cancel_requested' as const };
         }
+        if (job.status !== 'aborted') return { ...result, aborted: false, pending: false, state: 'already_terminal' as const };
+        emitJobStatus(job.id, 'aborted', {
+            content: job.content,
+            contentLength: job.content.length,
+            chunksReceived: job.chunksReceived,
+            completedAt: job.completedAt,
+        });
     }
     return { ...result, state: result.aborted ? 'aborted' as const : result.pending ? 'cancel_requested' as const : 'already_terminal' as const };
 });

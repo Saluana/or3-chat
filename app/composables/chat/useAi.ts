@@ -1408,8 +1408,15 @@ export function useChat(
         }
     }
 
+    let stoppingJobId: string | undefined;
+    const clearStopNotice = () => {
+        if (stoppingJobId) toast.remove(`background-stop:${stoppingJobId}`);
+        stoppingJobId = undefined;
+    };
+    watch(backgroundJobId, jobId => { if (jobId !== stoppingJobId) clearStopNotice(); });
     if (getCurrentScope()) {
         onScopeDispose(() => {
+            clearStopNotice();
             clear();
         });
     }
@@ -1476,13 +1483,22 @@ export function useChat(
             messageId: info?.messageId ?? null,
         });
         try {
+            let stopping = false;
             const aborted = await abortBackgroundJob(jobId, (state) => {
+                stopping = state === 'cancel_requested';
                 logBgStream('abort-background-outcome', { jobId, state });
             });
             if (aborted) {
                 logBgStream('abort-background-confirmed', { jobId });
                 await markBackgroundStopped(request);
                 return;
+            }
+            if (stopping) {
+                if (backgroundJobId.value === jobId && stoppingJobId !== jobId) {
+                    stoppingJobId = jobId;
+                    toast.add({ id: `background-stop:${jobId}`, title: 'Stopping response…', color: 'info', duration: 0 });
+                }
+                return; // The attached tracker receives the saved terminal snapshot.
             }
             // The server did not confirm cancellation. Never label the row
             // stopped without evidence: reconcile the actual terminal state.

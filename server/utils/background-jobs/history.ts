@@ -76,7 +76,7 @@ function terminalSnapshot(
 export async function reconcileBackgroundJobHistory(
   provider: BackgroundJobProvider,
   job: BackgroundJob,
-): Promise<"ready" | "committed" | "superseded" | "blocked" | "unchanged"> {
+): Promise<"ready" | "committed" | "superseded" | "settled" | "blocked" | "unchanged"> {
   const execution = getChatJobExecution(job);
   const admission = execution?.history;
   if (!admission || !job.syncProviderId) return "unchanged";
@@ -125,7 +125,17 @@ export async function reconcileBackgroundJobHistory(
     const adapter = assertHistoryContract(job);
     if (terminalWait && projectionReady && adapter.capabilities?.delegationTerminalHistory !== 'v1') return 'unchanged';
     if (job.historyPhase === "admission_pending") {
-      await callHistoryAdapter(() => adapter.admitChatGeneration(actor, admission));
+      const result = await callHistoryAdapter(() => adapter.admitChatGeneration(actor, admission));
+      // Older sync adapters cannot tell a replay after cleanup from an admission
+      // retried before dispatch. Leave the row recoverable when the adapter upgrades.
+      if (result?.replayed && !adapter.hasSettledChatGeneration && !result.settled) return 'unchanged';
+      if (result?.settled) {
+        // The admission_pending row cannot be claimed. An interrupted cleanup
+        // retries this branch without writing the existing canonical message.
+        if (job.status === 'streaming') await provider.abortJob(job.id, job.userId);
+        await provider.setHistoryPhase?.(job.id, 'superseded', { from: ['admission_pending'] });
+        return 'settled';
+      }
       if (terminalWait && !projectionReady || execution.delegationRecoveryPolicy === 'v1' && job.status !== 'streaming') {
         await provider.setHistoryPhase?.(job.id, 'finalization_pending', { from: ['admission_pending'] });
         return 'ready';

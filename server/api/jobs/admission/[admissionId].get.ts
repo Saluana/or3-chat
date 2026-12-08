@@ -3,6 +3,8 @@ import { getJobProvider } from '../../../utils/background-jobs/store';
 import { getScopedAdmissionKey } from '../../../utils/background-jobs/admission-cancels';
 import { requireJobWorkspaceAccess } from '../../../utils/background-jobs/access';
 import { getChatJobExecution } from '../../../utils/background-jobs/types';
+import { getSyncGatewayAdapter } from '../../../sync/gateway/registry';
+import { useRuntimeConfig } from '#imports';
 import { resolveSessionContext } from '../../../auth/session';
 import { isSsrAuthEnabled } from '../../../utils/auth/is-ssr-auth-enabled';
 
@@ -31,6 +33,16 @@ export default defineEventHandler(async (event) => {
     // Never translate a provider outage into a definitive "not committed".
     const job = await provider.findJobByIdempotencyKey(
         getScopedAdmissionKey(userId, workspaceId, admissionId), userId);
+    if (!job || job.historyPhase === 'admission_pending' || job.historyPhase === 'superseded') {
+        const { generationId, threadId, messageId } = query;
+        if (typeof generationId === 'string' && generationId.length <= 256 && typeof threadId === 'string' &&
+            threadId.length <= 256 && typeof messageId === 'string' && messageId.length <= 256) {
+            const sync = getSyncGatewayAdapter(String(useRuntimeConfig().public.sync?.provider ?? ''));
+            if (await sync?.hasSettledChatGeneration?.({ userId, workspaceId }, { admissionId, generationId, threadId, messageId })) {
+                return { status: 'settled' as const, threadId, messageId, historyVersion: 1 };
+            }
+        }
+    }
     if (!job) {
         setResponseStatus(event, 404);
         return { error: 'No job for this admission' };

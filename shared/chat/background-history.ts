@@ -46,7 +46,11 @@ export type CanonicalGenerationSnapshot = {
     onlyIfThreadUnavailable?: true;
 };
 
+export type AdmissionIdentity = Pick<ChatGenerationAdmissionEnvelope, 'admissionId' | 'generationId' | 'messageId' | 'threadId'>;
+
 export type AdmitChatGenerationResult = {
+    /** A matching finalization receipt outlived its transient worker row. */
+    settled?: true;
     status: 'admitted';
     replayed: boolean;
     serverVersion: number;

@@ -210,17 +210,43 @@ describe('job reconciliation', () => {
         vi.useFakeTimers();
         let finish!: (job: BackgroundJob) => void;
         const firstPoll = vi.fn(() => new Promise<BackgroundJob>(resolve => { finish = resolve; }));
-        const secondPoll = vi.fn(async () => streamingJob());
+        const secondPoll = vi.fn(async () => ({ ...streamingJob(), status: 'complete' as const, content: 'saved' }));
         const secondListener = vi.fn();
         const leave = registerJobReconciler('job-1', firstPoll, vi.fn());
         const leaveSecond = registerJobReconciler('job-1', secondPoll, secondListener);
+        await vi.advanceTimersByTimeAsync(0);
         leave();
-        finish({ ...streamingJob(), status: 'complete' });
         await vi.advanceTimersByTimeAsync(1000);
         expect(firstPoll).toHaveBeenCalledTimes(1);
         expect(secondPoll).toHaveBeenCalled();
-        expect(secondListener.mock.calls.every(([job]) => job?.status === 'streaming')).toBe(true);
+        expect(secondListener).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: 'complete', content: 'saved' }));
+        finish(streamingJob());
+        await vi.advanceTimersByTimeAsync(0);
+        expect(secondListener).toHaveBeenCalledTimes(1);
         leaveSecond();
         expect(getJobReconcilerCount()).toBe(0);
+    });
+
+    it('delivers a healthy job while reads for other jobs remain hung', async () => {
+        vi.useFakeTimers();
+        let finish!: () => void;
+        const hung = new Promise<null>(resolve => { finish = () => resolve(null); });
+        const disconnect = Array.from({ length: 40 }, (_, index) =>
+            registerJobReconciler(`hung-${index}`, () => hung, vi.fn()));
+        const onHealthyJob = vi.fn();
+        let leaveHealthy: (() => void) | undefined;
+        try {
+            await vi.advanceTimersByTimeAsync(5_000);
+            leaveHealthy = registerJobReconciler('healthy',
+                async () => ({ ...streamingJob(), id: 'healthy', status: 'complete', content: 'saved' }), onHealthyJob);
+            await vi.advanceTimersByTimeAsync(0);
+            expect(onHealthyJob).toHaveBeenCalledExactlyOnceWith(
+                expect.objectContaining({ status: 'complete', content: 'saved' }));
+        } finally {
+            disconnect.forEach(leave => leave());
+            leaveHealthy?.();
+            finish();
+            await vi.advanceTimersByTimeAsync(0);
+        }
     });
 });

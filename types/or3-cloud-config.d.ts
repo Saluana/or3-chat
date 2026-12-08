@@ -281,6 +281,8 @@ export interface Or3CloudConfig {
          * @default 5
          */
         maxConcurrentJobsPerUser?: number;
+        /** Maximum active jobs for one workspace. Defaults to 10. */
+        maxConcurrentJobsPerWorkspace?: number;
         /**
          * Background job timeout in seconds.
          * @default 300

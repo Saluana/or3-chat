@@ -176,6 +176,7 @@ for (const [path, key, schema] of [
     ['enabled', 'STREAMING_ENABLED', bool],
     ['maxConcurrentJobs', 'MAX_JOBS', integer()],
     ['maxConcurrentJobsPerUser', 'MAX_JOBS_PER_USER', integer()],
+    ['maxConcurrentJobsPerWorkspace', 'MAX_JOBS_PER_WORKSPACE', integer()],
     ['jobTimeoutSeconds', 'JOB_TIMEOUT', integer()],
 ])
     field('backgroundJobs.' + path, schema, 'OR3_BACKGROUND_' + key);
@@ -503,6 +504,8 @@ const descriptions = {
         'Enable background generation on a supported authenticated deployment. Configure its encryption key in the environment.',
     'backgroundJobs.maxConcurrentJobs':
         'Maximum concurrent background jobs across the instance.',
+    'backgroundJobs.maxConcurrentJobsPerWorkspace':
+        'Maximum concurrent background jobs for one workspace.',
     'backgroundJobs.maxConcurrentJobsPerUser':
         'Maximum concurrent background jobs for one user.',
     'backgroundJobs.jobTimeoutSeconds':

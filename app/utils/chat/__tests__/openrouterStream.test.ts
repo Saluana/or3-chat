@@ -813,6 +813,17 @@ describe('background streaming helpers', () => {
         expect(body.messages[0].content).toBe(content);
     });
 
+    it('stops after one definitive capacity rejection', async () => {
+        const fetchMock = vi.fn().mockResolvedValue(createJsonResponse({
+            code: 'background_capacity_exceeded', error: 'Background slots are occupied.',
+        }, 429));
+        vi.stubGlobal('fetch', fetchMock);
+        await expect(startBackgroundStream({ model: 'model-1', orMessages: [{ role: 'user', content: 'Hi' }],
+            modalities: ['text'], threadId: 't1', messageId: 'm1', history: testHistory() }))
+            .rejects.toMatchObject({ backgroundAdmissionRetryable: false });
+        expect(fetchMock).toHaveBeenCalledOnce();
+    });
+
     it('does not retry or disable ordinary background streaming after durable delegation is refused', async () => {
         const fetchMock = vi.fn().mockResolvedValue(createJsonResponse({ code: 'background_delegation_unsupported',
             error: 'Durable delegation is unavailable.' }, 503));
@@ -849,7 +860,7 @@ describe('background streaming helpers', () => {
             streamedFieldMode: 'cumulative-snapshot',
         });
 
-        expect(result.jobId).toBe('job-1');
+        expect(result).toMatchObject({ status: 'streaming', jobId: 'job-1' });
         expect(localStorage.getItem('or3:background-streaming-available')).toBe(
             'true'
         );
@@ -1075,7 +1086,9 @@ describe('background streaming helpers', () => {
             expect(fetchMock.mock.calls.slice(0, 3).every(([, init]) =>
                 JSON.parse(String(init.body))._backgroundAdmissionId === 'lost-admission')).toBe(true);
             const [url, init] = fetchMock.mock.calls[3]!;
-            expect(url).toBe('/api/jobs/admission/lost-admission?workspaceId=workspace-1');
+            const lookup = new URL(String(url), 'http://localhost');
+            expect(lookup.pathname).toBe('/api/jobs/admission/lost-admission');
+            expect(Object.fromEntries(lookup.searchParams)).toMatchObject({ workspaceId: 'workspace-1', threadId: 't1', messageId: 'm1' });
             expect(init).toMatchObject({ credentials: 'include', cache: 'no-store' });
         }
     );

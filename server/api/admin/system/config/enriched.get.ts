@@ -31,6 +31,7 @@ export default defineEventHandler(async (event) => {
             OR3_BACKGROUND_STREAMING_PROVIDER: String(runtime.backgroundJobs.storageProvider),
             OR3_BACKGROUND_MAX_JOBS: String(runtime.backgroundJobs.maxConcurrentJobs),
             OR3_BACKGROUND_MAX_JOBS_PER_USER: String(runtime.backgroundJobs.maxConcurrentJobsPerUser),
+            OR3_BACKGROUND_MAX_JOBS_PER_WORKSPACE: String(runtime.backgroundJobs.maxConcurrentJobsPerWorkspace),
             OR3_BACKGROUND_JOB_TIMEOUT: String(runtime.backgroundJobs.jobTimeoutMs / 1000),
             OR3_OPENROUTER_REQUIRE_USER_KEY: String(runtime.openrouterRequireUserKey),
             OR3_OPENROUTER_ALLOW_USER_OVERRIDE: String(runtime.openrouterAllowUserOverride),

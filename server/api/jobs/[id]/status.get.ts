@@ -4,6 +4,7 @@
  * Purpose:
  * Polls the current state and content of a background job.
  */
+import { readViewerSnapshot } from '../../../utils/background-jobs/viewers';
 import { requireJobWorkspaceAccess } from '../../../utils/background-jobs/access';
 import { getJobProvider } from '../../../utils/background-jobs/store';
 import { resolveSessionContext } from '../../../auth/session';
@@ -56,7 +57,7 @@ export default defineEventHandler(async (event) => {
     }
 
     const provider = await getJobProvider();
-    const job = await provider.getJob(jobId, userId);
+    const job = await readViewerSnapshot(provider, jobId, userId);
 
     if (!job) {
 

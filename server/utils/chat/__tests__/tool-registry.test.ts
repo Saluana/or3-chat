@@ -391,6 +391,7 @@ describe('registered canonical history authorization', () => {
         const fetch = vi.fn(async () => new Response('data: {"choices":[{"delta":{"content":"Done"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n', { headers: { 'Content-Type': 'text/event-stream' } }));
         vi.stubGlobal('fetch', fetch); reads.length = 0;
         const accepted = await startBackgroundStream({ ...params, body: { ...params.body, _toolRuntime: { get_message: 'client', search_parent: 'client' } } });
+        if (accepted.status !== 'streaming') throw new Error('Expected a live admission');
         expect(create).toHaveBeenCalledTimes(1); expect(reads.every(read => read.query.kind === 'thread')).toBe(true);
         await vi.waitFor(async () => expect(await memoryJobProvider.getJob(accepted.jobId, 'owner')).toMatchObject({ status: 'complete', content: 'Done' }));
         expect(fetch).toHaveBeenCalledTimes(1);
@@ -424,6 +425,7 @@ describe('registered canonical history authorization', () => {
             expect(await memoryJobProvider.getJob(await create.mock.results[0]!.value, 'owner')).toMatchObject({ status: 'error' });
         } else {
             const result = await startBackgroundStream(params);
+            if (result.status !== 'streaming') throw new Error('Expected a live admission');
             await vi.waitFor(async () => expect(await memoryJobProvider.getJob(result.jobId, 'owner')).toMatchObject({ status: 'complete', content: 'Done' }));
             expect(fetch).toHaveBeenCalledOnce();
         }

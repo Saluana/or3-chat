@@ -34,6 +34,10 @@ const activeJobs = new Map<
     { leaseOwner: string; abortController: AbortController }
 >();
 
+export function signalBackgroundStop(jobId: string) {
+    activeJobs.get(jobId)?.abortController.abort(new DOMException('Job stopped by user', 'AbortError'));
+}
+
 function launchClaimedJob(
     job: BackgroundJob,
     dependencies: BackgroundJobLifecycleDependencies
@@ -81,9 +85,8 @@ export async function runClaimedBackgroundJob(
         return;
     }
 
-    const abortController =
-        provider.getAbortController?.(job.id) ??
-        new AbortController();
+    const localController = provider.getAbortController?.(job.id);
+    const abortController = localController ?? new AbortController();
     const previous = activeJobs.get(job.id);
     if (previous?.leaseOwner === workerId) return;
     previous?.abortController.abort(
@@ -92,30 +95,51 @@ export async function runClaimedBackgroundJob(
     activeJobs.set(job.id, { leaseOwner: workerId, abortController });
     const now = dependencies.now ?? Date.now;
     const leaseMs = dependencies.leaseMs ?? BACKGROUND_JOB_LEASE_MS;
+    let leaseDeadline: ReturnType<typeof setTimeout> | undefined;
+    let confirmedLeaseExpiresAt = job.leaseExpiresAt;
+    const loseLease = () => abortController.abort(Object.assign(
+        new Error('Background job lease was superseded'), { name: 'BackgroundJobLeaseLostError' }
+    ));
+    const watchLeaseUntil = (expiresAt: number) => {
+        confirmedLeaseExpiresAt = expiresAt;
+        clearTimeout(leaseDeadline);
+        leaseDeadline = setTimeout(loseLease, Math.max(0, expiresAt - now()));
+        leaseDeadline.unref?.();
+    };
+    if (confirmedLeaseExpiresAt !== undefined) watchLeaseUntil(confirmedLeaseExpiresAt);
     let renewing = false;
+    let checkingStop = false;
+    const checkStop = !localController && provider.checkJobAborted ? setInterval(async () => {
+        if (checkingStop || abortController.signal.aborted) return;
+        checkingStop = true;
+        try {
+            if (await provider.checkJobAborted!(job.id)) abortController.abort(new DOMException('Job stopped by user', 'AbortError'));
+        } catch { /* A transient read failure does not confirm cancellation. */ }
+        finally { checkingStop = false; }
+    }, 1_000) : undefined;
+    checkStop?.unref();
     const heartbeat = setInterval(
         () => {
             if (renewing || abortController.signal.aborted) return;
             renewing = true;
+            const checkedAt = now();
+            const expiresAt = checkedAt + leaseMs;
             void renew
                 .call(
                     provider,
                     job.id,
                     workerId,
-                    now(),
-                    now() + leaseMs
+                    checkedAt,
+                    expiresAt
                 )
                 .then((owned) => {
-                    if (!owned) {
-                        abortController.abort(
-                            new Error('Background job lease was superseded')
-                        );
-                    }
+                    if (activeJobs.get(job.id)?.abortController !== abortController || abortController.signal.aborted) return;
+                    if (!owned || (confirmedLeaseExpiresAt !== undefined && confirmedLeaseExpiresAt <= now()))
+                        loseLease();
+                    else watchLeaseUntil(expiresAt);
                 })
                 .catch(() => {
-                    // A transient provider outage is retried on the next heartbeat.
-                    // Fenced writes still prevent this worker from committing if the
-                    // lease expires and another process takes over.
+                    // Retry transient failures until the last confirmed lease expires.
                 })
                 .finally(() => {
                     renewing = false;
@@ -137,7 +161,9 @@ export async function runClaimedBackgroundJob(
         }
         // Presence alone is unsafe, even if the marker is malformed or from a
         // newer version. Never contact the model to guess its outcome.
-        if (execution.delegationDispatch !== undefined) {
+        const legacyRound = (job.attempts ?? 0) > 1 && execution.history &&
+            execution.modelDispatch === undefined && execution.delegationRecoveryPolicy === undefined;
+        if (legacyRound || execution.modelDispatch === 'started' || execution.delegationDispatch !== undefined) {
             throw Object.assign(new Error('Model request outcome is unknown.'), { code: 'ERR_MODEL_OUTCOME_UNKNOWN', retryable: false });
         }
         const recoveryPolicy: unknown = execution.delegationRecoveryPolicy;
@@ -268,6 +294,8 @@ export async function runClaimedBackgroundJob(
             }
         }
     } finally {
+        clearTimeout(leaseDeadline);
+        clearInterval(checkStop);
         clearInterval(heartbeat);
         if (activeJobs.get(job.id)?.leaseOwner === workerId) {
             activeJobs.delete(job.id);

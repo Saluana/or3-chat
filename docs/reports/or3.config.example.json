@@ -143,6 +143,7 @@
     "enabled": false,
     "maxConcurrentJobs": 20,
     "maxConcurrentJobsPerUser": 5,
+    "maxConcurrentJobsPerWorkspace": 10,
     "jobTimeoutSeconds": 300,
     "admissionTimeoutMs": 15000
   },

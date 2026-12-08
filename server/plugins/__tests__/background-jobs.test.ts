@@ -37,7 +37,7 @@ it('RB-2 validation starts no background recovery, history delivery, or cleanup'
     }
     expect(vi.getTimerCount()).toBe(0);
 });
-it('backs off empty recovery, bounds cleanup frequency, and stops on close', async () => {
+it('checks for expired leases within five seconds while housekeeping backs off', async () => {
     vi.useFakeTimers();
     state.provider.mockResolvedValue({ cleanupExpired: state.cleanup });
     const close = vi.fn();
@@ -45,7 +45,8 @@ it('backs off empty recovery, bounds cleanup frequency, and stops on close', asy
     plugin({ hooks: { hook: (_event: string, callback: () => void) => close.mockImplementation(callback) } });
     try {
         await vi.advanceTimersByTimeAsync(60_000);
-        expect(state.provider.mock.calls.length).toBeLessThanOrEqual(5);
+        expect(state.recover).toHaveBeenCalledTimes(12);
+        expect(state.history.mock.calls.length).toBeLessThanOrEqual(5);
         expect(state.cleanup).toHaveBeenCalledTimes(1);
         close();
         const scans = state.provider.mock.calls.length;
