@@ -30,6 +30,7 @@ import type {
     SnapshotRequest,
     SnapshotResponse,
 } from '~~/shared/sync/types';
+import type { DocumentPreview } from '~~/shared/sync/document-preview';
 import type { FileKind } from '~~/shared/files/file-kind';
 import type {
     AdmitChatGenerationResult,
@@ -282,6 +283,19 @@ export interface SyncGatewayAdapter {
      * @returns Pull response with changes and next cursor
      */
     pull(event: H3Event, input: PullRequest): Promise<PullResponse>;
+
+    /** Optional point read of a current, visible document for the verified
+     * principal. Check the live workspace, document type, Trash and provider
+     * visibility rules before returning a bounded plain-text excerpt. Do not
+     * read change logs, create a snapshot or return nested content/attachments.
+     * Return null for missing, hidden or unsupported documents. Honor signal
+     * and return an identity-bound result; never trust an ID from another scope. */
+    readDocumentPreview?(event: H3Event, input: {
+        workspaceId: string;
+        principalId: string;
+        documentId: string;
+        signal: AbortSignal;
+    }): Promise<DocumentPreview | null>;
 
     /** One bounded page from a consistent materialized snapshot. */
     snapshot?(

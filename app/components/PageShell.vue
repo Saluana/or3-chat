@@ -407,8 +407,17 @@
                         v-if="deepLinkProgress && i === activePaneIndex"
                         class="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-[var(--md-surface)] p-8 text-center text-sm text-[var(--md-on-surface-variant)]"
                     >
+                        <article
+                            v-if="deepLinkDocumentPreview"
+                            class="w-full max-w-xl min-h-0 overflow-auto text-start text-[var(--md-on-surface)]"
+                            aria-label="Read-only document preview"
+                        >
+                            <h2 class="mb-2 text-base font-semibold break-words">{{ deepLinkDocumentPreview.title || 'Document preview' }}</h2>
+                            <p class="whitespace-pre-wrap break-words">{{ deepLinkDocumentPreview.excerpt }}</p>
+                        </article>
                         <div role="status" class="flex flex-col gap-1">
-                            <span>{{ !deepLinkOnline ? 'Waiting for a connection' : deepLinkProgress.phase === 'catching-up' ? 'Catching up on changes…' : 'Syncing this workspace…' }}</span>
+                            <span v-if="deepLinkDocumentPreview">Read-only preview. Full document available after sync finishes.</span>
+                            <span v-else>{{ !deepLinkOnline ? 'Waiting for a connection' : deepLinkProgress.phase === 'catching-up' ? 'Catching up on changes…' : 'Syncing this workspace…' }}</span>
                             <span v-if="deepLinkProgress.downloadedRecords && deepLinkProgress.phase === 'downloading'">
                                 {{ deepLinkProgress.downloadedRecords.toLocaleString() }} records downloaded
                             </span>
@@ -481,6 +490,7 @@ import { useLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSe
 import { useSessionContext } from '~/composables/auth/useSessionContext';
 import { useOfflineWorkspace } from '~/composables/auth/offline-workspace';
 import { useCloudAccess } from '~/core/cloud/access';
+import { useDeepLinkDocumentPreview } from '~/composables/core/useDeepLinkDocumentPreview';
 import { useDeepLinkSyncGate } from '~/composables/core/useDeepLinkSyncGate';
 import { isViewOnlyMember, VIEW_ONLY_NOTICE } from '~/composables/auth/useViewOnlyAccess';
 import { useWorkspaceTabMetadata } from '~/composables/core/useWorkspaceTabMetadata';
@@ -937,6 +947,16 @@ const deepLinkScopeKey = computed(() => {
     return scope ? JSON.stringify([scope.workspaceId, scope.principalId, scope.role]) : '';
 });
 watch([() => route.path, deepLinkScopeKey], deepLinkGate.cancel, { flush: 'sync' });
+const deepLinkDocumentPreview = useDeepLinkDocumentPreview(() => {
+    const progress = deepLinkProgress.value;
+    const scope = deepLinkScope.value;
+    const auth = deepLinkSession.value;
+    if (!deepLinkOnline.value || progress?.target.kind !== 'doc' || !scope?.allowColdWait ||
+        !scope.role || auth?.documentPreviewCapability !== 'v1' ||
+        getActiveWorkspaceId() !== scope.workspaceId) return null;
+    return { workspaceId: scope.workspaceId, principalId: scope.principalId, documentId: progress.target.id,
+        authorizationRevision: auth.session?.authorizationRevision, role: scope.role, path: route.path };
+});
 const deepLinkMountPending = ref(false);
 if (import.meta.client) {
     const updateOnline = () => { deepLinkOnline.value = navigator.onLine; };

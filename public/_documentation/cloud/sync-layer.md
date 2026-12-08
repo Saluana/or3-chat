@@ -133,7 +133,11 @@ an expired or missing snapshot can restart the download without discarding
 pending edits. Interrupted staging never changes the live records. The chat or
 document link stays in place while the initial snapshot is downloading and
 until replay of later changes finishes. Items already on the device open
-without waiting. Pending local operations are read and
+without waiting. A sync gateway that opts in to the read-through document
+preview can return a bounded plain-text excerpt for the linked document while
+its canonical copy is unavailable. This read-only display is neither staged
+nor saved to IndexedDB. Editing still waits for the normal install and replay.
+Providers without this capability keep the usual wait screen. Pending local operations are read and
 merged in the install transaction, including writes made while pages were fetched. Cross-provider coverage verifies deterministic rows,
 tombstones, intervening writes, duplicate boundaries, and fresh-device recovery
 after the original log entries have been pruned. Change-log and tombstone
