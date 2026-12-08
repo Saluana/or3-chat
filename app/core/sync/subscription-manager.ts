@@ -51,8 +51,8 @@ import { SYNCED_TABLES, getHookBridge } from './hook-bridge';
 import { isRecentOpId } from './recent-op-cache';
 import { isAbortLikeError } from './providers/gateway-sync-provider';
 import { getSyncCircuitBreaker } from '~~/shared/sync/circuit-breaker';
-import { getPullResponseContractError, PullResponseSchema } from '~~/shared/sync/schemas';
-import { SnapshotStager, applyPendingOp } from './snapshot-applier';
+import { getPullResponseContractError, HistoryIncarnationSchema, PullResponseSchema } from '~~/shared/sync/schemas';
+import { SnapshotStager, applyPendingOp, readSnapshotTail, clearSnapshotTail } from './snapshot-applier';
 import { QUARANTINE_SUPPORT_TABLES, collectReplayableOps, pruneResolvedQuarantineBestEffort } from './sync-quarantine';
 
 /** Default tables to sync */
@@ -73,6 +73,12 @@ const MAX_SNAPSHOT_BACKOFF_MS = 30_000;
 class SnapshotIdentityExpiredError extends Error {}
 class SnapshotRecoveryPausedError extends Error {}
 
+function snapshotStatus(error: unknown): number | undefined {
+    const fault = error as { status?: number; statusCode?: number; data?: { code?: string; statusCode?: number } } | null;
+    if (fault?.data?.code === 'OR3_SYNC_SNAPSHOT_UNAVAILABLE' && fault.data.statusCode === 410) return 410;
+    return fault?.status ?? fault?.statusCode;
+}
+
 /**
  * Purpose:
  * High-level subscription lifecycle state for UI and diagnostics.
@@ -87,6 +93,8 @@ export interface SubscriptionManagerConfig {
     tables?: string[];
     bootstrapPageSize?: number;
     reconnectDelays?: number[];
+    /** Stable role/projection identity, not a process-local auth counter. */
+    snapshotAuthorization?: string;
 }
 
 /**
@@ -107,7 +115,8 @@ export class SubscriptionManager {
     private db: Or3DB;
     private provider: SyncProvider;
     private scope: SyncScope;
-    private config: Required<SubscriptionManagerConfig>;
+    private config: Required<Omit<SubscriptionManagerConfig, 'snapshotAuthorization'>>;
+    private snapshotBinding?: string;
     private circuitBreakerKey: string;
 
     private history?: HistoryGuard;
@@ -154,6 +163,10 @@ export class SubscriptionManager {
             bootstrapPageSize: config.bootstrapPageSize ?? BOOTSTRAP_PAGE_SIZE,
             reconnectDelays: config.reconnectDelays ?? RECONNECT_DELAYS,
         };
+        if (scope.principalId && config.snapshotAuthorization && provider.capabilities?.historyIncarnation === 'v1') {
+            this.snapshotBinding = JSON.stringify([provider.id, provider.mode, config.snapshotAuthorization,
+                scope.workspaceId, scope.projectId ?? null, scope.principalId, this.config.tables, this.config.bootstrapPageSize, 'unavailable-v1']);
+        }
 
         this.cursorManager = getCursorManager(db, this.scope);
         this.conflictResolver = new ConflictResolver(db);
@@ -230,9 +243,20 @@ export class SubscriptionManager {
             signal.addEventListener('abort', cancelProbe, { once: true });
             let probeSettled = false;
             try {
+                const tail = this.scope.principalId && this.provider.snapshot ? await readSnapshotTail(this.db, this.scope) : undefined;
                 const needsBootstrap = (this.history && this.history.phase !== 'ready') || await this.cursorManager.isBootstrapNeeded();
                 if (!this.isCurrentGeneration(generation)) return;
-                if (needsBootstrap) {
+                if (tail) {
+                    if (this.history?.phase === 'ready' && tail.historyIncarnation === this.history.historyIncarnation &&
+                        tail.snapshotBinding === this.snapshotBinding) {
+                        await this.completeSnapshotTail(generation, tail.cursor, tail.downloadedRecords, Date.now(), tail.snapshotGeneration);
+                    } else {
+                        // A different provider, role or projection must do its
+                        // own authorized recovery rather than trust this marker.
+                        await this.rescan(generation);
+                        await clearSnapshotTail(this.db, this.scope, tail, () => this.isCurrentGeneration(generation));
+                    }
+                } else if (needsBootstrap) {
                     await this.bootstrap(generation);
                 } else {
                     const recovered = await this.catchUpOrCheckRetention(generation);
@@ -306,6 +330,7 @@ export class SubscriptionManager {
             this.boundBeforeUnload = null;
         }
 
+        this.isBootstrapping = false;
         this.setStatus('disconnected');
         // Ownership may move to another window as soon as stop resolves. Fence
         // queued callbacks above, then finish any transaction already applying.
@@ -490,12 +515,17 @@ export class SubscriptionManager {
             const captured = this.history;
             try {
                 const page = await snapshot({ ...request, ...(captured ? { historyIncarnation: request.historyIncarnation ?? (captured.phase === 'resetting' ? captured.resetTarget : captured.historyIncarnation) } : {}) }, { signal });
+                if (this.snapshotBinding && !HistoryIncarnationSchema.safeParse(page.historyIncarnation).success) {
+                    // A declared transport capability alone does not qualify an
+                    // older or incompatible backend to supply a durable copy.
+                    throw Object.assign(new Error('Snapshot lacks history incarnation support'), { code: 'OR3_SYNC_HISTORY_UNSUPPORTED' });
+                }
                 if (captured) await assertHistory(this.db, captured);
                 return page;
             } catch (error) {
                 checkAborted();
                 const fault = error as { status?: number; statusCode?: number; retryAfterMs?: number; retryable?: boolean; name?: string } | null;
-                const status = fault?.status ?? fault?.statusCode;
+                const status = snapshotStatus(error);
                 const target = changedHistoryFromError(error);
                 if (target && captured) {
                     if (!await requestHistoryReset(this.db, captured, target)) throw new StaleHistoryError();
@@ -539,41 +569,66 @@ export class SubscriptionManager {
         generation: number,
         startTime: number,
         replacementTables: string[] = [],
-        emitBootstrapEvents = true
+        emitBootstrapEvents = true,
+        mayReplaceExpired = true,
     ): Promise<void> {
         const snapshot = this.provider.snapshot?.bind(this.provider);
         if (!snapshot) return;
 
-        const state = this.pausedSnapshot ?? {
-            stager: new SnapshotStager(this.db, this.scope, this.config.tables),
-            seenPageTokens: new Set<string>(), totalPulled: 0, downloadComplete: false,
-            pageToken: undefined, pendingPage: undefined,
+        const signal = this.requestController.signal;
+        const isCurrent = () => this.isCurrentGeneration(generation);
+        const paused = this.pausedSnapshot;
+        const stager = paused?.stager ?? new SnapshotStager(this.db, this.scope, this.config.tables);
+        if (!paused) await stager.start(this.snapshotBinding ? {
+            binding: this.snapshotBinding, startedAt: startTime,
+            expiresAt: startTime + SNAPSHOT_TTL_MS, isCurrent,
+        } : undefined);
+        if (!isCurrent()) return;
+        const restored = stager.getReceipt();
+        const state = paused ?? {
+            stager,
+            seenPageTokens: new Set<string>(), totalPulled: restored?.totalPulled ?? 0,
+            downloadComplete: restored?.nextPageToken === null,
+            pageToken: restored?.nextPageToken ?? undefined, pendingPage: undefined,
         };
-        const { stager } = state;
-        if (!this.pausedSnapshot) await stager.start();
         this.pausedSnapshot = null;
         let chainHistory = stager.getHistoryIncarnation();
+        const expiresAt = restored?.expiresAt ?? startTime + SNAPSHOT_TTL_MS;
+        const snapshotRequest = (pageToken?: string): SnapshotRequest => ({
+            scope: this.scope,
+            historyIncarnation: chainHistory,
+            pageSize: this.config.bootstrapPageSize,
+            unavailableRecordCapability: 'unavailable-v1',
+            tables: this.config.tables,
+            ...(pageToken ? { pageToken } : {}),
+        });
         let highWatermark: number;
+        let discard = false;
         try {
+            if (restored?.nextPageToken === null) {
+                // The browser may have closed after the last page, before install.
+                // Revalidate the original completed snapshot under current access.
+                if (!restored.lastPageToken) throw new SnapshotIdentityExpiredError('No token to revalidate a completed snapshot');
+                const finalPage = await this.fetchSnapshotPage(snapshot, snapshotRequest(restored.lastPageToken), signal, expiresAt);
+                if (!isCurrent()) return;
+                if (finalPage.workspaceId !== this.scope.workspaceId || finalPage.snapshotId !== restored.snapshotId ||
+                    finalPage.historyIncarnation !== restored.historyIncarnation || finalPage.highWatermark !== restored.highWatermark ||
+                    finalPage.nextPageToken !== null) throw new SnapshotIdentityExpiredError('Completed snapshot identity changed');
+            }
             while (!state.downloadComplete) {
                 if (!this.isCurrentGeneration(generation)) return;
                 if (!this.canContinueProbe(generation)) {
                     throw new Error('Circuit breaker opened during snapshot bootstrap');
                 }
 
-                const page = state.pendingPage ?? await this.fetchSnapshotPage(snapshot, {
-                    scope: this.scope,
-                    historyIncarnation: chainHistory,
-                    pageSize: this.config.bootstrapPageSize,
-                    unavailableRecordCapability: 'unavailable-v1',
-                    tables: this.config.tables,
-                    ...(state.pageToken ? { pageToken: state.pageToken } : {}),
-                }, this.requestController.signal, startTime + SNAPSHOT_TTL_MS);
+                const page = state.pendingPage ?? await this.fetchSnapshotPage(
+                    snapshot, snapshotRequest(state.pageToken), signal, expiresAt
+                );
                 if (!this.isCurrentGeneration(generation)) return;
 
                 chainHistory = page.historyIncarnation;
                 state.pendingPage = page;
-                await stager.appendPage(page);
+                await stager.appendPage(page, state.pageToken, isCurrent);
                 state.pendingPage = undefined;
                 state.totalPulled += page.items.length + (page.unavailable?.length ?? 0);
                 if (emitBootstrapEvents) {
@@ -587,10 +642,12 @@ export class SubscriptionManager {
                 }
 
                 if (page.nextPageToken === null) { state.downloadComplete = true; break; }
-                if (state.seenPageTokens.has(page.nextPageToken)) {
-                    throw new Error('Snapshot pagination token repeated before completion');
+                if (!this.snapshotBinding) {
+                    if (state.seenPageTokens.has(page.nextPageToken)) {
+                        throw new Error('Snapshot pagination token repeated before completion');
+                    }
+                    state.seenPageTokens.add(page.nextPageToken);
                 }
-                state.seenPageTokens.add(page.nextPageToken);
                 state.pageToken = page.nextPageToken;
             }
 
@@ -605,24 +662,39 @@ export class SubscriptionManager {
                 this.pausedSnapshot = state;
                 throw error;
             }
-            const status = (error as { status?: number; statusCode?: number } | null)?.status ??
-                (error as { statusCode?: number } | null)?.statusCode;
-            if (this.requestController.signal.aborted || isAbortLikeError(error) ||
-                status === 410 || error instanceof SnapshotIdentityExpiredError || error instanceof StaleHistoryError || isHistoryProtocolBoundary(error)) throw error;
+            const status = snapshotStatus(error);
+            const lostIdentity = status === 410 || error instanceof SnapshotIdentityExpiredError;
+            discard = lostIdentity || error instanceof StaleHistoryError || isHistoryProtocolBoundary(error) ||
+                status === 401 || status === 403;
+            if (lostIdentity && restored && isCurrent() && mayReplaceExpired) {
+                // Reject this receipt once. A failure of the new capture goes
+                // through ordinary backoff; never loop on an expired token here.
+                await stager.dispose();
+                return this.bootstrapFromSnapshot(generation, Date.now(), replacementTables, emitBootstrapEvents, false);
+            }
+            if (lostIdentity || error instanceof StaleHistoryError || isHistoryProtocolBoundary(error) ||
+                signal.aborted || isAbortLikeError(error)) throw error;
             // A fatal chain or admission failure needs deliberate recovery;
             // reconnect must not silently download a fresh identity.
             throw new SnapshotRecoveryPausedError('Snapshot recovery paused after a non-transient failure', { cause: error });
         } finally {
-            if (this.pausedSnapshot !== state) await stager.dispose();
+            if (this.pausedSnapshot !== state && (discard || !signal.aborted || !this.snapshotBinding)) await stager.dispose();
         }
         if (this.history) {
             this.history = await readHistory(this.db);
             this.cursorManager.bindHistory(this.history);
             this.pendingCursorAcknowledgement = null;
         }
-        let totalPulled = state.totalPulled;
-        if (!this.isCurrentGeneration(generation)) return;
+        await this.completeSnapshotTail(generation, highWatermark, state.totalPulled, restored?.startedAt ?? startTime,
+            stager.getReceipt() ? stager.getGeneration() : undefined, emitBootstrapEvents);
+    }
 
+    private async completeSnapshotTail(generation: number, highWatermark: number, totalPulled: number,
+        startTime: number, expectedTailGeneration?: string, emitBootstrapEvents = true): Promise<void> {
+        if (!this.isCurrentGeneration(generation)) return;
+        const tail = expectedTailGeneration ? await readSnapshotTail(this.db, this.scope) : undefined;
+        if (!this.isCurrentGeneration(generation) ||
+            (tail && (tail.snapshotGeneration !== expectedTailGeneration || tail.snapshotBinding !== this.snapshotBinding))) return;
         // The watermark and materialized rows commit atomically. Pull semantics
         // are exclusive, so the first incremental request starts exactly here.
         const replay = await this.drainBacklog(highWatermark, generation, true);
@@ -632,6 +704,8 @@ export class SubscriptionManager {
         await this.cursorManager.setCursor(replay.cursor);
         if (!this.isCurrentGeneration(generation)) return;
         await this.cursorManager.markSyncComplete();
+        if (!this.isCurrentGeneration(generation)) return;
+        if (tail) await clearSnapshotTail(this.db, this.scope, tail, () => this.isCurrentGeneration(generation));
         if (!this.isCurrentGeneration(generation)) return;
 
         this.acknowledgeCursor(

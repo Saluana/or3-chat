@@ -321,3 +321,249 @@ test('a normal user recovers failed changes from the workspace sync view', async
     await info.attach('sync-recovery-view-receipt', { path: receiptPath, contentType: 'application/json' });
     await page.screenshot({ path: info.outputPath('sync-recovery-view.png'), fullPage: true });
 });
+
+for (const eviction of [false, true]) {
+    test(`a first-sync document link ${eviction ? 'recovers once after a backup evicts its save point' : 'resumes from its save point after an offline tab restart'}`, async ({ page, browser }) => {
+        const origin = String(test.info().project.use.baseURL);
+        const headers = { origin, 'x-or3-cloud-intent': 'mutation' };
+        const login = await page.request.post('/api/basic-auth/sign-in', { headers,
+            data: { email: 'file-backup@example.test', password: 'DisposableBackupSuite!123' } });
+        expect(login.ok(), await login.text()).toBe(true);
+        const created = await page.request.post('/api/workspaces', { headers,
+            data: { name: `First-sync save point ${randomUUID()}` } });
+        expect(created.ok(), await created.text()).toBe(true);
+        const workspaceId: string = (await created.json()).id;
+        const active = await page.request.post('/api/workspaces/active', { headers, data: { id: workspaceId } });
+        expect(active.ok(), await active.text()).toBe(true);
+        const scope = { workspaceId };
+        const capability = { historyIncarnationCapability: 'incarnation-v1', workspaceItemCapability: 'v1' };
+        const history = await page.request.post('/api/sync/pull', {
+            headers, data: { scope, ...capability, historyIncarnation: null, cursor: 0, limit: 1 },
+        });
+        expect(history.ok(), await history.text()).toBe(true);
+        const { historyIncarnation } = await history.json();
+        const ids = Array.from({ length: 5 }, () => randomUUID()).sort();
+        const requestedId = ids[3];
+        const documentText = (text: string) => JSON.stringify({
+            type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }],
+        });
+        const pushDocument = (id: string, clock: number, text?: string) => {
+            const now = Date.now();
+            const opId = randomUUID();
+            return {
+                id: opId, tableName: 'posts', pk: id, operation: text === undefined ? 'delete' : 'put',
+                payload: text === undefined ? undefined : {
+                    id, title: 'Checkpoint document', content: documentText(text), post_type: 'doc',
+                    deleted: false, created_at: Math.floor(now / 1000), updated_at: Math.floor(now / 1000), clock,
+                },
+                stamp: { deviceId: 'snapshot-checkpoint-e2e', opId, clock,
+                    hlc: `${String(now).padStart(15, '0')}:000000:snapshot-checkpoint-e2e` },
+                createdAt: now, status: 'pending', attempts: 0,
+            };
+        };
+        const push = async (ops: ReturnType<typeof pushDocument>[]) => {
+            const response = await page.request.post('/api/sync/push', {
+                headers: { ...headers, 'x-or3-cloud-intent': 'mutation-incarnation-v1' },
+                data: { scope, ...capability, historyIncarnation, ops },
+            });
+            expect(response.ok(), await response.text()).toBe(true);
+            const result = await response.json();
+            expect(result.results).toHaveLength(ops.length);
+            for (const item of result.results) expect(item).toMatchObject({ success: true });
+        };
+        await push(ids.map(id => pushDocument(id, 1, 'Before interruption')));
+
+        const context = await browser.newContext({ baseURL: origin, viewport: { width: 390, height: 844 } });
+        let release!: () => void;
+        const held = new Promise<void>(resolve => { release = resolve; });
+        const captures: { token?: string; id: string; watermark: number }[] = [];
+        const restartedRequests: { token?: string }[] = [];
+        let intercepted = 0;
+        let paused = false;
+        let restarted = false;
+        const resumedStatuses: number[] = [];
+        try {
+            const signIn = await context.request.post('/api/basic-auth/sign-in', {
+                headers, data: { email: 'file-backup@example.test', password: 'DisposableBackupSuite!123' },
+            });
+            expect(signIn.ok(), await signIn.text()).toBe(true);
+            const activate = await context.request.post('/api/workspaces/active', { headers, data: { id: workspaceId } });
+            expect(activate.ok(), await activate.text()).toBe(true);
+            await context.route('**/api/sync/snapshot', async route => {
+                const input = route.request().postDataJSON();
+                if (input.scope.workspaceId !== workspaceId) return route.continue();
+                if (restarted) restartedRequests.push({ token: input.pageToken });
+                if (++intercepted === 3) {
+                    paused = true;
+                    await held;
+                    return route.abort().catch(() => {});
+                }
+                return route.continue({ postData: JSON.stringify({ ...input, pageSize: 1 }) });
+            });
+            const watch = (tab: Page) => tab.on('response', response => {
+                if (!response.url().endsWith('/api/sync/snapshot')) return;
+                if (restarted) resumedStatuses.push(response.status());
+                if (!response.ok()) return;
+                void response.json().then(body => captures.push({
+                    token: response.request().postDataJSON().pageToken,
+                    id: body.snapshotId, watermark: body.highWatermark,
+                })).catch(() => {});
+            });
+            const readRows = (tab: Page) => tab.evaluate(({ ws, all }) => new Promise<string[]>((resolve, reject) => {
+                const open = indexedDB.open(`or3-db-${ws}`);
+                open.onerror = () => reject(open.error);
+                open.onsuccess = () => {
+                    const db = open.result;
+                    const request = db.transaction('current_posts', 'readonly').objectStore('current_posts').getAll();
+                    request.onsuccess = () => {
+                        db.close();
+                        resolve(request.result.filter(row => all.includes(row.id) && !row.deleted).map(row => row.id).sort());
+                    };
+                    request.onerror = () => { db.close(); reject(request.error); };
+                };
+            }), { ws: workspaceId, all: ids });
+            const url = '/docs/' + requestedId;
+            const cold = await context.newPage();
+            watch(cold);
+            await cold.goto(url, { waitUntil: 'domcontentloaded' });
+            await expect.poll(() => paused && captures.length === 2, { timeout: 30_000 }).toBe(true);
+            expect(await readRows(cold)).toEqual([]);
+            await expect(cold.getByRole('status').filter({ hasText: 'Syncing this workspace' })).toBeVisible();
+            await expect(cold).toHaveURL(origin + url);
+            await context.setOffline(true);
+            release();
+            await cold.close();
+            await push([pushDocument(requestedId, 2, 'Updated during interruption'), pushDocument(ids[0], 2)]);
+            if (eviction) {
+                const fields = { scope, ...capability, historyIncarnation, pageSize: 1,
+                    unavailableRecordCapability: 'unavailable-v1', explorerCapability: 'v1', fileKindCapability: 'v1' };
+                const headersForSnapshot = { ...headers, 'x-or3-cloud-intent': 'mutation-incarnation-v1' };
+                // Native SQLite orders capture pruning by whole-second creation
+                // time. Avoid tied timestamps before the backup takes slot five.
+                for (let i = 0; i < 3; i++) {
+                    await new Promise(resolve => setTimeout(resolve, 1030));
+                    const extra = await page.request.post('/api/sync/snapshot', { headers: headersForSnapshot, data: fields });
+                    expect(extra.ok(), await extra.text()).toBe(true);
+                }
+                await new Promise(resolve => setTimeout(resolve, 1030));
+                const backup = await page.request.get('/api/workspaces/backup?workspaceId=' + workspaceId);
+                expect(backup.ok(), await backup.text()).toBe(true);
+            }
+            restarted = true;
+            await context.setOffline(false);
+            const resumed = await context.newPage();
+            watch(resumed);
+            await resumed.goto(url, { waitUntil: 'domcontentloaded' });
+            await expect.poll(() => restartedRequests.length, { timeout: 30_000 }).toBeGreaterThan(0);
+            expect(restartedRequests[0].token).toBeTruthy();
+            const editor = resumed.locator('[aria-label="Document body"]');
+            await expect(editor).toContainText('Updated during interruption', { timeout: 30_000 });
+            await expect(resumed).toHaveURL(origin + url);
+            expect(await readRows(resumed)).toEqual(ids.slice(1));
+            await expect.poll(() => captures.filter(capture => !capture.token).length).toBe(eviction ? 2 : 1);
+            expect(new Set(captures.map(capture => capture.id)).size).toBe(eviction ? 2 : 1);
+            expect(restartedRequests.filter(entry => !entry.token)).toHaveLength(eviction ? 1 : 0);
+            if (eviction) {
+                expect(resumedStatuses[0]).toBe(410);
+                expect(resumedStatuses.filter(status => status === 410)).toHaveLength(1);
+                expect(restartedRequests[1].token).toBeUndefined();
+            } else {
+                expect(new Set(captures.map(capture => capture.watermark)).size).toBe(1);
+            }
+        } finally {
+            release();
+            await context.close();
+        }
+    });
+}
+
+// Failure inventory: the sync notice covers a document this device just made,
+// reopening that document waits for the download, or the link is replaced.
+test('a new document stays open and editable while the first sync is still downloading', async ({ page, browser }, info) => {
+    const origin = String(info.project.use.baseURL);
+    const headers = { origin, 'x-or3-cloud-intent': 'mutation' };
+    const credentials = { email: 'file-backup@example.test', password: 'DisposableBackupSuite!123' };
+    const login = await page.request.post('/api/basic-auth/sign-in', { headers, data: credentials });
+    expect(login.ok(), await login.text()).toBe(true);
+    const created = await page.request.post('/api/workspaces', { headers, data: { name: `First-sync editing ${randomUUID()}` } });
+    expect(created.ok(), await created.text()).toBe(true);
+    const workspaceId: string = (await created.json()).id;
+    const scope = { workspaceId };
+    const active = await page.request.post('/api/workspaces/active', { headers, data: { id: workspaceId } });
+    expect(active.ok(), await active.text()).toBe(true);
+    const capability = { historyIncarnationCapability: 'incarnation-v1', workspaceItemCapability: 'v1' };
+    const history = await page.request.post('/api/sync/pull', {
+        headers, data: { scope, ...capability, historyIncarnation: null, cursor: 0, limit: 1 },
+    });
+    expect(history.ok(), await history.text()).toBe(true);
+    const { historyIncarnation } = await history.json();
+    const now = Date.now();
+    const seeded = await page.request.post('/api/sync/push', {
+        headers: { ...headers, 'x-or3-cloud-intent': 'mutation-incarnation-v1' },
+        data: { scope, ...capability, historyIncarnation, ops: Array.from({ length: 4 }, () => {
+            const [id, opId] = [randomUUID(), randomUUID()];
+            return {
+                id: opId, tableName: 'posts', pk: id, operation: 'put', createdAt: now, status: 'pending', attempts: 0,
+                payload: { id, title: 'Existing document', content: '{"type":"doc","content":[]}', post_type: 'doc',
+                    deleted: false, created_at: Math.floor(now / 1000), updated_at: Math.floor(now / 1000), clock: 1 },
+                stamp: { deviceId: 'first-sync-editing', opId, clock: 1, hlc: `${String(now).padStart(15, '0')}:000000:first-sync-editing` },
+            };
+        }) },
+    });
+    expect(seeded.ok(), await seeded.text()).toBe(true);
+
+    const context = await browser.newContext({ baseURL: origin });
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    let intercepted = 0;
+    try {
+        expect((await context.request.post('/api/basic-auth/sign-in', { headers, data: credentials })).ok()).toBe(true);
+        expect((await context.request.post('/api/workspaces/active', { headers, data: { id: workspaceId } })).ok()).toBe(true);
+        await context.route('**/api/sync/snapshot', async route => {
+            const input = route.request().postDataJSON();
+            if (++intercepted >= 3) await held;
+            return route.continue({ postData: JSON.stringify({ ...input, pageSize: 1 }) }).catch(() => {});
+        });
+        const tab = await context.newPage();
+        await tab.goto('/chat', { waitUntil: 'domcontentloaded' });
+        await expect.poll(() => intercepted, { timeout: 30_000 }).toBe(3);
+
+        await tab.getByRole('button', { name: /Create a document/ }).first().click();
+        await expect(tab).toHaveURL(/\/docs\/[0-9a-f-]{36}$/);
+        const url = tab.url();
+        const notice = tab.getByRole('status').filter({ hasText: /Syncing this workspace|Catching up|Waiting for a connection/ });
+        const editor = tab.locator('[aria-label="Document body"]');
+        await editor.click({ timeout: 10_000 });
+        await tab.keyboard.type('Written during the first sync');
+        await expect(editor).toContainText('Written during the first sync');
+        await expect(notice).toHaveCount(0);
+        await tab.screenshot({ path: info.outputPath('editing-during-first-sync.png') });
+
+        // A direct link to the local document must not wait for the download.
+        await tab.waitForTimeout(2_000);
+        await tab.reload({ waitUntil: 'domcontentloaded' });
+        await expect(editor).toContainText('Written during the first sync', { timeout: 20_000 });
+        await expect(notice).toHaveCount(0);
+        await expect(tab).toHaveURL(url);
+
+        release();
+        const rows = () => tab.evaluate(ws => new Promise<string[]>((resolve, reject) => {
+            const open = indexedDB.open(`or3-db-${ws}`);
+            open.onerror = () => reject(open.error);
+            open.onsuccess = () => {
+                const db = open.result;
+                const request = db.transaction('current_posts', 'readonly').objectStore('current_posts').getAll();
+                request.onsuccess = () => { db.close(); resolve(request.result.filter(row => row.postType === 'doc').map(row => row.title)); };
+                request.onerror = () => { db.close(); reject(request.error); };
+            };
+        }), workspaceId);
+        await expect.poll(async () => (await rows()).filter(title => title === 'Existing document').length, { timeout: 30_000 }).toBe(4);
+        await expect(editor).toContainText('Written during the first sync');
+        await expect(tab).toHaveURL(url);
+        const localId = url.split('/').at(-1)!;
+        await expect.poll(async () => (await serverChanges(page, workspaceId, headers)).some(change => change.pk === localId), { timeout: 30_000 }).toBe(true);
+    } finally {
+        release();
+        await context.close();
+    }
+});

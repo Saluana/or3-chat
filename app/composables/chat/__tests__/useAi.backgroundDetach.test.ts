@@ -1082,6 +1082,13 @@ describe('useChat background detach race', () => {
                 (message) => message.text === 'finished answer'
             ) || chat.tailAssistant.value?.text === 'finished answer'
         ).toBe(true);
+        // Finish the retained save here. Its one-second retry would otherwise
+        // read this shared fixture row in the middle of a later test.
+        terminalPersistFailure.value = false;
+        window.dispatchEvent(new Event('online'));
+        await vi.waitFor(() => expect(messageStore.get('assistant-msg-1')).toMatchObject({
+            pending: false, data: { content: 'finished answer' },
+        }));
     });
 
     it('does not register a late UI subscriber after clear() detaches the chat', async () => {

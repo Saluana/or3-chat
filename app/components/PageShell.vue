@@ -387,6 +387,7 @@
                         :is="resolvePaneComponent(pane)"
                         v-bind="buildPaneProps(pane, i)"
                         class="flex-1 min-h-0"
+                        :inert="Boolean(deepLinkProgress && i === activePaneIndex)"
                         @thread-selected="(id: string, originTabId?: string) => {
                             if (pane.mode === 'chat') onInternalThreadCreated(id, i, originTabId);
                         }"
@@ -401,6 +402,21 @@
                         "
                     />
                     </KeepAlive>
+
+                    <div
+                        v-if="deepLinkProgress && i === activePaneIndex"
+                        class="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-[var(--md-surface)] p-8 text-center text-sm text-[var(--md-on-surface-variant)]"
+                    >
+                        <div role="status" class="flex flex-col gap-1">
+                            <span>{{ !deepLinkOnline ? 'Waiting for a connection' : deepLinkProgress.phase === 'catching-up' ? 'Catching up on changes…' : 'Syncing this workspace…' }}</span>
+                            <span v-if="deepLinkProgress.downloadedRecords && deepLinkProgress.phase === 'downloading'">
+                                {{ deepLinkProgress.downloadedRecords.toLocaleString() }} records downloaded
+                            </span>
+                        </div>
+                        <NuxtLink :to="deepLinkProgress.target.kind === 'doc' ? '/docs' : '/chat'" class="mt-1 underline">
+                            {{ deepLinkProgress.target.kind === 'doc' ? 'Back to documents' : 'Back to chat' }}
+                        </NuxtLink>
+                    </div>
 
                     <!-- Resize handle (only between panes, not after the last one) -->
                     <PaneResizeHandle
@@ -462,6 +478,10 @@ import { useEmptyChatActions } from '~/composables/chat/useEmptyChatActions';
 import { useProjectSidebar } from '~/composables/sidebar/useProjectSidebar';
 import type { EmptyChatActionId } from '~/theme/_shared/chat-empty-state';
 import { useLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
+import { useSessionContext } from '~/composables/auth/useSessionContext';
+import { useOfflineWorkspace } from '~/composables/auth/offline-workspace';
+import { useCloudAccess } from '~/core/cloud/access';
+import { useDeepLinkSyncGate } from '~/composables/core/useDeepLinkSyncGate';
 import { isViewOnlyMember, VIEW_ONLY_NOTICE } from '~/composables/auth/useViewOnlyAccess';
 import { useWorkspaceTabMetadata } from '~/composables/core/useWorkspaceTabMetadata';
 import WorkspaceChrome from '~/components/workspace-tabs/WorkspaceChrome.vue';
@@ -888,6 +908,51 @@ function downloadCorruptLayoutBackup(layoutKey: string): void {
 const workspaceScopeId = ref<string | null>(
     process.client ? getActiveWorkspaceId() : null
 );
+const { data: deepLinkSession } = useSessionContext({ autoLoad: false });
+const deepLinkCloudAccess = useCloudAccess();
+const deepLinkOfflineWorkspace = useOfflineWorkspace();
+const deepLinkOnline = ref(!import.meta.client || navigator.onLine);
+const deepLinkGate = useDeepLinkSyncGate();
+const deepLinkProgress = deepLinkGate.progress;
+const deepLinkScope = computed(() => {
+    if (!import.meta.client || runtimeConfig.public.sync?.enabled !== true) return null;
+    const workspaceId = workspaceScopeId.value;
+    if (!workspaceId) return null;
+    const { session, appAccessAllowed } = deepLinkSession.value ?? {};
+    if (deepLinkCloudAccess.value && appAccessAllowed !== false && session?.authenticated === true &&
+        session.user?.id && session.workspace?.id === workspaceId) {
+        return { workspaceId, principalId: session.user.id, role: session.role, allowColdWait: true };
+    }
+    // The offline workspace plugin binds only a previously verified account.
+    // Retain an existing download there, but don't invent a cold sync for an
+    // arbitrary missing local link while the user can't contact Cloud.
+    const offline = deepLinkOfflineWorkspace.value;
+    if (offline?.workspaceId === workspaceId && appAccessAllowed !== false) {
+        return { workspaceId, principalId: offline.userId, role: offline.role, allowColdWait: false };
+    }
+    return null;
+});
+const deepLinkScopeKey = computed(() => {
+    const scope = deepLinkScope.value;
+    return scope ? JSON.stringify([scope.workspaceId, scope.principalId, scope.role]) : '';
+});
+watch([() => route.path, deepLinkScopeKey], deepLinkGate.cancel, { flush: 'sync' });
+const deepLinkMountPending = ref(false);
+if (import.meta.client) {
+    const updateOnline = () => { deepLinkOnline.value = navigator.onLine; };
+    useEventListener(window, 'online', updateOnline);
+    useEventListener(window, 'offline', updateOnline);
+}
+
+async function waitForLinkedRecord(kind: 'doc' | 'chat', id: string) {
+    const scope = deepLinkScope.value;
+    const binding = deepLinkScopeKey.value;
+    const path = route.path;
+    return scope ? deepLinkGate.waitForCoverage(getDb, scope, { kind, id }, scope.allowColdWait,
+        () => route.path === path && deepLinkScopeKey.value === binding &&
+            getActiveWorkspaceId() === scope.workspaceId) : 'ready';
+}
+
 let activeWorkspaceTabsScope = '';
 const workspaceTabsTransitioning = ref(false);
 const disposeWorkspaceScopeSubscription = process.client
@@ -1274,6 +1339,7 @@ function onWorkspaceTabActivate(
     // The /docs landing view has no resource of its own. Its restored tab
     // remains selected, so clicking that tab must rebind its actual resource.
     const showingDocumentsLanding = pane?.mode === 'doc' && !pane.documentId;
+    deepLinkGate.cancel();
     void workspaceTabs.activateTab(tabId, reason, showingDocumentsLanding);
 }
 
@@ -1554,18 +1620,26 @@ async function initInitial(preserveWorkspaceRestore = false) {
         hasSyncedInitial.value = true;
         return;
     }
+    const initialPath = route.path;
+    const initialBinding = deepLinkScopeKey.value;
+    const initialGeneration = getWorkspaceGeneration();
+    const linkIsCurrent = () => !props.routeSync ||
+        (route.path === initialPath && deepLinkScopeKey.value === initialBinding &&
+         getWorkspaceGeneration() === initialGeneration);
+    const initialThreadId = props.initialThreadId;
+    const initialDocumentId = props.initialDocumentId;
     if (props.routeSync && workspaceTabsEnabled.value && resumeReloadedTab(preserveWorkspaceRestore)) {
         hasSyncedInitial.value = true;
         updateUrl();
         return;
     }
-    if (props.initialThreadId) {
+    if (initialThreadId) {
         if (props.validateInitial) {
             pane.validating = true;
             const token = ++validateToken;
             try {
-                const result = await validateThread(props.initialThreadId);
-                if (token !== validateToken) {
+                const result = await validateThread(initialThreadId);
+                if (token !== validateToken || !linkIsCurrent()) {
                     return; // Newer validation in flight
                 }
                 if (result !== 'found') {
@@ -1578,24 +1652,26 @@ async function initInitial(preserveWorkspaceRestore = false) {
                 }
             }
         }
+        if (!linkIsCurrent()) return;
         if (workspaceTabsEnabled.value) {
             await workspaceTabs.openResource({
                 kind: 'chat',
-                threadId: props.initialThreadId,
+                threadId: initialThreadId,
             });
         } else {
             try {
-                await setPaneThread(0, props.initialThreadId);
+                await setPaneThread(0, initialThreadId);
             } finally {
                 pane.validating = false;
             }
             pane.mode = 'chat';
         }
+        if (!linkIsCurrent()) return;
         hasSyncedInitial.value = true;
         updateUrl(true);
         return;
     }
-    if (props.initialDocumentId) {
+    if (initialDocumentId) {
         if (!documentsEnabled.value) {
             await navigateTo('/chat', { replace: true });
             hasSyncedInitial.value = true;
@@ -1605,8 +1681,8 @@ async function initInitial(preserveWorkspaceRestore = false) {
             pane.validating = true;
             const token = ++validateToken;
             try {
-                const result = await validateDocument(props.initialDocumentId);
-                if (token !== validateToken) {
+                const result = await validateDocument(initialDocumentId);
+                if (token !== validateToken || !linkIsCurrent()) {
                     return; // Newer validation in flight
                 }
                 if (result !== 'found') {
@@ -1619,17 +1695,19 @@ async function initInitial(preserveWorkspaceRestore = false) {
                 }
             }
         }
+        if (!linkIsCurrent()) return;
         if (workspaceTabsEnabled.value) {
             await workspaceTabs.openResource({
                 kind: 'document',
-                documentId: props.initialDocumentId,
+                documentId: initialDocumentId,
             });
         } else {
             pane.mode = 'doc';
-            pane.documentId = props.initialDocumentId;
+            pane.documentId = initialDocumentId;
             pane.threadId = '';
             pane.validating = false;
         }
+        if (!linkIsCurrent()) return;
         hasSyncedInitial.value = true;
         updateUrl(true);
         return;
@@ -1853,7 +1931,7 @@ function resumeReloadedTab(restored: boolean): boolean {
 /** `replace` keeps focus moves between visible split panes out of history. */
 function updateUrl(force = false, replace = false) {
     if (!process.client || !props.routeSync) return;
-    if (routeTargetsInFlight) return;
+    if (routeTargetsInFlight || deepLinkMountPending.value || deepLinkProgress.value) return;
     if (!force && !hasSyncedInitial.value) return;
     // Prevent route sync from clobbering the OAuth callback path while the
     // OpenRouter token exchange page is mounting. The callback component
@@ -1925,6 +2003,17 @@ async function onRouteTarget() {
         : kind === 'chat' && (resource.threadId ?? '') === id);
     routeTargetsInFlight++;
     try {
+        if (id && (kind !== 'doc' || documentsEnabled.value)) {
+            const path = route.path;
+            const binding = deepLinkScopeKey.value;
+            const readiness = await waitForLinkedRecord(kind, id);
+            if (readiness === 'cancelled' || path !== route.path || binding !== deepLinkScopeKey.value) return;
+            if (readiness === 'waited') {
+                const result = await (kind === 'doc' ? validateDocument(id) : validateThread(id));
+                if (path !== route.path || binding !== deepLinkScopeKey.value) return;
+                if (result !== 'found') { redirectNotFound(kind); return; }
+            }
+        }
         if (tab && holdsEntry) {
             if (tab.id !== workspaceTabs.activeTabId.value || pane?.mode !== kind ||
                 (kind === 'doc' ? pane.documentId ?? '' : pane.threadId || '') !== id)
@@ -2077,6 +2166,7 @@ const { newDocumentInActive, selectDocumentInActive } = usePaneDocuments({
 
 async function onNewDocument(initial?: { title?: string }) {
     if (isViewOnlyMember()) return;
+    deepLinkGate.cancel();
     if (!documentsEnabled.value) {
         toast.add({
             title: 'Documents disabled',
@@ -2108,6 +2198,7 @@ async function onNewDocument(initial?: { title?: string }) {
 }
 async function onDocumentSelected(id: string) {
     if (!documentsEnabled.value) return;
+    deepLinkGate.cancel();
     if (workspaceTabsEnabled.value) {
         await workspaceTabs.openResource({ kind: 'document', documentId: id });
     } else {
@@ -2145,6 +2236,7 @@ watchEffect(() => {
 
 async function onSidebarSelected(id: string, title?: string) {
     if (!id) return;
+    deepLinkGate.cancel();
     sidebarChatToReveal.value = undefined;
     const selection = ++sidebarChatSelection;
     const drawerSession = sidebarDrawerSession;
@@ -2256,6 +2348,7 @@ function onInternalThreadCreated(id: string, paneIndex?: number, originTabId?: s
     closeSidebarIfMobile();
 }
 function onNewChat() {
+    deepLinkGate.cancel();
     if (workspaceTabsEnabled.value) {
         void workspaceTabs.newTab();
         closeSidebarIfMobile();
@@ -2854,11 +2947,28 @@ useHookEffect('db.documents.delete:action:hard:after', handleDocumentDeletion, {
 // --------------- Mount ---------------
 onMounted(async () => {
     try {
+        let applyInitialRoute = true;
+        const initialLink = props.initialThreadId || props.initialDocumentId;
+        const startPath = route.path;
+        const startBinding = deepLinkScopeKey.value;
+        // Wait before restoring saved tabs; restoration might otherwise
+        // mount the requested resource before its snapshot has caught up.
+        if (props.routeSync && props.validateInitial && initialLink && startBinding &&
+            (props.initialThreadId || documentsEnabled.value)) {
+            deepLinkMountPending.value = true;
+            const result = await waitForLinkedRecord(props.initialThreadId ? 'chat' : 'doc', initialLink);
+            applyInitialRoute = result !== 'cancelled' && startPath === route.path && startBinding === deepLinkScopeKey.value;
+        }
         let restoredWorkspaceTabs = false;
         if (workspaceTabsEnabled.value) {
             restoredWorkspaceTabs = await workspaceTabs.restore();
         }
-        await initInitial(restoredWorkspaceTabs);
+        deepLinkMountPending.value = false;
+        // Only a linked item depends on the account and workspace it was checked in.
+        const linkGeneration = getWorkspaceGeneration();
+        if (applyInitialRoute && startPath === route.path && (!initialLink || startBinding === deepLinkScopeKey.value))
+            await initInitial(restoredWorkspaceTabs);
+        hasSyncedInitial.value = true;
         syncTheme();
         ensureAtLeastOne();
         shellMounted.value = true;
@@ -2871,7 +2981,11 @@ onMounted(async () => {
             workspaceTabsReady.value = true;
         }
         workspaceTabsHydrated.value = true;
+        // Reapply a link that a database rebind or account change interrupted.
+        if (startPath !== route.path || (initialLink && (startBinding !== deepLinkScopeKey.value ||
+            linkGeneration !== getWorkspaceGeneration()))) await onRouteTarget();
     } finally {
+        deepLinkMountPending.value = false;
         // Never leave the blank chat hidden if restoring the saved tabs fails.
         document.documentElement.removeAttribute('data-or3-tab-restore');
     }
