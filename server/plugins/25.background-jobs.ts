@@ -21,8 +21,6 @@ let stopActive: (() => void) | undefined;
 export default defineNitroPlugin((nitroApp) => {
     if (getShutdownRuntime().controller.validationOnly()) return;
     stopActive?.();
-    let activeInterval: ReturnType<typeof setTimeout> | undefined;
-    let activeStartup: ReturnType<typeof setTimeout> | undefined;
     if (!isBackgroundStreamingEnabled()) return;
     const encryptionKey = getBackgroundJobEncryptionKey();
     if (encryptionKey.length < 32) {
@@ -32,83 +30,71 @@ export default defineNitroPlugin((nitroApp) => {
     }
 
     const workerId = randomUUID();
-    let scanning = false;
+    const { controller } = getShutdownRuntime();
     let stopped = false;
+    const timers = new Set<ReturnType<typeof setTimeout>>();
+    // Claim scans and housekeeping are independent. Slow delivery or cleanup
+    // must not extend another worker's lease.
+    function schedule(work: () => Promise<number>, delay: number) {
+        const timer = setTimeout(async () => {
+            timers.delete(timer);
+            let next = RECONCILE_INTERVAL_MS;
+            try {
+                if (controller.phase() !== 'draining' && controller.phase() !== 'closed')
+                    next = await controller.track(work());
+            } catch {
+                recordBackgroundRecovery('failure');
+                console.warn('[background-jobs] Recovery scan failed; recovery will retry.');
+            } finally {
+                if (!stopped) schedule(work, next);
+            }
+        }, delay);
+        timers.add(timer);
+        timer.unref();
+    }
+    schedule(async () => {
+        if (controller.canStartWork()) {
+            await reconcileBackgroundJobs({
+                provider: await getJobProvider(), encryptionKey, execute: executeBackgroundJob, workerId,
+            }, getJobConfig().maxConcurrentJobs);
+            recordBackgroundRecovery('success');
+        }
+        return RECONCILE_INTERVAL_MS;
+    }, 1_000);
+
     let delay = RECONCILE_INTERVAL_MS;
     let nextCleanupAt = 0;
-    const reconcile = async () => {
-        const { controller } = getShutdownRuntime();
-        if (scanning || controller.phase() === 'draining' || controller.phase() === 'closed') return;
-        scanning = true;
-        try {
-            const provider = await getJobProvider();
-            let phaseFailed = false;
-            const hasPhaseFailed = () => phaseFailed;
-            const runPhase = async (label: string, work: () => Promise<number>): Promise<number> => {
-                try { return await work(); }
-                catch {
-                    phaseFailed = true;
-                    recordBackgroundRecovery('failure');
-                    // Provider errors may contain request or credential data.
-                    console.warn(`[background-jobs] ${label} failed; recovery will retry.`);
-                    return 0;
-                }
-            };
-            if (controller.canStartWork() && Date.now() >= nextCleanupAt) {
-                await runPhase('Cleanup', async () => {
-                    await provider.cleanupExpired();
-                    nextCleanupAt = Date.now() + CLEANUP_INTERVAL_MS;
-                    return 0;
-                });
+    schedule(async () => {
+        const provider = await getJobProvider();
+        let failed = false;
+        const phase = async (label: string, work: () => Promise<number>) => {
+            try { return await work(); }
+            catch {
+                failed = true;
+                recordBackgroundRecovery('failure');
+                console.warn(`[background-jobs] ${label} failed; recovery will retry.`);
+                return 0;
             }
-            // Pending delivery is existing work and must finish while preparing.
-            // Pausing it along with new claims would make its own drain blocker
-            // impossible to clear after a transient canonical-history failure.
-            const delivered = await runPhase('History recovery', () => reconcilePendingBackgroundHistory(
-                provider, getJobConfig().maxConcurrentJobs
-            ));
-            const coordinated = await runPhase('Delegation recovery', () =>
-                reconcileDueDelegationWaits(provider, getJobConfig().maxConcurrentJobs));
-            if (!controller.canStartWork()) {
-                if (hasPhaseFailed()) delay = RECONCILE_INTERVAL_MS;
-                return;
-            }
-            const claimed = await runPhase('Model recovery', () => reconcileBackgroundJobs(
-                {
-                    provider,
-                    encryptionKey,
-                    execute: executeBackgroundJob,
-                    workerId,
-                },
-                getJobConfig().maxConcurrentJobs
-            ));
-            if (!hasPhaseFailed()) recordBackgroundRecovery('success');
-            delay = hasPhaseFailed() || delivered || coordinated || claimed ? RECONCILE_INTERVAL_MS
-                : Math.min(delay * 2, MAX_IDLE_INTERVAL_MS);
-        } catch {
-            delay = RECONCILE_INTERVAL_MS;
-            recordBackgroundRecovery('failure');
-            console.warn('[background-jobs] Recovery scan failed; recovery will retry.');
-        } finally {
-            scanning = false;
+        };
+        if (controller.canStartWork() && Date.now() >= nextCleanupAt) {
+            await phase('Cleanup', async () => {
+                await provider.cleanupExpired();
+                nextCleanupAt = Date.now() + CLEANUP_INTERVAL_MS;
+                return 0;
+            });
         }
-    };
-
-    // Provider modules register during Nitro startup; defer the first scan so
-    // provider selection cannot be cached before registration completes.
-    const scan = async () => {
-        await getShutdownRuntime().controller.track(reconcile());
-        if (stopped) return;
-        activeInterval = setTimeout(() => { void scan(); }, delay);
-        activeInterval.unref();
-    };
-    activeStartup = setTimeout(() => { void scan(); }, 1_000);
-    activeStartup.unref();
+        const limit = getJobConfig().maxConcurrentJobs;
+        const delivered = await phase('History recovery', () => reconcilePendingBackgroundHistory(provider, limit));
+        const coordinated = await phase('Delegation recovery', () => reconcileDueDelegationWaits(provider, limit));
+        delay = failed || delivered || coordinated || !controller.canStartWork() ? RECONCILE_INTERVAL_MS
+            : Math.min(delay * 2, MAX_IDLE_INTERVAL_MS);
+        return delay;
+    }, 1_000);
 
     const stop = () => {
         stopped = true;
-        clearTimeout(activeStartup);
-        if (activeInterval) clearTimeout(activeInterval);
+        for (const timer of timers) clearTimeout(timer);
+        timers.clear();
         if (stopActive === stop) stopActive = undefined;
     };
     stopActive = stop;

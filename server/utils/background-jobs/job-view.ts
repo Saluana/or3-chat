@@ -7,7 +7,7 @@ import { delegationAdmissionFingerprint } from '~~/shared/chat/delegation-identi
 import { normalizeError } from '~~/shared/errors';
 import { reconstructDelegationChild } from './delegation-child';
 import { getChatJobExecution, type BackgroundJob, type BackgroundJobProvider } from './types';
-import type { getJobLiveState } from './viewers';
+import { readViewerSnapshot, type getJobLiveState } from './viewers';
 
 type LiveState = NonNullable<ReturnType<typeof getJobLiveState>>;
 
@@ -80,7 +80,9 @@ export async function projectJobViewWithChildStatus(
         if (child.kind !== 'prepared' || !child.jobId || child.settlement) return undefined;
         try {
             const admitted = reconstructDelegationChild(job, child.index);
-            const candidate = await provider.getJob(child.jobId, userId);
+            // These labels are best-effort and should never delay a parent
+            // status response by the full viewer read timeout.
+            const candidate = await readViewerSnapshot(provider, child.jobId, userId, 'child');
             const candidateExecution = candidate && getChatJobExecution(candidate);
             const admittedExecution = admitted.execution && getChatJobExecution({ execution: admitted.execution });
             const matches = !!candidate && !!candidateExecution?.history && !!admittedExecution?.history &&

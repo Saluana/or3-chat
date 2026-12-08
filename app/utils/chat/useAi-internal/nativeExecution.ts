@@ -249,6 +249,14 @@ export function createNativeExecution(ports: TurnLifecyclePorts & {
                         maxToolRounds: preference?.maxToolRounds,
                         signal: requestScope.abortController.signal,
                     });
+                    if (result.status === 'settled') {
+                        nativeRecoveryCandidates.acceptedIfPresent(requestScope);
+                        reportFinalization(await finalizeRequest(requestScope, {
+                            outcome: 'completed', persistence: 'tracker', canonicalFinalized: true,
+                        }));
+                        return { status: 'detached', requestId, reason: 'detached',
+                            userMessageId: userDbMsg.id, assistantMessageId: assistantDbMsg.id };
+                    }
                     requestScope.jobId = result.jobId;
                     requestScope.diagnosticCheckpoint = 'receive_reply';
                     if (ownsCurrentView(requestScope) && !isRequestCancelled(requestScope)) publishRequest(requestScope, {

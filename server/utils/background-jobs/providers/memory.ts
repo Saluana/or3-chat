@@ -200,15 +200,20 @@ function claimJobRecord(
         return null;
     }
 
-    const config = getJobConfig();
-    const active = [...jobs.values()].filter(candidate => candidate.status === 'streaming'
-        && !getChatJobExecution(candidate)?.clientToolCall
-        && (candidate.kind === 'workflow' || (candidate.leaseOwner && (candidate.leaseExpiresAt ?? 0) > now)));
-    if (active.length >= config.maxConcurrentJobs
-        || active.filter(candidate => candidate.userId === job.userId).length >= config.maxConcurrentJobsPerUser)
-        return null;
+    if (!execution.cancellationRequestedAt) {
+        const config = getJobConfig();
+        const active = [...jobs.values()].filter(candidate => candidate.status === 'streaming'
+            && !getChatJobExecution(candidate)?.clientToolCall
+            && (candidate.kind === 'workflow' || (candidate.leaseOwner && (candidate.leaseExpiresAt ?? 0) > now)));
+        if (active.length >= config.maxConcurrentJobs
+            || active.filter(candidate => candidate.userId === job.userId).length >= config.maxConcurrentJobsPerUser
+            || active.filter(candidate => candidate.execution?.workspaceId === execution.workspaceId).length >= config.maxConcurrentJobsPerWorkspace)
+            return null;
+    }
 
-    const recovering = (job.attempts ?? 0) > 0 && !execution.cancellationRequestedAt;
+    const recovering = (job.attempts ?? 0) > 0 && !execution.cancellationRequestedAt &&
+        !execution.delegationDispatch && execution.modelDispatch !== 'started' &&
+        (execution.modelDispatch === 'ready' || !!execution.delegationRecoveryPolicy || !execution.history);
     job.leaseOwner = leaseOwner;
     job.leaseExpiresAt = leaseExpiresAt;
     job.attempts = (job.attempts ?? 0) + 1;
@@ -269,21 +274,17 @@ export const memoryJobProvider: DurableBackgroundJobProvider = {
             (j) => j.status === 'streaming' && Boolean(getChatJobExecution(j)?.clientToolCall) && j.userId === params.userId
         ).length;
 
-        if (activeCount >= config.maxConcurrentJobs) {
-            throw new Error(
-                `Max concurrent background jobs reached (${config.maxConcurrentJobs})`
-            );
-        }
-        if (activeCountForUser >= config.maxConcurrentJobsPerUser) {
-            throw new Error(
-                `Max concurrent background jobs per user reached (${config.maxConcurrentJobsPerUser})`
-            );
+        const workspaceActive = currentJobs.filter(job => job.status === 'streaming' &&
+            !getChatJobExecution(job)?.clientToolCall && job.execution?.workspaceId === params.execution?.workspaceId).length;
+        if (activeCount >= config.maxConcurrentJobs || activeCountForUser >= config.maxConcurrentJobsPerUser ||
+            workspaceActive >= config.maxConcurrentJobsPerWorkspace) {
+            throw Object.assign(new Error('Max concurrent background jobs reached'), { name: 'BackgroundCapacityError' });
         }
         if (
             waitingCount >= config.maxConcurrentJobs ||
             waitingCountForUser >= config.maxConcurrentJobsPerUser
         ) {
-            throw new Error('Maximum pending browser tool handoffs reached');
+            throw Object.assign(new Error('Maximum pending browser tool handoffs reached'), { name: 'BackgroundCapacityError' });
         }
 
         const id = generateJobId();

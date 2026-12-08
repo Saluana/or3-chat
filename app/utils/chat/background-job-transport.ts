@@ -183,7 +183,7 @@ export interface BackgroundJobStatus {
  * Purpose:
  * Return type for starting a background streaming job.
  */
-export interface BackgroundStreamResult {
+export type BackgroundStreamResult = { status: 'settled'; historyVersion: 1 } | {
     jobId: string;
     status: 'streaming';
     /** Present for canonical chat admission; workflow jobs use another contract. */
@@ -412,7 +412,7 @@ export async function startBackgroundStream(params: {
                 const payload = await readErrorPayload(resp);
                 const message =
                     payload.error ?? `Background stream failed: ${resp.status}`;
-                if (payload.code === 'background_delegation_unsupported') {
+                if (payload.code === 'background_capacity_exceeded' || payload.code === 'background_delegation_unsupported') {
                     throw makeBackgroundAdmissionError(message, { retryable: false });
                 }
                 if (
@@ -477,6 +477,10 @@ export async function startBackgroundStream(params: {
                     decoded && typeof decoded === 'object'
                         ? (decoded as { jobId?: unknown; status?: unknown; historyVersion?: unknown })
                         : null;
+                if (candidate?.status === 'settled' && candidate.historyVersion === 1) {
+                    result = { status: 'settled', historyVersion: 1 };
+                    break;
+                }
                 if (
                     !candidate ||
                     typeof candidate.jobId !== 'string' ||
@@ -515,6 +519,7 @@ export async function startBackgroundStream(params: {
             await assertDispatchOwner(params);
             const recovered = await recoverBackgroundJob(
                 body._backgroundAdmissionId, params.history.workspaceId, {
+                    identity: { generationId: params.history.generationId, threadId: params.threadId, messageId: params.messageId },
                     signal: params.signal,
                     responseTimeoutMs: params.responseTimeoutMs,
                     idleTimeoutMs: params.idleTimeoutMs,
@@ -525,6 +530,7 @@ export async function startBackgroundStream(params: {
                 await assertDispatchOwner(params);
                 if (params.signal?.aborted) throw new DOMException('Admission cancelled', 'AbortError');
                 setBackgroundStreamingAvailable(true);
+                if (recovered.status === 'settled') return { status: 'settled', historyVersion: 1 };
                 return { jobId: recovered.jobId, status: 'streaming', historyVersion: 1 };
             }
         } catch (error) {
@@ -549,11 +555,13 @@ export async function startBackgroundStream(params: {
 export async function recoverBackgroundJob(
     admissionId: string,
     workspaceId: string,
-    options: { signal?: AbortSignal; responseTimeoutMs?: number; idleTimeoutMs?: number } = {}
-): Promise<{ jobId: string; status: BackgroundJobStatus['status']; threadId: string; messageId: string; historyVersion: 1 } | null> {
+    options: { signal?: AbortSignal; responseTimeoutMs?: number; idleTimeoutMs?: number;
+        identity?: { generationId: string; threadId: string; messageId: string } } = {}
+): Promise<(({ jobId: string; status: BackgroundJobStatus['status'] } | { status: 'settled' }) &
+    { threadId: string; messageId: string; historyVersion: 1 }) | null> {
     if (!admissionId || !workspaceId) return null;
     const signal = options.signal;
-    const query = new URLSearchParams({ workspaceId });
+    const query = new URLSearchParams({ workspaceId, ...options.identity });
     const response = await fetchWithResponseDeadline(
         `/api/jobs/admission/${encodeURIComponent(admissionId)}?${query}`,
         { credentials: 'include', cache: 'no-store' },
@@ -564,6 +572,8 @@ export async function recoverBackgroundJob(
     const result = await readResponseJsonWithIdleDeadline<{
         jobId?: unknown; status?: unknown; threadId?: unknown; messageId?: unknown; historyVersion?: unknown;
     } | null>(response, { signal, timeoutMs: options.idleTimeoutMs ?? 3_000 });
+    if (result?.status === 'settled' && result.historyVersion === 1 && typeof result.threadId === 'string' && typeof result.messageId === 'string')
+        return { status: 'settled', threadId: result.threadId, messageId: result.messageId, historyVersion: 1 };
     if (!result || typeof result.jobId !== 'string' || !result.jobId ||
         typeof result.threadId !== 'string' || typeof result.messageId !== 'string' ||
         result.historyVersion !== 1 ||

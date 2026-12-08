@@ -19,7 +19,7 @@
  * - Process-local only. Multi-instance deployments need an external channel.
  */
 
-import type { BackgroundJob } from './types';
+import type { BackgroundJob, BackgroundJobProvider } from './types';
 import { readRequestUsage, type RequestUsage } from '../../../shared/chat/compaction';
 
 const jobViewers = new Map<string, number>();
@@ -74,28 +74,80 @@ type LiveJobEvent =
 const jobStreams = new Map<string, LiveJobState>();
 const JOB_RECONCILE_LIVE_MS = 1_000;
 const JOB_RECONCILE_FALLBACK_MS = 300;
+const JOB_VIEWER_READ_TIMEOUT_MS = 5_000;
+const JOB_CHILD_READ_TIMEOUT_MS = 1_000;
 
 type ReconcileViewer = {
-    poll: () => Promise<BackgroundJob | null | undefined>;
+    poll: (signal: AbortSignal) => Promise<BackgroundJob | null | undefined>;
     listener: (job: BackgroundJob | null, error?: Error) => void;
 };
 
 type JobReconciler = {
     viewers: Set<ReconcileViewer>;
     timer: ReturnType<typeof setTimeout> | null;
-    running: boolean;
+    active?: { source: ReconcileViewer; controller: AbortController };
 };
+
+// A timed-out adapter call can still be running. Keep it counted until its
+// promise settles, including across disconnects and new HTTP requests.
+const outstandingReads = new Map<string, number>();
+async function boundedViewerRead<T>(key: string, read: (signal: AbortSignal) => Promise<T>,
+    signal?: AbortSignal, child = false): Promise<T> {
+    const count = outstandingReads.get(key) ?? 0;
+    // A best-effort child label never takes the slot used to recover a viewer.
+    if (count >= (child ? 1 : 2)) throw new Error('Job storage temporarily unavailable');
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(new Error('Job read timed out')),
+        child ? JOB_CHILD_READ_TIMEOUT_MS : JOB_VIEWER_READ_TIMEOUT_MS);
+    const cancel = () => controller.abort(signal?.reason);
+    if (signal?.aborted) cancel();
+    else signal?.addEventListener('abort', cancel, { once: true });
+    outstandingReads.set(key, count + 1);
+    let release!: () => void;
+    const interrupted = new Promise<never>((_, reject) => {
+        release = () => reject(controller.signal.reason);
+        controller.signal.addEventListener('abort', release, { once: true });
+        if (controller.signal.aborted) release();
+    });
+    const physical = Promise.resolve().then(() => {
+        controller.signal.throwIfAborted();
+        return read(controller.signal);
+    }).finally(() => {
+        const remaining = (outstandingReads.get(key) ?? 1) - 1;
+        if (remaining) outstandingReads.set(key, remaining);
+        else outstandingReads.delete(key);
+    });
+    try { return await Promise.race([physical, interrupted]); }
+    finally {
+        clearTimeout(timeout);
+        signal?.removeEventListener('abort', cancel);
+        controller.signal.removeEventListener('abort', release);
+    }
+}
+
+const snapshotReads = new Map<string, Promise<BackgroundJob | null>>();
+export function readViewerSnapshot(provider: BackgroundJobProvider, jobId: string, userId: string,
+    kind: 'job' | 'child' = 'job') {
+    const key = JSON.stringify([provider.name, jobId, userId, kind]);
+    const pending = snapshotReads.get(key);
+    if (pending) return pending;
+    const snapshot = boundedViewerRead(jobId, signal => provider.getJob(jobId, userId, signal), undefined, kind === 'child')
+        .finally(() => snapshotReads.delete(key));
+    snapshotReads.set(key, snapshot);
+    return snapshot;
+}
 
 const jobReconcilers = new Map<string, JobReconciler>();
 
 async function pollJobViewers(jobId: string, current: JobReconciler): Promise<void> {
     const source = current.viewers.values().next().value;
-    if (!source || current.running) return;
-    current.running = true;
+    if (!source || current.active) return;
+    const controller = new AbortController();
+    current.active = { source, controller };
     let job: BackgroundJob | null | undefined;
     let failure: Error | undefined;
     try {
-        job = await source.poll();
+        job = await boundedViewerRead(jobId, source.poll, controller.signal);
     } catch (error) {
         job = null;
         failure = error instanceof Error ? error : new Error(String(error));
@@ -113,7 +165,8 @@ async function pollJobViewers(jobId: string, current: JobReconciler): Promise<vo
             } catch { /* isolate viewers */ }
         }
     }
-    current.running = false;
+    if (current.active?.controller !== controller) return;
+    current.active = undefined;
     if (jobReconcilers.get(jobId) !== current) return;
     if (terminal || !current.viewers.size) {
         jobReconcilers.delete(jobId);
@@ -129,19 +182,33 @@ async function pollJobViewers(jobId: string, current: JobReconciler): Promise<vo
 /** One adaptive provider poller per job, shared by every SSE viewer. */
 export function registerJobReconciler(
     jobId: string,
-    poll: () => Promise<BackgroundJob | null | undefined>,
-    listener: (job: BackgroundJob | null, error?: Error) => void
+    poll: ReconcileViewer['poll'],
+    listener: (job: BackgroundJob | null, error?: Error) => void,
+    snapshotDelivered = false,
 ): () => void {
     let reconciler = jobReconcilers.get(jobId);
     if (!reconciler) {
-        reconciler = { viewers: new Set(), timer: null, running: false };
+        reconciler = { viewers: new Set(), timer: null };
         jobReconcilers.set(jobId, reconciler);
     }
     const viewer = { poll, listener };
     reconciler.viewers.add(viewer);
-    if (!reconciler.running && !reconciler.timer) void pollJobViewers(jobId, reconciler);
+    if (!reconciler.active && !reconciler.timer) {
+        if (snapshotDelivered) {
+            // Each attach already sent its authorized snapshot. Distribute the
+            // first follow-up within the interval; subsequent polls keep phase.
+            const interval = getJobLiveState(jobId)?.status === 'streaming' ? JOB_RECONCILE_LIVE_MS : JOB_RECONCILE_FALLBACK_MS;
+            reconciler.timer = setTimeout(pollJobViewers, Math.random() * interval, jobId, reconciler);
+            reconciler.timer.unref();
+        } else void pollJobViewers(jobId, reconciler);
+    }
     return () => {
         if (!reconciler.viewers.delete(viewer)) return;
+        if (reconciler.active?.source === viewer) {
+            reconciler.active.controller.abort();
+            reconciler.active = undefined;
+            if (reconciler.viewers.size) void pollJobViewers(jobId, reconciler);
+        }
         if (reconciler.viewers.size === 0 && jobReconcilers.get(jobId) === reconciler) {
             if (reconciler.timer) clearTimeout(reconciler.timer);
             jobReconcilers.delete(jobId);

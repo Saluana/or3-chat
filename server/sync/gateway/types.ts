@@ -235,6 +235,9 @@ export interface SyncGatewayAdapter {
      * generation admission receipt. This is called only after HTTP auth and
      * workspace authorization have produced the immutable actor.
      */
+    hasSettledChatGeneration?(actor: CanonicalHistoryActor,
+        identity: import('~~/shared/chat/background-history').AdmissionIdentity,
+        admission?: ChatGenerationAdmissionEnvelope): Promise<boolean>;
     admitChatGeneration?(
         actor: CanonicalHistoryActor,
         input: ChatGenerationAdmissionEnvelope

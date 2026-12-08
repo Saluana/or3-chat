@@ -608,6 +608,10 @@ export async function continueMessageImpl(
                 },
                 signal: continuationAbortController.signal,
             });
+            if (result.status === 'settled') {
+                await finalizeRequest(request, { outcome: 'completed', persistence: 'tracker', canonicalFinalized: true });
+                return;
+            }
             request.jobId = result.jobId;
             if (isCancelled() && request.stopConfirmation) {
                 throw new DOMException('Admission cancelled', 'AbortError');

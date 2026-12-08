@@ -434,13 +434,18 @@ export function finalizeRequest(
                             data?.generation_state === 'superseded' ||
                             typeof data?.superseded_by === 'string' ||
                             (request.streamId && data?.generation_id !== request.streamId) ||
-                            (typeof data?.background_job_id === 'string' &&
+                            (request.jobId && typeof data?.background_job_id === 'string' &&
                                 data.background_job_id !== request.jobId)
                         ) {
                             result.superseded = true;
                             request.persistence.value = 'superseded';
                         } else {
                             result.canonicalRow = row;
+                            // A receipt-only admission has no transient job outcome.
+                            if (!request.jobId) {
+                                if (data?.generation_state === 'aborted') terminal.outcome = 'aborted';
+                                else if (row.error || data?.generation_state === 'failed') terminal.outcome = 'failed';
+                            }
                         }
                     } else {
                         // Keep the job outcome separate from local read failure.
