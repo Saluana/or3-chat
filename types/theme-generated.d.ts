@@ -6,7 +6,7 @@
 /**
  * Available theme names
  */
-export type ThemeName = 'blank' | 'cyberpunk' | 'retro';
+export type ThemeName = 'blank' | 'carbon' | 'cyberpunk' | 'retro';
 
 /**
  * Available theme identifiers for v-theme directive

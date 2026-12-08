@@ -26,6 +26,7 @@ import materialIcons from './app/theme/_shared/material-icon-collection';
 import { DEFAULT_ICONS } from './app/config/icon-tokens';
 import cyberpunkIcons from './app/theme/cyberpunk/icons.config';
 import blankIcons from './app/theme/blank/icons.config';
+import carbonIcons from './app/theme/carbon/icons.config';
 
 const env = operator.environment;
 const runtimeCredentials = resolve(__dirname, 'server/secrets/runtime-environment.mjs');
@@ -414,6 +415,7 @@ export default defineNuxtConfig({
                 ...Object.values(DEFAULT_ICONS),
                 ...Object.values(cyberpunkIcons),
                 ...Object.values(blankIcons),
+                ...Object.values(carbonIcons),
             ].filter((icon): icon is string => typeof icon === 'string').map((icon) => icon.startsWith('i-')
                 ? icon.slice(2).replace(/^([^:-]+)-/, '$1:')
                 : icon).filter((icon) => !icon.startsWith('blank-solar:') && !icon.startsWith('or3-material:')))],

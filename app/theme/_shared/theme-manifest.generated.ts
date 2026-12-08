@@ -26,6 +26,17 @@ export const GENERATED_THEME_METADATA: readonly GeneratedThemeMetadata[] = [
         "hasCssSelectorStyles": true
     },
     {
+        "name": "carbon",
+        "dirName": "carbon",
+        "displayName": "Carbon",
+        "description": "IBM Carbon Design System: Plex type, 2x grid, flat layers and productive motion",
+        "isDefault": false,
+        "stylesheets": [
+            "~/theme/carbon/styles.css"
+        ],
+        "hasCssSelectorStyles": true
+    },
+    {
         "name": "cyberpunk",
         "dirName": "cyberpunk",
         "displayName": "Cyberpunk",
