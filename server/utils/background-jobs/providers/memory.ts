@@ -276,15 +276,18 @@ export const memoryJobProvider: DurableBackgroundJobProvider = {
 
         const workspaceActive = currentJobs.filter(job => job.status === 'streaming' &&
             !getChatJobExecution(job)?.clientToolCall && job.execution?.workspaceId === params.execution?.workspaceId).length;
-        if (activeCount >= config.maxConcurrentJobs || activeCountForUser >= config.maxConcurrentJobsPerUser ||
-            workspaceActive >= config.maxConcurrentJobsPerWorkspace) {
-            throw Object.assign(new Error('Max concurrent background jobs reached'), { name: 'BackgroundCapacityError' });
-        }
+        const capacityError = (message: string) => Object.assign(new Error(message), { name: 'BackgroundCapacityError' });
+        if (activeCount >= config.maxConcurrentJobs)
+            throw capacityError(`Max concurrent background jobs reached (${config.maxConcurrentJobs})`);
+        if (activeCountForUser >= config.maxConcurrentJobsPerUser)
+            throw capacityError(`Max concurrent background jobs per user reached (${config.maxConcurrentJobsPerUser})`);
+        if (workspaceActive >= config.maxConcurrentJobsPerWorkspace)
+            throw capacityError(`Max concurrent background jobs per workspace reached (${config.maxConcurrentJobsPerWorkspace})`);
         if (
             waitingCount >= config.maxConcurrentJobs ||
             waitingCountForUser >= config.maxConcurrentJobsPerUser
         ) {
-            throw Object.assign(new Error('Maximum pending browser tool handoffs reached'), { name: 'BackgroundCapacityError' });
+            throw capacityError('Maximum pending browser tool handoffs reached');
         }
 
         const id = generateJobId();
