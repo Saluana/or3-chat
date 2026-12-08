@@ -104,7 +104,7 @@ export async function runClaimedBackgroundJob(
         confirmedLeaseExpiresAt = expiresAt;
         clearTimeout(leaseDeadline);
         leaseDeadline = setTimeout(loseLease, Math.max(0, expiresAt - now()));
-        leaseDeadline.unref?.();
+        leaseDeadline.unref();
     };
     if (confirmedLeaseExpiresAt !== undefined) watchLeaseUntil(confirmedLeaseExpiresAt);
     let renewing = false;

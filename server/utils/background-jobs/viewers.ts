@@ -165,7 +165,9 @@ async function pollJobViewers(jobId: string, current: JobReconciler): Promise<vo
             } catch { /* isolate viewers */ }
         }
     }
-    if (current.active?.controller !== controller) return;
+    // Another viewer can replace or clear this read while the poll awaits.
+    const stillOwnsRead = () => current.active?.controller === controller;
+    if (!stillOwnsRead()) return;
     current.active = undefined;
     if (jobReconcilers.get(jobId) !== current) return;
     if (terminal || !current.viewers.size) {

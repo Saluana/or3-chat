@@ -856,7 +856,8 @@ export default defineEventHandler(async (event) => {
                 }
             };
 
-            if (initialJob.status === 'streaming') {
+            // Terminal snapshots returned above; register only the live-stream path.
+            {
                 disposeLive = registerJobStream(jobId, (liveEvent) => {
                     const liveState = getJobLiveState(jobId);
                     const frozen = structuredClone({

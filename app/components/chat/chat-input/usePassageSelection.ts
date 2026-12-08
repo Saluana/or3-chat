@@ -73,10 +73,12 @@ export function usePassageSelection(root: () => HTMLElement | null, enabled: () 
         if (passage.value?.id === id && passage.value.text === text) return;
         clear();
         range = next.cloneRange();
-        if (typeof Highlight !== 'undefined' && globalThis.CSS?.highlights) {
-            highlight = CSS.highlights.get('or3-passage') ?? new Highlight();
+        // DOM typings describe modern browsers, but the registry is optional at runtime.
+        const highlights = (globalThis as { CSS?: { highlights?: typeof CSS.highlights } }).CSS?.highlights;
+        if (typeof Highlight !== 'undefined' && highlights) {
+            highlight = highlights.get('or3-passage') ?? new Highlight();
             highlight.add(range);
-            CSS.highlights.set('or3-passage', highlight);
+            highlights.set('or3-passage', highlight);
         }
         passage.value = { id, text };
         touch.value = pointerType === 'touch' || (!pointerType && window.matchMedia('(pointer: coarse)').matches);
