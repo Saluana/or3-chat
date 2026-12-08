@@ -61,10 +61,17 @@ export default defineEventHandler(async event => {
 
     await verifyAccess();
     const signal = AbortSignal.timeout(3_000);
-    const result = await adapter.readDocumentPreview(event, { workspaceId, principalId, documentId, signal }).catch(() => {
-        // Do not expose adapter or database error details on this optional path.
-        throw createError({ statusCode: 503, statusMessage: 'Document preview unavailable' });
+    // Some database drivers can check the signal only after their query returns.
+    // Bound the HTTP wait even when the underlying query is still finishing.
+    const deadline = new Promise<never>((_, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
     });
+    let result;
+    try {
+        result = await Promise.race([deadline, adapter.readDocumentPreview(event, { workspaceId, principalId, documentId, signal })]);
+    } catch {
+        throw createError({ statusCode: 503, statusMessage: 'Document preview unavailable' });
+    }
     await verifyAccess();
     if (signal.aborted) throw createError({ statusCode: 503, statusMessage: 'Document preview unavailable' });
     const parsed = documentPreviewSchema.safeParse(result);

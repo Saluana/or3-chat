@@ -83,6 +83,20 @@ describe('GET /api/sync/document-preview', () => {
         expect(mocks.read).not.toHaveBeenCalled();
     });
 
+    it('ends the HTTP request when a provider ignores cancellation', async () => {
+        const deadline = new AbortController();
+        const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal);
+        try {
+            mocks.read.mockImplementation(() => {
+                queueMicrotask(() => deadline.abort());
+                return new Promise(() => {});
+            });
+            await expect(handler(event)).rejects.toMatchObject({ statusCode: 503 });
+        } finally {
+            timeout.mockRestore();
+        }
+    });
+
     it('discards a provider response after an active-workspace, role or membership change', async () => {
         mocks.memberships.mockResolvedValueOnce(memberships).mockResolvedValueOnce([{ ...memberships[0], role: 'editor' }]);
         await expect(handler(event)).rejects.toMatchObject({ statusCode: 403 });
