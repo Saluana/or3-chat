@@ -52,6 +52,7 @@ import { isRecentOpId } from './recent-op-cache';
 import { isAbortLikeError } from './providers/gateway-sync-provider';
 import { getSyncCircuitBreaker } from '~~/shared/sync/circuit-breaker';
 import { getPullResponseContractError, HistoryIncarnationSchema, PullResponseSchema } from '~~/shared/sync/schemas';
+import { createPacedCursorAck } from './paced-cursor-ack';
 import { SnapshotStager, applyPendingOp, readSnapshotTail, clearSnapshotTail } from './snapshot-applier';
 import { QUARANTINE_SUPPORT_TABLES, collectReplayableOps, pruneResolvedQuarantineBestEffort } from './sync-quarantine';
 
@@ -69,6 +70,7 @@ const MAX_RECONNECT_ATTEMPTS = 20;
 // Snapshot-v1 identities live for one hour. Retry only the current page,
 // bounding both backoff and total retry lifetime without losing staged pages.
 const SNAPSHOT_TTL_MS = 60 * 60 * 1000;
+
 const MAX_SNAPSHOT_BACKOFF_MS = 30_000;
 class SnapshotIdentityExpiredError extends Error {}
 class SnapshotRecoveryPausedError extends Error {}
@@ -138,6 +140,7 @@ export class SubscriptionManager {
     private requestController = new AbortController();
     private probeGeneration: number | null = null;
     private pendingCursorAcknowledgement: number | null = null;
+    private pacedAck?: ReturnType<typeof createPacedCursorAck>;
     /** Kept only for a recoverable local storage pause; explicit start retries it. */
     private pausedSnapshot: {
         stager: SnapshotStager;
@@ -574,6 +577,8 @@ export class SubscriptionManager {
     ): Promise<void> {
         const snapshot = this.provider.snapshot?.bind(this.provider);
         if (!snapshot) return;
+        this.pacedAck?.dispose();
+        this.pacedAck = undefined;
 
         const signal = this.requestController.signal;
         const isCurrent = () => this.isCurrentGeneration(generation);
@@ -1035,8 +1040,20 @@ export class SubscriptionManager {
         }
         if (!this.isCurrentGeneration(generation)) return;
         if (!parsed.hasMore && this.pendingCursorAcknowledgement !== null) {
-            await this.acknowledgeCursor(this.scope, this.cursorManager.getDeviceId(), this.pendingCursorAcknowledgement, { signal: this.requestController.signal });
-            if (!this.isCurrentGeneration(generation)) return;
+            const signal = this.requestController.signal;
+            if (this.provider.capabilities?.pacedCursorAcknowledgements) {
+                if (this.pacedAck?.signal !== signal) {
+                    this.pacedAck?.dispose();
+                    this.pacedAck = createPacedCursorAck(signal,
+                        (version, requestSignal) => this.acknowledgeCursor(this.scope, this.cursorManager.getDeviceId(), version, { signal: requestSignal }),
+                        () => { if (this.isCurrentGeneration(generation)) this.scheduleReconnect(generation); },
+                    );
+                }
+                this.pacedAck.queue(this.pendingCursorAcknowledgement);
+            } else {
+                await this.acknowledgeCursor(this.scope, this.cursorManager.getDeviceId(), this.pendingCursorAcknowledgement, { signal });
+                if (!this.isCurrentGeneration(generation)) return;
+            }
             this.pendingCursorAcknowledgement = null;
         }
         if (changes.length) {
