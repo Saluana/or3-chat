@@ -69,6 +69,55 @@ describe('outbox durable recovery integration', () => {
         });
     }
 
+    async function startIdleGateway(push: SyncProvider['push']) {
+        const outbox = new OutboxManager(db, { ...provider(push), mode: 'gateway' },
+            { workspaceId: db.name }, { flushIntervalMs: 10_000 });
+        managers.push(outbox);
+        const scanned = deferred<void>();
+        const flush = outbox.flush.bind(outbox);
+        const flushSpy = vi.spyOn(outbox, 'flush').mockImplementation(async (generation) => {
+            const didWork = await flush(generation);
+            if (!didWork) scanned.resolve();
+            return didWork;
+        });
+        outbox.start();
+        await scanned.promise;
+        return { outbox, flushSpy };
+    }
+
+    it('wakes after a local transaction commits and coalesces its due rows in one push', async () => {
+        const push = vi.fn(async ({ ops }: PushBatch) => accepted(ops));
+        await startIdleGateway(push);
+        await db.transaction('rw', getWriteTxTableNames(db, 'messages'), async () => {
+            await db.messages.bulkPut([message('nudge-a'), message('nudge-b')]);
+            expect(push).not.toHaveBeenCalled();
+        });
+        await vi.waitFor(async () => {
+            expect(push).toHaveBeenCalledTimes(1);
+            expect(await db.pending_ops.count()).toBe(0);
+        }, { interval: 10, timeout: 1000 });
+        expect(push.mock.calls[0]?.[0].ops.map(item => item.pk).sort()).toEqual(['nudge-a', 'nudge-b']);
+    });
+
+    it('does not wake for rolled back, not-yet-due, or stopped work', async () => {
+        const push = vi.fn(async ({ ops }: PushBatch) => accepted(ops));
+        const { outbox, flushSpy } = await startIdleGateway(push);
+        await expect(db.transaction('rw', getWriteTxTableNames(db, 'messages'), async () => {
+            await db.messages.put(message('rolled-back-wake'));
+            throw new Error('rollback');
+        })).rejects.toThrow('rollback');
+        await db.pending_ops.put({ ...op('due-later'), nextAttemptAt: Date.now() + 60_000 });
+        await new Promise(resolve => setTimeout(resolve, 120));
+        expect(flushSpy).toHaveBeenCalledTimes(1);
+        expect(await db.messages.get('rolled-back-wake')).toBeUndefined();
+        await db.transaction('rw', getWriteTxTableNames(db, 'messages'), () => db.messages.put(message('stop-wake')));
+        outbox.stop();
+        await new Promise(resolve => setTimeout(resolve, 120));
+        expect(flushSpy).toHaveBeenCalledTimes(1);
+        expect(push).not.toHaveBeenCalled();
+        expect(await db.pending_ops.count()).toBe(2);
+    });
+
     it('automatically drains transient failures after the short retry schedule is exhausted', async () => {
         await db.pending_ops.put(op('outage'));
         let online = false;
