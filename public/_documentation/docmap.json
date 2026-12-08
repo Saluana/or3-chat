@@ -763,7 +763,7 @@
                     "category": "Reference",
                     "categoryOrder": 4,
                     "order": 17,
-                    "summary": "Environment variables for OR3 and its providers, validated registration modes and Restart now requirements, optional invitations, signing setup, and deployment overrides."
+                    "summary": "Environment variables for OR3 and its providers, validated registration modes and Restart now requirements, optional invitations, gateway sync fairness, signing setup, and deployment overrides."
                 },
                 {
                     "name": "capability-matrix.md",
