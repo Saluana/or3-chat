@@ -69,9 +69,9 @@ describe('outbox durable recovery integration', () => {
         });
     }
 
-    async function startIdleGateway(push: SyncProvider['push']) {
+    async function startIdleGateway(push: SyncProvider['push'], flushIntervalMs = 10_000) {
         const outbox = new OutboxManager(db, { ...provider(push), mode: 'gateway' },
-            { workspaceId: db.name }, { flushIntervalMs: 10_000 });
+            { workspaceId: db.name }, { flushIntervalMs });
         managers.push(outbox);
         const scanned = deferred<void>();
         const flush = outbox.flush.bind(outbox);
@@ -116,6 +116,33 @@ describe('outbox durable recovery integration', () => {
         expect(flushSpy).toHaveBeenCalledTimes(1);
         expect(push).not.toHaveBeenCalled();
         expect(await db.pending_ops.count()).toBe(2);
+    });
+
+    // Failure inventory: every small write waking its own push exhausts the
+    // server rate limit; new edits bypassing the auth backoff; a paced wake
+    // delaying the first edit after idle; a paced edit never being sent.
+    it.each([
+        ['accepted', async ({ ops }: PushBatch) => accepted(ops)],
+        ['forbidden', async () => { throw Object.assign(new Error('Forbidden'), { status: 403 }); }],
+    ] as const)('wakes once, then paces steady writes to the heartbeat while pushes are %s', async (outcome, respond) => {
+        const pushedAt: number[] = [];
+        const push = vi.fn(async (batch: PushBatch) => { pushedAt.push(performance.now()); return respond(batch); });
+        await startIdleGateway(push, 1000);
+        const started = performance.now();
+        let written = 0;
+        while (performance.now() - started < 2500) {
+            await db.transaction('rw', getWriteTxTableNames(db, 'messages'), () => db.messages.put(message(`steady-${written++}`)));
+            await new Promise(resolve => setTimeout(resolve, 250));
+        }
+        expect(pushedAt[0]! - started).toBeLessThan(300);
+        // One immediate wake, then one per heartbeat. An accepted push may also
+        // find more work in its existing 100 ms follow-up scan.
+        expect(pushedAt.length).toBeGreaterThanOrEqual(2);
+        expect(pushedAt.length).toBeLessThanOrEqual(outcome === 'accepted' ? 6 : 3);
+        if (outcome === 'accepted') await vi.waitFor(async () => {
+            expect(await db.pending_ops.count()).toBe(0);
+            expect(new Set(push.mock.calls.flatMap(([batch]) => batch.ops.map(item => item.pk))).size).toBe(written);
+        }, { interval: 20, timeout: 2000 });
     });
 
     it('automatically drains transient failures after the short retry schedule is exhausted', async () => {

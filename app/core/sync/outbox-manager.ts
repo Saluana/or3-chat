@@ -248,6 +248,7 @@ export class OutboxManager {
 
     private flushTimeout: ReturnType<typeof setTimeout> | null = null;
     private idleFlushDueAt: number | undefined;
+    private lastPushAt = -Infinity;
     private unsubscribeCommittedWrites: (() => void) | undefined;
     private flushOwner: symbol | null = null;
     private pushAbortController: AbortController | null = null;
@@ -322,16 +323,21 @@ export class OutboxManager {
     }
 
     private expediteIdleFlush(generation: number): void {
+        const now = performance.now();
+        // The first edit after a pause goes out at once. Steady small writes,
+        // or edits made while pushes are refused, keep the heartbeat's pace so
+        // they cannot exhaust the server's rate limit or outrun auth backoff.
+        const wakeAt = Math.max(now + COMMITTED_OUTBOX_WAKE_MS, this.lastPushAt + this.config.flushIntervalMs);
         if (!this.isRunning || generation !== this.lifecycleGeneration ||
             !this.flushTimeout || this.flushOwner || this.idleFlushDueAt === undefined ||
-            this.idleFlushDueAt <= performance.now() + COMMITTED_OUTBOX_WAKE_MS ||
+            this.idleFlushDueAt <= wakeAt ||
             (typeof navigator !== 'undefined' && navigator.onLine === false) ||
             Date.now() < this.providerRateLimitedUntil) return;
         // Only advance an idle heartbeat. Subsequent commits share this wake;
         // the ordinary flush still owns eligibility, claims, retries and ACKs.
         clearTimeout(this.flushTimeout);
         this.flushTimeout = null;
-        this.scheduleNextFlush(COMMITTED_OUTBOX_WAKE_MS, generation);
+        this.scheduleNextFlush(wakeAt - now, generation);
     }
 
     private scheduleNextFlush(delay: number, generation: number, idle = false): void {
@@ -483,6 +489,7 @@ export class OutboxManager {
             controller.signal.addEventListener('abort', cancelProbe, { once: true });
             if (controller.signal.aborted) probe.cancel();
             let probeSettled = false;
+            this.lastPushAt = performance.now();
 
             try {
                 const outcome = await this.pushBatchWithSplit(
