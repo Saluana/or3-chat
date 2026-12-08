@@ -13,14 +13,15 @@ export type WorkspaceBootstrapScope = {
     allowColdWait: boolean;
 };
 type ConnectionStatus = 'syncing' | 'paused';
-type BootstrapStatus = ConnectionStatus | 'offline';
+type BootstrapStatus = { status: ConnectionStatus | 'offline'; progress?: number; finishing: boolean };
+type ConnectedState = BootstrapStatus & { status: ConnectionStatus };
 
 export function useWorkspaceBootstrapStatus(
     scope: ComputedRef<WorkspaceBootstrapScope | null>,
     online: () => boolean,
     getDatabase: () => Or3DB,
 ) {
-    const visible = shallowRef<ConnectionStatus | null>(null);
+    const visible = shallowRef<ConnectedState | null>(null);
     const key = computed(() => {
         const current = scope.value;
         return current ? JSON.stringify([current.workspaceId, current.principalId, current.role, current.allowColdWait]) : '';
@@ -31,7 +32,7 @@ export function useWorkspaceBootstrapStatus(
         if (!current) return;
 
         let disposed = false;
-        let pending: ConnectionStatus | null = null;
+        let pending: ConnectedState | null = null;
         let reveal: ReturnType<typeof setTimeout> | undefined;
         let check: ReturnType<typeof setTimeout> | undefined;
         const read = (db: Or3DB) => db.transaction('r', [db.sync_state, db.snapshot_staging], async () => {
@@ -40,10 +41,13 @@ export function useWorkspaceBootstrapStatus(
             if (!progress && (!current.allowColdWait || covered)) return null;
             const provider = getActiveSyncProvider();
             const blocked = provider && (await db.sync_state.get(protocolPauseId(provider.id, current)))?.protocolPause;
-            return blocked ? 'paused' as const : 'syncing' as const;
+            const recordProgress = progress?.totalRecords
+                ? progress.downloadedRecords / progress.totalRecords : undefined;
+            return { status: blocked ? 'paused' as const : 'syncing' as const, progress: recordProgress,
+                finishing: progress?.phase === 'catching-up' || recordProgress === 1 };
         });
 
-        function publish(db: Or3DB, state: ConnectionStatus | null) {
+        function publish(db: Or3DB, state: ConnectedState | null) {
             if (disposed || key.value !== binding) return;
             if (db !== getDatabase()) { scheduleCheck(); return; }
             pending = state;
@@ -90,5 +94,5 @@ export function useWorkspaceBootstrapStatus(
         });
     }, { immediate: true, flush: 'sync' });
 
-    return computed<BootstrapStatus | null>(() => visible.value && (!online() ? 'offline' : visible.value));
+    return computed<BootstrapStatus | null>(() => visible.value && { ...visible.value, status: !online() ? 'offline' : visible.value.status });
 }

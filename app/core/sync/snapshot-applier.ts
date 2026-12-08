@@ -33,6 +33,7 @@ interface SnapshotReceipt {
     expiresAt: number;
     pages: number;
     totalPulled: number;
+    totalRecords?: number;
     snapshotId: string;
     highWatermark: number;
     historyIncarnation: string | undefined;
@@ -47,7 +48,7 @@ interface SnapshotReceipt {
 }
 
 type StageSentinel = SnapshotStageRow & { receipt?: SnapshotReceipt };
-type SnapshotTailRow = SyncState & { snapshotGeneration: string; snapshotBinding: string; downloadedRecords: number };
+type SnapshotTailRow = SyncState & { snapshotGeneration: string; snapshotBinding: string; downloadedRecords: number; totalRecords?: number };
 const snapshotTailId = (scope: SyncScope) => JSON.stringify(['snapshot-tail-v1', getSyncStateId(scope)]);
 
 export function readSnapshotTail(db: Or3DB, scope: SyncScope): Promise<SnapshotTailRow | undefined> {
@@ -66,17 +67,27 @@ export async function clearSnapshotTail(db: Or3DB, scope: SyncScope, expected: S
 }
 
 export async function readSnapshotBootstrapProgress(db: Or3DB, scope: SyncScope): Promise<{
-    phase: 'downloading' | 'catching-up'; downloadedRecords: number;
+    phase: 'downloading' | 'catching-up'; downloadedRecords: number; totalRecords?: number;
 } | null> {
     if (!scope.principalId) return null;
     return db.transaction('r', [db.snapshot_staging, db.sync_state], async () => {
         const active = await db.snapshot_staging.get(ACTIVE_STAGE) as StageSentinel | undefined;
         if (active?.receipt?.version === 1 && active.receipt.scopeId === getSyncStateId(scope)) {
-            return { phase: 'downloading', downloadedRecords: active.receipt.totalPulled };
+            const { totalPulled, totalRecords, nextPageToken } = active.receipt;
+            const total = validateSnapshotTotal(totalRecords, totalPulled, nextPageToken);
+            return { phase: 'downloading', downloadedRecords: totalPulled, ...(total === undefined ? {} : { totalRecords: total }) };
         }
         const tail = await readSnapshotTail(db, scope);
-        return tail ? { phase: 'catching-up', downloadedRecords: tail.downloadedRecords } : null;
+        const total = tail ? validateSnapshotTotal(tail.totalRecords, tail.downloadedRecords, null) : undefined;
+        return tail ? { phase: 'catching-up', downloadedRecords: tail.downloadedRecords,
+            ...(total === undefined ? {} : { totalRecords: total }) } : null;
     });
+}
+
+function validateSnapshotTotal(total: number | undefined, received: number, nextToken: string | null): number | undefined {
+    if (total === undefined || !Number.isSafeInteger(total)) return undefined;
+    // An unfinished page cannot exhaust the count. A final page must match it exactly.
+    return (nextToken === null ? total === received : total > received) ? total : undefined;
 }
 
 function validReceipt(receipt: SnapshotReceipt | undefined, scopeId: string, binding: string,
@@ -345,12 +356,19 @@ export class SnapshotStager {
             if (tokenDigest !== null && seenTokenDigests.includes(tokenDigest)) {
                 throw new Error('Snapshot pagination token repeated before completion');
             }
+            const totalPulled = (previous?.totalPulled ?? 0) + entries.length;
+            // Negotiate the hint on page one. A changed hint drops determinate
+            // progress for the rest of this capture, without changing sync itself.
+            const advertised = previous
+                ? (page.totalRecords === undefined || page.totalRecords === previous.totalRecords ? previous.totalRecords : undefined)
+                : page.totalRecords;
+            const totalRecords = validateSnapshotTotal(advertised, totalPulled, page.nextPageToken);
             receipt = {
                 version: 1, owner: this.owner, binding: this.durable.binding, scopeId: getSyncStateId(this.scope),
                 history: this.expectedHistory, initialCursor: this.initialCursor,
                 startedAt: previous?.startedAt ?? this.durable.startedAt,
                 expiresAt: previous?.expiresAt ?? this.durable.expiresAt,
-                pages: (previous?.pages ?? 0) + 1, totalPulled: (previous?.totalPulled ?? 0) + entries.length,
+                pages: (previous?.pages ?? 0) + 1, totalPulled, ...(totalRecords === undefined ? {} : { totalRecords }),
                 snapshotId: page.snapshotId, highWatermark: page.highWatermark, historyIncarnation: page.historyIncarnation,
                 previousKey, previousLogicalKey, sequence,
                 tableNames: [...tableNames], unavailableKeys: [...unavailableKeys],
@@ -644,6 +662,7 @@ export class SnapshotStager {
                     id: snapshotTailId(this.scope), snapshotGeneration: this.generation, snapshotBinding: this.receipt.binding,
                     historyIncarnation: this.historyIncarnation, cursor: this.highWatermark, lastSyncAt: 0,
                     deviceId, downloadedRecords: this.receipt.totalPulled,
+                    ...(this.receipt.totalRecords === undefined ? {} : { totalRecords: this.receipt.totalRecords }),
                 };
                 await tx.table('sync_state').put(pendingTail);
             }

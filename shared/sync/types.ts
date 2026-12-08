@@ -202,6 +202,8 @@ export interface SnapshotResponse {
     highWatermark: number;
     items: SnapshotItem[];
     unavailable?: SnapshotUnavailableRecord[];
+    /** Optional count of authorized entries in this frozen capture, on its first page. */
+    totalRecords?: number;
     nextPageToken: string | null;
 }
 

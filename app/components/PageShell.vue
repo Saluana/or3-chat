@@ -322,7 +322,9 @@
             <WorkspaceBootstrapStatus
                 :key="deepLinkScopeKey"
                 ref="workspaceBootstrapStatusRef"
-                :status="workspaceBootstrapStatus"
+                :status="workspaceBootstrapStatus?.status ?? null"
+                :record-progress="workspaceBootstrapStatus?.progress"
+                :finishing="workspaceBootstrapStatus?.finishing"
                 :workspace-name="bootstrapWorkspaceName"
                 :offset="showTopOffset && !workspaceTabsLayoutReserved"
             />

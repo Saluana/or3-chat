@@ -23,11 +23,11 @@ describe('first-sync workspace status', () => {
         const { online, status, cover } = setup();
         await tick(100);
         expect(status.value).toBeNull();
-        await vi.waitFor(() => expect(status.value).toBe('syncing'), { timeout: 2000 });
+        await vi.waitFor(() => expect(status.value?.status).toBe('syncing'), { timeout: 2000 });
         online.value = false;
-        expect(status.value).toBe('offline');
+        expect(status.value?.status).toBe('offline');
         online.value = true;
-        expect(status.value).toBe('syncing');
+        expect(status.value?.status).toBe('syncing');
         await cover();
         await vi.waitFor(() => expect(status.value).toBeNull());
     });
@@ -44,7 +44,7 @@ describe('first-sync workspace status', () => {
         const { status, cover, current } = setup();
         await cover();
         current.value = { ...current.value!, principalId: 'another' };
-        await vi.waitFor(() => expect(status.value).toBe('syncing'), { timeout: 2000 });
+        await vi.waitFor(() => expect(status.value?.status).toBe('syncing'), { timeout: 2000 });
         current.value = null;
         expect(status.value).toBeNull();
     });

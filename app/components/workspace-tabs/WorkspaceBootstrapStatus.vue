@@ -1,11 +1,19 @@
 <template>
     <div role="status" class="workspace-bootstrap-status" :class="{ 'workspace-bootstrap-status--offset': offset && shown }">
         <div v-if="shown" class="workspace-bootstrap-status__body" data-testid="workspace-bootstrap-status"
-            :class="{ 'workspace-bootstrap-status__body--active': status === 'syncing' }">
+            :class="{
+                'workspace-bootstrap-status__body--active': status === 'syncing',
+                'workspace-bootstrap-status__body--determinate': status === 'syncing' && recordProgress !== undefined,
+                'workspace-bootstrap-status__body--paused': status !== 'syncing',
+            }"
+            :style="recordProgress === undefined ? undefined : { '--workspace-bootstrap-progress': `${recordProgress * 100}%` }">
             <div class="workspace-bootstrap-status__copy">
                 <strong v-if="workspaceName" class="workspace-bootstrap-status__name">{{ workspaceName }}</strong>
-                <span>{{ status === 'offline' ? 'Sync paused · resumes when online' : status === 'paused' ? 'Workspace sync paused' : 'Syncing this workspace…' }}</span>
+                <span>{{ status === 'offline' ? 'Sync paused · resumes when online' : status === 'paused' ? 'Workspace sync paused' : finishing ? 'Finishing sync…' : 'Syncing this workspace…' }}</span>
             </div>
+            <span v-if="status === 'syncing'" role="progressbar" aria-label="Workspace download"
+                :aria-valuenow="recordProgress === undefined ? undefined : Math.floor(recordProgress * 100)"
+                class="sr-only" />
             <button v-if="status !== 'syncing'" type="button" class="workspace-bootstrap-status__dismiss"
                 aria-label="Dismiss sync status" @click="dismissed = true">
                 <UIcon name="i-lucide-x" class="size-4" aria-hidden="true" />
@@ -20,6 +28,8 @@ import { computed, ref, watch } from 'vue';
 const props = defineProps<{
     status: 'syncing' | 'offline' | 'paused' | null;
     workspaceName?: string;
+    recordProgress?: number;
+    finishing?: boolean;
     offset?: boolean;
 }>();
 
@@ -45,15 +55,15 @@ defineExpose({ shown });
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
-    justify-content: center;
+    justify-content: flex-start;
     gap: 0 0.5rem;
     min-width: 0;
-    margin-inline: 2.75rem;
-    padding-block: 0.25rem;
+    padding: 0.25rem 0.75rem;
     font-size: 0.75rem;
     line-height: 1rem;
-    text-align: center;
+    text-align: start;
 }
+.workspace-bootstrap-status__body--paused .workspace-bootstrap-status__copy { padding-inline-end: 2.75rem; }
 .workspace-bootstrap-status__name {
     color: var(--md-on-surface);
     overflow: hidden;
@@ -95,5 +105,11 @@ defineExpose({ shown });
         animation: none;
         background: var(--md-primary);
     }
+}
+.workspace-bootstrap-status__body--determinate::after {
+    inset-inline-end: auto;
+    width: var(--workspace-bootstrap-progress, 0%);
+    background: var(--md-primary);
+    animation: none;
 }
 </style>
