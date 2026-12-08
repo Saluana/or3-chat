@@ -1,0 +1,4199 @@
+@reference '../../assets/css/main.css';
+
+/*
+ * Carbon Design System (v11) for OR3.
+ *
+ * Specificity: the theme stylesheet is attached to <head> at activation, while
+ * component-scoped CSS arrives whenever its chunk loads, so a bare
+ * [data-theme] selector ties with `.component[data-v-…] x` rules and the winner
+ * depends on load order. Every rule in this file therefore hangs off
+ * `html[data-theme='carbon']`, which beats scoped component CSS deterministically.
+ *
+ * Tokens use Carbon's published custom-property names (`--cds-*`) so values can
+ * be diffed against @carbon/themes directly. Light mode is the White theme;
+ * `.dark` is Gray 100.
+ */
+
+/* IBM Plex Mono (SIL OFL 1.1, see assets/fonts/IBM-Plex-Mono-OFL.txt). Plex Sans is bundled globally. */
+@font-face {
+    font-family: 'IBM Plex Mono';
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+    src: url('./assets/fonts/ibm-plex-mono-latin-400-normal.woff2') format('woff2');
+}
+
+@font-face {
+    font-family: 'IBM Plex Mono';
+    font-style: normal;
+    font-weight: 600;
+    font-display: swap;
+    src: url('./assets/fonts/ibm-plex-mono-latin-600-normal.woff2') format('woff2');
+}
+
+/* ── Carbon White theme tokens ── */
+html[data-theme="carbon"] {
+    --cds-background: #ffffff;
+    --cds-background-active: rgba(141, 141, 141, 0.5);
+    --cds-background-brand: #0f62fe;
+    --cds-background-hover: rgba(141, 141, 141, 0.12);
+    --cds-background-inverse: #393939;
+    --cds-background-inverse-hover: #474747;
+    --cds-background-selected: rgba(141, 141, 141, 0.2);
+    --cds-background-selected-hover: rgba(141, 141, 141, 0.32);
+
+    --cds-layer-01: #f4f4f4;
+    --cds-layer-02: #ffffff;
+    --cds-layer-03: #f4f4f4;
+    --cds-layer-hover-01: #e8e8e8;
+    --cds-layer-hover-02: #e8e8e8;
+    --cds-layer-active-01: #c6c6c6;
+    --cds-layer-selected-01: #e0e0e0;
+    --cds-layer-selected-hover-01: #d1d1d1;
+    --cds-layer-accent-01: #e0e0e0;
+    --cds-layer-accent-hover-01: #d1d1d1;
+    --cds-layer-accent-active-01: #a8a8a8;
+    --cds-layer-selected-inverse: #161616;
+
+    --cds-field-01: #f4f4f4;
+    --cds-field-02: #ffffff;
+    --cds-field-hover-01: #e8e8e8;
+
+    --cds-border-subtle-00: #e0e0e0;
+    --cds-border-subtle-01: #c6c6c6;
+    --cds-border-subtle-selected-01: #c6c6c6;
+    --cds-border-strong-01: #8d8d8d;
+    --cds-border-tile-01: #c6c6c6;
+    --cds-border-inverse: #161616;
+    --cds-border-interactive: #0f62fe;
+    --cds-border-disabled: #c6c6c6;
+
+    --cds-text-primary: #161616;
+    --cds-text-secondary: #525252;
+    --cds-text-placeholder: rgba(22, 22, 22, 0.4);
+    --cds-text-helper: #6f6f6f;
+    --cds-tag-background-green: #a7f0ba;
+    --cds-tag-color-green: #0e6027;
+    --cds-tag-background-red: #ffd7d9;
+    --cds-tag-color-red: #a2191f;
+    --cds-tag-background-gray: #e0e0e0;
+    --cds-tag-color-gray: #161616;
+    --cds-text-error: #da1e28;
+    --cds-text-inverse: #ffffff;
+    --cds-text-on-color: #ffffff;
+    --cds-text-on-color-disabled: #8d8d8d;
+    --cds-text-disabled: rgba(22, 22, 22, 0.25);
+
+    --cds-link-primary: #0f62fe;
+    --cds-link-primary-hover: #0043ce;
+    --cds-link-secondary: #0043ce;
+    --cds-link-visited: #8a3ffc;
+    --cds-link-inverse: #78a9ff;
+
+    --cds-icon-primary: #161616;
+    --cds-icon-secondary: #525252;
+    --cds-icon-on-color: #ffffff;
+    --cds-icon-inverse: #ffffff;
+    --cds-icon-disabled: rgba(22, 22, 22, 0.25);
+    --cds-icon-interactive: #0f62fe;
+
+    --cds-interactive: #0f62fe;
+    --cds-focus: #0f62fe;
+    --cds-focus-inset: #ffffff;
+    --cds-focus-inverse: #ffffff;
+    --cds-highlight: #d0e2ff;
+    --cds-overlay: rgba(22, 22, 22, 0.5);
+    --cds-toggle-off: #8d8d8d;
+    --cds-shadow: rgba(0, 0, 0, 0.3);
+    --cds-skeleton-background: #e8e8e8;
+    --cds-skeleton-element: #c6c6c6;
+
+    --cds-button-primary: #0f62fe;
+    --cds-button-primary-hover: #0050e6;
+    --cds-button-primary-active: #002d9c;
+    --cds-button-secondary: #393939;
+    --cds-button-secondary-hover: #474747;
+    --cds-button-secondary-active: #6f6f6f;
+    --cds-button-tertiary: #0f62fe;
+    --cds-button-tertiary-hover: #0050e6;
+    --cds-button-tertiary-active: #002d9c;
+    --cds-button-danger-primary: #da1e28;
+    --cds-button-danger-secondary: #da1e28;
+    --cds-button-danger-hover: #b81921;
+    --cds-button-danger-active: #750e13;
+    --cds-button-separator: #e0e0e0;
+    --cds-button-disabled: #c6c6c6;
+
+    --cds-support-error: #da1e28;
+    --cds-support-success: #24a148;
+    --cds-support-warning: #f1c21b;
+    --cds-support-info: #0043ce;
+    --cds-notification-background-error: #fff1f1;
+    --cds-notification-background-success: #defbe6;
+    --cds-notification-background-warning: #fcf4d6;
+    --cds-notification-background-info: #edf5ff;
+
+    /* Carbon for AI chat tokens */
+    --cds-chat-bubble-user: #e0e0e0;
+    --cds-chat-bubble-agent: #ffffff;
+    --cds-chat-bubble-border: #e0e0e0;
+    --cds-chat-prompt-background: #ffffff;
+    --cds-chat-prompt-border-start: #f4f4f4;
+    --cds-chat-avatar-user: #0f62fe;
+    --cds-chat-avatar-bot: #6f6f6f;
+    --cds-ai-aura-start: rgba(69, 137, 255, 0.1);
+    --cds-ai-border-strong: #4589ff;
+
+    /* UI shell header is always rendered with Gray 100 tokens. */
+    --cds-shell-header-background: #161616;
+    --cds-shell-header-text: #c6c6c6;
+    --cds-shell-header-text-hover: #f4f4f4;
+    --cds-shell-header-hover: #2c2c2c;
+    --cds-shell-header-active: #393939;
+    --cds-shell-header-border: #393939;
+    --cds-shell-header-focus: #ffffff;
+
+    /* Spacing scale ($spacing-01 … $spacing-13) */
+    --cds-spacing-01: 2px;
+    --cds-spacing-02: 4px;
+    --cds-spacing-03: 8px;
+    --cds-spacing-04: 12px;
+    --cds-spacing-05: 16px;
+    --cds-spacing-06: 24px;
+    --cds-spacing-07: 32px;
+    --cds-spacing-08: 40px;
+    --cds-spacing-09: 48px;
+    --cds-spacing-10: 64px;
+    --cds-spacing-11: 80px;
+    --cds-spacing-12: 96px;
+    --cds-spacing-13: 160px;
+
+    /* Motion: durations and productive/expressive curves */
+    --cds-duration-fast-01: 70ms;
+    --cds-duration-fast-02: 110ms;
+    --cds-duration-moderate-01: 150ms;
+    --cds-duration-moderate-02: 240ms;
+    --cds-duration-slow-01: 400ms;
+    --cds-duration-slow-02: 700ms;
+    --cds-easing-standard-productive: cubic-bezier(0.2, 0, 0.38, 0.9);
+    --cds-easing-entrance-productive: cubic-bezier(0, 0, 0.38, 0.9);
+    --cds-easing-exit-productive: cubic-bezier(0.2, 0, 1, 0.9);
+    --cds-easing-standard-expressive: cubic-bezier(0.4, 0.14, 0.3, 1);
+    --cds-easing-entrance-expressive: cubic-bezier(0, 0, 0.3, 1);
+    --cds-easing-exit-expressive: cubic-bezier(0.4, 0.14, 1, 1);
+
+    /* Productive type set */
+    --cds-label-01-font-size: 12px;
+    --cds-label-01-line-height: 16px;
+    --cds-label-01-letter-spacing: 0.32px;
+    --cds-helper-text-01-font-size: 12px;
+    --cds-body-compact-01-font-size: 14px;
+    --cds-body-compact-01-line-height: 18px;
+    --cds-body-01-font-size: 14px;
+    --cds-body-01-line-height: 20px;
+    --cds-body-01-letter-spacing: 0.16px;
+    --cds-body-02-font-size: 16px;
+    --cds-body-02-line-height: 24px;
+    --cds-heading-compact-01-font-size: 14px;
+    --cds-heading-compact-01-line-height: 18px;
+    --cds-heading-02-font-size: 16px;
+    --cds-heading-02-line-height: 24px;
+    --cds-heading-03-font-size: 20px;
+    --cds-heading-03-line-height: 28px;
+    --cds-heading-04-font-size: 28px;
+    --cds-heading-04-line-height: 36px;
+    --cds-heading-05-font-size: 32px;
+    --cds-heading-05-line-height: 40px;
+    --cds-code-01-font-size: 12px;
+    --cds-code-01-line-height: 16px;
+    --cds-code-02-font-size: 14px;
+    --cds-code-02-line-height: 20px;
+    --cds-code-letter-spacing: 0.32px;
+
+    /* Nuxt UI tokens follow Carbon text roles */
+    --ui-radius: 0px;
+    --ui-text-muted: var(--cds-text-secondary);
+    --ui-text-dimmed: var(--cds-text-helper);
+    --ui-text-toned: var(--cds-text-secondary);
+    --ui-bg-muted: var(--cds-layer-01);
+    --ui-bg-elevated: var(--cds-layer-01);
+    --ui-bg-accented: var(--cds-layer-accent-01);
+    --ui-border: var(--cds-border-subtle-01);
+    --ui-border-muted: var(--cds-border-subtle-00);
+    --ui-border-accented: var(--cds-border-strong-01);
+}
+
+/* ── Carbon Gray 100 theme tokens ── */
+html[data-theme="carbon"].dark {
+    --cds-background: #161616;
+    --cds-background-active: rgba(141, 141, 141, 0.4);
+    --cds-background-hover: rgba(141, 141, 141, 0.16);
+    --cds-background-inverse: #f4f4f4;
+    --cds-background-inverse-hover: #e8e8e8;
+    --cds-background-selected: rgba(141, 141, 141, 0.24);
+    --cds-background-selected-hover: rgba(141, 141, 141, 0.32);
+
+    --cds-layer-01: #262626;
+    --cds-layer-02: #393939;
+    --cds-layer-03: #525252;
+    --cds-layer-hover-01: #333333;
+    --cds-layer-hover-02: #474747;
+    --cds-layer-active-01: #525252;
+    --cds-layer-selected-01: #393939;
+    --cds-layer-selected-hover-01: #474747;
+    --cds-layer-accent-01: #393939;
+    --cds-layer-accent-hover-01: #474747;
+    --cds-layer-accent-active-01: #6f6f6f;
+    --cds-layer-selected-inverse: #f4f4f4;
+
+    --cds-field-01: #262626;
+    --cds-field-02: #393939;
+    --cds-field-hover-01: #333333;
+
+    --cds-border-subtle-00: #393939;
+    --cds-border-subtle-01: #525252;
+    --cds-border-subtle-selected-01: #6f6f6f;
+    --cds-border-strong-01: #6f6f6f;
+    --cds-border-tile-01: #525252;
+    --cds-border-inverse: #f4f4f4;
+    --cds-border-interactive: #4589ff;
+    --cds-border-disabled: rgba(141, 141, 141, 0.5);
+
+    --cds-text-primary: #f4f4f4;
+    --cds-text-secondary: #c6c6c6;
+    --cds-text-placeholder: rgba(244, 244, 244, 0.4);
+    --cds-text-helper: #a8a8a8;
+    --cds-tag-background-green: #0e6027;
+    --cds-tag-color-green: #a7f0ba;
+    --cds-tag-background-red: #a2191f;
+    --cds-tag-color-red: #ffd7d9;
+    --cds-tag-background-gray: #525252;
+    --cds-tag-color-gray: #f4f4f4;
+    --cds-text-error: #ff8389;
+    --cds-text-inverse: #161616;
+    --cds-text-on-color: #ffffff;
+    --cds-text-on-color-disabled: rgba(255, 255, 255, 0.25);
+    --cds-text-disabled: rgba(244, 244, 244, 0.25);
+
+    --cds-link-primary: #78a9ff;
+    --cds-link-primary-hover: #a6c8ff;
+    --cds-link-secondary: #a6c8ff;
+    --cds-link-visited: #be95ff;
+    --cds-link-inverse: #0f62fe;
+
+    --cds-icon-primary: #f4f4f4;
+    --cds-icon-secondary: #c6c6c6;
+    --cds-icon-on-color: #ffffff;
+    --cds-icon-inverse: #161616;
+    --cds-icon-disabled: rgba(244, 244, 244, 0.25);
+    --cds-icon-interactive: #ffffff;
+
+    --cds-interactive: #4589ff;
+    --cds-focus: #ffffff;
+    --cds-focus-inset: #161616;
+    --cds-focus-inverse: #0f62fe;
+    --cds-highlight: #002d9c;
+    --cds-overlay: rgba(0, 0, 0, 0.65);
+    --cds-toggle-off: #6f6f6f;
+    --cds-shadow: rgba(0, 0, 0, 0.8);
+    --cds-skeleton-background: #292929;
+    --cds-skeleton-element: #393939;
+
+    --cds-button-primary: #0f62fe;
+    --cds-button-primary-hover: #0050e6;
+    --cds-button-primary-active: #002d9c;
+    --cds-button-secondary: #6f6f6f;
+    --cds-button-secondary-hover: #5e5e5e;
+    --cds-button-secondary-active: #393939;
+    --cds-button-tertiary: #ffffff;
+    --cds-button-tertiary-hover: #f4f4f4;
+    --cds-button-tertiary-active: #c6c6c6;
+    --cds-button-danger-primary: #da1e28;
+    --cds-button-danger-secondary: #ff8389;
+    --cds-button-danger-hover: #b81921;
+    --cds-button-danger-active: #750e13;
+    --cds-button-separator: #161616;
+    --cds-button-disabled: rgba(141, 141, 141, 0.3);
+
+    --cds-support-error: #fa4d56;
+    --cds-support-success: #42be65;
+    --cds-support-warning: #f1c21b;
+    --cds-support-info: #4589ff;
+    --cds-notification-background-error: #393939;
+    --cds-notification-background-success: #393939;
+    --cds-notification-background-warning: #393939;
+    --cds-notification-background-info: #393939;
+
+    --cds-chat-bubble-user: #393939;
+    --cds-chat-bubble-agent: #262626;
+    --cds-chat-bubble-border: #525252;
+    --cds-chat-prompt-background: #161616;
+    --cds-chat-prompt-border-start: #262626;
+    --cds-chat-avatar-user: #4589ff;
+    --cds-chat-avatar-bot: #8d8d8d;
+    --cds-ai-aura-start: rgba(69, 137, 255, 0.1);
+    --cds-ai-border-strong: #78a9ff;
+}
+
+html[data-theme="carbon"] {
+    /*
+     * Host-facing aliases for the Carbon productive type set and 2x grid.
+     * Type: label-01 12/16 · body-compact-01 14/18 · body-01 14/20 · body-02 16/24 ·
+     * heading-03 20/28 · code-01 12/16. Weights 400 (regular) and 600 (semibold).
+     * Radius: Carbon is square; only tags, toggles, radios and avatars round.
+     * Controls: 32 / 40 / 48 (sm / md / lg) plus the 48px UI-shell rail slot.
+     */
+    --carbon-text-caption: 12px;
+    --carbon-leading-caption: 16px;
+    --carbon-text-body: 14px;
+    --carbon-leading-body: 20px;
+    --carbon-text-reading: 16px;
+    --carbon-leading-reading: 24px;
+    --carbon-text-message: 16px;
+    --carbon-text-title: 20px;
+    --carbon-leading-title: 28px;
+    --carbon-text-code: 14px;
+    --carbon-leading-code: 20px;
+    --carbon-weight-regular: 400;
+    --carbon-weight-medium: 600;
+    --carbon-weight-strong: 600;
+    --carbon-radius-xs: 0px;
+    --carbon-radius-xl: 0px;
+    --carbon-control-rail: 48px;
+    --carbon-gutter: 16px;
+    /* Desktop interface scale (shared zoom rules in main.css); users can change it in Theme settings. */
+    --app-ui-scale: 1;
+    /* Distance from the sidebar column edge to the content in every section. */
+    --carbon-sb-inset: 16px;
+    /* Message action row (32px tall on touch) plus its 2px offset. */
+    --carbon-actions-clearance: 34px;
+
+    .chat-scroll-to-bottom {
+        border: max(1px, var(--md-border-width-subtle, var(--md-border-width, 1px))) solid var(--md-border-color) !important;
+    }
+    --chat-composer-border-radius: 0px;
+    --carbon-brand-accent: var(--cds-interactive);
+    --carbon-scrollbar-thumb: color-mix(in srgb, var(--md-on-surface) 15%, transparent);
+    --carbon-sb-row-icon: 16px;
+    --carbon-sb-icon: var(--cds-icon-secondary);
+    --carbon-rail-bg: var(--cds-background);
+    --carbon-scrollbar-thumb-hover: color-mix(in srgb, var(--md-on-surface) 28%, transparent);
+    --md-surface-dim: #e0e0e0;
+    --md-surface-bright: #ffffff;
+
+    /* The sidebar draws its own soft edge inside the layout. */
+    #sidebar {
+        border-right-width: 0;
+    }
+
+    /* The tab bar and sidebar draw the outer seams; each divider has one owner. */
+    .pane-container--multiple > .workspace-pane {
+        border: 0;
+        border-bottom: 1px solid var(--md-border-color);
+    }
+
+    .pane-container--multiple > .workspace-pane:not(:last-child) {
+        border-right: 1px solid var(--md-border-color);
+    }
+
+    .pane-container--multiple > .workspace-pane.pane-active::before {
+        box-shadow: inset 0 0 10px
+            color-mix(in srgb, var(--md-primary) 10%, transparent);
+        z-index: 10;
+    }
+
+    /* Workspace tabs: quiet chips that match blank's borderless shell. */
+    --or3-workspace-chrome-size: 44px;
+    --or3-workspace-chrome-mobile-size: 48px;
+    --or3-chrome-gap: 4px;
+    --or3-chrome-padding-block: 4px;
+    --or3-chrome-overflow-pad: 0px;
+
+    .workspace-chrome {
+        --or3-workspace-chrome-bg: color-mix(
+            in srgb,
+            var(--md-surface) 78%,
+            transparent
+        );
+        --or3-tab-radius: var(--md-border-radius);
+        --or3-tab-close-radius: 6px;
+        --or3-tab-shadow: none;
+        --or3-tab-shadow-active: none;
+        --or3-tab-border: color-mix(
+            in srgb,
+            var(--md-border-color) 72%,
+            transparent
+        );
+        --or3-tab-bg: color-mix(
+            in srgb,
+            var(--md-surface-variant) 48%,
+            var(--md-surface)
+        );
+        --or3-tab-bg-hover: var(--md-surface-hover);
+        --or3-tab-bg-active: color-mix(
+            in srgb,
+            var(--md-primary) 10%,
+            var(--md-surface)
+        );
+        --or3-tab-border-active: color-mix(
+            in srgb,
+            var(--md-primary) 42%,
+            transparent
+        );
+        box-shadow: none;
+        border-bottom: 1px solid
+            color-mix(in srgb, var(--md-border-color) 72%, transparent) !important;
+        -webkit-backdrop-filter: blur(14px) saturate(1.08);
+        backdrop-filter: blur(14px) saturate(1.08);
+    }
+
+    /* On desktop nothing scrolls under the tab bar: the blur only covers the
+       static content background, so it looks the same without it. A backdrop
+       blur also samples past the bar's edge, so the browser recomputed it for
+       every scroll frame of the content below and the tabs flashed. */
+    .workspace-chrome:not(.workspace-chrome--mobile) {
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+    }
+
+    .workspace-tab-wrap.is-active .workspace-tab,
+    .workspace-tab-wrap.is-visible:not(.is-active) .workspace-tab {
+        box-shadow: none;
+    }
+
+    .workspace-tab-wrap.is-visible:not(.is-active) .workspace-tab {
+        box-shadow: inset 0 -2px 0
+            color-mix(in srgb, var(--md-primary) 45%, transparent);
+    }
+
+    .workspace-chrome:not(.workspace-chrome--mobile) .workspace-chrome-actions
+        .workspace-chrome-action,
+    .workspace-chrome:not(.workspace-chrome--mobile) .workspace-chrome-actions
+        .theme-btn {
+        border: 0;
+        background: transparent;
+        box-shadow: none;
+    }
+
+    .workspace-tab-title {
+        font-size: var(--carbon-text-body);
+        font-weight: var(--carbon-weight-medium);
+        line-height: var(--carbon-leading-body);
+    }
+
+    .workspace-tab-new {
+        border-color: transparent;
+        background: color-mix(
+            in srgb,
+            var(--md-surface-variant) 42%,
+            var(--md-surface)
+        );
+        color: var(--md-on-surface-variant);
+    }
+
+    /* Size SVG and CSS-mask icons alike, including the bell's custom slot.
+       Header glyphs sit below the rail's 22px so the tabs lead. */
+    :where(
+        #top-nav .theme-btn,
+        #top-nav .notification-bell-btn,
+        .workspace-chrome-actions .workspace-chrome-action
+    ) .iconify {
+        width: 18px !important;
+        height: 18px !important;
+        min-width: 18px;
+        min-height: 18px;
+        font-size: 18px !important;
+        color: var(--carbon-sb-icon);
+    }
+
+    :where(
+        #top-nav .theme-btn,
+        #top-nav .notification-bell-btn,
+        .workspace-chrome-actions .workspace-chrome-action
+    ):is(:hover, :focus-visible) .iconify {
+        color: var(--md-on-surface);
+    }
+
+    .workspace-tab-new:hover {
+        background: var(--md-surface-hover);
+        color: var(--md-on-surface);
+    }
+
+    /* Tab strip controls: 16px glyphs in the shared icon tone. */
+    :where(.workspace-tab-new, .workspace-tab-close) .iconify {
+        width: 16px !important;
+        height: 16px !important;
+        min-width: 16px;
+        min-height: 16px;
+        font-size: 16px !important;
+        color: var(--carbon-sb-icon);
+    }
+
+    :is(.workspace-tab-new, .workspace-tab-close):is(:hover, :focus-visible) .iconify {
+        color: var(--md-on-surface);
+    }
+
+    .workspace-tab-wrap .workspace-tab-close {
+        opacity: 1;
+    }
+
+    /* Mobile: blank softens chrome chips into pills. */
+    .workspace-chrome.workspace-chrome--mobile .workspace-chrome-active-title {
+        border: 0;
+        border-radius: 999px;
+        background: color-mix(
+            in srgb,
+            var(--md-surface-variant) 34%,
+            var(--md-surface)
+        );
+    }
+
+    .workspace-chrome.workspace-chrome--mobile
+        .workspace-chrome-active-title:hover,
+    .workspace-chrome.workspace-chrome--mobile
+        .workspace-chrome-active-title:focus-visible {
+        background: color-mix(
+            in srgb,
+            var(--md-primary) 10%,
+            var(--md-surface)
+        );
+    }
+
+    .workspace-chrome.workspace-chrome--mobile .workspace-chrome-action {
+        border: 0;
+        background: transparent;
+    }
+
+    .workspace-tab-switcher-search-input,
+    .workspace-tab-switcher-sort [data-slot='base'],
+    .workspace-tab-switcher-action {
+        border-radius: 999px;
+    }
+
+    .workspace-tab-switcher-card {
+        border-radius: var(--md-border-radius-large);
+    }
+
+    .workspace-tab-switcher-icon-wrap {
+        border: 0;
+        border-radius: var(--md-border-radius);
+    }
+
+    /* ── Base reset: borderless, shadowless ──
+       A default only (`:where` keeps its specificity at the html/theme
+       baseline), so a component that deliberately draws a border keeps it. */
+    :where(.theme-btn) {
+        @apply flex items-center justify-center border-0 shadow-none;
+    }
+
+    /* Section labels sit on the same inset as row icons, page-link icons and
+       the search's inner edge, so the column reads as one grid. */
+    .sb-group-header {
+        @apply font-medium text-(--md-on-surface-variant);
+        padding-inline: calc(var(--carbon-sb-inset) - 6px);
+        font-size: var(--carbon-text-caption);
+        line-height: var(--carbon-leading-caption);
+    }
+
+    /* Open sections show their arrow only on hover or focus; collapsed ones keep it. */
+    .sb-group-header button[aria-expanded="true"]:not(:hover, :focus-visible) .sb-group-header-icon {
+        opacity: 0;
+    }
+
+    .sidebar-scroll {
+        @apply pr-1.5 pt-1;
+    }
+
+    /*
+     * Search shares the list's column: the list sits 8px inside the panel and
+     * pads 6px more on the right, and the reserved scrollbar gutter matches
+     * the list's, so both edges line up whatever the OS scrollbar style.
+     */
+    #nav-header {
+        margin: 0;
+        padding: 0.5rem 0.875rem 0.5rem 0.5rem;
+        border: none;
+        overflow: hidden;
+        scrollbar-gutter: stable;
+        scrollbar-width: thin;
+    }
+
+    .page-link-btn {
+        @apply shadow-none;
+    }
+
+    .page-link-btn {
+        border: 0 !important;
+        box-shadow: none !important;
+        background: transparent;
+        padding-inline: var(--carbon-sb-inset);
+        gap: 12px;
+    }
+
+    .page-link-label {
+        font-size: var(--carbon-text-body);
+        font-weight: var(--carbon-weight-strong);
+        line-height: var(--carbon-leading-body);
+    }
+
+    .page-link-description {
+        font-size: var(--carbon-text-caption);
+        line-height: var(--carbon-leading-caption);
+    }
+
+    .page-link-btn:hover {
+        background: var(--md-surface-hover);
+    }
+
+    .page-link-btn:active {
+        background: var(--md-surface-active);
+    }
+
+    /* Home link rows: slimmer than the full page links, same inset. */
+    .page-link-btn.page-link-btn--compact {
+        gap: 10px;
+        /* The full page link is a 56px card with a gap below; these rows are not. */
+        min-height: 36px !important;
+        margin-bottom: 0 !important;
+        padding-block: 0 !important;
+    }
+
+    .page-link-btn--compact .page-link-label {
+        font-weight: 400;
+    }
+
+    /* Rows span the full column like the search and page links; the inset is
+       padding, so the selected fill and the content edge stay independent. */
+    .unified-sb-item {
+        margin-inline: 0;
+        padding-inline: var(--carbon-sb-inset);
+        border-width: 0;
+    }
+
+    .unified-sb-item .sb-btn-title {
+        font-size: var(--carbon-text-body);
+        line-height: var(--carbon-leading-body);
+    }
+
+    /* Project rows share the chat rows' height and content inset; their items
+       sit slightly shorter with icons aligned under the project name. */
+    .project-root-container,
+    .project-child-container {
+        height: var(--app-control-height-medium, 36px);
+        margin-inline: 0;
+    }
+
+    .project-child-container {
+        height: calc(var(--app-control-height-medium, 36px) - 2px);
+    }
+
+    .project-root-toggle,
+    .project-child-toggle {
+        height: 100%;
+        padding-inline: var(--carbon-sb-inset);
+    }
+
+    .project-child-toggle {
+        padding-inline-start: calc(var(--carbon-sb-inset) + var(--carbon-sb-row-icon) + 0.5rem);
+    }
+
+    /* Row icons stay small so titles carry the list. */
+    .unified-sb-item,
+    .unified-sb-item > button {
+        column-gap: 0.5rem;
+    }
+
+    .unified-sb-item .sb-btn-icon,
+    .sidebar-family-toggle :is(svg, .iconify) {
+        width: var(--carbon-sb-row-icon) !important;
+        height: var(--carbon-sb-row-icon) !important;
+        min-width: var(--carbon-sb-row-icon);
+        min-height: var(--carbon-sb-row-icon);
+        font-size: var(--carbon-sb-row-icon) !important;
+    }
+
+    .unified-sb-item .sb-btn-icon:not(.sb-btn-icon-active),
+    .sidebar-family-toggle {
+        color: var(--carbon-sb-icon) !important;
+    }
+
+    .unified-sb-item:is(:hover, :focus-within) .sb-btn-icon:not(.sb-btn-icon-active),
+    .sidebar-family-header:hover .sidebar-family-toggle,
+    .sidebar-family-toggle:focus-visible {
+        color: var(--md-on-surface) !important;
+    }
+
+    .sb-btn-icon:not(.sb-btn-icon-active) {
+        color: var(--carbon-sb-icon);
+    }
+
+    /* Project rows match chat rows: small icons in the same tone and a gray menu button. */
+    .project-root-toggle :is(.project-icon, .project-chevron),
+    .project-child-toggle .project-child-icon {
+        width: var(--carbon-sb-row-icon);
+        height: var(--carbon-sb-row-icon);
+        min-width: var(--carbon-sb-row-icon);
+        min-height: var(--carbon-sb-row-icon);
+        font-size: var(--carbon-sb-row-icon);
+    }
+
+    .project-root-toggle :is(.project-icon, .project-chevron) {
+        color: var(--carbon-sb-icon);
+    }
+
+    .project-root-toggle:is(:hover, :focus-within) :is(.project-icon, .project-chevron) {
+        color: var(--md-on-surface);
+    }
+
+    .project-child-toggle .project-child-icon {
+        color: inherit;
+        opacity: 1;
+    }
+
+    /* The toggle's hover pad overhangs the icon so the title keeps the chat rows' inset. */
+    .project-root-toggle > .project-expand-btn {
+        width: calc(var(--carbon-sb-row-icon) + 6px);
+        height: calc(var(--carbon-sb-row-icon) + 6px);
+        margin-inline: -3px;
+    }
+
+    .project-more-btn {
+        color: var(--md-on-surface-variant);
+    }
+
+    .project-more-btn:is(:hover, :focus-visible, [data-state="open"]) {
+        color: var(--md-on-surface);
+        background: var(--md-surface-active);
+    }
+
+    /* Project Explorer rows use the chat rows' icon size, tone and spacing. */
+    .project-explorer .explorer-row {
+        --row-icon: var(--carbon-sb-row-icon);
+        --row-gap: 0.5rem;
+    }
+
+    .project-explorer .explorer-row .explorer-icon {
+        color: var(--carbon-sb-icon);
+    }
+
+    .project-explorer .explorer-row:is(:hover, :focus-within) .explorer-icon {
+        color: var(--md-on-surface);
+    }
+
+    .project-explorer .explorer-row .tree-label {
+        font-size: var(--carbon-text-body);
+        line-height: var(--carbon-leading-body);
+    }
+
+    /* Section actions such as "+ New" stay quiet until hovered. */
+    .sb-group-header-action {
+        color: var(--md-on-surface-variant);
+        font-size: var(--carbon-text-caption);
+        font-weight: var(--carbon-weight-medium);
+        line-height: var(--carbon-leading-caption);
+    }
+
+    .sb-group-header-action:is(:hover, :focus-visible) {
+        color: var(--md-on-surface);
+        background: var(--md-surface-hover);
+    }
+
+    /* Center family disclosures in the same column as chat/document icons. */
+    .sidebar-family-header {
+        position: relative;
+    }
+
+    /* Branched chats keep a branch icon; the arrow replaces it on hover or focus. */
+    .sidebar-family-header .sb-btn-icon,
+    .sidebar-family-toggle :is(svg, .iconify) {
+        transition: opacity 150ms ease;
+    }
+
+    .sidebar-family-toggle :is(svg, .iconify),
+    .sidebar-family-header:is(:hover, :focus-within) .sb-btn-icon {
+        opacity: 0;
+    }
+
+    .sidebar-family-header:is(:hover, :focus-within) .sidebar-family-toggle :is(svg, .iconify) {
+        opacity: 1;
+    }
+
+    .sidebar-family-member .family-timeline-marker {
+        width: var(--carbon-sb-row-icon);
+    }
+
+    .sidebar-family-member .family-timeline-line {
+        left: calc(var(--carbon-sb-row-icon) / 2 - 0.5px);
+    }
+
+    .sidebar-family-member .family-timeline-dot {
+        left: calc(var(--carbon-sb-row-icon) / 2 - 4.5px);
+    }
+
+    /* Same chip as the project row's disclosure, clear of the title. */
+    .sidebar-family-toggle {
+        position: absolute;
+        inset-inline-start: calc(var(--carbon-sb-inset) + var(--carbon-sb-row-icon) / 2);
+        z-index: 1;
+        transform: translateX(-50%);
+        width: calc(var(--carbon-sb-row-icon) + 6px);
+        height: calc(var(--carbon-sb-row-icon) + 6px);
+        min-width: 0;
+        min-height: 0;
+        padding: 0;
+        display: grid;
+        place-items: center;
+        border-radius: var(--md-border-radius-small, var(--md-border-radius));
+        background: transparent !important;
+    }
+
+    .sidebar-family-toggle:hover,
+    .sidebar-family-toggle:focus-visible {
+        background: var(--md-surface-active) !important;
+    }
+
+    /* The chip sits outside the row button, so keep the row lit beneath it. */
+    .sidebar-family-header:hover > .unified-sb-item:not(.unified-sb-item-active) {
+        background: var(--md-surface-hover);
+    }
+
+    .unified-sb-item-active {
+        background: color-mix(
+            in srgb,
+            var(--md-primary) 8%,
+            var(--md-surface)
+        ) !important;
+    }
+
+    .sb-item-time {
+        @apply tracking-normal tabular-nums;
+        font-size: var(--carbon-text-caption);
+        line-height: var(--carbon-leading-caption);
+    }
+
+    /* Dates stay a step quieter than the row icons; the hover-hide stays in control. */
+    .sb-item-time:not(.sb-item-time-active) {
+        color: color-mix(in srgb, var(--md-on-surface-variant) 60%, transparent) !important;
+        opacity: 1 !important;
+    }
+
+    /* Carbon side-nav icons stand alone: 16px $icon-secondary, no tinted badge. */
+    .page-link-icon-container,
+    .page-link-btn:is(:hover, :active, :focus-visible) .page-link-icon-container {
+        background: transparent !important;
+        border-radius: 0 !important;
+        color: var(--cds-icon-secondary) !important;
+    }
+
+    .page-link-btn:is(:hover, :focus-visible) .page-link-icon-container {
+        color: var(--cds-icon-primary) !important;
+    }
+
+    /* Expanded: $border-subtle edge against main content */
+    #sidebar-container-outer:has(#top-header[data-sidebar-state='expanded']) {
+        border-right: 1px solid var(--cds-border-subtle-01) !important;
+        box-sizing: border-box;
+    }
+
+    /* Collapsed: header is the rail top, still part of the shell header band */
+    #top-header[data-sidebar-state='collapsed'] {
+        background-color: var(--cds-shell-header-background) !important;
+        border-right: 1px solid var(--cds-shell-header-border) !important;
+        box-sizing: border-box;
+    }
+
+    #nav-collapsed-container {
+        border-right: 1px solid
+            color-mix(in srgb, var(--md-border-color) 70%, transparent) !important;
+    }
+
+    /* Rail buttons sit 8px apart (48px pitch); this replaces the space-y-2 margins. */
+    :is(#nav-top-section, #nav-pages-section, .profile-navigation-group, #nav-footer-section) {
+        row-gap: 8px;
+    }
+
+    :is(#nav-top-section, #nav-pages-section, .profile-navigation-group, #nav-footer-section) > * {
+        margin-block: 0;
+    }
+
+    .chat-input-wrapper {
+        min-height: 0px !important;
+        padding-bottom: 28px !important;
+    }
+
+    .chat-inner-input-container {
+        padding-bottom: 0 !important;
+    }
+
+    /* Fade the thread out behind the floating composer so text never shows
+       through the gaps around it. The empty state keeps its own backdrop. */
+    .chat-container-root:not(.chat-container--empty) .chat-input-wrapper::before {
+        content: '';
+        position: absolute;
+        inset: -32px 0 0;
+        z-index: -1;
+        pointer-events: none;
+        background: linear-gradient(to bottom, transparent, var(--md-surface) 32px);
+    }
+
+    .chat-input {
+        margin-bottom: 0 !important;
+    }
+
+    /* ── Messages: one reading size (15/24) for both speakers ── */
+    /* Rows and messages carry no vertical margin or padding of their own: the
+       action row under each message and one row gap set the rhythm, and a
+       reply's first and last blocks sit flush with its edges. */
+    .messages-container {
+        padding-bottom: 16px;
+    }
+
+    .chat-message-container {
+        margin-block: 0;
+    }
+
+    .cm-assistant,
+    .cm-assistant .cm-content-assistant {
+        padding-block: 0;
+    }
+
+    .cm-assistant .or3-prose > :first-child {
+        margin-top: 0;
+    }
+
+    .cm-assistant .or3-prose > :last-child {
+        margin-bottom: 0;
+    }
+
+    /* The first block no longer carries a top margin, so a collapsed reasoning
+       toggle keeps the 16px an open reasoning box leaves above the reply. */
+    .cm-assistant .reasoning-toggle[aria-expanded="false"] {
+        margin-bottom: 16px;
+    }
+
+    /* Carbon for AI "sent" bubble: $chat-bubble-user, 8px radius with the
+       top-end corner squared toward the sender. */
+    .cm-user {
+        background: var(--cds-chat-bubble-user) !important;
+        color: var(--cds-text-primary) !important;
+        border-radius: 8px 0 8px 8px !important;
+        border: none !important;
+        box-shadow: none !important;
+        padding: 12px 16px !important;
+    }
+
+    /* Room for the action row that hangs below the bubble. */
+    .cm-user:has(> .cm-actions) {
+        margin-bottom: var(--carbon-actions-clearance);
+    }
+
+    .cm-text-user {
+        font-size: var(--carbon-text-reading);
+        line-height: var(--carbon-leading-reading);
+    }
+
+    /* ── Assistant messages: no background ── */
+    .cm-assistant {
+        background: transparent !important;
+        border: none !important;
+        box-shadow: none !important;
+    }
+
+    /* ── Message actions: a quiet row under each message ──
+       Always visible, so nothing is revealed on hover and no space is held for a
+       floating pill. A reply keeps the row in flow with the first glyph on its
+       text edge (the reply's own inset less the button's padding around a 16px
+       icon); a user bubble hangs it below its right edge and reserves the room
+       with its bottom margin. Buttons keep the desktop 32px width on touch and
+       narrow panes too, so the row reads the same everywhere; the shared message
+       styles still give each a 44px-tall hit region. */
+    .cm-actions {
+        --carbon-action-w: 32px;
+        --carbon-reply-inset: 4px;
+        position: static;
+        transform: none;
+        width: auto;
+        max-width: 100%;
+        margin: 4px 0 0 calc(var(--carbon-reply-inset) - (var(--carbon-action-w) - 16px) / 2);
+        padding: 0;
+        justify-content: flex-start;
+        align-items: center;
+    }
+
+    @media (min-width: 40rem) {
+        .cm-actions {
+            --carbon-reply-inset: 20px;
+        }
+    }
+
+    .cm-actions.cm-actions-user {
+        position: absolute;
+        inset: 100% 0 auto auto;
+        width: max-content;
+        max-width: none;
+        margin: 2px 0 0;
+        justify-content: flex-end;
+    }
+
+    .cm-action-group {
+        flex-wrap: nowrap;
+        justify-content: inherit;
+        gap: 2px;
+    }
+
+    .cm-action-group > * {
+        margin: 0;
+    }
+
+    /* Per-reply tokens and cost: a quiet caption with a small icon. It sits at
+       the row's right edge, and beside the action buttons on desktop. The full
+       breakdown is its tooltip; very narrow panes drop it. */
+    .cm-usage {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        align-self: center;
+        margin-inline-start: auto;
+        padding-inline: 8px;
+        color: var(--md-on-surface-variant);
+        font-size: var(--carbon-text-caption);
+        line-height: var(--carbon-leading-caption);
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+        opacity: 0.65;
+        cursor: default;
+    }
+
+    .cm-usage-icon {
+        flex: none;
+        width: 14px;
+        height: 14px;
+    }
+
+    @media (hover: hover) and (min-width: 48rem) {
+        .cm-usage {
+            margin-inline-start: 4px;
+        }
+    }
+
+    @container chat-pane (width < 340px) {
+        .cm-usage {
+            display: none;
+        }
+    }
+
+    /* ── Prose: Carbon productive type ──
+       body-02 (16/24) for reading; headings follow heading-04 / 03 / 02 /
+       compact-02. Blocks sit on the 2x grid: 16px between blocks, 8px between
+       list items. */
+    .cm-markdown-assistant,
+    .or3-prose {
+        font-size: var(--cds-body-02-font-size);
+        line-height: var(--cds-body-02-line-height);
+        letter-spacing: 0;
+        color: var(--cds-text-primary);
+    }
+
+    .or3-prose :is(p, li, blockquote) {
+        line-height: var(--cds-body-02-line-height);
+    }
+
+    .or3-prose :is(h1, h2, h3, h4) {
+        color: var(--cds-text-primary);
+        margin-block: 32px 8px;
+        padding-bottom: 0;
+        border-bottom: 0;
+        letter-spacing: 0;
+    }
+
+    .or3-prose h1 { font-size: var(--cds-heading-04-font-size); line-height: var(--cds-heading-04-line-height); font-weight: 400; }
+    .or3-prose h2 { font-size: var(--cds-heading-03-font-size); line-height: var(--cds-heading-03-line-height); font-weight: 400; }
+    .or3-prose h3 { font-size: var(--cds-heading-02-font-size); line-height: var(--cds-heading-02-line-height); font-weight: 600; }
+    .or3-prose h4 { font-size: var(--cds-heading-compact-01-font-size); line-height: var(--cds-heading-compact-01-line-height); font-weight: 600; letter-spacing: 0.16px; }
+
+    .or3-prose :is(ul, ol) {
+        margin-block: 16px;
+        padding-left: 24px;
+    }
+
+    /* Two-digit markers ("20.") are wider than the 24px gutter and clip. */
+    .or3-prose ol {
+        padding-left: 32px;
+    }
+
+    .or3-prose li {
+        margin-block: 0;
+    }
+
+    .or3-prose li + li {
+        margin-top: 8px;
+    }
+
+    .or3-prose li > p {
+        margin-block: 0;
+    }
+
+    .or3-prose :is(ul, ol) :is(ul, ol) {
+        margin-block: 8px 0;
+    }
+
+    .or3-prose :is(ul, ol) li::marker {
+        color: var(--cds-text-secondary);
+    }
+
+    /* Carbon has no quote component in productive UI; use a 2px $border-strong rule and $text-secondary. */
+    .or3-prose blockquote {
+        margin-block: 16px;
+        padding-left: 16px;
+        border-left: 2px solid var(--cds-border-strong-01);
+        color: var(--cds-text-secondary);
+    }
+
+    /* Carbon inline code snippet: $layer-01, code-02, 2px radius. */
+    .or3-prose [data-streamdown='inline-code'] {
+        padding: 0 8px;
+        border-radius: 2px;
+        background: var(--cds-layer-01) !important;
+        color: var(--cds-text-primary);
+        font-family: var(--font-mono);
+        font-size: var(--cds-code-02-font-size);
+        line-height: var(--cds-code-02-line-height);
+        letter-spacing: var(--cds-code-letter-spacing);
+        font-weight: 400;
+    }
+
+    /* Carbon data table (lg rows): $layer-accent header, $layer-01 rows with
+       $border-subtle dividers, no vertical rules, no outer frame. */
+    .or3-prose [data-streamdown='table-wrapper'] {
+        margin-block: 16px !important;
+        border: 0 !important;
+        border-radius: 0 !important;
+        box-shadow: none !important;
+        background: var(--cds-layer-01);
+    }
+
+    .or3-prose table {
+        border-collapse: collapse;
+        border: 0 !important;
+        background: var(--cds-layer-01);
+    }
+
+    .or3-prose :is(th, td) {
+        height: 48px;
+        padding: 0 16px !important;
+        border: 0 !important;
+        border-bottom: 1px solid var(--cds-border-subtle-01) !important;
+        font-size: var(--cds-body-compact-01-font-size);
+        line-height: var(--cds-body-compact-01-line-height);
+        letter-spacing: 0.16px;
+        text-align: start;
+        vertical-align: middle;
+        color: var(--cds-text-secondary);
+        background: transparent;
+    }
+
+    .or3-prose th {
+        background: var(--cds-layer-accent-01) !important;
+        color: var(--cds-text-primary);
+        font-weight: 600;
+        border-bottom: 0 !important;
+    }
+
+    .or3-prose tbody tr {
+        transition: background-color var(--cds-duration-fast-02) var(--cds-easing-standard-productive);
+    }
+
+    .or3-prose tbody tr:hover td {
+        background: var(--cds-layer-hover-01);
+        color: var(--cds-text-primary);
+    }
+
+    /* ── Code blocks: Carbon multi-line code snippet ── */
+    --sd-primary: var(--md-primary);
+    --sd-primary-variant: var(--md-primary-variant);
+    --sd-on-primary: var(--md-on-primary);
+    --sd-on-surface: var(--cds-text-primary);
+    --sd-surface: var(--cds-layer-01);
+    --sd-surface-container: var(--cds-layer-01);
+    --sd-surface-container-low: var(--cds-layer-01);
+    --sd-surface-container-lowest: var(--cds-layer-01);
+    --sd-surface-container-high: var(--cds-layer-01);
+    --sd-border-color: transparent;
+    --sd-border-radius: 0px;
+    --sd-font-family-base: inherit;
+    --sd-font-family-heading: inherit;
+    --sd-font-family-code-header: inherit;
+    --sd-font-family-code: var(--font-mono);
+
+    .or3-prose [data-streamdown='code-block'] {
+        margin-block: 16px;
+        border: 0 !important;
+        border-radius: 0 !important;
+        box-shadow: none;
+        background: var(--cds-layer-01) !important;
+    }
+
+    .or3-prose [data-streamdown='code-block-header'] {
+        padding: 0 0 0 16px;
+        min-height: 40px;
+        border: 0 !important;
+        background: var(--cds-layer-01) !important;
+        font-size: var(--cds-label-01-font-size);
+        line-height: var(--cds-label-01-line-height);
+    }
+
+    .or3-prose [data-streamdown='code-lang'] {
+        font-size: var(--cds-label-01-font-size) !important;
+        font-weight: 400;
+        letter-spacing: var(--cds-label-01-letter-spacing);
+        text-transform: none;
+        color: var(--cds-text-secondary);
+    }
+
+    .or3-prose [data-streamdown='code-body'] {
+        padding: 0 16px 16px;
+        background: var(--cds-layer-01) !important;
+        border: 0 !important;
+    }
+
+    .or3-prose [data-streamdown='code'] {
+        font-size: var(--cds-code-02-font-size) !important;
+        line-height: var(--cds-code-02-line-height);
+        letter-spacing: var(--cds-code-letter-spacing);
+    }
+
+    /* Copy / download: Carbon ghost icon buttons (md, 40px). */
+    .or3-prose [data-streamdown='copy-button'],
+    .or3-prose [data-streamdown='download-button'] {
+        width: 40px;
+        height: 40px;
+        padding: 12px;
+        border-width: 0;
+        border-radius: 0;
+        color: var(--cds-icon-primary);
+        transition: background-color var(--cds-duration-fast-02) var(--cds-easing-standard-productive);
+    }
+
+    .or3-prose :is([data-streamdown='copy-button'], [data-streamdown='download-button']):hover {
+        background: var(--cds-layer-hover-01);
+    }
+
+    /* ── Cards and sections: subtle depth ── */
+    .section-card {
+        border: var(--md-border-width) solid var(--md-border-color) !important;
+        border-radius: var(--md-border-radius-large) !important;
+        box-shadow: var(--app-elevation-low) !important;
+    }
+
+    /*
+     * Basic-auth Account menu: blank's default --md-border-color (#e5e5e5) is
+     * nearly invisible on white. Match modal/popover chrome so the panel reads.
+     */
+    .basic-auth-account-menu {
+        border: 1px solid rgba(0, 0, 0, 0.1) !important;
+        border-radius: var(--md-border-radius-large) !important;
+        box-shadow:
+            0 8px 24px rgba(0, 0, 0, 0.1),
+            0 0 1px rgba(0, 0, 0, 0.08) !important;
+    }
+
+    /* ── Scroll styling: soft neutral thumbs, never the near-black primary ── */
+    * {
+        scrollbar-width: thin;
+        scrollbar-color: var(--carbon-scrollbar-thumb) transparent;
+    }
+
+    /* padding-box keeps the shared 2px transparent inset (a thin thumb). */
+    *::-webkit-scrollbar-thumb {
+        background: var(--carbon-scrollbar-thumb) padding-box;
+    }
+
+    *::-webkit-scrollbar-thumb:hover {
+        background: var(--carbon-scrollbar-thumb-hover) padding-box;
+    }
+
+    .sidebar-scroll.or3-scroll:hover {
+        scrollbar-color: var(--carbon-scrollbar-thumb) transparent;
+    }
+
+    .sidebar-scroll.or3-scroll:hover::-webkit-scrollbar-thumb {
+        background: var(--carbon-scrollbar-thumb) padding-box;
+    }
+
+    .sidebar-scroll.or3-scroll:hover::-webkit-scrollbar-thumb:hover {
+        background: var(--carbon-scrollbar-thumb-hover) padding-box;
+    }
+
+    /* ── HR dividers like ChatGPT between messages ── */
+    hr {
+        border-color: var(--md-border-color);
+        opacity: 0.5;
+    }
+}
+
+/*
+ * Message actions are loose icons, not a joined group: each keeps its own
+ * radius and width. Blank's joined-button variant squares the inner corners,
+ * and the shared message styles set 44px-wide buttons on touch, both with
+ * `!important` utilities, which an `!important` rule only beats from an earlier
+ * layer.
+ */
+@layer components {
+    html[data-theme="carbon"] .cm-action-group > * {
+        border-radius: var(--md-border-radius-small) !important;
+        width: var(--carbon-action-w) !important;
+        min-width: var(--carbon-action-w) !important;
+    }
+}
+
+/* Keep the primary auth action readable when mobile labels need more room. */
+html[data-theme='carbon'] .basic-auth-modal-content div:has(> button[type='submit']) {
+    flex-wrap: wrap;
+}
+
+html[data-theme='carbon'] .basic-auth-modal-content button[type='submit'] {
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+
+/*
+ * Prose speaks the same typeface as the rest of the interface (and follows the
+ * Theme Studio font choice) instead of the shared IBM Plex default. The extra
+ * `html` keeps these ahead of the component-scoped !important rules.
+ */
+html[data-theme='carbon'] .or3-prose {
+    font-family: var(--app-font-sans-current, var(--font-sans)) !important;
+}
+
+html[data-theme='carbon'] .or3-prose :is(h1, h2, h3, h4) {
+    font-family: var(--app-font-heading-current, var(--font-heading)) !important;
+    letter-spacing: -0.01em;
+}
+
+html[data-theme='carbon'] .or3-prose :is(code, pre, [data-streamdown='code']) {
+    font-family: var(--font-mono) !important;
+}
+
+/* Pending reply: three quiet dots in the text column, not a scanline banner. */
+html[data-theme='carbon'] .theme-loader {
+    min-height: 28px;
+    margin: 4px 0 8px;
+    background: none;
+    justify-content: flex-start;
+}
+
+html[data-theme='carbon'] .theme-loader::before,
+html[data-theme='carbon'] .theme-loader::after,
+html[data-theme='carbon'] .theme-loader :is(.rl-glow, .rl-scan, .rl-stripes, .rl-bar) {
+    display: none;
+}
+
+html[data-theme='carbon'] .theme-loader .rl-text {
+    font-size: 0;
+    letter-spacing: 0;
+    text-shadow: none;
+}
+
+html[data-theme='carbon'] .theme-loader .rl-dots {
+    gap: 4px;
+    margin-left: 0;
+}
+
+html[data-theme='carbon'] .theme-loader .rl-dots span {
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background: var(--md-on-surface-variant);
+}
+
+/* The in-app Reduced motion preference also removes the button press scale. */
+html[data-theme='carbon'][data-motion-resolved='reduced'] :is(button, a):active {
+    scale: none !important;
+}
+
+/* ── Dark mode overrides ── */
+html[data-theme='carbon'].dark {
+    /* The container ladder lives in theme.ts; these two are not registered tokens. */
+    --md-surface-dim: #171717;
+    --md-surface-bright: #2f2f2f;
+
+    /* Match the tab menu's charcoal surface. Target the popover frame too:
+       its inherited dark:bg-black otherwise shows behind the action list. */
+    .or3-action-menu,
+    .connections-panel,
+    [data-slot='content']:has(> :is(.or3-action-menu, .connections-panel)) {
+        background-color: var(--md-surface) !important;
+    }
+
+    /*
+     * Shadows at light-mode opacity vanish on charcoal, so floating menus and
+     * dialogs lost their edge. Deeper values restore the same separation.
+     * User elevation presets are inline on <html> and still take precedence.
+     */
+    --app-elevation-low: 0 1px 2px rgb(0 0 0 / 0.3);
+    --app-elevation-medium: 0 4px 16px rgb(0 0 0 / 0.36);
+    --app-elevation-high: 0 20px 64px rgb(0 0 0 / 0.5);
+
+    /*
+     * Floating menus, popovers and toasts carry Tailwind's stock large shadows
+     * (10% black). Retarget only the --tw-shadow layer, the same tiers the
+     * elevation presets use, so rings and borders compose unchanged.
+     */
+    :where([class~='shadow-lg']) {
+        --tw-shadow: var(--app-elevation-medium);
+    }
+
+    :where([class~='shadow-xl'], [class~='shadow-2xl']) {
+        --tw-shadow: var(--app-elevation-high);
+    }
+
+    .basic-auth-account-menu {
+        border-color: rgba(255, 255, 255, 0.12) !important;
+        box-shadow:
+            0 8px 24px rgba(0, 0, 0, 0.45),
+            0 0 1px rgba(255, 255, 255, 0.1) !important;
+    }
+
+    .cm-user {
+        background: var(--cds-chat-bubble-user) !important;
+    }
+}
+
+/*
+ * Agent unlock prompts (sidebar banner + locked launcher/session cards).
+ * Keep them on blank charcoal, not the leftover Material navy wells.
+ */
+html[data-theme='carbon'] .agent-connection-notice {
+    border: 1px solid
+        color-mix(in srgb, var(--md-border-color) 85%, transparent);
+    background: color-mix(
+        in srgb,
+        var(--md-surface-hover) 88%,
+        var(--md-surface)
+    ) !important;
+    border-radius: var(--md-border-radius-small) !important;
+}
+
+html[data-theme='carbon'].dark .agent-connection-notice,
+.dark html[data-theme='carbon'] .agent-connection-notice {
+    border-color: #3a3a3a !important;
+    background: #2a2a2a !important;
+    color: #ececec !important;
+}
+
+html[data-theme='carbon'] .agent-connection-notice-copy {
+    color: var(--md-on-surface) !important;
+}
+
+html[data-theme='carbon'].dark .agent-connection-notice-copy,
+.dark html[data-theme='carbon'] .agent-connection-notice-copy {
+    color: #d6d6d6 !important;
+}
+
+html[data-theme='carbon'] .agent-connection-fix {
+    border-radius: var(--carbon-radius-xs) !important;
+    font-weight: var(--carbon-weight-strong) !important;
+}
+
+html[data-theme='carbon'] [data-testid='external-agent-recovery'],
+html[data-theme='carbon']
+    [aria-label='Unlock agent conversation'] {
+    border: 1px solid
+        color-mix(in srgb, var(--md-border-color) 90%, transparent) !important;
+    border-radius: var(--md-border-radius) !important;
+    background: var(--md-surface-hover) !important;
+    box-shadow: none !important;
+}
+
+html[data-theme='carbon'].dark [data-testid='external-agent-recovery'],
+html[data-theme='carbon'].dark
+    [aria-label='Unlock agent conversation'],
+.dark html[data-theme='carbon'] [data-testid='external-agent-recovery'],
+.dark
+    html[data-theme='carbon']
+    [aria-label='Unlock agent conversation'] {
+    border-color: #3a3a3a !important;
+    background: #2a2a2a !important;
+    color: #ececec !important;
+}
+
+html[data-theme='carbon'] [data-testid='external-agent-recovery'] > span,
+html[data-theme='carbon']
+    [aria-label='Unlock agent conversation']
+    > span:first-child {
+    border-radius: var(--md-border-radius-small) !important;
+    background: color-mix(
+        in srgb,
+        var(--md-on-surface) 8%,
+        var(--md-surface)
+    ) !important;
+    color: var(--md-on-surface-variant) !important;
+}
+
+html[data-theme='carbon'].dark [data-testid='external-agent-recovery'] > span,
+html[data-theme='carbon'].dark
+    [aria-label='Unlock agent conversation']
+    > span:first-child,
+.dark html[data-theme='carbon'] [data-testid='external-agent-recovery'] > span,
+.dark
+    html[data-theme='carbon']
+    [aria-label='Unlock agent conversation']
+    > span:first-child {
+    background: #333333 !important;
+    color: #c8c8c8 !important;
+}
+
+/* Unlock CTAs use the shared control radius rather than a full pill */
+html[data-theme='carbon'] [data-testid='external-agent-recovery'] .btn,
+html[data-theme='carbon'] [data-testid='external-agent-recovery'] button,
+html[data-theme='carbon']
+    [aria-label='Unlock agent conversation']
+    button {
+    border-radius: var(--md-border-radius-small) !important;
+}
+
+/*
+ * Mobile interaction scale
+ *
+ * Touch and narrow screens keep a 40px floor for controls (Apple suggests
+ * 44pt; WCAG 2.2 AA asks for 24px), 16px text in fields so iOS does not zoom,
+ * and 12px as the smallest supporting text. Keep desktop compact and apply the
+ * larger scale only on touch/small screens.
+ */
+@media (hover: none) and (pointer: coarse), (max-width: 47.999rem) {
+    html[data-theme="carbon"] {
+        /* Touch and narrow screens scale less than desktop's 0.9. */
+        --app-ui-scale: 0.95;
+        --carbon-mobile-control-min: 40px;
+        --carbon-mobile-control-text: 16px;
+        --carbon-mobile-input-text: 16px;
+        --carbon-mobile-label-text: 14px;
+        --carbon-mobile-supporting-text: 12px;
+    }
+
+
+    /*
+     * Controls size themselves: Nuxt UI variants and the chat/sidebar overrides
+     * carry their own `max-md:min-h-[40px]!`. A blanket min-size on every
+     * button/tab clipped fixed-height desktop strips (e.g. workspace tabs) on
+     * touch emulation and tablets, so only the tap behaviour is global.
+     */
+    html[data-theme="carbon"] :where(
+        button,
+        [role="button"],
+        [role="menuitem"],
+        [role="option"],
+        [role="tab"],
+        [role="treeitem"],
+        summary
+    ) {
+        touch-action: manipulation;
+    }
+
+    /*
+     * A switch's painted track is intentionally smaller than its hit region,
+     * so its surrounding row (not the track button) carries the touch size.
+     */
+    html[data-theme="carbon"] :where(
+        .chat-settings-switch,
+        [data-slot="root"]:has([role="switch"]),
+        [data-slot="root"]:has([role="checkbox"]),
+        [data-slot="root"]:has([role="radio"])
+    ) {
+        min-height: var(--carbon-mobile-control-min) !important;
+        height: auto !important;
+        touch-action: manipulation;
+    }
+
+    html[data-theme="carbon"] :where(
+        [role="switch"],
+        [role="checkbox"],
+        [role="radio"]
+    ) {
+        touch-action: manipulation;
+    }
+
+    /* Keep tiny utility text legible without flattening the whole hierarchy. */
+    html[data-theme="carbon"] :where(
+        .text-xs,
+        [class~="text-[7px]"],
+        [class~="text-[8px]"],
+        [class~="text-[9px]"],
+        [class~="text-[10px]"],
+        [class~="text-[11px]"]
+    ) {
+        font-size: var(--carbon-mobile-supporting-text) !important;
+        line-height: 1.35;
+    }
+
+    html[data-theme="carbon"] :is(
+        input:not([type]),
+        input[type="text"],
+        input[type="search"],
+        input[type="email"],
+        input[type="password"],
+        input[type="url"],
+        input[type="tel"],
+        input[type="number"],
+        input[type="date"],
+        input[type="datetime-local"],
+        input[type="month"],
+        input[type="week"],
+        input[type="time"],
+        textarea,
+        select,
+        [contenteditable]:not([contenteditable="false"])
+    ) {
+        font-size: var(--carbon-mobile-input-text) !important;
+        line-height: 1.45;
+    }
+
+    html[data-theme="carbon"] :is(
+        input:not([type]),
+        input[type="text"],
+        input[type="search"],
+        input[type="email"],
+        input[type="password"],
+        input[type="url"],
+        input[type="tel"],
+        input[type="number"],
+        input[type="date"],
+        input[type="datetime-local"],
+        input[type="month"],
+        input[type="week"],
+        input[type="time"],
+        select
+    ) {
+        min-height: var(--carbon-mobile-control-min) !important;
+    }
+
+    html[data-theme="carbon"] :where(
+        .sb-item-time,
+        .sidebar-section-heading,
+        .tool-row-desc,
+        .tool-group-copy span,
+        .settings-heading span,
+        .setting-card-copy span
+    ) {
+        font-size: var(--carbon-mobile-supporting-text) !important;
+        line-height: 1.35;
+    }
+
+    /* Sidebar mobile hierarchy: readable rows, compact section actions. */
+    html[data-theme="carbon"] .sb-group-header {
+        min-height: var(--carbon-mobile-control-min);
+        height: var(--carbon-mobile-control-min);
+    }
+
+    html[data-theme="carbon"] :where(
+        .sb-group-header-label,
+        .sb-recent-header > span,
+        .dashboard-plugin-icon-label
+    ) {
+        font-size: var(--carbon-mobile-label-text) !important;
+        line-height: 20px;
+    }
+
+    html[data-theme="carbon"] .sb-group-header-action {
+        font-size: var(--carbon-mobile-label-text) !important;
+        line-height: 20px;
+        padding-inline: 0.625rem;
+    }
+
+    html[data-theme="carbon"] .sb-group-header-icon {
+        width: 18px !important;
+        height: 18px !important;
+    }
+
+    html[data-theme="carbon"] :where(
+        .sb-btn-title
+    ) {
+        font-size: var(--carbon-mobile-control-text) !important;
+        line-height: 1.3;
+    }
+
+    html[data-theme="carbon"] .unified-sb-item {
+        min-height: 48px !important;
+        padding-left: var(--carbon-sb-inset) !important;
+        padding-right: 2.5rem !important;
+        overflow: hidden;
+    }
+
+    html[data-theme="carbon"] :where(.project-label, .project-child-label) {
+        font-size: var(--carbon-mobile-control-text) !important;
+        line-height: 1.3;
+    }
+
+    html[data-theme="carbon"] .unified-sb-item .sb-btn-title {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    html[data-theme="carbon"] .page-link-btn .page-link-label {
+        font-size: var(--carbon-mobile-control-text) !important;
+        line-height: 24px;
+    }
+
+    html[data-theme="carbon"] .page-link-description {
+        font-size: var(--carbon-mobile-supporting-text) !important;
+        line-height: 16px;
+    }
+
+    @layer utilities {
+        html[data-theme="carbon"] .page-link-btn {
+            min-height: 56px !important;
+            padding-block: 6px !important;
+        }
+
+        html[data-theme="carbon"] .page-link-btn.page-link-btn--compact {
+            min-height: 44px !important;
+            padding-block: 0 !important;
+        }
+
+        html[data-theme="carbon"] .bottomnav-root
+            [aria-label="Account menu"] {
+            width: var(--carbon-mobile-control-min) !important;
+            height: var(--carbon-mobile-control-min) !important;
+            min-width: var(--carbon-mobile-control-min) !important;
+            min-height: var(--carbon-mobile-control-min) !important;
+            padding: 0 !important;
+        }
+
+        html[data-theme="carbon"] .bottomnav-root
+            [aria-label="Account menu"] span span {
+            font-size: var(--carbon-mobile-supporting-text) !important;
+            line-height: 16px !important;
+            letter-spacing: normal !important;
+        }
+
+        html[data-theme="carbon"] .mobile-nav-more-sheet :is(.more-tile-label, .more-row-label) {
+            font-size: var(--carbon-mobile-control-text) !important;
+            font-weight: var(--carbon-weight-strong) !important;
+            line-height: 24px !important;
+        }
+
+        html[data-theme="carbon"] .mobile-nav-more-sheet .more-tile-desc,
+        html[data-theme="carbon"] .mobile-nav-more-sheet .more-row-desc {
+            font-size: var(--carbon-mobile-supporting-text) !important;
+            line-height: 16px !important;
+        }
+
+        /* Sentence case like every other label in the theme (see below). */
+        html[data-theme="carbon"] .mobile-nav-more-sheet .more-section-label {
+            font-size: var(--carbon-mobile-label-text) !important;
+            font-weight: var(--carbon-weight-medium) !important;
+            letter-spacing: normal !important;
+            line-height: 20px !important;
+            text-transform: none !important;
+        }
+
+        html[data-theme="carbon"] .mobile-nav-label {
+            font-size: var(--carbon-mobile-supporting-text) !important;
+            letter-spacing: normal !important;
+            line-height: 16px !important;
+            overflow: visible !important;
+            text-overflow: clip !important;
+        }
+    }
+
+    html[data-theme="carbon"] :where(
+        .page-link-icon-container > .iconify,
+        .page-link-icon
+    ) {
+        width: 20px !important;
+        height: 20px !important;
+        min-width: 20px;
+        min-height: 20px;
+        font-size: 20px !important;
+    }
+
+    html[data-theme="carbon"] .page-link-icon-container {
+        width: 20px;
+        height: 20px;
+    }
+
+    html[data-theme="carbon"] :where(
+        #nav-top-section,
+        #nav-collapsed-container,
+        .bottomnav-root
+    ) .iconify {
+        width: 24px !important;
+        height: 24px !important;
+        font-size: 24px !important;
+    }
+
+    html[data-theme="carbon"] :where(
+        .sidebar-rail-caption
+    ) {
+        font-size: var(--carbon-mobile-supporting-text) !important;
+        line-height: 16px;
+        letter-spacing: normal;
+    }
+
+    /* Keep OpenRouter connect status monochrome (no success/error chrome). */
+    html[data-theme="carbon"] .sidebar-connection-status-bar {
+        background: var(--md-on-surface-variant) !important;
+        opacity: 0.35 !important;
+    }
+
+    html[data-theme="carbon"] .mobile-nav-more-auth
+        button[data-connection-state]
+        > span
+        > :is(svg, .iconify) {
+        background: color-mix(
+            in srgb,
+            var(--md-on-surface) 6%,
+            transparent
+        ) !important;
+        color: var(--md-on-surface-variant) !important;
+    }
+
+    html[data-theme="carbon"] .more-row-desc--active,
+    html[data-theme="carbon"] .more-status-badge {
+        color: var(--md-on-surface-variant) !important;
+        background: color-mix(
+            in srgb,
+            var(--md-on-surface) 6%,
+            transparent
+        ) !important;
+    }
+
+    /* Header icon buttons share one visual and interactive size. */
+    html[data-theme="carbon"] #top-nav :where(
+        .theme-btn,
+        .notification-bell-btn
+    ) {
+        width: var(--carbon-mobile-control-min) !important;
+        height: var(--carbon-mobile-control-min) !important;
+        min-width: var(--carbon-mobile-control-min) !important;
+        min-height: var(--carbon-mobile-control-min) !important;
+        padding: 0 !important;
+    }
+
+    html[data-theme="carbon"] #top-nav :where(
+        .theme-btn,
+        .notification-bell-btn
+    ) .iconify {
+        width: 22px !important;
+        height: 22px !important;
+        min-width: 22px;
+        min-height: 22px;
+        font-size: 22px !important;
+    }
+
+    html[data-theme="carbon"] #top-nav
+        .notification-bell-btn .iconify {
+        width: 22px !important;
+        height: 22px !important;
+        min-width: 22px;
+        min-height: 22px;
+        font-size: 22px !important;
+    }
+
+    /* Carbon lg icon buttons: 48px squares flush with the prompt field. */
+    @layer utilities {
+        html[data-theme="carbon"] .carbon-chat-dropper.chat-input-main
+            .chat-input-bottom-controls-left
+            :is(.chat-input-attachment-btn, .chat-input-settings-btn)
+            button {
+            width: 48px !important;
+            height: 48px !important;
+            min-width: 48px !important;
+            min-height: 48px !important;
+            padding: 0 !important;
+        }
+
+        html[data-theme="carbon"] .carbon-chat-dropper.chat-input-main
+            .chat-input-bottom-controls-right
+            :is(.chat-input-send-btn, .chat-input-stop-btn) {
+            width: 48px !important;
+            height: 48px !important;
+            min-width: 48px !important;
+            min-height: 48px !important;
+            padding: 0 !important;
+        }
+    }
+
+    /*
+     * Mobile workspace chrome: keep the single header row compact while the
+     * Nuxt UI buttons still meet the 40px touch floor from the theme config.
+     */
+    html[data-theme="carbon"] .workspace-chrome.workspace-chrome--mobile
+        .workspace-chrome-active-title {
+        min-height: var(--carbon-mobile-control-min) !important;
+        min-width: 0 !important;
+        font-size: var(--carbon-mobile-label-text) !important;
+        padding-block: 0 !important;
+        touch-action: manipulation;
+    }
+
+    html[data-theme="carbon"] .workspace-chrome.workspace-chrome--mobile
+        .workspace-chrome-active-label {
+        font-size: var(--carbon-mobile-label-text) !important;
+    }
+
+    /*
+     * New-tab control: paint the compact desktop-sized square and let the
+     * pseudo-element extend the hit region (same pattern as the composer).
+     */
+    html[data-theme="carbon"] .workspace-chrome.workspace-chrome--mobile
+        .workspace-chrome-new-tab .workspace-tab-new {
+        position: relative;
+        width: 32px !important;
+        height: 32px !important;
+        min-width: 32px !important;
+        min-height: 32px !important;
+        padding: 0 !important;
+    }
+
+    html[data-theme="carbon"] .workspace-chrome.workspace-chrome--mobile
+        .workspace-chrome-new-tab .workspace-tab-new::before {
+        content: '';
+        position: absolute;
+        inset: -0.375rem;
+    }
+
+    html[data-theme="carbon"] .workspace-tab-switcher-option {
+        min-height: 4.5rem !important;
+        font-size: var(--carbon-mobile-control-text) !important;
+        padding-block: 12px !important;
+    }
+
+    html[data-theme="carbon"] .workspace-tab-switcher-option-title {
+        font-size: var(--carbon-mobile-control-text) !important;
+    }
+
+    html[data-theme="carbon"] .workspace-tab-switcher-option-kind,
+    html[data-theme="carbon"] .workspace-tab-switcher-option-opened {
+        font-size: var(--carbon-mobile-supporting-text) !important;
+    }
+
+    html[data-theme="carbon"] .workspace-tab-switcher-action {
+        min-height: var(--carbon-mobile-control-min) !important;
+        border-radius: 999px !important;
+    }
+
+    html[data-theme="carbon"] .workspace-tab-switcher-search-input {
+        min-height: var(--carbon-mobile-control-min) !important;
+        border-radius: 999px !important;
+    }
+
+    /* Chat settings use a full-width row as the hit region, not the switch. */
+    html[data-theme="carbon"] .chat-settings-popover .chat-settings-switch {
+        min-height: var(--carbon-mobile-control-min) !important;
+        padding-block: 0.25rem;
+    }
+
+    html[data-theme="carbon"] .chat-settings-popover .chat-settings-switch
+        [data-slot="label"] {
+        font-size: var(--carbon-mobile-control-text) !important;
+        line-height: 1.3;
+    }
+
+    html[data-theme="carbon"] .chat-settings-popover
+        .chat-settings-switch > .iconify {
+        width: 22px !important;
+        height: 22px !important;
+        font-size: 22px !important;
+    }
+
+    html[data-theme="carbon"] .chat-settings-popover-tool-description {
+        font-size: var(--carbon-mobile-supporting-text) !important;
+        line-height: 16px;
+    }
+
+    /*
+     * Document AI composer: same single-line pill as the mobile chat composer
+     * (ChatInput.vue): 3rem tall, 8px insets, 32px controls whose 44px hit
+     * areas come from DocumentAiPanel.css pseudo-elements.
+     */
+    html[data-theme="carbon"] .document-ai-composer:not(.reviewing) {
+        padding: 0.375rem 0.5rem !important;
+    }
+
+    html[data-theme="carbon"] .document-ai-composer .composer-actions {
+        height: 2.25rem;
+    }
+
+    /* iOS paints the caret at the full line height; keep it at 20px as chat does. */
+    html[data-theme="carbon"] .document-ai-composer .prompt-editor {
+        min-height: 2.25rem;
+    }
+
+    html[data-theme="carbon"] .document-ai-composer :is(.prompt-editor, .ProseMirror, .ProseMirror p) {
+        line-height: 1.25 !important;
+    }
+
+    html[data-theme="carbon"] .document-ai-composer :is(
+        .attachment-button,
+        .settings-button,
+        .send-button
+    ) .iconify {
+        width: 1.125rem !important;
+        height: 1.125rem !important;
+        min-width: 1.125rem;
+        min-height: 1.125rem;
+        font-size: 1.125rem !important;
+    }
+}
+
+/* Desktop lists are denser, with a little air above each time section. */
+@media (hover: hover) and (min-width: 48rem) {
+    html[data-theme="carbon"] .unified-sb-item {
+        padding-block: 0.5rem;
+    }
+
+    html[data-theme="carbon"] .unified-sb-item > button {
+        margin-block: -0.5rem;
+        padding-block: 0.5rem;
+    }
+
+    html[data-theme="carbon"] .time-group-header {
+        height: 2.75rem;
+        padding-top: 0.5rem;
+    }
+}
+
+@media (max-width: 47.999rem) and (display-mode: standalone) {
+    html[data-theme="carbon"] .chat-input-wrapper {
+        padding-bottom: max(34px, env(safe-area-inset-bottom)) !important;
+    }
+}
+
+/*
+ * Agent connections modal (teleported) — blank polish.
+ * Soft radii, denser layout, cooler neutrals. Do not mirror retro hard-edge.
+ */
+html[data-theme='carbon'] .agent-connections-dialog {
+    --agent-conn-radius: var(--md-border-radius-large);
+    --agent-conn-radius-md: var(--md-border-radius);
+    --agent-conn-radius-sm: var(--md-border-radius-small);
+    --agent-conn-radius-xs: var(--carbon-radius-xs);
+    --agent-conn-border: #e2e5ea;
+    --agent-conn-border-soft: #e8ebf0;
+    --agent-conn-divider: #eceff3;
+    --agent-conn-sidebar: #f2f4f7;
+    --agent-conn-page: #ffffff;
+    /* Strong enough to read against the cooler sidebar, not a near-match tint */
+    --agent-conn-hover: #ffffff;
+    --agent-conn-selected: #e4e9ef;
+    --agent-conn-unlock: #f5f6f8;
+    --agent-conn-icon-well: #eef0f3;
+    --agent-conn-icon: #525860;
+    --agent-conn-muted: #5c6570;
+    --agent-conn-btn: #2a2a2e;
+    --agent-conn-btn-hover: #1a1a1d;
+    --agent-conn-gap: 12px;
+    border-radius: var(--agent-conn-radius) !important;
+    border: 1px solid var(--agent-conn-border) !important;
+    background: var(--agent-conn-page) !important;
+    box-shadow:
+        0 18px 48px color-mix(in srgb, #0d0d0d 12%, transparent),
+        0 2px 8px color-mix(in srgb, #0d0d0d 6%, transparent) !important;
+    overflow: hidden !important;
+}
+
+html[data-theme='carbon'] .agent-connections-dialog-header {
+    border-bottom: 0 !important;
+    padding: 1.5rem 1.5rem 0 !important;
+    background: var(--agent-conn-page) !important;
+}
+
+html[data-theme='carbon'] .agent-connections-dialog .agent-conn-close {
+    box-sizing: border-box !important;
+    width: 36px !important;
+    height: 36px !important;
+    min-width: 36px !important;
+    min-height: 36px !important;
+    padding: 0 !important;
+    border: none !important;
+    border-radius: var(--agent-conn-radius-sm) !important;
+    background: transparent !important;
+    color: color-mix(in srgb, var(--md-on-surface) 45%, transparent) !important;
+    box-shadow: none !important;
+    --tw-shadow: 0 0 #0000 !important;
+    opacity: 0.85;
+}
+
+html[data-theme='carbon'] .agent-connections-dialog .agent-conn-close:hover {
+    background: var(--agent-conn-icon-well) !important;
+    color: var(--md-on-surface) !important;
+    opacity: 1;
+}
+
+html[data-theme='carbon'] [data-testid='agent-connections-modal'] {
+    background: var(--agent-conn-page);
+}
+
+html[data-theme='carbon'] .agent-conn-sidebar {
+    background: var(--agent-conn-sidebar) !important;
+    border-color: var(--agent-conn-divider) !important;
+    border-right-width: 1px !important;
+    padding: 12px !important;
+}
+
+html[data-theme='carbon'] .agent-conn-detail {
+    background: var(--agent-conn-page) !important;
+}
+
+html[data-theme='carbon'] .agent-conn-sidebar-head {
+    align-items: center !important;
+    gap: 8px !important;
+    margin-bottom: 8px !important;
+}
+
+html[data-theme='carbon'] .agent-conn-sidebar-head h3 {
+    letter-spacing: normal !important;
+    font-size: var(--carbon-text-caption) !important;
+    font-weight: var(--carbon-weight-strong) !important;
+    line-height: var(--carbon-leading-caption) !important;
+    text-transform: none !important;
+    color: var(--md-on-surface) !important;
+}
+
+html[data-theme='carbon'] .agent-conn-sidebar-head .agent-conn-muted {
+    margin-top: 4px !important;
+}
+
+html[data-theme='carbon'] .agent-conn-muted {
+    color: var(--agent-conn-muted) !important;
+    opacity: 1 !important;
+}
+
+html[data-theme='carbon'] .agent-conn-add {
+    border: 1px solid var(--agent-conn-border) !important;
+    border-radius: var(--agent-conn-radius-sm) !important;
+    background: var(--agent-conn-page) !important;
+    color: var(--md-on-surface) !important;
+    box-shadow: none !important;
+    --tw-shadow: 0 0 #0000 !important;
+    width: 32px !important;
+    height: 32px !important;
+    min-width: 32px !important;
+    min-height: 32px !important;
+}
+
+html[data-theme='carbon'] .agent-conn-host-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    width: 100%;
+    min-width: 0;
+}
+
+/* Shared status chip — Active / Locked / Recommended share one anatomy */
+html[data-theme='carbon'] .agent-conn-badge {
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    min-height: 20px !important;
+    padding: 1px 8px !important;
+    border: 1px solid transparent !important;
+    border-radius: var(--agent-conn-radius-xs) !important;
+    font-size: var(--carbon-text-caption) !important;
+    font-weight: var(--carbon-weight-strong) !important;
+    letter-spacing: normal !important;
+    line-height: var(--carbon-leading-caption) !important;
+    text-transform: none !important;
+}
+
+html[data-theme='carbon'] .agent-conn-badge--active {
+    background: var(--cds-tag-background-green) !important;
+    border-color: transparent !important;
+    color: var(--cds-tag-color-green) !important;
+}
+
+html[data-theme='carbon'] .agent-conn-badge--locked {
+    background: var(--cds-tag-background-red) !important;
+    border-color: transparent !important;
+    color: var(--cds-tag-color-red) !important;
+}
+
+html[data-theme='carbon'] .agent-conn-badge--online {
+    background: var(--cds-tag-background-green) !important;
+    border-color: transparent !important;
+    color: var(--cds-tag-color-green) !important;
+}
+
+html[data-theme='carbon'] .agent-conn-badge--pending,
+html[data-theme='carbon'] .agent-conn-badge--idle {
+    background: var(--cds-tag-background-gray) !important;
+    border-color: transparent !important;
+    color: var(--cds-tag-color-gray) !important;
+}
+
+html[data-theme='carbon'] .agent-conn-icon-tile {
+    border-radius: var(--agent-conn-radius-sm) !important;
+    border: 1px solid var(--agent-conn-border) !important;
+    background: var(--agent-conn-icon-well) !important;
+    color: var(--agent-conn-icon) !important;
+    box-shadow: none !important;
+}
+
+html[data-theme='carbon']
+    .agent-connections-dialog-header
+    .agent-conn-icon-tile {
+    background: var(--agent-conn-icon-well) !important;
+    color: var(--agent-conn-icon) !important;
+}
+
+/* Equal row geometry — selection is tint/accent, not a floating card jump */
+html[data-theme='carbon'] .agent-conn-host {
+    box-sizing: border-box !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    min-height: 56px !important;
+    padding: 8px 12px !important;
+    border: 1px solid transparent !important;
+    border-radius: var(--agent-conn-radius-sm) !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    outline: none !important;
+}
+
+html[data-theme='carbon'] .agent-conn-host:hover:not(.agent-conn-host--selected) {
+    background: var(--agent-conn-hover) !important;
+    border-color: var(--agent-conn-border) !important;
+}
+
+html[data-theme='carbon'] .agent-conn-host--selected {
+    background: var(--agent-conn-selected) !important;
+    border-color: color-mix(in srgb, #64748b 22%, var(--agent-conn-border)) !important;
+    box-shadow: inset 2px 0 0 color-mix(in srgb, #64748b 62%, #64748b) !important;
+}
+
+html[data-theme='carbon'] .agent-conn-host--selected:hover {
+    background: color-mix(in srgb, #64748b 6%, var(--agent-conn-selected)) !important;
+}
+
+html[data-theme='carbon'] .agent-conn-host-name {
+    font-weight: var(--carbon-weight-strong) !important;
+    font-size: var(--carbon-text-body) !important;
+    line-height: var(--carbon-leading-body) !important;
+    color: var(--md-on-surface) !important;
+}
+
+html[data-theme='carbon'] .agent-conn-host-meta {
+    font-size: var(--carbon-text-caption) !important;
+    line-height: var(--carbon-leading-caption) !important;
+    padding-left: 16px !important;
+}
+
+html[data-theme='carbon'] .agent-conn-status-dot {
+    width: 8px !important;
+    height: 8px !important;
+    border-radius: 999px !important;
+    opacity: 1 !important;
+}
+
+html[data-theme='carbon'] .agent-conn-notice {
+    margin-top: 12px !important;
+    padding: 12px !important;
+    border: 1px solid var(--agent-conn-border-soft) !important;
+    border-radius: var(--agent-conn-radius-sm) !important;
+    background: color-mix(in srgb, #fff 70%, var(--agent-conn-sidebar)) !important;
+}
+
+html[data-theme='carbon'] .agent-conn-notice .flex {
+    gap: var(--agent-conn-gap) !important;
+}
+
+html[data-theme='carbon'] .agent-conn-notice-icon {
+    color: var(--agent-conn-icon) !important;
+}
+
+html[data-theme='carbon'] .agent-conn-section {
+    border-bottom: 1px solid var(--agent-conn-divider) !important;
+    padding: 16px !important;
+}
+
+html[data-theme='carbon'] .agent-conn-section > .flex {
+    gap: var(--agent-conn-gap) !important;
+}
+
+html[data-theme='carbon'] .agent-conn-remote {
+    padding-top: 12px !important;
+    padding-bottom: 12px !important;
+}
+
+html[data-theme='carbon'] .agent-conn-remote > .flex {
+    gap: var(--agent-conn-gap) !important;
+}
+
+html[data-theme='carbon'] .agent-conn-remote-title {
+    font-size: var(--carbon-text-body) !important;
+    font-weight: var(--carbon-weight-strong) !important;
+}
+
+html[data-theme='carbon'] .agent-conn-unlock {
+    margin-top: 12px !important;
+    border: 1px solid var(--agent-conn-border-soft) !important;
+    border-radius: var(--agent-conn-radius-sm) !important;
+    background: var(--agent-conn-unlock) !important;
+    box-shadow: none !important;
+}
+
+html[data-theme='carbon'] .agent-conn-unlock > .flex {
+    gap: var(--agent-conn-gap) !important;
+    padding: 12px 12px 8px !important;
+}
+
+html[data-theme='carbon'] .agent-conn-unlock > .flex p.text-sm {
+    font-size: var(--carbon-text-body) !important;
+    line-height: var(--carbon-leading-body) !important;
+}
+
+html[data-theme='carbon'] .agent-conn-unlock > .flex .agent-conn-muted,
+html[data-theme='carbon'] .agent-conn-unlock > .flex p.text-xs {
+    margin-top: 4px !important;
+    line-height: var(--carbon-leading-caption) !important;
+}
+
+html[data-theme='carbon'] .agent-conn-unlock-actions {
+    border-top: 1px solid var(--agent-conn-divider) !important;
+    background: transparent !important;
+    gap: 8px !important;
+    padding: 8px 12px 12px !important;
+}
+
+html[data-theme='carbon'] .agent-conn-pin-input {
+    border: none !important;
+    box-shadow: none !important;
+    background: transparent !important;
+}
+
+html[data-theme='carbon'] .agent-conn-pin-input [data-slot='base'] {
+    border: 1px solid var(--agent-conn-border) !important;
+    border-radius: var(--agent-conn-radius-sm) !important;
+    background: #fff !important;
+    color: var(--md-on-surface) !important;
+    box-shadow: none !important;
+    --tw-ring-shadow: 0 0 #0000 !important;
+}
+
+html[data-theme='carbon'] .agent-conn-pin-input input {
+    border: none !important;
+    background: transparent !important;
+    color: var(--md-on-surface) !important;
+}
+
+html[data-theme='carbon'] .agent-conn-pin-input input::placeholder {
+    color: color-mix(in srgb, var(--md-on-surface) 48%, transparent) !important;
+    opacity: 1 !important;
+}
+
+html[data-theme='carbon'] .agent-conn-pin-input svg,
+html[data-theme='carbon'] .agent-conn-pin-input .iconify {
+    color: color-mix(in srgb, var(--md-on-surface) 58%, transparent) !important;
+    opacity: 1 !important;
+}
+
+/* Override blank's global rounded-full buttons inside this modal */
+html[data-theme='carbon'] .agent-conn-primary-btn,
+html[data-theme='carbon'] .agent-connections-dialog .agent-conn-primary-btn {
+    border: none !important;
+    border-radius: var(--agent-conn-radius-md) !important;
+    background: var(--agent-conn-btn) !important;
+    color: #fff !important;
+    box-shadow: none !important;
+    --tw-shadow: 0 0 #0000 !important;
+    font-weight: 600 !important;
+    padding-inline: 14px !important;
+    min-height: var(--app-control-height-medium, 36px) !important;
+}
+
+html[data-theme='carbon'] .agent-conn-primary-btn:hover,
+html[data-theme='carbon']
+    .agent-connections-dialog
+    .agent-conn-primary-btn:hover {
+    background: var(--agent-conn-btn-hover) !important;
+}
+
+html[data-theme='carbon'] .agent-conn-forget {
+    border: none !important;
+    border-radius: var(--agent-conn-radius-xs) !important;
+    background: transparent !important;
+    color: var(--cds-text-error) !important;
+    font-weight: 400 !important;
+    font-size: var(--carbon-text-caption) !important;
+    padding: 2px 4px !important;
+    min-height: auto !important;
+    height: auto !important;
+    box-shadow: none !important;
+    --tw-shadow: 0 0 #0000 !important;
+    text-decoration: none !important;
+    justify-self: start !important;
+}
+
+html[data-theme='carbon'] .agent-conn-forget:hover {
+    background: var(--cds-layer-hover-01) !important;
+    color: var(--cds-text-error) !important;
+}
+
+html[data-theme='carbon'] .agent-conn-advanced {
+    padding: 8px 16px 12px !important;
+}
+
+html[data-theme='carbon'] .agent-conn-advanced-summary {
+    min-height: 32px !important;
+    padding: 6px 8px !important;
+    border-radius: var(--agent-conn-radius-sm) !important;
+    font-size: var(--carbon-text-body) !important;
+    font-weight: var(--carbon-weight-medium) !important;
+}
+
+html[data-theme='carbon'] .agent-conn-advanced-summary:hover {
+    background: color-mix(in srgb, #64748b 5%, transparent) !important;
+}
+
+html[data-theme='carbon'] .agent-conn-sidebar .border-dashed {
+    border-radius: var(--agent-conn-radius-sm) !important;
+    border-color: var(--agent-conn-border) !important;
+}
+
+/*
+ * Agent connections — blank dark mode.
+ * Light-token !important polish above would otherwise pin the modal white.
+ */
+html[data-theme='carbon'].dark,
+.dark html[data-theme='carbon'] {
+    .agent-connections-dialog {
+        --agent-conn-border: #424242;
+        --agent-conn-border-soft: #383838;
+        --agent-conn-divider: #2f2f2f;
+        --agent-conn-sidebar: #191919;
+        --agent-conn-page: #212121;
+        --agent-conn-hover: #2a2a2a;
+        --agent-conn-selected: #2f2f2f;
+        --agent-conn-unlock: #2a2a2a;
+        --agent-conn-icon-well: #2f2f2f;
+        --agent-conn-icon: #b0b0b0;
+        --agent-conn-muted: #b0b0b0;
+        --agent-conn-btn: #ececec;
+        --agent-conn-btn-hover: #ffffff;
+        --agent-conn-ink: #ececec;
+        border-color: var(--agent-conn-border) !important;
+        background: var(--agent-conn-page) !important;
+        color: var(--agent-conn-ink) !important;
+        box-shadow:
+            0 18px 48px color-mix(in srgb, #000 45%, transparent),
+            0 2px 8px color-mix(in srgb, #000 30%, transparent) !important;
+    }
+
+    .agent-connections-dialog-header {
+        background: var(--agent-conn-page) !important;
+        border-bottom-color: var(--agent-conn-divider) !important;
+        color: var(--agent-conn-ink) !important;
+    }
+
+    .agent-connections-dialog-header :is(h2, h3, span) {
+        color: inherit !important;
+    }
+
+    .agent-connections-dialog .agent-conn-close {
+        color: color-mix(in srgb, var(--agent-conn-ink) 55%, transparent) !important;
+    }
+
+    .agent-connections-dialog .agent-conn-close:hover {
+        background: var(--agent-conn-icon-well) !important;
+        color: var(--agent-conn-ink) !important;
+    }
+
+    [data-testid='agent-connections-modal'] {
+        background: var(--agent-conn-page) !important;
+    }
+
+    .agent-conn-sidebar {
+        background: var(--agent-conn-sidebar) !important;
+        border-color: var(--agent-conn-divider) !important;
+    }
+
+    .agent-conn-detail {
+        background: var(--agent-conn-page) !important;
+    }
+
+    .agent-conn-sidebar-head h3,
+    .agent-conn-title,
+    .agent-conn-host-name,
+    .agent-conn-remote-title,
+    .agent-conn-advanced-summary,
+    .agent-conn-unlock > .flex p.text-sm {
+        color: var(--agent-conn-ink) !important;
+    }
+
+    .agent-conn-muted {
+        color: var(--agent-conn-muted) !important;
+    }
+
+    .agent-conn-add {
+        border-color: var(--agent-conn-border) !important;
+        background: var(--agent-conn-page) !important;
+        color: var(--agent-conn-ink) !important;
+    }
+
+    .agent-conn-badge--active {
+        background: var(--cds-tag-background-green) !important;
+        border-color: transparent !important;
+        color: var(--cds-tag-color-green) !important;
+    }
+
+    .agent-conn-badge--locked {
+        background: var(--cds-tag-background-red) !important;
+        border-color: transparent !important;
+        color: var(--cds-tag-color-red) !important;
+    }
+
+    .agent-conn-badge--online {
+        background: var(--cds-tag-background-green) !important;
+        border-color: transparent !important;
+        color: var(--cds-tag-color-green) !important;
+    }
+
+    .agent-conn-badge--pending,
+    .agent-conn-badge--idle {
+        background: var(--cds-tag-background-gray) !important;
+        border-color: transparent !important;
+        color: var(--cds-tag-color-gray) !important;
+    }
+
+    .agent-conn-icon-tile {
+        border-color: var(--agent-conn-border) !important;
+        background: var(--agent-conn-icon-well) !important;
+        color: var(--agent-conn-icon) !important;
+    }
+
+    .agent-conn-host:hover:not(.agent-conn-host--selected) {
+        background: var(--agent-conn-hover) !important;
+        border-color: var(--agent-conn-border) !important;
+    }
+
+    .agent-conn-host--selected {
+        background: var(--agent-conn-selected) !important;
+        border-color: #555555 !important;
+        box-shadow: inset 2px 0 0 #9e9e9e !important;
+    }
+
+    .agent-conn-host--selected:hover {
+        background: #333333 !important;
+    }
+
+    .agent-conn-notice {
+        border-color: var(--agent-conn-border-soft) !important;
+        background: #1c1c1c !important;
+    }
+
+    .agent-conn-section {
+        border-bottom-color: var(--agent-conn-divider) !important;
+    }
+
+    .agent-conn-unlock {
+        border-color: var(--agent-conn-border-soft) !important;
+        background: var(--agent-conn-unlock) !important;
+    }
+
+    .agent-conn-unlock-actions {
+        border-top-color: var(--agent-conn-divider) !important;
+    }
+
+    .agent-conn-pin-input [data-slot='base'] {
+        border-color: var(--agent-conn-border) !important;
+        background: #2f2f2f !important;
+        color: var(--agent-conn-ink) !important;
+    }
+
+    .agent-conn-pin-input input {
+        color: var(--agent-conn-ink) !important;
+    }
+
+    .agent-conn-pin-input input::placeholder {
+        color: color-mix(in srgb, var(--agent-conn-muted) 80%, transparent) !important;
+    }
+
+    .agent-conn-pin-input svg,
+    .agent-conn-pin-input .iconify {
+        color: var(--agent-conn-icon) !important;
+    }
+
+    .agent-conn-primary-btn,
+    .agent-connections-dialog .agent-conn-primary-btn {
+        background: var(--agent-conn-btn) !important;
+        color: #0d0d0d !important;
+    }
+
+    .agent-conn-primary-btn:hover,
+    .agent-connections-dialog .agent-conn-primary-btn:hover {
+        background: var(--agent-conn-btn-hover) !important;
+    }
+
+    .agent-conn-forget {
+        color: var(--cds-text-error) !important;
+    }
+
+    .agent-conn-forget:hover {
+        background: var(--cds-layer-hover-01) !important;
+        color: var(--cds-text-error) !important;
+    }
+
+    .agent-conn-advanced-summary:hover {
+        background: color-mix(in srgb, #fff 4%, transparent) !important;
+    }
+
+    .agent-conn-sidebar .border-dashed {
+        border-color: var(--agent-conn-border) !important;
+        background: var(--agent-conn-selected) !important;
+    }
+}
+
+/* Illustrated new-chat state: Blank opts in through its theme definition. */
+/* Empty chat: Carbon productive heading-05 (32/40, regular) over clickable tiles. */
+html[data-theme='carbon'] .chat-empty-heading {
+    font-size: var(--cds-heading-05-font-size);
+    line-height: var(--cds-heading-05-line-height);
+    font-weight: 400;
+    letter-spacing: 0;
+    color: var(--cds-text-primary);
+}
+html[data-theme='carbon'] .chat-empty-description {
+    font-size: var(--cds-body-01-font-size);
+    line-height: var(--cds-body-01-line-height);
+    letter-spacing: var(--cds-body-01-letter-spacing);
+    color: var(--cds-text-secondary);
+}
+/* Carbon clickable tile: $layer-01, square, no border or shadow; $layer-hover-01 on hover. */
+html[data-theme='carbon'] .chat-empty-action {
+    background: var(--cds-layer-01);
+    border: 0;
+    outline: 2px solid transparent;
+    outline-offset: -2px;
+    box-shadow: none;
+    border-radius: 0;
+    padding: var(--cds-spacing-05);
+    transition: background-color var(--cds-duration-fast-02) var(--cds-easing-standard-productive);
+}
+html[data-theme='carbon'] .chat-empty-action:hover { background: var(--cds-layer-hover-01); box-shadow: none; }
+html[data-theme='carbon'] .chat-empty-action:active { background: var(--cds-layer-active-01); }
+html[data-theme='carbon'] .chat-empty-action:focus-visible { outline-color: var(--cds-focus); }
+html[data-theme='carbon'] .chat-empty-action-label {
+    font-size: var(--cds-heading-compact-01-font-size);
+    font-weight: 600;
+    line-height: var(--cds-heading-compact-01-line-height);
+    letter-spacing: 0.16px;
+    color: var(--cds-text-primary);
+}
+html[data-theme='carbon'] .chat-empty-action-description {
+    font-size: var(--cds-label-01-font-size);
+    line-height: var(--cds-label-01-line-height);
+    letter-spacing: var(--cds-label-01-letter-spacing);
+    color: var(--cds-text-secondary);
+}
+html[data-theme='carbon'] .chat-empty-action-icon {
+    background: transparent !important;
+    color: var(--cds-icon-primary) !important;
+    border-radius: 0 !important;
+}
+html[data-theme='carbon'] .chat-empty-action-chevron { color: var(--cds-icon-interactive); }
+
+/* Feather the decoration into the pane without baking a matte into the art. */
+html[data-theme='carbon'] .chat-empty-background {
+    -webkit-mask-image: radial-gradient(ellipse at 50% 46%, #000 38%, rgb(0 0 0 / 0.9) 58%, rgb(0 0 0 / 0.45) 78%, transparent 100%);
+    mask-image: radial-gradient(ellipse at 50% 46%, #000 38%, rgb(0 0 0 / 0.9) 58%, rgb(0 0 0 / 0.45) 78%, transparent 100%);
+}
+html[data-theme='carbon'] .chat-empty-hero {
+    -webkit-mask-image: linear-gradient(to bottom, #000 78%, rgb(0 0 0 / 0.85) 88%, transparent 100%);
+    mask-image: linear-gradient(to bottom, #000 78%, rgb(0 0 0 / 0.85) 88%, transparent 100%);
+}
+
+/* Dark clouds recede into the charcoal surface; keep the face and bubble crisp. */
+html[data-theme='carbon'].dark .chat-empty-hero {
+    -webkit-mask-image: linear-gradient(to bottom, #000 67%, rgb(0 0 0 / 0.75) 77%, rgb(0 0 0 / 0.18) 88%, transparent 98%), radial-gradient(ellipse 24% 18% at 56% 70%, #000 55%, transparent 100%);
+    mask-image: linear-gradient(to bottom, #000 67%, rgb(0 0 0 / 0.75) 77%, rgb(0 0 0 / 0.18) 88%, transparent 98%), radial-gradient(ellipse 24% 18% at 56% 70%, #000 55%, transparent 100%);
+}
+
+/*
+ * Narrow empty panes share the phone layout, including desktop splits.
+ * Keep the bird above readable rows and the composer at the bottom.
+ */
+@media (max-width: 767px) {
+    /*
+     * A portrait pane already crops the art to its middle, so keep its edges
+     * and skip most of the haze at its top: the blue sky starts under the
+     * header. The media component writes size/position inline.
+     */
+    html[data-theme='carbon'] .chat-empty-background {
+        background-size: auto 122% !important;
+        background-position: center 66% !important;
+        -webkit-mask-image: none;
+        mask-image: none;
+    }
+    /*
+     * The dark cloud art is already translucent; dimming it again left the
+     * hero's clouds sitting alone like rocks. Show it at full strength over a
+     * faint moonlit glow so the bird rests in a cloud bank, as in light mode.
+     */
+    html[data-theme='carbon'].dark .chat-container--empty {
+        background-image: radial-gradient(ellipse 85% 40% at 50% 26%, rgb(120 150 200 / 0.26), transparent 75%);
+    }
+    html[data-theme='carbon'].dark .chat-empty-background {
+        background-color: transparent !important;
+        opacity: 1 !important;
+    }
+}
+@container chat-pane (width < 900px) and (height > 420px) {
+    html[data-theme='carbon'] .chat-container--empty .chat-input-wrapper {
+        justify-content: flex-start;
+        gap: 14px;
+        padding: 12px 16px 28px !important;
+    }
+    html[data-theme='carbon'] .chat-container--empty .chat-empty-state[data-layout='cards'] {
+        flex: 1 1 0;
+        min-height: 0;
+        max-width: 520px;
+        justify-content: flex-end;
+    }
+    html[data-theme='carbon'] .chat-empty-state[data-layout='cards'] .chat-empty-artwork {
+        flex: 1 1 0;
+        min-height: 0;
+        flex-direction: column;
+        align-items: center;
+        height: auto;
+        max-height: none;
+        margin-bottom: 0;
+    }
+    /* Weight free space above the bird so it floats in the sky. */
+    html[data-theme='carbon'] .chat-empty-state[data-layout='cards'] .chat-empty-artwork::before,
+    html[data-theme='carbon'] .chat-empty-state[data-layout='cards'] .chat-empty-artwork::after {
+        content: '';
+        flex: 3 1 0;
+    }
+    html[data-theme='carbon'] .chat-empty-state[data-layout='cards'] .chat-empty-artwork::after {
+        flex-grow: 1;
+        min-height: 12px;
+        max-height: 40px;
+    }
+    html[data-theme='carbon'] .chat-empty-state[data-layout='cards'] .chat-empty-hero {
+        flex: 0 1 auto;
+        min-height: 0;
+        height: clamp(150px, 26cqh, 230px);
+        max-height: calc((100cqw - 64px) * 2 / 3);
+    }
+    html[data-theme='carbon'] .chat-empty-state[data-layout='cards'] .chat-empty-actions {
+        grid-template-columns: 1fr;
+        /* Narrow phones wrap some descriptions; keep the rows even. */
+        grid-auto-rows: 1fr;
+        /* Carbon tiles stack with a 1px gutter, no frame around the group. */
+        gap: 1px;
+        margin-top: 0;
+        padding: 0;
+        border: 0;
+        border-radius: 0;
+        background: transparent;
+        box-shadow: none;
+    }
+    html[data-theme='carbon'] .chat-empty-state[data-layout='cards'] .chat-empty-action {
+        align-items: center;
+        gap: 16px;
+        border-radius: 0;
+        background: var(--cds-layer-01);
+    }
+    /* Override the theme's important touch minimum and button padding. */
+    @layer utilities {
+        html[data-theme='carbon'] .chat-empty-state[data-layout='cards'] .chat-empty-action {
+            min-height: 64px !important;
+            padding: 12px 16px !important;
+        }
+    }
+    html[data-theme='carbon'] .chat-empty-state[data-layout='cards'] .chat-empty-action-icon {
+        display: grid;
+        flex-basis: 20px;
+        height: 20px;
+    }
+    html[data-theme='carbon'] .chat-empty-state[data-layout='cards'] .chat-empty-action-icon .iconify {
+        width: 20px;
+        height: 20px;
+    }
+    html[data-theme='carbon'] .chat-empty-state[data-layout='cards'] .chat-empty-action-copy {
+        flex: 1;
+        gap: 3px;
+    }
+    html[data-theme='carbon'] .chat-empty-state[data-layout='cards'] .chat-empty-action-label {
+        font-size: var(--carbon-text-body);
+        line-height: var(--carbon-leading-body);
+    }
+    html[data-theme='carbon'] .chat-empty-state[data-layout='cards'] .chat-empty-action-description {
+        display: block;
+        font-size: var(--carbon-text-caption);
+        line-height: var(--carbon-leading-caption);
+        text-wrap: pretty;
+    }
+    html[data-theme='carbon'] .chat-empty-state[data-layout='cards'] .chat-empty-action-chevron {
+        display: block;
+        flex: 0 0 16px;
+        width: 16px;
+        height: 16px;
+        color: var(--cds-icon-interactive);
+    }
+}
+@container chat-pane (width < 340px) and (height > 420px) {
+    html[data-theme='carbon'] .chat-container--empty .chat-input-wrapper {
+        padding-inline: 12px !important;
+    }
+    html[data-theme='carbon'] .chat-empty-state[data-layout='cards'] .chat-empty-actions {
+        padding: 0;
+    }
+    html[data-theme='carbon'] .chat-empty-state[data-layout='cards'] .chat-empty-action {
+        gap: 12px;
+    }
+    @layer utilities {
+        html[data-theme='carbon'] .chat-empty-state[data-layout='cards'] .chat-empty-action {
+            padding-inline: 10px 12px !important;
+        }
+    }
+    html[data-theme='carbon'] .chat-empty-state[data-layout='cards'] .chat-empty-action-icon {
+        flex-basis: 20px;
+        height: 20px;
+    }
+}
+@container chat-pane (width < 900px) and (420px < height <= 600px) {
+    html[data-theme='carbon'] .chat-container--empty .chat-input-wrapper {
+        gap: 10px;
+        padding-top: 8px !important;
+    }
+    html[data-theme='carbon'] .chat-empty-state[data-layout='cards'] .chat-empty-hero {
+        height: clamp(72px, 18cqh, 110px);
+    }
+    html[data-theme='carbon'] .chat-empty-state[data-layout='cards'] .chat-empty-actions {
+        gap: 6px;
+        padding: 8px;
+        border-radius: calc(var(--md-border-radius-large) + 8px);
+    }
+    html[data-theme='carbon'] .chat-empty-state[data-layout='cards'] .chat-empty-action {
+        gap: 10px;
+    }
+    @layer utilities {
+        html[data-theme='carbon'] .chat-empty-state[data-layout='cards'] .chat-empty-action {
+            min-height: 60px !important;
+            padding: 8px 14px 8px 10px !important;
+        }
+    }
+    html[data-theme='carbon'] .chat-empty-state[data-layout='cards'] .chat-empty-action-icon {
+        flex-basis: 38px;
+        height: 38px;
+    }
+}
+/* Short panes keep all three actions while giving the composer room. */
+@container chat-pane (width < 900px) and (420px < height <= 500px) {
+    @layer utilities {
+        html[data-theme='carbon'] .chat-empty-state[data-layout='cards'] .chat-empty-action {
+            min-height: 48px !important;
+        }
+    }
+    html[data-theme='carbon'] .chat-empty-state[data-layout='cards'] .chat-empty-action-icon {
+        flex-basis: 32px;
+        height: 32px;
+    }
+    html[data-theme='carbon'] .chat-empty-state[data-layout='cards'] .chat-empty-action-description {
+        display: none;
+    }
+}
+@media (max-width: 767px) and (display-mode: standalone) {
+    @container chat-pane (min-height: 421px) {
+        html[data-theme='carbon'] .chat-container--empty .chat-input-wrapper {
+            padding-bottom: max(34px, env(safe-area-inset-bottom)) !important;
+        }
+    }
+}
+
+/* Section labels use sentence case in this theme. */
+html[data-theme='carbon'] :is(
+    .dashboard-section-title,
+    .chat-settings-heading,
+    .slash-menu-label,
+    .theme-mode-option,
+    .theme-current-badge
+) {
+    text-transform: none;
+    letter-spacing: normal;
+}
+
+html[data-theme='carbon'] :is(.chat-settings-heading, .slash-menu-label) {
+    font-size: 0.75rem;
+    font-weight: 600;
+}
+
+/* Toolbar buttons rest flat and only fill on hover, so the row reads as one
+   control strip. Pressed states and the block-style select keep their fill. */
+html[data-theme='carbon'] .editor-toolbar button:not([aria-pressed='true'], [role='combobox']) {
+    background-color: transparent;
+}
+
+html[data-theme='carbon'] .editor-toolbar button:not([aria-pressed='true'], [role='combobox']):hover:not(:disabled) {
+    background-color: var(--md-surface-hover);
+}
+
+/*
+ * Overlays. The command palette and chat-settings popover write literal pixel
+ * sizes (10 / 10.5 / 11 / 11.5 / 12.5 / 13 / 13.5, weights 550 and 650) into
+ * their templates, so each is mapped onto the shared ladder here. The palette
+ * has no semantic hooks for most text, so it keys off the size classes it uses
+ * (the same technique as the mobile floor below).
+ */
+html[data-theme='carbon'] {
+    .or3-palette {
+        :is(
+            [class~='text-[10px]'],
+            [class~='text-[10.5px]'],
+            [class~='text-[11px]'],
+            [class~='text-[11.5px]'],
+            [class~='text-[12px]']
+        ) {
+            font-size: var(--carbon-text-caption);
+            line-height: var(--carbon-leading-caption);
+        }
+
+        :is(
+            [class~='text-[12.5px]'],
+            [class~='text-[13px]'],
+            [class~='text-[13.5px]']
+        ) {
+            font-size: var(--carbon-text-body);
+            line-height: var(--carbon-leading-body);
+        }
+
+        /* Section labels read as sentence-case captions, like the sidebar's. */
+        [class~='uppercase'] {
+            font-weight: var(--carbon-weight-medium);
+            letter-spacing: normal;
+            text-transform: none;
+        }
+
+        .or3-palette-input {
+            font-size: var(--carbon-text-message);
+            line-height: 24px;
+        }
+
+        .or3-palette-option-title {
+            line-height: var(--carbon-leading-body);
+        }
+
+        .or3-palette-option-detail {
+            line-height: var(--carbon-leading-caption);
+        }
+
+        /* Short viewports (landscape with the keyboard open) keep the same
+           sizes on tighter leading so the first result stays on screen. */
+        &:is(.or3-palette-short, .or3-palette-very-short) {
+            .or3-palette-option-title {
+                line-height: 18px;
+            }
+
+            .or3-palette-option-detail {
+                line-height: 14px;
+            }
+
+            [class~='uppercase'] {
+                line-height: 14px;
+            }
+        }
+    }
+
+    /* Modals: tracked uppercase labels and 10-11px key hints follow the
+       sentence-case caption voice used by the sidebar and the palette. */
+    .app-modal .uppercase:not(kbd) {
+        font-size: var(--carbon-text-caption);
+        font-weight: var(--carbon-weight-medium);
+        letter-spacing: normal;
+        line-height: var(--carbon-leading-caption);
+        text-transform: none;
+    }
+
+    .app-modal kbd {
+        font-size: var(--carbon-text-caption);
+        line-height: var(--carbon-leading-caption);
+        text-transform: none;
+    }
+
+    /* The search field's key hint and the tab switcher's heading and count
+       follow the same ladder as every other title and caption. */
+    #nav-header [class~='text-[10px]'] {
+        font-size: var(--carbon-text-caption);
+        line-height: var(--carbon-leading-caption);
+    }
+
+    .workspace-tab-switcher-title {
+        font-size: var(--carbon-text-title);
+        font-weight: var(--carbon-weight-strong);
+        line-height: var(--carbon-leading-title);
+    }
+
+    .workspace-tab-switcher-option-title {
+        font-weight: var(--carbon-weight-strong);
+    }
+
+    .workspace-tab-switcher-heading .inline-flex {
+        font-size: var(--carbon-text-caption);
+        line-height: var(--carbon-leading-caption);
+    }
+
+    .chat-settings-title {
+        font-size: var(--carbon-text-message);
+        font-weight: var(--carbon-weight-strong);
+        letter-spacing: normal;
+        line-height: 24px;
+    }
+
+    :is(.chat-settings-row-title, .chat-memory-title) {
+        font-size: var(--carbon-text-body);
+        font-weight: var(--carbon-weight-medium);
+        line-height: var(--carbon-leading-body);
+    }
+
+    :is(.chat-settings-row-description, .chat-memory-description) {
+        font-size: var(--carbon-text-caption);
+        line-height: var(--carbon-leading-caption);
+    }
+
+    .chat-settings-option-value {
+        font-size: var(--carbon-text-body);
+        line-height: var(--carbon-leading-body);
+    }
+
+    .chat-settings-heading {
+        color: var(--md-on-surface-variant);
+        font-weight: var(--carbon-weight-medium);
+        line-height: var(--carbon-leading-caption);
+    }
+
+    .dashboard-plugin-icon-button .dashboard-plugin-icon-label {
+        font-size: var(--carbon-text-reading);
+        font-weight: var(--carbon-weight-medium);
+        line-height: var(--carbon-leading-reading);
+    }
+}
+
+/* Settings sections sit directly on the modal surface and are divided by a
+   hairline, so the controls inside them are the only boxes. */
+html[data-theme='carbon'] .dashboard-page-frame .section-card {
+    background: transparent !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    padding: 20px 0 !important;
+}
+
+/* UCard carries `ring-0!`, a layered !important that beats an unlayered one,
+   so the shadow has to be removed from inside the utilities layer too. */
+@layer utilities {
+    html[data-theme='carbon'] .dashboard-page-frame .section-card {
+        box-shadow: none !important;
+    }
+}
+
+html[data-theme='carbon'] .dashboard-page-frame .section-card [data-slot='body'] {
+    padding: 0 !important;
+}
+
+html[data-theme='carbon'] .dashboard-page-frame .section-card + .section-card {
+    border-top: var(--md-border-width) solid var(--md-border-color) !important;
+}
+
+/*
+ * Dashboard and settings pages. main.css leaves their visual decoration to the
+ * theme and the page components write one-off rem sizes (0.78rem, 0.82rem,
+ * 0.9rem...), so every page element is mapped onto the shared ladder here:
+ * title 20 / section 16 / body 14 / caption 12, weights 400-600.
+ */
+html[data-theme='carbon'] {
+    .dashboard-page-intro {
+        padding-inline: 0;
+    }
+
+    .dashboard-page-title {
+        font-size: var(--carbon-text-title);
+        font-weight: var(--carbon-weight-strong);
+        line-height: var(--carbon-leading-title);
+    }
+
+    .dashboard-page-eyebrow {
+        color: var(--md-on-surface-variant);
+        font-size: var(--carbon-text-caption);
+        font-weight: var(--carbon-weight-medium);
+        letter-spacing: normal;
+        line-height: var(--carbon-leading-caption);
+        text-transform: none;
+    }
+
+    .dashboard-page-description {
+        margin-top: 0;
+        color: var(--md-on-surface-variant);
+        font-size: var(--carbon-text-body);
+        line-height: var(--carbon-leading-body);
+        opacity: 1;
+    }
+
+    .dashboard-section-title {
+        font-size: var(--carbon-text-message);
+        font-weight: var(--carbon-weight-strong);
+        line-height: 24px;
+    }
+
+    .dashboard-page-frame .supporting-text,
+    #dashboard-theme-page-container .supporting-text {
+        color: var(--md-on-surface-variant);
+        font-size: var(--carbon-text-caption);
+        line-height: var(--carbon-leading-caption);
+        opacity: 1;
+    }
+
+    /* Field labels: one size whichever component wrote them, flush with the field edge. */
+    .dashboard-page-frame label:is(.text-xs, .text-sm) {
+        color: var(--md-on-surface);
+        font-size: var(--carbon-text-body);
+        font-weight: var(--carbon-weight-medium);
+        line-height: var(--carbon-leading-body);
+    }
+
+    .dashboard-page-frame h3 {
+        font-size: var(--carbon-text-body);
+        font-weight: var(--carbon-weight-strong);
+        line-height: var(--carbon-leading-body);
+    }
+
+    .dashboard-page-frame :is(strong, b) {
+        font-weight: var(--carbon-weight-strong);
+    }
+
+    .dashboard-page-frame dl :is(dt, dd) {
+        font-size: var(--carbon-text-body);
+        line-height: var(--carbon-leading-body);
+    }
+
+    .dashboard-page-frame dl dt {
+        color: var(--md-on-surface-variant);
+        font-weight: var(--carbon-weight-medium);
+    }
+
+    .dashboard-page-frame dl dd {
+        font-weight: var(--carbon-weight-regular);
+    }
+
+    /* Theme studio: the tab strip is a pill group, so its radius is the card
+       tier and its tabs the next tier down (14 - 4 inset = 10). */
+    .theme-studio-tabs {
+        padding: 4px;
+        gap: 4px;
+        border-radius: var(--md-border-radius-large);
+    }
+
+    .theme-studio-tab {
+        min-height: var(--app-control-height-medium, 36px);
+        padding: 0 12px;
+        gap: 8px;
+        font-size: var(--carbon-text-body);
+        font-weight: var(--carbon-weight-medium);
+        line-height: var(--carbon-leading-body);
+        border-radius: var(--md-border-radius);
+    }
+
+    .theme-mode-option {
+        font-size: var(--carbon-text-body);
+        font-weight: var(--carbon-weight-medium);
+        line-height: var(--carbon-leading-body);
+    }
+
+    .theme-option-description {
+        font-size: var(--carbon-text-caption);
+        font-weight: var(--carbon-weight-regular);
+        line-height: var(--carbon-leading-caption);
+    }
+
+    .theme-current-badge {
+        padding: 2px 8px;
+        font-size: var(--carbon-text-caption);
+        font-weight: var(--carbon-weight-medium);
+        line-height: var(--carbon-leading-caption);
+    }
+}
+
+/* Text fields in modals show focus with a soft halo instead of a heavy 2px ring.
+   Layered like the Nuxt UI utilities it overrides: their !important wins over
+   unlayered !important. */
+@layer utilities {
+    html[data-theme='carbon'] .app-modal :is(input, textarea):not(.inline-model-name, [type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file']):is(:focus, :focus-visible) {
+        border-color: color-mix(in srgb, var(--md-focus-ring, var(--md-on-surface)) 55%, transparent) !important;
+        box-shadow: 0 0 0 3px color-mix(in srgb, var(--md-focus-ring, var(--md-on-surface)) 10%, transparent) !important;
+        outline: none !important;
+    }
+}
+
+/* ── Document AI settings: flat sections ──
+   Sections sit directly on the modal surface and are divided by a hairline, so
+   the controls inside them (selects, fields, quick-action rows) are the only
+   boxes. */
+/* Document AI composer sits like the chat composer: 688px pill, 28px up. */
+html[data-theme='carbon'] .ai-composer-dock {
+    max-width: 688px;
+    bottom: 28px;
+    margin-bottom: 28px;
+}
+
+/* Same icon tone as the chat composer's attach/settings buttons. */
+html[data-theme='carbon'] .document-ai-composer :is(.attachment-button, .settings-button) {
+    color: var(--carbon-sb-icon) !important;
+}
+
+html[data-theme='carbon'] .document-ai-dialog-settings {
+    gap: 0;
+}
+
+html[data-theme='carbon'] .document-ai-dialog-settings :is(.setting-card, .tool-group) {
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    overflow: visible;
+}
+
+html[data-theme='carbon'] .document-ai-dialog-settings .settings-grid {
+    gap: 20px 24px;
+}
+
+html[data-theme='carbon'] .document-ai-dialog-settings > :is(.settings-grid, .quick-action-settings, .advanced-settings) {
+    padding: 20px 0;
+    border-top: var(--md-border-width) solid var(--md-border-color);
+}
+
+html[data-theme='carbon'] .document-ai-dialog-settings > .settings-grid:first-child {
+    padding-top: 0;
+    border-top: 0;
+}
+
+html[data-theme='carbon'] .document-ai-dialog-settings .instruction-card {
+    padding-top: 20px;
+    border-top: var(--md-border-width) solid var(--md-border-color);
+}
+
+html[data-theme='carbon'] .document-ai-dialog-settings .advanced-body {
+    gap: 20px;
+}
+
+html[data-theme='carbon'] .document-ai-dialog-settings .advanced-body > * + * {
+    padding-top: 20px;
+    border-top: var(--md-border-width) solid var(--md-border-color);
+}
+
+html[data-theme='carbon'] .document-ai-dialog-settings .tool-group + .tool-group {
+    border-top: var(--md-border-width) solid var(--md-border-color);
+}
+
+/* Keep the header text on the section edge; its hover fill extends past it. */
+html[data-theme='carbon'] .document-ai-dialog-settings .tool-group-header {
+    width: calc(100% + 1rem);
+    margin-inline: -0.5rem;
+}
+
+/* Layered like the Nuxt UI button padding utilities it overrides. */
+@layer utilities {
+    html[data-theme='carbon'] .document-ai-dialog-settings .tool-group-header {
+        padding-inline: 0.5rem !important;
+    }
+}
+
+html[data-theme='carbon'] .document-ai-dialog-settings :is(.tool-group-list, .tool-row) {
+    padding-inline: 0;
+}
+
+/* Sidebar welcome: a Carbon empty state. Primary button + tertiary buttons,
+   a flat 64px pictogram tile instead of a glowing halo. */
+html[data-theme='carbon'] .sb-welcome {
+    --sb-welcome-accent: var(--cds-interactive);
+    --sb-welcome-on-accent: var(--cds-text-on-color);
+    --sb-welcome-primary-bg: var(--cds-button-primary);
+    --sb-welcome-primary-fg: var(--cds-text-on-color);
+    --sb-welcome-primary-hover: var(--cds-button-primary-hover);
+}
+html[data-theme='carbon'] .sb-welcome-card { text-align: start; padding-inline: 16px; }
+html[data-theme='carbon'] .sb-welcome-card > div[aria-hidden] { margin-inline: 0; width: 64px; height: 64px; }
+html[data-theme='carbon'] .sb-welcome-halo,
+html[data-theme='carbon'] .sb-welcome-spark { display: none; }
+html[data-theme='carbon'] .sb-welcome-icon {
+    inset: 0;
+    border-radius: 0 !important;
+    background: var(--cds-layer-01);
+    box-shadow: none;
+    color: var(--cds-icon-primary);
+}
+html[data-theme='carbon'] .sb-welcome-ghost { animation: none; }
+html[data-theme='carbon'] .sb-welcome-card h3 {
+    font-size: var(--cds-heading-02-font-size) !important;
+    line-height: var(--cds-heading-02-line-height) !important;
+    font-weight: 600 !important;
+    letter-spacing: 0 !important;
+}
+html[data-theme='carbon'] .sb-welcome-card p {
+    font-size: var(--cds-body-01-font-size) !important;
+    line-height: var(--cds-body-01-line-height) !important;
+    letter-spacing: var(--cds-body-01-letter-spacing);
+    color: var(--cds-text-secondary) !important;
+    text-wrap: pretty !important;
+}
+/* Core writes these buttons' colors as layered `!important` utilities; an
+   unlayered `!important` loses to them, so this override joins the layer. */
+@layer utilities {
+/* Carbon button anatomy: label left, 16px icon right, 15px start padding. */
+html[data-theme='carbon'] .sb-welcome-card :is(.sb-welcome-primary, .sb-welcome-secondary) {
+    height: 48px !important;
+    padding-inline: 15px !important;
+    border-radius: 0 !important;
+    font-weight: 400 !important;
+    letter-spacing: 0.16px;
+    justify-content: space-between !important;
+}
+html[data-theme='carbon'] .sb-welcome-card :is(.sb-welcome-primary, .sb-welcome-secondary) > .iconify:first-child {
+    order: 2;
+    color: currentColor !important;
+}
+html[data-theme='carbon'] .sb-welcome-card .sb-welcome-primary > .iconify:last-child { display: none; }
+html[data-theme='carbon'] .sb-welcome-card .sb-welcome-secondary {
+    border: 1px solid var(--cds-button-tertiary) !important;
+    background: transparent !important;
+    color: var(--cds-button-tertiary) !important;
+}
+html[data-theme='carbon'] .sb-welcome-card .sb-welcome-secondary:hover {
+    background: var(--cds-button-tertiary-hover) !important;
+    color: var(--cds-text-inverse) !important;
+}
+html[data-theme='carbon'] .sb-welcome-card .sb-welcome-secondary:active {
+    background: var(--cds-button-tertiary-active) !important;
+}
+}
+
+/* Desktop: the icon rail runs the full sidebar height. The header's first 64px
+   is the rail's top slot and holds the collapse toggle, so the toggle stays put
+   when the panel collapses; the logo starts on the panel's content edge. */
+@media (min-width: 768px) {
+    html[data-theme='carbon'] #top-header[data-sidebar-state='expanded'] {
+        position: relative;
+        justify-content: flex-start;
+        padding-left: 0;
+    }
+
+    html[data-theme='carbon'] #top-header[data-sidebar-state='expanded']::before {
+        content: '';
+        position: absolute;
+        inset: 0 auto 0 0;
+        width: 64px;
+        box-sizing: border-box;
+        background-color: var(--cds-shell-header-background);
+        border-right: 1px solid var(--cds-shell-header-border);
+    }
+
+    /* z-index: flex `order` also reorders painting, which would put the
+       tinted ::before above the reordered toggle. */
+    html[data-theme='carbon'] #top-header[data-sidebar-state='expanded'] > button {
+        position: relative;
+        z-index: 1;
+        order: -1;
+        margin-inline: 8px;
+    }
+
+    html[data-theme='carbon'] #top-header[data-sidebar-state='expanded'] > div {
+        position: relative;
+        z-index: 1;
+        margin-left: 2px;
+    }
+}
+
+/* One keyboard indicator for native and Nuxt controls. Inset outlines stay
+   inside virtual rows and horizontal scroll rails, including a wider focus
+   preference. Match the utilities layer so Nuxt's important ring/outline
+   recipes cannot replace it with a second, differently colored halo. */
+@layer utilities {
+    html[data-theme='carbon'] :is(button, a[href], [role='button'], [role='tab'], summary):focus-visible,
+    html[data-theme='carbon'] .unified-sb-item:has(> button:first-child:focus-visible),
+    html[data-theme='carbon'] .project-root-toggle:has(> .project-label:focus-visible) {
+        outline: var(--app-focus-ring-width, 2px) solid var(--md-focus-ring, var(--md-primary)) !important;
+        outline-offset: calc(-1 * var(--app-focus-ring-width, 2px)) !important;
+        --tw-ring-shadow: 0 0 #0000 !important;
+        --tw-ring-offset-shadow: 0 0 #0000 !important;
+        opacity: 1 !important;
+    }
+
+    /* Primary row buttons share the visible row's bounds. Secondary actions
+       retain their own indicator when reached on the next Tab stop. */
+    html[data-theme='carbon'] .unified-sb-item > button:first-child:focus-visible,
+    html[data-theme='carbon'] .unified-sb-item > button:first-child:focus-visible::before,
+    html[data-theme='carbon'] .project-root-toggle > .project-label:focus-visible {
+        outline: none !important;
+    }
+}
+
+/* Blank's sidebar is a solid panel. When the user picks a sidebar background
+ * (Appearance → Backgrounds), let the image layer behind it show through. */
+html[data-theme='carbon'][data-custom-sidebar-background] #sidebar-container-outer {
+    background-color: transparent !important;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+ * Carbon UI shell
+ *
+ * The header is a 48px Gray 100 band in both color modes (Carbon's default
+ * shell). It spans the sidebar's brand slot and the workspace tab strip, so
+ * both read as one header. Workspace tabs use Carbon's contained-tab anatomy:
+ * the selected tab takes the content background and a 2px top accent so it
+ * joins the page below; the rest sit on the header like header nav items.
+ * ═══════════════════════════════════════════════════════════════════════ */
+html[data-theme='carbon'] {
+    --or3-workspace-chrome-size: 48px;
+    --or3-workspace-chrome-mobile-size: 48px;
+    --or3-workspace-tab-size: 48px;
+    --or3-chrome-gap: 0px;
+    --or3-chrome-padding-block: 0px;
+    --or3-chrome-overflow-pad: 0px;
+
+    /* Brand slot: light wordmark on the dark band, in either mode. */
+    #top-header .or3-wordmark--light { display: none; }
+    #top-header .or3-wordmark--dark { display: block; }
+
+    #top-header {
+        color: var(--cds-shell-header-text);
+        padding-inline: 0 0 !important;
+    }
+
+    #top-header #header-content {
+        padding-inline: 16px 0;
+    }
+
+    /* Header global action (sidebar toggle): 48px square, $icon-primary (g100). */
+    #top-header button {
+        width: 48px !important;
+        height: 48px !important;
+        min-height: 48px !important;
+        border-radius: 0 !important;
+        color: var(--cds-shell-header-text-hover) !important;
+        background: transparent !important;
+    }
+
+    #top-header button:hover {
+        background: var(--cds-shell-header-hover) !important;
+    }
+
+    #top-header button:active {
+        background: var(--cds-shell-header-active) !important;
+    }
+
+    #top-header button:focus-visible {
+        outline: 2px solid var(--cds-shell-header-focus) !important;
+        outline-offset: -2px !important;
+    }
+
+    #top-header button .iconify {
+        width: 20px !important;
+        height: 20px !important;
+    }
+
+    .workspace-chrome {
+        --or3-workspace-chrome-bg: var(--cds-shell-header-background);
+        --or3-tab-radius: 0px;
+        --or3-tab-close-radius: 0px;
+        --or3-tab-shadow: none;
+        --or3-tab-shadow-active: inset 0 2px 0 var(--cds-border-interactive);
+        --or3-tab-shadow-hover: none;
+        --or3-tab-border: transparent;
+        --or3-tab-border-active: transparent;
+        --or3-tab-bg: transparent;
+        --or3-tab-bg-hover: var(--cds-shell-header-hover);
+        --or3-tab-bg-active: var(--cds-background);
+        --or3-tab-text: var(--cds-shell-header-text);
+        --or3-tab-attention: #4589ff;
+        color: var(--cds-shell-header-text);
+        background: var(--cds-shell-header-background) !important;
+        border-bottom: 1px solid var(--cds-shell-header-border) !important;
+        -webkit-backdrop-filter: none !important;
+        backdrop-filter: none !important;
+    }
+
+    .workspace-chrome .workspace-tab-bar-shell,
+    .workspace-chrome .workspace-tab-bar {
+        align-self: stretch;
+    }
+
+    .workspace-chrome .workspace-tab-wrap {
+        border-inline-end: 1px solid var(--cds-shell-header-border);
+    }
+
+    .workspace-chrome .workspace-tab {
+        padding-inline: 16px 40px;
+        gap: 8px;
+        border: 0 !important;
+        letter-spacing: 0.16px;
+        transition:
+            background-color var(--cds-duration-fast-02) var(--cds-easing-standard-productive),
+            color var(--cds-duration-fast-02) var(--cds-easing-standard-productive);
+    }
+
+    .workspace-chrome .workspace-tab:hover {
+        color: var(--cds-shell-header-text-hover);
+    }
+
+    .workspace-chrome .workspace-tab-wrap.is-active .workspace-tab {
+        color: var(--cds-text-primary);
+        font-weight: 600;
+    }
+
+    /* A tab visible in another pane: Carbon's selected-but-not-focused cue. */
+    .workspace-chrome .workspace-tab-wrap.is-visible:not(.is-active) .workspace-tab {
+        box-shadow: inset 0 2px 0 var(--cds-shell-header-text);
+    }
+
+    .workspace-chrome .workspace-tab:focus-visible,
+    .workspace-chrome .workspace-tab-close:focus-visible,
+    .workspace-chrome .workspace-tab-new:focus-visible {
+        outline: 2px solid var(--cds-focus) !important;
+        outline-offset: -2px !important;
+    }
+
+    .workspace-chrome .workspace-tab-wrap:not(.is-active) .workspace-tab:focus-visible,
+    .workspace-chrome .workspace-tab-new:focus-visible {
+        outline-color: var(--cds-shell-header-focus) !important;
+    }
+
+    .workspace-chrome .workspace-tab-title {
+        font-size: var(--cds-body-compact-01-font-size);
+        line-height: var(--cds-body-compact-01-line-height);
+        font-weight: inherit;
+    }
+
+    .workspace-chrome .workspace-tab-icon,
+    .workspace-chrome .workspace-tab .app-icon {
+        color: currentColor;
+    }
+
+    .workspace-chrome .workspace-tab-close {
+        width: 32px !important;
+        height: 32px !important;
+        right: 8px !important;
+        border-radius: 0 !important;
+    }
+
+    .workspace-chrome .workspace-tab-close .iconify,
+    .workspace-chrome .workspace-tab-new .iconify {
+        color: currentColor !important;
+    }
+
+    .workspace-chrome .workspace-tab-wrap:not(.is-active) .workspace-tab-close {
+        color: var(--cds-shell-header-text);
+    }
+
+    .workspace-chrome .workspace-tab-wrap:not(.is-active) .workspace-tab-close:hover {
+        background: var(--cds-shell-header-active) !important;
+        color: var(--cds-shell-header-text-hover);
+    }
+
+    .workspace-chrome .workspace-tab-wrap.is-active .workspace-tab-close {
+        color: var(--cds-icon-primary);
+    }
+
+    .workspace-chrome .workspace-tab-wrap.is-active .workspace-tab-close:hover {
+        background: var(--cds-background-hover) !important;
+    }
+
+    .workspace-chrome .workspace-tab-new {
+        width: 48px !important;
+        height: 48px !important;
+        border: 0 !important;
+        border-radius: 0 !important;
+        background: transparent !important;
+        color: var(--cds-shell-header-text-hover) !important;
+    }
+
+    .workspace-chrome .workspace-tab-new:hover {
+        background: var(--cds-shell-header-hover) !important;
+    }
+
+    /* Header global actions: 48px squares with 20px $icon-primary (g100) glyphs. */
+    .workspace-chrome .workspace-chrome-actions {
+        padding: 0;
+        gap: 0;
+        align-self: stretch;
+    }
+
+    .workspace-chrome .workspace-chrome-actions :is(.workspace-chrome-action, .theme-btn, button) {
+        width: 48px !important;
+        height: 48px !important;
+        min-height: 48px !important;
+        border: 0 !important;
+        border-radius: 0 !important;
+        background: transparent !important;
+        color: var(--cds-shell-header-text-hover) !important;
+    }
+
+    .workspace-chrome .workspace-chrome-actions :is(.workspace-chrome-action, .theme-btn, button):hover {
+        background: var(--cds-shell-header-hover) !important;
+    }
+
+    .workspace-chrome .workspace-chrome-actions :is(.workspace-chrome-action, .theme-btn, button):active {
+        background: var(--cds-shell-header-active) !important;
+    }
+
+    .workspace-chrome .workspace-chrome-actions :is(.workspace-chrome-action, .theme-btn, button):focus-visible {
+        outline: 2px solid var(--cds-shell-header-focus) !important;
+        outline-offset: -2px !important;
+    }
+
+    .workspace-chrome .workspace-chrome-actions .iconify,
+    .workspace-chrome .workspace-chrome-actions .workspace-chrome-action .iconify {
+        width: 20px !important;
+        height: 20px !important;
+        min-width: 20px;
+        min-height: 20px;
+        font-size: 20px !important;
+        color: currentColor !important;
+    }
+
+    /* Mobile header: same band; the active title is a header menu button. */
+    .workspace-chrome.workspace-chrome--mobile .workspace-chrome-active-title {
+        border-radius: 0;
+        background: transparent;
+        color: var(--cds-shell-header-text-hover);
+    }
+
+    .workspace-chrome.workspace-chrome--mobile .workspace-chrome-active-title:hover,
+    .workspace-chrome.workspace-chrome--mobile .workspace-chrome-active-title:focus-visible {
+        background: var(--cds-shell-header-hover);
+    }
+
+    .workspace-chrome.workspace-chrome--mobile .workspace-chrome-action {
+        border-radius: 0;
+        color: var(--cds-shell-header-text-hover);
+    }
+
+    /* Split panes: 1px $border-subtle seams; the focused pane carries a 2px
+       $border-interactive top rule instead of a glow. */
+    .pane-container--multiple > .workspace-pane {
+        border-bottom: 0;
+    }
+
+    .pane-container--multiple > .workspace-pane:not(:last-child) {
+        border-right: 1px solid var(--cds-border-subtle-01);
+    }
+
+    .pane-container--multiple > .workspace-pane.pane-active::before {
+        box-shadow: inset 0 2px 0 var(--cds-border-interactive);
+    }
+
+    /* Sidebar empty state: Carbon tertiary buttons, square, label left. */
+    .sb-empty-state button {
+        justify-content: flex-start !important;
+        min-height: 40px;
+        padding-inline: 15px !important;
+        border: 1px solid var(--cds-button-tertiary) !important;
+        border-radius: 0 !important;
+        background: transparent !important;
+        color: var(--cds-button-tertiary) !important;
+        backdrop-filter: none !important;
+        font-size: 14px !important;
+        letter-spacing: 0.16px;
+    }
+
+    .sb-empty-state button:hover {
+        background: var(--cds-button-tertiary-hover) !important;
+        color: var(--cds-text-inverse) !important;
+    }
+
+    .sb-empty-state button:active {
+        background: var(--cds-button-tertiary-active) !important;
+    }
+
+    .sb-empty-state button:first-of-type {
+        border-color: transparent !important;
+        background: var(--cds-button-primary) !important;
+        color: var(--cds-text-on-color) !important;
+    }
+
+    .sb-empty-state button:first-of-type:hover {
+        background: var(--cds-button-primary-hover) !important;
+    }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+ * Carbon global elements
+ * ═══════════════════════════════════════════════════════════════════════ */
+html[data-theme='carbon'] {
+    /* Productive type: body-01 tracking on UI text. */
+    body {
+        letter-spacing: 0.16px;
+        font-feature-settings: 'liga' 1, 'kern' 1;
+    }
+
+    /* Selection uses $highlight. */
+    ::selection {
+        background: var(--cds-highlight);
+        color: var(--cds-text-primary);
+    }
+
+    /* Links: $link-primary, underline on hover (Carbon standalone link). */
+    :is(.prose, .markdown-body, .chat-message-content) a {
+        color: var(--cds-link-primary);
+        text-decoration: none;
+        transition: color var(--cds-duration-fast-01) var(--cds-easing-standard-productive);
+    }
+
+    :is(.prose, .markdown-body, .chat-message-content) a:hover {
+        color: var(--cds-link-primary-hover);
+        text-decoration: underline;
+    }
+
+    :is(.prose, .markdown-body, .chat-message-content) a:visited {
+        color: var(--cds-link-visited);
+    }
+
+    /* Carbon skeleton: $skeleton-background with a 3000ms shimmer sweep. */
+    .animate-pulse {
+        position: relative;
+        overflow: hidden;
+        background: var(--cds-skeleton-background) !important;
+        animation: none !important;
+    }
+
+    .animate-pulse::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        background: var(--cds-skeleton-element);
+        animation: carbon-skeleton 3000ms ease-in-out infinite;
+    }
+
+    /* Carbon loading: the 16px "small loading" spinner rotates on a linear 690ms loop. */
+    .animate-spin {
+        animation: carbon-rotate 690ms linear infinite !important;
+    }
+}
+
+@keyframes carbon-skeleton {
+    0% { opacity: 0.3; transform: scaleX(0); transform-origin: left; }
+    20% { opacity: 1; transform: scaleX(1); transform-origin: left; }
+    28% { transform: scaleX(1); transform-origin: right; }
+    51% { transform: scaleX(0); transform-origin: right; }
+    58% { transform: scaleX(0); transform-origin: right; }
+    82% { transform: scaleX(1); transform-origin: right; }
+    83% { transform: scaleX(1); transform-origin: left; }
+    96% { transform: scaleX(0); transform-origin: left; }
+    100% { opacity: 0.3; transform: scaleX(0); transform-origin: left; }
+}
+
+@keyframes carbon-rotate {
+    0% { transform: rotate(0deg); }
+    100% { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    html[data-theme='carbon'] .animate-pulse::before,
+    html[data-theme='carbon'] .animate-spin {
+        animation: none !important;
+    }
+}
+
+/* Tabs start flush against the brand slot's edge, like Carbon header nav. */
+html[data-theme='carbon'] .workspace-chrome :is(.workspace-tab-bar-shell, .workspace-tab-bar) {
+    padding-inline-start: 0 !important;
+    margin-inline-start: 0 !important;
+}
+
+/* ── Carbon side nav: lists, links and section headers ── */
+html[data-theme='carbon'] {
+    /* Side-nav link: heading-compact-01 in $text-secondary; $text-primary on hover. */
+    .page-link-label {
+        font-size: var(--cds-heading-compact-01-font-size);
+        line-height: var(--cds-heading-compact-01-line-height);
+        font-weight: 600;
+        letter-spacing: 0.16px;
+        color: var(--cds-text-secondary);
+    }
+
+    .page-link-btn--compact .page-link-label {
+        font-weight: 600;
+    }
+
+    .page-link-description {
+        font-size: var(--cds-label-01-font-size);
+        line-height: var(--cds-label-01-line-height);
+        letter-spacing: var(--cds-label-01-letter-spacing);
+        color: var(--cds-text-helper);
+    }
+
+    .page-link-btn {
+        border-radius: 0 !important;
+        transition: background-color var(--cds-duration-fast-02) var(--cds-easing-standard-productive);
+    }
+
+    .page-link-btn.page-link-btn--compact {
+        min-height: 32px !important;
+    }
+
+    .page-link-btn:hover {
+        background: var(--cds-background-hover);
+    }
+
+    .page-link-btn:hover .page-link-label {
+        color: var(--cds-text-primary);
+    }
+
+    .page-link-btn:active {
+        background: var(--cds-background-active);
+    }
+
+    /* Side-nav menu items: 32px, body-compact-01. */
+    .unified-sb-item {
+        border-radius: 0 !important;
+        color: var(--cds-text-secondary);
+        transition: background-color var(--cds-duration-fast-02) var(--cds-easing-standard-productive);
+    }
+
+    .unified-sb-item:hover {
+        background: var(--cds-background-hover) !important;
+        color: var(--cds-text-primary);
+    }
+
+    .unified-sb-item .sb-btn-title {
+        font-size: var(--cds-body-compact-01-font-size);
+        line-height: var(--cds-body-compact-01-line-height);
+        letter-spacing: 0.16px;
+    }
+
+    .unified-sb-item .sb-btn-icon {
+        color: var(--cds-icon-secondary) !important;
+    }
+
+    /* Current item: $background-selected, $text-primary, 3px $border-interactive marker. */
+    .unified-sb-item-active,
+    .unified-sb-item-active:hover {
+        background: var(--cds-background-selected) !important;
+        box-shadow: inset 3px 0 0 var(--cds-border-interactive) !important;
+        color: var(--cds-text-primary) !important;
+    }
+
+    .unified-sb-item-active :is(.sb-btn-title, .sb-btn-icon, .sb-item-time, .iconify) {
+        color: var(--cds-text-primary) !important;
+    }
+
+    .unified-sb-item-active .sb-btn-title {
+        font-weight: 600;
+    }
+
+    .sidebar-family-toggle:hover,
+    .sidebar-family-toggle:focus-visible {
+        background: var(--cds-background-active) !important;
+        border-radius: 0 !important;
+    }
+
+    .sidebar-family-header:hover > .unified-sb-item:not(.unified-sb-item-active) {
+        background: var(--cds-background-hover);
+    }
+
+    .sb-item-time:not(.sb-item-time-active) {
+        color: var(--cds-text-helper) !important;
+    }
+
+    /* Section headers: label-01, $text-secondary. */
+    .sb-group-header {
+        font-weight: 400;
+        letter-spacing: var(--cds-label-01-letter-spacing);
+        color: var(--cds-text-secondary);
+    }
+
+    .sb-group-header-action {
+        border-radius: 0 !important;
+        color: var(--cds-link-primary) !important;
+    }
+
+    /* Scrollbars: thin $border-strong thumbs on transparent tracks. */
+    --carbon-scrollbar-thumb: var(--cds-border-subtle-01);
+    --carbon-scrollbar-thumb-hover: var(--cds-border-strong-01);
+}
+
+/* Selected workspace tab: Carbon contained-tab 2px $border-interactive top rule. */
+html[data-theme='carbon'] .workspace-chrome .workspace-tab-wrap.is-active .workspace-tab,
+html[data-theme='carbon'] .workspace-chrome .workspace-tab-wrap.is-active .workspace-tab:hover {
+    background: var(--cds-background);
+    box-shadow: inset 0 2px 0 var(--cds-border-interactive) !important;
+}
+
+/* ── Dashboard & settings: Carbon side nav + structured list ── */
+html[data-theme='carbon'] {
+    /* Carbon overlay scrim: Gray 100 at 50% (White) / black at 65% (Gray 100). */
+    --md-scrim: #161616;
+
+    #dashboard-sidebar {
+        background: var(--cds-layer-01) !important;
+        border-right: 0 !important;
+    }
+
+    .dashboard-nav-item {
+        position: relative;
+        min-height: 40px;
+        border-radius: 0 !important;
+        font-size: var(--cds-heading-compact-01-font-size) !important;
+        line-height: var(--cds-heading-compact-01-line-height);
+        font-weight: 600 !important;
+        letter-spacing: 0.16px;
+        color: var(--cds-text-secondary) !important;
+        transition:
+            background-color var(--cds-duration-fast-02) var(--cds-easing-standard-productive),
+            color var(--cds-duration-fast-02) var(--cds-easing-standard-productive);
+    }
+
+    .dashboard-nav-item .app-icon {
+        width: 16px !important;
+        height: 16px !important;
+        color: var(--cds-icon-secondary);
+    }
+
+    .dashboard-nav-item:hover {
+        background: var(--cds-layer-hover-01) !important;
+        color: var(--cds-text-primary) !important;
+    }
+
+    .dashboard-nav-item[aria-current='page'] {
+        background: var(--cds-layer-selected-01) !important;
+        color: var(--cds-text-primary) !important;
+        box-shadow: inset 3px 0 0 var(--cds-border-interactive);
+    }
+
+    .dashboard-nav-item[aria-current='page'] .app-icon {
+        color: var(--cds-icon-primary);
+    }
+
+    .dashboard-nav-item:focus-visible,
+    .dashboard-back-button:focus-visible,
+    .dashboard-list-row:focus-visible {
+        outline: 2px solid var(--cds-focus) !important;
+        outline-offset: -2px !important;
+    }
+
+    .dashboard-nav-item--divided::before {
+        background: var(--cds-border-subtle-01) !important;
+    }
+
+    /* Page title: heading-04, regular weight. */
+    .dashboard-shell-title {
+        font-size: var(--cds-heading-04-font-size) !important;
+        line-height: var(--cds-heading-04-line-height) !important;
+        font-weight: 400 !important;
+        letter-spacing: 0 !important;
+        color: var(--cds-text-primary);
+    }
+
+    .dashboard-page-header--compact .dashboard-shell-title {
+        font-size: var(--cds-heading-03-font-size) !important;
+        line-height: var(--cds-heading-03-line-height) !important;
+    }
+
+    /* Breadcrumb back link: Carbon breadcrumb in $link-primary. */
+    .dashboard-back-button {
+        border-radius: 0 !important;
+        font-size: var(--cds-body-compact-01-font-size) !important;
+        font-weight: 400 !important;
+        letter-spacing: 0.16px;
+        color: var(--cds-link-primary) !important;
+    }
+
+    .dashboard-back-button:hover {
+        background: transparent !important;
+        color: var(--cds-link-primary-hover) !important;
+        text-decoration: underline;
+    }
+
+    .dashboard-close-button,
+    .dashboard-close-button--compact {
+        border-radius: 0 !important;
+    }
+
+    /* Settings landing: Carbon clickable tiles stacked with 1px gutters. */
+    .dashboard-list {
+        gap: 1px !important;
+        border: 0 !important;
+        border-radius: 0 !important;
+        background: transparent !important;
+        box-shadow: none !important;
+        overflow: visible !important;
+    }
+
+    .dashboard-list-row {
+        min-height: 64px;
+        padding-inline: 16px !important;
+        border: 0 !important;
+        border-radius: 0 !important;
+        background: var(--cds-layer-01) !important;
+        outline: 2px solid transparent;
+        transition: background-color var(--cds-duration-fast-02) var(--cds-easing-standard-productive);
+    }
+
+    .dashboard-list-row::before,
+    .dashboard-list-row::after {
+        display: none !important;
+    }
+
+    .dashboard-list-row:hover {
+        background: var(--cds-layer-hover-01) !important;
+    }
+
+    .dashboard-list-row:active {
+        background: var(--cds-layer-active-01) !important;
+    }
+
+    .dashboard-list-icon {
+        width: 20px !important;
+        height: 20px !important;
+        border-radius: 0 !important;
+        background: transparent !important;
+        color: var(--cds-icon-primary) !important;
+    }
+
+    .dashboard-list-label {
+        font-size: var(--cds-heading-compact-01-font-size) !important;
+        line-height: var(--cds-heading-compact-01-line-height) !important;
+        font-weight: 600 !important;
+        letter-spacing: 0.16px;
+        color: var(--cds-text-primary);
+    }
+
+    .dashboard-list-description {
+        font-size: var(--cds-label-01-font-size) !important;
+        line-height: var(--cds-label-01-line-height) !important;
+        letter-spacing: var(--cds-label-01-letter-spacing);
+        color: var(--cds-text-secondary) !important;
+    }
+
+    .dashboard-list-chevron {
+        width: 16px !important;
+        height: 16px !important;
+        color: var(--cds-icon-interactive) !important;
+    }
+
+    .section-card {
+        border: 0 !important;
+        border-radius: 0 !important;
+        background: var(--cds-layer-01) !important;
+        box-shadow: none !important;
+    }
+}
+
+/* ── Theme studio: Carbon line tabs and content switcher ── */
+html[data-theme='carbon'] {
+    /* Line tabs: 2px $border-subtle baseline; selected gets a 2px $border-interactive rule. */
+    .theme-studio-tabs {
+        gap: 0 !important;
+        padding: 0 !important;
+        border: 0 !important;
+        border-radius: 0 !important;
+        background: transparent !important;
+        box-shadow: inset 0 -2px 0 var(--cds-border-subtle-01) !important;
+    }
+
+    .theme-studio-tab {
+        min-height: 40px;
+        padding-inline: 16px !important;
+        border: 0 !important;
+        border-radius: 0 !important;
+        background: transparent !important;
+        box-shadow: inset 0 -2px 0 var(--cds-border-subtle-01) !important;
+        color: var(--cds-text-secondary) !important;
+        font-size: var(--cds-body-compact-01-font-size) !important;
+        line-height: var(--cds-body-compact-01-line-height);
+        font-weight: 400 !important;
+        letter-spacing: 0.16px;
+        text-transform: none !important;
+        transition:
+            color var(--cds-duration-fast-02) var(--cds-easing-standard-productive),
+            box-shadow var(--cds-duration-fast-02) var(--cds-easing-standard-productive);
+    }
+
+    .theme-studio-tab .iconify {
+        color: currentColor !important;
+    }
+
+    .theme-studio-tab:hover {
+        color: var(--cds-text-primary) !important;
+        box-shadow: inset 0 -2px 0 var(--cds-border-strong-01) !important;
+    }
+
+    .theme-studio-tab.active,
+    .theme-studio-tab[aria-selected='true'] {
+        color: var(--cds-text-primary) !important;
+        font-weight: 600 !important;
+        box-shadow: inset 0 -2px 0 var(--cds-border-interactive) !important;
+    }
+
+    .theme-studio-tab:focus-visible {
+        outline: 2px solid var(--cds-focus) !important;
+        outline-offset: -2px !important;
+    }
+
+    /* Content switcher (md, 40px). */
+    .theme-mode-control {
+        gap: 0 !important;
+        padding: 0 !important;
+        border: 1px solid var(--cds-border-inverse) !important;
+        border-radius: 0 !important;
+        background: transparent !important;
+    }
+
+    .theme-mode-option {
+        min-height: 38px !important;
+        border: 0 !important;
+        border-radius: 0 !important;
+        background: transparent !important;
+        color: var(--cds-text-secondary) !important;
+        font-size: var(--cds-body-compact-01-font-size) !important;
+        font-weight: 400 !important;
+        letter-spacing: 0.16px;
+        text-transform: none !important;
+        translate: none !important;
+        transition:
+            background-color var(--cds-duration-fast-02) var(--cds-easing-standard-productive),
+            color var(--cds-duration-fast-02) var(--cds-easing-standard-productive);
+    }
+
+    .theme-mode-option + .theme-mode-option {
+        border-inline-start: 1px solid var(--cds-border-subtle-01) !important;
+    }
+
+    .theme-mode-option:not(.active):hover {
+        background: var(--cds-layer-hover-01) !important;
+        color: var(--cds-text-primary) !important;
+    }
+
+    .theme-mode-option.active,
+    .theme-mode-option.active:hover {
+        background: var(--cds-layer-selected-inverse) !important;
+        color: var(--cds-text-inverse) !important;
+        border-color: transparent !important;
+    }
+
+    .theme-mode-option:focus-visible {
+        outline: 2px solid var(--cds-focus) !important;
+        outline-offset: -2px !important;
+        box-shadow: inset 0 0 0 3px var(--cds-focus-inset);
+    }
+}
+
+/* Mobile header title: g100 text on the shell band. */
+html[data-theme='carbon'] .workspace-chrome .workspace-chrome-active-label {
+    color: var(--cds-shell-header-text-hover);
+    font-weight: 600;
+    letter-spacing: 0.16px;
+}
+html[data-theme='carbon'] .workspace-chrome .workspace-chrome-active-icon {
+    color: var(--cds-shell-header-text-hover);
+}
+@media (width < 768px) {
+    html[data-theme='carbon'] .workspace-chrome.workspace-chrome--mobile .workspace-chrome-new-tab .workspace-tab-new {
+        width: 48px !important;
+        height: 48px !important;
+    }
+}
+html[data-theme='carbon'] .workspace-chrome.workspace-chrome--mobile :is(button, a):not(.workspace-tab, .workspace-tab-close) {
+    color: var(--cds-shell-header-text-hover) !important;
+    border-radius: 0 !important;
+}
