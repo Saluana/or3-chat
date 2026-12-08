@@ -19,22 +19,26 @@ export function useDeepLinkSyncGate() {
     const cancel = () => cancelPending?.();
     onScopeDispose(cancel);
 
-    function waitForCoverage(db: Or3DB, scope: SyncScope, target: DeepLinkTarget, allowColdWait = true): Promise<GateResult> {
+    function waitForCoverage(getDatabase: () => Or3DB, scope: SyncScope, target: DeepLinkTarget,
+        allowColdWait = true, isCurrent = () => true): Promise<GateResult> {
         cancel();
         return new Promise((resolve) => {
             let done = false;
             let waited = false;
+            let reading = false;
+            let timer: ReturnType<typeof setTimeout> | undefined;
             let subscription: ReturnType<ReturnType<typeof liveQuery>['subscribe']> | undefined;
             const finish = (result: GateResult) => {
                 if (done) return;
                 done = true;
+                clearTimeout(timer);
                 subscription?.unsubscribe();
                 cancelPending = undefined;
                 progress.value = null;
                 resolve(result);
             };
             cancelPending = () => finish('cancelled');
-            subscription = liveQuery(() => db.transaction('r', [
+            const read = (db: Or3DB) => db.transaction('r', [
                 db.sync_state, db.snapshot_staging, target.kind === 'doc' ? db.posts : db.threads,
             ], async () => {
                 const pending = await readSnapshotBootstrapProgress(db, scope);
@@ -46,15 +50,38 @@ export function useDeepLinkSyncGate() {
                 const record = target.kind === 'doc' ? await db.posts.get(target.id) : await db.threads.get(target.id);
                 if (record && !record.deleted && (target.kind !== 'doc' || ('postType' in record && record.postType === 'doc'))) return null;
                 return { phase: 'downloading', downloadedRecords: 0 } as const;
-            })).subscribe({
-                next(state) {
-                    if (done) return;
-                    if (!state) { finish(waited ? 'waited' : 'ready'); return; }
-                    waited = true;
-                    progress.value = { target, ...state };
+            });
+            const publish = (db: Or3DB, state: Awaited<ReturnType<typeof read>>) => {
+                if (done) return;
+                if (!isCurrent()) { finish('cancelled'); return; }
+                if (db !== getDatabase()) { scheduleCheck(); return; }
+                if (!state) { finish(waited ? 'waited' : 'ready'); return; }
+                waited = true;
+                progress.value = { target, ...state };
+                scheduleCheck();
+            };
+            // Browser archive installs / workspace DB reopen can miss a
+            // Dexie notification. Only while waiting, read the small local
+            // readiness records at most once per second; never pull or poll Cloud.
+            function scheduleCheck() {
+                if (done || timer || reading) return;
+                timer = setTimeout(async () => {
+                    timer = undefined;
+                    if (!isCurrent()) { finish('cancelled'); return; }
+                    const db = getDatabase();
+                    reading = true;
+                    try { publish(db, await read(db)); }
+                    catch { /* A closed handle can be replaced on the next check. */ }
+                    finally { reading = false; scheduleCheck(); }
+                }, 1000);
+            }
+            const observed = getDatabase();
+            subscription = liveQuery(() => read(observed)).subscribe({
+                next: (state) => publish(observed, state),
+                error: () => {
+                    if (waited || observed !== getDatabase()) scheduleCheck();
+                    else finish('ready');
                 },
-                // Let ordinary validation handle an inaccessible local database.
-                error: () => finish(waited ? 'cancelled' : 'ready'),
             });
         });
     }

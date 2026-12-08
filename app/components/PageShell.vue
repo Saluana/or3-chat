@@ -946,7 +946,11 @@ if (import.meta.client) {
 
 async function waitForLinkedRecord(kind: 'doc' | 'chat', id: string) {
     const scope = deepLinkScope.value;
-    return scope ? deepLinkGate.waitForCoverage(getDb(), scope, { kind, id }, scope.allowColdWait) : 'ready';
+    const binding = deepLinkScopeKey.value;
+    const path = route.path;
+    return scope ? deepLinkGate.waitForCoverage(getDb, scope, { kind, id }, scope.allowColdWait,
+        () => route.path === path && deepLinkScopeKey.value === binding &&
+            getActiveWorkspaceId() === scope.workspaceId) : 'ready';
 }
 
 let activeWorkspaceTabsScope = '';
