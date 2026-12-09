@@ -133,11 +133,18 @@ function forwardResize(payload: ResizePayload) {
     border-radius: 0 !important;
     background: var(--cds-field-01) !important;
     box-shadow: none;
-    outline: 2px solid transparent;
-    outline-offset: -2px;
-    transition:
-        background-color var(--cds-duration-fast-01) var(--cds-easing-standard-productive),
-        outline-color var(--cds-duration-fast-01) var(--cds-easing-standard-productive);
+    transition: background-color var(--cds-duration-fast-01) var(--cds-easing-standard-productive);
+}
+
+/* Drawn above the flush send button so the $focus border stays whole. */
+:deep(.carbon-chat-dropper.chat-input-main)::after {
+    content: '';
+    position: absolute;
+    inset: 0 0 -1px;
+    z-index: 2;
+    border: 2px solid transparent;
+    pointer-events: none;
+    transition: border-color var(--cds-duration-fast-01) var(--cds-easing-standard-productive);
 }
 
 :deep(.carbon-chat-dropper.chat-input-main:hover:not(:focus-within)) {
@@ -146,8 +153,11 @@ function forwardResize(payload: ResizePayload) {
 }
 
 :deep(.carbon-chat-dropper.chat-input-main:focus-within) {
-    outline-color: var(--cds-focus);
     box-shadow: none;
+}
+
+:deep(.carbon-chat-dropper.chat-input-main:focus-within)::after {
+    border-color: var(--cds-focus);
 }
 
 /* ── Inner spacing ── */

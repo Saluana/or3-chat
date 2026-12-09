@@ -1,4 +1,5 @@
 import type { IconRegistry } from './icon-registry';
+import { lucideAliases } from './lucide-aliases';
 import { prepareThemeEntry } from './prepare-theme';
 import { RuntimeResolver } from './runtime-resolver';
 import { ensureThemeLoaded, type ThemeLoadState } from './theme-loader';
@@ -37,7 +38,12 @@ export function createThemeRuntimeRegistry(
         onPrepared?.(entry);
         themes.set(name, compiledTheme);
         if (compiledTheme.icons) icons.registerTheme(name, compiledTheme.icons);
-        appConfigOverrides.set(name, appConfig);
+        // A theme's own app.config aliases win over the Lucide table.
+        const icon = appConfig?.icon as { aliases?: Record<string, string> } | undefined;
+        appConfigOverrides.set(name, {
+            ...appConfig,
+            icon: { ...icon, aliases: { ...lucideAliases(icons, name), ...icon?.aliases } },
+        });
         resolvers.set(name, new RuntimeResolver(compiledTheme));
     }
 

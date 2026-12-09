@@ -68,4 +68,14 @@ function onResizeKeydown(e: KeyboardEvent) {
 .pane-resize-handle:focus-within {
     z-index: 110;
 }
+
+@layer utilities {
+    html:is([data-theme='carbon'], [data-theme='material']) .pane-swap-button:hover {
+        background: linear-gradient(var(--md-surface-hover), var(--md-surface-hover)) var(--md-surface) !important;
+    }
+
+    html:is([data-theme='carbon'], [data-theme='material']) .pane-swap-button:active {
+        background: linear-gradient(var(--md-surface-active), var(--md-surface-active)) var(--md-surface) !important;
+    }
+}
 </style>

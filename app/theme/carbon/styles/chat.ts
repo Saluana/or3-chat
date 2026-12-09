@@ -12,10 +12,9 @@ export const chatOverrides = {
         class: 'flex items-center justify-center border-0',
     },
     'button#chat.scroll-to-bottom': {
-        trailing: true,
         // Carbon secondary icon button floating over the thread.
-        class: 'text-[12px] bg-[var(--cds-button-secondary)] text-[var(--cds-text-on-color)] hover:bg-[var(--cds-button-secondary-hover)] active:bg-[var(--cds-button-secondary-active)] shadow-none rounded-none! size-10 p-0 flex items-center justify-center',
-        label: 'Scroll to bottom',
+        class: 'text-[12px] bg-[var(--cds-button-secondary)] text-[var(--cds-text-on-color)] hover:bg-[var(--cds-button-secondary-hover)] active:bg-[var(--cds-button-secondary-active)] shadow-none rounded-none! size-10 p-0! flex items-center justify-center',
+        'aria-label': 'Scroll to bottom',
     },
     // Message action buttons: subtle gray icons
     // Disabled actions (retry/branch/edit while a reply streams) dim and take no hover
@@ -65,21 +64,14 @@ export const chatOverrides = {
             label: 'text-[14px]! max-md:text-[16px]!',
         },
     },
-    // Full-width rows are rounded by their group; the header's icon buttons keep the theme radius.
-    'button.settings#settings.header-action': {
-        class: 'rounded-[var(--md-border-radius-small,var(--md-border-radius))]',
-    },
-    'button.settings#settings.close': {
-        class: 'rounded-[var(--md-border-radius-small,var(--md-border-radius))]',
-    },
     'modal#dashboard.shell': {
         ui: {
             body: 'p-0!',
         },
     },
     'div#message.user-container': {
-        // Carbon for AI "sent" bubble: $chat-bubble-user, squared top-end corner.
-        class: 'px-4! py-3! bg-[var(--cds-chat-bubble-user)] rounded-[8px_0_8px_8px]!',
+        // Carbon sent-message surface.
+        class: 'px-4! py-3! bg-[var(--cds-chat-bubble-user)] rounded-none!',
     },
 };
 

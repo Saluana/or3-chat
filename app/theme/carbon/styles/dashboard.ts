@@ -22,6 +22,10 @@ export const dashboardOverrides = {
                 'z-[30] ring-0! border-0! rounded-none! bg-[var(--cds-layer-01)] shadow-[0_2px_6px_var(--cds-shadow)] text-[14px]!',
         },
     },
+    // The page pins this label to the body colour; keep it a tertiary button.
+    'button#dashboard.workspace.export': {
+        class: 'text-[color:var(--cds-button-tertiary)]!',
+    },
     'button#images.gallery.download': {
         class: galleryButtons,
     },
@@ -37,7 +41,8 @@ export const dashboardStyles = selectorStyles({
         backgroundColor: 'var(--cds-layer-01)',
         borderRight: '0',
     },
-    '.dashboard-page-scroll': {
+    // The page, header included, sits on $background beside the side nav.
+    ':is(.dashboard-main, .dashboard-page-scroll)': {
         backgroundColor: 'var(--cds-background) !important',
     },
     '.dashboard-plugin-icon-button': {

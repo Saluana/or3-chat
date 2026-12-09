@@ -1,5 +1,7 @@
-import { defineComponent, h, onBeforeUnmount, ref, watch } from 'vue';
-import { CodeBlock } from 'streamdown-vue';
+import { defineComponent, h, onBeforeUnmount, ref, watch, type VNode } from 'vue';
+import { CodeBlock, CopyButton, DownloadButton } from 'streamdown-vue';
+import AppIcon from '~/components/ui/AppIcon.vue';
+import type { IconToken } from '~/config/icon-tokens';
 import { createHighlightWorkerPool, type HighlightInput } from './highlight-worker-pool';
 import { useCachedViewActivity } from '~/composables/core/useCachedViewActivity';
 
@@ -10,6 +12,26 @@ const pool = createHighlightWorkerPool(() => new Worker(
     { type: 'module' },
 ));
 if (import.meta.hot) import.meta.hot.dispose(() => pool.dispose());
+
+/** The library's button with its Lucide glyph swapped for the theme's icon. */
+function themedAction(button: typeof CopyButton | typeof DownloadButton, icons: Record<string, IconToken>) {
+    return defineComponent({
+        extends: button,
+        setup(props, context) {
+            const render = button.setup!(props as never, context as never) as () => VNode;
+            return () => {
+                const vnode = render();
+                const [, label] = vnode.children as [VNode, VNode];
+                return h('button', vnode.props, [
+                    h(AppIcon, { iconToken: icons[label.children as string], class: 'h-4 w-4' }),
+                    label,
+                ]);
+            };
+        },
+    });
+}
+const ThemedCopyButton = themedAction(CopyButton, { Copy: 'ui.copy', Copied: 'ui.check' });
+const ThemedDownloadButton = themedAction(DownloadButton, { Download: 'ui.download' });
 
 export const WorkerCodeBlock = defineComponent({
     name: 'WorkerCodeBlock',
@@ -61,6 +83,15 @@ export const WorkerCodeBlock = defineComponent({
             code: props.code.replace(/\r?\n$/, ''),
             key: renderKey.value,
             highlight,
-        }, slots);
+            hideCopy: true,
+            hideDownload: true,
+        }, {
+            ...slots,
+            actions: () => [
+                slots.actions?.(),
+                props.hideDownload ? null : h(ThemedDownloadButton, { floating: false, 'data-streamdown': 'download-button' }),
+                props.hideCopy ? null : h(ThemedCopyButton, { floating: false, 'data-streamdown': 'copy-button' }),
+            ],
+        });
     },
 });

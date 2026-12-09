@@ -10,6 +10,12 @@ const SidebarPopoverButtonConfig = {
     },
 };
 
+// Danger menu item: plain at rest, $button-danger-primary fill on hover and focus.
+const SidebarPopoverDangerConfig = {
+    ...SidebarPopoverButtonConfig,
+    class: 'justify-start font-normal !normal-case border-0 rounded-none! min-h-[40px] text-[var(--cds-text-secondary)]! hover:text-[var(--cds-text-on-color)]! hover:bg-[var(--cds-button-danger-primary)]! focus-visible:text-[var(--cds-text-on-color)]! focus-visible:bg-[var(--cds-button-danger-primary)]! max-md:min-h-[48px]! max-md:text-[16px]!',
+};
+
 // Carbon UI shell side-nav rail: full-width 48px items with 20px icons.
 // Hover is $background-hover; the current page adds $background-selected and
 // Carbon's 3px $border-interactive marker on the leading edge.
@@ -23,6 +29,13 @@ const SidebarRailButtonConfig = {
 };
 const RailSelectedClass =
     "bg-[var(--cds-background-selected)]! hover:bg-[var(--cds-background-selected-hover)]! text-[var(--cds-icon-primary)]! before:content-[''] before:absolute before:inset-y-0 before:start-0 before:w-[3px] before:bg-[var(--cds-border-interactive)]";
+
+const SidebarPageBackConfig = {
+    class: 'rounded-none! bg-transparent! text-[var(--cds-text-primary)]! hover:bg-[var(--cds-background-hover)]! active:bg-[var(--cds-background-active)]!',
+};
+const SidebarPageCreateConfig = {
+    class: 'rounded-none! bg-transparent! text-[var(--cds-link-primary)]! hover:bg-[var(--cds-background-hover)]! active:bg-[var(--cds-background-active)]!',
+};
 
 export const sidebarOverrides = {
     'div#sidebar.header:collapsed': {
@@ -66,14 +79,12 @@ export const sidebarOverrides = {
         class: `${RailButtonClass} w-[48px]! bg-[var(--cds-button-primary)]! text-[var(--cds-icon-on-color)]! hover:bg-[var(--cds-button-primary-hover)]! active:bg-[var(--cds-button-primary-active)]! focus-visible:shadow-[inset_0_0_0_1px_var(--cds-focus),inset_0_0_0_3px_var(--cds-focus-inset)]!`,
     },
 
-    // Chats page header actions: Carbon ghost buttons (transparent at rest,
-    // $background-hover on hover). "New chat" uses $link-primary text.
-    'button#sidebar.chats-home': {
-        class: 'rounded-none! bg-transparent! text-[var(--cds-text-primary)]! hover:bg-[var(--cds-background-hover)]! active:bg-[var(--cds-background-active)]!',
-    },
-    'button#sidebar.chats-new-chat': {
-        class: 'rounded-none! bg-transparent! text-[var(--cds-link-primary)]! hover:bg-[var(--cds-background-hover)]! active:bg-[var(--cds-background-active)]!',
-    },
+    // List page headers: "Home" is a ghost button, "New …" its $link-primary twin.
+    'button#sidebar.chats-home': SidebarPageBackConfig,
+    'button#sidebar.documents-home': SidebarPageBackConfig,
+    'button#sidebar.chats-new-chat': SidebarPageCreateConfig,
+    'button#sidebar.documents-new-document': SidebarPageCreateConfig,
+    'button#sidebar.projects-new-project': SidebarPageCreateConfig,
 
     // Carbon overflow-menu trigger: $icon-secondary, $layer-hover fill, open state selected.
     'button#sidebar.unified-item.trigger': {
@@ -81,14 +92,14 @@ export const sidebarOverrides = {
     },
     'button#sidebar.thread-rename': SidebarPopoverButtonConfig,
     'button#sidebar.thread-add-to-project': SidebarPopoverButtonConfig,
-    'button#sidebar.thread-delete': SidebarPopoverButtonConfig,
+    'button#sidebar.thread-delete': SidebarPopoverDangerConfig,
     'button#sidebar.thread-extra-action': SidebarPopoverButtonConfig,
     'button#sidebar.document-rename': SidebarPopoverButtonConfig,
     'button#sidebar.document-add-to-project': SidebarPopoverButtonConfig,
-    'button#sidebar.document-delete': SidebarPopoverButtonConfig,
+    'button#sidebar.document-delete': SidebarPopoverDangerConfig,
     'button#sidebar.document-extra-action': SidebarPopoverButtonConfig,
     'button#sidebar.project-rename': SidebarPopoverButtonConfig,
-    'button#sidebar.project-delete': SidebarPopoverButtonConfig,
+    'button#sidebar.project-delete': SidebarPopoverDangerConfig,
     'button#sidebar.project-extra-action': SidebarPopoverButtonConfig,
 
     /* --- Bottom nav buttons: clean, borderless --- */
@@ -276,30 +287,18 @@ export const sidebarCssSelectors = selectorStyles({
     '.bottomnav-root': {
         width: '100% !important',
         borderTop: '1px solid var(--cds-border-subtle-00)',
-        paddingBottom: 'env(safe-area-inset-bottom)',
-        paddingTop: '0',
+        padding: '0 0 env(safe-area-inset-bottom) !important',
         gap: '0 !important',
     },
-    // A full-width $border-subtle rule under "+" separates creating from navigating.
     '#nav-pages-section': {
         borderTop: 'none',
         alignItems: 'stretch',
-        position: 'relative',
-        paddingTop: '9px',
-    },
-    '#nav-pages-section::before': {
-        content: '""',
-        position: 'absolute',
-        top: '0',
-        left: '0',
-        right: '0',
-        height: '1px',
-        background: 'var(--cds-border-subtle-00)',
+        paddingTop: '0',
     },
     '#nav-top-section': {
         alignItems: 'stretch',
-        paddingLeft: '0',
-        paddingRight: '0',
+        // "+" sits flush under the header band; 48px items stack without gaps.
+        padding: '0',
         width: '100%',
         scrollbarWidth: 'none',
     },
@@ -307,29 +306,25 @@ export const sidebarCssSelectors = selectorStyles({
         paddingRight: '0',
         justifyContent: 'center',
     },
-    '.sb-empty-state button': {
-        fontSize: '12px',
-        whiteSpace: 'nowrap',
-        overflow: 'hidden',
-        textOverflow: 'ellipsis',
-    },
     '.bottomnav-root .sidebar-rail-caption': { display: 'none' },
     '.bottomnav-root .sb-bottom-border': { display: 'none' },
     '.bottomnav-root [data-connection-state]': {
         position: 'relative',
     },
     '.bottomnav-root .sidebar-connection-status-bar': { display: 'none' },
+    // Carbon badge indicator: an 8px dot on the icon's top-end corner.
     '.bottomnav-root [data-connection-state="connected"] .sidebar-connection-status-bar': {
         display: 'block',
         position: 'absolute',
-        right: '5px',
-        bottom: '5px',
-        width: '5px',
-        height: '5px',
+        insetInlineEnd: '10px',
+        top: '10px',
+        width: '8px',
+        height: '8px',
         borderRadius: '50%',
-        boxShadow: '0 0 0 2px var(--md-surface)',
     },
+    '#nav-collapsed-container > .sidebar-bottom-section': { width: '100%' },
     '#nav-footer-section': {
+        width: '100%',
         alignItems: 'stretch',
         paddingLeft: '0',
         paddingRight: '0',

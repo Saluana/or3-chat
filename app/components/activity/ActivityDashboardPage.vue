@@ -36,7 +36,7 @@
                     aria-hidden="true"
                 >
                     <UIcon
-                        name="lucide:mouse-pointer-click"
+                        :name="iconActivity"
                         class="size-6 text-[var(--md-on-surface-variant)]"
                     />
                 </span>
@@ -56,7 +56,7 @@
                         size="sm"
                         color="neutral"
                         variant="ghost"
-                        icon="lucide:arrow-left"
+                        :icon="iconBack"
                         @click="selectedRecordId = null"
                     >
                         All activity
@@ -75,11 +75,14 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import { useIcon } from '~/composables/useIcon';
 import ActivityDetailPane from './ActivityDetailPane.vue';
 import ActivityRunList from './ActivityRunList.vue';
 
 defineOptions({ name: 'or3-activity-dashboard-page' });
 
+const iconActivity = useIcon('sidebar.activity');
+const iconBack = useIcon('ui.arrow.left');
 const selectedRecordId = ref<string | null>(null);
 // With nothing listed the run list's own empty state spans the page; the
 // detail pane only appears once there is something to select.

@@ -66,7 +66,7 @@ const monogramFont = computed(() =>
 
 <template>
     <span
-        class="inline-flex items-center justify-center shrink-0 select-none"
+        class="model-logo inline-flex items-center justify-center shrink-0 select-none"
         :style="tileStyle"
         aria-hidden="true"
         :title="info.name"

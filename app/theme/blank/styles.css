@@ -344,6 +344,11 @@ html[data-theme="blank"] {
         border-width: 0;
     }
 
+    /* The popover follows this anchor as the row's action button fades. */
+    .sb-item-action-anchor {
+        translate: 0 -50% !important;
+    }
+
     .unified-sb-item .sb-btn-title {
         font-size: var(--blank-text-body);
         line-height: var(--blank-leading-body);

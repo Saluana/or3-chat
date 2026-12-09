@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useIcon } from '~/composables/useIcon';
 import { disclosureMotionDuration } from '~/utils/motion';
 import { downloadBlob } from '~/utils/download-blob';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
@@ -42,6 +43,12 @@ import type { WorkspaceFileAction } from '~/composables/files/useWorkspaceFileAc
 import { reportError } from '~/utils/errors';
 import { isCloudFileStorageEnabled, isCloudFileStorageConfigured } from '~/core/storage/file-policy';
 import type { StoredAttachment } from '~/components/chat/file-upload-utils';
+
+const chevronDownIcon = useIcon('ui.chevron.down');
+const chevronRightIcon = useIcon('ui.chevron.right');
+const backIcon = useIcon('ui.arrow.left');
+const newDocumentIcon = useIcon('sidebar.new_note');
+const newFolderIcon = useIcon('sidebar.new_folder');
 
 const pageElement = ref<HTMLElement | null>(null);
 const paneWidth = ref(0);
@@ -1419,7 +1426,7 @@ onBeforeUnmount(() => { resizeObserver?.disconnect(); disposed = true; generatio
                 <template #item-wrapper="{ item, level, expanded }">
                     <div v-explorer-drag="{ destination: item.id, label: item.path }" class="flex min-w-0 items-center" :style="{ paddingInlineStart: Math.min((level - 1) * 12, 48) + 'px' }">
                         <UButton v-if="item.children?.length" color="neutral" variant="ghost" size="workspace"
-                            :icon="expanded ? 'i-lucide-chevron-down' : 'i-lucide-chevron-right'"
+                            :icon="expanded ? chevronDownIcon : chevronRightIcon"
                             :aria-label="(expanded ? 'Collapse ' : 'Expand ') + item.label"
                             :aria-expanded="expanded" @click.stop="navigatorExpanded = expanded ? navigatorExpanded.filter(id => id !== item.id) : [...navigatorExpanded, item.id]" />
                         <UButton color="neutral" variant="ghost" size="workspace" class="min-w-0 flex-1 justify-start"
@@ -1433,14 +1440,14 @@ onBeforeUnmount(() => { resizeObserver?.disconnect(); disposed = true; generatio
             <header class="files-header" :data-trash="trash">
                 <div class="files-heading">
                     <UButton v-if="trash" class="files-back" size="workspace" color="neutral" variant="ghost" label="Files" aria-label="Back to files"
-                        icon="i-lucide-arrow-left" @click="setTrashView(false)" />
+                        :icon="backIcon" @click="setTrashView(false)" />
                     <h1 ref="filesHeading" tabindex="-1">{{ trash ? 'Trash' : 'Files' }}</h1>
                     <p v-if="!compact || trash">{{ trash ? 'Restore items to put them back where they were.' : 'Your documents and uploads, all in one place.' }}</p>
                 </div>
                 <div v-if="!trash" class="files-header-actions">
                     <template v-if="compact">
-                        <UButton size="workspace" aria-label="New document" icon="i-lucide-file-plus" color="neutral" variant="ghost" square :disabled="busy || readOnly" @click="newDocument" />
-                        <UButton v-if="activeExplorer" size="workspace" :aria-label="'New folder in ' + folderLabel" icon="i-lucide-folder-plus" color="neutral" variant="ghost" square :disabled="busy || readOnly" @click="openFolderDialog()" />
+                        <UButton size="workspace" aria-label="New document" :icon="newDocumentIcon" color="neutral" variant="ghost" square :disabled="busy || readOnly" @click="newDocument" />
+                        <UButton v-if="activeExplorer" size="workspace" :aria-label="'New folder in ' + folderLabel" :icon="newFolderIcon" color="neutral" variant="ghost" square :disabled="busy || readOnly" @click="openFolderDialog()" />
                         <UDropdownMenu :ui="menuUi" :content="{ align: 'end', sideOffset: 6 }" :items="[
                             { label: 'Trash', icon: icons.trash.value, onSelect: () => setTrashView(true) },
                             ...(hasPartialSelection ? [{ label: 'Select all results', onSelect: selectAll }] : []),

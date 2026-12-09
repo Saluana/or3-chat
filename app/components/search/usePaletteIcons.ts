@@ -1,6 +1,27 @@
 import { computed, type ComputedRef } from 'vue';
 import { useIcon } from '~/composables/useIcon';
+import type { IconToken } from '~/config/icon-tokens';
 import type { PaletteResult } from '~/core/search/command-palette/types';
+
+const COMMAND_ICON_TOKENS: Record<string, IconToken> = {
+    'new-chat': 'sidebar.new_chat',
+    'new-document': 'sidebar.new_note',
+    'new-project': 'sidebar.new_folder',
+    'new-system-prompt': 'chat.system_prompt.edit',
+    'open-system-prompts': 'chat.system_prompt',
+    'open-dashboard': 'dashboard.home',
+    'open-image-library': 'dashboard.images',
+    'open-theme-settings': 'dashboard.settings',
+    'open-ai-settings': 'chat.model.catalog',
+    'toggle-theme': 'shell.theme.dark',
+    'workspace-new-tab': 'shell.tab.new',
+    'workspace-close-tab': 'shell.tab.close',
+    'workspace-reopen-tab': 'ui.refresh',
+    'workspace-next-tab': 'ui.chevron.right',
+    'workspace-previous-tab': 'ui.chevron.left',
+    'workspace-new-split': 'shell.pane.add',
+    'workspace-close-split': 'shell.pane.close',
+};
 
 /**
  * Palette icons resolve through the icon-token registry so each theme can swap
@@ -21,6 +42,9 @@ export function usePaletteIcons(): {
     const setting = useIcon('palette.setting');
     const dashboard = useIcon('palette.dashboard');
     const fallbackIcon = useIcon('palette.result');
+    const commandIcons = Object.fromEntries(
+        Object.entries(COMMAND_ICON_TOKENS).map(([id, token]) => [id, useIcon(token)])
+    );
 
     const categoryIcons = computed<Record<string, string>>(() => ({
         command: command.value,
@@ -35,8 +59,11 @@ export function usePaletteIcons(): {
     }));
 
     function iconForResult(result: PaletteResult): string {
-        // Commands carry a per-command icon supplied by the host, so it wins.
-        if (result.categoryId === 'command' && result.icon) return result.icon;
+        // Built-in commands have theme tokens; other commands keep the icon they supply.
+        if (result.categoryId === 'command') {
+            const icon = commandIcons[result.recordId]?.value ?? result.icon;
+            if (icon) return icon;
+        }
         return (
             categoryIcons.value[result.categoryId] ??
             result.icon ??

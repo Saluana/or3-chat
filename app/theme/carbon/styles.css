@@ -62,11 +62,13 @@ html[data-theme="carbon"] {
     --cds-field-01: var(--md-surface-container-low);
     --cds-field-02: #ffffff;
     --cds-field-hover-01: var(--md-surface-hover);
+    --cds-field-hover-02: #e8e8e8;
 
     --cds-border-subtle-00: var(--md-border-color);
     --cds-border-subtle-01: var(--md-outline-variant);
     --cds-border-subtle-selected-01: #c6c6c6;
     --cds-border-strong-01: var(--md-outline);
+    --cds-border-strong-02: #8d8d8d;
     --cds-border-tile-01: #c6c6c6;
     --cds-border-inverse: #161616;
     --cds-border-interactive: #0f62fe;
@@ -84,6 +86,9 @@ html[data-theme="carbon"] {
     --cds-tag-color-gray: #161616;
     --cds-tag-background-blue: #d0e2ff;
     --cds-tag-color-blue: #0043ce;
+    /* Carbon ships no yellow tag; this is its Yellow 20 / Yellow 70 pair. */
+    --cds-tag-background-yellow: #fddc69;
+    --cds-tag-color-yellow: #684e00;
     --cds-text-error: #da1e28;
     --cds-text-inverse: var(--md-inverse-on-surface);
     --cds-text-on-color: #ffffff;
@@ -119,6 +124,7 @@ html[data-theme="carbon"] {
     --cds-button-primary-active: var(--md-primary-active);
     --cds-button-secondary: var(--md-secondary);
     --cds-button-secondary-hover: #474747;
+    --cds-modal-secondary-fill: #393939;
     --cds-button-secondary-active: #6f6f6f;
     --cds-button-tertiary: #0f62fe;
     --cds-button-tertiary-hover: #0050e6;
@@ -216,6 +222,28 @@ html[data-theme="carbon"] {
     --cds-code-02-line-height: 20px;
     --cds-code-letter-spacing: 0.32px;
 
+    /* Contextual layer tokens (Carbon's Layer component). Page level resolves
+       to set 01; `.cds--layer-two` below steps them up inside $layer-01. */
+    --cds-layer: var(--cds-layer-01);
+    --cds-layer-hover: var(--cds-layer-hover-01);
+    --cds-field: var(--cds-field-01);
+    --cds-field-hover: var(--cds-field-hover-01);
+    --cds-border-subtle: var(--cds-border-subtle-00);
+    --cds-border-strong: var(--cds-border-strong-01);
+
+    /* Status text must pass 4.5:1 on $background, so the host's success and
+       warning text roles use Green 60 and Yellow 60 (Green 40 / Yellow 30 dark). */
+    --md-extended-color-success-color: #198038;
+    --md-extended-color-warning-color: #8e6a00;
+
+    /* Carbon status glyphs (@carbon/icons), used as masks by the toast recipe. */
+    --cds-glyph-error: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2A13.914 13.914 0 0 0 2 16a13.914 13.914 0 0 0 14 14a13.914 13.914 0 0 0 14-14A13.914 13.914 0 0 0 16 2m5.445 21L9 10.556L10.556 9L23 21.445Z'/%3E%3C/svg%3E");
+    --cds-glyph-success: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2a14 14 0 1 0 14 14A14 14 0 0 0 16 2m-2 19.59l-5-5L10.59 15L14 18.41L21.41 11l1.596 1.586Z'/%3E%3C/svg%3E");
+    --cds-glyph-warning: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2C8.3 2 2 8.3 2 16s6.3 14 14 14s14-6.3 14-14S23.7 2 16 2m-1.1 6h2.2v11h-2.2zM16 25c-.8 0-1.5-.7-1.5-1.5S15.2 22 16 22s1.5.7 1.5 1.5S16.8 25 16 25'/%3E%3C/svg%3E");
+    --cds-glyph-info: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2a14 14 0 1 0 14 14A14 14 0 0 0 16 2m0 6a1.5 1.5 0 1 1-1.5 1.5A1.5 1.5 0 0 1 16 8m4 16.125h-8v-2.25h2.875v-5.75H13v-2.25h4.125v8H20Z'/%3E%3C/svg%3E");
+    /* Invalid-field glyph. A background image cannot read currentColor, so each mode names its fill ($support-error). */
+    --cds-invalid-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%23da1e28' d='M16 2C8.3 2 2 8.3 2 16s6.3 14 14 14s14-6.3 14-14S23.7 2 16 2m-1.1 6h2.2v11h-2.2zM16 25c-.8 0-1.5-.7-1.5-1.5S15.2 22 16 22s1.5.7 1.5 1.5S16.8 25 16 25'/%3E%3C/svg%3E");
+
     /* Nuxt UI surfaces follow Carbon layers. Text roles are authored in
        theme.ts (textMuted, textDimmed, ...) so Theme Studio can edit them. */
     --ui-radius: 0px;
@@ -245,6 +273,7 @@ html[data-theme="carbon"].dark {
     --cds-layer-selected-inverse: #f4f4f4;
 
     --cds-field-02: #393939;
+    --cds-field-hover-02: #474747;
 
     --cds-border-subtle-selected-01: #6f6f6f;
     --cds-border-tile-01: #525252;
@@ -261,6 +290,8 @@ html[data-theme="carbon"].dark {
     --cds-tag-color-gray: #f4f4f4;
     --cds-tag-background-blue: #0043ce;
     --cds-tag-color-blue: #d0e2ff;
+    --cds-tag-background-yellow: #684e00;
+    --cds-tag-color-yellow: #fddc69;
     --cds-text-error: #ff8389;
     --cds-text-on-color: #ffffff;
     --cds-text-on-color-disabled: rgba(255, 255, 255, 0.25);
@@ -284,6 +315,7 @@ html[data-theme="carbon"].dark {
     --cds-skeleton-element: #393939;
 
     --cds-button-secondary-hover: #5e5e5e;
+    --cds-modal-secondary-fill: #6f6f6f;
     --cds-button-secondary-active: #393939;
     --cds-button-tertiary: #ffffff;
     --cds-button-tertiary-hover: #f4f4f4;
@@ -306,6 +338,137 @@ html[data-theme="carbon"].dark {
     --cds-chat-avatar-bot: #8d8d8d;
     --cds-ai-aura-start: rgba(69, 137, 255, 0.1);
     --cds-ai-border-strong: #78a9ff;
+
+    --md-extended-color-success-color: #42be65;
+    --md-extended-color-warning-color: #f1c21b;
+    --cds-invalid-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%23fa4d56' d='M16 2C8.3 2 2 8.3 2 16s6.3 14 14 14s14-6.3 14-14S23.7 2 16 2m-1.1 6h2.2v11h-2.2zM16 25c-.8 0-1.5-.7-1.5-1.5S15.2 22 16 22s1.5.7 1.5 1.5S16.8 25 16 25'/%3E%3C/svg%3E");
+}
+
+/* ── Carbon layering ──
+ * A component on $layer-01 (modal, side panel, popover) uses the set-02 tokens,
+ * so fields and quiet buttons keep an edge against their surface. The recipes
+ * in theme.ts add `cds--layer-two` to those containers; surfaces that return to
+ * $background inside one reset to the page set. */
+html[data-theme="carbon"] .cds--layer-two {
+    --cds-layer: var(--cds-layer-02);
+    --cds-layer-hover: var(--cds-layer-hover-02);
+    --cds-field: var(--cds-field-02);
+    --cds-field-hover: var(--cds-field-hover-02);
+    --cds-border-subtle: var(--cds-border-subtle-01);
+    --cds-border-strong: var(--cds-border-strong-02);
+}
+
+html[data-theme="carbon"] :is(.dashboard-main, .dashboard-page-frame .section-card .cds--layer-two) {
+    --cds-layer: var(--cds-layer-01);
+    --cds-layer-hover: var(--cds-layer-hover-01);
+    --cds-field: var(--cds-field-01);
+    --cds-field-hover: var(--cds-field-hover-01);
+    --cds-border-subtle: var(--cds-border-subtle-00);
+    --cds-border-strong: var(--cds-border-strong-01);
+}
+
+/* ── Carbon modal slots ──
+ * AppModal fixes its padding, title weight and footer gaps with `!important`
+ * utilities, so the Carbon anatomy is written in the same layer. */
+@layer utilities {
+    html[data-theme='carbon'] .app-modal {
+        border: 0 !important;
+        border-radius: 0 !important;
+        box-shadow: none !important;
+    }
+
+    html[data-theme='carbon'] .cds--modal-header {
+        align-items: flex-start !important;
+        min-height: 48px !important;
+        padding: 16px 0 8px 16px !important;
+        border-bottom: 0 !important;
+    }
+
+    /* Body copy shares the header's 16px inset. Workspace modals stay full bleed. */
+    html[data-theme='carbon'] .app-modal > [data-slot='body'][class~='px-6!'] {
+        padding: 8px 16px 32px !important;
+    }
+
+    html[data-theme='carbon'] .cds--modal-title {
+        font-weight: 400 !important;
+    }
+
+    html[data-theme='carbon'] .cds--modal-close {
+        width: 48px !important;
+        min-width: 48px !important;
+        height: 48px !important;
+        min-height: 48px !important;
+        margin-top: -16px !important;
+    }
+
+    html[data-theme='carbon'] .cds--modal-close:hover {
+        background: var(--cds-layer-hover-01) !important;
+    }
+
+    /* A footer made only of buttons is Carbon's: 64px, full bleed, equal
+       shares, secondary actions filled gray and the primary one last. */
+    html[data-theme='carbon'] .cds--modal-footer:not(:has(> :not(button))) {
+        flex-wrap: nowrap;
+        justify-content: flex-end !important;
+        gap: 0 !important;
+        padding: 0 0 var(--dialog-safe-area-bottom, 0) !important;
+    }
+
+    html[data-theme='carbon'] .cds--modal-footer:not(:has(> :not(button))) > button {
+        flex: 0 1 50%;
+        align-items: flex-start !important;
+        justify-content: flex-start !important;
+        height: 64px !important;
+        min-height: 64px !important;
+        max-width: none !important;
+        padding: 16px !important;
+        line-height: 18px !important;
+        text-align: start;
+    }
+
+    html[data-theme='carbon'] .cds--modal-footer:not(:has(> :not(button))) > button:not(:last-child, :disabled, [aria-disabled='true']) {
+        border: 0 !important;
+        box-shadow: inset -1px 0 0 var(--cds-button-separator) !important;
+        background: var(--cds-modal-secondary-fill) !important;
+        color: var(--cds-text-on-color) !important;
+
+        &:hover {
+            background: var(--cds-button-secondary-hover) !important;
+        }
+
+        &:active {
+            background: var(--cds-button-secondary-active) !important;
+        }
+    }
+}
+
+/* Toast status icon, for callers that pass none. */
+html[data-theme='carbon'] .cds--toast:not(:has(> [data-slot='icon'], > [data-slot='avatar']))::before {
+    content: '';
+    flex: none;
+    width: 20px;
+    height: 20px;
+    background: var(--cds-support-info);
+    mask: var(--cds-glyph-info) center / contain no-repeat;
+}
+
+html[data-theme='carbon'] .cds--toast.cds--toast-success::before {
+    background: var(--cds-support-success) !important;
+    mask-image: var(--cds-glyph-success) !important;
+}
+
+html[data-theme='carbon'] .cds--toast.cds--toast-warning::before {
+    background: var(--cds-support-warning) !important;
+    mask-image: var(--cds-glyph-warning) !important;
+}
+
+html[data-theme='carbon'] .cds--toast.cds--toast-error::before {
+    background: var(--cds-support-error) !important;
+    mask-image: var(--cds-glyph-error) !important;
+}
+
+html[data-theme='carbon'] .cds--toast:is(.cds--toast-neutral, .cds--toast-secondary)::before {
+    background: var(--cds-icon-primary) !important;
 }
 
 html[data-theme="carbon"] {
@@ -333,6 +496,9 @@ html[data-theme="carbon"] {
     --carbon-radius-xs: 0px;
     --carbon-radius-xl: 0px;
     --carbon-control-rail: 48px;
+    /* Shared action menus (action-menu.css): Carbon md menu row, 16px icons. */
+    --app-menu-row-height: 40px;
+    --app-menu-icon-size: 16px;
     /* The composer draws its own fade (.chat-input-wrapper::before), so the
        message list skips core's phone fade (see themes/styling.md hooks). */
     --app-chat-list-mask: none;
@@ -647,6 +813,12 @@ html[data-theme="carbon"] {
         height: calc(var(--app-control-height-medium, 36px) - 2px);
     }
 
+    .project-group-container,
+    .project-root-toggle,
+    .project-child-toggle {
+        border-radius: 0 !important;
+    }
+
     .project-root-toggle,
     .project-child-toggle {
         height: 100%;
@@ -745,17 +917,18 @@ html[data-theme="carbon"] {
         line-height: var(--carbon-leading-body);
     }
 
-    /* Section actions such as "+ New" stay quiet until hovered. */
+    /* Section actions such as "+ New": a quiet $link-primary label. */
     .sb-group-header-action {
-        color: var(--md-on-surface-variant);
+        border-radius: 0;
+        color: var(--cds-link-primary);
         font-size: var(--carbon-text-caption);
-        font-weight: var(--carbon-weight-medium);
+        font-weight: 400;
         line-height: var(--carbon-leading-caption);
     }
 
     .sb-group-header-action:is(:hover, :focus-visible) {
-        color: var(--md-on-surface);
-        background: var(--md-surface-hover);
+        color: var(--cds-link-primary-hover);
+        background: var(--cds-background-hover);
     }
 
     /* Center family disclosures in the same column as chat/document icons. */
@@ -852,6 +1025,11 @@ html[data-theme="carbon"] {
     /* Expanded: $border-subtle edge against main content */
     #sidebar-container-outer:has(#top-header[data-sidebar-state='expanded']) {
         border-right: 1px solid var(--cds-border-subtle-01) !important;
+        border-image: linear-gradient(
+            to bottom,
+            var(--cds-shell-header-border) var(--or3-workspace-chrome-size),
+            var(--cds-border-subtle-01) var(--or3-workspace-chrome-size)
+        ) 1;
         box-sizing: border-box;
     }
 
@@ -867,9 +1045,14 @@ html[data-theme="carbon"] {
             color-mix(in srgb, var(--md-border-color) 70%, transparent) !important;
     }
 
-    /* Rail buttons sit 8px apart (48px pitch); this replaces the space-y-2 margins. */
+    /* Carbon side-nav rail: 48px items stack without gaps; this replaces the space-y-2 margins. */
     :is(#nav-top-section, #nav-pages-section, .profile-navigation-group, #nav-footer-section) {
-        row-gap: 8px;
+        row-gap: 0;
+    }
+
+    /* Wrappers around the footer triggers span the rail, so each button is a full 48px target. */
+    #nav-footer-section .rail-item > * {
+        width: 100%;
     }
 
     :is(#nav-top-section, #nav-pages-section, .profile-navigation-group, #nav-footer-section) > * {
@@ -931,15 +1114,18 @@ html[data-theme="carbon"] {
         margin-bottom: 16px;
     }
 
-    /* Carbon for AI "sent" bubble: $chat-bubble-user, 8px radius with the
-       top-end corner squared toward the sender. */
+    /* Sent messages retain a distinct surface on the chat canvas. */
     .cm-user {
         background: var(--cds-chat-bubble-user) !important;
         color: var(--cds-text-primary) !important;
-        border-radius: 8px 0 8px 8px !important;
+        border-radius: 0 !important;
         border: none !important;
         box-shadow: none !important;
         padding: 12px 16px !important;
+    }
+
+    .cm-user .attachments-bar {
+        --md-border-radius-small: 0px;
     }
 
     /* Room for the action row that hangs below the bubble. */
@@ -953,8 +1139,10 @@ html[data-theme="carbon"] {
     }
 
     /* ── Assistant messages: no background ── */
-    .cm-assistant {
+    .cm-assistant.chat-assistant-surface {
         background: transparent !important;
+        border-radius: 0 !important;
+        backdrop-filter: none;
         border: none !important;
         box-shadow: none !important;
     }
@@ -969,7 +1157,7 @@ html[data-theme="carbon"] {
        styles still give each a 44px-tall hit region. */
     .cm-actions {
         --carbon-action-w: 32px;
-        --carbon-reply-inset: 4px;
+        --carbon-reply-inset: var(--carbon-thread-inset, 4px);
         position: static;
         transform: none;
         width: auto;
@@ -980,11 +1168,6 @@ html[data-theme="carbon"] {
         align-items: center;
     }
 
-    @media (min-width: 40rem) {
-        .cm-actions {
-            --carbon-reply-inset: 20px;
-        }
-    }
 
     .cm-actions.cm-actions-user {
         position: absolute;
@@ -1296,15 +1479,14 @@ html[data-theme="carbon"] {
 }
 
 /*
- * Message actions are loose icons, not a joined group: each keeps its own
- * radius and width. Blank's joined-button variant squares the inner corners,
+ * Message actions have independent square hit areas. Blank's joined-button variant squares the inner corners,
  * and the shared message styles set 44px-wide buttons on touch, both with
  * `!important` utilities, which an `!important` rule only beats from an earlier
  * layer.
  */
 @layer components {
     html[data-theme="carbon"] .cm-action-group > * {
-        border-radius: var(--md-border-radius-small) !important;
+        border-radius: 0 !important;
         width: var(--carbon-action-w) !important;
         min-width: var(--carbon-action-w) !important;
     }
@@ -1381,12 +1563,12 @@ html[data-theme='carbon'].dark {
     --md-surface-dim: #171717;
     --md-surface-bright: #2f2f2f;
 
-    /* Match the tab menu's charcoal surface. Target the popover frame too:
+    /* Carbon menus are $layer-01. Target the popover frame too:
        its inherited dark:bg-black otherwise shows behind the action list. */
     .or3-action-menu,
     .connections-panel,
     [data-slot='content']:has(> :is(.or3-action-menu, .connections-panel)) {
-        background-color: var(--md-surface) !important;
+        background-color: var(--cds-layer-01) !important;
     }
 
     /* Dark elevation (Carbon's 80% $shadow) is authored in theme.ts. */
@@ -2629,51 +2811,6 @@ html[data-theme='carbon'] .chat-empty-action-icon {
 }
 html[data-theme='carbon'] .chat-empty-action-chevron { color: var(--cds-icon-interactive); }
 
-/* Feather the decoration into the pane without baking a matte into the art. */
-html[data-theme='carbon'] .chat-empty-background {
-    -webkit-mask-image: radial-gradient(ellipse at 50% 46%, #000 38%, rgb(0 0 0 / 0.9) 58%, rgb(0 0 0 / 0.45) 78%, transparent 100%);
-    mask-image: radial-gradient(ellipse at 50% 46%, #000 38%, rgb(0 0 0 / 0.9) 58%, rgb(0 0 0 / 0.45) 78%, transparent 100%);
-}
-html[data-theme='carbon'] .chat-empty-hero {
-    -webkit-mask-image: linear-gradient(to bottom, #000 78%, rgb(0 0 0 / 0.85) 88%, transparent 100%);
-    mask-image: linear-gradient(to bottom, #000 78%, rgb(0 0 0 / 0.85) 88%, transparent 100%);
-}
-
-/* Dark clouds recede into the charcoal surface; keep the face and bubble crisp. */
-html[data-theme='carbon'].dark .chat-empty-hero {
-    -webkit-mask-image: linear-gradient(to bottom, #000 67%, rgb(0 0 0 / 0.75) 77%, rgb(0 0 0 / 0.18) 88%, transparent 98%), radial-gradient(ellipse 24% 18% at 56% 70%, #000 55%, transparent 100%);
-    mask-image: linear-gradient(to bottom, #000 67%, rgb(0 0 0 / 0.75) 77%, rgb(0 0 0 / 0.18) 88%, transparent 98%), radial-gradient(ellipse 24% 18% at 56% 70%, #000 55%, transparent 100%);
-}
-
-/*
- * Narrow empty panes share the phone layout, including desktop splits.
- * Keep the bird above readable rows and the composer at the bottom.
- */
-@media (max-width: 767px) {
-    /*
-     * A portrait pane already crops the art to its middle, so keep its edges
-     * and skip most of the haze at its top: the blue sky starts under the
-     * header. The media component writes size/position inline.
-     */
-    html[data-theme='carbon'] .chat-empty-background {
-        background-size: auto 122% !important;
-        background-position: center 66% !important;
-        -webkit-mask-image: none;
-        mask-image: none;
-    }
-    /*
-     * The dark cloud art is already translucent; dimming it again left the
-     * hero's clouds sitting alone like rocks. Show it at full strength over a
-     * faint moonlit glow so the bird rests in a cloud bank, as in light mode.
-     */
-    html[data-theme='carbon'].dark .chat-container--empty {
-        background-image: radial-gradient(ellipse 85% 40% at 50% 26%, rgb(120 150 200 / 0.26), transparent 75%);
-    }
-    html[data-theme='carbon'].dark .chat-empty-background {
-        background-color: transparent !important;
-        opacity: 1 !important;
-    }
-}
 @container chat-pane (width < 900px) and (height > 420px) {
     html[data-theme='carbon'] .chat-container--empty .chat-input-wrapper {
         justify-content: flex-start;
@@ -2718,7 +2855,7 @@ html[data-theme='carbon'].dark .chat-empty-hero {
         grid-auto-rows: 1fr;
         /* Carbon tiles stack with a 1px gutter, no frame around the group. */
         gap: 1px;
-        margin-top: 0;
+        margin-top: 24px;
         padding: 0;
         border: 0;
         border-radius: 0;
@@ -2797,23 +2934,14 @@ html[data-theme='carbon'].dark .chat-empty-hero {
     html[data-theme='carbon'] .chat-empty-state[data-layout='cards'] .chat-empty-hero {
         height: clamp(72px, 18cqh, 110px);
     }
-    html[data-theme='carbon'] .chat-empty-state[data-layout='cards'] .chat-empty-actions {
-        gap: 6px;
-        padding: 8px;
-        border-radius: calc(var(--md-border-radius-large) + 8px);
-    }
     html[data-theme='carbon'] .chat-empty-state[data-layout='cards'] .chat-empty-action {
         gap: 10px;
     }
     @layer utilities {
         html[data-theme='carbon'] .chat-empty-state[data-layout='cards'] .chat-empty-action {
             min-height: 60px !important;
-            padding: 8px 14px 8px 10px !important;
+            padding: 8px 16px !important;
         }
-    }
-    html[data-theme='carbon'] .chat-empty-state[data-layout='cards'] .chat-empty-action-icon {
-        flex-basis: 38px;
-        height: 38px;
     }
 }
 /* Short panes keep all three actions while giving the composer room. */
@@ -2822,10 +2950,6 @@ html[data-theme='carbon'].dark .chat-empty-hero {
         html[data-theme='carbon'] .chat-empty-state[data-layout='cards'] .chat-empty-action {
             min-height: 48px !important;
         }
-    }
-    html[data-theme='carbon'] .chat-empty-state[data-layout='cards'] .chat-empty-action-icon {
-        flex-basis: 32px;
-        height: 32px;
     }
     html[data-theme='carbon'] .chat-empty-state[data-layout='cards'] .chat-empty-action-description {
         display: none;
@@ -3178,9 +3302,9 @@ html[data-theme='carbon'] {
    Sections sit directly on the modal surface and are divided by a hairline, so
    the controls inside them (selects, fields, quick-action rows) are the only
    boxes. */
-/* Document AI composer sits like the chat composer: 688px wide, 28px up. */
+/* Document AI composer sits like the chat composer: 704px wide, 28px up. */
 html[data-theme='carbon'] .ai-composer-dock {
-    max-width: 688px;
+    max-width: 704px;
     bottom: 28px;
     margin-bottom: 28px;
 }
@@ -3443,8 +3567,6 @@ html[data-theme='carbon'] {
 
     .workspace-chrome {
         --or3-workspace-chrome-bg: var(--cds-shell-header-background);
-        --or3-tab-radius: 0px;
-        --or3-tab-close-radius: 0px;
         --or3-tab-shadow: none;
         --or3-tab-shadow-active: inset 0 2px 0 var(--cds-border-interactive);
         --or3-tab-shadow-hover: none;
@@ -3460,6 +3582,25 @@ html[data-theme='carbon'] {
         border-bottom: 1px solid var(--cds-shell-header-border) !important;
         -webkit-backdrop-filter: none !important;
         backdrop-filter: none !important;
+    }
+
+    .workspace-chrome:not(.workspace-chrome--mobile) {
+        border-bottom: 0 !important;
+    }
+
+    .workspace-chrome:not(.workspace-chrome--mobile)::after {
+        content: '';
+        position: absolute;
+        inset: auto 0 0;
+        height: 1px;
+        z-index: 1;
+        background: var(--cds-shell-header-border);
+        pointer-events: none;
+    }
+
+    .workspace-chrome .workspace-tab-bar-shell {
+        --or3-tab-radius: 0px;
+        --or3-tab-close-radius: 0px;
     }
 
     .workspace-chrome .workspace-tab-bar-shell,
@@ -3631,8 +3772,19 @@ html[data-theme='carbon'] {
         box-shadow: inset 0 2px 0 var(--cds-border-interactive);
     }
 
-    /* Sidebar empty state: Carbon tertiary buttons, square, label left. */
-    .sb-empty-state button {
+    /* Sidebar empty states: a bare $icon-secondary glyph over a primary button,
+       with tertiary buttons for any further action. */
+    .sidebar-empty-icon {
+        width: 32px;
+        height: 32px;
+        border-radius: 0;
+        background: transparent;
+        color: var(--cds-icon-secondary);
+    }
+
+    .sidebar-empty-icon .iconify { width: 32px; height: 32px; }
+
+    .sidebar-empty-state button {
         justify-content: flex-start !important;
         min-height: 40px;
         padding-inline: 15px !important;
@@ -3645,22 +3797,22 @@ html[data-theme='carbon'] {
         letter-spacing: 0.16px;
     }
 
-    .sb-empty-state button:hover {
+    .sidebar-empty-state button:hover {
         background: var(--cds-button-tertiary-hover) !important;
         color: var(--cds-text-inverse) !important;
     }
 
-    .sb-empty-state button:active {
+    .sidebar-empty-state button:active {
         background: var(--cds-button-tertiary-active) !important;
     }
 
-    .sb-empty-state button:first-of-type {
+    .sidebar-empty-state button:first-of-type {
         border-color: transparent !important;
         background: var(--cds-button-primary) !important;
         color: var(--cds-text-on-color) !important;
     }
 
-    .sb-empty-state button:first-of-type:hover {
+    .sidebar-empty-state button:first-of-type:hover {
         background: var(--cds-button-primary-hover) !important;
     }
 }
@@ -3740,6 +3892,11 @@ html[data-theme='carbon'] {
     html[data-theme='carbon'] .animate-pulse::before,
     html[data-theme='carbon'] .animate-spin {
         animation: none !important;
+    }
+
+    /* Without the sweep, the static fill is $skeleton-background alone. */
+    html[data-theme='carbon'] .animate-pulse::before {
+        display: none;
     }
 }
 
@@ -3851,9 +4008,8 @@ html[data-theme='carbon'] {
         color: var(--cds-text-secondary);
     }
 
-    .sb-group-header-action {
+    .sb-group-header > button {
         border-radius: 0 !important;
-        color: var(--cds-link-primary) !important;
     }
 
     /* Scrollbars: thin $border-strong thumbs on transparent tracks. */
@@ -3953,10 +4109,22 @@ html[data-theme='carbon'] {
         text-decoration: underline;
     }
 
-    .dashboard-close-button,
-    .dashboard-close-button--compact {
+    /* Modal close: a 48px square flush in the panel's corner. */
+    .dashboard-close-button {
+        position: absolute;
+        z-index: 2;
+        inset-block-start: 0;
+        inset-inline-end: 0;
+        width: 48px !important;
+        height: 48px !important;
+        margin: 0 !important;
+        justify-content: center;
         border-radius: 0 !important;
     }
+
+    .dashboard-header-text { padding-inline-end: 32px; }
+    .profile-effect-row { align-items: center; }
+    .dashboard-list-group > .dashboard-list-heading { padding-inline: 0; }
 
     /* Settings landing: Carbon clickable tiles stacked with 1px gutters. */
     .dashboard-list {
@@ -4219,4 +4387,814 @@ html[data-theme='carbon'] .chat-scroll-to-bottom-backdrop {
     background: transparent;
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
+}
+
+/* Dashboard surfaces and the standalone image library share Carbon's square corners. */
+html[data-theme='carbon'] :is(.app-modal:has(#dashboard-shell), .image-library-page, .webhook-dialog) {
+    --md-border-radius-small: 0px;
+    --md-border-radius: 0px;
+    --md-border-radius-large: 0px;
+}
+
+html[data-theme='carbon'] .webhook-dialog {
+    fieldset > [data-slot='root']:has(input) {
+        width: 100%;
+    }
+
+    .webhook-event-list {
+        padding: 0;
+    }
+
+    .webhook-event-list > label {
+        margin: 0;
+        border-width: 0;
+        border-bottom: 1px solid var(--cds-border-subtle-01);
+    }
+
+    .webhook-event-list > label:last-child {
+        border-bottom: 0;
+    }
+}
+
+/* ── Overlay interiors ──
+ * Menus, the command palette and the chat settings panel compose their rows
+ * from plain markup, so their Carbon anatomy lives here. */
+
+/* Menu rows run edge to edge with 16px insets; no padding or gap around them. */
+html[data-theme='carbon'] .or3-action-menu {
+    gap: 0;
+    padding: 0;
+}
+
+html[data-theme='carbon'] .workspace-new-tab-menu {
+    border-radius: 0 !important;
+}
+
+@layer components {
+    html[data-theme='carbon'] .or3-action-menu :is(button, [role='menuitem'], [role='menuitemcheckbox'], [role='menuitemradio']) {
+        padding: 10px 16px !important;
+        border-radius: 0 !important;
+        letter-spacing: 0.16px !important;
+    }
+
+    /* A disabled row stays on the menu's layer; only its text dims. */
+    html[data-theme='carbon'] .or3-action-menu :is(button:disabled, [aria-disabled='true']) {
+        background: transparent !important;
+        color: var(--cds-text-disabled) !important;
+    }
+}
+
+html[data-theme='carbon'] .rail-create-item .page-link-icon-container {
+    width: 16px;
+    height: 16px;
+    background: transparent;
+    color: var(--cds-icon-primary);
+}
+
+/* Sidebar edge: the 1px seam is the handle; hover and focus show a full-height $border-interactive rule. */
+html[data-theme='carbon'] .resize-handle-base__indicator {
+    width: 2px;
+    height: 100%;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+}
+
+html[data-theme='carbon'] .resize-handle-layer .resize-handle-base__indicator {
+    inset-inline: auto 0;
+    translate: none;
+}
+
+html[data-theme='carbon'] .resize-handle-base:is(:hover, :focus-visible, :active) .resize-handle-base__indicator {
+    background: var(--cds-border-interactive);
+}
+
+/* Command palette: a modal on $layer-01 with a 48px search field, selectable
+   tags and a flush result list. */
+html[data-theme='carbon'] .or3-palette {
+    background: var(--cds-layer-01);
+
+    .or3-palette-query {
+        padding: 0 16px;
+        min-height: 48px;
+        border-bottom: 1px solid var(--cds-border-strong-01);
+        background: var(--cds-field-02);
+        outline: 2px solid transparent;
+        outline-offset: -2px;
+    }
+
+    .or3-palette-query:focus-within { outline-color: var(--cds-focus); }
+    .or3-palette-input::placeholder { color: var(--cds-text-placeholder); }
+
+    .or3-palette-filters {
+        gap: 8px;
+        padding: 12px 16px;
+        border-bottom-color: var(--cds-border-subtle-01);
+    }
+
+    /* Carbon selectable tag: 24px pill, 1px $border-inverse, inverse fill when selected. */
+    .or3-palette-chip {
+        padding-inline: 8px;
+        border: 1px solid var(--cds-border-inverse);
+        border-radius: 16px;
+        background: transparent;
+        color: var(--cds-text-primary);
+        font-weight: 400;
+        letter-spacing: 0.32px;
+    }
+
+    .or3-palette-chip:hover { background: var(--cds-layer-hover-01); }
+
+    .or3-palette-chip[aria-pressed='true'] {
+        background: var(--cds-layer-selected-inverse);
+        color: var(--cds-text-inverse);
+    }
+
+    .or3-palette-option {
+        margin-inline: 0;
+        padding: 7px 16px;
+        gap: 16px;
+        border-left: 0;
+        border-radius: 0;
+    }
+
+    .or3-palette-option:hover { background: var(--cds-layer-hover-01); }
+    .or3-palette-option[aria-selected='true'] { background: var(--cds-layer-selected-01); }
+
+    .or3-palette-option-title { font-weight: 400; }
+
+    .or3-palette-option-icon {
+        width: 16px;
+        height: 16px;
+        border: 0;
+        border-radius: 0;
+        background: transparent;
+        color: var(--cds-icon-primary);
+    }
+
+    .or3-palette-option-icon > * { width: 16px; height: 16px; }
+
+    .or3-palette-aside,
+    .or3-palette-footer { border-color: var(--cds-border-subtle-01); }
+
+    .or3-palette-footer { background: transparent; }
+
+    .or3-palette-preview span:has(> .app-icon, > .iconify):not([class~='inline-flex']) {
+        width: 20px;
+        border: 0;
+        background: transparent;
+        color: var(--cds-icon-primary);
+    }
+
+    .or3-palette-preview blockquote {
+        padding: 0;
+        border: 0;
+        background: transparent;
+    }
+
+    /* Key hints: the theme's kbd recipe. */
+    :is(kbd, .or3-palette-option [class~='leading-none']) {
+        border: 1px solid var(--cds-border-subtle-01);
+        border-radius: 0;
+        background: var(--cds-layer-02);
+        color: var(--cds-text-secondary);
+        font-family: var(--font-sans);
+    }
+}
+
+@media (min-width: 640px) {
+    html[data-theme='carbon'] .or3-palette .or3-palette-chip { height: 24px; }
+}
+
+@media (max-width: 639px) {
+    html[data-theme='carbon'] .or3-palette .or3-palette-query-field {
+        border: 0;
+        background: transparent;
+        padding-left: 0;
+    }
+
+    html[data-theme='carbon'] .or3-palette .or3-palette-query-field:focus-within { outline: 0; }
+
+    html[data-theme='carbon'] .or3-palette .or3-palette-chip {
+        height: 32px;
+        padding-inline: 12px;
+    }
+}
+
+/* Chat settings: Carbon structured lists on the popover's $layer-01. */
+html[data-theme='carbon'] :is(.chat-input-settings-popover, .chat-settings-popover) {
+    border-radius: 0 !important;
+}
+
+html[data-theme='carbon'] .chat-settings-popover {
+    --chat-settings-row-padding: 8px 16px;
+    background: var(--cds-layer-01);
+
+    .chat-settings-body { gap: 16px; padding: 0 0 var(--chat-settings-scroll-end, 8px); }
+    .chat-settings-header { padding: 0 0 0 16px; min-height: 48px; border-bottom-color: var(--cds-border-subtle-01); }
+    .chat-settings-section { gap: 0; }
+    .chat-settings-heading { padding: 8px 16px; letter-spacing: 0.32px; }
+    .chat-settings-section-heading { padding-inline-end: 16px; }
+
+    :is(.chat-settings-group, .chat-settings-bulk-row, .chat-settings-connector-panel, .chat-memory-card) {
+        border: 0;
+        border-radius: 0;
+        background: transparent;
+    }
+
+    :is(.chat-settings-group, .chat-memory-card) { border-block: 1px solid var(--cds-border-subtle-01); }
+
+    .chat-settings-group > * + *::before {
+        inset-inline: 16px;
+        border-top: 1px solid var(--cds-border-subtle-01);
+    }
+
+    :is(.chat-settings-icon, .settings-page-row-icon, .chat-memory-icon) {
+        width: 16px;
+        height: 32px;
+        background: transparent;
+        color: var(--cds-icon-primary);
+    }
+
+    :is(.chat-settings-close, .chat-settings-header-action) { margin-inline-end: 0; }
+    .chat-settings-header button { border-radius: 0 !important; }
+
+    .settings-page-row-main { border-radius: 0; }
+    .settings-page-body { padding-inline: 0; }
+    .settings-page-row-main { padding-inline: 16px; }
+    .settings-page-heading {
+        padding-inline: 16px;
+        font-size: 12px;
+        font-weight: 400;
+        letter-spacing: 0.32px;
+        text-transform: none;
+    }
+
+    .settings-page-row.is-highlighted {
+        border-radius: 0;
+        background: var(--cds-layer-selected-01);
+        box-shadow: none;
+    }
+}
+
+/* Row triggers are selects laid out as list rows: no field fill, rule or fixed
+   height. Layered to outrank the field recipe's important utilities. */
+@layer utilities {
+    html[data-theme='carbon'] .chat-settings-popover :is(.chat-settings-row-trigger, .chat-settings-model-trigger) {
+        height: auto !important;
+        border-bottom: 0 !important;
+        background: transparent !important;
+    }
+
+    html[data-theme='carbon'] .chat-settings-popover :is(.chat-settings-row-trigger, .chat-settings-model-trigger):hover {
+        background: var(--cds-layer-hover-01) !important;
+    }
+}
+
+/* ── Sidebar pages ── */
+html[data-theme='carbon'] .connection-row { gap: 16px; padding: 12px 8px; }
+html[data-theme='carbon'] .connection-logo { width: 20px; height: 32px; border-radius: 0; background: transparent; }
+html[data-theme='carbon'] .connection-name { font-weight: 600; letter-spacing: 0.16px; }
+html[data-theme='carbon'] .connection-status { letter-spacing: 0.32px; }
+html[data-theme='carbon'] .connection-dot { width: 8px; height: 8px; }
+html[data-theme='carbon'] .connection-action {
+    height: 32px;
+    padding: 0 15px;
+    font-size: 14px;
+    font-weight: 400;
+    letter-spacing: 0.16px;
+}
+html[data-theme='carbon'] .connection-link { color: var(--cds-link-primary); }
+
+/* ── Empty chat ── The tiles share the composer's 704px column. */
+html[data-theme='carbon'] .chat-empty-state { max-width: 704px; }
+@media (min-width: 768px) {
+    html[data-theme='carbon'] .chat-empty-actions { gap: 1px; }
+    html[data-theme='carbon'] .chat-empty-action-icon { flex-basis: 20px; height: 20px; }
+    html[data-theme='carbon'] .chat-empty-action-icon .iconify { width: 20px; height: 20px; }
+}
+
+/* Chat column: from 640px up, bubbles, replies and the composer share one 704px measure. */
+@media (min-width: 40rem) {
+    html[data-theme='carbon'] .chat-container-root {
+        --carbon-thread-inset: 0px;
+
+        .messages-container { max-width: 736px; padding-inline: 16px; }
+        .cm-assistant,
+        .cm-assistant .cm-content-assistant { padding-inline: 0; }
+        .chat-inner-input-container { padding-inline: 0; }
+    }
+}
+
+/* Reasoning disclosure: a small ghost button with body-compact-01 text. */
+html[data-theme='carbon'] .reasoning-toggle {
+    gap: 8px;
+    min-height: 32px;
+    padding: 0 12px;
+    font-size: 14px;
+    line-height: 18px;
+    letter-spacing: 0.16px;
+}
+html[data-theme='carbon'] .reasoning-toggle .iconify { width: 16px; height: 16px; margin: 0; }
+
+/* ── Messages ── Bold and links keep the body's color and weight rules. */
+html[data-theme='carbon'] .or3-prose :is(strong, b) { color: inherit; font-weight: 600; }
+html[data-theme='carbon'] .or3-prose a { color: var(--cds-link-primary); font-weight: 400; }
+
+/* Markdown task lists: a Carbon checkbox replaces the bullet. */
+html[data-theme='carbon'] .or3-prose li:has(> input[type='checkbox']) { margin-inline-start: -24px; list-style: none; }
+html[data-theme='carbon'] .or3-prose li > input[type='checkbox'] {
+    appearance: none;
+    width: 16px;
+    height: 16px;
+    margin: 0 8px 0 0;
+    vertical-align: -2px;
+    border: 1px solid var(--cds-icon-primary);
+    border-radius: 2px;
+    opacity: 1;
+}
+html[data-theme='carbon'] .or3-prose li > input[type='checkbox']:checked {
+    background: var(--cds-icon-primary);
+    border-color: var(--cds-icon-primary);
+}
+html[data-theme='carbon'] .or3-prose li > input[type='checkbox']:checked::after {
+    content: '';
+    display: block;
+    width: 8px;
+    height: 4px;
+    margin: 3px auto 0;
+    border: solid var(--cds-icon-inverse);
+    border-width: 0 0 1.5px 1.5px;
+    rotate: -45deg;
+}
+
+/* Conversation memory inside chat settings. */
+html[data-theme='carbon'] {
+    .chat-memory-header { gap: 14px; padding-inline-end: 16px; }
+    .chat-memory-toggle { padding: 8px 0 8px 16px; }
+    .chat-memory-details { padding: 4px 16px 16px; }
+    .chat-memory-threshold { padding: 12px 0; background: transparent; }
+    .chat-memory-threshold-value { padding: 0; background: transparent; font-weight: 400; }
+    .chat-memory-history-section { border-top-color: var(--cds-border-subtle-01); }
+    :is(.chat-memory-history, .chat-memory-version, .chat-memory-version-more) { border-radius: 0; }
+    .chat-memory-versions { padding: 0; }
+    .chat-memory-versions-heading { padding: 12px 16px 8px; font-weight: 600; }
+    .chat-memory-version { padding: 10px 16px; }
+    .chat-memory-version[aria-current='page'] { background: var(--cds-layer-selected-01); }
+    :is(.chat-memory-version-description, .chat-memory-version-more, .chat-memory-progress) {
+        font-size: 12px;
+        line-height: 16px;
+    }
+    .or3-palette-query [class~='leading-none'] {
+        border-color: var(--cds-border-subtle-01);
+        border-radius: 0;
+        background: transparent;
+    }
+}
+
+/* ── Catalog modals (models, system prompts) ──
+ * A side nav, a flush structured list and a detail panel on the modal's layer. */
+html[data-theme='carbon'] {
+    @layer components {
+        .app-modal:has(.model-catalog-shell, .system-prompts-shell) > [data-slot='header'] {
+            border-bottom: 1px solid var(--cds-border-subtle-01) !important;
+        }
+    }
+
+    .system-prompts-shell { background: transparent; }
+
+    .model-catalog-sidebar { padding: 8px 0; }
+    .model-catalog-sidebar nav,
+    .model-catalog-sidebar nav > div { gap: 0; }
+
+    .model-catalog-sidebar nav button {
+        min-height: 32px;
+        padding: 6px 16px;
+        border-radius: 0;
+        color: var(--cds-text-secondary);
+        letter-spacing: 0.16px;
+    }
+
+    .model-catalog-sidebar nav :is(h3, p, div)[class~='uppercase'] { padding-inline: 16px; }
+
+    .system-prompts-shell button[class~='px-2.5'][class~='text-left'] {
+        border-radius: 0;
+        color: var(--cds-text-secondary);
+    }
+
+    :is(.model-catalog-sidebar nav, .system-prompts-shell) button:hover { color: var(--cds-text-primary); }
+
+    /* Current filter: $layer-selected with the 3px $border-interactive marker. */
+    .model-catalog-sidebar nav button[aria-pressed='true'],
+    .system-prompts-shell button[class~='bg-primary/10'] {
+        background: var(--cds-layer-selected-01);
+        box-shadow: inset 3px 0 0 var(--cds-border-interactive);
+        color: var(--cds-text-primary);
+        font-weight: 600;
+    }
+
+    :is(.model-catalog-card, .system-prompts-shell article) {
+        border: 0;
+        border-bottom: 1px solid var(--cds-border-subtle-01);
+        border-radius: 0;
+        background: transparent;
+    }
+
+    :is(.model-catalog-card, .system-prompts-shell article):hover { background: var(--cds-layer-hover-01); }
+    :is(.model-catalog-card:has([aria-current='true']), .system-prompts-shell article[class~='bg-[var(--md-surface-container-low)]']) {
+        background: var(--cds-layer-selected-01);
+    }
+
+    /* Provider logos are plain pictograms; row actions stay visible on a selected row. */
+    .model-logo { border-radius: 0 !important; }
+    .model-catalog-list__rows div:has(> .model-catalog-card) { padding-bottom: 0; }
+}
+
+/* ── Files ── Carbon data table: $layer-accent header, $layer-01 rows. */
+html[data-theme='carbon'] .files-page {
+    .files-header h1 {
+        font-size: var(--cds-heading-04-font-size);
+        line-height: var(--cds-heading-04-line-height);
+        font-weight: 400;
+        letter-spacing: 0;
+    }
+
+    .files-toolbar,
+    .files-filters { gap: 1px; }
+
+    .files-list { border: 0; border-radius: 0; box-shadow: none; background: var(--cds-layer-01); }
+
+    .files-columns {
+        min-height: 48px;
+        border-bottom: 0;
+        background: var(--cds-layer-accent-01);
+        color: var(--cds-text-primary);
+        font-size: 14px;
+        font-weight: 600;
+        letter-spacing: 0.16px;
+    }
+
+    .files-row {
+        border-bottom: 1px solid var(--cds-border-subtle-01);
+        color: var(--cds-text-secondary);
+        font-size: 14px;
+        letter-spacing: 0.16px;
+    }
+
+    .files-row:hover { background: var(--cds-layer-hover-01); }
+    .files-row[data-selected='true'] { background: var(--cds-layer-selected-01); }
+    .files-name-button { font-weight: 400; }
+    .files-footer { border-top: 0; }
+
+    :is(.files-kind-icon, .files-empty-icon) { background: transparent; color: var(--cds-icon-primary); }
+
+    /* Carbon tag (md): 24px pill, label-01. */
+    .files-type-badge {
+        margin-inline-start: 0;
+        padding: 4px 8px;
+        border-radius: 16px;
+        background: var(--cds-tag-background-gray);
+        color: var(--cds-tag-color-gray);
+        line-height: 16px;
+        letter-spacing: 0.32px;
+    }
+    .files-type-badge[data-kind='Document'] { background: var(--cds-tag-background-blue); color: var(--cds-tag-color-blue); }
+    .files-type-badge[data-kind='PDF'] { background: var(--cds-tag-background-red); color: var(--cds-tag-color-red); }
+
+    .files-selection-bar { border-radius: 0; background: var(--cds-layer-selected-01); }
+    .files-empty h2 { font-weight: 600; font-size: 16px; letter-spacing: 0; }
+}
+
+/* ── Document editor ── */
+html[data-theme='carbon'] .document-editor-root {
+    /* Title: productive heading-06, the largest fixed step. */
+    .document-title-field { font-size: 42px; }
+    .document-title-field textarea {
+        font-weight: 300;
+        letter-spacing: 0;
+        line-height: 50px;
+    }
+    .document-byline { font-size: 12px; letter-spacing: 0.32px; }
+
+    .toolbar-primary-rail { gap: 0; padding-block: 0; }
+    .toolbar-trailing { gap: 0; }
+    .toolbar-separator { height: 24px; margin-inline: 8px; background: var(--cds-border-subtle-01); }
+    .block-type-select { width: 112px; min-width: 112px; }
+
+    :is(.more-button, .find-toggle-button, .inspector-toggle-button) {
+        width: 40px;
+        height: 40px;
+        color: var(--cds-icon-primary);
+    }
+    :is(.more-button, .find-toggle-button, .inspector-toggle-button) svg,
+    :is(.more-button, .find-toggle-button, .inspector-toggle-button) .iconify { width: 16px; height: 16px; }
+
+    .slash-menu-header { top: 0; padding: 0 0 0 16px; background: var(--cds-layer-01); }
+    .slash-menu-label { padding: 12px 0; font-weight: 400; letter-spacing: 0.32px; }
+    .slash-command { min-height: 40px; }
+    .slash-command-icon { display: flex; width: 16px; height: 16px; margin-inline-end: 4px; border: 0; }
+    .slash-command-icon .iconify { width: 16px; height: 16px; }
+
+    /* Keep the scroller from clipping the 2px tab indicator. */
+    .inspector-tabs { padding-bottom: 1px; }
+    .slash-command-label { font-weight: 400; }
+
+    .selection-menu button { width: 40px; height: 40px; border-radius: 0; }
+    .selection-menu button:is(:hover, .active) { background: var(--cds-layer-hover-01); color: var(--cds-icon-primary); }
+
+    .outline-empty { border: 0; background: transparent; }
+    .outline-empty > span { background: transparent; color: var(--cds-icon-secondary); }
+
+    /* The AI composer repeats the chat composer: 48px, flush 48px icon buttons. */
+    .document-ai-composer { gap: 0; }
+    .composer-row { gap: 0; }
+    .composer-actions { gap: 0; height: 48px; }
+    .composer-prompt { padding: 4px 16px 4px 8px; }
+    .context-chips { padding: 8px 8px 0; }
+    .context-chip { border-radius: 16px; border: 0; background: var(--cds-tag-background-gray); }
+    .chip-remove { border-radius: 16px; }
+    .document-ai-composer.reviewing { padding: 16px; border: 0; background: var(--cds-layer-01); }
+}
+
+@layer utilities {
+    html[data-theme='carbon'] .document-ai-composer :is(.attachment-button, .settings-button, .send-button) {
+        flex-basis: 48px !important;
+        width: 48px !important;
+        height: 48px !important;
+        min-width: 48px !important;
+        min-height: 48px !important;
+        max-width: 48px !important;
+        max-height: 48px !important;
+        border-radius: 0 !important;
+        opacity: 1 !important;
+    }
+}
+
+/* Plugin library in the sidebar. */
+html[data-theme='carbon'] .plugin-library-empty {
+    color: var(--cds-text-secondary);
+    font-size: 14px;
+    line-height: 20px;
+    letter-spacing: 0.16px;
+}
+
+/* Connector tiles: Carbon tile on $layer-01, logo without a frame. */
+html[data-theme='carbon'] {
+    .connectors-tile {
+        padding: 16px;
+        border: 0;
+        border-radius: 0;
+        background: var(--cds-layer-01);
+    }
+    .connectors-tile .connectors-logo {
+        border: 0;
+        background: transparent;
+        box-shadow: none;
+    }
+}
+
+/* Activity filters: Carbon line tabs. */
+html[data-theme='carbon'] [aria-label='Activity runs'] > header {
+    align-items: center;
+    padding: 0 16px 0 32px;
+    border-bottom-color: var(--cds-border-subtle-00);
+}
+@layer utilities {
+    html[data-theme='carbon'] [aria-label='Activity filters'] { gap: 0 !important; }
+    html[data-theme='carbon'] [aria-label='Activity filters'] button {
+        height: 40px !important;
+        padding-inline: 16px !important;
+        background: transparent !important;
+        color: var(--cds-text-secondary) !important;
+        font-size: 14px !important;
+    }
+    html[data-theme='carbon'] [aria-label='Activity filters'] button:hover { color: var(--cds-text-primary) !important; }
+    html[data-theme='carbon'] [aria-label='Activity filters'] button[aria-pressed='true'] {
+        box-shadow: inset 0 -2px 0 var(--cds-border-interactive) !important;
+        color: var(--cds-text-primary) !important;
+        font-weight: 600 !important;
+    }
+}
+
+/* ── Connect OpenRouter card ── Carbon modal anatomy: $layer-01, no border or
+ * shadow, left-aligned heading-03, close flush in the corner. */
+html[data-theme='carbon'] .welcome-card {
+    --welcome-link: var(--cds-link-primary);
+    --welcome-border: var(--cds-border-subtle-01);
+    border: 0;
+    border-radius: 0;
+    background: var(--cds-layer-01);
+    box-shadow: none;
+
+    .welcome-card-body { padding: 16px 16px 24px; }
+    .welcome-card-intro { padding: 0 32px 0 0; text-align: start; }
+    .welcome-card-brand-logo { display: none; }
+
+    .welcome-card-title {
+        margin: 0;
+        font-size: var(--cds-heading-03-font-size);
+        line-height: var(--cds-heading-03-line-height);
+        font-weight: 400;
+    }
+
+    .welcome-card-copy {
+        margin-top: 16px;
+        color: var(--cds-text-primary);
+        font-size: 14px;
+        line-height: 20px;
+        letter-spacing: 0.16px;
+    }
+
+    .welcome-card-provider {
+        align-items: center;
+        gap: 16px;
+        margin-top: 24px;
+        padding: 16px;
+        border: 0;
+        border-radius: 0;
+        background: var(--cds-layer-02);
+    }
+    .welcome-card-provider-logo {
+        width: 32px;
+        height: 32px;
+        align-self: center;
+        border: 0;
+        background: transparent;
+        box-shadow: none;
+    }
+    .welcome-card-provider-logo .iconify { width: 32px; height: 32px; }
+    .welcome-card-provider-title { font-size: 14px; line-height: 18px; letter-spacing: 0.16px; }
+    .welcome-card-provider-copy { margin-top: 4px; font-size: 12px; line-height: 16px; letter-spacing: 0.32px; }
+
+    .welcome-card-connect { margin-top: 16px; justify-content: space-between; }
+    .welcome-card-connect-arrow { font-size: 16px; }
+    .welcome-card-separator { margin-top: 16px; font-size: 12px; letter-spacing: 0.32px; }
+    .welcome-card-support { justify-content: flex-start; margin-top: 16px; padding-top: 16px; font-size: 14px; }
+    .welcome-card-key-details { font-size: 14px; line-height: 20px; letter-spacing: 0.16px; }
+    .welcome-card-learn-more { text-decoration: none; }
+    .welcome-card-learn-more:hover { color: var(--cds-link-primary-hover); text-decoration: underline; }
+}
+
+@layer utilities {
+    html[data-theme='carbon'] .welcome-card .welcome-card-dismiss {
+        top: 0 !important;
+        right: 0 !important;
+        width: 48px !important;
+        height: 48px !important;
+        justify-content: center !important;
+    }
+    html[data-theme='carbon'] .welcome-card .welcome-card-key-toggle {
+        border: 1px solid var(--cds-button-tertiary) !important;
+        color: var(--cds-button-tertiary) !important;
+        font-size: 14px !important;
+        justify-content: flex-start !important;
+    }
+    html[data-theme='carbon'] .welcome-card .welcome-card-key-toggle:hover {
+        background: var(--cds-button-tertiary-hover) !important;
+        color: var(--cds-text-inverse) !important;
+    }
+}
+
+/* ── Blue text ──
+ * --md-primary is $button-primary, a fill. Text and icons drawn in it take
+ * $link-primary, which lightens to Blue 40 on the dark theme. */
+html[data-theme='carbon'] :is(
+    [class~='text-primary'],
+    [class~='text-[var(--md-primary)]'],
+    [class~='text-[color:var(--md-primary)]'],
+    [class~='text-(--md-primary)'],
+    .more-sheet-back,
+    .connector-source-link,
+    .workspace-tab-switcher-reopen,
+    .plugin-library-clear,
+    .plugin-library-pin[aria-pressed='true'],
+    .revision-icon,
+    .preview-icon,
+    .files-upload-icon,
+    .info-note svg,
+    .settings-page-row-check,
+    .table-toolbar-label svg,
+    .notification-type-icon--unread,
+    .notification-reply-count--unread,
+    .docs-brand-accent,
+    .docs-prevnext-title,
+    .docs-nav-link-active,
+    .docs-toc .docs-toc-link-active,
+    .docs-prose a
+) {
+    color: var(--cds-link-primary);
+}
+
+@media (hover: hover) {
+    html[data-theme='carbon'] :is(
+        [class~='hover:text-[var(--md-primary)]'],
+        [class~='hover:text-[color:var(--md-primary)]'],
+        [class~='hover:text-(--md-primary)']
+    ):hover {
+        color: var(--cds-link-primary);
+    }
+
+    html[data-theme='carbon'] [class~='hover:border-[color:var(--md-primary)]']:hover {
+        border-color: var(--cds-border-interactive);
+    }
+}
+
+/* A row's action stays visible on the selected row. */
+@layer utilities {
+    html[data-theme='carbon'] .model-catalog-card:has([aria-current='true']) > button[aria-label='Use model'] {
+        background: var(--cds-layer-selected-hover-01, var(--cds-layer-accent-active-01)) !important;
+    }
+}
+
+/* ── Phone sheets and filters ── */
+html[data-theme='carbon'] {
+    /* Catalog capabilities: the palette's selectable tags. The 44px touch target
+       stays; the 32px tag is drawn inside it. */
+    .model-catalog-chips > button {
+        position: relative;
+        isolation: isolate;
+        border-color: transparent;
+        background: transparent;
+        color: var(--cds-text-primary);
+        font-size: 12px;
+        font-weight: 400;
+        letter-spacing: 0.32px;
+    }
+    .model-catalog-chips > button::before {
+        content: '';
+        position: absolute;
+        inset: max(-1px, calc(50% - 16px)) -1px;
+        z-index: -1;
+        border: 1px solid var(--cds-border-inverse);
+        border-radius: 16px;
+    }
+    .model-catalog-chips > button[aria-pressed='true'] { color: var(--cds-text-inverse); }
+    .model-catalog-chips > button[aria-pressed='true']::before { background: var(--cds-layer-selected-inverse); }
+
+    [data-slot='content']:has(> .chat-settings-sheet-handle) { background: var(--cds-layer-01); }
+
+    /* Open tabs: a contained list; the current tab carries the side-nav marker. */
+    .workspace-tab-switcher-title,
+    .more-sheet-title {
+        font-size: 20px;
+        font-weight: 400;
+        line-height: 28px;
+        letter-spacing: 0;
+    }
+    .workspace-tab-switcher-list { gap: 1px; }
+    .workspace-tab-switcher-card {
+        border: 0;
+        border-radius: 0;
+        background: var(--cds-layer-01);
+    }
+    .workspace-tab-switcher-card:hover { background: var(--cds-layer-hover-01); }
+    .workspace-tab-switcher-card.is-active {
+        background: var(--cds-layer-selected-01);
+        box-shadow: inset 3px 0 0 var(--cds-border-interactive);
+    }
+    .workspace-tab-switcher-card.is-active .workspace-tab-switcher-icon-wrap { color: var(--cds-icon-primary); }
+    .workspace-tab-switcher-option { padding: 8px 4px 8px 16px; gap: 16px; }
+    .workspace-tab-switcher-option-title { font-size: 14px; font-weight: 600; line-height: 18px; letter-spacing: 0.16px; }
+    :is(.workspace-tab-switcher-option-kind, .workspace-tab-switcher-option-opened) {
+        font-size: 12px;
+        line-height: 16px;
+        letter-spacing: 0.32px;
+    }
+    .workspace-tab-switcher-reopen { font-weight: 400; }
+
+    /* More sheet: flat tiles and plain pictograms over the $overlay scrim. */
+    .more-sheet-backdrop::before {
+        background: var(--cds-overlay);
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
+    }
+    .more-sheet-panel { box-shadow: none; }
+    .more-sheet-header { padding: 0 16px 12px; }
+    .more-sheet-description { opacity: 1; }
+    .more-tile-grid { gap: 1px; }
+    .more-tile { padding: 16px; border: 0; background: var(--cds-layer-01); }
+    .more-tile:hover { background: var(--cds-layer-hover-01); }
+    .more-tile:active { transform: none; background: var(--cds-layer-active-01); }
+    .more-tile--active { background: var(--cds-layer-selected-01); box-shadow: inset 3px 0 0 var(--cds-border-interactive); }
+    .more-tile-icon,
+    .more-row-icon {
+        width: 20px;
+        height: 20px;
+        background: transparent;
+        color: var(--cds-icon-primary);
+    }
+    .more-list { border: 0; background: var(--cds-layer-01); }
+    .more-row { padding: 12px 16px; gap: 16px; }
+    .more-row:hover { background: var(--cds-layer-hover-01); }
+}
+
+@layer utilities {
+    html[data-theme='carbon'] .files-filters [data-slot='base'] { border-radius: 0 !important; }
+}
+
+/* The phone composer shares the thread's 16px margins. */
+@media (max-width: 47.999rem) {
+    html[data-theme='carbon'] .chat-container-root:not(.chat-container--empty) .chat-inner-input-container {
+        padding-inline: 16px;
+    }
 }

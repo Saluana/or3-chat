@@ -2,7 +2,7 @@
     <section aria-label="Conversation memory" class="chat-memory-card">
         <div class="chat-memory-header">
             <button type="button" class="chat-memory-toggle" :aria-expanded="expanded" :aria-controls="detailsId" @click="expanded = !expanded">
-                <span class="chat-memory-icon" aria-hidden="true"><UIcon name="i-lucide-database" class="size-4" /></span>
+                <span class="chat-memory-icon" aria-hidden="true"><UIcon :name="memoryIcon" class="size-4" /></span>
                 <span class="min-w-0 flex-1">
                     <span class="chat-memory-title block truncate">Conversation memory</span>
                     <span v-if="!expanded" class="chat-memory-description block truncate">{{ usageLabel }}</span>
@@ -47,12 +47,12 @@
             <div class="chat-memory-history-section">
                 <UPopover v-model:open="historyOpen" :content="{ align: 'start', sideOffset: 8 }" @update:open="(open: boolean) => open && loadVersions()">
                     <button type="button" class="chat-memory-history" :disabled="!threadId" aria-label="Version history">
-                        <span class="chat-memory-icon" aria-hidden="true"><UIcon name="i-lucide-history" class="size-4" /></span>
+                        <span class="chat-memory-icon" aria-hidden="true"><UIcon :name="historyIcon" class="size-4" /></span>
                         <span class="min-w-0 flex-1 text-left">
                             <span class="chat-memory-title block">Version history</span>
                             <span class="chat-memory-description block">View earlier conversation summaries.</span>
                         </span>
-                        <UIcon name="i-lucide-chevron-right" class="size-4 shrink-0" aria-hidden="true" />
+                        <UIcon :name="chevronIcon" class="size-4 shrink-0" aria-hidden="true" />
                     </button>
                     <template #content>
                         <div class="chat-memory-versions">
@@ -61,12 +61,12 @@
                             <p v-if="historyError" class="chat-memory-version-notice text-error" role="alert">{{ historyError }}</p>
                             <div class="chat-memory-version-list">
                                 <button v-for="version in versions" :key="version.id" type="button" class="chat-memory-version" :aria-current="version.id === threadId ? 'page' : undefined" @click="openVersion(version.id)">
-                                    <UIcon :name="version.id === rootId ? 'i-lucide-message-circle' : 'i-lucide-fold-vertical'" class="chat-memory-version-icon" aria-hidden="true" />
+                                    <UIcon :name="version.id === rootId ? chatIcon : summaryIcon" class="chat-memory-version-icon" aria-hidden="true" />
                                     <span class="min-w-0 flex-1">
                                         <span class="chat-memory-version-title block truncate">{{ version.title || 'Untitled chat' }}</span>
                                         <span class="chat-memory-version-description block">{{ version.id === rootId ? 'Original conversation' : version.branch_mode === 'compacted' ? version.id === latestId ? 'Latest summary' : 'Earlier summary' : 'Branch' }}</span>
                                     </span>
-                                    <UIcon v-if="version.id === threadId" name="i-lucide-check" class="size-3.5 shrink-0 text-(--md-primary)" aria-hidden="true" />
+                                    <UIcon v-if="version.id === threadId" :name="checkIcon" class="size-3.5 shrink-0 text-(--md-primary)" aria-hidden="true" />
                                 </button>
                                 <button v-if="historyHasMore" type="button" class="chat-memory-version-more" @click="loadVersions(historyLimit + 50)">Load more versions</button>
                             </div>
@@ -81,6 +81,7 @@
 </template>
 
 <script setup lang="ts">
+import { useIcon } from '~/composables/useIcon';
 import { computed, ref, shallowRef, watch, useId, nextTick } from 'vue';
 import { getDb, getWorkspaceGeneration } from '~/db/client';
 import type { Thread } from '~/db/schema';
@@ -89,6 +90,13 @@ import type { useContextPreview } from '~/composables/chat/useContextPreview';
 import type { ThreadCompactionState } from '~/composables/chat/useThreadCompaction';
 import { readFamilyMembers, resolveSidebarFamilyId, latestFamilyCompaction } from '~/utils/sidebar/thread-families';
 import { getWorkspaceResourceNavigationApi } from '~/utils/workspaceResourceNavigation';
+
+const memoryIcon = useIcon('sidebar.project.memory');
+const historyIcon = useIcon('editor.history');
+const chevronIcon = useIcon('ui.chevron.right');
+const chatIcon = useIcon('ui.chat');
+const summaryIcon = useIcon('ui.notes');
+const checkIcon = useIcon('ui.check');
 const props = defineProps<{ state: ReturnType<typeof useContextPreview>['state']['value']; threadId?: string; blockedReason?: string; compactionState?: ThreadCompactionState }>();
 const emit = defineEmits<{ (e: 'compact' | 'cancel' | 'close'): void }>();
 const { settings, set } = useAiSettings();
