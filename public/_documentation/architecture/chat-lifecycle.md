@@ -41,7 +41,7 @@ not modify an existing chat or deploy the change.
 
 ## Quoting assistant passages
 
-Select text within an assistant reply. On desktop, choose **Quote**, optionally add a comment and choose **Add to draft**. On touch screens, tap **Quote** in the composer, even if you opened the keyboard after selecting the passage. This queues the quote without sending. Repeat to collect more passages. Scroll within a long quote list. Faded edges indicate more passages above or below. Open a queued excerpt to read it, choose **Edit reply** to focus its saved comment, and choose **Done** to close the editor with your changes saved. The queue belongs to the current draft. Choose **Send** to submit the passages, their comments and your message together. With quotes queued, Enter in the editor inserts a line break.
+Select text within an assistant reply. On desktop, choose **Quote**, optionally add a comment and choose **Add to draft**. On touch screens, tap the quotation-mark button to queue the passage without sending. Send stays visible while selecting. If you’ve typed a reply, **Send** includes the selected passage without a separate tap. Repeat to collect more passages. Scroll within a long quote list. Faded edges indicate more passages above or below. Open a queued excerpt to read it, choose **Reply** (or **Edit**) to focus its comment field, and choose **Done** to close the editor with your changes saved. The × on a queued passage removes just that passage. The queue belongs to the current draft. Choose **Send** to submit the passages, their comments and your message together. With quotes queued, Enter in the editor inserts a line break.
 
 ## Admission, durability, and completion
 

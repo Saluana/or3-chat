@@ -12,9 +12,16 @@ export function usePassageSelection(root: () => HTMLElement | null, enabled: () 
     let range: Range | undefined;
     let highlight: Highlight | undefined;
     let pointerType = '';
+    let revealFrame = 0;
+    let resizeObserver: ResizeObserver | undefined;
+    let touchScroller: HTMLElement | undefined;
     const anchor = computed(() => !!passage.value && (touch.value || !inComposer.value));
 
     function clear() {
+        if (revealFrame) cancelAnimationFrame(revealFrame);
+        revealFrame = 0;
+        resizeObserver?.disconnect();
+        touchScroller = undefined;
         if (range && highlight) {
             highlight.delete(range);
             if (!highlight.size && CSS.highlights.get('or3-passage') === highlight) CSS.highlights.delete('or3-passage');
@@ -24,6 +31,35 @@ export function usePassageSelection(root: () => HTMLElement | null, enabled: () 
         editing.value = false;
         comment.value = '';
         inComposer.value = false;
+    }
+    function dismiss() {
+        const selection = document.getSelection();
+        // Do not clear the editor's caret when Safari already moved focus.
+        if (range?.startContainer.isConnected && selection?.rangeCount && !selection.isCollapsed) {
+            const selected = selection.getRangeAt(0);
+            if (selected.compareBoundaryPoints(Range.START_TO_START, range) === 0 &&
+                selected.compareBoundaryPoints(Range.END_TO_END, range) === 0) selection.removeAllRanges();
+        }
+        clear();
+    }
+    function revealOnResize() {
+        if (!touchScroller || !range || revealFrame) return;
+        // Let the viewport and virtual list finish their own resize first.
+        revealFrame = requestAnimationFrame(() => {
+            revealFrame = requestAnimationFrame(() => {
+                revealFrame = 0;
+                const composer = root();
+                if (!touchScroller || !range?.startContainer.isConnected || !composer?.contains(document.activeElement)) return;
+                const bounds = touchScroller.getBoundingClientRect();
+                const top = bounds.top + 8;
+                const bottom = Math.min(bounds.bottom, composer.getBoundingClientRect().top) - 12;
+                if (bottom <= top) return;
+                const selected = range.getBoundingClientRect();
+                const target = selected.height > bottom - top ? selected.top : selected.bottom;
+                const shift = selected.top < top ? selected.top - top : target > bottom ? target - bottom : 0;
+                if (shift && bounds.height > 0) touchScroller.scrollTop += shift * touchScroller.clientHeight / bounds.height;
+            });
+        });
     }
     function restoreRange() {
         if (!range?.startContainer.isConnected || inComposer.value) return;
@@ -99,6 +135,12 @@ export function usePassageSelection(root: () => HTMLElement | null, enabled: () 
         if (e.target instanceof Element && root()?.contains(e.target) && !e.target.closest('[data-quote-control]')) {
             inComposer.value = true;
             editing.value = false;
+            if (!touch.value || !range || !e.target.closest('.chat-input-editor')) return;
+            const scroller = root()?.closest('.chat-container-root')?.querySelector<HTMLElement>('.chat-message-list');
+            if (!scroller || touchScroller === scroller || typeof ResizeObserver === 'undefined') return;
+            touchScroller = scroller;
+            resizeObserver ??= new ResizeObserver(revealOnResize);
+            resizeObserver.observe(scroller);
         }
     }
     function key(e: KeyboardEvent) {
@@ -124,5 +166,5 @@ export function usePassageSelection(root: () => HTMLElement | null, enabled: () 
         document.removeEventListener('scroll', locate, true);
         window.removeEventListener('resize', locate);
     });
-    return { passage, touch, position, anchor, inComposer, editing, comment, clear, restoreRange };
+    return { passage, touch, position, anchor, inComposer, editing, comment, clear, dismiss, restoreRange };
 }

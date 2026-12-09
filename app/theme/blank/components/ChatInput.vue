@@ -586,8 +586,11 @@ function forwardResize(payload: ResizePayload) {
         opacity: 0;
     }
 }
-/* The labeled selection action occupies more space than the send arrow. */
+/* Reserve space for the pending quote controls without covering draft text. */
+:deep(.blank2-chat-dropper:has(.chat-input-compatibility-btn)) {
+    --blank-quote-warning-space: 3rem;
+}
 :deep(.blank2-chat-dropper:not(.chat-input-main--multiline):has(.passage-quote-button) .chat-input-editor-container) {
-    padding-inline-end: 6rem !important;
+    padding-inline-end: calc(6.5rem + var(--blank-quote-warning-space, 0px)) !important;
 }
 </style>
