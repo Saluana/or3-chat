@@ -46,10 +46,17 @@ async function pick(control: Locator, option: string) {
     // A closing list still covers what is under it, and raw mouse steps do not wait for that.
     await expect(page.getByRole('option')).toHaveCount(0);
 }
-async function openPage(path: string, heading: string) {
+const onTab = (name: string) => expect(page.getByRole('navigation', { name: 'Shop', exact: true }).getByRole('link', { name, exact: true })).toHaveAttribute('aria-current', 'page');
+async function openPage(path: string, tab: string) {
     await page.goto(path);
     await expect(page.locator('html')).toHaveAttribute('data-or3-booted', '');
-    await expect(page.getByRole('heading', { name: heading, level: 1 })).toBeVisible({ timeout: 90_000 });
+    await expect(page.getByRole('heading', { name: 'Shop', level: 1 })).toBeVisible({ timeout: 90_000 });
+    await onTab(tab);
+}
+/** A new section opens its editor and closes the last one, which folds away first. */
+async function addSection(kind: 'shelf' | 'banner') {
+    await page.getByRole('button', { name: `Add ${kind}` }).click();
+    await expect(page.locator('[data-sort-body]')).toHaveCount(1);
 }
 /** Search the marketplace and open the review for one plugin. */
 async function choose(name: string) {
@@ -112,7 +119,7 @@ test('Shop admin adds plugins from the marketplace', async ({}, info) => {
     await expect(dialog()).toContainText('The license only lets you offer this plugin for free.');
     await expect(dialog()).toContainText('Add tools the assistant can use in chat.');
     await expect(dialog()).toContainText('The developer lists none.');
-    await expect(dialog()).toContainText('This approves, installs and lists Color Cards.');
+    await expect(dialog()).toContainText('Color Cards will be installed and appear in the Shop.');
     await expect(dialog().getByRole('region', { name: 'License text' })).toBeHidden();
     await shot('review-free');
     await dialog().getByText('License ·').click();
@@ -387,8 +394,7 @@ test('Shop admin organizes categories, tags and the storefront', async ({}, info
     await expect(handle).toBeFocused();
     await expect(page.getByText('Food, position 2 of 13')).toBeAttached();
     await pick(page.getByRole('combobox', { name: 'Add an item to Food' }).or(page.getByRole('button', { name: 'Add an item to Food' })), 'Quick Notes');
-    await expect(row(NOTES)).toContainText('Developer category');
-    await expect(row(NOTES)).toContainText('Writing');
+    await expect(row(NOTES)).toContainText('Food');
     await page.getByRole('button', { name: 'Tags', exact: true }).click();
     await page.getByRole('button', { name: 'Add tag' }).click();
     await page.keyboard.type('Cooking');
@@ -415,7 +421,7 @@ test('Shop admin organizes categories, tags and the storefront', async ({}, info
     await expect(page).toHaveURL(/categories$/);
     await page.getByRole('link', { name: 'Storefront' }).click();
     await dialog().getByRole('button', { name: 'Discard changes' }).click();
-    await expect(page.getByRole('heading', { name: 'Storefront', level: 1 })).toBeVisible();
+    await onTab('Storefront');
 
     // Storefront: until it is saved, visitors keep the standard Shop.
     expect((await catalog()).storefront).toBeNull();
@@ -429,7 +435,7 @@ test('Shop admin organizes categories, tags and the storefront', async ({}, info
     await shot('banner');
     await page.locator('[data-banner="banner"]').getByRole('button', { name: / Banner(?: Hidden)?$/ }).click();
 
-    await page.getByRole('button', { name: 'Add shelf' }).click();
+    await addSection('shelf');
     await expect(page.getByLabel('Title', { exact: true })).toBeFocused();
     await page.getByLabel('Title', { exact: true }).fill('Developer picks');
     await page.getByLabel('Subtitle').fill('Small tools we use every day');
@@ -455,14 +461,14 @@ test('Shop admin organizes categories, tags and the storefront', async ({}, info
 
     // A shelf prepared for later stays hidden. An automatic one fills itself.
     for (const [title, kind, value] of [['Loved by foodies', 'Everything with a tag', 'Cooking'], ['In the kitchen', 'Everything in a category', 'Food']] as const) {
-        await page.getByRole('button', { name: 'Add shelf' }).click();
+        await addSection('shelf');
         await page.getByLabel('Title', { exact: true }).fill(title);
-        await pick(page.getByRole('combobox', { name: 'Items on this shelf' }), kind);
+        await pick(page.getByRole('combobox', { name: 'What goes on it' }), kind);
         await pick(page.getByRole('combobox', { name: kind.endsWith('tag') ? 'Tag' : 'Category', exact: true }), value);
         if (title === 'In the kitchen') await page.getByRole('switch', { name: 'Show this shelf' }).click();
     }
     await save.click();
-    await said('Saved. People see this in the Shop now.');
+    await said('Saved. People see it now.');
     const titles = ['Developer picks', 'New arrivals', 'In the kitchen'];
     await expect(previewed.getByTestId('shop-shelf').getByRole('heading', { level: 3 })).toHaveText(['Developer picks', 'New arrivals', 'Loved by foodies', 'In the kitchen']);
 
@@ -495,7 +501,7 @@ test('Shop admin organizes categories, tags and the storefront', async ({}, info
     await shopper.setViewportSize({ width: 1440, height: 900 });
     await expect(shopper.getByTestId('shop-shelf').getByRole('heading', { level: 3 })).toHaveText(titles);
     await shopper.getByRole('region', { name: 'Developer picks' }).getByRole('button', { name: 'Color Cards' }).click();
-    await expect(shopper.getByRole('button', { name: 'Get free: Color Cards' })).toBeVisible();
+    await expect(shopper.getByRole('button', { name: 'Get: Color Cards' })).toBeVisible();
     await shopper.close();
 });
 
@@ -513,7 +519,7 @@ test('Shop admin previews, reorders and discards mixed storefront sections', asy
     const save = form.getByRole('button', { name: 'Save changes', exact: true });
     const heading = 'Inside the studio';
     const addedBanner = () => preview.getByRole('region', { name: heading, exact: true });
-    await form.getByRole('button', { name: 'Add banner' }).click();
+    await addSection('banner');
     await form.getByLabel('Headline').fill(heading);
     await expect(addedBanner()).toContainText('Hidden from the Shop');
     await form.getByRole('switch', { name: 'Show this banner' }).click();
@@ -523,7 +529,7 @@ test('Shop admin previews, reorders and discards mixed storefront sections', asy
     const mixed = [...initial];
     mixed.splice(Math.max(initial.length - 1, 0), 0, heading);
     expect(await visibleTitles()).toEqual(mixed);
-    await form.getByRole('button', { name: 'Add shelf' }).click();
+    await addSection('shelf');
     await form.getByLabel('Title', { exact: true }).fill('Work in progress');
     const empty = preview.getByRole('region', { name: 'Work in progress' });
     await expect(empty).toContainText('Nothing in the Shop matches');
@@ -532,7 +538,7 @@ test('Shop admin previews, reorders and discards mixed storefront sections', asy
     await dialog().getByRole('button', { name: 'Cancel' }).click();
     await expect(empty).toBeVisible();
     await save.click();
-    await said('Saved. People see this in the Shop now.');
+    await said('Saved. People see it now.');
     await page.reload();
     await expect(addedBanner()).toBeVisible();
     await expect.poll(visibleTitles).toEqual([...mixed, 'Work in progress']);
@@ -580,7 +586,7 @@ test('Shop admin previews, reorders and discards mixed storefront sections', asy
     await dialog().getByRole('button', { name: 'Discard changes', exact: true }).click();
     await expect.poll(visibleTitles).toEqual([...mixed, 'Work in progress']);
     await expect(discard).toBeHidden();
-    await form.getByRole('button', { name: 'Add banner' }).click();
+    await addSection('banner');
     await page.getByRole('link', { name: 'Categories and tags', exact: true }).click();
     await dialog().getByRole('button', { name: 'Discard changes' }).click();
     await expect(page).toHaveURL(/shop\/categories$/);
@@ -605,7 +611,7 @@ test('Shop admin uploads, replaces and removes custom banner images', async ({},
     const replaceWithSky = () => input.setInputFiles({ name: 'sky.webp', mimeType: 'image/webp', buffer: second });
     const save = async () => {
         await form.getByRole('button', { name: 'Save changes' }).click();
-        await said('Saved. People see this in the Shop now.');
+        await said('Saved. People see it now.');
     };
     const discard = async () => {
         await form.getByRole('button', { name: 'Discard changes' }).click();
@@ -615,7 +621,7 @@ test('Shop admin uploads, replaces and removes custom banner images', async ({},
     const original = await admin('/api/admin/shop/storefront');
     const settings = async () => (await admin('/api/admin/shop/storefront')).storefront;
     const stored = async () => (await settings()).value.sections.find((s: { headline?: string }) => s.headline === headline);
-    await form.getByRole('button', { name: 'Add banner' }).click();
+    await addSection('banner');
     await form.getByLabel('Headline').fill(headline);
     await upload(first);
     await expect(banner.locator('img')).toHaveAttribute('src', 'data:image/png;base64,' + first);
@@ -708,13 +714,13 @@ test('Shop admin publishes banner destinations, full shelves and shareable listi
         return editor;
     };
     const spotlight = await editBanner(banner.id);
-    await pick(spotlight.getByLabel('Banner link'), 'Shop item');
+    await pick(spotlight.getByLabel('Opens when clicked'), 'Shop item');
     await pick(spotlight.getByLabel('Shop item', { exact: true }), `${target.name} Plugin`);
     const guide = await editBanner(webBanner.id);
-    await pick(guide.getByLabel('Banner link'), 'Custom URL');
-    await guide.getByLabel('URL', { exact: true }).fill(webBanner.destination.url);
+    await pick(guide.getByLabel('Opens when clicked'), 'Web page');
+    await guide.getByLabel('Web address', { exact: true }).fill(webBanner.destination.url);
     await page.getByRole('button', { name: 'Save changes' }).click();
-    await said('Saved. People see this in the Shop now.');
+    await said('Saved. People see it now.');
     const savedLayout = (await admin('/api/admin/shop/storefront')).storefront;
 
     const shopper = await visitor.newPage();
@@ -807,7 +813,7 @@ test('Shop admin writes prompts and connectors and puts them on shelves', async 
 
     // P4: an address on a private network never reaches the Shop, from the form or the API.
     await page.getByRole('link', { name: 'Connectors', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Connectors', level: 1 })).toBeVisible();
+    await onTab('Connectors');
     await page.getByRole('button', { name: 'Add connector' }).click();
     const address = dialog().getByRole('textbox', { name: 'Web address', exact: true });
     await address.fill('http://10.0.0.8/mcp');
@@ -898,25 +904,25 @@ test('Shop admin writes prompts and connectors and puts them on shelves', async 
 
     // Shelves take any mix, or everything of one type. A banner can open a prompt.
     await openPage('/admin/shop', 'Storefront');
-    await page.getByRole('button', { name: 'Add shelf' }).click();
+    await addSection('shelf');
     await page.getByLabel('Title', { exact: true }).fill('Useful picks');
     for (const name of ['Friendly editor', 'Temporary', 'Team Notes']) {
         await pick(page.getByRole('combobox', { name: 'Add an item to Useful picks' }).or(page.getByRole('button', { name: 'Add an item to Useful picks' })), `${name} ${name === 'Team Notes' ? 'Connector' : 'Prompt'}`);
     }
     await shot('shelf-editor');
     await page.getByRole('switch', { name: 'Show this shelf' }).click();
-    await page.getByRole('button', { name: 'Add shelf' }).click();
+    await addSection('shelf');
     await page.getByLabel('Title', { exact: true }).fill('Connect your tools');
-    await pick(page.getByRole('combobox', { name: 'Items on this shelf' }), 'Everything of one type');
+    await pick(page.getByRole('combobox', { name: 'What goes on it' }), 'Everything of one type');
     await pick(page.getByRole('combobox', { name: 'Type', exact: true }), 'Connectors');
     await page.getByRole('switch', { name: 'Show this shelf' }).click();
-    await page.getByRole('button', { name: 'Add banner' }).click();
+    await addSection('banner');
     await page.getByLabel('Headline').fill('Write with a friendly editor');
-    await pick(page.getByLabel('Banner link'), 'Shop item');
+    await pick(page.getByLabel('Opens when clicked'), 'Shop item');
     await pick(page.getByRole('button', { name: 'Shop item', exact: true }), 'Friendly editor Prompt');
     await page.getByRole('switch', { name: 'Show this banner' }).click();
     await page.getByRole('button', { name: 'Save changes' }).click();
-    await said('Saved. People see this in the Shop now.');
+    await said('Saved. People see it now.');
     await shot('storefront');
 
     let shop = await catalog();
@@ -1204,6 +1210,6 @@ test('Shop admin settings are protected and survive damage', async ({}, info) =>
     await page.locator('[data-banner="banner"]').getByRole('button', { name: / Banner(?: Hidden)?$/ }).click();
     await page.getByLabel('Headline').fill('Opening soon');
     await page.getByRole('button', { name: 'Save changes' }).click();
-    await said('Saved. People see this when the Shop opens.');
+    await said('Saved. People see it when the Shop opens.');
     expect((await visitor.request.get('/api/shop/catalog')).status()).toBe(404);
 });

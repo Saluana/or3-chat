@@ -52,7 +52,7 @@ watch(() => session.data.value?.session?.workspace?.id, (next, previous) => {
                 @updated="actionUpdate = $event"
                 @refresh="refresh()"
             />
-            <p v-else-if="status === 'pending'" role="status">Loading listing…</p>
+            <p v-else-if="status === 'pending'" role="status" class="or3-loading-delay text-(--ui-text-muted)">Loading…</p>
             <div v-else class="space-y-3" role="status">
                 <h1 class="text-2xl font-semibold">{{ missing ? `${kindName} unavailable` : 'Could not load the listing' }}</h1>
                 <p>{{ missing ? `This ${kindName.toLowerCase()} is no longer available in this Shop.` : failure }}</p>

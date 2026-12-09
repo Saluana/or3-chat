@@ -1278,6 +1278,14 @@ html[data-explorer-dragging] * {
 	overflow: hidden;
 }
 
+/* A placeholder that leaves before or during its delayed reveal fades from
+   what is on screen. Otherwise its animation keeps running and covers the
+   content that replaced it. */
+.or3-loading-delay.or3-reveal-leave-active {
+	animation: none;
+	opacity: 0;
+}
+
 /* Reveal the destination of a sign-in navigation. Auth changes hide the
    departing screen immediately, including any authenticated content. */
 .or3-sign-in-page-enter-active {

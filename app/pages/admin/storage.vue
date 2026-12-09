@@ -1,26 +1,25 @@
 <template>
     <div class="space-y-6">
-        <div>
-            <p class="text-xs font-medium uppercase tracking-wide opacity-60">Operations</p>
+        <header>
             <h1 class="text-2xl font-semibold">Storage</h1>
-            <p class="text-sm opacity-70">Logical storage charged to customer allowances, and where to measure physical usage.</p>
-        </div>
+            <p class="mt-1 text-sm opacity-70">How much space accounts use, and the limits on uploads.</p>
+        </header>
 
-        <UAlert v-if="!billingEnabled" color="neutral" variant="soft" title="Account storage accounting is part of hosted billing"
-            description="This deployment has no account allowances. Workspace file limits are set per workspace; physical usage can be inspected from Operations." >
+        <UAlert v-if="!billingEnabled" color="neutral" variant="soft" title="Account limits need OR3 Cloud billing"
+            description="This site has no per-account storage limits. Set file limits for each workspace below, or measure disk use in Operations." >
             <template #actions><UButton to="/admin/system" color="neutral" variant="soft">Open Operations</UButton></template>
         </UAlert>
 
         <section class="space-y-3 rounded-[var(--md-border-radius)] border border-[var(--md-outline-variant)] p-4">
-            <h2 class="font-semibold">Upload policy &amp; capacity</h2>
-            <p class="text-sm opacity-70">Choose a workspace to edit its enforced upload size. Allowed file types and the deployment workspace cap are read-only deployment settings in Advanced Settings. Capacity warnings use an explicitly measured host volume; unknown capacity remains unknown.</p>
-            <div class="flex flex-wrap gap-2"><UButton color="neutral" variant="soft" @click="chooseWorkspace = true">Choose workspace file settings</UButton><UButton to="/admin/advanced" color="neutral" variant="soft">Types, caps &amp; warning thresholds</UButton><UButton to="/admin/system#storage-usage" color="neutral" variant="soft">Measure physical usage</UButton></div>
+            <h2 class="font-semibold">Upload limits</h2>
+            <p class="text-sm opacity-70">Set how large files can be in a workspace. Allowed file types and the limit for every workspace are in Advanced settings.</p>
+            <div class="flex flex-wrap gap-2"><UButton color="neutral" variant="soft" @click="chooseWorkspace = true">Choose a workspace</UButton><UButton to="/admin/advanced" color="neutral" variant="soft">Open Advanced settings</UButton><UButton to="/admin/system#storage-usage" color="neutral" variant="soft">Measure physical usage</UButton></div>
             <FileCacheSettings v-if="selectedWorkspace" :workspace-id="selectedWorkspace" />
             <StorageGenerationPreview v-if="selectedWorkspace" :workspace-id="selectedWorkspace" />
             <WorkspaceSelector v-model="chooseWorkspace" description="Choose a workspace to edit its upload size and device-copy settings." @select="selectedWorkspace = $event.id" />
         </section>
         <template v-if="billingEnabled">
-            <UAlert v-if="error" color="error" title="Storage accounting unavailable" :description="`${error} Usage is unknown, not zero.`">
+            <UAlert v-if="error" color="error" title="Could not load storage use" :description="`${error} The amounts are unknown, not zero.`">
                 <template #actions><UButton color="neutral" variant="soft" @click="load">Try again</UButton></template>
             </UAlert>
             <div v-else-if="!data" class="or3-loading-delay animate-pulse h-24 rounded-[var(--md-border-radius)] bg-[var(--md-surface-container-highest)]" role="status" aria-label="Loading storage" />
@@ -28,30 +27,30 @@
             <template v-if="data">
                 <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
                     <div class="tile">
-                        <div class="tile-label">Charged to allowances</div>
+                        <div class="tile-label">Counted towards limits</div>
                         <div class="tile-value">{{ formatBytes(data.summary.chargedBytes) }}</div>
-                        <div class="tile-note">Retained files plus reserved uploads</div>
+                        <div class="tile-note">Saved files and uploads in progress</div>
                     </div>
                     <div class="tile">
-                        <div class="tile-label">Reserved uploads</div>
+                        <div class="tile-label">Uploads in progress</div>
                         <div class="tile-value">{{ formatBytes(data.summary.reservedBytes) }}</div>
-                        <div class="tile-note">{{ formatBytes(data.summary.expiredReservedBytes) }} from expired upload links</div>
+                        <div class="tile-note">{{ formatBytes(data.summary.expiredReservedBytes) }} from uploads that never finished</div>
                     </div>
                     <div class="tile">
                         <div class="tile-label">In deleted workspaces</div>
                         <div class="tile-value">{{ formatBytes(data.summary.deletedWorkspaceBytes) }}</div>
-                        <div class="tile-note">Retained for recovery and still charged</div>
+                        <div class="tile-note">Kept for recovery, and still counted</div>
                     </div>
                     <div class="tile">
-                        <div class="tile-label">Physical storage</div>
+                        <div class="tile-label">Disk space</div>
                         <div class="tile-value">Not measured</div>
-                        <div class="tile-note">Opening this page never scans storage. <NuxtLink to="/admin/system" class="underline">Measure from Operations</NuxtLink>.</div>
+                        <div class="tile-note"><NuxtLink to="/admin/system" class="underline">Measure it in Operations</NuxtLink></div>
                     </div>
                 </div>
-                <p class="text-xs opacity-60">Observed {{ formatTime(data.summary.observedAt) }} from the canonical database. 1 GB = 1,000,000,000 bytes.</p>
+                <p class="text-xs opacity-60">Updated {{ formatTime(data.summary.observedAt) }}</p>
 
                 <div class="overflow-hidden rounded-[var(--md-border-radius)] border border-[var(--md-outline-variant)] p-4">
-                    <h2 class="mb-3 font-semibold">Charged storage breakdown</h2>
+                    <h2 class="mb-3 font-semibold">What is using space</h2>
                     <div class="flex h-4 w-full overflow-hidden rounded bg-[var(--md-surface-container-high)]" role="img" :aria-label="breakdownLabel">
                         <div v-for="part in parts" :key="part.label" :style="{ width: `${part.percent}%` }" :class="part.class" />
                     </div>
@@ -63,24 +62,24 @@
                     </ul>
                 </div>
 
-                <UAlert color="warning" variant="soft" title="Deleted files remain charged until safe reclamation is supported"
-                    description="Deleting a file or workspace, or letting an upload link expire, does not release charged bytes. Supported remedies: raise the global allowance, add storage to one account, or grant temporary access." />
+                <UAlert color="warning" variant="soft" title="Deleted files still count"
+                    description="Deleting a file or workspace doesn’t free up space yet. If someone runs out, raise the limit for everyone or give their account more storage." />
 
                 <div class="grid gap-4 lg:grid-cols-2">
                     <div class="rounded-[var(--md-border-radius)] border border-[var(--md-outline-variant)] p-4 text-sm">
-                        <h2 class="mb-2 font-semibold">Allowances</h2>
+                        <h2 class="mb-2 font-semibold">Limits</h2>
                         <dl class="facts">
-                            <dt>Trial allowance (per account)</dt><dd>{{ data.settings.trialStorageGb }} GB</dd>
-                            <dt>Paid allowance (per account)</dt><dd>{{ data.settings.paidStorageGb }} GB</dd>
-                            <dt>Workspace cap (every workspace)</dt><dd>{{ data.workspaceCapBytes ? formatBytes(data.workspaceCapBytes) : 'None' }}</dd>
+                            <dt>Each trial account</dt><dd>{{ data.settings.trialStorageGb }} GB</dd>
+                            <dt>Each paid account</dt><dd>{{ data.settings.paidStorageGb }} GB</dd>
+                            <dt>Each workspace</dt><dd>{{ data.workspaceCapBytes ? formatBytes(data.workspaceCapBytes) : 'None' }}</dd>
                         </dl>
-                        <p class="mt-2 opacity-70">Account allowances cover every workspace the account owns. The workspace cap comes from <code>OR3_STORAGE_WORKSPACE_QUOTA_BYTES</code> and changes need a restart. Per-workspace file size and type limits are in each workspace's file settings.</p>
-                        <UButton class="mt-3" to="/admin/extensions/hosted-billing" color="neutral" variant="soft">Change allowances (with impact preview)</UButton>
+                        <p class="mt-2 opacity-70">An account’s limit covers every workspace it owns. The workspace limit is set with <code>OR3_STORAGE_WORKSPACE_QUOTA_BYTES</code> where you host OR3.</p>
+                        <UButton class="mt-3" to="/admin/extensions/hosted-billing" color="neutral" variant="soft">Change account limits</UButton>
                     </div>
                     <div class="rounded-[var(--md-border-radius)] border border-[var(--md-outline-variant)] p-4 text-sm">
                         <h2 class="mb-2 font-semibold">New uploads</h2>
-                        <p class="opacity-80">Pausing new uploads deployment-wide is in Advanced Settings → Service pauses. Downloads and uploads already admitted continue.</p>
-                        <UButton class="mt-3" to="/admin/advanced#pauses" color="neutral" variant="soft">Open service pauses</UButton>
+                        <p class="opacity-80">You can pause new uploads for the whole site. Downloads and uploads already in progress continue.</p>
+                        <UButton class="mt-3" to="/admin/advanced#pauses" color="neutral" variant="soft">Pause uploads</UButton>
                     </div>
                 </div>
 
@@ -91,8 +90,8 @@
                             <thead class="bg-[var(--md-surface-container-low)] text-left">
                                 <tr>
                                     <th scope="col" class="p-3 font-medium">Account</th>
-                                    <th scope="col" class="p-3 font-medium">Charged</th>
-                                    <th scope="col" class="p-3 font-medium">Allowance</th>
+                                    <th scope="col" class="p-3 font-medium">Used</th>
+                                    <th scope="col" class="p-3 font-medium">Limit</th>
                                     <th scope="col" class="p-3 font-medium">Usage</th>
                                 </tr>
                             </thead>
@@ -100,7 +99,7 @@
                                 <tr v-for="row in data.largest" :key="row.userId" class="border-t border-[var(--md-outline-variant)]">
                                     <td class="p-3"><NuxtLink :to="`/admin/customers/${encodeURIComponent(row.userId)}`" class="font-mono text-xs underline-offset-2 hover:underline">{{ row.userId }}</NuxtLink></td>
                                     <td class="p-3">{{ formatBytes(row.chargedBytes) }}</td>
-                                    <td class="p-3">{{ row.access.nominalStorageLimitBytes ? formatBytes(row.access.nominalStorageLimitBytes) : 'No entitlement' }}</td>
+                                    <td class="p-3">{{ row.access.nominalStorageLimitBytes ? formatBytes(row.access.nominalStorageLimitBytes) : 'None' }}</td>
                                     <td class="p-3">
                                         <template v-if="row.access.nominalStorageLimitBytes">
                                             <div class="flex items-center gap-2">
@@ -111,7 +110,7 @@
                                         <span v-else class="opacity-60">—</span>
                                     </td>
                                 </tr>
-                                <tr v-if="!data.largest.length"><td colspan="4" class="p-3 opacity-70">No charged storage yet.</td></tr>
+                                <tr v-if="!data.largest.length"><td colspan="4" class="p-3 opacity-70">Nothing stored yet.</td></tr>
                             </tbody>
                         </table>
                     </div>
@@ -150,8 +149,8 @@ const parts = computed(() => {
     // The server partitions charged bytes, so the parts never overlap.
     return [
         { label: 'Active workspaces', bytes: summary.activeWorkspaceRetainedBytes, note: 'Stored files, including files in Trash', class: 'bg-[var(--md-primary)]' },
-        { label: 'Deleted workspaces', bytes: summary.deletedWorkspaceBytes, note: 'Files and upload reservations retained for recovery', class: 'bg-[var(--md-primary)] opacity-50' },
-        { label: 'Reserved uploads', bytes: summary.activeWorkspaceReservedBytes, note: 'In progress or expired upload links in active workspaces', class: 'bg-[var(--md-outline-variant)]' },
+        { label: 'Deleted workspaces', bytes: summary.deletedWorkspaceBytes, note: 'Kept so they can be recovered', class: 'bg-[var(--md-primary)] opacity-50' },
+        { label: 'Uploads in progress', bytes: summary.activeWorkspaceReservedBytes, note: 'Started but not finished', class: 'bg-[var(--md-outline-variant)]' },
     ].map(part => ({ ...part, percent: (part.bytes / total) * 100 }));
 });
 const breakdownLabel = computed(() => parts.value.map(part => `${part.label} ${formatBytes(part.bytes)}`).join(', '));

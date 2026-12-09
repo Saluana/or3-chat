@@ -101,6 +101,7 @@ const ownedStatus = computed(() => pill.value === 'Installed' || pill.value === 
     border: 1px solid var(--ui-border);
     border-radius: var(--md-border-radius);
     background: var(--ui-bg);
+    transition: border-color var(--app-motion-duration-fast, 100ms);
 }
 .shop-card-footer {
     display: flex;

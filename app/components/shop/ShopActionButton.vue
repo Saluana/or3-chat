@@ -55,7 +55,7 @@ const blockedByBrowser = computed(() => adding.value && !browserSupported.value)
 const label = computed(() => {
     if (blockedByBrowser.value) return null;
     const labels: Partial<Record<ShopAction, string>> = {
-        'get-free': 'Get free',
+        'get-free': 'Get',
         'add-to-library': 'Add to My plugins',
         open: 'Open',
         'turn-on': interrupted.value ? 'Continue setup' : 'Turn on here',

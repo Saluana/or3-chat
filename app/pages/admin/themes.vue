@@ -1,11 +1,9 @@
 <template>
     <div class="space-y-6">
-        <div>
-            <h2 class="text-2xl font-semibold mb-1">Themes</h2>
-            <p class="text-sm opacity-70">
-                Try a different look in this browser. Your preview is saved here and does not change anyone else's theme.
-            </p>
-        </div>
+        <header>
+            <h1 class="text-2xl font-semibold">Themes</h1>
+            <p class="mt-1 text-sm opacity-70">Try a different look in this browser. Nobody else’s theme changes.</p>
+        </header>
 
         <div v-if="pending" class="or3-loading-delay animate-pulse grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             <div class="h-40 bg-[var(--md-surface-container-highest)] rounded-[var(--md-sys-shape-corner-medium,12px)]"></div>
@@ -116,7 +114,7 @@
                             <UBadge v-if="activeTheme === theme.id" color="success" variant="subtle" size="xs">Previewing here</UBadge>
                             <UBadge v-if="defaultTheme === theme.id" color="primary" variant="subtle" size="xs">Site default</UBadge>
                             <UBadge v-if="disabledThemes.has(theme.id)" color="error" variant="subtle" size="xs">Disabled</UBadge>
-                            <UBadge v-if="theme.isBuiltIn && !theme.isInstalledExtension" color="neutral" variant="subtle" size="xs">Built-in</UBadge>
+                            <UBadge v-if="theme.isBuiltIn && !theme.isInstalledExtension" color="neutral" variant="soft" size="xs">Built-in</UBadge>
                         </div>
                     </div>
 

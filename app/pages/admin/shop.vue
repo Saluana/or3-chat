@@ -1,11 +1,9 @@
 <template>
-    <div class="space-y-6">
+    <div class="mx-auto max-w-7xl space-y-6">
         <header class="space-y-4 border-b border-[var(--md-outline-variant)] pb-5">
             <div>
-                <p class="flex items-center gap-1.5 text-sm text-[var(--md-on-surface-variant)]">
-                    Shop <UIcon name="i-lucide-chevron-right" class="size-3.5" aria-hidden="true" /> <span class="text-[var(--md-on-surface)]">{{ current.label }}</span>
-                </p>
-                <h1 class="mt-1 text-2xl font-bold">{{ current.label }}</h1>
+                <h1 class="text-2xl font-semibold">Shop</h1>
+                <p class="mt-1 text-sm opacity-70">Choose what people can find and add, and how the Shop looks.</p>
             </div>
             <nav class="flex flex-wrap gap-2" aria-label="Shop">
                 <UButton
@@ -20,11 +18,15 @@
                 </UButton>
             </nav>
         </header>
-        <NuxtPage />
+        <div class="or3-view-stack min-h-[calc(100dvh-20rem)]">
+            <NuxtPage :transition="{ name: 'or3-reveal', onBeforeLeave: holdLeavingView }" />
+        </div>
     </div>
 </template>
 
 <script setup lang="ts">
+import { holdLeavingView } from '~/utils/motion';
+
 definePageMeta({ layout: 'admin', middleware: ['admin-auth'] });
 
 const route = useRoute();

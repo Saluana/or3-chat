@@ -66,7 +66,7 @@ const expectations = computed(() => {
 <template>
     <article class="shop-page" data-testid="shop-plugin-page">
         <header class="flex min-w-0 items-center gap-4">
-            <ShopArtwork :plugin="plugin" class="size-20 shrink-0 rounded-(--md-border-radius)" />
+            <ShopArtwork :plugin="plugin" tile class="size-20 shrink-0 rounded-2xl" />
             <div class="min-w-0">
                 <component :is="standalone ? 'h1' : 'h2'" class="text-2xl font-semibold leading-tight wrap-anywhere outline-none" tabindex="-1" data-shop-heading>{{ plugin.name }}</component>
                 <p class="mt-1 text-sm text-(--ui-text-muted)">{{ plugin.publisherName }}</p>
@@ -99,51 +99,55 @@ const expectations = computed(() => {
         <div class="shop-about">
             <p class="max-w-[65ch] text-base">{{ plugin.summary }}</p>
 
-            <section v-if="plugin.kind === 'prompt' && (details?.promptText || !failed)">
-                <h3 class="text-base font-semibold">The prompt</h3>
-                <p v-if="details?.promptText" class="shop-prompt" data-testid="shop-prompt-text">{{ details.promptText }}</p>
-                <USkeleton v-else class="or3-loading-delay mt-2 h-40 w-full max-w-[65ch]" role="status" aria-label="Loading the prompt" />
-            </section>
-            <div v-else-if="plugin.kind === 'plugin' && !details && !failed" class="shop-shots" role="status" aria-label="Loading screenshots">
-                <USkeleton class="or3-loading-delay aspect-video w-full" />
-            </div>
-            <ul v-else-if="details?.screenshots.length" class="shop-shots" aria-label="Screenshots">
-                <li v-for="({ url, alt }, index) in details.screenshots" :key="url">
-                    <a :href="url" target="_blank" rel="noopener noreferrer" class="block rounded-(--md-border-radius)">
-                        <img
-                            :src="url"
-                            :alt="alt || `${plugin.name} screenshot ${index + 1}`"
-                            class="aspect-video w-full rounded-(--md-border-radius) border border-(--ui-border) bg-(--ui-bg-elevated) object-contain"
-                            loading="lazy"
-                            decoding="async"
-                            referrerpolicy="no-referrer"
-                        >
-                        <span class="sr-only">(opens in a new tab)</span>
-                    </a>
-                </li>
-            </ul>
+            <!-- Shown together, so nothing moves once it can be read. -->
+            <div v-if="details || failed" class="or3-new-content flex min-w-0 flex-col gap-6">
+                <section v-if="details?.promptText">
+                    <h3 class="text-base font-semibold">The prompt</h3>
+                    <p class="shop-prompt" data-testid="shop-prompt-text">{{ details.promptText }}</p>
+                </section>
+                <ul v-else-if="details?.screenshots.length" class="shop-shots" aria-label="Screenshots">
+                    <li v-for="({ url, alt }, index) in details.screenshots" :key="url">
+                        <a :href="url" target="_blank" rel="noopener noreferrer" class="block rounded-(--md-border-radius)">
+                            <img
+                                :src="url"
+                                :alt="alt || `${plugin.name} screenshot ${index + 1}`"
+                                class="aspect-video w-full rounded-(--md-border-radius) border border-(--ui-border) bg-(--ui-bg-elevated) object-contain"
+                                loading="lazy"
+                                decoding="async"
+                                referrerpolicy="no-referrer"
+                            >
+                            <span class="sr-only">(opens in a new tab)</span>
+                        </a>
+                    </li>
+                </ul>
 
-            <div v-if="(failed && (plugin.kind === 'plugin' || plugin.listed)) || details?.detailsAvailable === false" class="flex flex-wrap items-center gap-3 text-sm text-(--ui-text-muted)" role="status" data-testid="shop-details-unavailable">
-                <span>{{ plugin.kind === 'plugin' ? 'Screenshots and the full description are' : 'The full details are' }} temporarily unavailable.</span>
-                <UButton size="sm" color="neutral" variant="soft" @click="$emit('refresh')">Try again</UButton>
-            </div>
-            <section v-if="details?.description">
-                <h3 class="text-base font-semibold">About</h3>
-                <p class="mt-2 max-w-[65ch] whitespace-pre-wrap text-sm wrap-anywhere">{{ details.description }}</p>
-            </section>
+                <div v-if="(failed && (plugin.kind === 'plugin' || plugin.listed)) || details?.detailsAvailable === false" class="flex flex-wrap items-center gap-3 text-sm text-(--ui-text-muted)" role="status" data-testid="shop-details-unavailable">
+                    <span>{{ plugin.kind === 'plugin' ? 'Screenshots and the full description are' : 'The full details are' }} temporarily unavailable.</span>
+                    <UButton size="sm" color="neutral" variant="soft" @click="$emit('refresh')">Try again</UButton>
+                </div>
+                <section v-if="details?.description">
+                    <h3 class="text-base font-semibold">About</h3>
+                    <p class="mt-2 max-w-[65ch] whitespace-pre-wrap text-sm wrap-anywhere">{{ details.description }}</p>
+                </section>
 
-            <section>
-                <h3 class="text-base font-semibold">Details</h3>
-                <dl class="mt-2 grid max-w-md grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
-                    <template v-for="[name, value] in facts" :key="name">
-                        <dt class="text-(--ui-text-muted)">{{ name }}</dt>
-                        <dd class="wrap-anywhere">{{ value }}</dd>
-                    </template>
-                </dl>
-                <UButton v-if="details?.sourceUrl" :to="details.sourceUrl" external target="_blank" rel="noopener noreferrer" class="mt-3" size="sm" color="neutral" variant="soft" icon="i-lucide-code">
-                    Source code
-                </UButton>
-            </section>
+                <section>
+                    <h3 class="text-base font-semibold">Details</h3>
+                    <dl class="mt-2 grid max-w-md grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
+                        <template v-for="[name, value] in facts" :key="name">
+                            <dt class="text-(--ui-text-muted)">{{ name }}</dt>
+                            <dd class="wrap-anywhere">{{ value }}</dd>
+                        </template>
+                    </dl>
+                    <UButton v-if="details?.sourceUrl" :to="details.sourceUrl" external target="_blank" rel="noopener noreferrer" class="mt-3" size="sm" color="neutral" variant="soft" icon="i-lucide-code">
+                        Source code
+                    </UButton>
+                </section>
+            </div>
+            <div v-else class="or3-loading-delay flex flex-col gap-6" role="status">
+                <span class="sr-only">Loading…</span>
+                <USkeleton aria-hidden="true" class="h-40 w-full max-w-[65ch]" />
+                <USkeleton aria-hidden="true" class="h-24 w-full max-w-md" />
+            </div>
         </div>
     </article>
 </template>

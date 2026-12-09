@@ -181,7 +181,7 @@ onBeforeUnmount(() => { if (press) stop(); });
 
 <template>
     <div ref="root" class="sortable" :class="{ 'sortable-active': drag }" :style="drag ? { minHeight: `${drag.minHeight}px` } : undefined">
-        <p :id="helpId" :class="moveButtons ? 'mb-2 text-sm text-[var(--md-on-surface-variant)]' : 'sr-only'">Drag a handle, or press the up and down arrow keys on it, to change the order.</p>
+        <p :id="helpId" class="sr-only">Drag, or press the up and down arrow keys, to change the order.</p>
         <ul ref="list" class="sortable-list" :class="$attrs.class">
             <li
                 v-for="(item, index) in items"
@@ -231,6 +231,7 @@ onBeforeUnmount(() => { if (press) stop(); });
 }
 
 .sortable-handle {
+    transition: background-color var(--app-motion-duration-fast, 100ms), color var(--app-motion-duration-fast, 100ms);
     display: grid;
     flex-shrink: 0;
     place-items: center;

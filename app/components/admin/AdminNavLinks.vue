@@ -1,65 +1,51 @@
 <template>
-    <nav class="flex-1 overflow-y-auto p-2" aria-label="Admin pages">
+    <nav ref="nav" class="flex-1 overflow-y-auto overflow-x-hidden p-2" aria-label="Admin pages">
         <section
             v-for="group in groupedLinks"
             :key="group.section"
             class="mb-3 last:mb-0"
-            :aria-labelledby="!(isDesktop && collapsed) ? `${headingId}-${group.slug}` : undefined"
+            :aria-labelledby="`${headingId}-${group.slug}`"
         >
+            <!-- Collapsing keeps the headings' space, so no icon moves. -->
             <h2
-                v-if="!(isDesktop && collapsed)"
                 :id="`${headingId}-${group.slug}`"
-                class="px-3 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--md-on-surface-variant)] opacity-60"
+                class="whitespace-nowrap px-3 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--md-on-surface-variant)] transition-opacity duration-200"
+                :class="isDesktop && collapsed ? 'opacity-0' : 'opacity-60'"
             >
                 {{ group.section }}
             </h2>
             <div class="space-y-1">
-                <NuxtLink
-                    v-for="link in group.links"
-                    :key="link.to"
-                    :to="link.to"
-                    :aria-current="isActive(link.to) ? 'page' : undefined"
-                    class="flex items-center gap-3 px-3 text-sm font-medium rounded-[var(--md-border-radius-small,var(--md-sys-shape-corner-small,4px))] transition-colors hover:bg-[var(--md-primary)]/10 focus:outline-none focus:ring-2 focus:ring-[var(--md-primary)] focus:ring-offset-2 focus:ring-offset-[var(--md-surface-container)] group relative"
-                    :class="[
-                        isActive(link.to)
-                            ? 'bg-[var(--md-primary)]/15 text-[var(--md-primary)] shadow-sm'
-                            : 'text-[var(--md-on-surface-variant)]',
-                        isDesktop && collapsed ? 'justify-center py-2' : isDesktop ? 'py-2' : 'py-3'
-                    ]"
-                    @click="$emit('navigate')"
-                >
-                    <UIcon
-                        v-if="link.icon"
-                        :name="link.icon"
-                        class="w-5 h-5 flex-shrink-0 transition-opacity"
-                        :class="isActive(link.to) ? '' : 'opacity-70 group-hover:opacity-100'"
-                    />
-
-                    <span v-if="!(isDesktop && collapsed)" class="flex-1" :class="isDesktop ? 'truncate' : ''">
-                        {{ link.label }}
-                    </span>
-
-                    <UIcon
-                        v-if="isMobile && isActive(link.to)"
-                        :name="activeIndicatorIcon"
-                        class="w-4 h-4 opacity-60"
-                    />
-
-                    <div
-                        v-if="isDesktop && collapsed"
-                        class="absolute left-full ml-2 px-2 py-1 bg-[var(--md-surface-container-highest)] text-[var(--md-on-surface)] text-xs rounded-[var(--md-border-radius-small,0.25rem)] shadow-lg opacity-0 group-hover:opacity-100 pointer-events-none whitespace-nowrap z-50 transition-opacity duration-150"
+                <UTooltip v-for="link in group.links" :key="link.to" :text="link.label" :disabled="!(isDesktop && collapsed)" :content="{ side: 'right' }">
+                    <NuxtLink
+                        :to="link.to"
+                        :aria-current="isActive(link.to) ? 'page' : undefined"
+                        class="group flex scroll-my-2 items-center gap-3 overflow-hidden px-3 text-sm font-medium rounded-[var(--md-border-radius-small,var(--md-sys-shape-corner-small,4px))] transition-colors hover:bg-[var(--md-primary)]/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--md-primary)]"
+                        :class="[
+                            isActive(link.to)
+                                ? 'bg-[var(--md-primary)]/15 text-[var(--md-primary)]'
+                                : 'text-[var(--md-on-surface-variant)]',
+                            isDesktop ? 'py-2' : 'py-3',
+                        ]"
+                        @click="$emit('navigate')"
                     >
-                        {{ link.label }}
-                    </div>
-                </NuxtLink>
+                        <UIcon
+                            v-if="link.icon"
+                            :name="link.icon"
+                            class="w-5 h-5 flex-shrink-0 transition-opacity"
+                            :class="isActive(link.to) ? '' : 'opacity-70 group-hover:opacity-100'"
+                        />
+                        <span class="flex-1 whitespace-nowrap transition-opacity duration-200" :class="{ 'opacity-0': isDesktop && collapsed }">
+                            {{ link.label }}
+                        </span>
+                    </NuxtLink>
+                </UTooltip>
             </div>
         </section>
     </nav>
 </template>
 
 <script setup lang="ts">
-import { computed, useId } from 'vue';
-import { useIcon } from '~/composables/useIcon';
+import { computed, onMounted, useId, useTemplateRef, watch } from 'vue';
 
 const headingId = useId();
 interface NavLink {
@@ -86,9 +72,12 @@ defineEmits<{
     navigate: [];
 }>();
 
-const activeIndicatorIcon = useIcon('ui.check');
+// A short window may hide the current page's link below the fold. Plugin pages join the list later and push it down.
+const nav = useTemplateRef<HTMLElement>('nav');
+const showCurrent = () => nav.value?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' });
+onMounted(showCurrent);
+watch(() => props.links.length, showCurrent, { flush: 'post' });
 
-const isMobile = computed(() => props.density === 'mobile');
 const isDesktop = computed(() => props.density === 'desktop');
 const groupedLinks = computed(() => {
     const groups = new Map<string, NavLink[]>();

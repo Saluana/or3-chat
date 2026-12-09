@@ -2,8 +2,8 @@
     <UAlert v-if="loadError" role="alert" color="error" variant="soft" title="Could not load categories and tags" :description="loadError">
         <template #actions><UButton color="neutral" variant="outline" :loading="loading" @click="load">Try again</UButton></template>
     </UAlert>
-    <p v-else-if="!draft" role="status" class="text-sm text-[var(--md-on-surface-variant)]">Loading categories and tags…</p>
-    <form v-else class="grid min-w-0 items-start gap-8 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]" @submit.prevent="submit">
+    <p v-else-if="!draft" role="status" class="or3-loading-delay text-sm text-[var(--md-on-surface-variant)]">Loading…</p>
+    <form v-else class="or3-new-content grid min-w-0 items-start gap-8 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]" @submit.prevent="submit">
         <section class="min-w-0 space-y-4" :aria-label="kind === 'categories' ? 'Categories' : 'Tags'">
             <div class="flex flex-wrap items-center justify-between gap-2">
                 <div class="flex gap-2" role="group" aria-label="Show">
@@ -27,12 +27,11 @@
                     </button>
                 </template>
             </SortableList>
-            <p v-else class="text-sm text-[var(--md-on-surface-variant)]">No tags yet. Use tags to fill a shelf with items from different categories.</p>
+
         </section>
 
         <div class="min-w-0 space-y-6 md:border-s md:border-[var(--md-outline-variant)] md:ps-8">
-            <template v-if="selected">
-                <h2 class="text-xl font-semibold wrap-anywhere">{{ selected.name || 'Untitled' }}</h2>
+            <div v-if="selected" :key="selected.id" class="or3-new-content space-y-6">
                 <UFormField label="Name"><UInput ref="nameInput" v-model="selected.name" maxlength="40" class="w-full" /></UFormField>
 
                 <section class="space-y-3 border-t border-[var(--md-outline-variant)] pt-5" aria-labelledby="group-plugins">
@@ -45,15 +44,15 @@
                                     <span class="min-w-0 font-medium wrap-anywhere">{{ plugin.name }}</span>
                                 </div>
                                 <div class="min-w-0 text-sm">
-                                    <p class="text-[var(--md-on-surface-variant)]">{{ 'kind' in plugin ? 'Type' : 'Developer category' }}</p>
-                                    <p class="mt-1.5">{{ 'kind' in plugin ? SHOP_KIND_LABELS[plugin.kind].one : plugin.developerCategory.name }}</p>
+                                    <p class="text-[var(--md-on-surface-variant)]">Type</p>
+                                    <p class="mt-1.5">{{ SHOP_KIND_LABELS['kind' in plugin ? plugin.kind : 'plugin'].one }}</p>
                                 </div>
-                                <UFormField label="Shop category">
+                                <UFormField label="Category">
                                     <USelect :model-value="categoryOf(plugin)" :items="categoryItems" class="w-full" @update:model-value="setCategory(plugin, $event)" />
                                 </UFormField>
                             </div>
-                            <div class="flex flex-wrap items-center gap-2" role="group" :aria-label="`Shop tags for ${plugin.name}`">
-                                <span class="text-sm text-[var(--md-on-surface-variant)]">Shop tags</span>
+                            <div v-if="draft.tags.length" class="flex flex-wrap items-center gap-2" role="group" :aria-label="`Tags for ${plugin.name}`">
+                                <span class="text-sm text-[var(--md-on-surface-variant)]">Tags</span>
                                 <UButton
                                     v-for="tag in tagsOf(plugin)"
                                     :key="tag.id"
@@ -74,14 +73,13 @@
                                     size="sm"
                                     placeholder="Add tag"
                                     :aria-label="`Add a tag to ${plugin.name}`"
-                                    class="w-32 ring-0"
+                                    class="w-32 ring-default"
                                     @update:model-value="(id?: string) => id && setTag(plugin, id, true)"
                                 />
-                                <span v-else-if="!draft.tags.length" class="text-sm">None. Create tags in the Tags list.</span>
                             </div>
                         </li>
                     </ul>
-                    <p v-else class="text-sm text-[var(--md-on-surface-variant)]">Nothing here yet. Empty {{ kind === 'categories' ? 'categories' : 'tags' }} do not appear in the Shop.</p>
+                    <p v-else class="text-sm text-[var(--md-on-surface-variant)]">Nothing here yet. People don’t see {{ kind === 'categories' ? 'an empty category' : 'an empty tag' }}.</p>
                     <USelectMenu
                         v-if="outsiders.length"
                         model-value=""
@@ -89,21 +87,24 @@
                         value-key="value"
                         placeholder="Add an item"
                         :aria-label="`Add an item to ${selected.name}`"
-                        class="w-full sm:w-72 ring-0"
+                        class="w-full ring-default sm:w-72"
                         @update:model-value="addPlugin"
                     />
                 </section>
-            </template>
-            <p v-else class="text-sm text-[var(--md-on-surface-variant)]">Add a tag to get started.</p>
+            </div>
+            <div v-else class="or3-new-content">
+                <h2 class="font-medium">No tags yet</h2>
+                <p class="mt-1 text-sm text-[var(--md-on-surface-variant)]">Use a tag to put items from different categories on one shelf.</p>
+            </div>
 
-            <div class="space-y-3 border-t border-[var(--md-outline-variant)] pt-5">
+            <div v-if="selected || dirty || result" class="space-y-3 border-t border-[var(--md-outline-variant)] pt-5">
                 <UAlert v-if="problem || failure" role="alert" color="error" variant="soft" title="Not saved" :description="problem || failure?.message">
                     <template v-if="!problem && failure?.conflict" #actions><UButton color="neutral" variant="outline" @click="reload">Load the latest version</UButton></template>
                 </UAlert>
-                <p role="status" class="text-sm font-medium empty:hidden">{{ result }}</p>
-                <div class="flex flex-wrap gap-2">
+                <div class="flex flex-wrap items-center gap-2">
                     <UButton type="submit" color="neutral" :loading="saving" :disabled="saving || !dirty">Save changes</UButton>
                     <UButton type="button" color="neutral" variant="ghost" :disabled="saving || !dirty" @click="discardEdits">Discard changes</UButton>
+                    <p role="status" class="min-w-0 flex-1 text-sm font-medium"><span v-if="result" :key="result" class="or3-new-content block">{{ result }}</span></p>
                 </div>
             </div>
         </div>

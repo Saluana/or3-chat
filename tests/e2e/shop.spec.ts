@@ -594,7 +594,7 @@ test('template screens show what is needed, open the workspace and keep the choi
         await expect(row(REPORT).getByRole('link', { name: /Upgrade/ })).toBeVisible({ timeout: 60_000 });
         await expect(page.getByText('Your workspace is ready', { exact: true })).toHaveCount(0);
         await shots(page, 'recommended');
-        await row(QUICK_NOTES).getByRole('button', { name: 'Get free: Quick Notes' }).click();
+        await row(QUICK_NOTES).getByRole('button', { name: 'Get: Quick Notes' }).click();
         await expect(row(QUICK_NOTES).getByRole('button', { name: 'Open: Quick Notes' })).toBeVisible({ timeout: 60_000 });
         await page.getByRole('button', { name: 'Dismiss Report Builder' }).click();
         await expect(row(REPORT)).toHaveCount(0);
@@ -786,7 +786,7 @@ test('Shop supports keyboard browsing and shows outside costs on the card and de
     await expect(card).toHaveText('Installed');
     await tabTo(card);
     await page.keyboard.press('Enter');
-    const heading = pane.getByRole('heading', { name: 'Calendar Helper' });
+    const heading = pane.getByTestId('shop-plugin-page').getByRole('heading', { name: 'Calendar Helper' });
     await expect(heading).toBeFocused();
     await expect(pane.getByText(note, { exact: true })).toBeVisible();
     await expect(pane.getByRole('heading', { name: 'Details', exact: true })).toBeVisible();
@@ -901,7 +901,7 @@ test('a changed offer needs a fresh decision and saved setup enables the same cl
     const pane = page.getByTestId('shop-pane');
     await pane.getByRole('searchbox').fill('Project Labels');
     await pane.getByRole('button', { name: 'Project Labels', exact: true }).click();
-    const get = pane.getByRole('button', { name: 'Get free: Project Labels' });
+    const get = pane.getByRole('button', { name: 'Get: Project Labels' });
     await expect(get).toBeVisible();
     await changeOffer(id, { action: 'list', terms: { kind: 'free' }, featured: true });
     await get.click();
@@ -926,7 +926,7 @@ test('a changed offer needs a fresh decision and saved setup enables the same cl
     await pane.getByRole('button', { name: 'Shop', exact: true }).click();
     await pane.getByRole('searchbox').fill('Theme Pack');
     await pane.getByRole('button', { name: 'Theme Pack', exact: true }).click();
-    const add = pane.getByRole('button', { name: 'Get free: Theme Pack' });
+    const add = pane.getByRole('button', { name: 'Get: Theme Pack' });
     await expect(add).toBeVisible();
     expect((await marketplace(false)).ok()).toBe(true);
     try {
@@ -1065,7 +1065,7 @@ test('Shop without hosted billing accepts Free listings only', async ({ browser 
     await pane.getByRole('searchbox', { name: 'Search plugins' }).fill('Quick Notes');
     await pane.getByRole('button', { name: 'Quick Notes', exact: true }).click();
     await expect(pane.getByText('This browser can’t run this plugin.', { exact: false })).toBeVisible();
-    await expect(pane.getByRole('button', { name: /Get free/ })).toHaveCount(0);
+    await expect(pane.getByRole('button', { name: /^Get:/ })).toHaveCount(0);
     await page.screenshot({ path: info.outputPath('unsupported-webkit-360.png') });
     await page.setViewportSize({ width: 1280, height: 800 });
     await addMember(visitor, owner.workspaceId, 'viewer');

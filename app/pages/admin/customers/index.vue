@@ -1,9 +1,9 @@
 <template>
     <div class="space-y-6">
-        <div>
+        <header>
             <h1 class="text-2xl font-semibold">Customers</h1>
-            <p class="text-sm opacity-70">Find an account and see its access, payment and storage situation.</p>
-        </div>
+            <p class="mt-1 text-sm opacity-70">Find an account and see its access, payments and storage.</p>
+        </header>
 
         <div v-if="billingEnabled" class="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <div v-for="card in cards" :key="card.label" class="rounded-[var(--md-border-radius)] border border-[var(--md-outline-variant)] bg-[var(--md-surface)] p-4">

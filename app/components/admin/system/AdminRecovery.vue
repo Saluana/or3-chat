@@ -1,7 +1,7 @@
 <template>
     <section class="space-y-3 rounded-[var(--md-border-radius)] border border-[var(--md-outline-variant)] p-5" aria-labelledby="recovery-heading">
-        <div class="flex flex-wrap items-center justify-between gap-2"><h2 id="recovery-heading" class="text-lg font-semibold">Backup &amp; recovery evidence</h2><UButton color="neutral" variant="soft" size="sm" :loading="pending" @click="load">Refresh receipts</UButton></div>
-        <p v-if="!result" role="status">Loading recovery evidence…</p>
+        <div class="flex flex-wrap items-center justify-between gap-2"><h2 id="recovery-heading" class="text-lg font-semibold">Backups</h2><UButton color="neutral" variant="soft" size="sm" :loading="pending" @click="load">Refresh</UButton></div>
+        <p v-if="!result" role="status" class="or3-loading-delay text-sm opacity-70">Loading…</p>
         <p v-else-if="!result.available" class="text-sm">{{ result.reason }}</p>
         <template v-else>
             <p class="text-sm">{{ result.recovery.snapshot ? `Last operator-reported rollback snapshot: ${result.recovery.snapshot.id} · ${result.recovery.snapshot.capturedAt ?? 'capture time unknown'}` : 'No rollback snapshot reported.' }}</p>
@@ -22,7 +22,7 @@ const labels: Record<string, string> = { canonical: 'Canonical data', auth: 'Aut
 async function load() {
     pending.value = true;
     try { result.value = await $fetch<NonNullable<typeof result.value>, '/api/admin/system/recovery'>('/api/admin/system/recovery', { credentials: 'include' }); }
-    catch { result.value = { available: false, reason: 'Recovery evidence could not be loaded. Verify backups on the host.' }; }
+    catch { result.value = { available: false, reason: 'Backup details could not be loaded. Check your backups where you host OR3.' }; }
     finally { pending.value = false; }
 }
 onMounted(load);

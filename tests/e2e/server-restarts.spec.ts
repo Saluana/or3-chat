@@ -47,7 +47,7 @@ if (process.env.OR3_RESTART_E2E_MODEL) test('restart waits for real background e
             restartSubmissions++; requestId = request.postDataJSON().requestId;
         }
     });
-    await page.getByRole('button', { name: 'Restart Server', exact: true }).click();
+    await page.getByRole('button', { name: 'Restart server', exact: true }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Restart', exact: true }).click();
     await expect.poll(() => requestId).not.toBe('');
     await expect.poll(async () => (await read()).operation.requestId).toBe(requestId);
@@ -193,7 +193,7 @@ test('dashboard restart replaces boots and activates saved registration', async 
     if (process.env.OR3_RESTART_E2E_TARGET === 'dev') await expect.poll(() => hmrConnections).toBeGreaterThan(0);
     const secondTab = await context.newPage();
     await secondTab.goto('/admin/registration');
-    await secondTab.getByRole('radio', { name: 'Registration closed', exact: true }).click();
+    await secondTab.getByRole('radio', { name: 'Registration closed' }).click();
     const advancedTab = await context.newPage();
     await advancedTab.goto('/admin/advanced');
     await advancedTab.getByRole('textbox', { name: 'Find a setting' }).fill('OR3_ADMIN_ALLOW_RESTART');
@@ -243,7 +243,7 @@ test('dashboard restart replaces boots and activates saved registration', async 
                 await route.abort();
                 acknowledged();
             });
-            await page.getByRole('button', { name: 'Restart Server', exact: true }).click();
+            await page.getByRole('button', { name: 'Restart server', exact: true }).click();
             await page.getByRole('dialog').getByRole('button', { name: 'Restart', exact: true }).click();
             await lostAcknowledgement;
             await expect.poll(async () => (await status()).operation?.requestId).toBe(requestId);
@@ -312,7 +312,7 @@ test('dashboard restart replaces boots and activates saved registration', async 
     }
     if (!performanceMode) {
         await secondTab.reload({ waitUntil: 'domcontentloaded' });
-        await expect(secondTab.getByRole('radio', { name: 'Registration closed', exact: true })).toBeChecked({ timeout: 30000 });
+        await expect(secondTab.getByRole('radio', { name: 'Registration closed' })).toBeChecked({ timeout: 30000 });
         await advancedTab.reload({ waitUntil: 'domcontentloaded' });
         await advancedTab.getByRole('textbox', { name: 'Find a setting' }).fill('OR3_ADMIN_ALLOW_RESTART');
         await expect(restartSetting).toContainText('Disabled');
@@ -360,9 +360,9 @@ test('dashboard restart replaces boots and activates saved registration', async 
             // The heading is server-rendered; the operation card waits for client
             // hydration and status. Allow the same post-replacement mount budget
             // as the queue journey, without aborting bootstrap with another reload.
-            await expect(page.getByRole('button', { name: 'Restart Server', exact: true })).toBeVisible({ timeout: 30_000 });
+            await expect(page.getByRole('button', { name: 'Restart server', exact: true })).toBeVisible({ timeout: 30_000 });
             await expect(page.getByText('Restart needs attention.', { exact: false })).toBeVisible();
-            await expect(page.getByRole('button', { name: 'Restart Server', exact: true })).toBeDisabled();
+            await expect(page.getByRole('button', { name: 'Restart server', exact: true })).toBeDisabled();
             await expect(page.getByRole('button', { name: 'Recheck existing restart', exact: true })).toBeEnabled();
             await page.screenshot({ path: join(process.env.OR3_RESTART_E2E_OUTPUT!, `${fault}-presentation.png`) });
             await page.unroute('**/api/admin/system/restart-status*');
@@ -371,9 +371,9 @@ test('dashboard restart replaces boots and activates saved registration', async 
         await page.evaluate(operation => localStorage.setItem('or3:admin:restart-observation', JSON.stringify({ requestId: operation.requestId, startedAt: Date.parse(operation.createdAt) })), expired);
         await page.route('**/api/admin/system/restart-status*', route => route.fulfill({ json: { ...healthy, operation: expired } }));
         await page.reload({ waitUntil: 'domcontentloaded' });
-        await expect(page.getByRole('button', { name: 'Restart Server', exact: true })).toBeVisible({ timeout: 30_000 });
+        await expect(page.getByRole('button', { name: 'Restart server', exact: true })).toBeVisible({ timeout: 30_000 });
         await expect(page.getByText('Observation timed out.', { exact: false })).toBeVisible();
-        await expect(page.getByRole('button', { name: 'Restart Server', exact: true })).toBeDisabled();
+        await expect(page.getByRole('button', { name: 'Restart server', exact: true })).toBeDisabled();
         expect(await page.evaluate(() => JSON.parse(localStorage.getItem('or3:admin:restart-observation')!).requestId)).toBe(expired.requestId);
         expect(posts).toBe(0);
         await page.screenshot({ path: join(process.env.OR3_RESTART_E2E_OUTPUT!, 'observation-expired-presentation.png') });

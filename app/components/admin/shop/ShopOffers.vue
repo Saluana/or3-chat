@@ -2,6 +2,7 @@
     <section class="space-y-4" aria-label="Plugins in the Shop">
         <div class="flex flex-wrap items-center justify-between gap-3">
             <UInput v-model="search" type="search" icon="i-lucide-search" placeholder="Search plugins" aria-label="Search plugins" maxlength="80" class="w-full sm:w-80" />
+            <p role="status" class="order-last w-full min-w-0 text-sm font-medium empty:hidden sm:order-none sm:w-auto sm:flex-1"><span v-if="result" :key="result" class="or3-new-content block">{{ result }}</span></p>
             <UButton ref="addButton" color="neutral" icon="i-lucide-plus" :disabled="!shop" @click="openAdd()">Add plugin</UButton>
         </div>
 
@@ -9,10 +10,9 @@
             <template #actions><UButton color="neutral" variant="outline" :loading="loading" @click="load">Try again</UButton></template>
         </UAlert>
         <UAlert v-if="changeError" role="alert" color="error" variant="soft" title="The listing was not changed" :description="changeError" />
-        <p role="status" class="text-sm font-medium empty:hidden">{{ result }}</p>
 
-        <p v-if="!shop && loading" role="status" class="text-sm text-[var(--md-on-surface-variant)]">Loading plugins…</p>
-        <template v-if="shop">
+        <p v-if="!shop && loading" role="status" class="or3-loading-delay text-sm text-[var(--md-on-surface-variant)]">Loading…</p>
+        <div v-if="shop" class="or3-new-content space-y-4">
             <p v-if="!shop.shopOpen" class="text-sm text-[var(--md-on-surface-variant)]">The Shop is closed. You can prepare it now and open it in <ULink to="/admin/features" class="underline">Features</ULink>. Anyone who already has a plugin keeps it.</p>
             <p v-if="!shop.planAvailable" class="text-sm text-[var(--md-on-surface-variant)]">Plugins can only be Free here. In plan needs OR3 Cloud billing.</p>
 
@@ -22,16 +22,14 @@
             </div>
             <p v-else-if="!shown.length" role="status" class="py-6 text-sm">No plugins match “{{ search }}”.</p>
             <template v-else>
-                <div class="offer-row border-b border-[var(--md-outline-variant)] pb-3 text-sm font-medium max-md:hidden" aria-hidden="true">
+                <div class="offer-row mb-0 border-b border-[var(--md-outline-variant)] pb-3 text-sm font-medium max-md:hidden!" aria-hidden="true">
                     <span>Plugin</span><span>Access</span><span>Visibility</span>
                 </div>
                 <ul>
                     <li v-for="plugin in shown" :key="plugin.pluginId" :data-shop-plugin="plugin.pluginId" class="border-b border-[var(--md-outline-variant)] py-4">
                         <div class="offer-row">
                             <div class="flex min-w-0 items-center gap-3">
-                                <span class="grid size-12 shrink-0 place-items-center rounded-[var(--md-border-radius)] bg-[var(--md-surface-container)]">
-                                    <MarketplaceCatalogIcon :listing="{ manifestIcon: plugin.icon, icon: plugin.icon }" class="size-6 text-xl" />
-                                </span>
+                                <ShopArtwork :plugin="plugin" tile class="size-12 shrink-0 rounded-[var(--md-border-radius)]" />
                                 <div class="min-w-0">
                                     <h2 :id="headingId(plugin.pluginId)" tabindex="-1" class="font-medium wrap-anywhere">{{ plugin.name }}</h2>
                                     <p class="text-sm text-[var(--md-on-surface-variant)] wrap-anywhere">{{ plugin.publisherName || plugin.pluginId }}</p>
@@ -73,7 +71,7 @@
                     </li>
                 </ul>
             </template>
-        </template>
+        </div>
 
         <ShopOfferReview
             v-if="shop && reviewing"
@@ -96,7 +94,7 @@
 import type { DropdownMenuItem } from '@nuxt/ui';
 import type { AdminShop, AdminShopPlugin } from '~~/server/api/admin/shop/offers/index.get';
 import type { ShopTerms } from '~~/shared/shop/contracts';
-import MarketplaceCatalogIcon from '~/components/marketplace/MarketplaceCatalogIcon.vue';
+import ShopArtwork from '~/components/shop/ShopArtwork.vue';
 import ShopOfferReview from '~/components/admin/shop/ShopOfferReview.vue';
 import AddPluginDialog from '~/components/admin/shop/AddPluginDialog.vue';
 import { ADMIN_HEADERS } from '~/composables/admin/useAdminExtensions';

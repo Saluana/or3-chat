@@ -4,16 +4,17 @@
         size="md"
         :title="keepCount === null ? 'Add to Shop' : `Include ${review?.name} in the plan?`"
         :dismissible="!step"
+        :ui="{ content: 'h-[min(44rem,calc(100dvh-2rem))]!' }"
         @update:open="(value: boolean) => { if (!step) emit('update:open', value); }"
         @after:leave="emit('closed')"
     >
         <!-- Find a plugin -->
-        <div v-if="!selected" class="space-y-4">
+        <div v-if="!selected" class="or3-new-content space-y-4">
             <UInput v-model="search" type="search" icon="i-lucide-search" size="lg" placeholder="Search the marketplace" aria-label="Search the marketplace" maxlength="80" class="w-full" autofocus @update:model-value="onSearch" />
             <UAlert v-if="searchError" role="alert" color="error" variant="soft" title="Could not search the marketplace" :description="searchError">
                 <template #actions><UButton color="neutral" variant="outline" @click="find">Try again</UButton></template>
             </UAlert>
-            <p v-else role="status" class="text-sm text-[var(--md-on-surface-variant)]">{{ searching ? 'Searching…' : results.length ? `${total} ${total === 1 ? 'plugin' : 'plugins'}` : 'No plugins match.' }}</p>
+            <p v-else role="status" class="text-sm text-[var(--md-on-surface-variant)]">{{ results.length ? `${total} ${total === 1 ? 'plugin' : 'plugins'}` : searching ? 'Searching…' : 'No plugins match.' }}</p>
             <ul class="divide-y divide-[var(--md-outline-variant)]" :aria-busy="searching">
                 <li v-for="item in results" :key="item.pluginId" class="flex items-center gap-3 py-3">
                     <MarketplaceCatalogIcon :listing="item.listing" class="size-8 shrink-0 text-2xl" />
@@ -22,25 +23,25 @@
                         <p class="text-sm text-[var(--md-on-surface-variant)] wrap-anywhere">{{ item.publisher?.displayName }}</p>
                         <p class="line-clamp-2 text-sm text-[var(--md-on-surface-variant)]">{{ item.summary }}</p>
                     </div>
-                    <UBadge v-if="inShop(item.pluginId)" color="neutral" variant="subtle">In the Shop</UBadge>
+                    <UBadge v-if="inShop(item.pluginId)" color="neutral" variant="soft">In the Shop</UBadge>
                     <UButton v-else color="neutral" variant="soft" :aria-label="`Choose ${item.name ?? item.pluginId}`" @click="choose(item.pluginId)">Choose</UButton>
                 </li>
             </ul>
             <UButton v-if="results.length < total && !searchError" color="neutral" variant="soft" :loading="searching" @click="more">Show more</UButton>
         </div>
 
-        <p v-else-if="reviewing" role="status" class="text-sm text-[var(--md-on-surface-variant)]">Checking the signed release…</p>
+        <p v-else-if="reviewing" role="status" class="or3-loading-delay text-sm text-[var(--md-on-surface-variant)]">Checking this plugin…</p>
         <UAlert v-else-if="!review" role="alert" color="error" variant="soft" title="This plugin cannot be added right now" :description="failure">
             <template #actions><UButton color="neutral" variant="outline" @click="choose(selected)">Try again</UButton></template>
         </UAlert>
 
-        <div v-else-if="keepCount !== null" ref="message" tabindex="-1" class="space-y-3 outline-none" data-testid="shop-add-keep">
+        <div v-else-if="keepCount !== null" ref="message" tabindex="-1" class="or3-new-content space-y-3 outline-none" data-testid="shop-add-keep">
             <p class="text-lg font-medium">About {{ keepCount }} {{ keepCount === 1 ? 'person' : 'people' }} will keep this plugin.</p>
             <p class="text-sm">They can already use it, so it stays theirs. <strong>New users will need the plan.</strong></p>
         </div>
 
         <!-- Decide -->
-        <div v-else class="divide-y divide-[var(--md-outline-variant)]" data-testid="shop-add-review">
+        <div v-else class="or3-new-content divide-y divide-[var(--md-outline-variant)]" data-testid="shop-add-review">
             <div class="flex items-start gap-4 pb-5">
                 <MarketplaceCatalogIcon :listing="{ manifestIcon: review.icon, icon: review.icon }" class="size-12 shrink-0 text-4xl" />
                 <div class="min-w-0">
@@ -85,7 +86,7 @@
                     <p v-if="missing.length" role="alert" class="mt-1 text-sm">Add {{ missing.map(({ name }) => name).join(', ') }} first. This plugin cannot run without it.</p>
                 </div>
             </div>
-            <details class="py-4" :open="licenseDecision">
+            <details class="or3-details py-4" :open="licenseDecision">
                 <summary class="cursor-pointer font-semibold">License · <span class="font-normal wrap-anywhere">{{ review.license.expression }}</span></summary>
                 <div class="mt-3 space-y-3">
                     <pre tabindex="0" role="region" aria-label="License text" class="max-h-56 overflow-y-auto rounded-[var(--md-border-radius-small,0.375rem)] border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-low)] p-3 text-xs whitespace-pre-wrap break-words">{{ review.license.text }}</pre>
@@ -251,13 +252,12 @@ const workspaceId = computed(() => review.value?.workspaceId ?? workspace.value?
 const ready = computed(() => review.value && !missing.value.length && (review.value.installed || workspaceId.value) &&
     (!licenseDecision.value || ((alternatives.value.length < 2 || alternative.value) && (rule.value === 'allowed' || confirmed.value))));
 const summary = computed(() => {
-    const { approved, installed, name } = review.value!;
-    const steps = [...(approved ? [] : ['approves']), ...(installed ? [] : ['installs']), 'lists'];
-    return `This ${steps.length > 1 ? `${steps.slice(0, -1).join(', ')} and ` : ''}${steps.at(-1)} ${name}.`;
+    const { installed, name } = review.value!;
+    return installed ? `${name} will appear in the Shop.` : `${name} will be installed and appear in the Shop.`;
 });
-const progress = computed(() => step.value === 'approve' ? 'Checking and approving the release…'
+const progress = computed(() => step.value === 'approve' ? 'Checking this plugin…'
     : step.value === 'list' ? 'Adding it to the Shop…'
-    : checking.value === 'checking' ? 'Checking that it starts safely in this browser…' : 'Installing…');
+    : checking.value === 'checking' ? 'Making sure it starts…' : 'Installing…');
 const setupLink = computed(() => `/chat?${new URLSearchParams({ dashboard: 'marketplace', plugin: review.value!.pluginId, workspace: setup.value ?? '', setup: '1' })}`);
 
 async function submit() {
