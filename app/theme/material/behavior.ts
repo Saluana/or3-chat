@@ -67,7 +67,7 @@ export default defineThemeBehavior({
             'pointerdown',
             (event) => {
                 if (event.button !== 0 || prefersReducedMotion()) return;
-                const target = (event.target as Element | null)?.closest?.(RIPPLE_TARGETS);
+                const target = event.target instanceof Element ? event.target.closest(RIPPLE_TARGETS) : null;
                 if (!(target instanceof HTMLElement) || !root.contains(target)) return;
                 if (target.matches(':disabled, [aria-disabled="true"]')) return;
 
