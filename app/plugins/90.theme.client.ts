@@ -104,8 +104,13 @@ export default defineNuxtPlugin(async (nuxtApp) => {
     const initialPatch = (nuxtApp.payload as any)?.data
         ?.__or3ThemeAppConfigPatch;
     const appliedThemeConfigKeys = new Set<string>();
-    if (initialPatch && typeof initialPatch === 'object') {
-        for (const key of Object.keys(initialPatch)) {
+    // Built-in themes may serialize an empty patch when all theme settings
+    // are rebuilt client-side. Do not traverse and rewrite the base config.
+    const initialPatchKeys = initialPatch && typeof initialPatch === 'object'
+        ? Object.keys(initialPatch)
+        : [];
+    if (initialPatchKeys.length > 0) {
+        for (const key of initialPatchKeys) {
             appliedThemeConfigKeys.add(key);
         }
         replaceReactiveObject(

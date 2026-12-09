@@ -100,15 +100,16 @@
                     :data-theme-matches="editorProps?.['data-theme-matches']"
                 >
                     <!-- TipTap Editor -->
-                    <EditorContent
-                        v-if="editor"
+                    <component
+                        :is="editorContent"
+                        v-if="editor && editorContent"
                         class="chat-input-editor prosemirror-host"
                         :editor="(editor as any)"
                         :data-theme-target="editorProps?.['data-theme-target']"
                         :data-theme-matches="
                             editorProps?.['data-theme-matches']
                         "
-                    ></EditorContent>
+                    />
                     <!-- Keep the same themed line box while TipTap initializes. -->
                     <div v-else class="chat-input-editor prosemirror-host" aria-hidden="true">
                         <div class="tiptap ProseMirror">
@@ -509,10 +510,8 @@ import { useSystemPromptsModal } from '~/composables/chat/useSystemPromptsModal'
 import { clearPanePendingPrompt, getPanePendingPrompt, setPanePendingPrompt, usePanePendingPrompt } from '~/composables/core/usePanePrompt';
 import { resolveOpenRouterKeyAvailability } from '~/core/auth/openRouterKeyAvailability';
 import { getPendingAttachmentCount, guardPendingAttachmentSend } from '~/composables/chat/pendingAttachmentGuard';
-import { Editor, EditorContent } from '@tiptap/vue-3';
-import { Extension, Node, type JSONContent } from '@tiptap/core';
-import StarterKit from '@tiptap/starter-kit';
-import { Placeholder } from '@tiptap/extensions/placeholder';
+import type { Editor } from '@tiptap/vue-3';
+import type { Extension, Node, JSONContent } from '@tiptap/core';
 import { isMobile } from '~/state/global';
 import {
     useToast,
@@ -582,23 +581,6 @@ const loadChatSettings = () => import('~/components/chat/ChatSettingsPopover.vue
 const ChatSettingsPopover = defineAsyncComponent(loadChatSettings);
 function warmChatSettings() {
     void loadChatSettings().catch(() => undefined);
-}
-
-function isEditorExtension(value: unknown): value is Extension | Node {
-    if (value instanceof Extension || value instanceof Node) return true;
-    if (!value || typeof value !== 'object') return false;
-    const candidate = value as {
-        type?: unknown;
-        name?: unknown;
-        config?: unknown;
-        configure?: unknown;
-    };
-    // Installed trusted packages may bundle a second TipTap constructor. Its
-    // extension instances still follow the shape consumed by Editor.
-    return (candidate.type === 'extension' || candidate.type === 'node') &&
-        typeof candidate.name === 'string' && candidate.name.length > 0 &&
-        candidate.config !== null && typeof candidate.config === 'object' &&
-        typeof candidate.configure === 'function';
 }
 
 function contentForEditor(doc: JSONContent, editor: Editor): JSONContent {
@@ -688,6 +670,12 @@ async function initializeEditor(replaceExisting = false) {
     if (!process.client) return;
     const build = ++editorBuild;
     try {
+        // Keep the editor engine out of shell hydration. The existing themed
+        // placeholder preserves the composer geometry until the editor mounts.
+        const { Editor, EditorContent, Extension, StarterKit, Placeholder, isEditorExtension } =
+            await import('./chat-input/editor-runtime');
+        if (componentDisposed || build !== editorBuild) return;
+
         // Minimal shortcut: Enter sends, Shift+Enter = newline
         const enterToSend = Extension.create({
             name: 'enterToSend',
@@ -791,6 +779,7 @@ async function initializeEditor(replaceExisting = false) {
         const selection = previous?.state.selection.from ?? 1;
         const wasFocused = previous?.isFocused ?? false;
         previous?.destroy();
+        editorContent.value = EditorContent;
         editor.value = nextEditor;
         nextEditor.storage.or3MentionAttachments = { attachImage: attachMentionImage };
         if (replaceExisting && previous) {
@@ -967,6 +956,7 @@ const promptText = ref('');
 // Fallback textarea ref (used while TipTap not yet integrated / or fallback active)
 const textareaRef = ref<HTMLTextAreaElement | null>(null);
 const editor = ref<Editor | null>(null);
+const editorContent = shallowRef<typeof import('@tiptap/vue-3').EditorContent>();
 // The placeholder callback only runs on editor transactions; nudge one when
 // the session resolves so an empty composer updates without a keystroke.
 watch([signInRequired, viewOnly], () => {
