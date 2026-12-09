@@ -46,6 +46,7 @@ To move a supported setting out of `.env`, look up its JSON field in the editor 
 | `SSR_AUTH_ENABLED` | `false` | Enables SSR auth and the dependent server cloud surfaces. |
 | `OR3_AUTH_PROVIDER` / `AUTH_PROVIDER` | `clerk` | Auth provider ID (`basic-auth`, `clerk`, or a registered custom provider). |
 | `OR3_CLOUD_SYNC_ENABLED` / `OR3_SYNC_ENABLED` | enabled when auth is enabled | Enables server sync. Set either key to `false` to disable it. |
+| `NUXT_PUBLIC_SYNC_FAIR_LIMITS` | `false` | Set to `true` to limit authenticated gateway pulls and cursor receipts per installation under a shared per-account ceiling. Limits apply per gateway process. Explicit operation limits take precedence. Same-origin clients coalesce durable cursor receipts every eight seconds. |
 | `OR3_SYNC_PROVIDER` | `convex` | Sync backend (`sqlite`, `convex`, `firebase`, or a registered provider). |
 | `OR3_CLOUD_STORAGE_ENABLED` / `OR3_STORAGE_ENABLED` | enabled when auth is enabled | Enables server storage. Set either key to `false` to disable it. |
 | `NUXT_PUBLIC_STORAGE_PROVIDER` | `convex` | Storage backend (`fs`, `convex`, `s3`, or a registered provider). |

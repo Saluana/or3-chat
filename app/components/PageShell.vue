@@ -1,5 +1,5 @@
 <template>
-    <resizable-sidebar-layout :collapsed-width="64" :initial-collapsed="or3Config.ui.sidebarCollapsedByDefault" ref="layoutRef">
+    <resizable-sidebar-layout :collapsed-width="railWidth" :initial-collapsed="or3Config.ui.sidebarCollapsedByDefault" ref="layoutRef">
         <template #sidebar-expanded>
             <component
                 :is="sidebarExpandedComponent"
@@ -16,7 +16,7 @@
             <component
                 :is="sidebarCollapsedComponent"
                 :active-thread="activeChatThreadId"
-                class="w-[64px]"
+                class="w-[var(--app-rail-width,64px)]"
                 @new-chat="onNewChat"
                 @new-document="createCollapsedDocument"
                 @new-project="openCollapsedCreateProjectModal"
@@ -319,10 +319,19 @@
                     </div>
                 </div>
             </div>
+            <WorkspaceBootstrapStatus
+                :key="deepLinkScopeKey"
+                ref="workspaceBootstrapStatusRef"
+                :status="workspaceBootstrapStatus?.status ?? null"
+                :record-progress="workspaceBootstrapStatus?.progress"
+                :finishing="workspaceBootstrapStatus?.finishing"
+                :workspace-name="bootstrapWorkspaceName"
+                :offset="showTopOffset && !workspaceTabsLayoutReserved"
+            />
             <div
                 ref="paneContainerRef"
                 :class="[
-                    workspaceTabsLayoutReserved
+                    workspaceTabsLayoutReserved || workspaceBootstrapStatusRef?.shown
                         ? 'pt-0 flex-1 min-h-0'
                         : showTopOffset
                           ? 'pt-[46px] h-full'
@@ -387,7 +396,7 @@
                         :is="resolvePaneComponent(pane)"
                         v-bind="buildPaneProps(pane, i)"
                         class="flex-1 min-h-0"
-                        :inert="Boolean(deepLinkProgress && i === activePaneIndex)"
+                        v-show="!deepLinkProgress || i !== activePaneIndex"
                         @thread-selected="(id: string, originTabId?: string) => {
                             if (pane.mode === 'chat') onInternalThreadCreated(id, i, originTabId);
                         }"
@@ -407,8 +416,17 @@
                         v-if="deepLinkProgress && i === activePaneIndex"
                         class="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-[var(--md-surface)] p-8 text-center text-sm text-[var(--md-on-surface-variant)]"
                     >
+                        <article
+                            v-if="deepLinkDocumentPreview"
+                            class="w-full max-w-xl min-h-0 overflow-auto text-start text-[var(--md-on-surface)]"
+                            aria-label="Read-only document preview"
+                        >
+                            <h2 class="mb-2 text-base font-semibold break-words">{{ deepLinkDocumentPreview.title || 'Document preview' }}</h2>
+                            <p class="whitespace-pre-wrap break-words">{{ deepLinkDocumentPreview.excerpt }}</p>
+                        </article>
                         <div role="status" class="flex flex-col gap-1">
-                            <span>{{ !deepLinkOnline ? 'Waiting for a connection' : deepLinkProgress.phase === 'catching-up' ? 'Catching up on changes…' : 'Syncing this workspace…' }}</span>
+                            <span v-if="deepLinkDocumentPreview">Read-only preview. Full document available after sync finishes.</span>
+                            <span v-else>{{ !deepLinkOnline ? 'Waiting for a connection' : deepLinkProgress.phase === 'catching-up' ? 'Catching up on changes…' : 'Syncing this workspace…' }}</span>
                             <span v-if="deepLinkProgress.downloadedRecords && deepLinkProgress.phase === 'downloading'">
                                 {{ deepLinkProgress.downloadedRecords.toLocaleString() }} records downloaded
                             </span>
@@ -467,6 +485,7 @@ import { isVisibleWorkspaceItem } from '~~/shared/posts/workspace-item';
 // Generic PageShell merging chat + docs functionality.
 // Props allow initializing with a thread OR a document and choosing default mode.
 import ResizableSidebarLayout from '~/components/ResizableSidebarLayout.vue';
+import { useThemeLayout } from '~/composables/useThemeLayout';
 import ChatContainer from '~/components/chat/ChatContainer.vue';
 import { useMultiPane, type PaneState } from '~/composables/core/useMultiPane';
 import { useWorkspaceTabHost } from '~/composables/core/useWorkspaceTabHost';
@@ -481,9 +500,12 @@ import { useLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSe
 import { useSessionContext } from '~/composables/auth/useSessionContext';
 import { useOfflineWorkspace } from '~/composables/auth/offline-workspace';
 import { useCloudAccess } from '~/core/cloud/access';
+import { useDeepLinkDocumentPreview } from '~/composables/core/useDeepLinkDocumentPreview';
 import { useDeepLinkSyncGate } from '~/composables/core/useDeepLinkSyncGate';
 import { isViewOnlyMember, VIEW_ONLY_NOTICE } from '~/composables/auth/useViewOnlyAccess';
 import { useWorkspaceTabMetadata } from '~/composables/core/useWorkspaceTabMetadata';
+import { useWorkspaceBootstrapStatus } from '~/composables/core/useWorkspaceBootstrapStatus';
+import WorkspaceBootstrapStatus from '~/components/workspace-tabs/WorkspaceBootstrapStatus.vue';
 import WorkspaceChrome from '~/components/workspace-tabs/WorkspaceChrome.vue';
 import type { WorkspaceNewTabCreateKind } from '~/components/workspace-tabs/WorkspaceNewTabControl.vue';
 import { usePaneApps } from '~/composables/core/usePaneApps';
@@ -615,6 +637,7 @@ const route = useRoute();
 const runtimeConfig = useRuntimeConfig();
 const notificationBellIcon = useIcon('notification.bell');
 const layoutRef = ref<InstanceType<typeof ResizableSidebarLayout> | null>(null);
+const { railWidth } = useThemeLayout();
 const sideNavExpandedRef = ref<any | null>(null);
 const showDashboardModal = ref(false);
 provide('or3:dashboard-modal-open', showDashboardModal);
@@ -932,11 +955,28 @@ const deepLinkScope = computed(() => {
     }
     return null;
 });
+const workspaceBootstrapStatusRef = ref<InstanceType<typeof WorkspaceBootstrapStatus> | null>(null);
+const bootstrapDatabase = shallowRef(getDb());
+const workspaceBootstrapStatus = useWorkspaceBootstrapStatus(deepLinkScope, () => deepLinkOnline.value, () => bootstrapDatabase.value);
+const bootstrapWorkspaceName = computed(() => {
+    const workspace = deepLinkSession.value?.session?.workspace;
+    return workspace?.id === deepLinkScope.value?.workspaceId ? workspace?.name : undefined;
+});
 const deepLinkScopeKey = computed(() => {
     const scope = deepLinkScope.value;
     return scope ? JSON.stringify([scope.workspaceId, scope.principalId, scope.role]) : '';
 });
 watch([() => route.path, deepLinkScopeKey], deepLinkGate.cancel, { flush: 'sync' });
+const deepLinkDocumentPreview = useDeepLinkDocumentPreview(() => {
+    const progress = deepLinkProgress.value;
+    const scope = deepLinkScope.value;
+    const auth = deepLinkSession.value;
+    if (!deepLinkOnline.value || progress?.target.kind !== 'doc' || !scope?.allowColdWait ||
+        !scope.role || auth?.documentPreviewCapability !== 'v1' ||
+        getActiveWorkspaceId() !== scope.workspaceId) return null;
+    return { workspaceId: scope.workspaceId, principalId: scope.principalId, documentId: progress.target.id,
+        authorizationRevision: auth.session?.authorizationRevision, role: scope.role, path: route.path };
+});
 const deepLinkMountPending = ref(false);
 if (import.meta.client) {
     const updateOnline = () => { deepLinkOnline.value = navigator.onLine; };
@@ -957,6 +997,7 @@ let activeWorkspaceTabsScope = '';
 const workspaceTabsTransitioning = ref(false);
 const disposeWorkspaceScopeSubscription = process.client
     ? subscribeActiveWorkspaceDb(({ newWorkspaceId }) => {
+          bootstrapDatabase.value = getDb();
           workspaceScopeId.value = newWorkspaceId;
           if (workspaceTabsReady.value && workspaceTabsEnabled.value) {
               requestWorkspaceTabsScope(

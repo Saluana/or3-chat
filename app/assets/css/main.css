@@ -665,7 +665,7 @@ html {
 
 .animate-sidebar-item-enter {
 	animation: sidebar-item-enter var(--app-motion-duration-medium, 200ms)
-		var(--app-motion-easing-standard, ease-out) both;
+		var(--app-motion-easing-entrance, var(--app-motion-easing-standard, ease-out)) both;
 }
 
 /* Virtual rows mount again as the window moves. They must already be visible
@@ -677,12 +677,12 @@ html {
 /* Explicit expansion can animate virtual rows. Overscan mounts stay quiet. */
 .or3-list-enter {
 	animation: sidebar-item-enter var(--app-motion-duration-medium, 200ms)
-		var(--app-motion-easing-standard, var(--ease-out)) both;
+		var(--app-motion-easing-entrance, var(--app-motion-easing-standard, var(--ease-out))) both;
 }
 
 .or3-list-leave {
 	animation: or3-row-away var(--app-motion-duration-medium, 200ms)
-		var(--app-motion-easing-standard, var(--ease-out)) both;
+		var(--app-motion-easing-exit, var(--app-motion-easing-standard, var(--ease-out))) both;
 	pointer-events: none;
 }
 
@@ -1201,7 +1201,7 @@ html:has(#page-container) body {
     min-width: 17px;
     height: 17px;
     padding-inline: 5px;
-    border-radius: 999px;
+    border-radius: var(--app-radius-pill, 999px);
     background: var(--md-primary);
     color: var(--md-on-primary);
     font-size: 10.5px;

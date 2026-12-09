@@ -202,6 +202,8 @@ export interface SnapshotResponse {
     highWatermark: number;
     items: SnapshotItem[];
     unavailable?: SnapshotUnavailableRecord[];
+    /** Optional count of authorized entries in this frozen capture, on its first page. */
+    totalRecords?: number;
     nextPageToken: string | null;
 }
 
@@ -324,6 +326,7 @@ export interface SyncProvider {
         historyRetention?: 'snapshot-v1';
         /** Cursor-complete pages with acknowledged, provider-owned pagination. */
         subscriptionPages?: 'v1';
+        pacedCursorAcknowledgements?: true;
     };
 
     /**

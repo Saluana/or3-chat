@@ -45,6 +45,10 @@ export const COLOR_TOKEN_REGISTRY = {
     infoHover: '--md-info-hover',
     infoActive: '--md-info-active',
     assistantMessage: '--app-assistant-message-bg',
+    textMuted: '--ui-text-muted',
+    textDimmed: '--ui-text-dimmed',
+    textToned: '--ui-text-toned',
+    textHighlighted: '--ui-text-highlighted',
 } as const;
 
 export type RegisteredColorToken = keyof typeof COLOR_TOKEN_REGISTRY;
@@ -92,10 +96,14 @@ export const COLOR_TOKEN_DESCRIPTIONS = {
     errorActive: 'Fills destructive and error-colored controls while pressed, such as Stop in chat.',
     success: 'Colors positive status indicators such as the dot for a connected provider.',
     warning: 'Colors caution indicators such as the icon beside a recovered project item.',
-    info: 'Colors informational elements such as Marketplace status badges.',
-    infoHover: 'Fills informational buttons on hover in themes such as Retro and Cyberpunk.',
-    infoActive: 'Fills informational buttons while pressed in themes such as Retro and Cyberpunk.',
+    info: 'Fills quiet utility buttons such as message actions and composer tools, and neutral status badges. It is a neutral fill, not an informational accent.',
+    infoHover: 'Fills quiet utility buttons on hover in themes such as Retro and Cyberpunk.',
+    infoActive: 'Fills quiet utility buttons while pressed in themes such as Retro and Cyberpunk.',
     assistantMessage: 'Fills a panel behind assistant replies so they stay readable over background images. Use #RRGGBBAA; the alpha channel sets its opacity.',
+    textMuted: 'Colors secondary text such as descriptions and menu hints. Derived from main text when unset.',
+    textDimmed: 'Colors placeholders and disabled text. Derived from main text when unset.',
+    textToned: 'Colors slightly de-emphasized body text in Nuxt UI components.',
+    textHighlighted: 'Colors emphasized text such as dialog and card titles in Nuxt UI components.',
 } as const satisfies Record<RegisteredColorToken, string>;
 
 /** Compatibility variables consumed by Nuxt UI's semantic color bridge. */
@@ -105,3 +113,14 @@ export const COLOR_TOKEN_ALIASES: Partial<
     success: ['--md-extended-color-success-color'],
     warning: ['--md-extended-color-warning-color'],
 };
+
+/**
+ * The CSS custom property a palette key writes: the registered variable, or
+ * `--md-<kebab-case key>` for theme-specific tokens.
+ */
+export function colorTokenVariable(key: string): string {
+    return (
+        (COLOR_TOKEN_REGISTRY as Partial<Record<string, string>>)[key] ??
+        `--md-${key.replace(/[A-Z]/g, (char) => '-' + char.toLowerCase())}`
+    );
+}

@@ -190,7 +190,7 @@
 </template>
 
 <script setup lang="ts">
-import { isValidHex, expandHex, hexToRgb, contrastingTextColor } from '~/utils/theme-colors';
+import { isValidHex, expandHex, hexToRgb, contrastingTextColor, resolveCssColorVariable } from '~/utils/theme-colors';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useUserThemeOverrides } from '~/core/theme/useUserThemeOverrides';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
@@ -364,6 +364,15 @@ const advancedColorGroups: PaletteColorGroup[] = [
         ],
     },
     {
+        label: 'Advanced Text',
+        colors: [
+            { key: 'textMuted', label: 'Muted text' },
+            { key: 'textDimmed', label: 'Placeholder & disabled text' },
+            { key: 'textToned', label: 'Toned text' },
+            { key: 'textHighlighted', label: 'Highlighted text' },
+        ],
+    },
+    {
         label: 'Advanced Borders',
         colors: [
             { key: 'focusRing', label: 'Keyboard focus ring' },
@@ -498,7 +507,9 @@ function getCurrentThemeColor(cssVar: string): string {
             );
         }
     }
-    return value.startsWith('#') ? value : '';
+    if (value.startsWith('#')) return value;
+    // Token-referencing values (color-mix(), var()) need the engine to resolve them.
+    return value ? resolveCssColorVariable(cssVar) : '';
 }
 
 function tokenColorVariables(key: ColorKey): readonly string[] {

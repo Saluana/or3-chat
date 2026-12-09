@@ -35,9 +35,11 @@ export function compileThemeDefinition(
         propMaps: definition.propMaps,
         backgrounds: definition.backgrounds,
         chatEmptyState: definition.chatEmptyState,
+        layout: definition.layout,
         icons: assets.icons ?? definition.icons,
         customComponents: definition.customComponents,
         componentContractVersion: definition.componentContractVersion,
+        behavior: definition.behavior,
         workspaceProfiles: definition.workspaceProfiles,
         recommendedWorkspaceProfileId:
             definition.recommendedWorkspaceProfileId,

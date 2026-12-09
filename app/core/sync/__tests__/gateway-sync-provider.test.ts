@@ -699,6 +699,22 @@ describe('GatewaySyncProvider', () => {
         expect((init.headers as Record<string, string>)['Content-Encoding']).toBe(compressed ? 'gzip' : undefined);
     });
 
+    it.each([
+        { fairLimits: true, baseUrl: '', expected: true },
+        { fairLimits: false, baseUrl: '', expected: false },
+        { fairLimits: true, baseUrl: 'https://sync.example.test', expected: false },
+    ])('only adds an installation hint on opted-in same-origin receipts: $expected', async ({ fairLimits, baseUrl, expected }) => {
+        const fetchMock = vi.fn<typeof fetch>(async () => makeOkResponse({ ok: true }));
+        vi.stubGlobal('fetch', fetchMock);
+        const provider = createGatewaySyncProvider({ fairLimits, baseUrl });
+        await provider.updateCursor({ workspaceId: 'ws', principalId: 'actor' }, 'device', 7, { historyIncarnation: 'I' });
+        const headers = fetchMock.mock.calls[0]?.[1]?.headers as Record<string, string>;
+        expect(headers['x-or3-account-id']).toBe(expected ? 'actor' : undefined);
+        if (expected) expect(headers['x-or3-sync-installation']).toMatch(/^[0-9a-f]{8}$/);
+        else expect(headers['x-or3-sync-installation']).toBeUndefined();
+        expect(provider.capabilities?.pacedCursorAcknowledgements).toBe(expected ? true : undefined);
+    });
+
     it('surfaces retry-after metadata on 429 push failures', async () => {
         const fetchMock = vi.fn(async () =>
             makeErrorResponse(

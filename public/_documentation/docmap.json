@@ -518,7 +518,7 @@
                     "category": "Building themes",
                     "categoryOrder": 1,
                     "order": 1,
-                    "summary": "Style OR3 components using theme tokens, semantic icons such as project pins, and shared UI conventions."
+                    "summary": "Style OR3 components using theme tokens, semantic icons such as project pins, cascade-layer rules, core component hooks, icon discovery, and shared UI conventions."
                 },
                 {
                     "name": "package-install.md",
@@ -536,7 +536,7 @@
                     "category": "Reference",
                     "categoryOrder": 2,
                     "order": 0,
-                    "summary": "Theme fields, tokens, component targets, and customizable empty chat panes that adapt to split-pane width and height, with direct sign-in dialogs, action permissions, and light/dark controls."
+                    "summary": "Theme fields, tokens (including type scale, layout, pill radius, mode-specific focus and elevation, and token-referencing colors), trusted theme behavior, component targets, and customizable empty chat panes that adapt to split-pane width and height, with direct sign-in dialogs, action permissions, and light/dark controls."
                 },
                 {
                     "name": "troubleshooting.md",
@@ -736,7 +736,7 @@
                     "category": "Operations",
                     "categoryOrder": 3,
                     "order": 15,
-                    "summary": "Diagnose Cloud authentication, sync, storage, and notifications, including redacted public health codes and administrative provider diagnostics."
+                    "summary": "Diagnose Cloud authentication, first-sync progress, storage, and notifications, including redacted public health codes and administrative provider diagnostics."
                 },
                 {
                     "name": "waitlist.md",
@@ -763,7 +763,7 @@
                     "category": "Reference",
                     "categoryOrder": 4,
                     "order": 17,
-                    "summary": "Environment variables for OR3 and its providers, validated registration modes and Restart now requirements, optional invitations, signing setup, and deployment overrides."
+                    "summary": "Environment variables for OR3 and its providers, validated registration modes and Restart now requirements, optional invitations, gateway sync fairness, signing setup, and deployment overrides."
                 },
                 {
                     "name": "capability-matrix.md",
@@ -781,7 +781,7 @@
                     "category": "Advanced",
                     "categoryOrder": 5,
                     "order": 19,
-                    "summary": "Sync snapshots, history fencing, durable unavailable records and saved-work recovery, including qualified Convex direct/gateway setup, stored-record holds, bounded push deferrals, connection handoff without navigation and attachment-scoped held cache protection, birth-proven first-bind local adoption with durable startup writes, durable older-server protocol pauses distinct from transient proxy retries, checked reconnect and explicit authorized legacy-store evidence/attachment export. Cache eviction retains held, pending, streaming and draft attachment references; background projections check the installed history. Writer preparation deterministically fills missing legacy Dexie defaults while keeping reader schemas strict."
+                    "summary": "Sync snapshots, history fencing, durable unavailable records and saved-work recovery, including qualified Convex direct/gateway setup, stored-record holds, bounded push deferrals, connection handoff without navigation and attachment-scoped held cache protection, birth-proven first-bind local adoption with durable startup writes, durable older-server protocol pauses distinct from transient proxy retries, checked reconnect and explicit authorized legacy-store evidence/attachment export. Cache eviction retains held, pending, streaming and draft attachment references; background projections check the installed history. Writer preparation deterministically fills missing legacy Dexie defaults while keeping reader schemas strict. An optional scoped read-only document excerpt can display while first sync finishes."
                 },
                 {
                     "name": "storage-layer.md",

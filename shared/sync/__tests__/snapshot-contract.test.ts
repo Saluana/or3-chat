@@ -30,6 +30,12 @@ describe('snapshot bootstrap contract', () => {
         expect(parsed.nextPageToken).toBe('opaque-provider-token');
     });
 
+    it.each([undefined, -1, NaN, Number.MAX_SAFE_INTEGER + 1, '200'] as const)(
+        'ignores an invalid advisory record total without rejecting sync (%s)', totalRecords => {
+            const page = { workspaceId: 'w', snapshotId: 's', highWatermark: 4000, items: [], nextPageToken: null };
+            expect(SnapshotResponseSchema.parse({ ...page, totalRecords }).totalRecords).toBeUndefined();
+            expect(SnapshotResponseSchema.parse({ ...page, totalRecords: 0 }).totalRecords).toBe(0);
+        });
     it('rejects unbounded page sizes and invalid replay watermarks', () => {
         expect(() => SnapshotRequestSchema.parse({
             scope: { workspaceId: 'workspace-1' },

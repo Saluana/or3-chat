@@ -434,6 +434,9 @@ export const SnapshotResponseSchema = z
         highWatermark: z.number().int().nonnegative(),
         items: z.array(SnapshotItemSchema).max(1000),
         unavailable: z.array(SnapshotUnavailableRecordSchema).max(1000).optional(),
+        // A faulty progress hint must never prevent installing otherwise valid pages.
+        totalRecords: z.unknown().transform(value =>
+            typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined).optional(),
         nextPageToken: z.string().min(1).max(MAX_SYNC_SNAPSHOT_TOKEN_LENGTH).nullable(),
     })
     .superRefine((response, ctx) => {

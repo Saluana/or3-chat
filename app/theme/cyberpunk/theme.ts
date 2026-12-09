@@ -357,7 +357,7 @@ export default defineTheme({
         },
         input: {
             slots: {
-                base: 'border-[length:var(--md-border-width)] border-[color:var(--md-border-color)] rounded-[var(--md-border-radius)] hover:border-[color:var(--md-primary)] focus:border-[color:var(--md-primary)] ring-0! focus:outline-none! focus-visible:outline-none! focus:ring-1 focus:ring-[color:var(--md-primary)]',
+                base: 'border-[length:var(--md-border-width)] border-[color:var(--md-border-color)] rounded-[var(--md-border-radius)] hover:border-[color:var(--md-primary)] focus:border-[color:var(--md-primary)] ring-0! focus:outline-none! focus-visible:outline-none! focus:ring-1 focus:ring-[color:var(--md-primary)] max-lg:text-[16px]!',
             },
             variants: {
                 leading: { true: 'ps-10!' },
@@ -438,7 +438,7 @@ export default defineTheme({
         },
         textarea: {
             slots: {
-                base: 'border-[length:var(--md-border-width)] border-[color:var(--md-border-color)] rounded-[var(--md-border-radius)] hover:border-[color:var(--md-primary)] focus:border-[color:var(--md-primary)] ring-0! focus:outline-none! focus-visible:outline-none! focus:ring-1 focus:ring-[color:var(--md-primary)]',
+                base: 'border-[length:var(--md-border-width)] border-[color:var(--md-border-color)] rounded-[var(--md-border-radius)] hover:border-[color:var(--md-primary)] focus:border-[color:var(--md-primary)] ring-0! focus:outline-none! focus-visible:outline-none! focus:ring-1 focus:ring-[color:var(--md-primary)] max-lg:text-[16px]!',
             },
         },
         selectMenu: {
@@ -446,7 +446,7 @@ export default defineTheme({
                 base: 'rounded-[var(--md-border-radius)] border-[var(--md-border-width)] border-[color:var(--md-border-color)]',
                 content:
                     'ring-0! border-[length:var(--md-border-width)]! border-[color:var(--md-border-color)]! rounded-[var(--md-border-radius)] bg-[var(--md-surface)]',
-                input: 'border-0 rounded-none! focus:outline-none! focus-visible:outline-none!',
+                input: 'border-0 rounded-none! focus:outline-none! focus-visible:outline-none! max-lg:text-[16px]!',
                 arrow: 'h-[16px] w-[16px]',
                 itemTrailingIcon: 'shrink-0 w-[16px] h-[16px] text-dimmed',
             },
