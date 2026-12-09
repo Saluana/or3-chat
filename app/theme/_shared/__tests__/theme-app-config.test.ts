@@ -7,6 +7,7 @@ import {
     computeEffectiveAppConfig,
     replaceReactiveObject,
 } from '../../_shared/theme-core';
+import { GENERATED_THEME_METADATA } from '../../_shared/theme-manifest.generated';
 
 describe('theme manifest app config integration', () => {
     it('recomputes A -> B -> A from the immutable base without leaked keys', () => {
@@ -50,7 +51,7 @@ describe('theme manifest app config integration', () => {
         });
     });
 
-    it.each(['blank', 'retro', 'cyberpunk'])(
+    it.each(GENERATED_THEME_METADATA.map((entry) => entry.dirName))(
         '%s authors Nuxt UI config in theme.ts only',
         async (themeName) => {
             const { entries: manifest } = await loadThemeManifest();

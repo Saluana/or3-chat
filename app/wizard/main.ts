@@ -4,14 +4,14 @@
  */
 import { createApp } from 'vue';
 import ui from '@nuxt/ui/vue-plugin';
-import blankTheme from '~/theme/blank/theme';
+import { NEUTRAL_THEME } from '~/theme/_shared/neutral-theme';
 import { generateThemeCssVariables } from '~/theme/_shared/generate-css-variables';
 import WizardApp from './WizardApp.vue';
 import './wizard.css';
 
-// The app's theme runtime is not loaded here; apply Blank's tokens directly.
+// The app's theme runtime is not loaded here; apply the neutral (Blank) tokens directly.
 const themeStyle = document.createElement('style');
-themeStyle.textContent = generateThemeCssVariables(blankTheme);
+themeStyle.textContent = generateThemeCssVariables(NEUTRAL_THEME);
 document.head.append(themeStyle);
 
 createApp(WizardApp).use(ui).mount('#app');

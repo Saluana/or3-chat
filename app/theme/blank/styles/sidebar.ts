@@ -117,7 +117,7 @@ export const sidebarOverrides = {
         class: 'rounded-[var(--md-border-radius-small,var(--md-border-radius))] text-[var(--md-on-surface-variant)] hover:bg-[var(--md-surface-hover)] hover:text-[var(--md-on-surface)] active:bg-[var(--md-surface-active)]',
     },
     'button#sidebar.mobile-nav.item:active': {
-        class: 'rounded-[var(--md-border-radius-small,var(--md-border-radius))] bg-[var(--md-surface-hover)] text-[var(--md-on-surface)] hover:bg-[var(--md-surface-active)] hover:text-[var(--md-on-surface)]',
+        class: 'rounded-[var(--md-border-radius-small,var(--md-border-radius))] bg-[var(--md-surface-hover)] text-[var(--md-primary)] hover:bg-[var(--md-surface-active)] hover:text-[var(--md-primary)]',
     },
     'button#sidebar.mobile-nav.create-item': {
         class: 'rounded-[var(--md-border-radius-small,var(--md-border-radius))] border-0 max-md:min-h-[40px]! max-md:text-[16px]!',

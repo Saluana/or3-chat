@@ -41,3 +41,32 @@ export function contrastRatio(foreground: string, background: string) {
 export function contrastingTextColor(color: string): '#000000' | '#ffffff' {
     return relativeLuminance(color) > 0.179 ? '#000000' : '#ffffff';
 }
+
+/**
+ * Resolves a color custom property to `#rrggbb` (or `#rrggbbaa` when
+ * translucent) in the browser. Theme tokens may be authored as
+ * `color-mix(...)` or `var(...)`, which `getPropertyValue` returns
+ * unresolved; a probe element lets the engine resolve the reference and a
+ * 1x1 canvas converts any color space it returns to sRGB bytes.
+ */
+export function resolveCssColorVariable(
+    cssVar: string,
+    root: HTMLElement = document.documentElement
+): string {
+    const probe = document.createElement('span');
+    probe.style.cssText = `position:absolute;visibility:hidden;pointer-events:none;color:var(${cssVar})`;
+    root.appendChild(probe);
+    const resolved = getComputedStyle(probe).color;
+    probe.remove();
+
+    const canvas = document.createElement('canvas');
+    canvas.width = 1;
+    canvas.height = 1;
+    const context = canvas.getContext('2d', { willReadFrequently: true });
+    if (!resolved || !context) return '';
+    context.fillStyle = resolved;
+    context.fillRect(0, 0, 1, 1);
+    const [r = 0, g = 0, b = 0, a = 255] = context.getImageData(0, 0, 1, 1).data;
+    const hex = (value: number) => value.toString(16).padStart(2, '0');
+    return `#${hex(r)}${hex(g)}${hex(b)}${a === 255 ? '' : hex(a)}`;
+}

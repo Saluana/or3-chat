@@ -23,10 +23,13 @@ export interface ThemeDefinition {
   borderRadiusSmall?: string;
   borderRadius?: string;
   borderRadiusLarge?: string;
+  borderRadiusPill?: string;
   density?: ThemeDensityTokens;
   focus?: ThemeFocusTokens;
   motion?: ThemeMotionTokens;
   elevation?: ThemeElevationTokens;
+  typography?: ThemeTypographyTokens;
+  layout?: ThemeLayoutTokens;
   fonts?: ThemeFonts;
 
   overrides?: Record<string, OverrideProps>;
@@ -40,6 +43,7 @@ export interface ThemeDefinition {
   icons?: Record<string, string>;
   customComponents?: Partial<Record<AppThemeComponent, string>>;
   componentContractVersion?: 1;
+  behavior?: './behavior.ts' | `./behavior/${string}.ts`;
   workspaceProfiles?: WorkspaceProfileV1[];
   recommendedWorkspaceProfileId?: string;
 }
@@ -53,6 +57,15 @@ The compiler emits `--md-border-width-subtle`, `--md-border-width`,
 `--md-border-radius-large`. Source controls should consume these tokens with
 their existing fallbacks instead of copying the current theme's numeric values.
 
+`borderRadiusPill` emits `--app-radius-pill` (default `9999px`). Use it where
+a control is pill-shaped (chips, badges, count pills, pill buttons) by intent:
+`border-radius: var(--app-radius-pill, 9999px)`. A square design system sets
+it to `0`. True circles such as avatars, status dots, radios and spinners keep
+`50%` or `rounded-full`.
+
+Users can still adjust the width and radius tiers in Dashboard → Theme →
+Shape & borders; those settings override the theme's values.
+
 - When `customComponents` is non-empty, `componentContractVersion` must match
   the current contract version (`1`). A missing version warns; an incompatible
   version fails validation. See [Replace app components](/documentation/themes/component-overrides).
@@ -61,6 +74,8 @@ their existing fallbacks instead of copying the current theme's numeric values.
   See [Workspace profiles](/documentation/architecture/workspace-profiles).
 - `recommendedWorkspaceProfileId` points at one of the packaged profiles as
   an explicit recommendation action, never an automatic selection.
+- `behavior` points at trusted client code for interaction feedback CSS cannot
+  express. See [Theme behavior](#theme-behavior).
 
 For a practical guide to replacing app components, see
 [Replace app components](/documentation/themes/component-overrides).
@@ -126,10 +141,45 @@ export interface ColorPalette {
   warning?: string;
   info?: string;
 
+  // Nuxt UI text roles; derived from onSurface when omitted.
+  textMuted?: string;       // --ui-text-muted
+  textDimmed?: string;      // --ui-text-dimmed
+  textToned?: string;       // --ui-text-toned
+  textHighlighted?: string; // --ui-text-highlighted
+
   dark?: Partial<ColorPalette>;
   [customToken: string]: string | undefined | Partial<ColorPalette>;
 }
 ```
+
+Palette values may be literal colors (hex, `rgb()`, `hsl()`, `oklch()`, …) or
+may reference other tokens, so derived roles follow the base roles, including
+user edits in Theme Studio and the dark palette:
+
+```ts
+colors: {
+  primary: '#6750a4',
+  onPrimary: '#ffffff',
+  // M3 state layer: on-primary at 8% over primary.
+  primaryHover: 'color-mix(in srgb, var(--md-on-primary) 8%, var(--md-primary))',
+  borderColor: 'var(--md-outline-variant)',
+},
+```
+
+A reference is `var(--token[, fallback])` or `color-mix(in <space>, a [p%], b
+[p%])` whose operands are colors or references. Tokens must not reference each
+other in a cycle (`THEME_031`). A dark-mode reference resolves against the dark
+values, so a mix authored once in the light palette usually needs no dark
+copy.
+
+Role notes:
+
+- `info` is a quiet utility fill, not an informational accent. Nuxt UI's
+  `color="info"` uses it for message actions, composer tools, and neutral
+  badges and toasts, so most themes set it close to `surface`.
+- `textMuted`, `textDimmed`, `textToned`, and `textHighlighted` write Nuxt
+  UI's `--ui-text-*` variables directly. Omit them to keep the values derived
+  from `onSurface`.
 
 ### ThemeFonts
 
@@ -160,7 +210,9 @@ export interface ThemeDensityTokens {
 
 export interface ThemeFocusTokens {
   ringColor?: string;
-  ringOffset?: string;
+  ringOffset?: string; // -4px..8px; negative draws the ring inside the control
+  insetColor?: string; // inner contrast line for filled controls
+  dark?: { ringColor?: string; ringOffset?: string; insetColor?: string };
 }
 
 export interface ThemeMotionTokens {
@@ -168,12 +220,32 @@ export interface ThemeMotionTokens {
   durationMedium?: string;
   durationSlow?: string;
   easingStandard?: string;
+  easingEntrance?: string;   // elements entering (menus, rows, dialogs)
+  easingExit?: string;       // elements leaving
+  easingEmphasized?: string; // large, attention-drawing transitions
 }
 
 export interface ThemeElevationTokens {
   low?: string;
   medium?: string;
   high?: string;
+  dark?: { low?: string; medium?: string; high?: string };
+}
+
+// displayLarge … labelSmall: the common 5 × 3 type scale.
+export type ThemeTypographyTokens = Partial<Record<ThemeTypeRole, {
+  fontFamily?: string;
+  fontSize?: string;
+  lineHeight?: string;
+  fontWeight?: string | number;
+  letterSpacing?: string;
+}>>;
+
+export interface ThemeLayoutTokens {
+  railWidth?: number;     // collapsed sidebar rail, 48–120 CSS px (default 64)
+  fabSize?: string;       // primary create button
+  fabRadius?: string;
+  navItemHeight?: string; // phone navigation bar destinations (default 54px)
 }
 ```
 
@@ -182,13 +254,32 @@ The generated variables are:
 | Group | Variables |
 |---|---|
 | Density | `--app-control-height-small`, `--app-control-height-medium`, `--app-control-height-large`, `--app-space-control`, `--app-space-section` |
-| Focus | `--md-focus-ring`, `--app-focus-ring-offset` |
-| Motion | `--app-motion-duration-fast`, `--app-motion-duration-medium`, `--app-motion-duration-slow`, `--app-motion-easing-standard` |
+| Focus | `--md-focus-ring`, `--app-focus-ring-offset`, `--md-focus-ring-inset` |
+| Motion | `--app-motion-duration-fast`, `--app-motion-duration-medium`, `--app-motion-duration-slow`, `--app-motion-easing-standard`, `--app-motion-easing-entrance`, `--app-motion-easing-exit`, `--app-motion-easing-emphasized` |
 | Elevation | `--app-elevation-low`, `--app-elevation-medium`, `--app-elevation-high` |
+| Typography | `--app-type-<role>-font`, `-size`, `-line-height`, `-weight`, `-tracking` (for example `--app-type-title-medium-size`) |
+| Layout | `--app-rail-width`, `--app-fab-size`, `--app-fab-radius`, `--app-nav-item-height` |
+| Shape | `--app-radius-pill` |
+
+`focus.dark` and `elevation.dark` are written to the dark-mode block, like
+`colors.dark`; other groups apply to both modes. The entrance, exit and
+emphasized curves fall back to `easingStandard` where the host uses them (list
+rows entering and leaving), and the reduced-motion preference flattens all
+four curves to `linear`. The rail width is also read in JavaScript, because the
+resizable sidebar measures it and the server writes it into the pre-paint boot
+script; read it with `useThemeLayout().railWidth`.
+
+The phone navigation bar's raised create button also reads
+`--app-nav-fab-raise` (default `-26px`), `--app-nav-fab-shadow`,
+`--app-nav-fab-hover-filter` and `--app-nav-fab-hover-transform`. A design
+system that keeps the button inside the bar sets the raise to `0` and the
+shadow to `none` in its stylesheet.
 
 Blank, Retro, and Cyberpunk use 100 ms for control feedback and 200 ms for
 disclosures and most surfaces. The medium and slow tokens both resolve to
 200 ms. Enter and leave use the same `cubic-bezier(0, 0, 0.2, 1)` easing.
+Material follows the M3 motion scheme instead: 200/300/500 ms with the
+emphasized `cubic-bezier(0.2, 0, 0, 1)` easing.
 
 The globally user-controlled `--app-focus-ring-width` is separate from the
 theme DSL and is constrained to 1–4px.
@@ -251,6 +342,56 @@ export interface CSSelectorConfig {
   class?: string;
 }
 ```
+
+## Theme behavior
+
+A source theme can ship a small client script for interaction feedback that
+CSS cannot express, such as Material's ripple, which starts where the pointer
+lands. Declare it in the definition and default-export
+`defineThemeBehavior()`:
+
+```ts
+// app/theme/my-theme/theme.ts
+export default defineTheme({
+  name: 'my-theme',
+  // ...
+  behavior: './behavior.ts',
+});
+
+// app/theme/my-theme/behavior.ts
+import { defineThemeBehavior } from '../_shared/theme-behavior';
+
+export default defineThemeBehavior({
+  setup({ root, signal, onCleanup, prefersReducedMotion }) {
+    root.addEventListener('pointerdown', (event) => {
+      if (prefersReducedMotion()) return;
+      // ...
+    }, { signal, passive: true });
+    onCleanup(() => {
+      /* undo DOM changes */
+    });
+  },
+});
+```
+
+| Context field | Meaning |
+|---|---|
+| `themeName` | The active theme's name. |
+| `root` | `document.documentElement`, which carries `data-theme`. |
+| `signal` | Aborted when the theme deactivates; pass it to `addEventListener`. |
+| `onCleanup(fn)` | Registers work to undo. Runs at once if the theme is already inactive. |
+| `prefersReducedMotion()` | True when the in-app or OS reduced-motion preference is on. |
+
+`setup` runs in the browser after the theme's stylesheets, variables and
+classes are applied. It may return a cleanup function or a promise of one.
+Every cleanup runs, and `signal` aborts, when the user switches themes, when a
+failed setup is abandoned, and when the theme plugin is replaced by HMR.
+
+Behavior is trusted host code, like `customComponents`. The host loads it only
+from source theme directories (`app/theme/<name>/behavior.ts` or
+`app/theme/<name>/behavior/<file>.ts`). A theme from any other source cannot
+supply behavior: its `behavior` field is ignored (fail closed), with a
+development warning. Validation rejects any other path (`THEME_032`).
 
 ## defineTheme()
 

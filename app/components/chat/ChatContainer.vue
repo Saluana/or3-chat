@@ -1200,7 +1200,7 @@ const scrollToBottomButtonProps = computed(() => ({
     size: 'sm' as const,
     color: 'primary' as const,
     variant: 'solid' as const,
-    ui: { base: 'rounded-full' },
+    ui: { base: 'rounded-[var(--app-radius-pill,9999px)]' },
     class: 'shadow-lg',
     ...scrollToBottomOverrides.value,
 }));
@@ -2022,18 +2022,19 @@ html[data-or3-tab-restore] .chat-container--empty > * { visibility: hidden; }
     color: var(--md-on-surface-variant);
 }
 /* Patterned themes keep their backdrop visible through the message fade.
-   The blank theme draws this transition on its floating composer. */
+   A theme that draws this transition itself (Blank fades its floating
+   composer) sets --app-chat-list-mask: none. */
 @media (width < 768px) {
-    html:not([data-theme='blank']) .chat-message-list {
-        mask-image: linear-gradient(to bottom, black calc(100% - var(--composer-height) - 12px),
-            transparent calc(100% - var(--composer-height)));
+    .chat-message-list {
+        mask-image: var(--app-chat-list-mask, linear-gradient(to bottom, black calc(100% - var(--composer-height) - 12px),
+            transparent calc(100% - var(--composer-height))));
     }
 }
 /* A soft, blurred surface ring keeps the control readable over message text,
    including translucent theme buttons. */
 .chat-scroll-to-bottom-backdrop {
     padding: 4px;
-    border-radius: 9999px;
+    border-radius: var(--app-radius-pill, 9999px);
     background: color-mix(in srgb, var(--md-surface) 72%, transparent);
     -webkit-backdrop-filter: blur(10px);
     backdrop-filter: blur(10px);

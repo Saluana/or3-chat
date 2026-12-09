@@ -518,7 +518,7 @@
                     "category": "Building themes",
                     "categoryOrder": 1,
                     "order": 1,
-                    "summary": "Style OR3 components using theme tokens, semantic icons such as project pins, and shared UI conventions."
+                    "summary": "Style OR3 components using theme tokens, semantic icons such as project pins, cascade-layer rules, core component hooks, icon discovery, and shared UI conventions."
                 },
                 {
                     "name": "package-install.md",
@@ -536,7 +536,7 @@
                     "category": "Reference",
                     "categoryOrder": 2,
                     "order": 0,
-                    "summary": "Theme fields, tokens, component targets, and customizable empty chat panes that adapt to split-pane width and height, with direct sign-in dialogs, action permissions, and light/dark controls."
+                    "summary": "Theme fields, tokens (including type scale, layout, pill radius, mode-specific focus and elevation, and token-referencing colors), trusted theme behavior, component targets, and customizable empty chat panes that adapt to split-pane width and height, with direct sign-in dialogs, action permissions, and light/dark controls."
                 },
                 {
                     "name": "troubleshooting.md",

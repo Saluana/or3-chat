@@ -337,6 +337,11 @@
 .or3-prose :deep([data-streamdown='table'] [data-streamdown='tr'] > [data-streamdown='td']:last-child) {
     border-right: 0;
 }
+/* The wrapper owns the outer edge. Without this the last row's rule doubles
+   the bottom border to 2px while the rounded corners stay 1px. */
+.or3-prose :deep([data-streamdown='table'] > :last-child > [data-streamdown='tr']:last-child > :is([data-streamdown='th'], [data-streamdown='td'])) {
+    border-bottom: 0;
+}
 
 .or3-prose :deep(tbody > tr:nth-child(even)) {
     background: var(--md-surface-container-low);

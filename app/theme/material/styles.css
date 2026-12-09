@@ -1,0 +1,3170 @@
+@reference '../../assets/css/main.css';
+
+/*
+ * Specificity: the theme stylesheet is attached to <head> at activation, while
+ * component-scoped CSS arrives whenever its chunk loads, so a bare
+ * [data-theme] selector ties with `.component[data-v-…] x` rules and the winner
+ * depends on load order. Every rule in this file therefore hangs off
+ * `html[data-theme='material']`, which beats scoped component CSS deterministically.
+ */
+/*
+ * Roboto (variable weight 100-900, Latin subset) by The Roboto Project
+ * Authors, SIL Open Font License 1.1 (fonts/Roboto-OFL.txt). Bundled so the
+ * theme renders its specified typeface without an external font service.
+ */
+@font-face {
+    font-family: 'Roboto';
+    font-style: normal;
+    font-weight: 100 900;
+    font-display: swap;
+    src: url('./fonts/roboto-latin-wght.woff2') format('woff2');
+}
+
+/* Interpolated so the ripple fades instead of disappearing (see State layers). */
+@property --m3-ripple-alpha {
+    syntax: '<percentage>';
+    inherits: false;
+    initial-value: 0%;
+}
+
+/* How far the ripple has grown toward the farthest corner (0% at rest). */
+@property --m3-ripple-extent {
+    syntax: '<percentage>';
+    inherits: false;
+    initial-value: 0%;
+}
+
+html[data-theme="material"] {
+    /*
+     * ── Material Design 3 system tokens ──
+     * Names follow the M3 token spec (md.sys.*). Color roles read the app's
+     * --md-* variables, which theme.ts sets from the baseline scheme and Theme
+     * Studio may override, so a customized palette reaches every component.
+     */
+    --md-sys-color-primary: var(--md-primary);
+    --md-sys-color-on-primary: var(--md-on-primary);
+    --md-sys-color-primary-container: var(--md-primary-container);
+    --md-sys-color-on-primary-container: var(--md-on-primary-container);
+    --md-sys-color-inverse-primary: var(--md-inverse-primary);
+    --md-sys-color-secondary: var(--md-secondary);
+    --md-sys-color-on-secondary: var(--md-on-secondary);
+    --md-sys-color-secondary-container: var(--md-secondary-container);
+    --md-sys-color-on-secondary-container: var(--md-on-secondary-container);
+    --md-sys-color-tertiary: var(--md-tertiary);
+    --md-sys-color-on-tertiary: var(--md-on-tertiary);
+    --md-sys-color-tertiary-container: var(--md-tertiary-container);
+    --md-sys-color-on-tertiary-container: var(--md-on-tertiary-container);
+    --md-sys-color-error: var(--md-error);
+    --md-sys-color-on-error: var(--md-on-error);
+    --md-sys-color-error-container: var(--md-error-container);
+    --md-sys-color-on-error-container: var(--md-on-error-container);
+    --md-sys-color-surface: var(--md-surface);
+    --md-sys-color-on-surface: var(--md-on-surface);
+    --md-sys-color-surface-variant: var(--md-surface-variant);
+    --md-sys-color-on-surface-variant: var(--md-on-surface-variant);
+    --md-sys-color-surface-dim: var(--md-surface-dim);
+    --md-sys-color-surface-bright: var(--md-surface-bright);
+    --md-sys-color-surface-container-lowest: var(--md-surface-container-lowest);
+    --md-sys-color-surface-container-low: var(--md-surface-container-low);
+    --md-sys-color-surface-container: var(--md-surface-container);
+    --md-sys-color-surface-container-high: var(--md-surface-container-high);
+    --md-sys-color-surface-container-highest: var(--md-surface-container-highest);
+    --md-sys-color-inverse-surface: var(--md-inverse-surface);
+    --md-sys-color-inverse-on-surface: var(--md-inverse-on-surface);
+    --md-sys-color-outline: var(--md-outline);
+    --md-sys-color-outline-variant: var(--md-outline-variant);
+    --md-sys-color-scrim: var(--md-scrim, #000);
+    --md-sys-color-shadow: var(--md-shadow, #000);
+
+    /* Typescale (md.sys.typescale.*): authored once as `typography` in theme.ts,
+       which emits the --app-type-* variables these aliases read. */
+    --md-ref-typeface-brand: var(--app-font-heading-current, var(--font-heading));
+    --md-ref-typeface-plain: var(--app-font-sans-current, var(--font-sans));
+    --md-sys-typescale-display-large-size: var(--app-type-display-large-size);
+    --md-sys-typescale-display-large-line-height: var(--app-type-display-large-line-height);
+    --md-sys-typescale-display-large-tracking: var(--app-type-display-large-tracking);
+    --md-sys-typescale-display-medium-size: var(--app-type-display-medium-size);
+    --md-sys-typescale-display-medium-line-height: var(--app-type-display-medium-line-height);
+    --md-sys-typescale-display-small-size: var(--app-type-display-small-size);
+    --md-sys-typescale-display-small-line-height: var(--app-type-display-small-line-height);
+    --md-sys-typescale-headline-large-size: var(--app-type-headline-large-size);
+    --md-sys-typescale-headline-large-line-height: var(--app-type-headline-large-line-height);
+    --md-sys-typescale-headline-medium-size: var(--app-type-headline-medium-size);
+    --md-sys-typescale-headline-medium-line-height: var(--app-type-headline-medium-line-height);
+    --md-sys-typescale-headline-small-size: var(--app-type-headline-small-size);
+    --md-sys-typescale-headline-small-line-height: var(--app-type-headline-small-line-height);
+    --md-sys-typescale-title-large-size: var(--app-type-title-large-size);
+    --md-sys-typescale-title-large-line-height: var(--app-type-title-large-line-height);
+    --md-sys-typescale-title-medium-size: var(--app-type-title-medium-size);
+    --md-sys-typescale-title-medium-line-height: var(--app-type-title-medium-line-height);
+    --md-sys-typescale-title-medium-tracking: var(--app-type-title-medium-tracking);
+    --md-sys-typescale-title-medium-weight: var(--app-type-title-medium-weight);
+    --md-sys-typescale-title-small-size: var(--app-type-title-small-size);
+    --md-sys-typescale-title-small-line-height: var(--app-type-title-small-line-height);
+    --md-sys-typescale-title-small-tracking: var(--app-type-title-small-tracking);
+    --md-sys-typescale-title-small-weight: var(--app-type-title-small-weight);
+    --md-sys-typescale-body-large-size: var(--app-type-body-large-size);
+    --md-sys-typescale-body-large-line-height: var(--app-type-body-large-line-height);
+    --md-sys-typescale-body-large-tracking: var(--app-type-body-large-tracking);
+    --md-sys-typescale-body-medium-size: var(--app-type-body-medium-size);
+    --md-sys-typescale-body-medium-line-height: var(--app-type-body-medium-line-height);
+    --md-sys-typescale-body-medium-tracking: var(--app-type-body-medium-tracking);
+    --md-sys-typescale-body-small-size: var(--app-type-body-small-size);
+    --md-sys-typescale-body-small-line-height: var(--app-type-body-small-line-height);
+    --md-sys-typescale-body-small-tracking: var(--app-type-body-small-tracking);
+    --md-sys-typescale-label-large-size: var(--app-type-label-large-size);
+    --md-sys-typescale-label-large-line-height: var(--app-type-label-large-line-height);
+    --md-sys-typescale-label-large-tracking: var(--app-type-label-large-tracking);
+    --md-sys-typescale-label-large-weight: var(--app-type-label-large-weight);
+    --md-sys-typescale-label-medium-size: var(--app-type-label-medium-size);
+    --md-sys-typescale-label-medium-line-height: var(--app-type-label-medium-line-height);
+    --md-sys-typescale-label-medium-tracking: var(--app-type-label-medium-tracking);
+    --md-sys-typescale-label-medium-weight: var(--app-type-label-medium-weight);
+    --md-sys-typescale-label-small-size: var(--app-type-label-small-size);
+    --md-sys-typescale-label-small-line-height: var(--app-type-label-small-line-height);
+    --md-sys-typescale-label-small-tracking: var(--app-type-label-small-tracking);
+    --md-sys-typescale-label-small-weight: var(--app-type-label-small-weight);
+
+    /* Shape scale (md.sys.shape.corner.*). */
+    --md-sys-shape-corner-none: 0px;
+    --md-sys-shape-corner-extra-small: 4px;
+    --md-sys-shape-corner-small: 8px;
+    --md-sys-shape-corner-medium: 12px;
+    --md-sys-shape-corner-large: 16px;
+    --md-sys-shape-corner-large-increased: 20px;
+    --md-sys-shape-corner-extra-large: 28px;
+    --md-sys-shape-corner-extra-large-increased: 32px;
+    --md-sys-shape-corner-extra-extra-large: 48px;
+    --md-sys-shape-corner-full: var(--app-radius-pill);
+
+    /* Motion (md.sys.motion.*): the four curves the host knows come from theme.ts
+       `motion`, so the reduced-motion preference flattens them; the rest stay local. */
+    --md-sys-motion-easing-emphasized: var(--app-motion-easing-emphasized);
+    --md-sys-motion-easing-emphasized-decelerate: var(--app-motion-easing-entrance);
+    --md-sys-motion-easing-emphasized-accelerate: var(--app-motion-easing-exit);
+    --md-sys-motion-easing-standard: var(--app-motion-easing-standard);
+    --md-sys-motion-easing-standard-decelerate: cubic-bezier(0, 0, 0, 1);
+    --md-sys-motion-easing-standard-accelerate: cubic-bezier(0.3, 0, 1, 1);
+    --md-sys-motion-easing-legacy: cubic-bezier(0.4, 0, 0.2, 1);
+    --md-sys-motion-easing-linear: cubic-bezier(0, 0, 1, 1);
+    --md-sys-motion-duration-short1: 50ms;
+    --md-sys-motion-duration-short2: 100ms;
+    --md-sys-motion-duration-short3: 150ms;
+    --md-sys-motion-duration-short4: 200ms;
+    --md-sys-motion-duration-medium1: 250ms;
+    --md-sys-motion-duration-medium2: 300ms;
+    --md-sys-motion-duration-medium3: 350ms;
+    --md-sys-motion-duration-medium4: 400ms;
+    --md-sys-motion-duration-long1: 450ms;
+    --md-sys-motion-duration-long2: 500ms;
+    --md-sys-motion-duration-long3: 550ms;
+    --md-sys-motion-duration-long4: 600ms;
+    --md-sys-motion-duration-extra-long1: 700ms;
+    --md-sys-motion-duration-extra-long2: 800ms;
+    --md-sys-motion-duration-extra-long3: 900ms;
+    --md-sys-motion-duration-extra-long4: 1000ms;
+
+    /* Elevation (md.sys.elevation.level0-5): key + ambient shadow pairs. */
+    --md-sys-elevation-level0: none;
+    --md-sys-elevation-level1: 0 1px 2px 0 rgb(0 0 0 / 0.3), 0 1px 3px 1px rgb(0 0 0 / 0.15);
+    --md-sys-elevation-level2: 0 1px 2px 0 rgb(0 0 0 / 0.3), 0 2px 6px 2px rgb(0 0 0 / 0.15);
+    --md-sys-elevation-level3: 0 1px 3px 0 rgb(0 0 0 / 0.3), 0 4px 8px 3px rgb(0 0 0 / 0.15);
+    --md-sys-elevation-level4: 0 2px 3px 0 rgb(0 0 0 / 0.3), 0 6px 10px 4px rgb(0 0 0 / 0.15);
+    --md-sys-elevation-level5: 0 4px 4px 0 rgb(0 0 0 / 0.3), 0 8px 12px 6px rgb(0 0 0 / 0.15);
+
+    /* State layer opacities (md.sys.state.*). */
+    --md-sys-state-hover-state-layer-opacity: 8%;
+    --md-sys-state-focus-state-layer-opacity: 10%;
+    --md-sys-state-pressed-state-layer-opacity: 10%;
+    --md-sys-state-dragged-state-layer-opacity: 16%;
+    --md-sys-state-disabled-container-opacity: 12%;
+    --md-sys-state-disabled-content-opacity: 38%;
+    --md-sys-state-focus-indicator-thickness: 3px;
+    --md-sys-state-focus-indicator-outer-offset: 2px;
+
+    /* Ready-made state layers for surfaces drawn in on-surface ink. */
+    --m3-state-hover: color-mix(in srgb, var(--md-sys-color-on-surface) var(--md-sys-state-hover-state-layer-opacity), transparent);
+    --m3-state-pressed: color-mix(in srgb, var(--md-sys-color-on-surface) var(--md-sys-state-pressed-state-layer-opacity), transparent);
+
+    /*
+     * Theme-local ladder kept from the Blank fork, now on the M3 typescale.
+     * caption = body-small, body = body-medium, reading/message = body-large,
+     * title = title-large.
+     */
+    --m3-text-caption: var(--md-sys-typescale-body-small-size);
+    --m3-leading-caption: var(--md-sys-typescale-body-small-line-height);
+    --m3-text-body: var(--md-sys-typescale-body-medium-size);
+    --m3-leading-body: var(--md-sys-typescale-body-medium-line-height);
+    --m3-text-reading: var(--md-sys-typescale-body-large-size);
+    --m3-leading-reading: var(--md-sys-typescale-body-large-line-height);
+    --m3-text-message: var(--md-sys-typescale-body-large-size);
+    --m3-text-title: var(--md-sys-typescale-title-large-size);
+    --m3-leading-title: var(--md-sys-typescale-title-large-line-height);
+    --m3-text-code: 13px;
+    --m3-leading-code: 20px;
+    --m3-weight-regular: 400;
+    --m3-weight-medium: 500;
+    --m3-weight-strong: 500;
+    --m3-radius-xs: var(--md-sys-shape-corner-extra-small);
+    --m3-radius-xl: var(--md-sys-shape-corner-large-increased);
+    /* Navigation rail destinations: 56×32 active indicator above the label. */
+    --m3-control-rail: 56px;
+    --m3-rail-width: 80px;
+    --m3-gutter: 24px;
+    /* Material is specified at 1:1 density; the desktop zoom stays at 100%. */
+    --app-ui-scale: 1;
+    /* Navigation drawer inset: 12px to the item, 16px inside it. */
+    --m3-sb-inset: 16px;
+    /* Message action row (40px icon buttons) plus its 4px offset. */
+    --m3-actions-clearance: 44px;
+
+    .chat-scroll-to-bottom {
+        border: 0 !important;
+    }
+    /* M3 search bar / composer: full-height pill (extra-large on wrap). */
+    --chat-composer-border-radius: var(--md-sys-shape-corner-extra-large);
+    --m3-brand-accent: var(--md-sys-color-primary);
+    --m3-scrollbar-thumb: color-mix(in srgb, var(--md-sys-color-on-surface) 24%, transparent);
+    --m3-sb-row-icon: 20px;
+    --m3-sb-icon: var(--md-sys-color-on-surface-variant);
+    --m3-rail-bg: var(--md-sys-color-surface-container);
+    --m3-scrollbar-thumb-hover: color-mix(in srgb, var(--md-sys-color-on-surface) 38%, transparent);
+
+    font-family: var(--md-ref-typeface-plain);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+
+    /* The sidebar draws its own soft edge inside the layout. */
+    #sidebar {
+        border-right-width: 0;
+    }
+
+    /* The tab bar and sidebar draw the outer seams; each divider has one owner. */
+    .pane-container--multiple > .workspace-pane {
+        border: 0;
+        border-bottom: 1px solid var(--md-border-color);
+    }
+
+    .pane-container--multiple > .workspace-pane:not(:last-child) {
+        border-right: 1px solid var(--md-border-color);
+    }
+
+    .pane-container--multiple > .workspace-pane.pane-active::before {
+        box-shadow: inset 0 0 10px
+            color-mix(in srgb, var(--md-primary) 10%, transparent);
+        z-index: 10;
+    }
+
+    /*
+     * ── Top app bar: workspace tabs as M3 filter chips ──
+     * 32px chips with small (8px) corners and an outline-variant edge; the
+     * selected tab fills with secondary-container and drops its outline.
+     */
+    --or3-workspace-chrome-size: 48px;
+    --or3-workspace-chrome-mobile-size: 56px;
+    --or3-chrome-gap: 8px;
+    --or3-chrome-padding-block: 8px;
+    --or3-chrome-overflow-pad: 0px;
+
+    .workspace-chrome {
+        --or3-workspace-chrome-bg: var(--md-sys-color-surface);
+        --or3-tab-radius: var(--md-sys-shape-corner-small);
+        --or3-tab-close-radius: var(--md-sys-shape-corner-full);
+        --or3-tab-shadow: none;
+        --or3-tab-shadow-active: none;
+        --or3-tab-border: var(--md-sys-color-outline-variant);
+        --or3-tab-bg: transparent;
+        --or3-tab-bg-hover: var(--m3-state-hover);
+        --or3-tab-bg-active: var(--md-sys-color-secondary-container);
+        --or3-tab-border-active: var(--md-sys-color-secondary-container);
+        box-shadow: none;
+        border-bottom: 0 !important;
+    }
+
+    .workspace-chrome:not(.workspace-chrome--mobile) {
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+    }
+
+    .workspace-tab {
+        transition:
+            background-color var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard),
+            border-color var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard),
+            border-radius var(--md-sys-motion-duration-medium1) var(--md-sys-motion-easing-emphasized);
+    }
+
+    .workspace-tab-wrap.is-active .workspace-tab {
+        color: var(--md-sys-color-on-secondary-container);
+    }
+
+    .workspace-tab-wrap.is-active .workspace-tab,
+    .workspace-tab-wrap.is-visible:not(.is-active) .workspace-tab {
+        box-shadow: none;
+    }
+
+    /* A tab visible in another pane keeps a quiet primary underline. */
+    .workspace-tab-wrap.is-visible:not(.is-active) .workspace-tab {
+        box-shadow: inset 0 -2px 0 var(--md-sys-color-primary);
+    }
+
+    .workspace-chrome:not(.workspace-chrome--mobile) .workspace-chrome-actions
+        .workspace-chrome-action,
+    .workspace-chrome:not(.workspace-chrome--mobile) .workspace-chrome-actions
+        .theme-btn {
+        border: 0;
+        background: transparent;
+        box-shadow: none;
+    }
+
+    .workspace-tab-title {
+        font-size: var(--md-sys-typescale-label-large-size);
+        font-weight: var(--md-sys-typescale-label-large-weight);
+        letter-spacing: var(--md-sys-typescale-label-large-tracking);
+        line-height: var(--md-sys-typescale-label-large-line-height);
+    }
+
+    .workspace-tab-new {
+        border-color: transparent;
+        border-radius: var(--md-sys-shape-corner-full);
+        background: transparent;
+        color: var(--md-sys-color-on-surface-variant);
+    }
+
+    /* Standard icon buttons: 24px Material Symbols in on-surface-variant. */
+    :where(
+        #top-nav .theme-btn,
+        #top-nav .notification-bell-btn,
+        .workspace-chrome-actions .workspace-chrome-action
+    ) .iconify {
+        width: 24px !important;
+        height: 24px !important;
+        min-width: 24px;
+        min-height: 24px;
+        font-size: 24px !important;
+        color: var(--md-sys-color-on-surface-variant);
+    }
+
+    :where(
+        #top-nav .theme-btn,
+        #top-nav .notification-bell-btn,
+        .workspace-chrome-actions .workspace-chrome-action
+    ) {
+        border-radius: var(--md-sys-shape-corner-full) !important;
+    }
+
+    .workspace-tab-new:hover {
+        background: var(--m3-state-hover);
+        color: var(--md-sys-color-on-surface);
+    }
+
+    /* Chip glyphs: 18px, per the M3 chip icon size. */
+    :where(.workspace-tab-new, .workspace-tab-close) .iconify {
+        width: 18px !important;
+        height: 18px !important;
+        min-width: 18px;
+        min-height: 18px;
+        font-size: 18px !important;
+        color: var(--md-sys-color-on-surface-variant);
+    }
+
+    .workspace-tab-wrap.is-active .workspace-tab-close .iconify {
+        color: var(--md-sys-color-on-secondary-container);
+    }
+
+    :is(.workspace-tab-new, .workspace-tab-close):is(:hover, :focus-visible) .iconify {
+        color: var(--md-sys-color-on-surface);
+    }
+
+    .workspace-tab-wrap .workspace-tab-close {
+        opacity: 1;
+    }
+
+    /* Mobile: the active title is an assist chip. */
+    .workspace-chrome.workspace-chrome--mobile .workspace-chrome-active-title {
+        border: 1px solid var(--md-sys-color-outline-variant);
+        border-radius: var(--md-sys-shape-corner-small);
+        background: transparent;
+    }
+
+    .workspace-chrome.workspace-chrome--mobile
+        .workspace-chrome-active-title:hover,
+    .workspace-chrome.workspace-chrome--mobile
+        .workspace-chrome-active-title:focus-visible {
+        background: var(--m3-state-hover);
+    }
+
+    .workspace-chrome.workspace-chrome--mobile .workspace-chrome-action {
+        border: 0;
+        background: transparent;
+    }
+
+    .workspace-tab-switcher-search-input,
+    .workspace-tab-switcher-sort [data-slot='base'],
+    .workspace-tab-switcher-action {
+        border-radius: var(--md-sys-shape-corner-full);
+    }
+
+    .workspace-tab-switcher-card {
+        border-radius: var(--md-sys-shape-corner-medium);
+        background: var(--md-sys-color-surface-container-low);
+    }
+
+    .workspace-tab-switcher-icon-wrap {
+        border: 0;
+        border-radius: var(--md-sys-shape-corner-full);
+        background: var(--md-sys-color-secondary-container);
+        color: var(--md-sys-color-on-secondary-container);
+    }
+
+    /* ── Base reset: borderless, shadowless ──
+       A default only (`:where` keeps its specificity at the html/theme
+       baseline), so a component that deliberately draws a border keeps it. */
+    :where(.theme-btn) {
+        @apply flex items-center justify-center border-0 shadow-none;
+    }
+
+    /*
+     * ── Navigation drawer ──
+     * surface-container-low sheet; section headlines in title-small
+     * on-surface-variant; destinations are 56dp (48dp for dense history
+     * rows) full-corner pills whose active indicator is secondary-container.
+     */
+    .sb-group-header {
+        font-weight: var(--md-sys-typescale-title-small-weight);
+        color: var(--md-sys-color-on-surface-variant);
+        padding-inline: calc(var(--m3-sb-inset) - 6px);
+        font-size: var(--md-sys-typescale-title-small-size);
+        line-height: var(--md-sys-typescale-title-small-line-height);
+        letter-spacing: var(--md-sys-typescale-title-small-tracking);
+    }
+
+    /* Open sections show their arrow only on hover or focus; collapsed ones keep it. */
+    .sb-group-header button[aria-expanded="true"]:not(:hover, :focus-visible) .sb-group-header-icon {
+        opacity: 0;
+    }
+
+    .sidebar-scroll {
+        @apply pr-3 pt-1;
+    }
+
+    #nav-header {
+        margin: 0;
+        padding: 0.5rem 0.75rem 0.5rem 0.75rem;
+        border: none;
+        overflow: hidden;
+        scrollbar-gutter: stable;
+        scrollbar-width: thin;
+    }
+
+    .page-link-btn {
+        border: 0 !important;
+        box-shadow: none !important;
+        background: transparent;
+        border-radius: var(--md-sys-shape-corner-full) !important;
+        padding-inline: var(--m3-sb-inset) 24px;
+        gap: 12px;
+        color: var(--md-sys-color-on-surface-variant);
+    }
+
+    .page-link-label {
+        color: var(--md-sys-color-on-surface-variant);
+        font-size: var(--md-sys-typescale-label-large-size);
+        font-weight: var(--md-sys-typescale-label-large-weight);
+        letter-spacing: var(--md-sys-typescale-label-large-tracking);
+        line-height: var(--md-sys-typescale-label-large-line-height);
+    }
+
+    .page-link-description {
+        color: var(--md-sys-color-on-surface-variant);
+        font-size: var(--md-sys-typescale-body-small-size);
+        line-height: var(--md-sys-typescale-body-small-line-height);
+        letter-spacing: var(--md-sys-typescale-body-small-tracking);
+    }
+
+    .page-link-btn:hover {
+        background: var(--m3-state-hover);
+    }
+
+    .page-link-btn:active {
+        background: var(--m3-state-pressed);
+    }
+
+    /* Home destinations: one-line 56dp drawer items. */
+    .page-link-btn.page-link-btn--compact {
+        gap: 12px;
+        min-height: 56px !important;
+        margin-bottom: 0 !important;
+        padding-block: 0 !important;
+    }
+
+    .page-link-btn--compact .page-link-label {
+        font-weight: var(--md-sys-typescale-label-large-weight);
+    }
+
+    .unified-sb-item {
+        margin-inline: 0;
+        padding-inline: var(--m3-sb-inset);
+        border-width: 0;
+        border-radius: var(--md-sys-shape-corner-full) !important;
+        color: var(--md-sys-color-on-surface-variant);
+        transition: background-color var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard);
+    }
+
+    .unified-sb-item .sb-btn-title {
+        font-size: var(--md-sys-typescale-label-large-size);
+        font-weight: var(--md-sys-typescale-label-large-weight);
+        letter-spacing: var(--md-sys-typescale-label-large-tracking);
+        line-height: var(--md-sys-typescale-label-large-line-height);
+    }
+
+    .unified-sb-item:not(.unified-sb-item-active):hover {
+        background: var(--m3-state-hover) !important;
+    }
+
+    .project-root-container,
+    .project-child-container {
+        height: 48px;
+        margin-inline: 0;
+        border-radius: var(--md-sys-shape-corner-full);
+    }
+
+    .project-child-container {
+        height: 44px;
+    }
+
+    .project-root-toggle,
+    .project-child-toggle {
+        height: 100%;
+        padding-inline: var(--m3-sb-inset);
+        border-radius: var(--md-sys-shape-corner-full);
+    }
+
+    .project-child-toggle {
+        padding-inline-start: calc(var(--m3-sb-inset) + var(--m3-sb-row-icon) + 0.75rem);
+    }
+
+    .unified-sb-item,
+    .unified-sb-item > button {
+        column-gap: 0.75rem;
+    }
+
+    .unified-sb-item .sb-btn-icon,
+    .sidebar-family-toggle :is(svg, .iconify) {
+        width: var(--m3-sb-row-icon) !important;
+        height: var(--m3-sb-row-icon) !important;
+        min-width: var(--m3-sb-row-icon);
+        min-height: var(--m3-sb-row-icon);
+        font-size: var(--m3-sb-row-icon) !important;
+    }
+
+    .unified-sb-item .sb-btn-icon:not(.sb-btn-icon-active),
+    .sidebar-family-toggle {
+        color: var(--m3-sb-icon) !important;
+    }
+
+    .unified-sb-item-active .sb-btn-icon,
+    .unified-sb-item-active .sb-btn-title {
+        color: var(--md-sys-color-on-secondary-container) !important;
+    }
+
+    .sb-btn-icon:not(.sb-btn-icon-active) {
+        color: var(--m3-sb-icon);
+    }
+
+    .project-root-toggle :is(.project-icon, .project-chevron),
+    .project-child-toggle .project-child-icon {
+        width: var(--m3-sb-row-icon);
+        height: var(--m3-sb-row-icon);
+        min-width: var(--m3-sb-row-icon);
+        min-height: var(--m3-sb-row-icon);
+        font-size: var(--m3-sb-row-icon);
+    }
+
+    .project-root-toggle :is(.project-icon, .project-chevron) {
+        color: var(--m3-sb-icon);
+    }
+
+    .project-root-toggle:is(:hover, :focus-within) {
+        background: var(--m3-state-hover);
+    }
+
+    .project-child-toggle .project-child-icon {
+        color: inherit;
+        opacity: 1;
+    }
+
+    .project-root-toggle > .project-expand-btn {
+        width: calc(var(--m3-sb-row-icon) + 8px);
+        height: calc(var(--m3-sb-row-icon) + 8px);
+        margin-inline: -4px;
+        border-radius: var(--md-sys-shape-corner-full);
+    }
+
+    .project-more-btn {
+        color: var(--md-sys-color-on-surface-variant);
+        border-radius: var(--md-sys-shape-corner-full);
+    }
+
+    .project-more-btn:is(:hover, :focus-visible, [data-state="open"]) {
+        color: var(--md-sys-color-on-surface);
+        background: var(--m3-state-pressed);
+    }
+
+    .project-explorer .explorer-row {
+        --row-icon: 20px;
+        --row-gap: 0.75rem;
+        border-radius: var(--md-sys-shape-corner-full);
+    }
+
+    .project-explorer .explorer-row .explorer-icon {
+        color: var(--m3-sb-icon);
+    }
+
+    .project-explorer .explorer-row .tree-label {
+        font-size: var(--md-sys-typescale-label-large-size);
+        line-height: var(--md-sys-typescale-label-large-line-height);
+    }
+
+    /* Section actions such as "+ New" are text buttons. */
+    .sb-group-header-action {
+        color: var(--md-sys-color-primary);
+        border-radius: var(--md-sys-shape-corner-full);
+        font-size: var(--md-sys-typescale-label-large-size);
+        font-weight: var(--md-sys-typescale-label-large-weight);
+        letter-spacing: var(--md-sys-typescale-label-large-tracking);
+        line-height: var(--md-sys-typescale-label-large-line-height);
+    }
+
+    .sb-group-header-action:is(:hover, :focus-visible) {
+        color: var(--md-sys-color-primary);
+        background: color-mix(in srgb, var(--md-sys-color-primary) 8%, transparent);
+    }
+
+    .sidebar-family-header {
+        position: relative;
+    }
+
+    .sidebar-family-header .sb-btn-icon,
+    .sidebar-family-toggle :is(svg, .iconify) {
+        transition: opacity var(--md-sys-motion-duration-short3) var(--md-sys-motion-easing-standard);
+    }
+
+    .sidebar-family-toggle :is(svg, .iconify),
+    .sidebar-family-header:is(:hover, :focus-within) .sb-btn-icon {
+        opacity: 0;
+    }
+
+    .sidebar-family-header:is(:hover, :focus-within) .sidebar-family-toggle :is(svg, .iconify) {
+        opacity: 1;
+    }
+
+    .sidebar-family-member .family-timeline-marker {
+        width: var(--m3-sb-row-icon);
+    }
+
+    .sidebar-family-member .family-timeline-line {
+        left: calc(var(--m3-sb-row-icon) / 2 - 0.5px);
+        background: var(--md-sys-color-outline-variant);
+    }
+
+    .sidebar-family-member .family-timeline-dot {
+        left: calc(var(--m3-sb-row-icon) / 2 - 4.5px);
+        background: var(--md-sys-color-primary);
+    }
+
+    .sidebar-family-toggle {
+        position: absolute;
+        inset-inline-start: calc(var(--m3-sb-inset) + var(--m3-sb-row-icon) / 2);
+        z-index: 1;
+        transform: translateX(-50%);
+        width: calc(var(--m3-sb-row-icon) + 8px);
+        height: calc(var(--m3-sb-row-icon) + 8px);
+        min-width: 0;
+        min-height: 0;
+        padding: 0;
+        display: grid;
+        place-items: center;
+        border-radius: var(--md-sys-shape-corner-full);
+        background: transparent !important;
+    }
+
+    .sidebar-family-toggle:hover,
+    .sidebar-family-toggle:focus-visible {
+        background: var(--m3-state-pressed) !important;
+    }
+
+    .sidebar-family-header:hover > .unified-sb-item:not(.unified-sb-item-active) {
+        background: var(--m3-state-hover);
+    }
+
+    /* Active indicator: secondary-container pill. */
+    .unified-sb-item-active {
+        background: var(--md-sys-color-secondary-container) !important;
+        color: var(--md-sys-color-on-secondary-container) !important;
+    }
+
+    .sb-item-time {
+        @apply tabular-nums;
+        font-size: var(--md-sys-typescale-label-medium-size);
+        line-height: var(--md-sys-typescale-label-medium-line-height);
+        letter-spacing: var(--md-sys-typescale-label-medium-tracking);
+    }
+
+    .sb-item-time:not(.sb-item-time-active) {
+        color: var(--md-sys-color-on-surface-variant) !important;
+        opacity: 1 !important;
+    }
+
+    /* Drawer destinations show a bare 24dp icon, as M3 navigation drawers do. */
+    .page-link-icon-container {
+        width: 24px !important;
+        height: 24px !important;
+        border-radius: 0 !important;
+        background: transparent !important;
+        color: var(--md-sys-color-on-surface-variant) !important;
+    }
+
+    .page-link-icon-container :is(.iconify, svg),
+    .page-link-icon {
+        width: 24px !important;
+        height: 24px !important;
+        font-size: 24px !important;
+    }
+
+    /* The drawer sheet sits on surface-container-low with no hard edge. */
+    #sidebar-container-outer:has(#top-header[data-sidebar-state='expanded']) {
+        border-right: 0 !important;
+        box-sizing: border-box;
+    }
+
+    #top-header[data-sidebar-state='collapsed'] {
+        background-color: var(--m3-rail-bg) !important;
+        border-right: 0 !important;
+        box-sizing: border-box;
+    }
+
+    #nav-collapsed-container {
+        border-right: 0 !important;
+    }
+
+    /* Rail destinations sit 12px apart, per the M3 rail item spacing. */
+    :is(#nav-top-section, #nav-pages-section, .profile-navigation-group, #nav-footer-section) {
+        row-gap: 12px;
+    }
+
+    :is(#nav-top-section, #nav-pages-section, .profile-navigation-group, #nav-footer-section) > * {
+        margin-block: 0;
+    }
+
+    .chat-input-wrapper {
+        min-height: 0px !important;
+        padding-bottom: 24px !important;
+    }
+
+    .chat-inner-input-container {
+        padding-bottom: 0 !important;
+    }
+
+    /* Fade the thread out behind the floating composer so text never shows
+       through the gaps around it. The empty state keeps its own backdrop. */
+    .chat-container-root:not(.chat-container--empty) .chat-input-wrapper::before {
+        content: '';
+        position: absolute;
+        inset: -32px 0 0;
+        z-index: -1;
+        pointer-events: none;
+        background: linear-gradient(to bottom, transparent, var(--md-sys-color-surface) 32px);
+    }
+
+    .chat-input {
+        margin-bottom: 0 !important;
+    }
+
+    /* ── Messages: body-large for both speakers ── */
+    .messages-container {
+        padding-bottom: 16px;
+    }
+
+    .chat-message-container {
+        margin-block: 0;
+    }
+
+    .cm-assistant,
+    .cm-assistant .cm-content-assistant {
+        padding-block: 0;
+    }
+
+    .cm-assistant .or3-prose > :first-child {
+        margin-top: 0;
+    }
+
+    .cm-assistant .or3-prose > :last-child {
+        margin-bottom: 0;
+    }
+
+    .cm-assistant .reasoning-toggle[aria-expanded="false"] {
+        margin-bottom: 16px;
+    }
+
+    /*
+     * Outgoing messages use the primary-container role, as M3 messaging
+     * surfaces do: large-increased (20dp) corners with the trailing bottom
+     * corner tightened to extra-small toward the sender.
+     */
+    .cm-user {
+        background: var(--md-sys-color-primary-container) !important;
+        color: var(--md-sys-color-on-primary-container) !important;
+        border-radius:
+            var(--md-sys-shape-corner-large-increased)
+            var(--md-sys-shape-corner-large-increased)
+            var(--md-sys-shape-corner-extra-small)
+            var(--md-sys-shape-corner-large-increased) !important;
+        border: none !important;
+        box-shadow: none !important;
+        padding: 12px 16px !important;
+    }
+
+    .cm-user:has(> .cm-actions) {
+        margin-bottom: var(--m3-actions-clearance);
+    }
+
+    .cm-text-user {
+        color: var(--md-sys-color-on-primary-container) !important;
+        font-size: var(--md-sys-typescale-body-large-size);
+        line-height: var(--md-sys-typescale-body-large-line-height);
+        letter-spacing: var(--md-sys-typescale-body-large-tracking);
+    }
+
+    .cm-assistant {
+        background: transparent !important;
+        border: none !important;
+        box-shadow: none !important;
+    }
+
+    /* ── Message actions: a row of standard icon buttons under each message ── */
+    .cm-actions {
+        --m3-action-w: 36px;
+        --m3-reply-inset: 4px;
+        position: static;
+        transform: none;
+        width: auto;
+        max-width: 100%;
+        margin: 4px 0 0 calc(var(--m3-reply-inset) - (var(--m3-action-w) - 20px) / 2);
+        padding: 0;
+        justify-content: flex-start;
+        align-items: center;
+    }
+
+    @media (min-width: 40rem) {
+        .cm-actions {
+            --m3-reply-inset: 20px;
+        }
+    }
+
+    .cm-actions.cm-actions-user {
+        position: absolute;
+        inset: 100% 0 auto auto;
+        width: max-content;
+        max-width: none;
+        margin: 4px 0 0;
+        justify-content: flex-end;
+    }
+
+    .cm-action-group {
+        flex-wrap: nowrap;
+        justify-content: inherit;
+        gap: 0;
+    }
+
+    .cm-action-group > * {
+        margin: 0;
+    }
+
+    .cm-action-group .iconify {
+        width: 20px !important;
+        height: 20px !important;
+        font-size: 20px !important;
+    }
+
+    /* Per-reply tokens and cost: label-medium supporting text. */
+    .cm-usage {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        align-self: center;
+        margin-inline-start: auto;
+        padding-inline: 8px;
+        color: var(--md-sys-color-on-surface-variant);
+        font-size: var(--md-sys-typescale-label-medium-size);
+        line-height: var(--md-sys-typescale-label-medium-line-height);
+        letter-spacing: var(--md-sys-typescale-label-medium-tracking);
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+        cursor: default;
+    }
+
+    .cm-usage-icon {
+        flex: none;
+        width: 16px;
+        height: 16px;
+    }
+
+    @media (hover: hover) and (min-width: 48rem) {
+        .cm-usage {
+            margin-inline-start: 4px;
+        }
+    }
+
+    @container chat-pane (width < 340px) {
+        .cm-usage {
+            display: none;
+        }
+    }
+
+    /* ── Prose: M3 typescale roles ── */
+    .cm-markdown-assistant,
+    .or3-prose {
+        font-size: var(--md-sys-typescale-body-large-size);
+        line-height: var(--md-sys-typescale-body-large-line-height);
+        letter-spacing: 0.15px;
+        color: var(--md-sys-color-on-surface);
+    }
+
+    .or3-prose :is(p, li, blockquote) {
+        line-height: var(--md-sys-typescale-body-large-line-height);
+    }
+
+    .or3-prose :is(h1, h2, h3, h4) {
+        color: var(--md-sys-color-on-surface);
+        font-weight: 400;
+        margin-block: 24px 8px;
+        padding-bottom: 0;
+        border-bottom: 0;
+    }
+
+    .or3-prose h1 {
+        font-size: var(--md-sys-typescale-headline-small-size);
+        line-height: var(--md-sys-typescale-headline-small-line-height);
+    }
+    .or3-prose h2 {
+        font-size: var(--md-sys-typescale-title-large-size);
+        line-height: var(--md-sys-typescale-title-large-line-height);
+    }
+    .or3-prose h3 {
+        font-size: var(--md-sys-typescale-title-medium-size);
+        line-height: var(--md-sys-typescale-title-medium-line-height);
+        letter-spacing: var(--md-sys-typescale-title-medium-tracking);
+        font-weight: 500;
+    }
+    .or3-prose h4 {
+        font-size: var(--md-sys-typescale-title-small-size);
+        line-height: var(--md-sys-typescale-title-small-line-height);
+        letter-spacing: var(--md-sys-typescale-title-small-tracking);
+        font-weight: 500;
+    }
+
+    .or3-prose :is(ul, ol) {
+        margin-block: 16px;
+        padding-left: 24px;
+    }
+
+    .or3-prose ol {
+        padding-left: 32px;
+    }
+
+    .or3-prose li {
+        margin-block: 0;
+    }
+
+    .or3-prose li + li {
+        margin-top: 8px;
+    }
+
+    .or3-prose li > p {
+        margin-block: 0;
+    }
+
+    .or3-prose :is(ul, ol) :is(ul, ol) {
+        margin-block: 8px 0;
+    }
+
+    .or3-prose li::marker {
+        color: var(--md-sys-color-on-surface-variant);
+    }
+
+    .or3-prose a {
+        color: var(--md-sys-color-primary);
+        text-underline-offset: 0.2em;
+    }
+
+    .or3-prose blockquote {
+        margin-block: 16px;
+        padding: 4px 0 4px 16px;
+        border-left: 4px solid var(--md-sys-color-primary);
+        border-radius: 0;
+        color: var(--md-sys-color-on-surface-variant);
+    }
+
+    .or3-prose [data-streamdown='inline-code'] {
+        padding: 2px 6px;
+        border-radius: var(--md-sys-shape-corner-extra-small);
+        background: var(--md-sys-color-surface-container-high);
+        color: var(--md-sys-color-on-surface);
+        font-size: 0.875em;
+        font-weight: 400;
+    }
+
+    .or3-prose [data-streamdown='table-wrapper'] {
+        margin-block: 16px !important;
+        border-radius: var(--md-sys-shape-corner-medium);
+        border: 1px solid var(--md-sys-color-outline-variant);
+        overflow: hidden;
+    }
+
+    .or3-prose :is(th, td) {
+        font-size: var(--md-sys-typescale-body-medium-size);
+        line-height: var(--md-sys-typescale-body-medium-line-height);
+    }
+
+    .or3-prose th {
+        font-weight: var(--md-sys-typescale-title-small-weight);
+        background: var(--md-sys-color-surface-container);
+    }
+
+    /* ── Code blocks: map streamdown tokens to M3 roles ── */
+    --sd-primary: var(--md-sys-color-primary);
+    --sd-primary-variant: var(--md-sys-color-primary-container);
+    --sd-on-primary: var(--md-sys-color-on-primary);
+    --sd-on-surface: var(--md-sys-color-on-surface);
+    --sd-surface: var(--md-sys-color-surface);
+    --sd-surface-container: var(--md-sys-color-surface-container);
+    --sd-surface-container-low: var(--md-sys-color-surface-container-low);
+    --sd-surface-container-lowest: var(--md-sys-color-surface-container-lowest);
+    --sd-surface-container-high: var(--md-sys-color-surface-container-high);
+    --sd-border-color: var(--md-sys-color-outline-variant);
+    --sd-border-radius: var(--md-sys-shape-corner-medium);
+    --sd-font-family-base: inherit;
+    --sd-font-family-heading: inherit;
+    --sd-font-family-code-header: inherit;
+    --sd-font-family-code: var(--font-mono);
+
+    .or3-prose [data-streamdown='code-block'] {
+        margin-block: 16px;
+        border: 0;
+        border-radius: var(--md-sys-shape-corner-medium);
+        background: var(--md-sys-color-surface-container-low);
+        box-shadow: none;
+    }
+
+    .or3-prose [data-streamdown='code-block-header'] {
+        padding: 8px 8px 8px 16px;
+        background: var(--md-sys-color-surface-container);
+        font-size: var(--md-sys-typescale-label-medium-size);
+        line-height: var(--md-sys-typescale-label-medium-line-height);
+    }
+
+    .or3-prose [data-streamdown='code-lang'] {
+        font-size: var(--md-sys-typescale-label-medium-size) !important;
+        font-weight: var(--md-sys-typescale-label-medium-weight);
+        letter-spacing: var(--md-sys-typescale-label-medium-tracking);
+        color: var(--md-sys-color-on-surface-variant);
+    }
+
+    .or3-prose [data-streamdown='code-body'] {
+        padding: 16px;
+    }
+
+    .or3-prose [data-streamdown='code'] {
+        font-size: var(--m3-text-code) !important;
+        line-height: var(--m3-leading-code);
+    }
+
+    .or3-prose [data-streamdown='copy-button'],
+    .or3-prose [data-streamdown='download-button'] {
+        padding: 8px;
+        border-width: 0;
+        border-radius: var(--md-sys-shape-corner-full);
+        color: var(--md-sys-color-on-surface-variant);
+    }
+
+    /* ── Cards: outlined cards (outline-variant, medium corners) ── */
+    .section-card {
+        border: 1px solid var(--md-sys-color-outline-variant) !important;
+        border-radius: var(--md-sys-shape-corner-medium) !important;
+        box-shadow: none !important;
+    }
+
+    /* Account menu: an M3 menu surface. */
+    .basic-auth-account-menu {
+        border: 0 !important;
+        border-radius: var(--md-sys-shape-corner-extra-small) !important;
+        background: var(--md-sys-color-surface-container) !important;
+        box-shadow: var(--md-sys-elevation-level2) !important;
+    }
+
+    /* ── Scrollbars: thin on-surface thumbs ── */
+    * {
+        scrollbar-width: thin;
+        scrollbar-color: var(--m3-scrollbar-thumb) transparent;
+    }
+
+    *::-webkit-scrollbar-thumb {
+        background: var(--m3-scrollbar-thumb) padding-box;
+    }
+
+    *::-webkit-scrollbar-thumb:hover {
+        background: var(--m3-scrollbar-thumb-hover) padding-box;
+    }
+
+    .sidebar-scroll.or3-scroll:hover {
+        scrollbar-color: var(--m3-scrollbar-thumb) transparent;
+    }
+
+    .sidebar-scroll.or3-scroll:hover::-webkit-scrollbar-thumb {
+        background: var(--m3-scrollbar-thumb) padding-box;
+    }
+
+    .sidebar-scroll.or3-scroll:hover::-webkit-scrollbar-thumb:hover {
+        background: var(--m3-scrollbar-thumb-hover) padding-box;
+    }
+
+    /* Dividers: 1dp outline-variant. */
+    hr {
+        border-color: var(--md-sys-color-outline-variant);
+        opacity: 1;
+    }
+
+    ::selection {
+        background: color-mix(in srgb, var(--md-sys-color-primary) 24%, transparent);
+    }
+}
+
+/*
+ * Message actions are loose icon buttons, not a joined group: each keeps its
+ * own full corners and width. The joined-button variant squares the inner
+ * corners, and the shared message styles set 44px-wide buttons on touch, both
+ * with `!important` utilities, which an `!important` rule only beats from an
+ * earlier layer.
+ */
+@layer components {
+    html[data-theme="material"] .cm-action-group > * {
+        border-radius: var(--md-sys-shape-corner-full) !important;
+        width: var(--m3-action-w) !important;
+        min-width: var(--m3-action-w) !important;
+        height: var(--m3-action-w) !important;
+    }
+}
+
+/* Keep the primary auth action readable when mobile labels need more room. */
+html[data-theme='material'] .basic-auth-modal-content div:has(> button[type='submit']) {
+    flex-wrap: wrap;
+}
+
+html[data-theme='material'] .basic-auth-modal-content button[type='submit'] {
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+
+/*
+ * Prose speaks the same typeface as the rest of the interface (and follows the
+ * Theme Studio font choice) instead of the shared IBM Plex default. The extra
+ * `html` keeps these ahead of the component-scoped !important rules.
+ */
+html[data-theme='material'] .or3-prose {
+    font-family: var(--app-font-sans-current, var(--font-sans)) !important;
+}
+
+html[data-theme='material'] .or3-prose :is(h1, h2, h3, h4) {
+    font-family: var(--app-font-heading-current, var(--font-heading)) !important;
+    letter-spacing: -0.01em;
+}
+
+html[data-theme='material'] .or3-prose :is(code, pre, [data-streamdown='code']) {
+    font-family: var(--font-mono) !important;
+}
+
+/*
+ * Pending reply: three primary dots that pulse in sequence on the emphasized
+ * curve, in place of the shared scanline banner.
+ */
+html[data-theme='material'] .theme-loader {
+    min-height: 28px;
+    margin: 4px 0 8px;
+    background: none;
+    justify-content: flex-start;
+}
+
+html[data-theme='material'] .theme-loader::before,
+html[data-theme='material'] .theme-loader::after,
+html[data-theme='material'] .theme-loader :is(.rl-glow, .rl-scan, .rl-stripes, .rl-bar) {
+    display: none;
+}
+
+html[data-theme='material'] .theme-loader .rl-text {
+    font-size: 0;
+    letter-spacing: 0;
+    text-shadow: none;
+}
+
+html[data-theme='material'] .theme-loader .rl-dots {
+    gap: 6px;
+    margin-left: 0;
+}
+
+html[data-theme='material'] .theme-loader .rl-dots span {
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    background: var(--md-sys-color-primary);
+    animation: m3-loader-pulse 1.2s var(--md-sys-motion-easing-emphasized) infinite both !important;
+}
+
+html[data-theme='material'] .theme-loader .rl-dots span:nth-child(2) {
+    animation-delay: 160ms !important;
+}
+
+html[data-theme='material'] .theme-loader .rl-dots span:nth-child(3) {
+    animation-delay: 320ms !important;
+}
+
+@keyframes m3-loader-pulse {
+    0%, 80%, 100% {
+        opacity: 0.38;
+        transform: scale(0.75);
+    }
+    40% {
+        opacity: 1;
+        transform: scale(1);
+    }
+}
+
+/* ── Dark mode ── */
+html[data-theme='material'].dark {
+    /*
+     * Floating menus, popovers and toasts carry Tailwind's stock large shadows.
+     * Retarget only the --tw-shadow layer onto the M3 elevation levels, so
+     * rings and borders compose unchanged.
+     */
+    :where([class~='shadow-lg']) {
+        --tw-shadow: var(--md-sys-elevation-level2);
+    }
+
+    :where([class~='shadow-xl'], [class~='shadow-2xl']) {
+        --tw-shadow: var(--md-sys-elevation-level3);
+    }
+}
+
+html[data-theme='material'] {
+    :where([class~='shadow-lg']) {
+        --tw-shadow: var(--md-sys-elevation-level2);
+    }
+
+    :where([class~='shadow-xl'], [class~='shadow-2xl']) {
+        --tw-shadow: var(--md-sys-elevation-level3);
+    }
+}
+
+/*
+ * Agent unlock prompts (sidebar banner + locked launcher/session cards):
+ * tonal surfaces and container roles instead of one-off neutrals.
+ */
+html[data-theme='material'] .agent-connection-notice {
+    border: 0;
+    background: var(--md-sys-color-surface-container-high) !important;
+    color: var(--md-sys-color-on-surface) !important;
+    border-radius: var(--md-sys-shape-corner-medium) !important;
+}
+
+html[data-theme='material'] .agent-connection-notice-copy {
+    color: var(--md-sys-color-on-surface-variant) !important;
+}
+
+html[data-theme='material'] .agent-connection-fix {
+    border-radius: var(--md-sys-shape-corner-full) !important;
+    font-weight: var(--md-sys-typescale-label-large-weight) !important;
+}
+
+html[data-theme='material'] [data-testid='external-agent-recovery'],
+html[data-theme='material'] [aria-label='Unlock agent conversation'] {
+    border: 1px solid var(--md-sys-color-outline-variant) !important;
+    border-radius: var(--md-sys-shape-corner-medium) !important;
+    background: var(--md-sys-color-surface-container-low) !important;
+    color: var(--md-sys-color-on-surface) !important;
+    box-shadow: none !important;
+}
+
+html[data-theme='material'] [data-testid='external-agent-recovery'] > span,
+html[data-theme='material'] [aria-label='Unlock agent conversation'] > span:first-child {
+    border-radius: var(--md-sys-shape-corner-full) !important;
+    background: var(--md-sys-color-secondary-container) !important;
+    color: var(--md-sys-color-on-secondary-container) !important;
+}
+
+html[data-theme='material'] [data-testid='external-agent-recovery'] .btn,
+html[data-theme='material'] [data-testid='external-agent-recovery'] button,
+html[data-theme='material'] [aria-label='Unlock agent conversation'] button {
+    border-radius: var(--md-sys-shape-corner-full) !important;
+}
+
+/*
+ * Mobile interaction scale
+ *
+ * Touch and narrow screens keep a 40px floor for controls (Apple suggests
+ * 44pt; WCAG 2.2 AA asks for 24px), 16px text in fields so iOS does not zoom,
+ * and 12px as the smallest supporting text. Keep desktop compact and apply the
+ * larger scale only on touch/small screens.
+ */
+@media (hover: none) and (pointer: coarse), (max-width: 47.999rem) {
+    html[data-theme="material"] {
+        /* Touch and narrow screens scale less than desktop's 0.9. */
+        --app-ui-scale: 0.95;
+        --m3-mobile-control-min: 40px;
+        --m3-mobile-control-text: 16px;
+        --m3-mobile-input-text: 16px;
+        --m3-mobile-label-text: 14px;
+        --m3-mobile-supporting-text: 12px;
+    }
+
+
+    /*
+     * Controls size themselves: Nuxt UI variants and the chat/sidebar overrides
+     * carry their own `max-md:min-h-[40px]!`. A blanket min-size on every
+     * button/tab clipped fixed-height desktop strips (e.g. workspace tabs) on
+     * touch emulation and tablets, so only the tap behaviour is global.
+     */
+    html[data-theme="material"] :where(
+        button,
+        [role="button"],
+        [role="menuitem"],
+        [role="option"],
+        [role="tab"],
+        [role="treeitem"],
+        summary
+    ) {
+        touch-action: manipulation;
+    }
+
+    /*
+     * A switch's painted track is intentionally smaller than its hit region,
+     * so its surrounding row (not the track button) carries the touch size.
+     */
+    html[data-theme="material"] :where(
+        .chat-settings-switch,
+        [data-slot="root"]:has([role="switch"]),
+        [data-slot="root"]:has([role="checkbox"]),
+        [data-slot="root"]:has([role="radio"])
+    ) {
+        min-height: var(--m3-mobile-control-min) !important;
+        height: auto !important;
+        touch-action: manipulation;
+    }
+
+    html[data-theme="material"] :where(
+        [role="switch"],
+        [role="checkbox"],
+        [role="radio"]
+    ) {
+        touch-action: manipulation;
+    }
+
+    /* Keep tiny utility text legible without flattening the whole hierarchy. */
+    html[data-theme="material"] :where(
+        .text-xs,
+        [class~="text-[7px]"],
+        [class~="text-[8px]"],
+        [class~="text-[9px]"],
+        [class~="text-[10px]"],
+        [class~="text-[11px]"]
+    ) {
+        font-size: var(--m3-mobile-supporting-text) !important;
+        line-height: 1.35;
+    }
+
+    html[data-theme="material"] :is(
+        input:not([type]),
+        input[type="text"],
+        input[type="search"],
+        input[type="email"],
+        input[type="password"],
+        input[type="url"],
+        input[type="tel"],
+        input[type="number"],
+        input[type="date"],
+        input[type="datetime-local"],
+        input[type="month"],
+        input[type="week"],
+        input[type="time"],
+        textarea,
+        select,
+        [contenteditable]:not([contenteditable="false"])
+    ) {
+        font-size: var(--m3-mobile-input-text) !important;
+        line-height: 1.45;
+    }
+
+    html[data-theme="material"] :is(
+        input:not([type]),
+        input[type="text"],
+        input[type="search"],
+        input[type="email"],
+        input[type="password"],
+        input[type="url"],
+        input[type="tel"],
+        input[type="number"],
+        input[type="date"],
+        input[type="datetime-local"],
+        input[type="month"],
+        input[type="week"],
+        input[type="time"],
+        select
+    ) {
+        min-height: var(--m3-mobile-control-min) !important;
+    }
+
+    html[data-theme="material"] :where(
+        .sb-item-time,
+        .sidebar-section-heading,
+        .tool-row-desc,
+        .tool-group-copy span,
+        .settings-heading span,
+        .setting-card-copy span
+    ) {
+        font-size: var(--m3-mobile-supporting-text) !important;
+        line-height: 1.35;
+    }
+
+    /* Sidebar mobile hierarchy: readable rows, compact section actions. */
+    html[data-theme="material"] .sb-group-header {
+        min-height: var(--m3-mobile-control-min);
+        height: var(--m3-mobile-control-min);
+    }
+
+    html[data-theme="material"] :where(
+        .sb-group-header-label,
+        .sb-recent-header > span,
+        .dashboard-plugin-icon-label
+    ) {
+        font-size: var(--m3-mobile-label-text) !important;
+        line-height: 20px;
+    }
+
+    html[data-theme="material"] .sb-group-header-action {
+        font-size: var(--m3-mobile-label-text) !important;
+        line-height: 20px;
+        padding-inline: 0.625rem;
+    }
+
+    html[data-theme="material"] .sb-group-header-icon {
+        width: 18px !important;
+        height: 18px !important;
+    }
+
+    html[data-theme="material"] :where(
+        .sb-btn-title
+    ) {
+        font-size: var(--m3-mobile-control-text) !important;
+        line-height: 1.3;
+    }
+
+    html[data-theme="material"] .unified-sb-item {
+        min-height: 48px !important;
+        padding-left: var(--m3-sb-inset) !important;
+        padding-right: 2.5rem !important;
+        overflow: hidden;
+    }
+
+    html[data-theme="material"] :where(.project-label, .project-child-label) {
+        font-size: var(--m3-mobile-control-text) !important;
+        line-height: 1.3;
+    }
+
+    html[data-theme="material"] .unified-sb-item .sb-btn-title {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    html[data-theme="material"] .page-link-btn .page-link-label {
+        font-size: var(--m3-mobile-control-text) !important;
+        line-height: 24px;
+    }
+
+    html[data-theme="material"] .page-link-description {
+        font-size: var(--m3-mobile-supporting-text) !important;
+        line-height: 16px;
+    }
+
+    @layer utilities {
+        html[data-theme="material"] .page-link-btn {
+            min-height: 56px !important;
+            padding-block: 6px !important;
+        }
+
+        html[data-theme="material"] .page-link-btn.page-link-btn--compact {
+            min-height: 44px !important;
+            padding-block: 0 !important;
+        }
+
+        html[data-theme="material"] .bottomnav-root
+            [aria-label="Account menu"] {
+            width: var(--m3-mobile-control-min) !important;
+            height: var(--m3-mobile-control-min) !important;
+            min-width: var(--m3-mobile-control-min) !important;
+            min-height: var(--m3-mobile-control-min) !important;
+            padding: 0 !important;
+        }
+
+        html[data-theme="material"] .bottomnav-root
+            [aria-label="Account menu"] span span {
+            font-size: var(--m3-mobile-supporting-text) !important;
+            line-height: 16px !important;
+            letter-spacing: normal !important;
+        }
+
+        html[data-theme="material"] .mobile-nav-more-sheet :is(.more-tile-label, .more-row-label) {
+            font-size: var(--m3-mobile-control-text) !important;
+            font-weight: var(--m3-weight-strong) !important;
+            line-height: 24px !important;
+        }
+
+        html[data-theme="material"] .mobile-nav-more-sheet .more-tile-desc,
+        html[data-theme="material"] .mobile-nav-more-sheet .more-row-desc {
+            font-size: var(--m3-mobile-supporting-text) !important;
+            line-height: 16px !important;
+        }
+
+        /* Sentence case like every other label in the theme (see below). */
+        html[data-theme="material"] .mobile-nav-more-sheet .more-section-label {
+            font-size: var(--m3-mobile-label-text) !important;
+            font-weight: var(--m3-weight-medium) !important;
+            letter-spacing: normal !important;
+            line-height: 20px !important;
+            text-transform: none !important;
+        }
+
+        html[data-theme="material"] .mobile-nav-label {
+            font-size: var(--m3-mobile-supporting-text) !important;
+            letter-spacing: normal !important;
+            line-height: 16px !important;
+            overflow: visible !important;
+            text-overflow: clip !important;
+        }
+    }
+
+    html[data-theme="material"] :where(
+        .page-link-icon-container > .iconify,
+        .page-link-icon
+    ) {
+        width: 20px !important;
+        height: 20px !important;
+        min-width: 20px;
+        min-height: 20px;
+        font-size: 20px !important;
+    }
+
+    html[data-theme="material"] .page-link-icon-container {
+        width: 38px;
+        height: 38px;
+    }
+
+    html[data-theme="material"] :where(
+        #nav-top-section,
+        #nav-collapsed-container,
+        .bottomnav-root
+    ) .iconify {
+        width: 24px !important;
+        height: 24px !important;
+        font-size: 24px !important;
+    }
+
+    html[data-theme="material"] :where(
+        .sidebar-rail-caption
+    ) {
+        font-size: var(--m3-mobile-supporting-text) !important;
+        line-height: 16px;
+        letter-spacing: normal;
+    }
+
+    /* Keep OpenRouter connect status monochrome (no success/error chrome). */
+    html[data-theme="material"] .sidebar-connection-status-bar {
+        background: var(--md-on-surface-variant) !important;
+        opacity: 0.35 !important;
+    }
+
+    html[data-theme="material"] .mobile-nav-more-auth
+        button[data-connection-state]
+        > span
+        > :is(svg, .iconify) {
+        background: color-mix(
+            in srgb,
+            var(--md-on-surface) 6%,
+            transparent
+        ) !important;
+        color: var(--md-on-surface-variant) !important;
+    }
+
+    html[data-theme="material"] .more-row-desc--active,
+    html[data-theme="material"] .more-status-badge {
+        color: var(--md-on-surface-variant) !important;
+        background: color-mix(
+            in srgb,
+            var(--md-on-surface) 6%,
+            transparent
+        ) !important;
+    }
+
+    /* Header icon buttons share one visual and interactive size. */
+    html[data-theme="material"] #top-nav :where(
+        .theme-btn,
+        .notification-bell-btn
+    ) {
+        width: var(--m3-mobile-control-min) !important;
+        height: var(--m3-mobile-control-min) !important;
+        min-width: var(--m3-mobile-control-min) !important;
+        min-height: var(--m3-mobile-control-min) !important;
+        padding: 0 !important;
+    }
+
+    html[data-theme="material"] #top-nav :where(
+        .theme-btn,
+        .notification-bell-btn
+    ) .iconify {
+        width: 22px !important;
+        height: 22px !important;
+        min-width: 22px;
+        min-height: 22px;
+        font-size: 22px !important;
+    }
+
+    html[data-theme="material"] #top-nav
+        .notification-bell-btn .iconify {
+        width: 22px !important;
+        height: 22px !important;
+        min-width: 22px;
+        min-height: 22px;
+        font-size: 22px !important;
+    }
+
+    /* 40dp icon buttons; ChatInput.vue pseudo-elements extend the touch targets
+       without overlapping neighbours. */
+    @layer utilities {
+        html[data-theme="material"] .m3-chat-dropper.chat-input-main
+            .chat-input-bottom-controls-left
+            :is(.chat-input-attachment-btn, .chat-input-settings-btn)
+            button {
+            width: 40px !important;
+            height: 40px !important;
+            min-width: 40px !important;
+            min-height: 40px !important;
+            padding: 0 !important;
+        }
+
+        html[data-theme="material"] .m3-chat-dropper.chat-input-main
+            .chat-input-bottom-controls-right
+            :is(.chat-input-send-btn, .chat-input-stop-btn) {
+            width: 40px !important;
+            height: 40px !important;
+            min-width: 40px !important;
+            min-height: 40px !important;
+            padding: 0 !important;
+        }
+    }
+
+    /*
+     * Mobile workspace chrome: keep the single header row compact while the
+     * Nuxt UI buttons still meet the 40px touch floor from the theme config.
+     */
+    html[data-theme="material"] .workspace-chrome.workspace-chrome--mobile
+        .workspace-chrome-active-title {
+        min-height: var(--m3-mobile-control-min) !important;
+        min-width: 0 !important;
+        font-size: var(--m3-mobile-label-text) !important;
+        padding-block: 0 !important;
+        touch-action: manipulation;
+    }
+
+    html[data-theme="material"] .workspace-chrome.workspace-chrome--mobile
+        .workspace-chrome-active-label {
+        font-size: var(--m3-mobile-label-text) !important;
+    }
+
+    /*
+     * New-tab control: paint the compact desktop-sized square and let the
+     * pseudo-element extend the hit region (same pattern as the composer).
+     */
+    html[data-theme="material"] .workspace-chrome.workspace-chrome--mobile
+        .workspace-chrome-new-tab .workspace-tab-new {
+        position: relative;
+        width: 32px !important;
+        height: 32px !important;
+        min-width: 32px !important;
+        min-height: 32px !important;
+        padding: 0 !important;
+    }
+
+    html[data-theme="material"] .workspace-chrome.workspace-chrome--mobile
+        .workspace-chrome-new-tab .workspace-tab-new::before {
+        content: '';
+        position: absolute;
+        inset: -0.375rem;
+    }
+
+    html[data-theme="material"] .workspace-tab-switcher-option {
+        min-height: 4.5rem !important;
+        font-size: var(--m3-mobile-control-text) !important;
+        padding-block: 12px !important;
+    }
+
+    html[data-theme="material"] .workspace-tab-switcher-option-title {
+        font-size: var(--m3-mobile-control-text) !important;
+    }
+
+    html[data-theme="material"] .workspace-tab-switcher-option-kind,
+    html[data-theme="material"] .workspace-tab-switcher-option-opened {
+        font-size: var(--m3-mobile-supporting-text) !important;
+    }
+
+    html[data-theme="material"] .workspace-tab-switcher-action {
+        min-height: var(--m3-mobile-control-min) !important;
+        border-radius: 999px !important;
+    }
+
+    html[data-theme="material"] .workspace-tab-switcher-search-input {
+        min-height: var(--m3-mobile-control-min) !important;
+        border-radius: 999px !important;
+    }
+
+    /* Chat settings use a full-width row as the hit region, not the switch. */
+    html[data-theme="material"] .chat-settings-popover .chat-settings-switch {
+        min-height: var(--m3-mobile-control-min) !important;
+        padding-block: 0.25rem;
+    }
+
+    html[data-theme="material"] .chat-settings-popover .chat-settings-switch
+        [data-slot="label"] {
+        font-size: var(--m3-mobile-control-text) !important;
+        line-height: 1.3;
+    }
+
+    html[data-theme="material"] .chat-settings-popover
+        .chat-settings-switch > .iconify {
+        width: 22px !important;
+        height: 22px !important;
+        font-size: 22px !important;
+    }
+
+    html[data-theme="material"] .chat-settings-popover-tool-description {
+        font-size: var(--m3-mobile-supporting-text) !important;
+        line-height: 16px;
+    }
+
+    /*
+     * Document AI composer: same single-line pill as the mobile chat composer
+     * (ChatInput.vue): 3rem tall, 8px insets, 32px controls whose 44px hit
+     * areas come from DocumentAiPanel.css pseudo-elements.
+     */
+    html[data-theme="material"] .document-ai-composer:not(.reviewing) {
+        padding: 0.375rem 0.5rem !important;
+    }
+
+    html[data-theme="material"] .document-ai-composer .composer-actions {
+        height: 2.25rem;
+    }
+
+    /* iOS paints the caret at the full line height; keep it at 20px as chat does. */
+    html[data-theme="material"] .document-ai-composer .prompt-editor {
+        min-height: 2.25rem;
+    }
+
+    html[data-theme="material"] .document-ai-composer :is(.prompt-editor, .ProseMirror, .ProseMirror p) {
+        line-height: 1.25 !important;
+    }
+
+    html[data-theme="material"] .document-ai-composer :is(
+        .attachment-button,
+        .settings-button,
+        .send-button
+    ) .iconify {
+        width: 1.125rem !important;
+        height: 1.125rem !important;
+        min-width: 1.125rem;
+        min-height: 1.125rem;
+        font-size: 1.125rem !important;
+    }
+}
+
+/* Desktop lists are denser, with a little air above each time section. */
+@media (hover: hover) and (min-width: 48rem) {
+    html[data-theme="material"] .unified-sb-item {
+        padding-block: 0.5rem;
+    }
+
+    html[data-theme="material"] .unified-sb-item > button {
+        margin-block: -0.5rem;
+        padding-block: 0.5rem;
+    }
+
+    html[data-theme="material"] .time-group-header {
+        height: 2.75rem;
+        padding-top: 0.5rem;
+    }
+}
+
+@media (max-width: 47.999rem) and (display-mode: standalone) {
+    html[data-theme="material"] .chat-input-wrapper {
+        padding-bottom: max(34px, env(safe-area-inset-bottom)) !important;
+    }
+}
+
+/*
+ * Agent connections modal (teleported) — blank polish.
+ * Soft radii, denser layout, cooler neutrals. Do not mirror retro hard-edge.
+ */
+html[data-theme='material'] .agent-connections-dialog {
+    /* M3 dialog roles; one set serves both color modes. */
+    --agent-conn-radius: var(--md-sys-shape-corner-extra-large);
+    --agent-conn-radius-md: var(--md-sys-shape-corner-full);
+    --agent-conn-radius-sm: var(--md-sys-shape-corner-medium);
+    --agent-conn-radius-xs: var(--md-sys-shape-corner-small);
+    --agent-conn-border: var(--md-sys-color-outline-variant);
+    --agent-conn-border-soft: var(--md-sys-color-outline-variant);
+    --agent-conn-divider: var(--md-sys-color-outline-variant);
+    --agent-conn-sidebar: var(--md-sys-color-surface-container);
+    --agent-conn-page: var(--md-sys-color-surface-container-high);
+    --agent-conn-hover: var(--m3-state-hover);
+    --agent-conn-selected: var(--md-sys-color-secondary-container);
+    --agent-conn-unlock: var(--md-sys-color-surface-container);
+    --agent-conn-icon-well: var(--md-sys-color-secondary-container);
+    --agent-conn-icon: var(--md-sys-color-on-secondary-container);
+    --agent-conn-muted: var(--md-sys-color-on-surface-variant);
+    --agent-conn-btn: var(--md-sys-color-primary);
+    --agent-conn-btn-hover: var(--md-primary-hover);
+    --agent-conn-ink: var(--md-sys-color-on-surface);
+    --agent-conn-gap: 12px;
+    border-radius: var(--agent-conn-radius) !important;
+    border: 0 !important;
+    background: var(--agent-conn-page) !important;
+    color: var(--agent-conn-ink) !important;
+    box-shadow: var(--md-sys-elevation-level3) !important;
+    overflow: hidden !important;
+}
+html[data-theme='material'] .agent-connections-dialog-header {
+    border-bottom: 0 !important;
+    padding: 1.5rem 1.5rem 0 !important;
+    background: var(--agent-conn-page) !important;
+}
+
+html[data-theme='material'] .agent-connections-dialog .agent-conn-close {
+    box-sizing: border-box !important;
+    width: 36px !important;
+    height: 36px !important;
+    min-width: 36px !important;
+    min-height: 36px !important;
+    padding: 0 !important;
+    border: none !important;
+    border-radius: var(--agent-conn-radius-sm) !important;
+    background: transparent !important;
+    color: color-mix(in srgb, var(--md-on-surface) 45%, transparent) !important;
+    box-shadow: none !important;
+    --tw-shadow: 0 0 #0000 !important;
+    opacity: 0.85;
+}
+
+html[data-theme='material'] .agent-connections-dialog .agent-conn-close:hover {
+    background: var(--agent-conn-icon-well) !important;
+    color: var(--md-on-surface) !important;
+    opacity: 1;
+}
+
+html[data-theme='material'] [data-testid='agent-connections-modal'] {
+    background: var(--agent-conn-page);
+}
+
+html[data-theme='material'] .agent-conn-sidebar {
+    background: var(--agent-conn-sidebar) !important;
+    border-color: var(--agent-conn-divider) !important;
+    border-right-width: 1px !important;
+    padding: 12px !important;
+}
+
+html[data-theme='material'] .agent-conn-detail {
+    background: var(--agent-conn-page) !important;
+}
+
+html[data-theme='material'] .agent-conn-sidebar-head {
+    align-items: center !important;
+    gap: 8px !important;
+    margin-bottom: 8px !important;
+}
+
+html[data-theme='material'] .agent-conn-sidebar-head h3 {
+    letter-spacing: normal !important;
+    font-size: var(--m3-text-caption) !important;
+    font-weight: var(--m3-weight-strong) !important;
+    line-height: var(--m3-leading-caption) !important;
+    text-transform: none !important;
+    color: var(--md-on-surface) !important;
+}
+
+html[data-theme='material'] .agent-conn-sidebar-head .agent-conn-muted {
+    margin-top: 4px !important;
+}
+
+html[data-theme='material'] .agent-conn-muted {
+    color: var(--agent-conn-muted) !important;
+    opacity: 1 !important;
+}
+
+html[data-theme='material'] .agent-conn-add {
+    border: 1px solid var(--agent-conn-border) !important;
+    border-radius: var(--agent-conn-radius-sm) !important;
+    background: var(--agent-conn-page) !important;
+    color: var(--md-on-surface) !important;
+    box-shadow: none !important;
+    --tw-shadow: 0 0 #0000 !important;
+    width: 32px !important;
+    height: 32px !important;
+    min-width: 32px !important;
+    min-height: 32px !important;
+}
+
+html[data-theme='material'] .agent-conn-host-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    width: 100%;
+    min-width: 0;
+}
+
+/* Shared status chip — Active / Locked / Recommended share one anatomy */
+html[data-theme='material'] .agent-conn-badge {
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    min-height: 20px !important;
+    padding: 1px 8px !important;
+    border: 1px solid transparent !important;
+    border-radius: var(--agent-conn-radius-xs) !important;
+    font-size: var(--m3-text-caption) !important;
+    font-weight: var(--m3-weight-strong) !important;
+    letter-spacing: normal !important;
+    line-height: var(--m3-leading-caption) !important;
+    text-transform: none !important;
+}
+
+html[data-theme='material'] .agent-conn-badge--active {
+    background: var(--md-sys-color-primary) !important;
+    border-color: transparent !important;
+    color: var(--md-sys-color-on-primary) !important;
+}
+
+html[data-theme='material'] .agent-conn-badge--locked {
+    background: var(--md-sys-color-error-container) !important;
+    border-color: transparent !important;
+    color: var(--md-sys-color-on-error-container) !important;
+}
+
+html[data-theme='material'] .agent-conn-badge--online {
+    background: var(--md-sys-color-tertiary-container) !important;
+    border-color: transparent !important;
+    color: var(--md-sys-color-on-tertiary-container) !important;
+}
+
+html[data-theme='material'] .agent-conn-badge--pending,
+html[data-theme='material'] .agent-conn-badge--idle {
+    background: transparent !important;
+    border-color: var(--agent-conn-border) !important;
+    color: var(--md-sys-color-on-surface-variant) !important;
+}
+
+html[data-theme='material'] .agent-conn-icon-tile {
+    border-radius: var(--agent-conn-radius-sm) !important;
+    border: 1px solid var(--agent-conn-border) !important;
+    background: var(--agent-conn-icon-well) !important;
+    color: var(--agent-conn-icon) !important;
+    box-shadow: none !important;
+}
+
+html[data-theme='material']
+    .agent-connections-dialog-header
+    .agent-conn-icon-tile {
+    background: var(--agent-conn-icon-well) !important;
+    color: var(--agent-conn-icon) !important;
+}
+
+/* Equal row geometry — selection is tint/accent, not a floating card jump */
+html[data-theme='material'] .agent-conn-host {
+    box-sizing: border-box !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    min-height: 56px !important;
+    padding: 8px 12px !important;
+    border: 1px solid transparent !important;
+    border-radius: var(--agent-conn-radius-sm) !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    outline: none !important;
+}
+
+html[data-theme='material'] .agent-conn-host:hover:not(.agent-conn-host--selected) {
+    background: var(--agent-conn-hover) !important;
+    border-color: var(--agent-conn-border) !important;
+}
+
+html[data-theme='material'] .agent-conn-host--selected {
+    background: var(--agent-conn-selected) !important;
+    border-color: transparent !important;
+    color: var(--md-sys-color-on-secondary-container) !important;
+    box-shadow: none !important;
+}
+
+html[data-theme='material'] .agent-conn-host--selected:hover {
+    background: color-mix(in srgb, var(--md-sys-color-on-secondary-container) 8%, var(--agent-conn-selected)) !important;
+}
+
+html[data-theme='material'] .agent-conn-host-name {
+    font-weight: var(--m3-weight-strong) !important;
+    font-size: var(--m3-text-body) !important;
+    line-height: var(--m3-leading-body) !important;
+    color: var(--md-on-surface) !important;
+}
+
+html[data-theme='material'] .agent-conn-host-meta {
+    font-size: var(--m3-text-caption) !important;
+    line-height: var(--m3-leading-caption) !important;
+    padding-left: 16px !important;
+}
+
+html[data-theme='material'] .agent-conn-status-dot {
+    width: 8px !important;
+    height: 8px !important;
+    border-radius: 999px !important;
+    opacity: 1 !important;
+}
+
+html[data-theme='material'] .agent-conn-notice {
+    margin-top: 12px !important;
+    padding: 12px !important;
+    border: 1px solid var(--agent-conn-border-soft) !important;
+    border-radius: var(--agent-conn-radius-sm) !important;
+    background: var(--md-sys-color-surface-container-low) !important;
+}
+
+html[data-theme='material'] .agent-conn-notice .flex {
+    gap: var(--agent-conn-gap) !important;
+}
+
+html[data-theme='material'] .agent-conn-notice-icon {
+    color: var(--agent-conn-icon) !important;
+}
+
+html[data-theme='material'] .agent-conn-section {
+    border-bottom: 1px solid var(--agent-conn-divider) !important;
+    padding: 16px !important;
+}
+
+html[data-theme='material'] .agent-conn-section > .flex {
+    gap: var(--agent-conn-gap) !important;
+}
+
+html[data-theme='material'] .agent-conn-remote {
+    padding-top: 12px !important;
+    padding-bottom: 12px !important;
+}
+
+html[data-theme='material'] .agent-conn-remote > .flex {
+    gap: var(--agent-conn-gap) !important;
+}
+
+html[data-theme='material'] .agent-conn-remote-title {
+    font-size: var(--m3-text-body) !important;
+    font-weight: var(--m3-weight-strong) !important;
+}
+
+html[data-theme='material'] .agent-conn-unlock {
+    margin-top: 12px !important;
+    border: 1px solid var(--agent-conn-border-soft) !important;
+    border-radius: var(--agent-conn-radius-sm) !important;
+    background: var(--agent-conn-unlock) !important;
+    box-shadow: none !important;
+}
+
+html[data-theme='material'] .agent-conn-unlock > .flex {
+    gap: var(--agent-conn-gap) !important;
+    padding: 12px 12px 8px !important;
+}
+
+html[data-theme='material'] .agent-conn-unlock > .flex p.text-sm {
+    font-size: var(--m3-text-body) !important;
+    line-height: var(--m3-leading-body) !important;
+}
+
+html[data-theme='material'] .agent-conn-unlock > .flex .agent-conn-muted,
+html[data-theme='material'] .agent-conn-unlock > .flex p.text-xs {
+    margin-top: 4px !important;
+    line-height: var(--m3-leading-caption) !important;
+}
+
+html[data-theme='material'] .agent-conn-unlock-actions {
+    border-top: 1px solid var(--agent-conn-divider) !important;
+    background: transparent !important;
+    gap: 8px !important;
+    padding: 8px 12px 12px !important;
+}
+
+html[data-theme='material'] .agent-conn-pin-input {
+    border: none !important;
+    box-shadow: none !important;
+    background: transparent !important;
+}
+
+html[data-theme='material'] .agent-conn-pin-input [data-slot='base'] {
+    border: 1px solid var(--agent-conn-border) !important;
+    border-radius: var(--agent-conn-radius-sm) !important;
+    background: transparent !important;
+    color: var(--md-on-surface) !important;
+    box-shadow: none !important;
+    --tw-ring-shadow: 0 0 #0000 !important;
+}
+
+html[data-theme='material'] .agent-conn-pin-input input {
+    border: none !important;
+    background: transparent !important;
+    color: var(--md-on-surface) !important;
+}
+
+html[data-theme='material'] .agent-conn-pin-input input::placeholder {
+    color: color-mix(in srgb, var(--md-on-surface) 48%, transparent) !important;
+    opacity: 1 !important;
+}
+
+html[data-theme='material'] .agent-conn-pin-input svg,
+html[data-theme='material'] .agent-conn-pin-input .iconify {
+    color: color-mix(in srgb, var(--md-on-surface) 58%, transparent) !important;
+    opacity: 1 !important;
+}
+
+/* Override blank's global rounded-full buttons inside this modal */
+html[data-theme='material'] .agent-conn-primary-btn,
+html[data-theme='material'] .agent-connections-dialog .agent-conn-primary-btn {
+    border: none !important;
+    border-radius: var(--agent-conn-radius-md) !important;
+    background: var(--agent-conn-btn) !important;
+    color: var(--md-sys-color-on-primary) !important;
+    box-shadow: none !important;
+    --tw-shadow: 0 0 #0000 !important;
+    font-weight: 600 !important;
+    padding-inline: 14px !important;
+    min-height: var(--app-control-height-medium, 36px) !important;
+}
+
+html[data-theme='material'] .agent-conn-primary-btn:hover,
+html[data-theme='material']
+    .agent-connections-dialog
+    .agent-conn-primary-btn:hover {
+    background: var(--agent-conn-btn-hover) !important;
+}
+
+html[data-theme='material'] .agent-conn-forget {
+    border: none !important;
+    border-radius: var(--agent-conn-radius-xs) !important;
+    background: transparent !important;
+    color: var(--md-sys-color-error) !important;
+    font-weight: 500 !important;
+    font-size: var(--m3-text-caption) !important;
+    padding: 2px 4px !important;
+    min-height: auto !important;
+    height: auto !important;
+    box-shadow: none !important;
+    --tw-shadow: 0 0 #0000 !important;
+    text-decoration: none !important;
+    justify-self: start !important;
+}
+
+html[data-theme='material'] .agent-conn-forget:hover {
+    background: color-mix(in srgb, var(--md-sys-color-error) 8%, transparent) !important;
+    color: var(--md-sys-color-error) !important;
+}
+
+html[data-theme='material'] .agent-conn-advanced {
+    padding: 8px 16px 12px !important;
+}
+
+html[data-theme='material'] .agent-conn-advanced-summary {
+    min-height: 32px !important;
+    padding: 6px 8px !important;
+    border-radius: var(--agent-conn-radius-sm) !important;
+    font-size: var(--m3-text-body) !important;
+    font-weight: var(--m3-weight-medium) !important;
+}
+
+html[data-theme='material'] .agent-conn-advanced-summary:hover {
+    background: var(--m3-state-hover) !important;
+}
+
+html[data-theme='material'] .agent-conn-sidebar .border-dashed {
+    border-radius: var(--agent-conn-radius-sm) !important;
+    border-color: var(--agent-conn-border) !important;
+}
+
+/*
+ * ── New-chat state ──
+ * A headline-large greeting over three filled cards (surface-container,
+ * medium corners) whose icons sit in tonal containers of the three accent
+ * roles. Hover raises a card to level 1 under an 8% state layer.
+ */
+html[data-theme='material'] .chat-empty-heading {
+    color: var(--md-sys-color-on-surface);
+    font-family: var(--md-ref-typeface-brand);
+    font-size: var(--md-sys-typescale-headline-large-size);
+    font-weight: 400;
+    line-height: var(--md-sys-typescale-headline-large-line-height);
+    letter-spacing: 0;
+}
+
+html[data-theme='material'] .chat-empty-description {
+    color: var(--md-sys-color-on-surface-variant);
+    font-size: var(--md-sys-typescale-body-large-size);
+    line-height: var(--md-sys-typescale-body-large-line-height);
+    letter-spacing: var(--md-sys-typescale-body-large-tracking);
+}
+
+html[data-theme='material'] .chat-empty-action {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    background: var(--md-sys-color-surface-container);
+    border: 0;
+    box-shadow: none;
+    border-radius: var(--md-sys-shape-corner-medium);
+    transition:
+        box-shadow var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard),
+        background-color var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard);
+}
+
+/* The shared state layer (::after, below) draws the 8% hover overlay and the
+   pressed ripple; the card only adds its elevation change. */
+html[data-theme='material'] .chat-empty-action:hover {
+    box-shadow: var(--md-sys-elevation-level1);
+}
+
+html[data-theme='material'] .chat-empty-action:active {
+    box-shadow: none;
+}
+
+html[data-theme='material'] .chat-empty-action-label {
+    color: var(--md-sys-color-on-surface);
+    font-size: var(--md-sys-typescale-title-medium-size);
+    font-weight: var(--md-sys-typescale-title-medium-weight);
+    line-height: var(--md-sys-typescale-title-medium-line-height);
+    letter-spacing: var(--md-sys-typescale-title-medium-tracking);
+}
+
+html[data-theme='material'] .chat-empty-action-description {
+    color: var(--md-sys-color-on-surface-variant);
+    font-size: var(--md-sys-typescale-body-medium-size);
+    line-height: var(--md-sys-typescale-body-medium-line-height);
+    letter-spacing: var(--md-sys-typescale-body-medium-tracking);
+}
+
+html[data-theme='material'] .chat-empty-action-icon {
+    border-radius: var(--md-sys-shape-corner-full);
+}
+
+html[data-theme='material'] [data-empty-chat-action='start-chat'] .chat-empty-action-icon {
+    color: var(--md-sys-color-on-primary-container);
+    background: var(--md-sys-color-primary-container);
+}
+
+html[data-theme='material'] [data-empty-chat-action='start-project'] .chat-empty-action-icon {
+    color: var(--md-sys-color-on-secondary-container);
+    background: var(--md-sys-color-secondary-container);
+}
+
+html[data-theme='material'] [data-empty-chat-action='create-document'] .chat-empty-action-icon {
+    color: var(--md-sys-color-on-tertiary-container);
+    background: var(--md-sys-color-tertiary-container);
+}
+
+/* Narrow panes stack the cards as a one-column list above the composer. */
+@container chat-pane (width < 900px) and (height > 420px) {
+    html[data-theme='material'] .chat-container--empty .chat-input-wrapper {
+        justify-content: flex-end;
+        gap: 16px;
+        padding: 12px 16px 24px !important;
+    }
+
+    html[data-theme='material'] .chat-container--empty .chat-empty-state[data-layout='cards'] {
+        flex: 1 1 0;
+        min-height: 0;
+        max-width: 560px;
+        justify-content: flex-end;
+    }
+
+    html[data-theme='material'] .chat-empty-state[data-layout='cards'] .chat-empty-actions {
+        grid-template-columns: 1fr;
+        grid-auto-rows: 1fr;
+        gap: 8px;
+        margin-top: 24px;
+    }
+
+    html[data-theme='material'] .chat-empty-state[data-layout='cards'] .chat-empty-action {
+        align-items: center;
+        gap: 16px;
+    }
+
+    @layer utilities {
+        html[data-theme='material'] .chat-empty-state[data-layout='cards'] .chat-empty-action {
+            min-height: 72px !important;
+            padding: 12px 24px 12px 16px !important;
+        }
+    }
+
+    html[data-theme='material'] .chat-empty-state[data-layout='cards'] .chat-empty-action-icon {
+        display: grid;
+        flex-basis: 40px;
+        height: 40px;
+    }
+
+    html[data-theme='material'] .chat-empty-state[data-layout='cards'] .chat-empty-action-icon .iconify {
+        width: 24px;
+        height: 24px;
+    }
+
+    html[data-theme='material'] .chat-empty-state[data-layout='cards'] .chat-empty-action-copy {
+        flex: 1;
+        gap: 2px;
+    }
+
+    html[data-theme='material'] .chat-empty-state[data-layout='cards'] .chat-empty-action-description {
+        display: block;
+        text-wrap: pretty;
+    }
+
+    html[data-theme='material'] .chat-empty-state[data-layout='cards'] .chat-empty-action-chevron {
+        display: block;
+        flex: 0 0 24px;
+        width: 24px;
+        height: 24px;
+        color: var(--md-sys-color-on-surface-variant);
+    }
+}
+
+@container chat-pane (width < 340px) and (height > 420px) {
+    html[data-theme='material'] .chat-container--empty .chat-input-wrapper {
+        padding-inline: 12px !important;
+    }
+
+    @layer utilities {
+        html[data-theme='material'] .chat-empty-state[data-layout='cards'] .chat-empty-action {
+            padding-inline: 12px 16px !important;
+        }
+    }
+}
+
+@container chat-pane (width < 900px) and (420px < height <= 600px) {
+    html[data-theme='material'] .chat-container--empty .chat-input-wrapper {
+        gap: 12px;
+        padding-top: 8px !important;
+    }
+
+    html[data-theme='material'] .chat-empty-heading {
+        font-size: var(--md-sys-typescale-headline-small-size);
+        line-height: var(--md-sys-typescale-headline-small-line-height);
+    }
+
+    @layer utilities {
+        html[data-theme='material'] .chat-empty-state[data-layout='cards'] .chat-empty-action {
+            min-height: 56px !important;
+            padding-block: 8px !important;
+        }
+    }
+
+    html[data-theme='material'] .chat-empty-state[data-layout='cards'] .chat-empty-action-description {
+        display: none;
+    }
+}
+
+@media (max-width: 767px) and (display-mode: standalone) {
+    @container chat-pane (min-height: 421px) {
+        html[data-theme='material'] .chat-container--empty .chat-input-wrapper {
+            padding-bottom: max(34px, env(safe-area-inset-bottom)) !important;
+        }
+    }
+}
+
+/* Section labels use sentence case in this theme. */
+html[data-theme='material'] :is(
+    .dashboard-section-title,
+    .chat-settings-heading,
+    .slash-menu-label,
+    .theme-mode-option,
+    .theme-current-badge
+) {
+    text-transform: none;
+    letter-spacing: normal;
+}
+
+html[data-theme='material'] :is(.chat-settings-heading, .slash-menu-label) {
+    font-size: 0.75rem;
+    font-weight: 600;
+}
+
+/* Toolbar buttons rest flat and only fill on hover, so the row reads as one
+   control strip. Pressed states and the block-style select keep their fill. */
+html[data-theme='material'] .editor-toolbar button:not([aria-pressed='true'], [role='combobox']) {
+    background-color: transparent;
+}
+
+html[data-theme='material'] .editor-toolbar button:not([aria-pressed='true'], [role='combobox']):hover:not(:disabled) {
+    background-color: var(--md-surface-hover);
+}
+
+/*
+ * Overlays. The command palette and chat-settings popover write literal pixel
+ * sizes (10 / 10.5 / 11 / 11.5 / 12.5 / 13 / 13.5, weights 550 and 650) into
+ * their templates, so each is mapped onto the shared ladder here. The palette
+ * has no semantic hooks for most text, so it keys off the size classes it uses
+ * (the same technique as the mobile floor below).
+ */
+html[data-theme='material'] {
+    .or3-palette {
+        :is(
+            [class~='text-[10px]'],
+            [class~='text-[10.5px]'],
+            [class~='text-[11px]'],
+            [class~='text-[11.5px]'],
+            [class~='text-[12px]']
+        ) {
+            font-size: var(--m3-text-caption);
+            line-height: var(--m3-leading-caption);
+        }
+
+        :is(
+            [class~='text-[12.5px]'],
+            [class~='text-[13px]'],
+            [class~='text-[13.5px]']
+        ) {
+            font-size: var(--m3-text-body);
+            line-height: var(--m3-leading-body);
+        }
+
+        /* Section labels read as sentence-case captions, like the sidebar's. */
+        [class~='uppercase'] {
+            font-weight: var(--m3-weight-medium);
+            letter-spacing: normal;
+            text-transform: none;
+        }
+
+        .or3-palette-input {
+            font-size: var(--m3-text-message);
+            line-height: 24px;
+        }
+
+        .or3-palette-option-title {
+            line-height: var(--m3-leading-body);
+        }
+
+        .or3-palette-option-detail {
+            line-height: var(--m3-leading-caption);
+        }
+
+        /* Short viewports (landscape with the keyboard open) keep the same
+           sizes on tighter leading so the first result stays on screen. */
+        &:is(.or3-palette-short, .or3-palette-very-short) {
+            .or3-palette-option-title {
+                line-height: 18px;
+            }
+
+            .or3-palette-option-detail {
+                line-height: 14px;
+            }
+
+            [class~='uppercase'] {
+                line-height: 14px;
+            }
+        }
+    }
+
+    /* Modals: tracked uppercase labels and 10-11px key hints follow the
+       sentence-case caption voice used by the sidebar and the palette. */
+    .app-modal .uppercase:not(kbd) {
+        font-size: var(--m3-text-caption);
+        font-weight: var(--m3-weight-medium);
+        letter-spacing: normal;
+        line-height: var(--m3-leading-caption);
+        text-transform: none;
+    }
+
+    .app-modal kbd {
+        font-size: var(--m3-text-caption);
+        line-height: var(--m3-leading-caption);
+        text-transform: none;
+    }
+
+    /* The search field's key hint and the tab switcher's heading and count
+       follow the same ladder as every other title and caption. */
+    #nav-header [class~='text-[10px]'] {
+        font-size: var(--m3-text-caption);
+        line-height: var(--m3-leading-caption);
+    }
+
+    .workspace-tab-switcher-title {
+        font-size: var(--m3-text-title);
+        font-weight: var(--m3-weight-strong);
+        line-height: var(--m3-leading-title);
+    }
+
+    .workspace-tab-switcher-option-title {
+        font-weight: var(--m3-weight-strong);
+    }
+
+    .workspace-tab-switcher-heading .inline-flex {
+        font-size: var(--m3-text-caption);
+        line-height: var(--m3-leading-caption);
+    }
+
+    .chat-settings-title {
+        font-size: var(--m3-text-message);
+        font-weight: var(--m3-weight-strong);
+        letter-spacing: normal;
+        line-height: 24px;
+    }
+
+    :is(.chat-settings-row-title, .chat-memory-title) {
+        font-size: var(--m3-text-body);
+        font-weight: var(--m3-weight-medium);
+        line-height: var(--m3-leading-body);
+    }
+
+    :is(.chat-settings-row-description, .chat-memory-description) {
+        font-size: var(--m3-text-caption);
+        line-height: var(--m3-leading-caption);
+    }
+
+    .chat-settings-option-value {
+        font-size: var(--m3-text-body);
+        line-height: var(--m3-leading-body);
+    }
+
+    .chat-settings-heading {
+        color: var(--md-on-surface-variant);
+        font-weight: var(--m3-weight-medium);
+        line-height: var(--m3-leading-caption);
+    }
+
+    .dashboard-plugin-icon-button .dashboard-plugin-icon-label {
+        font-size: var(--m3-text-reading);
+        font-weight: var(--m3-weight-medium);
+        line-height: var(--m3-leading-reading);
+    }
+}
+
+/* Settings sections sit directly on the modal surface and are divided by a
+   hairline, so the controls inside them are the only boxes. */
+html[data-theme='material'] .dashboard-page-frame .section-card {
+    background: transparent !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    padding: 20px 0 !important;
+}
+
+/* UCard carries `ring-0!`, a layered !important that beats an unlayered one,
+   so the shadow has to be removed from inside the utilities layer too. */
+@layer utilities {
+    html[data-theme='material'] .dashboard-page-frame .section-card {
+        box-shadow: none !important;
+    }
+}
+
+html[data-theme='material'] .dashboard-page-frame .section-card [data-slot='body'] {
+    padding: 0 !important;
+}
+
+html[data-theme='material'] .dashboard-page-frame .section-card + .section-card {
+    border-top: var(--md-border-width) solid var(--md-border-color) !important;
+}
+
+/*
+ * Dashboard and settings pages. main.css leaves their visual decoration to the
+ * theme and the page components write one-off rem sizes (0.78rem, 0.82rem,
+ * 0.9rem...), so every page element is mapped onto the shared ladder here:
+ * title 20 / section 16 / body 14 / caption 12, weights 400-600.
+ */
+html[data-theme='material'] {
+    .dashboard-page-intro {
+        padding-inline: 0;
+    }
+
+    .dashboard-page-title {
+        font-size: var(--m3-text-title);
+        font-weight: var(--m3-weight-strong);
+        line-height: var(--m3-leading-title);
+    }
+
+    .dashboard-page-eyebrow {
+        color: var(--md-on-surface-variant);
+        font-size: var(--m3-text-caption);
+        font-weight: var(--m3-weight-medium);
+        letter-spacing: normal;
+        line-height: var(--m3-leading-caption);
+        text-transform: none;
+    }
+
+    .dashboard-page-description {
+        margin-top: 0;
+        color: var(--md-on-surface-variant);
+        font-size: var(--m3-text-body);
+        line-height: var(--m3-leading-body);
+        opacity: 1;
+    }
+
+    .dashboard-section-title {
+        font-size: var(--m3-text-message);
+        font-weight: var(--m3-weight-strong);
+        line-height: 24px;
+    }
+
+    .dashboard-page-frame .supporting-text,
+    #dashboard-theme-page-container .supporting-text {
+        color: var(--md-on-surface-variant);
+        font-size: var(--m3-text-caption);
+        line-height: var(--m3-leading-caption);
+        opacity: 1;
+    }
+
+    /* Field labels: one size whichever component wrote them, flush with the field edge. */
+    .dashboard-page-frame label:is(.text-xs, .text-sm) {
+        color: var(--md-on-surface);
+        font-size: var(--m3-text-body);
+        font-weight: var(--m3-weight-medium);
+        line-height: var(--m3-leading-body);
+    }
+
+    .dashboard-page-frame h3 {
+        font-size: var(--m3-text-body);
+        font-weight: var(--m3-weight-strong);
+        line-height: var(--m3-leading-body);
+    }
+
+    .dashboard-page-frame :is(strong, b) {
+        font-weight: var(--m3-weight-strong);
+    }
+
+    .dashboard-page-frame dl :is(dt, dd) {
+        font-size: var(--m3-text-body);
+        line-height: var(--m3-leading-body);
+    }
+
+    .dashboard-page-frame dl dt {
+        color: var(--md-on-surface-variant);
+        font-weight: var(--m3-weight-medium);
+    }
+
+    .dashboard-page-frame dl dd {
+        font-weight: var(--m3-weight-regular);
+    }
+
+    /* Theme studio: the tab strip is a pill group, so its radius is the card
+       tier and its tabs the next tier down (14 - 4 inset = 10). */
+    .theme-studio-tabs {
+        padding: 4px;
+        gap: 4px;
+        border-radius: var(--md-border-radius-large);
+    }
+
+    .theme-studio-tab {
+        min-height: var(--app-control-height-medium, 36px);
+        padding: 0 12px;
+        gap: 8px;
+        font-size: var(--m3-text-body);
+        font-weight: var(--m3-weight-medium);
+        line-height: var(--m3-leading-body);
+        border-radius: var(--md-border-radius);
+    }
+
+    .theme-mode-option {
+        font-size: var(--m3-text-body);
+        font-weight: var(--m3-weight-medium);
+        line-height: var(--m3-leading-body);
+    }
+
+    .theme-option-description {
+        font-size: var(--m3-text-caption);
+        font-weight: var(--m3-weight-regular);
+        line-height: var(--m3-leading-caption);
+    }
+
+    .theme-current-badge {
+        padding: 2px 8px;
+        font-size: var(--m3-text-caption);
+        font-weight: var(--m3-weight-medium);
+        line-height: var(--m3-leading-caption);
+    }
+}
+
+/* Text fields in dialogs show focus as the M3 outlined field does: a 2dp primary edge.
+   Layered like the Nuxt UI utilities it overrides: their !important wins over
+   unlayered !important. */
+@layer utilities {
+    html[data-theme='material'] .app-modal :is(input, textarea):not(.inline-model-name, [type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file']):is(:focus, :focus-visible) {
+        border-color: var(--md-sys-color-primary) !important;
+        box-shadow: inset 0 0 0 1px var(--md-sys-color-primary) !important;
+        outline: none !important;
+    }
+}
+
+/* ── Document AI settings: flat sections ──
+   Sections sit directly on the modal surface and are divided by a hairline, so
+   the controls inside them (selects, fields, quick-action rows) are the only
+   boxes. */
+/* Document AI composer sits like the chat composer: 688px pill, 28px up. */
+html[data-theme='material'] .ai-composer-dock {
+    max-width: 688px;
+    bottom: 28px;
+    margin-bottom: 28px;
+}
+
+/* Same icon tone as the chat composer's attach/settings buttons. */
+html[data-theme='material'] .document-ai-composer :is(.attachment-button, .settings-button) {
+    color: var(--m3-sb-icon) !important;
+}
+
+html[data-theme='material'] .document-ai-dialog-settings {
+    gap: 0;
+}
+
+html[data-theme='material'] .document-ai-dialog-settings :is(.setting-card, .tool-group) {
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    overflow: visible;
+}
+
+html[data-theme='material'] .document-ai-dialog-settings .settings-grid {
+    gap: 20px 24px;
+}
+
+html[data-theme='material'] .document-ai-dialog-settings > :is(.settings-grid, .quick-action-settings, .advanced-settings) {
+    padding: 20px 0;
+    border-top: var(--md-border-width) solid var(--md-border-color);
+}
+
+html[data-theme='material'] .document-ai-dialog-settings > .settings-grid:first-child {
+    padding-top: 0;
+    border-top: 0;
+}
+
+html[data-theme='material'] .document-ai-dialog-settings .instruction-card {
+    padding-top: 20px;
+    border-top: var(--md-border-width) solid var(--md-border-color);
+}
+
+html[data-theme='material'] .document-ai-dialog-settings .advanced-body {
+    gap: 20px;
+}
+
+html[data-theme='material'] .document-ai-dialog-settings .advanced-body > * + * {
+    padding-top: 20px;
+    border-top: var(--md-border-width) solid var(--md-border-color);
+}
+
+html[data-theme='material'] .document-ai-dialog-settings .tool-group + .tool-group {
+    border-top: var(--md-border-width) solid var(--md-border-color);
+}
+
+/* Keep the header text on the section edge; its hover fill extends past it. */
+html[data-theme='material'] .document-ai-dialog-settings .tool-group-header {
+    width: calc(100% + 1rem);
+    margin-inline: -0.5rem;
+}
+
+/* Layered like the Nuxt UI button padding utilities it overrides. */
+@layer utilities {
+    html[data-theme='material'] .document-ai-dialog-settings .tool-group-header {
+        padding-inline: 0.5rem !important;
+    }
+}
+
+html[data-theme='material'] .document-ai-dialog-settings :is(.tool-group-list, .tool-row) {
+    padding-inline: 0;
+}
+
+/* The sidebar welcome card uses the primary role and its container. */
+html[data-theme='material'] .sb-welcome {
+    --sb-welcome-accent: var(--md-sys-color-primary);
+    --sb-welcome-on-accent: var(--md-sys-color-on-primary);
+}
+
+/* The welcome actions are a filled button over two tonal buttons, all full-corner. */
+@layer utilities {
+    html[data-theme='material'] .sb-welcome :is(.sb-welcome-primary, .sb-welcome-secondary) {
+        border-radius: var(--md-sys-shape-corner-full) !important;
+        height: 40px !important;
+        padding-inline: 16px 24px !important;
+        font-weight: var(--md-sys-typescale-label-large-weight) !important;
+        letter-spacing: var(--md-sys-typescale-label-large-tracking);
+    }
+
+    html[data-theme='material'] .sb-welcome .sb-welcome-secondary {
+        background: var(--md-sys-color-secondary-container) !important;
+        color: var(--md-sys-color-on-secondary-container) !important;
+    }
+
+    html[data-theme='material'] .sb-welcome .sb-welcome-secondary .iconify {
+        color: var(--md-sys-color-on-secondary-container) !important;
+    }
+}
+
+
+/* Desktop: the icon rail runs the full sidebar height. The header's first 64px
+   is the rail's top slot and holds the collapse toggle, so the toggle stays put
+   when the panel collapses; the logo starts on the panel's content edge. */
+@media (min-width: 768px) {
+    html[data-theme='material'] #top-header[data-sidebar-state='expanded'] {
+        position: relative;
+        justify-content: flex-start;
+        padding-left: 0;
+    }
+
+    html[data-theme='material'] #top-header[data-sidebar-state='expanded']::before {
+        content: '';
+        position: absolute;
+        inset: 0 auto 0 0;
+        width: 64px;
+        box-sizing: border-box;
+        background-color: var(--m3-rail-bg);
+    }
+
+    /* z-index: flex `order` also reorders painting, which would put the
+       tinted ::before above the reordered toggle. */
+    html[data-theme='material'] #top-header[data-sidebar-state='expanded'] > button {
+        position: relative;
+        z-index: 1;
+        order: -1;
+        margin-inline: 12px;
+    }
+
+    html[data-theme='material'] #top-header[data-sidebar-state='expanded'] > div {
+        position: relative;
+        z-index: 1;
+        margin-left: 2px;
+    }
+}
+
+/*
+ * M3 focus indicator: a 3dp ring in the secondary role, 2dp outside the
+ * control (thickness follows the user's focus-ring preference + 1px). Rows in
+ * virtual lists and horizontal rails draw it inset so it is never clipped.
+ * Matches the utilities layer so Nuxt's important ring recipes cannot replace
+ * it with a second halo.
+ */
+@layer utilities {
+    html[data-theme='material'] :is(button, a[href], [role='button'], [role='tab'], summary):focus-visible {
+        outline: calc(var(--app-focus-ring-width, 2px) + 1px) solid var(--md-sys-color-secondary) !important;
+        outline-offset: var(--md-sys-state-focus-indicator-outer-offset) !important;
+        --tw-ring-shadow: 0 0 #0000 !important;
+        --tw-ring-offset-shadow: 0 0 #0000 !important;
+        opacity: 1 !important;
+    }
+
+    html[data-theme='material'] :is(.workspace-tab-wrap, .sidebar-scroll, .or3-palette, [data-slot='list'], .cm-action-group) :is(button, a[href], [role='button'], [role='tab']):focus-visible,
+    html[data-theme='material'] .unified-sb-item:has(> button:first-child:focus-visible),
+    html[data-theme='material'] .project-root-toggle:has(> .project-label:focus-visible) {
+        outline: calc(var(--app-focus-ring-width, 2px) + 1px) solid var(--md-sys-color-secondary) !important;
+        outline-offset: calc(-1 * (var(--app-focus-ring-width, 2px) + 1px)) !important;
+    }
+
+    html[data-theme='material'] .unified-sb-item > button:first-child:focus-visible,
+    html[data-theme='material'] .unified-sb-item > button:first-child:focus-visible::before,
+    html[data-theme='material'] .project-root-toggle > .project-label:focus-visible {
+        outline: none !important;
+    }
+}
+
+/* The drawer is a solid sheet. When the user picks a sidebar background
+ * (Appearance → Backgrounds), let the image layer behind it show through. */
+html[data-theme='material'][data-custom-sidebar-background] #sidebar-container-outer {
+    background-color: transparent !important;
+}
+
+/*
+ * ── State layers and ripple ──
+ * M3 interaction feedback is an overlay in the content color: 8% on hover,
+ * 10% on keyboard focus and press. On press the ripple radiates from the
+ * pointer (behavior.ts writes --m3-ripple-x/y and holds data-m3-pressed for
+ * the minimum press) to the farthest corner on emphasized-decelerate, then
+ * fades out on release. Keyboard presses start from the centre.
+ * Position lives in the base layer so a component's `absolute`/`fixed`
+ * utility still wins.
+ */
+@layer base {
+    html[data-theme='material'] :is(
+        [data-slot='base']:is(button, a),
+        .page-link-btn,
+        .unified-sb-item > button:first-child,
+        .workspace-tab
+    ) {
+        position: relative;
+    }
+}
+
+html[data-theme='material'] :is(
+    [data-slot='base']:is(button, a),
+    .page-link-btn,
+    .unified-sb-item > button:first-child,
+    .workspace-tab,
+    .chat-empty-action
+)::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    background-color: transparent;
+    background-image: radial-gradient(
+        circle farthest-corner at var(--m3-ripple-x, 50%) var(--m3-ripple-y, 50%),
+        color-mix(in srgb, currentColor var(--m3-ripple-alpha), transparent) var(--m3-ripple-extent),
+        transparent calc(var(--m3-ripple-extent) + 1%)
+    );
+    background-repeat: no-repeat;
+    transition:
+        background-color var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard),
+        --m3-ripple-alpha var(--md-sys-motion-duration-medium2) linear,
+        --m3-ripple-extent 0s linear var(--md-sys-motion-duration-medium2);
+}
+
+/* Unified rows paint their own hover/active fill; only the ripple is added. */
+html[data-theme='material'] :is(
+    [data-slot='base']:is(button, a),
+    .workspace-tab
+):is(:hover:not(:disabled, [aria-disabled='true']))::after {
+    background-color: color-mix(in srgb, currentColor var(--md-sys-state-hover-state-layer-opacity), transparent);
+}
+
+html[data-theme='material'] :is(
+    [data-slot='base']:is(button, a),
+    .workspace-tab
+):focus-visible::after {
+    background-color: color-mix(in srgb, currentColor var(--md-sys-state-focus-state-layer-opacity), transparent);
+}
+
+html[data-theme='material'] :is(
+    [data-slot='base']:is(button, a),
+    .page-link-btn,
+    .unified-sb-item > button:first-child,
+    .workspace-tab,
+    .chat-empty-action
+):is(:active, [data-m3-pressed]):not(:disabled, [aria-disabled='true'])::after {
+    --m3-ripple-alpha: var(--md-sys-state-pressed-state-layer-opacity);
+    --m3-ripple-extent: 100%;
+    transition:
+        background-color var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard),
+        --m3-ripple-alpha 0s,
+        --m3-ripple-extent var(--md-sys-motion-duration-long1) var(--md-sys-motion-easing-emphasized-decelerate);
+}
+
+/* Keep button content above its state layer. */
+html[data-theme='material'] [data-slot='base']:is(button, a) > * {
+    position: relative;
+    z-index: 1;
+}
+
+/*
+ * ── Motion: container transforms on the emphasized curves ──
+ * Dialogs enter with emphasized-decelerate (long2) and leave with
+ * emphasized-accelerate (short4); menus unfold from their anchor edge
+ * (medium2); tooltips fade (short3).
+ */
+@keyframes m3-dialog-enter {
+    from {
+        opacity: 0;
+        transform: translateY(-24px) scale(0.92);
+    }
+    to {
+        opacity: 1;
+        transform: none;
+    }
+}
+
+@keyframes m3-dialog-exit {
+    from {
+        opacity: 1;
+    }
+    to {
+        opacity: 0;
+        transform: scale(0.96);
+    }
+}
+
+@keyframes m3-scrim-enter {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+@keyframes m3-scrim-exit {
+    from { opacity: 1; }
+    to { opacity: 0; }
+}
+
+@keyframes m3-menu-enter {
+    from {
+        opacity: 0;
+        transform: scaleY(0.6);
+    }
+    to {
+        opacity: 1;
+        transform: none;
+    }
+}
+
+@keyframes m3-menu-exit {
+    from { opacity: 1; }
+    to { opacity: 0; }
+}
+
+@keyframes m3-fade-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+/* Keyed off Nuxt UI's own entrance classes so slideovers keep their slides. */
+@layer utilities {
+    html[data-theme='material'] [data-state='open'][class*='animate-[scale-in_200ms'] {
+        animation: m3-dialog-enter var(--md-sys-motion-duration-long2) var(--md-sys-motion-easing-emphasized-decelerate) !important;
+    }
+
+    html[data-theme='material'] [data-state='closed'][class*='animate-[scale-out_200ms'] {
+        animation: m3-dialog-exit var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-emphasized-accelerate) forwards !important;
+    }
+
+    html[data-theme='material'] [data-state='open'][class*='animate-[fade-in_200ms'] {
+        animation: m3-scrim-enter var(--md-sys-motion-duration-medium2) var(--md-sys-motion-easing-standard) !important;
+    }
+
+    html[data-theme='material'] [data-state='open'][class*='animate-[scale-in_100ms'] {
+        transform-origin: var(--reka-popper-transform-origin, var(--reka-dropdown-menu-content-transform-origin, top));
+        animation: m3-menu-enter var(--md-sys-motion-duration-medium2) var(--md-sys-motion-easing-emphasized-decelerate) !important;
+    }
+
+    html[data-theme='material'] :is([data-state='delayed-open'], [data-state='instant-open'])[class*='animate-[scale-in_100ms'] {
+        animation: m3-fade-in var(--md-sys-motion-duration-short3) var(--md-sys-motion-easing-standard) !important;
+    }
+}
+
+/* Reduced motion (system or in-app): no ripple growth, scaling or unfolding. */
+html[data-theme='material'][data-motion-resolved='reduced'] *::after {
+    transition: none !important;
+}
+
+html[data-theme='material'][data-motion-resolved='reduced'] [class*='animate-[scale-in'] {
+    animation: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    html[data-theme='material'] *::after {
+        transition: none !important;
+    }
+
+    html[data-theme='material'] [class*='animate-[scale-in'] {
+        animation: none !important;
+    }
+}
+
+/* ── M3 navigation bar (phone bottom navigation) ───────────────────────────
+ * 80dp bar on surface-container. Each destination is a 24dp icon inside a
+ * 64×32 full-corner active indicator with a label-medium label 4dp below.
+ * The indicator is drawn on ::before so the icon glyph keeps its own box. */
+html[data-theme='material'] #mobile-bottom-nav {
+    min-height: 80px;
+    gap: 0;
+    padding-inline: 8px;
+    padding-top: 12px;
+    border-top: 0 !important;
+}
+
+html[data-theme='material'] #mobile-bottom-nav :is(.m3-nav-bar-item, #mobile-nav-create) {
+    position: relative;
+    isolation: isolate;
+    justify-content: flex-start;
+    gap: 4px;
+    min-height: 56px;
+    padding: 0;
+    border-radius: 0 !important;
+    background: transparent !important;
+    -webkit-tap-highlight-color: transparent;
+}
+
+html[data-theme='material'] #mobile-bottom-nav .m3-nav-bar-item::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    top: 0;
+    left: 50%;
+    width: min(64px, 100%);
+    height: 32px;
+    translate: -50% 0;
+    border-radius: var(--md-sys-shape-corner-full);
+    background: transparent;
+    scale: 0.5 1;
+    transition:
+        scale var(--md-sys-motion-duration-medium2) var(--md-sys-motion-easing-emphasized-decelerate),
+        background-color var(--md-sys-motion-duration-short2) var(--md-sys-motion-easing-standard);
+}
+
+html[data-theme='material'] #mobile-bottom-nav .m3-nav-bar-item:hover::before {
+    scale: 1;
+    background: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent);
+}
+
+html[data-theme='material'] #mobile-bottom-nav .m3-nav-bar-item:active::before {
+    scale: 1;
+    background: color-mix(in srgb, var(--md-sys-color-on-surface) 10%, transparent);
+}
+
+html[data-theme='material'] #mobile-bottom-nav .m3-nav-bar-item--active::before,
+html[data-theme='material'] #mobile-bottom-nav .m3-nav-bar-item--active:is(:hover, :active)::before {
+    scale: 1;
+    background: var(--md-sys-color-secondary-container);
+}
+
+html[data-theme='material'] #mobile-bottom-nav .mobile-nav-icon {
+    width: 24px;
+    height: 24px;
+    margin-top: 4px;
+    margin-bottom: 4px;
+}
+
+html[data-theme='material'] #mobile-bottom-nav .m3-nav-bar-item--active {
+    color: var(--md-sys-color-on-surface) !important;
+}
+
+html[data-theme='material'] #mobile-bottom-nav .m3-nav-bar-item--active .mobile-nav-icon {
+    color: var(--md-sys-color-on-secondary-container);
+}
+
+html[data-theme='material'] #mobile-bottom-nav .mobile-nav-label {
+    font-size: var(--md-sys-typescale-label-medium-size) !important;
+    line-height: var(--md-sys-typescale-label-medium-line-height) !important;
+    letter-spacing: var(--md-sys-typescale-label-medium-tracking) !important;
+    font-weight: var(--md-sys-typescale-label-medium-weight);
+}
+
+html[data-theme='material'] #mobile-bottom-nav .m3-nav-bar-item--active .mobile-nav-label {
+    font-weight: 700;
+}
+
+html[data-theme='material'] #mobile-bottom-nav #mobile-nav-create .mobile-nav-create-fab svg,
+html[data-theme='material'] #mobile-bottom-nav #mobile-nav-create .mobile-nav-create-fab .iconify {
+    width: 24px;
+    height: 24px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    html[data-theme='material'] #mobile-bottom-nav .m3-nav-bar-item::before {
+        transition: none;
+    }
+}

@@ -245,6 +245,9 @@ async function createTheme(options: ThemeOptions) {
     console.log('  2. Add component overrides as needed');
     console.log('  3. Run bun run theme:validate to check for errors');
     console.log(`  4. Activate with setActiveTheme('${options.name}')`);
+    console.log('     A running dev server registers the new folder once it compiles;');
+    console.log('     restart it if the theme is not listed (the console warns about');
+    console.log('     an unregistered stored theme, and validation errors show in the overlay).');
     console.log('');
     
   } catch (error) {

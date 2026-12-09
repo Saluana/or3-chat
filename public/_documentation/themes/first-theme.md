@@ -81,8 +81,11 @@ bun run dev
 
 The validator checks configuration and regenerates theme metadata/types. It is
 not a full TypeScript check. Open **Dashboard → Theme** and select **Ocean**.
-If the dev server was already running, restart it if the new folder is not
-shown. Do not use `theme:switch` to change your current browser selection: that
+A running dev server registers a new theme folder once its `theme.ts`
+compiles, and shows validation errors in the browser's error overlay instead of
+stopping. If the theme is still not listed, restart the dev server; the browser
+console warns when the stored theme is not registered and lists the themes that
+are. Do not use `theme:switch` to change your current browser selection: that
 command edits the deployment's `.env` default.
 
 Keep the original package folder separate. Its declarative ZIP must not contain

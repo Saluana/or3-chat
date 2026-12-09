@@ -9,6 +9,10 @@ import {
 import { createThemeRuntimeRegistry } from '~/theme/_shared/theme-runtime-registry';
 import type { CompiledTheme, ThemePlugin } from '~/theme/_shared/types';
 import {
+    createThemeBehaviorHost,
+    sourceThemeBehaviorModules,
+} from '~/theme/_shared/theme-behavior';
+import {
     applyThemeClasses,
     removeThemeClasses,
     deactivateThemeCSS,
@@ -392,6 +396,12 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         resolversVersion.value += 1;
     };
     const activationCoordinator = new ThemeActivationCoordinator();
+    const behaviorHost = createThemeBehaviorHost(sourceThemeBehaviorModules, {
+        warn: (message, error) => {
+            if (import.meta.dev) console.warn(message, error ?? '');
+        },
+    });
+    registerCleanup(() => behaviorHost.deactivate());
     let appliedThemeName: string | null = null;
     const syncActiveComponents = () => {
         const theme = themeRegistry.get(activeTheme.value);
@@ -547,6 +557,10 @@ export default defineNuxtPlugin(async (nuxtApp) => {
 
         bumpResolversVersion();
         appliedThemeName = target;
+
+        // Trusted source-theme behavior starts once the theme is visible; the
+        // previous theme's behavior is cleaned up first.
+        void behaviorHost.activate(target, manifest?.dirName ?? target, theme?.behavior);
     };
 
     // Initialize: ensure default theme is available
@@ -593,7 +607,9 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         }
     } else if (rawStoredTheme && !effectiveStoredTheme && import.meta.dev) {
         console.warn(
-            `[theme] Ignoring stored theme "${rawStoredTheme}" because it is not registered.`
+            `[theme] Ignoring stored theme "${rawStoredTheme}" because it is not registered. ` +
+                `Registered themes: ${manifestEntries.map((entry) => entry.name).join(', ')}. ` +
+                'A newly added theme folder is registered once it compiles (`bun run theme:validate`).'
         );
     }
 

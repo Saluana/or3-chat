@@ -1,5 +1,5 @@
 {
-  "sha256": "797f9c976e6623a93faf968a84ee294c40ff664d4b1d46ab8443cb63617afa72",
+  "sha256": "a689fd8d2ffc2c6c282e9449d21c1d35f1d83f42127cedab6953cdcd3fabc5cb",
   "remove": [
     "node_modules/or3-provider-basic-auth",
     "node_modules/or3-provider-fs"
@@ -56,6 +56,7 @@
         "spark-md5": "^3.0.2",
         "streamdown-vue": "2.0.0",
         "streamsaver": "^2.0.6",
+        "tailwind-merge": "^3.7.0",
         "tiptap-markdown": "^0.9.0",
         "vue": "3.5.46",
         "vue-router": "^5.5.1",

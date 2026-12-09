@@ -97,7 +97,7 @@ export const sidebarOverrides = {
 
     /* --- Mobile bottom nav bar (replaces rail on small screens) --- */
     'button#sidebar.mobile-nav.item': {
-        class: 'text-[var(--md-on-surface)]/70 hover:bg-[var(--md-surface-hover)] hover:text-[var(--md-on-surface)] active:bg-[var(--md-surface-active)]',
+        class: 'hover:bg-[var(--md-surface-hover)] hover:text-[var(--md-on-surface)] active:bg-[var(--md-surface-active)]',
     },
     'button#sidebar.mobile-nav.item:active': {
         class: 'bg-[var(--md-primary)]/15 text-[var(--md-primary-shade)] hover:bg-[var(--md-primary)]/20 hover:text-[var(--md-primary-shade)]',

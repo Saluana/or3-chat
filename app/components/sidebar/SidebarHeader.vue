@@ -2,7 +2,7 @@
     <div
         :class="[
             collapsed
-                ? 'px-0 justify-center w-[64px]'
+                ? 'px-0 justify-center w-[var(--app-rail-width,64px)]'
                 : 'px-3 justify-between w-full',
             'flex items-center min-h-12 max-h-12 header-pattern py-2 border-b-[length:var(--md-border-width-subtle,var(--md-border-width,1px))] border-(--md-border-color)',
             { 'sidebar-header--retro': activeTheme === 'retro' },
@@ -61,6 +61,7 @@ import {
     useThemeOverrides,
     useThemeResolver,
 } from '~/composables/useThemeResolver';
+import { useThemeLayout } from '~/composables/useThemeLayout';
 import type { ThemePlugin } from '~/plugins/90.theme.client';
 
 const props = defineProps({
@@ -72,6 +73,7 @@ const emit = defineEmits(['toggle']);
 
 const theme = useNuxtApp().$theme as ThemePlugin | undefined;
 const { activeTheme } = useThemeResolver();
+const { railWidth } = useThemeLayout();
 const runtimeConfig = useRuntimeConfig();
 const appName = computed(
     () => runtimeConfig.public?.branding?.appName || 'OR3'
@@ -174,7 +176,7 @@ const sidebarHeaderProps = computed<HeaderOverrideProps>(() => {
 
 const sidebarHeaderStyle = computed<StyleValue>(() => {
     const baseStyle: StyleValue = props.collapsed
-        ? { width: '64px', boxSizing: 'border-box' }
+        ? { width: `${railWidth.value}px`, boxSizing: 'border-box' }
         : undefined;
     const overrides = sidebarHeaderProps.value.style;
 

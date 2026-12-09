@@ -446,7 +446,7 @@ function onNewTab(): void {
     color: var(--md-on-surface);
 }
 .workspace-tab-switcher-count {
-    border-radius: 999px;
+    border-radius: var(--app-radius-pill, 999px);
 }
 .workspace-tab-switcher-search {
     width: 100%;

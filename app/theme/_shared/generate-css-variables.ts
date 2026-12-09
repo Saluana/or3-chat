@@ -18,8 +18,11 @@
 import type {
     ThemeDefinition,
     ColorPalette,
+    ThemeElevationModeTokens,
+    ThemeFocusModeTokens,
     ThemeFontSet,
 } from './types';
+import { THEME_TYPE_ROLES } from './types';
 import { COLOR_TOKEN_REGISTRY } from './design-token-registry';
 
 /**
@@ -39,6 +42,9 @@ export function generateThemeCssVariables(def: ThemeDefinition): string {
         ? buildPalette(def.colors.dark as ColorPalette)
         : {};
     applyFontVars(darkOverrides, def.fonts?.dark);
+
+    // Focus and elevation may differ by mode; other appearance tokens are shared.
+    applyModeVars(darkOverrides, def.focus?.dark, def.elevation?.dark);
 
     // Shape is shared across color modes, matching the original middle tokens.
     if (Object.keys(darkOverrides).length > 0) {
@@ -64,29 +70,73 @@ function applyAppearanceVars(
         ['--app-space-control', def.density?.spaceControl],
         ['--app-space-section', def.density?.spaceSection],
     ] as const;
-    const focusVars = [
-        ['--md-focus-ring', def.focus?.ringColor],
-        ['--app-focus-ring-offset', def.focus?.ringOffset],
-    ] as const;
     const motionVars = [
         ['--app-motion-duration-fast', def.motion?.durationFast],
         ['--app-motion-duration-medium', def.motion?.durationMedium],
         ['--app-motion-duration-slow', def.motion?.durationSlow],
         ['--app-motion-easing-standard', def.motion?.easingStandard],
+        ['--app-motion-easing-entrance', def.motion?.easingEntrance],
+        ['--app-motion-easing-exit', def.motion?.easingExit],
+        ['--app-motion-easing-emphasized', def.motion?.easingEmphasized],
     ] as const;
-    const elevationVars = [
-        ['--app-elevation-low', def.elevation?.low],
-        ['--app-elevation-medium', def.elevation?.medium],
-        ['--app-elevation-high', def.elevation?.high],
+    const layout = def.layout;
+    const layoutVars = [
+        [
+            '--app-rail-width',
+            layout?.railWidth !== undefined ? `${layout.railWidth}px` : undefined,
+        ],
+        ['--app-fab-size', layout?.fabSize],
+        ['--app-fab-radius', layout?.fabRadius],
+        ['--app-nav-item-height', layout?.navItemHeight],
     ] as const;
 
-    for (const [variable, value] of [
-        ...densityVars,
-        ...focusVars,
-        ...motionVars,
-        ...elevationVars,
-    ]) {
+    for (const [variable, value] of [...densityVars, ...motionVars, ...layoutVars]) {
         if (value) target[variable] = value;
+    }
+    applyModeVars(target, def.focus, def.elevation);
+    applyTypographyVars(target, def);
+}
+
+/** Tokens that may differ between light and dark mode. */
+function applyModeVars(
+    target: Record<string, string>,
+    focus: ThemeFocusModeTokens | undefined,
+    elevation: ThemeElevationModeTokens | undefined
+): void {
+    for (const [variable, value] of [
+        ['--md-focus-ring', focus?.ringColor],
+        ['--app-focus-ring-offset', focus?.ringOffset],
+        ['--md-focus-ring-inset', focus?.insetColor],
+        ['--app-elevation-low', elevation?.low],
+        ['--app-elevation-medium', elevation?.medium],
+        ['--app-elevation-high', elevation?.high],
+    ] as const) {
+        if (value) target[variable] = value;
+    }
+}
+
+const TYPE_FIELDS = [
+    ['fontFamily', 'font'],
+    ['fontSize', 'size'],
+    ['lineHeight', 'line-height'],
+    ['fontWeight', 'weight'],
+    ['letterSpacing', 'tracking'],
+] as const;
+
+function applyTypographyVars(
+    target: Record<string, string>,
+    def: ThemeDefinition
+): void {
+    if (!def.typography) return;
+    for (const role of THEME_TYPE_ROLES) {
+        const style = def.typography[role];
+        if (!style) continue;
+        for (const [field, suffix] of TYPE_FIELDS) {
+            const value = style[field];
+            if (value !== undefined && value !== '') {
+                target[`--app-type-${kebab(role)}-${suffix}`] = String(value);
+            }
+        }
     }
 }
 
@@ -101,6 +151,7 @@ function applyShapeVars(
         ['--md-border-radius-small', def.borderRadiusSmall],
         ['--md-border-radius', def.borderRadius],
         ['--md-border-radius-large', def.borderRadiusLarge],
+        ['--app-radius-pill', def.borderRadiusPill],
     ] as const;
 
     for (const [variable, value] of shapeVars) {

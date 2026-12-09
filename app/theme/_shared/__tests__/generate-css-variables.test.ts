@@ -131,4 +131,60 @@ describe('generateThemeCssVariables', () => {
         expect(css).toContain('--app-motion-duration-medium: 200ms;');
         expect(css).toContain('--app-elevation-high: 0 8px 16px rgb(0 0 0 / 0.15);');
     });
+
+    it('emits extended motion, pill radius, type scale and layout tokens', () => {
+        const css = generateThemeCssVariables({
+            ...baseTheme,
+            borderRadiusPill: '0px',
+            motion: {
+                easingEntrance: 'cubic-bezier(0, 0, 0.38, 0.9)',
+                easingExit: 'cubic-bezier(0.2, 0, 1, 0.9)',
+                easingEmphasized: 'cubic-bezier(0.4, 0.14, 0.3, 1)',
+            },
+            typography: {
+                titleMedium: {
+                    fontSize: '16px',
+                    lineHeight: '24px',
+                    fontWeight: 500,
+                    letterSpacing: '0.15px',
+                },
+            },
+            layout: { railWidth: 80, fabSize: '56px', fabRadius: '16px', navItemHeight: '64px' },
+        });
+
+        expect(css).toContain('--app-radius-pill: 0px;');
+        expect(css).toContain('--app-motion-easing-entrance: cubic-bezier(0, 0, 0.38, 0.9);');
+        expect(css).toContain('--app-motion-easing-exit: cubic-bezier(0.2, 0, 1, 0.9);');
+        expect(css).toContain('--app-motion-easing-emphasized: cubic-bezier(0.4, 0.14, 0.3, 1);');
+        expect(css).toContain('--app-type-title-medium-size: 16px;');
+        expect(css).toContain('--app-type-title-medium-line-height: 24px;');
+        expect(css).toContain('--app-type-title-medium-weight: 500;');
+        expect(css).toContain('--app-type-title-medium-tracking: 0.15px;');
+        expect(css).toContain('--app-rail-width: 80px;');
+        expect(css).toContain('--app-fab-size: 56px;');
+        expect(css).toContain('--app-nav-item-height: 64px;');
+    });
+
+    it('emits mode-specific focus and elevation in the dark block only', () => {
+        const css = generateThemeCssVariables({
+            ...baseTheme,
+            focus: {
+                ringColor: '#0f62fe',
+                insetColor: '#ffffff',
+                ringOffset: '-2px',
+                dark: { ringColor: '#ffffff', insetColor: '#161616' },
+            },
+            elevation: { low: '0 1px 2px #0003', dark: { low: 'none' } },
+        });
+        const [light, dark = ''] = css.split('html[data-theme="test"].dark');
+
+        expect(light).toContain('--md-focus-ring: #0f62fe;');
+        expect(light).toContain('--md-focus-ring-inset: #ffffff;');
+        expect(light).toContain('--app-focus-ring-offset: -2px;');
+        expect(light).toContain('--app-elevation-low: 0 1px 2px #0003;');
+        expect(dark).toContain('--md-focus-ring: #ffffff;');
+        expect(dark).toContain('--md-focus-ring-inset: #161616;');
+        expect(dark).toContain('--app-elevation-low: none;');
+        expect(dark).not.toContain('--app-focus-ring-offset');
+    });
 });

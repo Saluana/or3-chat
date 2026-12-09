@@ -40,6 +40,9 @@ export const APP_THEME_COMPONENT_KEYS = [
 
 export type AppThemeComponent = (typeof APP_THEME_COMPONENT_KEYS)[number];
 export const THEME_COMPONENT_CONTRACT_VERSION = 1 as const;
+
+/** Paths a theme may name in `behavior`, relative to its directory. */
+export const THEME_BEHAVIOR_PATH = /^\.\/behavior(?:\/[a-z0-9][a-z0-9-]*)?\.ts$/;
 export type ThemeComponentContractVersion =
     typeof THEME_COMPONENT_CONTRACT_VERSION;
 
@@ -88,7 +91,22 @@ interface BaseColorPalette {
     // App-specific tokens
     success?: string;
     warning?: string;
+    /**
+     * Quiet utility fill, not an informational accent: Nuxt UI's
+     * `color="info"` buttons (message actions, composer tools) and toasts use
+     * it, so most themes set it close to `surface`.
+     */
     info?: string;
+
+    // Nuxt UI text roles. Omit to derive them from onSurface.
+    /** Secondary text (descriptions, metadata) - writes --ui-text-muted. */
+    textMuted?: string;
+    /** Placeholder and disabled text - writes --ui-text-dimmed. */
+    textDimmed?: string;
+    /** Slightly de-emphasized body text - writes --ui-text-toned. */
+    textToned?: string;
+    /** Emphasized text such as headings - writes --ui-text-highlighted. */
+    textHighlighted?: string;
 }
 
 /**
@@ -107,6 +125,10 @@ export interface ColorPalette extends BaseColorPalette {
     /**
      * Additional custom tokens.
      * Any camelCase key automatically maps to a CSS variable --md-${kebab-case(key)}.
+     *
+     * Values may be literal colors or may reference other tokens, for example
+     * `color-mix(in srgb, var(--md-primary) 8%, var(--md-surface))`, so
+     * derived roles follow user edits in Theme Studio.
      */
     [customToken: string]:
         | string
@@ -167,10 +189,26 @@ export interface ThemeDensityTokens {
     spaceSection?: string;
 }
 
-/** Focus affordance tokens authored by a theme. */
-export interface ThemeFocusTokens {
+/** Focus affordance values for one color mode. */
+export interface ThemeFocusModeTokens {
+    /** Outer focus indicator color - generates --md-focus-ring. */
     ringColor?: string;
+    /**
+     * Focus indicator offset - generates --app-focus-ring-offset. Negative
+     * values (down to -4px) draw the indicator inside the control.
+     */
     ringOffset?: string;
+    /**
+     * Optional inner contrast line drawn inside the focus indicator, so the
+     * ring stays visible on filled controls - generates --md-focus-ring-inset.
+     */
+    insetColor?: string;
+}
+
+/** Focus affordance tokens authored by a theme. */
+export interface ThemeFocusTokens extends ThemeFocusModeTokens {
+    /** Dark-mode overrides. Only specify fields that differ from light. */
+    dark?: ThemeFocusModeTokens;
 }
 
 /** Shared transition tokens authored by a theme. */
@@ -178,14 +216,92 @@ export interface ThemeMotionTokens {
     durationFast?: string;
     durationMedium?: string;
     durationSlow?: string;
+    /** Default curve for state changes - generates --app-motion-easing-standard. */
     easingStandard?: string;
+    /**
+     * Curve for elements entering the screen (menus, rows, dialogs) -
+     * generates --app-motion-easing-entrance. Falls back to easingStandard.
+     */
+    easingEntrance?: string;
+    /**
+     * Curve for elements leaving the screen - generates
+     * --app-motion-easing-exit. Falls back to easingStandard.
+     */
+    easingExit?: string;
+    /**
+     * Expressive curve for large, attention-drawing transitions - generates
+     * --app-motion-easing-emphasized. Falls back to easingStandard.
+     */
+    easingEmphasized?: string;
 }
 
-/** Shared elevation stacks authored by a theme. */
-export interface ThemeElevationTokens {
+/** Elevation stacks for one color mode. */
+export interface ThemeElevationModeTokens {
     low?: string;
     medium?: string;
     high?: string;
+}
+
+/** Shared elevation stacks authored by a theme. */
+export interface ThemeElevationTokens extends ThemeElevationModeTokens {
+    /** Dark-mode overrides. Only specify levels that differ from light. */
+    dark?: ThemeElevationModeTokens;
+}
+
+/** Type roles a theme can author, following the common 5x3 type scale. */
+export const THEME_TYPE_ROLES = [
+    'displayLarge',
+    'displayMedium',
+    'displaySmall',
+    'headlineLarge',
+    'headlineMedium',
+    'headlineSmall',
+    'titleLarge',
+    'titleMedium',
+    'titleSmall',
+    'bodyLarge',
+    'bodyMedium',
+    'bodySmall',
+    'labelLarge',
+    'labelMedium',
+    'labelSmall',
+] as const;
+
+export type ThemeTypeRole = (typeof THEME_TYPE_ROLES)[number];
+
+/**
+ * One type role. Each field generates `--app-type-<role>-<field>`, for
+ * example `titleMedium.fontSize` generates `--app-type-title-medium-size`.
+ */
+export interface ThemeTypeStyle {
+    /** Generates --app-type-<role>-font. */
+    fontFamily?: string;
+    /** Generates --app-type-<role>-size. */
+    fontSize?: string;
+    /** Generates --app-type-<role>-line-height. */
+    lineHeight?: string;
+    /** Generates --app-type-<role>-weight. */
+    fontWeight?: string | number;
+    /** Generates --app-type-<role>-tracking. */
+    letterSpacing?: string;
+}
+
+/** Optional type scale. Roles a theme omits generate no variables. */
+export type ThemeTypographyTokens = Partial<Record<ThemeTypeRole, ThemeTypeStyle>>;
+
+/** Navigation geometry the app shell reads from the active theme. */
+export interface ThemeLayoutTokens {
+    /**
+     * Width of the collapsed sidebar rail in CSS pixels (48-120). Defaults to
+     * 64. Also generates --app-rail-width.
+     */
+    railWidth?: number;
+    /** Size of the primary create button (rail and phone bar) - generates --app-fab-size. */
+    fabSize?: string;
+    /** Corner radius of that button - generates --app-fab-radius. */
+    fabRadius?: string;
+    /** Minimum height of phone navigation bar destinations - generates --app-nav-item-height. */
+    navItemHeight?: string;
 }
 
 /**
@@ -309,6 +425,13 @@ export interface ThemeDefinition {
     /** Large panel/dialog radius - generates --md-border-radius-large */
     borderRadiusLarge?: string;
 
+    /**
+     * Radius for pill-shaped controls (chips, badges, pill buttons) -
+     * generates --app-radius-pill (default 9999px). Square design systems set
+     * it to 0; true circles (avatars, radios, spinners) keep 50%.
+     */
+    borderRadiusPill?: string;
+
     /** Shared control heights and layout gaps for density-aware components. */
     density?: ThemeDensityTokens;
 
@@ -320,6 +443,12 @@ export interface ThemeDefinition {
 
     /** Shared low/medium/high elevation stacks for generic raised surfaces. */
     elevation?: ThemeElevationTokens;
+
+    /** Optional type scale, emitted as --app-type-* variables. */
+    typography?: ThemeTypographyTokens;
+
+    /** Navigation rail, nav bar and create-button geometry. */
+    layout?: ThemeLayoutTokens;
 
     /**
      * Component overrides using CSS selector syntax
@@ -375,6 +504,14 @@ export interface ThemeDefinition {
 
     /** Compatibility version for trusted custom component replacements */
     componentContractVersion?: ThemeComponentContractVersion;
+
+    /**
+     * Trusted client behavior for source themes: `'./behavior.ts'` (or
+     * `'./behavior/<name>.ts'`) default-exporting `defineThemeBehavior()`.
+     * It runs while the theme is active and is cleaned up on switch and HMR.
+     * Ignored for themes that do not ship from `app/theme/<name>/`.
+     */
+    behavior?: string;
 
     /**
      * Optional declarative workspace layouts packaged by the theme.
@@ -516,6 +653,9 @@ export interface CompiledTheme {
     /** Optional new-chat presentation; omitted or false disables it. */
     chatEmptyState?: ThemeChatEmptyState;
 
+    /** Navigation geometry read by the app shell. */
+    layout?: ThemeLayoutTokens;
+
     /** Icon overrides for this theme */
     icons?: Record<string, string>;
 
@@ -524,6 +664,9 @@ export interface CompiledTheme {
 
     /** Compatibility version for trusted custom component replacements */
     componentContractVersion?: ThemeComponentContractVersion;
+
+    /** Trusted behavior module path (source themes only). */
+    behavior?: string;
 
     /** Validated declarative profiles bundled with this theme. */
     workspaceProfiles?: WorkspaceProfileV1[];
