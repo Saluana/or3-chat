@@ -58,8 +58,9 @@ when the result differs from your expectation.
 
 ## Examples in the checkout
 
-`app/theme/blank`, `app/theme/retro`, `app/theme/cyberpunk`, and `app/theme/material`
-are trusted source themes. Study their tokens and recipes; copying their TypeScript/Vue files into
+`app/theme/blank`, `app/theme/retro`, `app/theme/cyberpunk`, `app/theme/material`, and
+`app/theme/carbon` are trusted source themes. Material and Carbon show how a design
+system maps onto the host's typography, motion, focus, layout, and palette tokens. Study their tokens and recipes; copying their TypeScript/Vue files into
 a declarative ZIP will be refused. A packaged workspace profile is offered as a
 choice, not applied automatically when its theme is selected. See
 [Workspace profiles](/documentation/architecture/workspace-profiles).

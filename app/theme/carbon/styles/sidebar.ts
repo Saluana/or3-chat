@@ -26,7 +26,7 @@ const RailSelectedClass =
 
 export const sidebarOverrides = {
     'div#sidebar.header:collapsed': {
-        class: 'w-[64px]!',
+        class: 'w-[var(--app-rail-width,48px)]!',
     },
     'button[data-id="sidebar.filter"]': {
         class: 'border-0',
@@ -64,6 +64,15 @@ export const sidebarOverrides = {
     'button#sidebar.new-chat': {
         ...SidebarRailButtonConfig,
         class: `${RailButtonClass} w-[48px]! bg-[var(--cds-button-primary)]! text-[var(--cds-icon-on-color)]! hover:bg-[var(--cds-button-primary-hover)]! active:bg-[var(--cds-button-primary-active)]! focus-visible:shadow-[inset_0_0_0_1px_var(--cds-focus),inset_0_0_0_3px_var(--cds-focus-inset)]!`,
+    },
+
+    // Chats page header actions: Carbon ghost buttons (transparent at rest,
+    // $background-hover on hover). "New chat" uses $link-primary text.
+    'button#sidebar.chats-home': {
+        class: 'rounded-none! bg-transparent! text-[var(--cds-text-primary)]! hover:bg-[var(--cds-background-hover)]! active:bg-[var(--cds-background-active)]!',
+    },
+    'button#sidebar.chats-new-chat': {
+        class: 'rounded-none! bg-transparent! text-[var(--cds-link-primary)]! hover:bg-[var(--cds-background-hover)]! active:bg-[var(--cds-background-active)]!',
     },
 
     // Carbon overflow-menu trigger: $icon-secondary, $layer-hover fill, open state selected.
@@ -177,7 +186,7 @@ export const sidebarCssSelectors = selectorStyles({
     '#top-header[data-sidebar-state="collapsed"]': {
         backgroundColor: 'var(--cds-shell-header-background)',
         borderBottom: '1px solid var(--cds-shell-header-border)',
-        width: '64px',
+        width: 'var(--app-rail-width, 48px)',
         boxSizing: 'border-box',
     },
     '#nav-content-container': {
@@ -238,14 +247,14 @@ export const sidebarCssSelectors = selectorStyles({
     },
     // The filled OpenRouter mark reads heavier than linear icons, so it sits a size down.
     '.bottomnav-root [data-connection-state] svg': { width: '20px', height: '20px' },
-    // Always-visible 64px icon rail (expanded SideBar AND collapsed layout).
+    // Always-visible icon rail (layout.railWidth, Carbon's 48px) (expanded SideBar AND collapsed layout).
     // Do NOT set width:100% — that collapses the expanded panel.
     // The collapsed layout renders the rail with this id; the expanded one
     // renders it as #sidebar-content-collapsed (below).
     '#nav-collapsed-container': {
-        minWidth: '64px !important',
-        maxWidth: '64px !important',
-        width: '64px !important',
+        minWidth: 'var(--app-rail-width, 48px) !important',
+        maxWidth: 'var(--app-rail-width, 48px) !important',
+        width: 'var(--app-rail-width, 48px) !important',
         backgroundColor: 'var(--carbon-rail-bg)',
         display: 'flex',
         flexDirection: 'column',
@@ -255,9 +264,9 @@ export const sidebarCssSelectors = selectorStyles({
     },
     // SideBar passes this id to the rail root, so rail-wide rules belong here.
     '#sidebar-content-collapsed': {
-        width: '64px !important',
-        minWidth: '64px !important',
-        maxWidth: '64px !important',
+        width: 'var(--app-rail-width, 48px) !important',
+        minWidth: 'var(--app-rail-width, 48px) !important',
+        maxWidth: 'var(--app-rail-width, 48px) !important',
         // A barely-there tint (#FAFAFA on white) separates the rail from the panel.
         backgroundColor: 'var(--carbon-rail-bg)',
         borderRight: '1px solid var(--cds-border-subtle-00)',

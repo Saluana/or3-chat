@@ -31,55 +31,61 @@
     src: url('./assets/fonts/ibm-plex-mono-latin-600-normal.woff2') format('woff2');
 }
 
-/* ── Carbon White theme tokens ── */
+/* ── Carbon White theme tokens ──
+ * Tokens that match a host role alias it (var(--md-*), var(--app-*)), so
+ * theme.ts stays the single source and Dashboard → Theme overrides reach
+ * Carbon components. Carbon-only tokens keep their spec values, and the
+ * Gray 100 block below redeclares only those. */
 html[data-theme="carbon"] {
-    --cds-background: #ffffff;
+    --cds-background: var(--md-surface);
     --cds-background-active: rgba(141, 141, 141, 0.5);
     --cds-background-brand: #0f62fe;
     --cds-background-hover: rgba(141, 141, 141, 0.12);
-    --cds-background-inverse: #393939;
+    --cds-background-inverse: var(--md-inverse-surface);
     --cds-background-inverse-hover: #474747;
     --cds-background-selected: rgba(141, 141, 141, 0.2);
     --cds-background-selected-hover: rgba(141, 141, 141, 0.32);
 
-    --cds-layer-01: #f4f4f4;
+    --cds-layer-01: var(--md-surface-container-low);
     --cds-layer-02: #ffffff;
     --cds-layer-03: #f4f4f4;
-    --cds-layer-hover-01: #e8e8e8;
+    --cds-layer-hover-01: var(--md-surface-hover);
     --cds-layer-hover-02: #e8e8e8;
-    --cds-layer-active-01: #c6c6c6;
+    --cds-layer-active-01: var(--md-surface-active);
     --cds-layer-selected-01: #e0e0e0;
     --cds-layer-selected-hover-01: #d1d1d1;
-    --cds-layer-accent-01: #e0e0e0;
+    --cds-layer-accent-01: var(--md-secondary-container);
     --cds-layer-accent-hover-01: #d1d1d1;
     --cds-layer-accent-active-01: #a8a8a8;
     --cds-layer-selected-inverse: #161616;
 
-    --cds-field-01: #f4f4f4;
+    --cds-field-01: var(--md-surface-container-low);
     --cds-field-02: #ffffff;
-    --cds-field-hover-01: #e8e8e8;
+    --cds-field-hover-01: var(--md-surface-hover);
 
-    --cds-border-subtle-00: #e0e0e0;
-    --cds-border-subtle-01: #c6c6c6;
+    --cds-border-subtle-00: var(--md-border-color);
+    --cds-border-subtle-01: var(--md-outline-variant);
     --cds-border-subtle-selected-01: #c6c6c6;
-    --cds-border-strong-01: #8d8d8d;
+    --cds-border-strong-01: var(--md-outline);
     --cds-border-tile-01: #c6c6c6;
     --cds-border-inverse: #161616;
     --cds-border-interactive: #0f62fe;
     --cds-border-disabled: #c6c6c6;
 
-    --cds-text-primary: #161616;
-    --cds-text-secondary: #525252;
+    --cds-text-primary: var(--md-on-surface);
+    --cds-text-secondary: var(--md-on-surface-variant);
     --cds-text-placeholder: rgba(22, 22, 22, 0.4);
-    --cds-text-helper: #6f6f6f;
+    --cds-text-helper: var(--ui-text-dimmed);
     --cds-tag-background-green: #a7f0ba;
     --cds-tag-color-green: #0e6027;
     --cds-tag-background-red: #ffd7d9;
     --cds-tag-color-red: #a2191f;
     --cds-tag-background-gray: #e0e0e0;
     --cds-tag-color-gray: #161616;
+    --cds-tag-background-blue: #d0e2ff;
+    --cds-tag-color-blue: #0043ce;
     --cds-text-error: #da1e28;
-    --cds-text-inverse: #ffffff;
+    --cds-text-inverse: var(--md-inverse-on-surface);
     --cds-text-on-color: #ffffff;
     --cds-text-on-color-disabled: #8d8d8d;
     --cds-text-disabled: rgba(22, 22, 22, 0.25);
@@ -90,28 +96,28 @@ html[data-theme="carbon"] {
     --cds-link-visited: #8a3ffc;
     --cds-link-inverse: #78a9ff;
 
-    --cds-icon-primary: #161616;
-    --cds-icon-secondary: #525252;
+    --cds-icon-primary: var(--md-on-surface);
+    --cds-icon-secondary: var(--md-on-surface-variant);
     --cds-icon-on-color: #ffffff;
-    --cds-icon-inverse: #ffffff;
+    --cds-icon-inverse: var(--md-inverse-on-surface);
     --cds-icon-disabled: rgba(22, 22, 22, 0.25);
     --cds-icon-interactive: #0f62fe;
 
     --cds-interactive: #0f62fe;
-    --cds-focus: #0f62fe;
-    --cds-focus-inset: #ffffff;
+    --cds-focus: var(--md-focus-ring);
+    --cds-focus-inset: var(--md-focus-ring-inset);
     --cds-focus-inverse: #ffffff;
-    --cds-highlight: #d0e2ff;
-    --cds-overlay: rgba(22, 22, 22, 0.5);
+    --cds-highlight: var(--md-primary-container);
+    --cds-overlay: var(--md-dialog-backdrop);
     --cds-toggle-off: #8d8d8d;
     --cds-shadow: rgba(0, 0, 0, 0.3);
     --cds-skeleton-background: #e8e8e8;
     --cds-skeleton-element: #c6c6c6;
 
-    --cds-button-primary: #0f62fe;
-    --cds-button-primary-hover: #0050e6;
-    --cds-button-primary-active: #002d9c;
-    --cds-button-secondary: #393939;
+    --cds-button-primary: var(--md-primary);
+    --cds-button-primary-hover: var(--md-primary-hover);
+    --cds-button-primary-active: var(--md-primary-active);
+    --cds-button-secondary: var(--md-secondary);
     --cds-button-secondary-hover: #474747;
     --cds-button-secondary-active: #6f6f6f;
     --cds-button-tertiary: #0f62fe;
@@ -119,19 +125,19 @@ html[data-theme="carbon"] {
     --cds-button-tertiary-active: #002d9c;
     --cds-button-danger-primary: #da1e28;
     --cds-button-danger-secondary: #da1e28;
-    --cds-button-danger-hover: #b81921;
-    --cds-button-danger-active: #750e13;
+    --cds-button-danger-hover: var(--md-error-hover);
+    --cds-button-danger-active: var(--md-error-active);
     --cds-button-separator: #e0e0e0;
     --cds-button-disabled: #c6c6c6;
 
-    --cds-support-error: #da1e28;
-    --cds-support-success: #24a148;
-    --cds-support-warning: #f1c21b;
+    --cds-support-error: var(--md-error);
+    --cds-support-success: var(--md-success);
+    --cds-support-warning: var(--md-warning);
     --cds-support-info: #0043ce;
-    --cds-notification-background-error: #fff1f1;
+    --cds-notification-background-error: var(--md-error-container);
     --cds-notification-background-success: #defbe6;
     --cds-notification-background-warning: #fcf4d6;
-    --cds-notification-background-info: #edf5ff;
+    --cds-notification-background-info: var(--md-info);
 
     /* Carbon for AI chat tokens */
     --cds-chat-bubble-user: #e0e0e0;
@@ -170,51 +176,49 @@ html[data-theme="carbon"] {
 
     /* Motion: durations and productive/expressive curves */
     --cds-duration-fast-01: 70ms;
-    --cds-duration-fast-02: 110ms;
-    --cds-duration-moderate-01: 150ms;
-    --cds-duration-moderate-02: 240ms;
+    --cds-duration-fast-02: var(--app-motion-duration-fast);
+    --cds-duration-moderate-01: var(--app-motion-duration-medium);
+    --cds-duration-moderate-02: var(--app-motion-duration-slow);
     --cds-duration-slow-01: 400ms;
     --cds-duration-slow-02: 700ms;
-    --cds-easing-standard-productive: cubic-bezier(0.2, 0, 0.38, 0.9);
-    --cds-easing-entrance-productive: cubic-bezier(0, 0, 0.38, 0.9);
-    --cds-easing-exit-productive: cubic-bezier(0.2, 0, 1, 0.9);
-    --cds-easing-standard-expressive: cubic-bezier(0.4, 0.14, 0.3, 1);
+    --cds-easing-standard-productive: var(--app-motion-easing-standard);
+    --cds-easing-entrance-productive: var(--app-motion-easing-entrance);
+    --cds-easing-exit-productive: var(--app-motion-easing-exit);
+    --cds-easing-standard-expressive: var(--app-motion-easing-emphasized);
     --cds-easing-entrance-expressive: cubic-bezier(0, 0, 0.3, 1);
     --cds-easing-exit-expressive: cubic-bezier(0.4, 0.14, 1, 1);
 
     /* Productive type set */
-    --cds-label-01-font-size: 12px;
-    --cds-label-01-line-height: 16px;
-    --cds-label-01-letter-spacing: 0.32px;
-    --cds-helper-text-01-font-size: 12px;
-    --cds-body-compact-01-font-size: 14px;
-    --cds-body-compact-01-line-height: 18px;
-    --cds-body-01-font-size: 14px;
-    --cds-body-01-line-height: 20px;
-    --cds-body-01-letter-spacing: 0.16px;
-    --cds-body-02-font-size: 16px;
-    --cds-body-02-line-height: 24px;
-    --cds-heading-compact-01-font-size: 14px;
-    --cds-heading-compact-01-line-height: 18px;
+    --cds-label-01-font-size: var(--app-type-label-medium-size);
+    --cds-label-01-line-height: var(--app-type-label-medium-line-height);
+    --cds-label-01-letter-spacing: var(--app-type-label-medium-tracking);
+    --cds-helper-text-01-font-size: var(--app-type-body-small-size);
+    --cds-body-compact-01-font-size: var(--app-type-label-large-size);
+    --cds-body-compact-01-line-height: var(--app-type-label-large-line-height);
+    --cds-body-01-font-size: var(--app-type-body-medium-size);
+    --cds-body-01-line-height: var(--app-type-body-medium-line-height);
+    --cds-body-01-letter-spacing: var(--app-type-body-medium-tracking);
+    --cds-body-02-font-size: var(--app-type-body-large-size);
+    --cds-body-02-line-height: var(--app-type-body-large-line-height);
+    --cds-heading-compact-01-font-size: var(--app-type-title-small-size);
+    --cds-heading-compact-01-line-height: var(--app-type-title-small-line-height);
     --cds-heading-02-font-size: 16px;
     --cds-heading-02-line-height: 24px;
-    --cds-heading-03-font-size: 20px;
-    --cds-heading-03-line-height: 28px;
-    --cds-heading-04-font-size: 28px;
-    --cds-heading-04-line-height: 36px;
-    --cds-heading-05-font-size: 32px;
-    --cds-heading-05-line-height: 40px;
+    --cds-heading-03-font-size: var(--app-type-headline-small-size);
+    --cds-heading-03-line-height: var(--app-type-headline-small-line-height);
+    --cds-heading-04-font-size: var(--app-type-headline-medium-size);
+    --cds-heading-04-line-height: var(--app-type-headline-medium-line-height);
+    --cds-heading-05-font-size: var(--app-type-headline-large-size);
+    --cds-heading-05-line-height: var(--app-type-headline-large-line-height);
     --cds-code-01-font-size: 12px;
     --cds-code-01-line-height: 16px;
     --cds-code-02-font-size: 14px;
     --cds-code-02-line-height: 20px;
     --cds-code-letter-spacing: 0.32px;
 
-    /* Nuxt UI tokens follow Carbon text roles */
+    /* Nuxt UI surfaces follow Carbon layers. Text roles are authored in
+       theme.ts (textMuted, textDimmed, ...) so Theme Studio can edit them. */
     --ui-radius: 0px;
-    --ui-text-muted: var(--cds-text-secondary);
-    --ui-text-dimmed: var(--cds-text-helper);
-    --ui-text-toned: var(--cds-text-secondary);
     --ui-bg-muted: var(--cds-layer-01);
     --ui-bg-elevated: var(--cds-layer-01);
     --ui-bg-accented: var(--cds-layer-accent-01);
@@ -225,52 +229,39 @@ html[data-theme="carbon"] {
 
 /* ── Carbon Gray 100 theme tokens ── */
 html[data-theme="carbon"].dark {
-    --cds-background: #161616;
     --cds-background-active: rgba(141, 141, 141, 0.4);
     --cds-background-hover: rgba(141, 141, 141, 0.16);
-    --cds-background-inverse: #f4f4f4;
     --cds-background-inverse-hover: #e8e8e8;
     --cds-background-selected: rgba(141, 141, 141, 0.24);
     --cds-background-selected-hover: rgba(141, 141, 141, 0.32);
 
-    --cds-layer-01: #262626;
     --cds-layer-02: #393939;
     --cds-layer-03: #525252;
-    --cds-layer-hover-01: #333333;
     --cds-layer-hover-02: #474747;
-    --cds-layer-active-01: #525252;
     --cds-layer-selected-01: #393939;
     --cds-layer-selected-hover-01: #474747;
-    --cds-layer-accent-01: #393939;
     --cds-layer-accent-hover-01: #474747;
     --cds-layer-accent-active-01: #6f6f6f;
     --cds-layer-selected-inverse: #f4f4f4;
 
-    --cds-field-01: #262626;
     --cds-field-02: #393939;
-    --cds-field-hover-01: #333333;
 
-    --cds-border-subtle-00: #393939;
-    --cds-border-subtle-01: #525252;
     --cds-border-subtle-selected-01: #6f6f6f;
-    --cds-border-strong-01: #6f6f6f;
     --cds-border-tile-01: #525252;
     --cds-border-inverse: #f4f4f4;
     --cds-border-interactive: #4589ff;
     --cds-border-disabled: rgba(141, 141, 141, 0.5);
 
-    --cds-text-primary: #f4f4f4;
-    --cds-text-secondary: #c6c6c6;
     --cds-text-placeholder: rgba(244, 244, 244, 0.4);
-    --cds-text-helper: #a8a8a8;
     --cds-tag-background-green: #0e6027;
     --cds-tag-color-green: #a7f0ba;
     --cds-tag-background-red: #a2191f;
     --cds-tag-color-red: #ffd7d9;
     --cds-tag-background-gray: #525252;
     --cds-tag-color-gray: #f4f4f4;
+    --cds-tag-background-blue: #0043ce;
+    --cds-tag-color-blue: #d0e2ff;
     --cds-text-error: #ff8389;
-    --cds-text-inverse: #161616;
     --cds-text-on-color: #ffffff;
     --cds-text-on-color-disabled: rgba(255, 255, 255, 0.25);
     --cds-text-disabled: rgba(244, 244, 244, 0.25);
@@ -281,28 +272,17 @@ html[data-theme="carbon"].dark {
     --cds-link-visited: #be95ff;
     --cds-link-inverse: #0f62fe;
 
-    --cds-icon-primary: #f4f4f4;
-    --cds-icon-secondary: #c6c6c6;
     --cds-icon-on-color: #ffffff;
-    --cds-icon-inverse: #161616;
     --cds-icon-disabled: rgba(244, 244, 244, 0.25);
     --cds-icon-interactive: #ffffff;
 
     --cds-interactive: #4589ff;
-    --cds-focus: #ffffff;
-    --cds-focus-inset: #161616;
     --cds-focus-inverse: #0f62fe;
-    --cds-highlight: #002d9c;
-    --cds-overlay: rgba(0, 0, 0, 0.65);
     --cds-toggle-off: #6f6f6f;
     --cds-shadow: rgba(0, 0, 0, 0.8);
     --cds-skeleton-background: #292929;
     --cds-skeleton-element: #393939;
 
-    --cds-button-primary: #0f62fe;
-    --cds-button-primary-hover: #0050e6;
-    --cds-button-primary-active: #002d9c;
-    --cds-button-secondary: #6f6f6f;
     --cds-button-secondary-hover: #5e5e5e;
     --cds-button-secondary-active: #393939;
     --cds-button-tertiary: #ffffff;
@@ -310,19 +290,12 @@ html[data-theme="carbon"].dark {
     --cds-button-tertiary-active: #c6c6c6;
     --cds-button-danger-primary: #da1e28;
     --cds-button-danger-secondary: #ff8389;
-    --cds-button-danger-hover: #b81921;
-    --cds-button-danger-active: #750e13;
     --cds-button-separator: #161616;
     --cds-button-disabled: rgba(141, 141, 141, 0.3);
 
-    --cds-support-error: #fa4d56;
-    --cds-support-success: #42be65;
-    --cds-support-warning: #f1c21b;
     --cds-support-info: #4589ff;
-    --cds-notification-background-error: #393939;
     --cds-notification-background-success: #393939;
     --cds-notification-background-warning: #393939;
-    --cds-notification-background-info: #393939;
 
     --cds-chat-bubble-user: #393939;
     --cds-chat-bubble-agent: #262626;
@@ -360,6 +333,16 @@ html[data-theme="carbon"] {
     --carbon-radius-xs: 0px;
     --carbon-radius-xl: 0px;
     --carbon-control-rail: 48px;
+    /* The composer draws its own fade (.chat-input-wrapper::before), so the
+       message list skips core's phone fade (see themes/styling.md hooks). */
+    --app-chat-list-mask: none;
+    /* Phone nav create action: Carbon has no FAB, so it is a flush 32px
+       primary icon button (layout.fabSize) with no lift, shadow or scale. */
+    /* Centered on the 20px icon line so the labels stay level: (32 - 20) / 2. */
+    --app-nav-fab-raise: -6px;
+    --app-nav-fab-shadow: none;
+    --app-nav-fab-hover-filter: none;
+    --app-nav-fab-hover-transform: none;
     --carbon-gutter: 16px;
     /* Desktop interface scale (shared zoom rules in main.css); users can change it in Theme settings. */
     --app-ui-scale: 1;
@@ -368,9 +351,6 @@ html[data-theme="carbon"] {
     /* Message action row (32px tall on touch) plus its 2px offset. */
     --carbon-actions-clearance: 34px;
 
-    .chat-scroll-to-bottom {
-        border: max(1px, var(--md-border-width-subtle, var(--md-border-width, 1px))) solid var(--md-border-color) !important;
-    }
     --chat-composer-border-radius: 0px;
     --carbon-brand-accent: var(--cds-interactive);
     --carbon-scrollbar-thumb: color-mix(in srgb, var(--md-on-surface) 15%, transparent);
@@ -402,7 +382,7 @@ html[data-theme="carbon"] {
         z-index: 10;
     }
 
-    /* Workspace tabs: quiet chips that match blank's borderless shell. */
+    /* Workspace tabs: Carbon contained tabs in the UI shell header band. */
     --or3-workspace-chrome-size: 44px;
     --or3-workspace-chrome-mobile-size: 48px;
     --or3-chrome-gap: 4px;
@@ -410,13 +390,9 @@ html[data-theme="carbon"] {
     --or3-chrome-overflow-pad: 0px;
 
     .workspace-chrome {
-        --or3-workspace-chrome-bg: color-mix(
-            in srgb,
-            var(--md-surface) 78%,
-            transparent
-        );
+        --or3-workspace-chrome-bg: var(--md-surface);
         --or3-tab-radius: var(--md-border-radius);
-        --or3-tab-close-radius: 6px;
+        --or3-tab-close-radius: 0px;
         --or3-tab-shadow: none;
         --or3-tab-shadow-active: none;
         --or3-tab-border: color-mix(
@@ -443,15 +419,7 @@ html[data-theme="carbon"] {
         box-shadow: none;
         border-bottom: 1px solid
             color-mix(in srgb, var(--md-border-color) 72%, transparent) !important;
-        -webkit-backdrop-filter: blur(14px) saturate(1.08);
-        backdrop-filter: blur(14px) saturate(1.08);
-    }
-
-    /* On desktop nothing scrolls under the tab bar: the blur only covers the
-       static content background, so it looks the same without it. A backdrop
-       blur also samples past the bar's edge, so the browser recomputed it for
-       every scroll frame of the content below and the tabs flashed. */
-    .workspace-chrome:not(.workspace-chrome--mobile) {
+        /* Carbon chrome is flat and opaque: no frosted backdrop. */
         -webkit-backdrop-filter: none;
         backdrop-filter: none;
     }
@@ -537,26 +505,18 @@ html[data-theme="carbon"] {
         opacity: 1;
     }
 
-    /* Mobile: blank softens chrome chips into pills. */
+    /* Mobile: the active-tab title is a square Carbon field-like trigger. */
     .workspace-chrome.workspace-chrome--mobile .workspace-chrome-active-title {
         border: 0;
-        border-radius: 999px;
-        background: color-mix(
-            in srgb,
-            var(--md-surface-variant) 34%,
-            var(--md-surface)
-        );
+        border-radius: 0;
+        background: var(--cds-layer-01);
     }
 
     .workspace-chrome.workspace-chrome--mobile
         .workspace-chrome-active-title:hover,
     .workspace-chrome.workspace-chrome--mobile
         .workspace-chrome-active-title:focus-visible {
-        background: color-mix(
-            in srgb,
-            var(--md-primary) 10%,
-            var(--md-surface)
-        );
+        background: var(--cds-layer-hover-01);
     }
 
     .workspace-chrome.workspace-chrome--mobile .workspace-chrome-action {
@@ -567,7 +527,7 @@ html[data-theme="carbon"] {
     .workspace-tab-switcher-search-input,
     .workspace-tab-switcher-sort [data-slot='base'],
     .workspace-tab-switcher-action {
-        border-radius: 999px;
+        border-radius: 0;
     }
 
     .workspace-tab-switcher-card {
@@ -1199,7 +1159,11 @@ html[data-theme="carbon"] {
         border-bottom: 0 !important;
     }
 
+    /* Rows sit on the table's $layer-01; Carbon's default table has no zebra
+       stripes, so core's striped row fills are cleared. */
     .or3-prose tbody tr {
+        background: transparent !important;
+        border: 0 !important;
         transition: background-color var(--cds-duration-fast-02) var(--cds-easing-standard-productive);
     }
 
@@ -1425,14 +1389,7 @@ html[data-theme='carbon'].dark {
         background-color: var(--md-surface) !important;
     }
 
-    /*
-     * Shadows at light-mode opacity vanish on charcoal, so floating menus and
-     * dialogs lost their edge. Deeper values restore the same separation.
-     * User elevation presets are inline on <html> and still take precedence.
-     */
-    --app-elevation-low: 0 1px 2px rgb(0 0 0 / 0.3);
-    --app-elevation-medium: 0 4px 16px rgb(0 0 0 / 0.36);
-    --app-elevation-high: 0 20px 64px rgb(0 0 0 / 0.5);
+    /* Dark elevation (Carbon's 80% $shadow) is authored in theme.ts. */
 
     /*
      * Floating menus, popovers and toasts carry Tailwind's stock large shadows
@@ -1461,24 +1418,20 @@ html[data-theme='carbon'].dark {
 
 /*
  * Agent unlock prompts (sidebar banner + locked launcher/session cards).
- * Keep them on blank charcoal, not the leftover Material navy wells.
+ * Carbon low-contrast notification surface: $layer-01 with a $border-subtle
+ * rule. The tokens follow the mode, so dark mode only re-asserts ink.
  */
 html[data-theme='carbon'] .agent-connection-notice {
-    border: 1px solid
-        color-mix(in srgb, var(--md-border-color) 85%, transparent);
-    background: color-mix(
-        in srgb,
-        var(--md-surface-hover) 88%,
-        var(--md-surface)
-    ) !important;
-    border-radius: var(--md-border-radius-small) !important;
+    border: 1px solid var(--cds-border-subtle-01);
+    background: var(--cds-layer-01) !important;
+    border-radius: 0 !important;
 }
 
 html[data-theme='carbon'].dark .agent-connection-notice,
 .dark html[data-theme='carbon'] .agent-connection-notice {
-    border-color: #3a3a3a !important;
-    background: #2a2a2a !important;
-    color: #ececec !important;
+    border-color: var(--cds-border-subtle-01) !important;
+    background: var(--cds-layer-01) !important;
+    color: var(--cds-text-primary) !important;
 }
 
 html[data-theme='carbon'] .agent-connection-notice-copy {
@@ -1487,7 +1440,7 @@ html[data-theme='carbon'] .agent-connection-notice-copy {
 
 html[data-theme='carbon'].dark .agent-connection-notice-copy,
 .dark html[data-theme='carbon'] .agent-connection-notice-copy {
-    color: #d6d6d6 !important;
+    color: var(--cds-text-primary) !important;
 }
 
 html[data-theme='carbon'] .agent-connection-fix {
@@ -1498,10 +1451,9 @@ html[data-theme='carbon'] .agent-connection-fix {
 html[data-theme='carbon'] [data-testid='external-agent-recovery'],
 html[data-theme='carbon']
     [aria-label='Unlock agent conversation'] {
-    border: 1px solid
-        color-mix(in srgb, var(--md-border-color) 90%, transparent) !important;
-    border-radius: var(--md-border-radius) !important;
-    background: var(--md-surface-hover) !important;
+    border: 1px solid var(--cds-border-subtle-01) !important;
+    border-radius: 0 !important;
+    background: var(--cds-layer-01) !important;
     box-shadow: none !important;
 }
 
@@ -1512,9 +1464,9 @@ html[data-theme='carbon'].dark
 .dark
     html[data-theme='carbon']
     [aria-label='Unlock agent conversation'] {
-    border-color: #3a3a3a !important;
-    background: #2a2a2a !important;
-    color: #ececec !important;
+    border-color: var(--cds-border-subtle-01) !important;
+    background: var(--cds-layer-01) !important;
+    color: var(--cds-text-primary) !important;
 }
 
 html[data-theme='carbon'] [data-testid='external-agent-recovery'] > span,
@@ -1522,12 +1474,8 @@ html[data-theme='carbon']
     [aria-label='Unlock agent conversation']
     > span:first-child {
     border-radius: var(--md-border-radius-small) !important;
-    background: color-mix(
-        in srgb,
-        var(--md-on-surface) 8%,
-        var(--md-surface)
-    ) !important;
-    color: var(--md-on-surface-variant) !important;
+    background: var(--cds-layer-accent-01) !important;
+    color: var(--cds-icon-secondary) !important;
 }
 
 html[data-theme='carbon'].dark [data-testid='external-agent-recovery'] > span,
@@ -1539,8 +1487,8 @@ html[data-theme='carbon'].dark
     html[data-theme='carbon']
     [aria-label='Unlock agent conversation']
     > span:first-child {
-    background: #333333 !important;
-    color: #c8c8c8 !important;
+    background: var(--cds-layer-accent-01) !important;
+    color: var(--cds-icon-secondary) !important;
 }
 
 /* Unlock CTAs use the shared control radius rather than a full pill */
@@ -1972,12 +1920,12 @@ html[data-theme='carbon']
 
     html[data-theme="carbon"] .workspace-tab-switcher-action {
         min-height: var(--carbon-mobile-control-min) !important;
-        border-radius: 999px !important;
+        border-radius: 0 !important;
     }
 
     html[data-theme="carbon"] .workspace-tab-switcher-search-input {
         min-height: var(--carbon-mobile-control-min) !important;
-        border-radius: 999px !important;
+        border-radius: 0 !important;
     }
 
     /* Chat settings use a full-width row as the hit region, not the switch. */
@@ -2063,35 +2011,37 @@ html[data-theme='carbon']
 }
 
 /*
- * Agent connections modal (teleported) — blank polish.
- * Soft radii, denser layout, cooler neutrals. Do not mirror retro hard-edge.
+ * Agent connections modal (teleported): a Carbon modal with a side list.
+ * Colors are Carbon layer tokens, so the same values serve White and Gray 100.
  */
 html[data-theme='carbon'] .agent-connections-dialog {
     --agent-conn-radius: var(--md-border-radius-large);
     --agent-conn-radius-md: var(--md-border-radius);
     --agent-conn-radius-sm: var(--md-border-radius-small);
     --agent-conn-radius-xs: var(--carbon-radius-xs);
-    --agent-conn-border: #e2e5ea;
-    --agent-conn-border-soft: #e8ebf0;
-    --agent-conn-divider: #eceff3;
-    --agent-conn-sidebar: #f2f4f7;
-    --agent-conn-page: #ffffff;
-    /* Strong enough to read against the cooler sidebar, not a near-match tint */
-    --agent-conn-hover: #ffffff;
-    --agent-conn-selected: #e4e9ef;
-    --agent-conn-unlock: #f5f6f8;
-    --agent-conn-icon-well: #eef0f3;
-    --agent-conn-icon: #525860;
-    --agent-conn-muted: #5c6570;
-    --agent-conn-btn: #2a2a2e;
-    --agent-conn-btn-hover: #1a1a1d;
+    --agent-conn-border: var(--cds-border-subtle-01);
+    --agent-conn-border-soft: var(--cds-border-subtle-00);
+    --agent-conn-divider: var(--cds-border-subtle-00);
+    --agent-conn-sidebar: var(--cds-layer-01);
+    --agent-conn-page: var(--cds-background);
+    --agent-conn-hover: var(--cds-layer-hover-01);
+    --agent-conn-selected: var(--cds-layer-selected-01);
+    --agent-conn-selected-hover: var(--cds-layer-selected-hover-01);
+    --agent-conn-unlock: var(--cds-layer-01);
+    --agent-conn-icon-well: var(--cds-layer-accent-01);
+    --agent-conn-icon: var(--cds-icon-secondary);
+    --agent-conn-muted: var(--cds-text-secondary);
+    --agent-conn-ink: var(--cds-text-primary);
+    /* Carbon primary button */
+    --agent-conn-btn: var(--cds-button-primary);
+    --agent-conn-btn-hover: var(--cds-button-primary-hover);
+    --agent-conn-btn-ink: var(--cds-text-on-color);
     --agent-conn-gap: 12px;
     border-radius: var(--agent-conn-radius) !important;
-    border: 1px solid var(--agent-conn-border) !important;
+    border: 0 !important;
     background: var(--agent-conn-page) !important;
-    box-shadow:
-        0 18px 48px color-mix(in srgb, #0d0d0d 12%, transparent),
-        0 2px 8px color-mix(in srgb, #0d0d0d 6%, transparent) !important;
+    /* Carbon modals sit on the $overlay scrim without a shadow. */
+    box-shadow: none !important;
     overflow: hidden !important;
 }
 
@@ -2103,22 +2053,22 @@ html[data-theme='carbon'] .agent-connections-dialog-header {
 
 html[data-theme='carbon'] .agent-connections-dialog .agent-conn-close {
     box-sizing: border-box !important;
-    width: 36px !important;
-    height: 36px !important;
-    min-width: 36px !important;
-    min-height: 36px !important;
+    /* Carbon modal close: 48px square $icon-primary button, $layer-hover fill. */
+    width: 48px !important;
+    height: 48px !important;
+    min-width: 48px !important;
+    min-height: 48px !important;
     padding: 0 !important;
     border: none !important;
-    border-radius: var(--agent-conn-radius-sm) !important;
+    border-radius: 0 !important;
     background: transparent !important;
-    color: color-mix(in srgb, var(--md-on-surface) 45%, transparent) !important;
+    color: var(--cds-icon-primary) !important;
     box-shadow: none !important;
     --tw-shadow: 0 0 #0000 !important;
-    opacity: 0.85;
 }
 
 html[data-theme='carbon'] .agent-connections-dialog .agent-conn-close:hover {
-    background: var(--agent-conn-icon-well) !important;
+    background: var(--cds-layer-hover-01) !important;
     color: var(--md-on-surface) !important;
     opacity: 1;
 }
@@ -2258,14 +2208,16 @@ html[data-theme='carbon'] .agent-conn-host:hover:not(.agent-conn-host--selected)
     border-color: var(--agent-conn-border) !important;
 }
 
+/* Selected host: Carbon's selected row, $layer-selected with the 3px
+   $border-interactive marker on the leading edge. */
 html[data-theme='carbon'] .agent-conn-host--selected {
     background: var(--agent-conn-selected) !important;
-    border-color: color-mix(in srgb, #64748b 22%, var(--agent-conn-border)) !important;
-    box-shadow: inset 2px 0 0 color-mix(in srgb, #64748b 62%, #64748b) !important;
+    border-color: var(--agent-conn-border) !important;
+    box-shadow: inset 3px 0 0 var(--cds-border-interactive) !important;
 }
 
 html[data-theme='carbon'] .agent-conn-host--selected:hover {
-    background: color-mix(in srgb, #64748b 6%, var(--agent-conn-selected)) !important;
+    background: var(--agent-conn-selected-hover) !important;
 }
 
 html[data-theme='carbon'] .agent-conn-host-name {
@@ -2396,7 +2348,7 @@ html[data-theme='carbon'] .agent-connections-dialog .agent-conn-primary-btn {
     border: none !important;
     border-radius: var(--agent-conn-radius-md) !important;
     background: var(--agent-conn-btn) !important;
-    color: #fff !important;
+    color: var(--agent-conn-btn-ink) !important;
     box-shadow: none !important;
     --tw-shadow: 0 0 #0000 !important;
     font-weight: 600 !important;
@@ -2445,7 +2397,7 @@ html[data-theme='carbon'] .agent-conn-advanced-summary {
 }
 
 html[data-theme='carbon'] .agent-conn-advanced-summary:hover {
-    background: color-mix(in srgb, #64748b 5%, transparent) !important;
+    background: var(--cds-background-hover) !important;
 }
 
 html[data-theme='carbon'] .agent-conn-sidebar .border-dashed {
@@ -2454,32 +2406,14 @@ html[data-theme='carbon'] .agent-conn-sidebar .border-dashed {
 }
 
 /*
- * Agent connections — blank dark mode.
- * Light-token !important polish above would otherwise pin the modal white.
+ * Agent connections in Gray 100: the variables above already follow the mode;
+ * these rules re-assert ink colors that Blank's light polish pinned.
  */
 html[data-theme='carbon'].dark,
 .dark html[data-theme='carbon'] {
     .agent-connections-dialog {
-        --agent-conn-border: #424242;
-        --agent-conn-border-soft: #383838;
-        --agent-conn-divider: #2f2f2f;
-        --agent-conn-sidebar: #191919;
-        --agent-conn-page: #212121;
-        --agent-conn-hover: #2a2a2a;
-        --agent-conn-selected: #2f2f2f;
-        --agent-conn-unlock: #2a2a2a;
-        --agent-conn-icon-well: #2f2f2f;
-        --agent-conn-icon: #b0b0b0;
-        --agent-conn-muted: #b0b0b0;
-        --agent-conn-btn: #ececec;
-        --agent-conn-btn-hover: #ffffff;
-        --agent-conn-ink: #ececec;
-        border-color: var(--agent-conn-border) !important;
         background: var(--agent-conn-page) !important;
         color: var(--agent-conn-ink) !important;
-        box-shadow:
-            0 18px 48px color-mix(in srgb, #000 45%, transparent),
-            0 2px 8px color-mix(in srgb, #000 30%, transparent) !important;
     }
 
     .agent-connections-dialog-header {
@@ -2493,7 +2427,7 @@ html[data-theme='carbon'].dark,
     }
 
     .agent-connections-dialog .agent-conn-close {
-        color: color-mix(in srgb, var(--agent-conn-ink) 55%, transparent) !important;
+        color: var(--cds-icon-primary) !important;
     }
 
     .agent-connections-dialog .agent-conn-close:hover {
@@ -2571,17 +2505,17 @@ html[data-theme='carbon'].dark,
 
     .agent-conn-host--selected {
         background: var(--agent-conn-selected) !important;
-        border-color: #555555 !important;
-        box-shadow: inset 2px 0 0 #9e9e9e !important;
+        border-color: var(--agent-conn-border) !important;
+        box-shadow: inset 3px 0 0 var(--cds-border-interactive) !important;
     }
 
     .agent-conn-host--selected:hover {
-        background: #333333 !important;
+        background: var(--agent-conn-selected-hover) !important;
     }
 
     .agent-conn-notice {
         border-color: var(--agent-conn-border-soft) !important;
-        background: #1c1c1c !important;
+        background: var(--cds-layer-01) !important;
     }
 
     .agent-conn-section {
@@ -2599,7 +2533,7 @@ html[data-theme='carbon'].dark,
 
     .agent-conn-pin-input [data-slot='base'] {
         border-color: var(--agent-conn-border) !important;
-        background: #2f2f2f !important;
+        background: var(--cds-field-01) !important;
         color: var(--agent-conn-ink) !important;
     }
 
@@ -2619,7 +2553,7 @@ html[data-theme='carbon'].dark,
     .agent-conn-primary-btn,
     .agent-connections-dialog .agent-conn-primary-btn {
         background: var(--agent-conn-btn) !important;
-        color: #0d0d0d !important;
+        color: var(--agent-conn-btn-ink) !important;
     }
 
     .agent-conn-primary-btn:hover,
@@ -3207,22 +3141,36 @@ html[data-theme='carbon'] {
         line-height: var(--carbon-leading-caption);
     }
 
+    /* "Current" is a Carbon blue tag: 24px pill, label-01, low-contrast fill. */
     .theme-current-badge {
-        padding: 2px 8px;
-        font-size: var(--carbon-text-caption);
-        font-weight: var(--carbon-weight-medium);
-        line-height: var(--carbon-leading-caption);
+        display: inline-flex;
+        align-items: center;
+        min-height: 24px;
+        padding: 0 8px;
+        border-radius: var(--app-radius-pill, 9999px);
+        background: var(--cds-tag-background-blue);
+        color: var(--cds-tag-color-blue);
+        font-size: var(--cds-label-01-font-size);
+        font-weight: var(--carbon-weight-regular);
+        line-height: var(--cds-label-01-line-height);
+        letter-spacing: var(--cds-label-01-letter-spacing);
+    }
+
+    /* Selected tile: Carbon selectable tile, a 1px $layer-selected-inverse frame. */
+    .theme-option-btn.active {
+        border-color: var(--cds-layer-selected-inverse) !important;
+        box-shadow: inset 0 0 0 1px var(--cds-layer-selected-inverse);
     }
 }
 
-/* Text fields in modals show focus with a soft halo instead of a heavy 2px ring.
-   Layered like the Nuxt UI utilities it overrides: their !important wins over
-   unlayered !important. */
+/* Text fields in modals keep Carbon's field focus: a 2px $focus border drawn
+   inside the field. Layered like the Nuxt UI utilities it overrides: their
+   !important wins over unlayered !important. */
 @layer utilities {
     html[data-theme='carbon'] .app-modal :is(input, textarea):not(.inline-model-name, [type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file']):is(:focus, :focus-visible) {
-        border-color: color-mix(in srgb, var(--md-focus-ring, var(--md-on-surface)) 55%, transparent) !important;
-        box-shadow: 0 0 0 3px color-mix(in srgb, var(--md-focus-ring, var(--md-on-surface)) 10%, transparent) !important;
-        outline: none !important;
+        outline: 2px solid var(--cds-focus) !important;
+        outline-offset: -2px !important;
+        box-shadow: none !important;
     }
 }
 
@@ -3230,7 +3178,7 @@ html[data-theme='carbon'] {
    Sections sit directly on the modal surface and are divided by a hairline, so
    the controls inside them (selects, fields, quick-action rows) are the only
    boxes. */
-/* Document AI composer sits like the chat composer: 688px pill, 28px up. */
+/* Document AI composer sits like the chat composer: 688px wide, 28px up. */
 html[data-theme='carbon'] .ai-composer-dock {
     max-width: 688px;
     bottom: 28px;
@@ -3368,7 +3316,7 @@ html[data-theme='carbon'] .sb-welcome-card .sb-welcome-secondary:active {
 }
 }
 
-/* Desktop: the icon rail runs the full sidebar height. The header's first 64px
+/* Desktop: the icon rail runs the full sidebar height. The header's first rail-width
    is the rail's top slot and holds the collapse toggle, so the toggle stays put
    when the panel collapses; the logo starts on the panel's content edge. */
 @media (min-width: 768px) {
@@ -3382,7 +3330,7 @@ html[data-theme='carbon'] .sb-welcome-card .sb-welcome-secondary:active {
         content: '';
         position: absolute;
         inset: 0 auto 0 0;
-        width: 64px;
+        width: var(--app-rail-width, 48px);
         box-sizing: border-box;
         background-color: var(--cds-shell-header-background);
         border-right: 1px solid var(--cds-shell-header-border);
@@ -3394,7 +3342,8 @@ html[data-theme='carbon'] .sb-welcome-card .sb-welcome-secondary:active {
         position: relative;
         z-index: 1;
         order: -1;
-        margin-inline: 8px;
+        /* The 48px header action fills the 48px rail slot exactly. */
+        margin-inline: calc((var(--app-rail-width, 48px) - 48px) / 2);
     }
 
     html[data-theme='carbon'] #top-header[data-sidebar-state='expanded'] > div {
@@ -4196,4 +4145,78 @@ html[data-theme='carbon'] .workspace-chrome .workspace-chrome-active-icon {
 html[data-theme='carbon'] .workspace-chrome.workspace-chrome--mobile :is(button, a):not(.workspace-tab, .workspace-tab-close) {
     color: var(--cds-shell-header-text-hover) !important;
     border-radius: 0 !important;
+}
+
+/* Phone nav create action: Carbon primary icon button states, no press scale. */
+html[data-theme='carbon'] .mobile-nav-create-fab {
+    margin-bottom: -6px;
+    border: 0 !important;
+    background: var(--cds-button-primary);
+    transition: background-color var(--cds-duration-fast-02, 110ms)
+        var(--cds-easing-standard-productive, cubic-bezier(0.2, 0, 0.38, 0.9));
+}
+html[data-theme='carbon'] .group:hover .mobile-nav-create-fab {
+    background: var(--cds-button-primary-hover);
+}
+html[data-theme='carbon'] .group:active .mobile-nav-create-fab {
+    background: var(--cds-button-primary-active);
+    transform: none;
+}
+
+/* Document title: an inline-editable heading, not a form field. It reads as
+   text at rest, shows $layer-hover on hover, and keeps Carbon's 2px inset
+   $focus border while editing. Layered to outrank the field recipe's
+   important utilities. */
+@layer utilities {
+    html[data-theme='carbon'] .document-title-field textarea {
+        background-color: transparent !important;
+        border-bottom-color: transparent !important;
+    }
+
+    html[data-theme='carbon'] .document-title-field textarea:hover:not(:focus) {
+        background-color: var(--cds-layer-hover-01) !important;
+    }
+}
+
+/* Connections popover actions: Carbon small buttons. The recommended action
+   is primary ($button-primary); the alternative is tertiary (1px
+   $button-tertiary frame that fills on hover). No opacity hovers. */
+html[data-theme='carbon'] .connection-action {
+    border-radius: 0;
+    border: 1px solid var(--cds-button-tertiary);
+    background: transparent;
+    color: var(--cds-button-tertiary);
+    transition: background-color var(--cds-duration-fast-02, 110ms)
+            var(--cds-easing-standard-productive, ease),
+        color var(--cds-duration-fast-02, 110ms) var(--cds-easing-standard-productive, ease);
+}
+html[data-theme='carbon'] .connection-action:hover {
+    background: var(--cds-button-tertiary-hover);
+    color: var(--cds-text-inverse);
+}
+html[data-theme='carbon'] .connection-action:active {
+    background: var(--cds-button-tertiary-active);
+}
+html[data-theme='carbon'] .connection-action--primary {
+    border-color: transparent;
+    background: var(--cds-button-primary);
+    color: var(--cds-text-on-color);
+}
+html[data-theme='carbon'] .connection-action--primary:hover {
+    opacity: 1;
+    background: var(--cds-button-primary-hover);
+    color: var(--cds-text-on-color);
+}
+html[data-theme='carbon'] .connection-action--primary:active {
+    background: var(--cds-button-primary-active);
+}
+
+/* Scroll to bottom: a flat, square Carbon secondary icon button. Core's round
+   frosted backdrop is removed; Carbon separates layers by color, not blur. */
+html[data-theme='carbon'] .chat-scroll-to-bottom-backdrop {
+    padding: 0;
+    border-radius: 0;
+    background: transparent;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
 }

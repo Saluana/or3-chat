@@ -24,6 +24,8 @@ const fieldInset = { base: 'px-4', leading: 'ps-4', trailing: 'pe-4' };
 const fieldSizes = { sm: fieldInset, md: fieldInset, lg: fieldInset };
 
 // Carbon focus: a 2px $focus border drawn inside the control (outline-offset -2px).
+// The theme-wide focus tokens below already default every control to this; the
+// recipe keeps it on components whose own styles would otherwise win.
 const focusInset =
     'focus-visible:outline-2! focus-visible:outline-solid! focus-visible:outline-[color:var(--cds-focus,#0f62fe)]! focus-visible:-outline-offset-2!';
 
@@ -69,26 +71,69 @@ export default defineTheme({
         spaceControl: '8px',
         spaceSection: '16px',
     },
+    // Carbon focus: a 2px $focus border inside the control's edge, with a 1px
+    // $focus-inset line inside that on filled controls. Gray 100 focus is white.
+    // styles.css aliases --cds-focus and --cds-focus-inset to these tokens.
     focus: {
-        ringColor: 'var(--cds-focus, #0f62fe)',
-        // Carbon focus sits inside the control's edge (-2px). The validator only
-        // accepts non-negative offsets, so recipes below draw the inset focus.
-        ringOffset: '0px',
+        ringColor: '#0f62fe',
+        ringOffset: '-2px',
+        insetColor: '#ffffff',
+        dark: {
+            ringColor: '#ffffff',
+            insetColor: '#161616',
+        },
     },
     motion: {
         // $duration-fast-02, $duration-moderate-01, $duration-moderate-02.
         durationFast: '110ms',
         durationMedium: '150ms',
         durationSlow: '240ms',
-        // motion(standard, productive)
+        // motion(standard | entrance | exit, productive)
         easingStandard: 'cubic-bezier(0.2, 0, 0.38, 0.9)',
+        easingEntrance: 'cubic-bezier(0, 0, 0.38, 0.9)',
+        easingExit: 'cubic-bezier(0.2, 0, 1, 0.9)',
+        // motion(standard, expressive): for larger, more noticeable moves.
+        easingEmphasized: 'cubic-bezier(0.4, 0.14, 0.3, 1)',
     },
     elevation: {
         // Carbon is flat: layers are separated by color, not shadow. Floating
-        // menus/popovers use the single Carbon drop shadow.
+        // menus/popovers use the single Carbon drop shadow ($shadow).
         low: 'none',
         medium: '0 2px 6px rgb(0 0 0 / 0.3)',
         high: '0 2px 6px rgb(0 0 0 / 0.3)',
+        dark: {
+            low: 'none',
+            medium: '0 2px 6px rgb(0 0 0 / 0.8)',
+            high: '0 2px 6px rgb(0 0 0 / 0.8)',
+        },
+    },
+    // Tags, toggles and radios are the only round Carbon anatomies.
+    borderRadiusPill: '9999px',
+    // Carbon productive type set, mapped onto the host's 15 type roles.
+    // Plex Sans ships 400–700 here, so the light (300) display weights use 400.
+    typography: {
+        displayLarge: { fontSize: '54px', lineHeight: '64px', fontWeight: '400', letterSpacing: '0px' }, // heading-07
+        displayMedium: { fontSize: '42px', lineHeight: '50px', fontWeight: '400', letterSpacing: '0px' }, // heading-06
+        displaySmall: { fontSize: '32px', lineHeight: '40px', fontWeight: '400', letterSpacing: '0px' }, // heading-05
+        headlineLarge: { fontSize: '32px', lineHeight: '40px', fontWeight: '400', letterSpacing: '0px' }, // heading-05
+        headlineMedium: { fontSize: '28px', lineHeight: '36px', fontWeight: '400', letterSpacing: '0px' }, // heading-04
+        headlineSmall: { fontSize: '20px', lineHeight: '28px', fontWeight: '400', letterSpacing: '0px' }, // heading-03
+        titleLarge: { fontSize: '20px', lineHeight: '28px', fontWeight: '400', letterSpacing: '0px' }, // heading-03
+        titleMedium: { fontSize: '16px', lineHeight: '22px', fontWeight: '600', letterSpacing: '0px' }, // heading-compact-02
+        titleSmall: { fontSize: '14px', lineHeight: '18px', fontWeight: '600', letterSpacing: '0.16px' }, // heading-compact-01
+        bodyLarge: { fontSize: '16px', lineHeight: '24px', fontWeight: '400', letterSpacing: '0px' }, // body-02
+        bodyMedium: { fontSize: '14px', lineHeight: '20px', fontWeight: '400', letterSpacing: '0.16px' }, // body-01
+        bodySmall: { fontSize: '12px', lineHeight: '16px', fontWeight: '400', letterSpacing: '0.32px' }, // helper-text-01
+        labelLarge: { fontSize: '14px', lineHeight: '18px', fontWeight: '400', letterSpacing: '0.16px' }, // body-compact-01
+        labelMedium: { fontSize: '12px', lineHeight: '16px', fontWeight: '400', letterSpacing: '0.32px' }, // label-01
+        labelSmall: { fontSize: '12px', lineHeight: '16px', fontWeight: '400', letterSpacing: '0.32px' }, // legal-01
+    },
+    // UI shell: 48px side-nav rail. Carbon has no FAB, so the phone nav's
+    // create action is a flush, square 32px primary icon button (styles.css).
+    layout: {
+        railWidth: 48,
+        fabSize: '32px',
+        fabRadius: '0px',
     },
     stylesheets: ['~/theme/carbon/styles.css'],
     customComponents: {
@@ -164,6 +209,14 @@ export default defineTheme({
         infoHover: '#d0e2ff',
         infoActive: '#a6c8ff',
         onInfo: '#161616',
+        // $overlay: the modal scrim.
+        dialogBackdrop: 'rgba(22, 22, 22, 0.5)',
+
+        // Nuxt UI text roles follow Carbon's text tokens.
+        textHighlighted: 'var(--md-on-surface)', // $text-primary
+        textToned: 'var(--md-on-surface-variant)', // $text-secondary
+        textMuted: 'var(--md-on-surface-variant)', // $text-secondary
+        textDimmed: '#6f6f6f', // $text-helper
 
         dark: {
             // ── Gray 100 theme ──
@@ -219,6 +272,9 @@ export default defineTheme({
             infoHover: '#474747',
             infoActive: '#525252',
             onInfo: '#f4f4f4',
+
+            textDimmed: '#a8a8a8', // $text-helper
+            dialogBackdrop: 'rgba(0, 0, 0, 0.65)',
         },
     },
 

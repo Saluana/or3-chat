@@ -10,7 +10,10 @@ it, and a suggested fix. Items are ordered roughly by impact.
 
 All items except the Blank stylesheet split are now addressed. Defaults match
 the previous behaviour, so Blank, Retro and Cyberpunk render the same unless
-noted.
+noted. Material and Carbon both author their type scale, motion curves, focus,
+layout and palette through the new tokens; Carbon's `--cds-*` tokens alias the
+host roles where they match, so Dashboard → Theme colour overrides reach its
+components.
 
 | # | Item | Status |
 |---|---|---|
