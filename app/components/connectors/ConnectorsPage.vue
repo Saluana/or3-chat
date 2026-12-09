@@ -1418,6 +1418,7 @@ async function submitDraft() {
 }
 
 .connectors-offer .connectors-logo {
+    grid-row: auto;
     color: var(--md-primary);
 }
 

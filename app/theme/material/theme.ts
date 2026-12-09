@@ -32,10 +32,12 @@ const fieldSizes = { sm: fieldInset, md: fieldInset };
 // Shared M3 recipes, written once and reused by several Nuxt UI components.
 const outlinedField =
     'rounded-[var(--md-sys-shape-corner-extra-small)] border border-[color:var(--md-sys-color-outline)] bg-transparent text-[var(--md-sys-color-on-surface)] ring-0! hover:border-[color:var(--md-sys-color-on-surface)] focus:outline-none! focus-visible:outline-none! focus:border-[color:var(--md-sys-color-primary)] focus:shadow-[inset_0_0_0_1px_var(--md-sys-color-primary)] placeholder:text-[var(--md-sys-color-on-surface-variant)] transition-[border-color,box-shadow] duration-[var(--md-sys-motion-duration-short4)] ease-[var(--md-sys-motion-easing-standard)] max-lg:text-[16px]!';
+// The host's filled dialog field, drawn as the same outlined field used elsewhere.
+const modalField = 'bg-transparent! border-[color:var(--md-sys-color-outline)]!';
 const menuContainer =
     'rounded-[var(--md-sys-shape-corner-extra-small)] border-0 ring-0! bg-[var(--md-sys-color-surface-container)] text-[var(--md-sys-color-on-surface)] shadow-[var(--md-sys-elevation-level2)] py-2';
 const menuItem =
-    'min-h-12 px-3 rounded-none text-[length:var(--md-sys-typescale-label-large-size)] leading-[var(--md-sys-typescale-label-large-line-height)] tracking-[var(--md-sys-typescale-label-large-tracking)] font-[var(--md-sys-typescale-label-large-weight)] data-highlighted:before:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)] data-highlighted:before:rounded-none max-md:text-[16px]!';
+    'min-h-12 items-center px-3! rounded-none text-[length:var(--md-sys-typescale-label-large-size)] leading-[var(--md-sys-typescale-label-large-line-height)] tracking-[var(--md-sys-typescale-label-large-tracking)] font-[var(--md-sys-typescale-label-large-weight)] data-highlighted:before:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)] data-highlighted:before:rounded-none max-md:text-[16px]!';
 
 export default defineTheme({
     name: 'material',
@@ -385,6 +387,8 @@ export default defineTheme({
                     },
                     md: { base: 'h-[var(--app-control-height-medium,40px)] px-6! text-[length:var(--md-sys-typescale-label-large-size)] max-md:min-h-[40px]! max-md:text-[16px]!' },
                     lg: { base: 'h-[48px] px-6! text-[length:var(--md-sys-typescale-title-medium-size)]' },
+                    // Replaces the host's dialog size, so it restates the 40px height.
+                    modal: { base: 'h-10! min-h-10! px-5! py-0! text-sm! justify-center rounded-full' },
                     'sb-square': {
                         base: 'h-[40px] w-[40px] text-[24px] max-md:min-h-[40px]! max-md:min-w-[40px]!',
                         trailingIcon: 'shrink-0 h-6 w-6',
@@ -410,6 +414,11 @@ export default defineTheme({
                 },
             },
             compoundVariants: [
+                // Containerless buttons stay containerless when disabled.
+                {
+                    variant: ['ghost', 'link', 'outline', 'light', 'basic', 'subtle', 'popover'],
+                    class: 'disabled:bg-transparent! aria-disabled:bg-transparent!',
+                },
                 // Filled button.
                 {
                     color: 'primary',
@@ -483,6 +492,7 @@ export default defineTheme({
                 base: outlinedField,
             },
             variants: {
+                variant: { modal: modalField },
                 leading: { true: 'ps-11!' },
                 trailing: { true: 'pe-11!' },
                 size: {
@@ -611,7 +621,7 @@ export default defineTheme({
             slots: {
                 base: outlinedField,
             },
-            variants: { size: { sm: { base: 'px-4 py-3' }, md: { base: 'px-4 py-4' } } },
+            variants: { variant: { modal: modalField }, size: { sm: { base: 'px-4 py-3' }, md: { base: 'px-4 py-4' } } },
         },
         selectMenu: {
             slots: {

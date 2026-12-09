@@ -221,6 +221,15 @@ html[data-theme="material"] {
     .chat-scroll-to-bottom {
         border: 0 !important;
     }
+
+    /* The FAB is opaque and elevated; the shared pill halo would show around its corners. */
+    .chat-scroll-to-bottom-backdrop {
+        padding: 0;
+        border-radius: var(--md-sys-shape-corner-medium);
+        background: transparent;
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+    }
     /* M3 search bar / composer: full-height pill (extra-large on wrap). */
     --chat-composer-border-radius: var(--md-sys-shape-corner-extra-large);
     --m3-brand-accent: var(--md-sys-color-primary);
@@ -1014,6 +1023,54 @@ html[data-theme="material"] {
         font-weight: 400;
     }
 
+    /* A checkbox replaces the bullet instead of following it. */
+    .or3-prose .contains-task-list {
+        padding-inline-start: 4px;
+        list-style: none;
+    }
+
+    .or3-prose .task-list-item > input[type='checkbox'] {
+        margin-inline-end: 8px;
+        vertical-align: -2px;
+        accent-color: var(--md-sys-color-primary);
+    }
+
+    /* Inline message editing: an outlined field with the thread's code style. */
+    .message-editor-container {
+        border-radius: var(--md-sys-shape-corner-small);
+    }
+
+    .message-editor-container:focus-within {
+        outline-color: var(--md-sys-color-primary);
+    }
+
+    .message-editor-container .tiptap-editor pre {
+        margin-block: 8px;
+        padding: 12px 16px;
+        border: 1px solid var(--md-sys-color-outline-variant);
+        border-radius: var(--md-sys-shape-corner-medium);
+        background: var(--md-sys-color-surface-container-low);
+        font-size: var(--m3-text-code);
+        line-height: var(--m3-leading-code);
+    }
+
+    .cm-editor-actions {
+        margin-top: 16px;
+    }
+
+    /* Sidebar page headers: "Home" and "New document" fit one line at the default width. */
+    [class~='bg-[color:var(--md-primary)]/5'].theme-btn {
+        flex-shrink: 0;
+        white-space: nowrap;
+    }
+
+    #sidebar .uppercase {
+        font-size: var(--m3-text-caption);
+        font-weight: var(--m3-weight-medium);
+        letter-spacing: normal;
+        text-transform: none;
+    }
+
     .or3-prose [data-streamdown='table-wrapper'] {
         margin-block: 16px !important;
         border-radius: var(--md-sys-shape-corner-medium);
@@ -1050,7 +1107,8 @@ html[data-theme="material"] {
 
     .or3-prose [data-streamdown='code-block'] {
         margin-block: 16px;
-        border: 0;
+        /* Same outline as tables, so both read as one family of blocks. */
+        border: 1px solid var(--md-sys-color-outline-variant);
         border-radius: var(--md-sys-shape-corner-medium);
         background: var(--md-sys-color-surface-container-low);
         box-shadow: none;
@@ -2462,6 +2520,14 @@ html[data-theme='material'] {
             line-height: 24px;
         }
 
+        .or3-palette-option {
+            border-left-color: transparent;
+        }
+
+        .or3-palette-clear {
+            display: flex;
+        }
+
         .or3-palette-option-title {
             line-height: var(--m3-leading-body);
         }
@@ -2525,6 +2591,32 @@ html[data-theme='material'] {
         line-height: var(--m3-leading-caption);
     }
 
+    /* M3 menus run their state layer edge to edge; the surface owns the 8dp
+       block padding, so inner groups add none of their own. */
+    [data-slot='content'] > .or3-action-menu {
+        padding: 0;
+    }
+
+    [data-slot='content'].or3-action-menu [data-slot='group'],
+    [data-slot='content'] [data-slot='viewport'] > [data-slot='group'] {
+        padding-inline: 0;
+    }
+
+    [data-slot='content'] [data-slot='viewport'] > [data-slot='group'] {
+        border-color: var(--md-sys-color-outline-variant);
+    }
+
+    /* The settings panel paints its own surface, so its popover is only a frame. */
+    [data-slot='content']:has(> .chat-settings-popover) {
+        padding: 0;
+        border-radius: var(--md-border-radius-large);
+    }
+
+    /* Menu tone, so the panel separates from the page in dark mode too. */
+    [data-slot='content'] > .chat-settings-popover:not(.chat-settings-popover--sheet) {
+        background: var(--md-sys-color-surface-container);
+    }
+
     .chat-settings-title {
         font-size: var(--m3-text-message);
         font-weight: var(--m3-weight-strong);
@@ -2584,6 +2676,13 @@ html[data-theme='material'] .dashboard-page-frame .section-card [data-slot='body
 
 html[data-theme='material'] .dashboard-page-frame .section-card + .section-card {
     border-top: var(--md-border-width) solid var(--md-border-color) !important;
+}
+
+/* Sections that share a row have no section above them to be divided from. */
+@media (min-width: 1024px) {
+    html[data-theme='material'] .dashboard-page-frame [class~='lg:grid-cols-2'] > .section-card + .section-card {
+        border-top: 0 !important;
+    }
 }
 
 /*
@@ -2684,6 +2783,56 @@ html[data-theme='material'] {
         border-radius: var(--md-border-radius);
     }
 
+    .theme-studio-tab.active {
+        box-shadow: none;
+    }
+
+    /* Section and field labels follow the sentence-case caption voice. */
+    :is(.field-label, .background-list-label, .background-control-section h4) {
+        font-size: var(--m3-text-caption);
+        font-weight: var(--m3-weight-medium);
+        letter-spacing: normal;
+        line-height: var(--m3-leading-caption);
+        text-transform: none;
+    }
+
+    /* The container tone marks the selection; a side bar would bend around the corners. */
+    .background-layer-item.active {
+        box-shadow: none;
+    }
+
+    .dashboard-page-frame :is(input[type='range'], input[type='checkbox'], input[type='radio']) {
+        accent-color: var(--md-sys-color-primary);
+    }
+
+    #dashboard-theme-accessibility-section select {
+        min-height: 40px;
+        padding-inline: 12px;
+        border: 1px solid var(--md-sys-color-outline);
+        border-radius: var(--md-sys-shape-corner-extra-small);
+        background: transparent;
+    }
+
+    /* Pages start clear of the tonal header above them. */
+    .dashboard-shell .dashboard-page-frame {
+        padding-top: 20px;
+    }
+
+    .profile-effect-row {
+        align-items: center;
+    }
+
+    /* M3 off switch: an outline-coloured thumb, visible on the track in both modes. */
+    input:not(:checked) + .palette-toggle-track > .palette-toggle-thumb,
+    input:not(:checked) + .background-toggle-track > .background-toggle-thumb {
+        background: var(--md-sys-color-outline);
+    }
+
+    /* Activity fills the page without a frame; its filters keep the page margin. */
+    #dashboard-page-content [aria-label='Activity runs'] > header {
+        padding-inline: 32px;
+    }
+
     .theme-mode-option {
         font-size: var(--m3-text-body);
         font-weight: var(--m3-weight-medium);
@@ -2696,12 +2845,57 @@ html[data-theme='material'] {
         line-height: var(--m3-leading-caption);
     }
 
-    .theme-current-badge {
+    :is(.theme-current-badge, .saved-theme-badge) {
         padding: 2px 8px;
+        letter-spacing: normal;
+        text-transform: none;
         font-size: var(--m3-text-caption);
         font-weight: var(--m3-weight-medium);
         line-height: var(--m3-leading-caption);
     }
+}
+
+/*
+ * Theme pickers are M3 outlined cards that happen to be built on buttons: medium
+ * corners instead of the button pill, one state layer over the whole card, and
+ * the primary outline only on the selected card. Layered like the button
+ * recipe's `!important` padding.
+ */
+@layer utilities {
+    html[data-theme='material'] [class~='bg-[color:var(--md-primary)]/5'].theme-btn,
+    html[data-theme='material'] .theme-btn:has(+ [class~='bg-[color:var(--md-primary)]/5'].theme-btn) {
+        padding-inline: 12px !important;
+    }
+
+    html[data-theme='material'] .theme-option-btn {
+        padding: 12px 16px !important;
+        border-radius: var(--md-sys-shape-corner-medium) !important;
+        background: var(--md-sys-color-surface) !important;
+    }
+
+    html[data-theme='material'] .theme-option-btn:not(.active) {
+        border-color: var(--md-sys-color-outline-variant) !important;
+    }
+
+    html[data-theme='material'] .saved-theme-apply {
+        /* The card, not this button, anchors the state layer. */
+        position: static !important;
+        height: auto !important; /* a fixed button height squashes the card on phones */
+        padding: 12px 4px 12px 16px !important;
+        border-radius: var(--md-sys-shape-corner-medium) !important;
+    }
+}
+
+html[data-theme='material'] .saved-theme-card:not(.unavailable):hover {
+    background: var(--md-sys-color-surface);
+}
+
+html[data-theme='material'] .saved-theme-card:not(.active, .unavailable):hover {
+    border-color: var(--md-sys-color-outline-variant);
+}
+
+html[data-theme='material'] .saved-theme-card > .saved-theme-apply[data-slot='base']::after {
+    border-radius: calc(var(--md-sys-shape-corner-medium) - 1px);
 }
 
 /* Text fields in dialogs show focus as the M3 outlined field does: a 2dp primary edge.
@@ -2844,13 +3038,14 @@ html[data-theme='material'] .sb-welcome {
         position: relative;
         z-index: 1;
         order: -1;
-        margin-inline: 12px;
+        /* 56px toggle centred on the 64px rail, in line with the destinations. */
+        margin-inline: 4px;
     }
 
     html[data-theme='material'] #top-header[data-sidebar-state='expanded'] > div {
         position: relative;
         z-index: 1;
-        margin-left: 2px;
+        margin-left: 18px;
     }
 }
 
@@ -2870,7 +3065,7 @@ html[data-theme='material'] .sb-welcome {
         opacity: 1 !important;
     }
 
-    html[data-theme='material'] :is(.workspace-tab-wrap, .sidebar-scroll, .or3-palette, [data-slot='list'], .cm-action-group) :is(button, a[href], [role='button'], [role='tab']):focus-visible,
+    html[data-theme='material'] :is(.workspace-tab-wrap, .sidebar-scroll, .or3-palette, [data-slot='list'], .cm-action-group, .or3-action-menu) :is(button, a[href], [role='button'], [role='tab']):focus-visible,
     html[data-theme='material'] .unified-sb-item:has(> button:first-child:focus-visible),
     html[data-theme='material'] .project-root-toggle:has(> .project-label:focus-visible) {
         outline: calc(var(--app-focus-ring-width, 2px) + 1px) solid var(--md-sys-color-secondary) !important;
@@ -2969,8 +3164,12 @@ html[data-theme='material'] :is(
 
 /* Keep button content above its state layer. */
 html[data-theme='material'] [data-slot='base']:is(button, a) > * {
-    position: relative;
     z-index: 1;
+}
+
+/* Select triggers pin their leading and trailing icons with `absolute`. */
+html[data-theme='material'] [data-slot='base']:is(button, a) > :not([data-slot='leading'], [data-slot='trailing']) {
+    position: relative;
 }
 
 /*
@@ -3166,5 +3365,21 @@ html[data-theme='material'] #mobile-bottom-nav #mobile-nav-create .mobile-nav-cr
 @media (prefers-reduced-motion: reduce) {
     html[data-theme='material'] #mobile-bottom-nav .m3-nav-bar-item::before {
         transition: none;
+    }
+}
+
+/* Background actions are ordinary outlined buttons. Layered to beat their own `!important`. */
+@layer utilities {
+    html[data-theme='material'] .background-action-row > .background-action-button {
+        padding-inline: 16px !important;
+        border-radius: var(--md-sys-shape-corner-full) !important;
+    }
+
+    /* The document composer uses the chat composer's 24px glyphs. */
+    @media (min-width: 768px) {
+        html[data-theme='material'] .document-ai-composer :is(.attachment-button, .settings-button) .iconify {
+            width: 24px !important;
+            height: 24px !important;
+        }
     }
 }
