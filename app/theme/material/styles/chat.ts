@@ -12,16 +12,28 @@ export const chatOverrides = {
         class: 'flex items-center justify-center border-0',
     },
     'button#chat.scroll-to-bottom': {
-        trailing: true,
-        // Small FAB (surface variant): 40dp, 12dp corners, level 3.
+        // Small FAB (surface variant): 40dp, 12dp corners, level 3. Icon only: a
+        // `label` would still take up flex space and push the arrow off centre.
+        square: true,
         class: 'text-xs size-10 bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-primary)] hover:bg-[color-mix(in_srgb,var(--md-sys-color-primary)_8%,var(--md-sys-color-surface-container-high))] active:bg-[color-mix(in_srgb,var(--md-sys-color-primary)_10%,var(--md-sys-color-surface-container-high))] shadow-[var(--md-sys-elevation-level3)] hover:shadow-[var(--md-sys-elevation-level4)] rounded-[var(--md-sys-shape-corner-medium)]! p-2 flex items-center justify-center',
-        label: 'Scroll to bottom',
+        'aria-label': 'Scroll to bottom',
     },
     // Message actions: M3 standard icon buttons (on-surface-variant, full corners).
     // Disabled actions (retry/branch/edit while a reply streams) dim and take no hover
     // fill, so they read as unavailable rather than as filled buttons.
     'button.message': {
         class: 'flex items-center justify-center bg-transparent disabled:bg-transparent aria-disabled:bg-transparent disabled:hover:bg-transparent aria-disabled:hover:bg-transparent disabled:active:bg-transparent disabled:opacity-38 aria-disabled:opacity-38 text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--m3-state-hover)] active:bg-[var(--m3-state-pressed)] border-0 rounded-full',
+    },
+    // Inline edit actions: a text button beside a filled one.
+    'button#message.cancel-edit': {
+        variant: 'ghost',
+        color: 'primary',
+        class: 'px-4! text-[var(--md-sys-color-primary)]!',
+    },
+    'button#message.save-edit': {
+        variant: 'solid',
+        color: 'primary',
+        class: 'px-4! bg-[var(--md-sys-color-primary)]! text-[var(--md-sys-color-on-primary)]!',
     },
     'button#message.reasoning-toggle': {
         class: 'flex items-center justify-center bg-transparent text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--m3-state-hover)] active:bg-[var(--m3-state-pressed)] border-0 rounded-[var(--md-sys-shape-corner-small)]',

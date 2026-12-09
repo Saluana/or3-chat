@@ -412,6 +412,7 @@ const icons = reactive({
     outline: useIcon('editor.outline'),
     more: useIcon('editor.more'),
     close: useIcon('editor.close'),
+    download: useIcon('ui.download'),
     previous: useIcon('editor.previous'),
     next: useIcon('editor.next'),
     ai: useIcon('editor.ai'),
@@ -1715,7 +1716,7 @@ const toolbarOverflowItems = computed(() => {
                   }),
               ]
             : []),
-        [{ label: 'Download Markdown', icon: 'i-lucide-download', onSelect: () => void downloadMarkdown() }],
+        [{ label: 'Download Markdown', icon: icons.download, onSelect: () => void downloadMarkdown() }],
     ];
 });
 

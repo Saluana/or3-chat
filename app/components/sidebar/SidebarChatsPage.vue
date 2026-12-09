@@ -33,7 +33,7 @@
             type="thread"
             empty-message="No chats yet"
             empty-description="Kick things off by starting a new chat."
-            empty-icon="lucide:message-square"
+            :empty-icon="iconEmpty"
             cta-label="Start a new chat"
             @select="onSelect"
             @rename="onRename"
@@ -71,6 +71,7 @@ const emit = defineEmits<{
 
 const iconBack = useIcon('ui.chevron.left');
 const iconNewChat = useIcon('sidebar.new_chat');
+const iconEmpty = useIcon('sidebar.category.chats');
 // Themes restyle these through button#sidebar.chats-home / button#sidebar.chats-new-chat.
 const homeButtonOverrides = useThemeOverrides({ component: 'button', context: 'sidebar', identifier: 'sidebar.chats-home', isNuxtUI: true });
 const newChatButtonOverrides = useThemeOverrides({ component: 'button', context: 'sidebar', identifier: 'sidebar.chats-new-chat', isNuxtUI: true });

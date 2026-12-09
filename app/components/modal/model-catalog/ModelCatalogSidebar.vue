@@ -44,6 +44,8 @@ const hasMoreProviders = computed(
 
 const allIcon = useIcon('catalog.all');
 const starIcon = useIcon('catalog.star');
+const recentIcon = useIcon('ui.clock');
+const pinIcon = useIcon('ui.pin');
 const chevronDown = useIcon('ui.chevron.down');
 const chevronUp = useIcon('ui.chevron.up');
 
@@ -71,6 +73,7 @@ function toggleProvider(slug: string) {
         <button
             type="button"
             :class="navItemClass(scope === 'all' && !selectedProvider)"
+            :aria-pressed="scope === 'all' && !selectedProvider"
             @click="
                 emit('update:scope', 'all');
                 emit('selectProvider', null);
@@ -92,9 +95,11 @@ function toggleProvider(slug: string) {
         </button>
 
         <button type="button" :class="navItemClass(scope === 'recent')" :aria-pressed="scope === 'recent'" @click="emit('update:scope', 'recent')">
+            <UIcon :name="recentIcon" class="h-4 w-4 shrink-0" />
             <span>Recently used</span><span :class="countClass">{{ recentCount }}</span>
         </button>
         <button v-if="pinnedCount" type="button" :class="navItemClass(scope === 'pinned')" :aria-pressed="scope === 'pinned'" @click="emit('update:scope', 'pinned')">
+            <UIcon :name="pinIcon" class="h-4 w-4 shrink-0" />
             <span>Workspace picks</span><span :class="countClass">{{ pinnedCount }}</span>
         </button>
         <div

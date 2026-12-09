@@ -150,7 +150,7 @@
                                 :square="true"
                                 aria-label="More actions"
                                 title="More actions"
-                                icon="i-lucide-ellipsis"
+                                :icon="moreIcon"
                             />
                         </UTooltip>
                     </UDropdownMenu>
@@ -194,7 +194,7 @@
                             class="workspace-chrome-action"
                             :square="true"
                             aria-label="More actions"
-                            icon="i-lucide-ellipsis"
+                            :icon="moreIcon"
                         />
                     </template>
                 </WorkspaceChrome>
@@ -610,6 +610,8 @@ import type {
 } from '~/core/workspace-tabs/types';
 import { usePinnedItems } from '~/composables/sidebar/usePinnedItems';
 import type { PinKind } from '~/utils/sidebar/pins';
+
+const moreIcon = useIcon('ui.more');
 
 const legacyCompatClasses = {
     height: 'h-full',

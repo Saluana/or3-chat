@@ -6,7 +6,7 @@
         :description="'Recent deliveries from the last 72 hours'"
         :ui="{
             overlay: 'z-[60]',
-            content: 'z-[70]',
+            content: 'webhook-dialog z-[70]',
         }"
     >
         <template #default>

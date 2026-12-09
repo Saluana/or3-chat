@@ -115,6 +115,7 @@ const { refresh: refreshSession } = useSessionContext({ autoLoad: false });
 const backIcon = useIcon('ui.chevron.left');
 const projectIcon = useIcon('sidebar.folder');
 const newProjectIcon = useIcon('sidebar.new_folder');
+const newProjectButtonOverrides = useThemeOverrides({ component: 'button', context: 'sidebar', identifier: 'sidebar.projects-new-project', isNuxtUI: true });
 const chatIcon = useIcon('sidebar.chat');
 const or3Config = useOr3Config();
 const documentsEnabled = computed(() => or3Config.features.documents.enabled);
@@ -1062,6 +1063,7 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                 size="sm"
                 :icon="newProjectIcon"
                 class="bg-[color:var(--md-primary)]/5 text-[color:var(--md-primary)] hover:bg-[color:var(--md-primary)]/10 theme-btn"
+                v-bind="newProjectButtonOverrides"
                 @click="emit('new-project')"
                 >New project</UButton
             >

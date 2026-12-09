@@ -23,7 +23,7 @@
                 size="xs"
                 color="neutral"
                 variant="ghost"
-                icon="lucide:refresh-cw"
+                :icon="iconRefresh"
                 aria-label="Refresh activity"
                 class="shrink-0"
                 :loading="loading"
@@ -54,7 +54,7 @@
             v-else-if="!registry.listSources().length"
             class="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center"
         >
-            <UIcon name="lucide:unplug" class="size-8 text-[var(--md-on-surface-variant)]" />
+            <UIcon :name="iconSources" class="size-8 text-[var(--md-on-surface-variant)]" />
             <p class="text-sm font-medium text-[var(--md-on-surface)]">Activity sources disconnected</p>
             <p class="text-xs text-[var(--md-on-surface-variant)]">
                 Enable workflows or background processing to see activity.
@@ -65,7 +65,7 @@
             v-else-if="!runs.length"
             class="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center"
         >
-            <UIcon name="lucide:activity" class="size-8 text-[var(--md-on-surface-variant)]" />
+            <UIcon :name="iconActivity" class="size-8 text-[var(--md-on-surface-variant)]" />
             <p class="text-sm font-medium text-[var(--md-on-surface)]">No {{ filterLabel.toLowerCase() }} activity</p>
             <p class="text-xs text-[var(--md-on-surface-variant)]">
                 {{ filter === 'failed' ? 'Choose another filter to see completed or running work.' : 'New work will appear here automatically.' }}
@@ -119,6 +119,7 @@
 </template>
 
 <script setup lang="ts">
+import { useIcon } from '~/composables/useIcon';
 import { holdLeavingPosition, makeLeavingInert } from '~/utils/motion';
 import { activityStatusLabel } from "~/core/activity/display";
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
@@ -159,6 +160,9 @@ const filterOptions: Array<{ id: ActivityFilter; label: string }> = [
     { id: 'failed', label: 'Failed' },
     { id: 'completed', label: 'Completed' },
 ];
+const iconRefresh = useIcon('ui.refresh');
+const iconSources = useIcon('connectors.connector');
+const iconActivity = useIcon('sidebar.activity');
 const registry = getActivityRegistry();
 const filter = ref<ActivityFilter>('running');
 const runs = ref<ActivityRunSummary[]>([]);

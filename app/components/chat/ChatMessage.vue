@@ -502,7 +502,7 @@
                     >
                         <UButton
                             v-bind="pluginActionButtonProps"
-                            icon="i-lucide-bookmark-plus"
+                            :icon="saveMemoryIcon"
                             aria-label="Remember for this project"
                             @click="projectMessageContext?.startRemember()"
                         />
@@ -604,7 +604,7 @@
                     <UButton
                         v-bind="pluginActionButtonProps"
                         class="cm-version-arrow"
-                        icon="i-lucide-chevron-left"
+                        :icon="previousIcon"
                         aria-label="Previous answer version"
                         :disabled="props.revisionDisabled || !props.message.answerVersions.previousId"
                         @click="selectAnswerVersion(props.message.answerVersions.previousId)"
@@ -615,7 +615,7 @@
                     <UButton
                         v-bind="pluginActionButtonProps"
                         class="cm-version-arrow"
-                        icon="i-lucide-chevron-right"
+                        :icon="nextIcon"
                         aria-label="Next answer version"
                         :disabled="props.revisionDisabled || !props.message.answerVersions.nextId"
                         @click="selectAnswerVersion(props.message.answerVersions.nextId)"
@@ -758,6 +758,9 @@ const usageIcon = useIcon('chat.message.usage');
 const continueIcon = useIcon('chat.message.continue');
 const branchIcon = useIcon('chat.message.branch');
 const editIcon = useIcon('chat.message.edit');
+const saveMemoryIcon = useIcon('sidebar.project.memory');
+const previousIcon = useIcon('ui.chevron.left');
+const nextIcon = useIcon('ui.chevron.right');
 
 const copyButtonOverrides = useThemeOverrides({
     component: 'button',

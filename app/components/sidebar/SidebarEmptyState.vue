@@ -1,8 +1,8 @@
 <template>
-    <div class="w-full h-full flex items-center justify-center px-4 py-8">
+    <div class="sidebar-empty-state w-full h-full flex items-center justify-center px-4 py-8">
         <div class="w-full max-w-[380px] px-5 py-6 text-center">
             <div
-                class="mx-auto w-12 h-12 rounded-full bg-[color:var(--md-primary)]/12 text-[color:var(--md-primary)] flex items-center justify-center"
+                class="sidebar-empty-icon mx-auto w-12 h-12 rounded-full bg-[color:var(--md-primary)]/12 text-[color:var(--md-primary)] flex items-center justify-center"
             >
                 <UIcon :name="icon" class="w-6 h-6" />
             </div>

@@ -405,6 +405,8 @@ export default defineNuxtConfig({
             scan: {
                 globInclude: ['app/**/*.{vue,ts}', 'shared/workspace-templates/schema.ts'],
                 globExclude: ['node_modules', 'dist', '**/__tests__/**', '**/*.test.ts', '**/*.spec.ts', '.*'],
+                // Lucide names render as theme icons (app/theme/_shared/lucide-aliases.ts).
+                ignoreCollections: ['lucide'],
             },
             // The scan brings the bundle to ~205 KB uncompressed (default
             // limit 256 KB, which fails the build). Leave room for new icons.
@@ -414,8 +416,6 @@ export default defineNuxtConfig({
             // offline use; custom collections are already included above.
             // Every theme's icons.config.ts is discovered automatically.
             icons: clientBundleIconNames([
-                // Provider UI lives outside the app source scanned above.
-                ...(isSsrAuthEnabled ? ['lucide:log-in'] : []),
                 ...Object.values(DEFAULT_ICONS),
                 ...themeIconSources.tokenIcons,
             ], customIconCollections),

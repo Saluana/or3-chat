@@ -65,7 +65,9 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         if (!patch) return;
         const payload = (nuxtApp.payload ||= { data: {} } as any);
         payload.data = payload.data || {};
-        payload.data.__or3ThemeAppConfigPatch = cloneDeep(patch);
+        // The client derives its icon aliases from the icon registry payload.
+        const { icon: _icon, ...payloadPatch } = patch;
+        payload.data.__or3ThemeAppConfigPatch = cloneDeep(payloadPatch);
     };
 
     const applyEffectiveAppConfig = (

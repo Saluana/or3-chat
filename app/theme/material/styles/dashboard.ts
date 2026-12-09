@@ -39,19 +39,18 @@ export const dashboardStyles = selectorStyles({
     '.dashboard-page-scroll': {
         backgroundColor: 'var(--md-sys-color-surface) !important',
     },
-    // Plugin launchers: tonal (secondary-container) tiles with large corners.
+    // Plugin launchers: rows of one grouped list, on the same surface as the settings lists.
     '.dashboard-plugin-icon-button': {
         border: '0',
-        borderRadius: 'var(--md-sys-shape-corner-large) !important',
-        backgroundColor: 'var(--md-sys-color-secondary-container)',
-        color: 'var(--md-sys-color-on-secondary-container)',
+        backgroundColor: 'var(--md-sys-color-surface)',
+        color: 'var(--md-sys-color-on-surface)',
         transition: 'background-color var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard)',
     },
     '.dashboard-plugin-icon-button:hover': {
-        backgroundColor: 'color-mix(in srgb, var(--md-sys-color-on-secondary-container) 8%, var(--md-sys-color-secondary-container))',
+        backgroundColor: 'color-mix(in srgb, var(--md-sys-color-on-surface) 8%, var(--md-sys-color-surface))',
     },
     '.dashboard-plugin-icon-button:active': {
-        backgroundColor: 'color-mix(in srgb, var(--md-sys-color-on-secondary-container) 10%, var(--md-sys-color-secondary-container))',
+        backgroundColor: 'color-mix(in srgb, var(--md-sys-color-on-surface) 10%, var(--md-sys-color-surface))',
     },
     // M3 outlined card: surface, 1dp outline-variant, 12dp corners, level 0.
     '.section-card': {

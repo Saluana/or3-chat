@@ -63,6 +63,8 @@ Core components expose these hooks so a theme does not need name checks or
 | `--app-rail-width`, `--app-fab-*`, `--app-nav-*` | Current geometry | Rail, create button and phone navigation bar (`layout`) |
 | `button#sidebar.search-shortcut` | Compact key hint | The `Ctrl K` hint inside the sidebar search field |
 | `button#sidebar.chats-home`, `button#sidebar.chats-new-chat` | Ghost buttons | Home and New chat on the sidebar Chats page |
+| `button#sidebar.documents-home`, `button#sidebar.documents-new-document` | Ghost buttons | Home and New document on the sidebar Documents page |
+| `button#sidebar.projects-new-project` | Ghost button | New project on the sidebar Projects page |
 
 Override classes for plain elements (`useThemeOverrides({ isNuxtUI: false })`,
 such as the phone navigation bar) are merged with tailwind-merge, like Nuxt UI
@@ -380,7 +382,9 @@ Declare semantic tokens in your definition:
 export an `IconMap` from `icons.config.ts`; keep overrides in one place to avoid
 ambiguous maintenance. Adding a new semantic token requires a host source change.
 The default fullscreen controls use a locally bundled subset of [Material Symbols by Google](https://github.com/google/material-design-icons), licensed under [Apache 2.0](https://github.com/google/material-design-icons/blob/master/LICENSE). The `or3-material` subset is available to both server and static clients without replacing the wider Material Symbols collection.
-The collapsed sidebar Files button and Files tabs use `sidebar.page.files`; the retro theme overrides it with `pixelarticons:files`, Blank uses `blank-solar:documents-linear`, and the default is `i-lucide-files`.
+The collapsed sidebar Files button and Files tabs use `sidebar.page.files`; the retro theme overrides it with `pixelarticons:files`, Blank uses `blank-solar:documents-linear`, and the default is `pixelarticons:files`.
+
+Lucide names (`i-lucide-trash-2`, `lucide:trash-2`) are translated to the active theme's icon wherever they render, including plugin, workspace template and Nuxt UI icons. `app/theme/_shared/lucide-aliases.ts` maps each name to an icon token, so a theme restyles them through its normal token map; `glyph.*` tokens cover shapes without a more specific token. A Lucide name missing from the table renders as Lucide. A theme can override single names with `icon.aliases` in its `app.config.ts`.
 
 Project pin indicators and controls use `ui.pin`. Blank supplies a Solar Linear pin, Retro uses the default pixel pin, and Cyberpunk supplies a Carbon pin.
 

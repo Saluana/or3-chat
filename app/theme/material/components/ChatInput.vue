@@ -264,7 +264,6 @@ function forwardResize(payload: ResizePayload) {
     overflow: hidden;
     text-overflow: ellipsis;
     inset: auto;
-    margin-inline-start: -2px;
 }
 
 /* ── Standard icon buttons (attach / settings): 40dp, 24dp glyph ── */
@@ -517,8 +516,9 @@ function forwardResize(payload: ResizePayload) {
             gap: 0.5rem !important;
         }
 
+        /* Text starts on the attach icon's edge, clear of the 28dp corner. */
         :deep(.m3-chat-dropper .chat-input-editor-container) {
-            padding: 0 !important;
+            padding: 0 0.5rem !important;
         }
 
         :deep(.m3-chat-dropper .chat-input-bottom-controls) {

@@ -16,12 +16,12 @@ import { sidebarOverrides, sidebarCssSelectors } from './styles/sidebar';
 import { chatOverrides, chatCssSelectors } from './styles/chat';
 import { dashboardOverrides, dashboardStyles } from './styles/dashboard';
 import { documentsOverrides, documentsStyles } from './styles/documents';
-import { paletteOverrides, paletteCssSelectors } from './styles/palette';
+import { paletteOverrides } from './styles/palette';
 import { shellOverrides } from './styles/shell';
 
 // Carbon fields inset text by $spacing-05 (16px); icon slots move with it.
-const fieldInset = { base: 'px-4', leading: 'ps-4', trailing: 'pe-4' };
-const fieldSizes = { sm: fieldInset, md: fieldInset, lg: fieldInset };
+const fieldInset = { base: 'px-4', leading: 'ps-4', trailing: 'pe-4', leadingIcon: 'size-4', trailingIcon: 'size-4' };
+const fieldSizes = { sm: fieldInset, md: fieldInset, lg: fieldInset, xl: fieldInset };
 
 // Carbon focus: a 2px $focus border drawn inside the control (outline-offset -2px).
 // The theme-wide focus tokens below already default every control to this; the
@@ -30,20 +30,92 @@ const focusInset =
     'focus-visible:outline-2! focus-visible:outline-solid! focus-visible:outline-[color:var(--cds-focus,#0f62fe)]! focus-visible:-outline-offset-2!';
 
 // Carbon field anatomy: $field background, 1px $border-strong bottom rule, no radius.
+// $field is contextual: styles.css steps it up a layer inside `cds--layer-two`.
+// AppModal forms ask for the host's `modal` field variant; Carbon has one field style.
+const modalField = 'bg-[var(--cds-field)]! hover:bg-[var(--cds-field-hover)]! border-b-[color:var(--cds-border-strong)]! focus-visible:ring-0!';
 const carbonField = [
-    'rounded-none! border-0! border-b! border-solid! border-b-[color:var(--cds-border-strong-01,#8d8d8d)]!',
-    'bg-[var(--cds-field-01,#f4f4f4)]! hover:bg-[var(--cds-field-hover-01,#e8e8e8)]! text-[var(--cds-text-primary)]',
+    'rounded-none! border-0! border-b! border-solid! border-b-[color:var(--cds-border-strong)]!',
+    'bg-[var(--cds-field)]! hover:bg-[var(--cds-field-hover)]! text-[var(--cds-text-primary)]',
     'placeholder:text-[var(--cds-text-placeholder)] ring-0! shadow-none!',
     'focus:outline-2! focus:outline-solid! focus:outline-[color:var(--cds-focus,#0f62fe)]! focus:-outline-offset-2!',
     'focus-visible:outline-2! focus-visible:outline-solid! focus-visible:outline-[color:var(--cds-focus,#0f62fe)]! focus-visible:-outline-offset-2!',
+    // Invalid: 2px $support-error border until the field takes focus.
+    'not-focus:aria-invalid:outline-2! not-focus:aria-invalid:outline-solid! not-focus:aria-invalid:outline-[color:var(--cds-support-error)]! not-focus:aria-invalid:-outline-offset-2!',
+    // Disabled: the fill stays, the rule goes, text drops to $text-disabled.
+    'disabled:opacity-100! disabled:border-b-transparent! disabled:text-[color:var(--cds-text-disabled)]! disabled:placeholder:text-[color:var(--cds-text-disabled)]! disabled:hover:bg-[var(--cds-field)]!',
     'transition-[background-color,outline] duration-[var(--cds-duration-fast-01,70ms)] ease-[var(--cds-easing-standard-productive)]',
     'text-[14px] tracking-[0.16px] max-lg:text-[16px]!',
 ].join(' ');
+// Carbon's invalid glyph: 16px $support-error at the field's end.
+const invalidGlyph =
+    'aria-invalid:bg-(image:--cds-invalid-glyph) aria-invalid:bg-no-repeat aria-invalid:bg-[length:16px_16px]';
 
 const carbonMenu =
-    'rounded-none! ring-0! border-0! bg-[var(--cds-layer-01)] text-[var(--cds-text-primary)] shadow-[0_2px_6px_rgba(0,0,0,0.3)] p-0!';
+    'cds--layer-two rounded-none! ring-0! border-0! bg-[var(--cds-layer-01)] text-[var(--cds-text-primary)] shadow-[0_2px_6px_var(--cds-shadow)] p-0!';
 const carbonMenuItem =
-    'rounded-none! min-h-[40px] px-4! text-[14px] tracking-[0.16px] text-[var(--cds-text-secondary)] data-highlighted:text-[var(--cds-text-primary)] data-highlighted:before:bg-[var(--cds-layer-hover-01)] data-highlighted:before:rounded-none! max-md:min-h-[48px]! max-md:text-[16px]!';
+    'rounded-none! min-h-[40px] items-center px-4! text-[14px] leading-[18px] tracking-[0.16px] text-[var(--cds-text-secondary)] before:inset-0! before:rounded-none! data-highlighted:text-[var(--cds-text-primary)] data-highlighted:before:bg-[var(--cds-layer-hover-01)]! data-disabled:opacity-100! data-disabled:text-[color:var(--cds-text-disabled)]! max-md:min-h-[48px]! max-md:text-[16px]!';
+// Carbon danger menu item: plain until highlighted, then filled $button-danger-primary.
+const carbonDangerItem = [{
+    color: 'error' as const,
+    active: false,
+    class: {
+        item: 'text-[color:var(--cds-text-secondary)] data-highlighted:text-[color:var(--cds-text-on-color)]! data-highlighted:before:bg-[var(--cds-button-danger-primary)]!',
+        itemLeadingIcon: 'text-[color:var(--cds-icon-secondary)] group-data-highlighted:text-[color:var(--cds-icon-on-color)]',
+    },
+}];
+// Carbon dropdown options: $layer-selected on the chosen row, and the list
+// opens flush with its field (Nuxt UI offsets it by 8px).
+const carbonListbox = `${carbonMenu} data-[side=bottom]:-mt-2 data-[side=top]:-mb-2`;
+const carbonOption = `${carbonMenuItem} data-[state=checked]:text-[var(--cds-text-primary)] data-[state=checked]:before:bg-[var(--cds-layer-selected-01)]`;
+
+// Carbon tags are tinted pairs; every filled variant maps onto them.
+const tagFill = {
+    primary: 'bg-[var(--cds-tag-background-blue)] text-[color:var(--cds-tag-color-blue)]',
+    info: 'bg-[var(--cds-tag-background-blue)] text-[color:var(--cds-tag-color-blue)]',
+    secondary: 'bg-[var(--cds-tag-background-gray)] text-[color:var(--cds-tag-color-gray)]',
+    neutral: 'bg-[var(--cds-tag-background-gray)] text-[color:var(--cds-tag-color-gray)]',
+    success: 'bg-[var(--cds-tag-background-green)] text-[color:var(--cds-tag-color-green)]',
+    warning: 'bg-[var(--cds-tag-background-yellow)] text-[color:var(--cds-tag-color-yellow)]',
+    error: 'bg-[var(--cds-tag-background-red)] text-[color:var(--cds-tag-color-red)]',
+} as const;
+
+// Carbon inline notification (low contrast): tinted background, 3px status rule,
+// $text-primary copy; only the icon and the edges carry the status color.
+const notificationInfo = {
+    root: 'bg-[var(--cds-notification-background-info)] border-s-[color:var(--cds-support-info)] ring-[color:color-mix(in_srgb,var(--cds-support-info)_30%,transparent)]',
+    icon: 'text-[color:var(--cds-support-info)]',
+};
+const notificationNeutral = {
+    root: 'bg-[var(--cds-layer)] border-s-[color:var(--cds-border-strong)] ring-[color:var(--cds-border-subtle)]',
+    icon: 'text-[color:var(--cds-icon-primary)]',
+};
+const notification = {
+    primary: notificationInfo,
+    info: notificationInfo,
+    secondary: notificationNeutral,
+    neutral: notificationNeutral,
+    success: {
+        root: 'bg-[var(--cds-notification-background-success)] border-s-[color:var(--cds-support-success)] ring-[color:color-mix(in_srgb,var(--cds-support-success)_30%,transparent)]',
+        icon: 'text-[color:var(--cds-support-success)]',
+    },
+    warning: {
+        root: 'bg-[var(--cds-notification-background-warning)] border-s-[color:var(--cds-support-warning)] ring-[color:color-mix(in_srgb,var(--cds-support-warning)_50%,transparent)]',
+        icon: 'text-[color:var(--cds-support-warning)]',
+    },
+    error: {
+        root: 'bg-[var(--cds-notification-background-error)] border-s-[color:var(--cds-support-error)] ring-[color:color-mix(in_srgb,var(--cds-support-error)_30%,transparent)]',
+        icon: 'text-[color:var(--cds-support-error)]',
+    },
+} as const;
+const statusColors = ['primary', 'secondary', 'success', 'info', 'warning', 'error', 'neutral'] as const;
+
+// Carbon modal and side-panel anatomy. styles.css finishes the `cds--modal-*`
+// slots, because the shared AppModal shell sets its geometry with `!important`.
+const carbonModalHeader =
+    'cds--modal-header relative flex shrink-0 items-start justify-between gap-4 ps-4 pe-0 pt-4 pb-2 sm:ps-4 sm:pe-0 min-h-[48px] bg-transparent text-[var(--cds-text-primary)] border-0';
+const carbonModalTitle = 'cds--modal-title text-[var(--cds-text-primary)] font-normal text-[20px]! leading-[28px] tracking-normal';
+const carbonModalDescription = 'text-[14px] leading-[20px] tracking-[0.16px] text-[var(--cds-text-secondary)]';
+const carbonModalClose = `cds--modal-close relative! top-auto! end-auto! -mt-4 ms-auto flex items-center justify-center leading-none size-[48px] p-0 rounded-none! bg-transparent! hover:bg-[var(--cds-layer-hover-01)]! text-[var(--cds-icon-primary)]! ${focusInset}`;
 
 export default defineTheme({
     name: 'carbon',
@@ -209,6 +281,8 @@ export default defineTheme({
         infoHover: '#d0e2ff',
         infoActive: '#a6c8ff',
         onInfo: '#161616',
+        // Menus and dialogs are $layer-01 in both modes.
+        menuSurface: 'var(--md-surface-container-low)',
         // $overlay: the modal scrim.
         dialogBackdrop: 'rgba(22, 22, 22, 0.5)',
 
@@ -334,7 +408,6 @@ export default defineTheme({
         ...chatCssSelectors,
         ...dashboardStyles,
         ...documentsStyles,
-        ...paletteCssSelectors,
         '#top-nav .theme-btn': {
             style: {
                 border: 'none !important',
@@ -365,18 +438,37 @@ export default defineTheme({
             },
         },
         // Carbon modal: $layer-01 container, 0 radius, heading-03 title,
-        // 48px close button flush top-right, $overlay scrim.
+        // 48px close button flush top-right, full-bleed footer, $overlay scrim.
+        // Nuxt UI sets the scrim, ring and shadow in variants, which beat slots.
         modal: {
             slots: {
-                overlay: 'fixed inset-0 bg-[var(--cds-overlay,rgba(22,22,22,0.5))]',
+                overlay: 'fixed inset-0',
                 content:
-                    'border-0 rounded-none! ring-0 fixed divide-y-0 flex flex-col focus:outline-none shadow-none overflow-hidden bg-[var(--cds-layer-01,#f4f4f4)]',
-                body: 'px-4 pt-2 pb-8',
-                header: 'relative flex shrink-0 items-start justify-between gap-4 ps-4 pe-0 pt-4 pb-2 min-h-[48px] bg-[var(--cds-layer-01,#f4f4f4)] text-[var(--cds-text-primary)] border-0',
-                title: 'text-[var(--cds-text-primary)] font-normal text-[20px]! leading-[28px] tracking-normal',
-                description: 'text-[14px] leading-[20px] tracking-[0.16px] text-[var(--cds-text-secondary)]',
-                close: `relative! top-auto! end-auto! -mt-4 flex items-center justify-center leading-none size-[48px] p-0 rounded-none! bg-transparent! hover:bg-[var(--cds-layer-hover-01)]! text-[var(--cds-icon-primary)]! ${focusInset}`,
-                footer: 'p-0 gap-0',
+                    'cds--layer-two border-0 divide-y-0 flex flex-col focus:outline-none bg-[var(--cds-layer-01,#f4f4f4)]',
+                body: 'px-4 pt-2 pb-8 sm:px-4 sm:pt-2 sm:pb-8',
+                header: carbonModalHeader,
+                title: carbonModalTitle,
+                description: carbonModalDescription,
+                close: carbonModalClose,
+                footer: 'cds--modal-footer p-0 sm:px-0 gap-0',
+            },
+            variants: {
+                overlay: { true: { overlay: 'bg-[var(--cds-overlay)]' } },
+                fullscreen: { false: { content: 'rounded-none shadow-none ring-0' } },
+            },
+        },
+        // Carbon side panel: the modal's anatomy, docked to an edge.
+        slideover: {
+            slots: {
+                overlay: 'fixed inset-0 bg-[var(--cds-overlay)]',
+                content:
+                    'cds--layer-two border-0 divide-y-0 rounded-none! ring-0 sm:ring-0 shadow-none sm:shadow-none bg-[var(--cds-layer-01)]',
+                header: carbonModalHeader,
+                title: carbonModalTitle,
+                description: carbonModalDescription,
+                close: carbonModalClose,
+                body: 'px-4 pt-2 pb-8 sm:px-4 sm:pt-2 sm:pb-8',
+                footer: 'cds--modal-footer p-0 sm:px-0 gap-0',
             },
         },
         // Carbon button: square, left-aligned label, body-compact-01 type,
@@ -407,7 +499,8 @@ export default defineTheme({
                     // Carbon tertiary: 1px $button-tertiary border; fills on hover.
                     outline:
                         'border border-solid border-[color:var(--cds-button-tertiary)] text-[var(--cds-button-tertiary)] bg-transparent ring-0! hover:bg-[var(--cds-button-tertiary-hover)]! hover:text-[var(--cds-text-inverse)]! active:bg-[var(--cds-button-tertiary-active)]! disabled:bg-transparent! disabled:border-[color:var(--cds-button-disabled)]! disabled:text-[var(--cds-text-disabled)]!',
-                    soft: 'border-0 bg-[var(--cds-layer-01)] hover:bg-[var(--cds-layer-hover-01)]! active:bg-[var(--cds-layer-active-01)]! text-[var(--cds-text-primary)]',
+                    // No Carbon counterpart: a quiet fill one layer above its surface.
+                    soft: 'border-0 bg-[var(--cds-layer)] hover:bg-[var(--cds-layer-hover)]! active:bg-[var(--cds-layer-active-01)]! text-[var(--cds-text-primary)]',
                 },
                 color: {
                     primary: 'text-[color:var(--md-on-primary)]',
@@ -424,9 +517,13 @@ export default defineTheme({
                         leadingIcon: 'shrink-0 size-4',
                         trailingIcon: 'shrink-0 size-4',
                     },
-                    md: { base: 'h-[40px] px-[15px]! gap-2 text-[14px] max-md:min-h-[40px]! max-md:text-[16px]!' },
-                    lg: { base: 'h-[48px] px-[15px]! gap-2 text-[14px]' },
-                    xl: { base: 'h-[64px] px-[15px]! gap-2 text-[14px] items-start pt-[14px]!' },
+                    md: { base: 'h-[40px] px-[15px]! gap-2 text-[14px] max-md:min-h-[40px]! max-md:text-[16px]!', leadingIcon: 'size-4', trailingIcon: 'size-4' },
+                    lg: { base: 'h-[48px] px-[15px]! gap-2 text-[14px]', leadingIcon: 'size-4', trailingIcon: 'size-4' },
+                    xl: { base: 'h-[64px] px-[15px]! gap-2 text-[14px] items-start pt-[14px]!', leadingIcon: 'size-4', trailingIcon: 'size-4' },
+                    // Host sizes for tool panes, touch rows and dialog footers, on Carbon's 40/48 steps.
+                    workspace: { base: 'h-[40px]! min-h-[40px]! gap-2 px-[15px]! py-0! text-[14px]! leading-[18px]!', leadingIcon: 'size-4!', trailingIcon: 'size-4!' },
+                    touch: { base: 'min-h-[48px]! px-[15px]! py-0! text-[14px]' },
+                    modal: { base: 'h-[40px]! min-h-[40px]! px-[15px]! py-0! text-[14px]! rounded-none' },
                     'sb-square': {
                         base: 'h-[40px] w-[40px] text-[16px] max-md:min-h-[40px]! max-md:min-w-[40px]!',
                         trailingIcon: 'shrink-0 size-4',
@@ -442,6 +539,8 @@ export default defineTheme({
                     true: 'px-0! aspect-square! justify-center text-center',
                     false: '',
                 },
+                // Full-width buttons keep the label on the leading edge, icon trailing.
+                block: { true: { base: 'w-full justify-start', trailingIcon: 'ms-auto' } },
                 fieldGroup: {
                     horizontal: 'rounded-none!',
                     vertical: 'rounded-none!',
@@ -459,31 +558,52 @@ export default defineTheme({
                 { color: 'error', variant: 'ghost', class: 'text-[var(--cds-button-danger-secondary)] hover:bg-[var(--cds-button-danger-hover)]! hover:text-[var(--cds-text-on-color)]!' },
                 // Neutral outline maps to Carbon's tertiary in the text color.
                 { color: 'neutral', variant: 'outline', class: 'border-[color:var(--cds-border-strong-01)] text-[var(--cds-text-primary)] hover:bg-[var(--cds-background-hover)]! hover:text-[var(--cds-text-primary)]! active:bg-[var(--cds-background-active)]!' },
+                // Roles Carbon has no button for keep one legible treatment each.
+                { color: 'secondary', variant: 'outline', class: 'border-[color:var(--cds-border-strong-01)] text-[var(--cds-text-primary)] hover:bg-[var(--cds-background-hover)]! hover:text-[var(--cds-text-primary)]! active:bg-[var(--cds-background-active)]!' },
+                { color: 'success', variant: 'outline', class: 'border-success text-success hover:bg-[var(--cds-background-hover)]! hover:text-success! active:bg-[var(--cds-background-active)]!' },
+                { color: 'warning', variant: 'outline', class: 'border-warning text-warning hover:bg-[var(--cds-background-hover)]! hover:text-warning! active:bg-[var(--cds-background-active)]!' },
+                // `info` is the host's quiet fill (see themes/api-reference.md), so its text is $text-primary.
+                { color: 'info', variant: 'solid', class: 'bg-[var(--md-info)] hover:bg-[var(--md-info-hover)] active:bg-[var(--md-info-active)] text-[color:var(--cds-text-primary)]' },
+                { color: 'info', variant: ['soft', 'subtle', 'ghost', 'link'], class: 'text-[color:var(--cds-link-primary)]' },
+                { color: ['primary', 'info'], variant: 'outline', class: 'text-[color:var(--cds-button-tertiary)]' },
+                { color: 'primary', variant: 'subtle', class: 'text-[color:var(--cds-link-primary)]' },
+                { color: 'secondary', variant: ['soft', 'subtle', 'ghost', 'link'], class: 'text-[color:var(--cds-text-primary)]' },
+                { color: ['success', 'warning'], variant: 'solid', class: 'text-[color:var(--cds-text-inverse)]' },
+                { color: 'primary', variant: 'soft', class: 'bg-[var(--cds-layer)] text-[color:var(--cds-link-primary)]' },
+                { color: 'neutral', variant: 'soft', class: 'bg-[var(--cds-layer)] text-[color:var(--cds-text-primary)]' },
+                { color: 'secondary', variant: 'soft', class: 'bg-[var(--cds-layer)]' },
+                { color: 'error', variant: 'soft', class: 'bg-[var(--cds-layer)] text-[color:var(--cds-button-danger-secondary)] hover:bg-[var(--cds-button-danger-hover)]! hover:text-[var(--cds-text-on-color)]! active:bg-[var(--cds-button-danger-active)]!' },
+                { color: ['primary', 'neutral'], variant: 'link', class: 'text-[color:var(--cds-link-primary)] hover:text-[color:var(--cds-link-primary-hover)] hover:underline' },
                 { color: 'error', variant: 'outline', class: 'border-[color:var(--cds-button-danger-secondary)] text-[var(--cds-button-danger-secondary)] hover:bg-[var(--cds-button-danger-hover)]! hover:text-[var(--cds-text-on-color)]!' },
             ],
         },
         input: {
             slots: {
-                base: carbonField,
+                base: `${carbonField} ${invalidGlyph} aria-invalid:bg-[position:right_16px_center] aria-invalid:pe-10!`,
                 leadingIcon: 'size-4 text-[var(--cds-icon-secondary)]',
                 trailingIcon: 'size-4 text-[var(--cds-icon-secondary)]',
             },
             variants: {
+                variant: { modal: modalField },
                 leading: { true: 'ps-11!' },
-                trailing: { true: 'pe-11!' },
+                trailing: { true: 'pe-11! aria-invalid:bg-none' },
                 size: {
+                    xs: { base: 'h-[24px] px-2! text-[12px] max-md:min-h-[40px]! max-md:text-[16px]!' },
                     sm: { base: 'h-[32px] px-4! text-[14px] max-md:min-h-[40px]! max-md:text-[16px]!', leading: 'ps-4', trailing: 'pe-4' },
-                    md: { base: 'h-[40px] px-4! text-[14px] max-md:min-h-[40px]! max-md:text-[16px]!', leading: 'ps-4', trailing: 'pe-4' },
-                    lg: { base: 'h-[48px] px-4! text-[14px]', leading: 'ps-4', trailing: 'pe-4' },
+                    md: { base: 'h-[40px] px-4! text-[14px] max-md:min-h-[40px]! max-md:text-[16px]!', leading: 'ps-4', trailing: 'pe-4', leadingIcon: 'size-4', trailingIcon: 'size-4' },
+                    lg: { base: 'h-[48px] px-4! text-[14px]', leading: 'ps-4', trailing: 'pe-4', leadingIcon: 'size-4', trailingIcon: 'size-4' },
+                    xl: { base: 'h-[48px] px-4! text-[14px]', leading: 'ps-4', trailing: 'pe-4', leadingIcon: 'size-4', trailingIcon: 'size-4' },
+                    workspace: { base: 'h-[40px]! min-h-[40px]! px-4! text-[14px]! max-md:text-[16px]!', leading: 'ps-4!', trailing: 'pe-4!', leadingIcon: 'size-4!' },
                 },
             },
         },
         select: {
             slots: {
                 base: `min-h-[40px] ${carbonField} max-md:min-h-[40px]!`,
-                content: carbonMenu,
-                item: carbonMenuItem,
-                trailingIcon: 'size-4 text-[var(--cds-icon-primary)]',
+                content: carbonListbox,
+                group: 'p-0',
+                item: carbonOption,
+                trailingIcon: 'size-4 text-[var(--cds-icon-primary)] group-disabled:text-[var(--cds-icon-disabled)]',
             },
             variants: { size: fieldSizes },
         },
@@ -510,24 +630,34 @@ export default defineTheme({
                     link: {
                         list: 'rounded-none! bg-transparent border-b-2! border-[var(--cds-border-subtle-01)]!',
                         indicator: 'rounded-none! shadow-none! h-[2px]! bg-[var(--cds-border-interactive)]! -bottom-[2px]!',
-                        trigger: 'rounded-none! h-[40px] px-4',
+                        trigger: 'rounded-none! h-[40px] px-4! font-normal text-[color:var(--cds-text-secondary)]! hover:text-[color:var(--cds-text-primary)]! data-[state=active]:text-[color:var(--cds-text-primary)]! data-[state=active]:font-semibold data-disabled:text-[color:var(--cds-text-disabled)]! hover:data-[state=inactive]:not-disabled:shadow-[0_2px_0_var(--cds-border-strong-01)]',
                     },
                 },
             },
         },
-        // Carbon tile: $layer-01, square, flat.
+        // Carbon tile: one layer above its surface, square, flat, undivided.
         card: {
             slots: {
-                root: 'rounded-none! border-0 bg-[var(--cds-layer-01)] ring-0! shadow-none!',
-                header: 'p-4!',
-                body: 'p-4!',
-                footer: 'p-4!',
+                root: 'rounded-none! border-0 ring-0! shadow-none!',
+                // The tile is $layer; what sits inside it is one layer further up.
+                header: 'cds--layer-two p-4!',
+                title: 'text-[14px] leading-[18px] font-semibold tracking-[0.16px]',
+                body: 'cds--layer-two p-4!',
+                footer: 'cds--layer-two p-4!',
+            },
+            variants: {
+                variant: {
+                    outline: { root: 'bg-[var(--cds-layer)] divide-y-0' },
+                    soft: { root: 'bg-[var(--cds-layer)] divide-y-0' },
+                    subtle: { root: 'bg-[var(--cds-layer)] divide-y-0' },
+                },
             },
         },
         formField: {
             slots: {
                 base: 'flex flex-col',
                 // Carbon label-01: 12/16, 0.32px tracking, $text-secondary, 8px above the field.
+                hint: 'text-[12px] leading-4 tracking-[0.32px] text-[var(--cds-text-helper)]',
                 label: 'text-[12px] leading-4 tracking-[0.32px] font-normal text-[var(--cds-text-secondary)] mb-1 px-0 max-md:text-[14px]!',
                 // Carbon helper-text-01: $text-helper.
                 help: 'mt-1 text-[12px] leading-4 tracking-[0.32px] text-[var(--cds-text-helper)] px-0! max-md:text-[13px]!',
@@ -539,30 +669,53 @@ export default defineTheme({
             base: 'relative',
             variants: {
                 orientation: {
-                    horizontal: 'inline-flex gap-px',
+                    horizontal: 'inline-flex items-center space-x-0 gap-px',
                     vertical: 'flex flex-col gap-px',
                 },
             },
         },
-        // Carbon toast notification: $layer-01 (low contrast), 3px status rule.
+        alert: {
+            slots: {
+                root: 'rounded-none border-0 border-s-[3px] border-solid ring-1 ring-inset min-h-[48px] py-[14px] ps-[13px] pe-4 gap-4 text-[color:var(--cds-text-primary)]',
+                title: 'text-[14px] leading-[18px] font-semibold tracking-[0.16px]',
+                description: 'text-[14px] leading-[18px] tracking-[0.16px] opacity-100',
+                icon: 'size-5',
+                close: `size-[48px] -my-[14px] -me-4 flex items-center justify-center rounded-none! text-[color:var(--cds-icon-primary)]! hover:bg-[var(--cds-background-hover)]! ${focusInset}`,
+            },
+            compoundVariants: statusColors.map((color) => ({
+                color,
+                variant: ['solid', 'outline', 'soft', 'subtle'],
+                class: {
+                    root: `ring-1 ring-inset text-[color:var(--cds-text-primary)] ${notification[color].root}`,
+                    icon: notification[color].icon,
+                },
+            })),
+        },
+        // Carbon toast notification: the same anatomy, floating. styles.css draws
+        // the 20px status icon (`cds--toast`) when the caller passes none.
         toast: {
             slots: {
-                root: 'border-0 border-s-[3px] border-[var(--cds-border-interactive)] rounded-none! shadow-[0_2px_6px_rgba(0,0,0,0.2)] bg-[var(--cds-notification-background-info)] ring-0!',
+                root: 'cds--toast border-0 border-s-[3px] border-solid rounded-none! ring-1 ring-inset shadow-[0_2px_6px_var(--cds-shadow)] ps-[13px] gap-4',
                 title: 'text-[14px] leading-[18px] font-semibold tracking-[0.16px] text-[var(--cds-text-primary)]',
                 description: 'text-[14px] leading-[18px] tracking-[0.16px] text-[var(--cds-text-primary)]',
-                close: 'inline-flex items-center justify-center leading-none h-[48px] w-[48px] -my-2 -me-2 p-0 rounded-none! max-md:min-h-[48px]! max-md:min-w-[48px]!',
-                progress: 'h-0.5 rounded-none',
+                close: `inline-flex items-center justify-center leading-none h-[48px] w-[48px] -mt-4 -me-4 p-0 rounded-none! text-[color:var(--cds-icon-primary)]! hover:bg-[var(--cds-background-hover)]! max-md:min-h-[48px]! max-md:min-w-[48px]! ${focusInset}`,
+                // Carbon actionable toast: small tertiary buttons.
+                actions: '[&>button:not([data-slot=close])]:h-8! [&>button:not([data-slot=close])]:px-[15px]! [&>button:not([data-slot=close])]:text-[14px]! [&>button:not([data-slot=close])]:bg-transparent! [&>button:not([data-slot=close])]:border! [&>button:not([data-slot=close])]:border-[color:var(--cds-button-tertiary)]! [&>button:not([data-slot=close])]:text-[color:var(--cds-button-tertiary)]! [&>button:not([data-slot=close])]:hover:bg-[var(--cds-button-tertiary-hover)]! [&>button:not([data-slot=close])]:hover:text-[color:var(--cds-text-inverse)]!',
+                // Carbon toasts carry no countdown bar.
+                progress: 'hidden',
             },
             variants: {
-                color: {
-                    success: { root: 'border-[var(--cds-support-success)] bg-[var(--cds-notification-background-success)]', icon: 'text-[var(--cds-support-success)]' },
-                    error: { root: 'border-[var(--cds-support-error)] bg-[var(--cds-notification-background-error)]', icon: 'text-[var(--cds-support-error)]' },
-                    warning: { root: 'border-[var(--cds-support-warning)] bg-[var(--cds-notification-background-warning)]', icon: 'text-[var(--cds-support-warning)]' },
-                    info: { root: 'border-[var(--cds-support-info)] bg-[var(--cds-notification-background-info)]', icon: 'text-[var(--cds-support-info)]' },
-                    primary: { root: 'border-[var(--cds-support-info)]', icon: 'text-[var(--cds-support-info)]' },
-                    neutral: { root: 'border-[var(--cds-border-strong-01)] bg-[var(--cds-layer-01)]', icon: 'text-[var(--cds-icon-primary)]' },
-                },
+                color: Object.fromEntries(statusColors.map((color) => [color, {
+                    ...notification[color],
+                    root: `cds--toast-${color} ${notification[color].root}`,
+                }])),
             },
+        },
+        toaster: {
+            compoundVariants: [
+                // Toasts open below the 48px UI-shell header, not over its actions.
+                { position: ['top-left', 'top-center', 'top-right'], class: { viewport: 'top-16' } },
+            ],
         },
         // Carbon popover/overflow menu: $layer-01, single drop shadow, square.
         popover: {
@@ -573,18 +726,24 @@ export default defineTheme({
         dropdownMenu: {
             slots: {
                 content: carbonMenu,
+                group: 'p-0',
                 item: carbonMenuItem,
                 separator: 'bg-[var(--cds-border-subtle-01)] my-0 mx-0',
                 label: 'px-4 py-2 text-[12px] tracking-[0.32px] text-[var(--cds-text-secondary)] font-normal',
-                itemLeadingIcon: 'size-4',
+                itemLeadingIcon: 'size-4 group-data-disabled:text-[color:var(--cds-icon-disabled)]',
             },
+            compoundVariants: carbonDangerItem,
         },
         contextMenu: {
             slots: {
                 content: carbonMenu,
+                group: 'p-0',
                 item: carbonMenuItem,
                 separator: 'bg-[var(--cds-border-subtle-01)] my-0 mx-0',
+                label: 'px-4 py-2 text-[12px] tracking-[0.32px] text-[var(--cds-text-secondary)] font-normal',
+                itemLeadingIcon: 'size-4 group-data-disabled:text-[color:var(--cds-icon-disabled)]',
             },
+            compoundVariants: carbonDangerItem,
         },
         // Carbon toggle: 48x24 pill track, $toggle-off / $support-success,
         // 18px $icon-on-color handle, fast-01 productive transition.
@@ -595,7 +754,7 @@ export default defineTheme({
                     'inline-flex items-center shrink-0 rounded-full border-0 data-[state=unchecked]:bg-[var(--cds-toggle-off)]! data-[state=checked]:bg-[var(--cds-support-success)]!',
                     'focus-visible:outline-none focus-visible:shadow-[0_0_0_1px_var(--cds-focus-inset),0_0_0_3px_var(--cds-focus)]',
                     'transition-[background-color] duration-[var(--cds-duration-fast-01,70ms)] ease-[var(--cds-easing-standard-productive)]',
-                    'disabled:bg-[var(--cds-border-disabled)]!',
+                    'disabled:opacity-100! disabled:data-[state=checked]:bg-[var(--cds-button-disabled)]! disabled:data-[state=unchecked]:bg-[var(--cds-button-disabled)]!',
                 ],
                 container: 'flex items-center',
                 thumb: 'group pointer-events-none rounded-full bg-[var(--cds-icon-on-color,#ffffff)]! shadow-none ring-0 transition-transform duration-[var(--cds-duration-fast-01,70ms)] ease-[var(--cds-easing-standard-productive)] data-[state=unchecked]:translate-x-[3px] flex items-center justify-center',
@@ -626,46 +785,96 @@ export default defineTheme({
                         thumb: 'size-[18px] data-[state=checked]:translate-x-[27px]',
                         wrapper: 'text-sm',
                     },
+                    lg: {
+                        base: 'w-12 h-6',
+                        container: 'h-6',
+                        thumb: 'size-[18px] data-[state=checked]:translate-x-[27px]',
+                        wrapper: 'text-sm',
+                    },
                 },
+                disabled: { true: { root: 'opacity-100', label: 'text-[color:var(--cds-text-disabled)]', description: 'text-[color:var(--cds-text-disabled)]' } },
             },
         },
         // Carbon checkbox: 16px, 1px $icon-primary border, filled $icon-primary when checked.
         checkbox: {
             slots: {
-                base: 'rounded-[2px]! ring-0! border border-solid border-[var(--cds-icon-primary)] data-[state=checked]:bg-[var(--cds-icon-primary)]! data-[state=checked]:border-[var(--cds-icon-primary)] data-[state=indeterminate]:bg-[var(--cds-icon-primary)]! focus-visible:outline-2 focus-visible:outline-[color:var(--cds-focus)] focus-visible:outline-offset-1',
+                base: 'rounded-[2px]! ring-0! border border-solid border-[var(--cds-icon-primary)] data-[state=checked]:bg-[var(--cds-icon-primary)] data-[state=checked]:border-[var(--cds-icon-primary)] data-[state=indeterminate]:bg-[var(--cds-icon-primary)] disabled:border-[color:var(--cds-icon-disabled)]! disabled:data-[state=checked]:bg-[var(--cds-icon-disabled)] disabled:data-[state=checked]:border-transparent! focus-visible:outline-2 focus-visible:outline-[color:var(--cds-focus)] focus-visible:outline-offset-1',
+                // The box itself is filled; Nuxt UI would tint the indicator with the color role.
+                indicator: 'bg-transparent!',
                 icon: 'text-[var(--cds-icon-inverse)]!',
                 label: 'text-[14px] tracking-[0.16px] font-normal text-[var(--cds-text-primary)]',
                 description: 'text-[12px] tracking-[0.32px] text-[var(--cds-text-helper)]',
             },
+            variants: {
+                size: { xs: { base: 'size-4', icon: 'size-3.5' }, sm: { base: 'size-4', icon: 'size-3.5' } },
+                disabled: { true: { root: 'opacity-100', label: 'text-[color:var(--cds-text-disabled)]', description: 'text-[color:var(--cds-text-disabled)]' } },
+            },
         },
         radioGroup: {
             slots: {
-                base: 'ring-0! border border-solid border-[var(--cds-icon-primary)] data-[state=checked]:border-[var(--cds-icon-primary)] data-[state=checked]:bg-transparent!',
-                indicator: 'after:bg-[var(--cds-icon-primary)]! bg-transparent!',
+                legend: 'mb-2 text-[12px] leading-4 tracking-[0.32px] font-normal text-[var(--cds-text-secondary)]',
+                base: 'ring-0! border border-solid border-[var(--cds-icon-primary)] data-[state=checked]:border-[var(--cds-icon-primary)] data-[state=checked]:bg-transparent! disabled:border-[color:var(--cds-icon-disabled)]! focus-visible:outline-2 focus-visible:outline-[color:var(--cds-focus)] focus-visible:outline-offset-1',
+                indicator: 'after:bg-[var(--cds-icon-primary)]! data-disabled:after:bg-[var(--cds-icon-disabled)]! bg-transparent!',
                 label: 'text-[14px] tracking-[0.16px] font-normal text-[var(--cds-text-primary)]',
             },
+            variants: {
+                disabled: { true: { item: 'opacity-100', label: 'text-[color:var(--cds-text-disabled)]' } },
+            },
         },
-        // Carbon tag: 24px pill, label-01 type.
+        // Carbon slider: 2px track, 14px solid handle that turns $interactive on use.
+        slider: {
+            slots: {
+                track: 'rounded-none bg-[var(--cds-border-subtle)]',
+                range: 'rounded-none bg-[var(--cds-layer-selected-inverse)]!',
+                thumb: 'bg-[var(--cds-layer-selected-inverse)] ring-0! transition-[scale,background-color] duration-[var(--cds-duration-fast-02,110ms)] ease-[var(--cds-easing-standard-productive)] hover:scale-[1.4286] active:bg-[var(--cds-interactive)] focus-visible:bg-[var(--cds-interactive)] focus-visible:outline-2 focus-visible:outline-[color:var(--cds-focus)] focus-visible:outline-offset-2',
+            },
+            variants: {
+                size: { xs: { thumb: 'size-3.5' }, sm: { thumb: 'size-3.5' }, md: { thumb: 'size-3.5' }, lg: { thumb: 'size-3.5' }, xl: { thumb: 'size-3.5' } },
+                disabled: { true: { root: 'opacity-100', range: 'bg-[var(--cds-border-disabled)]!', thumb: 'bg-[var(--cds-border-disabled)]! hover:scale-100' } },
+            },
+            compoundVariants: [
+                { orientation: 'horizontal', class: { track: 'h-[2px]' } },
+                { orientation: 'vertical', class: { track: 'w-[2px]' } },
+            ],
+        },
+        // styles.css animates the Carbon skeleton sweep on `animate-pulse`.
+        skeleton: { base: 'rounded-none bg-[var(--cds-skeleton-background)]' },
+        // Carbon tag: md is a 24px pill, sm an 18px one, both in label-01 type.
         badge: {
             slots: {
-                base: 'rounded-full! font-normal text-[12px] leading-4 tracking-[0.32px] px-2 min-h-[24px] ring-0!',
+                base: 'rounded-full! font-normal text-[12px] leading-4 tracking-[0.32px] ring-0',
+                label: 'leading-4',
             },
+            variants: {
+                size: {
+                    xs: { base: 'h-[18px] px-2 py-0 text-[12px]/4' },
+                    sm: { base: 'h-[18px] px-2 py-0 text-[12px]/4' },
+                    md: { base: 'min-h-[24px] px-2 py-0 text-[12px]/4' },
+                    lg: { base: 'min-h-[32px] px-3 py-0 text-[14px]/4', leadingIcon: 'size-4', trailingIcon: 'size-4' },
+                },
+            },
+            compoundVariants: statusColors.flatMap((color) => [
+                { color, variant: ['solid', 'soft', 'subtle'], class: `ring-0 ${tagFill[color]}` },
+                // Outline tag: 1px $background-inverse edge, $text-primary label.
+                { color, variant: 'outline', class: 'ring-1 ring-inset ring-[color:var(--cds-background-inverse)] bg-[var(--cds-background)] text-[color:var(--cds-text-primary)]' },
+            ]),
         },
         textarea: {
             slots: {
-                base: carbonField,
+                base: `${carbonField} ${invalidGlyph} aria-invalid:bg-[position:right_16px_top_12px] aria-invalid:pe-10!`,
             },
-            variants: { size: { sm: { base: 'px-4 py-[11px]' }, md: { base: 'px-4 py-[11px]' }, lg: { base: 'px-4 py-[11px]' } } },
+            variants: { variant: { modal: modalField }, size: { sm: { base: 'px-4 py-[11px]' }, md: { base: 'px-4 py-[11px]' }, lg: { base: 'px-4 py-[11px]' } } },
         },
         selectMenu: {
             slots: {
                 base: `min-h-[40px] ${carbonField} max-md:min-h-[40px]!`,
-                content: carbonMenu,
+                content: carbonListbox,
+                group: 'p-0',
                 // SelectMenu applies this slot to UInput's wrapper, not its input.
                 input: 'border-0 rounded-none! focus:outline-none! focus-visible:outline-none! max-lg:text-[16px]! [&_input]:rounded-none! [&_input]:border-0! [&_input]:border-b! [&_input]:border-b-[color:var(--cds-border-subtle-01)]! [&_input]:bg-transparent! [&_input]:shadow-none! [&_input]:ring-0!',
                 arrow: 'h-4 w-4',
-                item: carbonMenuItem,
-                trailingIcon: 'size-4 text-[var(--cds-icon-primary)]',
+                item: carbonOption,
+                trailingIcon: 'size-4 text-[var(--cds-icon-primary)] group-disabled:text-[var(--cds-icon-disabled)]',
                 itemTrailingIcon: 'shrink-0 size-4 text-[var(--cds-icon-primary)]',
             },
             variants: { size: fieldSizes },
@@ -683,7 +892,14 @@ export default defineTheme({
             },
         },
         kbd: {
-            base: 'rounded-[2px]! font-mono text-[12px] tracking-[0.32px] bg-[var(--cds-layer-accent-01)] text-[var(--cds-text-secondary)] ring-0! border-0',
+            base: 'rounded-[2px]! font-mono font-normal text-[12px] ring-0! border-0 bg-[var(--cds-layer-accent-01)]! text-[color:var(--cds-text-secondary)]!',
+            variants: {
+                size: {
+                    sm: 'h-4 min-w-4 px-1 text-[12px]',
+                    md: 'h-5 min-w-5 px-1 text-[12px]',
+                    lg: 'h-6 min-w-6 px-1.5 text-[12px]',
+                },
+            },
         },
         avatar: {
             slots: {

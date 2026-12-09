@@ -77,7 +77,7 @@ describe('workspace tab display helpers', () => {
                 lastActivatedAt: 1,
                 ephemeral: false,
             })
-        ).toBe('i-lucide-panels-top-left');
+        ).toBe('pixelarticons:app-windows');
         expect(workspaceTabStatusDescription('streaming')).toBe(
             'Generating response'
         );
