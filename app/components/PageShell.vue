@@ -387,7 +387,7 @@
                         :is="resolvePaneComponent(pane)"
                         v-bind="buildPaneProps(pane, i)"
                         class="flex-1 min-h-0"
-                        :inert="Boolean(deepLinkProgress && i === activePaneIndex)"
+                        v-show="!deepLinkProgress || i !== activePaneIndex"
                         @thread-selected="(id: string, originTabId?: string) => {
                             if (pane.mode === 'chat') onInternalThreadCreated(id, i, originTabId);
                         }"
