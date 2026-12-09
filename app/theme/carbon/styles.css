@@ -426,19 +426,19 @@ html[data-theme="carbon"] :is(.dashboard-main, .dashboard-page-frame .section-ca
         text-align: start;
     }
 
-    html[data-theme='carbon'] .cds--modal-footer:not(:has(> :not(button))) > button:not(:last-child) {
+    html[data-theme='carbon'] .cds--modal-footer:not(:has(> :not(button))) > button:not(:last-child, :disabled, [aria-disabled='true']) {
         border: 0 !important;
         box-shadow: inset -1px 0 0 var(--cds-button-separator) !important;
         background: var(--cds-modal-secondary-fill) !important;
         color: var(--cds-text-on-color) !important;
-    }
 
-    html[data-theme='carbon'] .cds--modal-footer:not(:has(> :not(button))) > button:not(:last-child, :disabled):hover {
-        background: var(--cds-button-secondary-hover) !important;
-    }
+        &:hover {
+            background: var(--cds-button-secondary-hover) !important;
+        }
 
-    html[data-theme='carbon'] .cds--modal-footer:not(:has(> :not(button))) > button:not(:last-child, :disabled):active {
-        background: var(--cds-button-secondary-active) !important;
+        &:active {
+            background: var(--cds-button-secondary-active) !important;
+        }
     }
 }
 
