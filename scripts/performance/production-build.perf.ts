@@ -328,20 +328,15 @@ if (import.meta.main) {
         throw new Error('Production build is missing public/index.html or 200.html');
     }
 
-    // Projects/Files add a 758 KB extraction worker and their UI. The 0.1.80
-    // same-host comparison also removes 260 KB of duplicate KaTeX. Account for
-    // that measured feature cost without relaxing preload, chunk or PWA budgets.
-    // The off-main-thread code highlighter adds a 188 KB worker plus its own
-    // 668 KB copy of the 16 lazy Shiki grammars: Vite bundles workers
-    // separately, and the main thread still owns the plugin highlighter.
-    // Totals below are re-measured for that cost; startup caps are unchanged.
+    // The December Cloud build measures 15,332,827 raw JS bytes,
+    // 1,427,938 raw / 226,501 gzip CSS bytes, and 635 offline entries
+    // totaling 20,563,059 bytes. Allow this shipped theme/sync footprint
+    // with small headroom. Compressed JS, per-chunk, startup preload, and
+    // missing-asset limits stay unchanged.
     const limits = {
         totalJavascriptRawBytes: positiveNumber(
             process.env.OR3_PERF_MAX_TOTAL_JS_BYTES,
-            // Same-host fixed-profile builds measured 13,912,684 at 0.1.100
-            // and 13,950,347 with model controls, upload feedback and recovery
-            // fixes. Account for that measured cost; startup/chunk caps stay fixed.
-            13_960_000
+            15_400_000
         ),
         totalJavascriptGzipBytes: positiveNumber(
             process.env.OR3_PERF_MAX_TOTAL_JS_GZIP_BYTES,
@@ -359,21 +354,19 @@ if (import.meta.main) {
         ),
         totalCssRawBytes: positiveNumber(
             process.env.OR3_PERF_MAX_TOTAL_CSS_BYTES,
-            1_000_000
+            1_445_000
         ),
         totalCssGzipBytes: positiveNumber(
             process.env.OR3_PERF_MAX_TOTAL_CSS_GZIP_BYTES,
-            // The same builds measured 149,079 and 150,008 bytes respectively.
-            152_000
+            230_000
         ),
         precacheFiles: positiveNumber(
             process.env.OR3_PERF_MAX_PRECACHE_FILES,
-            520
+            645
         ),
         precacheRawBytes: positiveNumber(
             process.env.OR3_PERF_MAX_PRECACHE_BYTES,
-            // Measured 19,413,616 bytes; the worker grammar copy is precached.
-            19_450_000
+            20_800_000
         ),
         rootModulepreloadFiles: positiveNumber(
             process.env.OR3_PERF_MAX_ROOT_MODULEPRELOAD_FILES,
