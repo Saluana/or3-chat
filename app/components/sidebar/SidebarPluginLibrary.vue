@@ -1,5 +1,6 @@
 <template>
     <PluginLibraryBrowser
+        class="sidebar-plugin-library"
         v-model:query="query"
         v-model:category="category"
         :items="items"

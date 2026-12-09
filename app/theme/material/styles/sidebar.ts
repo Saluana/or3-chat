@@ -23,10 +23,10 @@ const SidebarRailButtonConfig = {
     ui: { leadingIcon: 'size-6' },
 };
 // Rail FAB: the M3 small FAB (40dp, 12dp corners, 24dp icon) on
-// primary-container. The standard 56dp FAB is sized for an 80dp rail and
+// the primary color. The standard 56dp FAB is sized for an 80dp rail and
 // crowds this app's 64px rail, so the small variant keeps M3's proportions.
 const RailFabClass =
-    'size-10 my-2 shrink-0 flex items-center justify-center p-0! border-0! rounded-[var(--md-sys-shape-corner-medium)]! bg-[var(--md-sys-color-primary-container)]! text-[var(--md-sys-color-on-primary-container)]! shadow-[var(--md-sys-elevation-level1)]! hover:shadow-[var(--md-sys-elevation-level2)]! transition-[box-shadow,border-radius] duration-[var(--md-sys-motion-duration-short4,200ms)] ease-[var(--md-sys-motion-easing-standard)] focus-visible:outline-[length:3px]! focus-visible:outline-[color:var(--md-sys-color-secondary)]! focus-visible:outline-offset-[2px]!';
+    'size-10 my-2 shrink-0 flex items-center justify-center p-0! border-0! rounded-[var(--md-sys-shape-corner-medium)]! bg-[var(--md-sys-color-primary)]! text-[var(--md-sys-color-on-primary)]! shadow-none! hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-primary)_8%,var(--md-sys-color-primary))]! active:bg-[color-mix(in_srgb,var(--md-sys-color-on-primary)_10%,var(--md-sys-color-primary))]! transition-colors duration-[var(--md-sys-motion-duration-short4,200ms)] ease-[var(--md-sys-motion-easing-standard)] focus-visible:outline-[length:3px]! focus-visible:outline-[color:var(--md-sys-color-secondary)]! focus-visible:outline-offset-[2px]!';
 
 export const sidebarOverrides = {
     'div#sidebar.header:collapsed': {

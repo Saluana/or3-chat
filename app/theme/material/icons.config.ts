@@ -191,7 +191,7 @@ export default {
     'palette.dashboard': 'm3-symbols:dashboard-outline',
     'palette.recent': 'm3-symbols:history',
     'palette.result': 'm3-symbols:chevron-right',
-    'palette.new-pane': 'm3-symbols:add-box-outline',
+    'palette.new-pane': 'm3-symbols:splitscreen-right-outline',
 
     // Admin
     'admin.workspace': 'm3-symbols:domain',
