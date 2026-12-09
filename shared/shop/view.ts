@@ -60,6 +60,8 @@ export interface ShopCatalogPage {
     items: ShopItem[];
     featured: ShopPlugin[];
     categories: ShopGroup[];
+    /** First page of the default home view only. */
+    categoryPreviews: (ShopGroup & { items: ShopItem[]; total: number })[];
     /** The kinds of item in the Shop, whatever the current filters. */
     kinds: ShopItemKind[];
     /** Null until an administrator saves a storefront, and while searching. */

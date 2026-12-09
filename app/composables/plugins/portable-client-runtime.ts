@@ -1071,7 +1071,7 @@ export async function ensurePortableClientActivation(
 export async function restartPortableClient(pluginId: string): Promise<PortableActivation> {
     const source = clientSources.get(pluginId);
     if (!source) throw new Error('This plugin is unavailable in the current workspace.');
-    const response = await fetch('/api/plugins/runtime-manifest', { credentials: 'same-origin', cache: 'no-store' });
+    const response = await fetch('/api/plugins/runtime-manifest?scope=enabled', { credentials: 'same-origin', cache: 'no-store' });
     if (!response.ok) throw new Error('The plugin state could not be refreshed. Try again.');
     const manifest = await response.json() as import('~~/shared/plugins/runtime-manifest').PluginRuntimeManifestResponse;
     if (clientSources.get(pluginId) !== source || manifest.workspaceId !== source.workspaceId) {

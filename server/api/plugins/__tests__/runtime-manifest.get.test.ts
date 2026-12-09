@@ -4,6 +4,7 @@ import { createDescriptorKey } from '../../../../shared/plugins/descriptor-key';
 
 vi.mock('h3', () => ({
     defineEventHandler: (handler: unknown) => handler,
+    getQuery: (event: H3Event) => event.context.testQuery ?? {},
 }));
 
 const isSsrAuthEnabledMock = vi.fn(() => true);
@@ -60,8 +61,8 @@ vi.mock('#imports', () => ({
     useRuntimeConfig: useRuntimeConfigMock as any,
 }));
 
-function makeEvent(): H3Event {
-    return { context: {}, node: { req: { headers: {} } } } as H3Event;
+function makeEvent(testQuery?: Record<string, string>): H3Event {
+    return { context: { testQuery }, node: { req: { headers: {} } } } as unknown as H3Event;
 }
 
 function legacyEntry(entry: Record<string, unknown>) {
@@ -138,6 +139,28 @@ describe('GET /api/plugins/runtime-manifest', () => {
         expect(resolveSessionContextMock).not.toHaveBeenCalled();
         expect(listInstalledExtensionsMock).not.toHaveBeenCalled();
         expect(getEnabledPluginsMock).not.toHaveBeenCalled();
+    });
+
+    it('limits the startup response to the workspace and skips discovery when empty', async () => {
+        const handler = (await import('../runtime-manifest.get')).default;
+        const empty = await handler(makeEvent({ scope: 'enabled' }));
+        expect(empty.installedPluginIds).toEqual([]);
+        expect(listInstalledExtensionsMock).not.toHaveBeenCalled();
+        expect(listSelectedPackagesMock).toHaveBeenCalledWith([]);
+
+        getEnabledPluginsMock.mockResolvedValue(['active']);
+        listInstalledExtensionsMock.mockResolvedValue(
+            ['active', 'unrelated'].map((id) => ({ kind: 'plugin', id, version: '1.0.0' }))
+        );
+        const startup = await handler(makeEvent({ scope: 'enabled' }));
+        expect(startup.installedPluginIds).toEqual(['active']);
+        expect(Object.keys(startup.runtime)).toEqual(['active']);
+        expect(listSelectedPackagesMock).toHaveBeenLastCalledWith(['active']);
+        expect(checkPluginAccessMock).toHaveBeenCalledTimes(1);
+
+        const inventory = await handler(makeEvent());
+        expect(inventory.installedPluginIds).toEqual(['active', 'unrelated']);
+        expect(listSelectedPackagesMock).toHaveBeenLastCalledWith();
     });
 
     it('returns empty manifest when workspace is not resolved', async () => {

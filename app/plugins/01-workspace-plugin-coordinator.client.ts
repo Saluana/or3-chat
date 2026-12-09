@@ -12,7 +12,7 @@ export default defineNuxtPlugin((nuxtApp) => {
     const session = useSessionContext();
     const offline = useOfflineWorkspace();
     const coordinator = new WorkspacePluginCoordinator({
-        fetchManifest: (signal) => $fetch<PluginRuntimeManifestResponse, '/api/plugins/runtime-manifest'>('/api/plugins/runtime-manifest', { cache: 'no-store', signal }),
+        fetchManifest: (signal) => $fetch<PluginRuntimeManifestResponse, '/api/plugins/runtime-manifest'>('/api/plugins/runtime-manifest', { cache: 'no-store', query: { scope: 'enabled' }, signal }),
         onError: (error) => console.error('[workspace-plugins] reconciliation failed', error),
     });
     installWorkspacePluginCoordinator(coordinator);

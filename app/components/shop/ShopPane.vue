@@ -2,7 +2,7 @@
 /** The Shop and My plugins. My plugins also works while the Shop is closed. Prompts and connectors live in their own places. */
 import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from 'vue';
 import type { PanePluginApi } from '~/plugins/pane-plugin-api.client';
-import { SHOP_SHELF_PREVIEW_SIZE, type ShopGroup } from '~~/shared/shop/storefront';
+import { SHOP_SHELF_PREVIEW_SIZE } from '~~/shared/shop/storefront';
 import { SHOP_KIND_LABELS, type ShopItemKind } from '~~/shared/shop/listings';
 import type { ShopCatalogPage, ShopItem, ShopPlugin, ShopPluginDetails } from '~~/shared/shop/view';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
@@ -24,8 +24,6 @@ const props = withDefaults(defineProps<{
     postApi?: PanePluginApi['posts'] | null;
 }>(), { initialView: 'home' });
 
-/** Below this, category rows would hold a card or two each, so one grid reads better. */
-const ROWS_FROM = 9;
 const session = useSessionContext();
 const listingIntent = useShopListingIntent();
 const workspaceId = computed(() => session.data.value?.session?.workspace?.id ?? null);
@@ -36,7 +34,7 @@ const currentView = useTemplateRef<HTMLElement>('current-view');
 const view = ref<'home' | 'library'>(props.initialView);
 const shopOpen = ref(session.data.value?.shopEnabled === true);
 const catalog = shallowRef<ShopCatalogPage | null>(null);
-const rows = shallowRef<(ShopGroup & { items: ShopItem[] })[]>([]);
+const rows = shallowRef<ShopCatalogPage['categoryPreviews']>([]);
 const library = shallowRef<{ items: ShopPlugin[]; complete: boolean } | null>(null);
 const search = ref('');
 const category = ref('');
@@ -77,16 +75,6 @@ const filters = () => ({ search: search.value.trim() || undefined, category: cat
 const fetchCatalog = (query: Partial<ReturnType<typeof filters>> & { page?: number }) =>
     $fetch<ShopCatalogPage, '/api/shop/catalog'>('/api/shop/catalog', { query });
 
-/** Every plugin when they fit on one page, otherwise the first page of each category. */
-async function categoryRows(page: ShopCatalogPage) {
-    if (page.storefront || page.total < ROWS_FROM) return [];
-    if (page.total <= page.items.length) {
-        return page.categories.map((group) => ({ ...group, items: page.items.filter((plugin) => plugin.category === group.id) }));
-    }
-    const pages = await Promise.all(page.categories.map(({ id }) => fetchCatalog({ category: id })));
-    return page.categories.map((group, index) => ({ ...group, items: pages[index]!.items }));
-}
-
 async function load(): Promise<void> {
     const current = ++generation;
     loadingMore.value = false;
@@ -99,11 +87,10 @@ async function load(): Promise<void> {
         } else {
             const query = filters();
             const page = await fetchCatalog(query);
-            const grouped = query.search || query.category || query.kind ? [] : await categoryRows(page);
             if (current !== generation) return;
             displayedFilters.value = { search: query.search ?? '', category: query.category ?? '', kind: query.kind ?? '' };
             catalog.value = page;
-            rows.value = grouped;
+            rows.value = page.categoryPreviews;
             shopOpen.value = true;
         }
     } catch (error) {
@@ -129,7 +116,7 @@ async function loadMore(): Promise<void> {
         if (current !== generation) return;
         const known = new Set(before.items.map((plugin) => plugin.pluginId));
         const added = next.items.filter((plugin) => !known.has(plugin.pluginId));
-        catalog.value = { ...next, items: [...before.items, ...added] };
+        catalog.value = { ...next, featured: before.featured, storefront: before.storefront, items: [...before.items, ...added] };
         await nextTick();
         if (added[0]) focusPlugin(added[0].pluginId, '[data-shop-results] ');
     } catch (error) {
@@ -392,7 +379,7 @@ onBeforeUnmount(() => {
                                 <section v-for="row in rows" :key="row.id" :aria-label="row.name" data-testid="shop-row">
                                     <div class="mb-3 flex items-center justify-between gap-3">
                                         <h3 class="text-lg font-semibold">{{ row.name }}</h3>
-                                        <UButton v-if="row.items.length > SHOP_SHELF_PREVIEW_SIZE" size="sm" color="neutral" variant="ghost" :aria-label="`See all ${row.name}`" @click="chooseCategory(row.id)">See all</UButton>
+                                        <UButton v-if="row.total > SHOP_SHELF_PREVIEW_SIZE" size="sm" color="neutral" variant="ghost" :aria-label="`See all ${row.name}`" @click="chooseCategory(row.id)">See all</UButton>
                                     </div>
                                     <ul class="shop-row">
                                         <li v-for="plugin in row.items.slice(0, SHOP_SHELF_PREVIEW_SIZE)" :key="plugin.pluginId"><ShopCard :plugin="plugin" @open="openPlugin(plugin)" /></li>
