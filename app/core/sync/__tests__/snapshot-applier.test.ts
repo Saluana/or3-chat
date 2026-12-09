@@ -9,7 +9,7 @@ import { readHistory, requestHistoryReset } from '../history-incarnation';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Or3DB, databaseRecovery } from '~/db/client';
 import type { SnapshotResponse, SyncProvider } from '~~/shared/sync/types';
-import { applySnapshotChain, SnapshotStager } from '../snapshot-applier';
+import { applySnapshotChain, SnapshotStager, readSnapshotBootstrapProgress } from '../snapshot-applier';
 import { setHookEngine } from '~/core/hooks/useHooks';
 import { testUuid } from './sync-test-utils';
 import type { PendingOp } from '~~/shared/sync/types';
@@ -1372,4 +1372,35 @@ it('exports only authorized legacy evidence, retains private/unknown rows and ve
         await expect(inspectLegacyEvidence(db, scope, 'messages')).rejects.toThrow(/access/i);
         expect(await old.table('notifications').count()).toBe(4); expect(await old.table('file_blobs').count()).toBe(1);
     } finally { old.close(); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
+});
+
+describe('optional first-sync record totals', () => {
+    it.each([
+        { first: 2, later: undefined, kept: 2 },
+        { first: 2, later: 3, kept: undefined },
+        { first: 3, later: undefined, kept: undefined },
+        { first: 1, later: 2, kept: undefined },
+        { first: undefined, later: 2, kept: undefined },
+    ])('keeps only a consistent first-page total ($first, $later)', async ({ first, later, kept }) => {
+        const db = createDb(); await db.open();
+        const scope = { workspaceId: 'workspace-1', principalId: 'owner' };
+        const options = { binding: 'qualified', startedAt: Date.now(), expiresAt: Date.now() + 60_000, isCurrent: () => true };
+        await db.sync_state.put({ id: 'sync_history', cursor: 0, historyIncarnation: 'H', phase: 'ready', lastSyncAt: 0, deviceId: '' });
+        const row = (pk: string) => ({
+            kind: 'tombstone' as const, tableName: 'threads', pk, revision: { clock: 1, hlc: '1:d', opId: testUuid(pk) }, serverDeletedAt: 1,
+        });
+        const snapshot = { workspaceId: scope.workspaceId, snapshotId: 'capture', historyIncarnation: 'H', highWatermark: 2 };
+        const one = new SnapshotStager(db, scope, ['threads']); await one.start(options);
+        await one.appendPage({ ...snapshot, items: [row('a')], totalRecords: first, nextPageToken: 'next' });
+        expect(await readSnapshotBootstrapProgress(db, scope)).toMatchObject({ downloadedRecords: 1 });
+        expect((await readSnapshotBootstrapProgress(db, scope))?.totalRecords).toBe(first && first > 1 ? first : undefined);
+        expect(await readSnapshotBootstrapProgress(db, { ...scope, principalId: 'other' })).toBeNull();
+        const two = new SnapshotStager(db, scope, ['threads']); await two.start(options);
+        await two.appendPage({ ...snapshot, items: [row('b')], totalRecords: later, nextPageToken: null }, 'next');
+        expect(await readSnapshotBootstrapProgress(db, scope)).toMatchObject({ downloadedRecords: 2 });
+        expect((await readSnapshotBootstrapProgress(db, scope))?.totalRecords).toBe(kept);
+        await two.apply('local');
+        expect((await readSnapshotBootstrapProgress(db, scope))?.totalRecords).toBe(kept);
+        expect(await db.tombstones.count()).toBe(2);
+    });
 });

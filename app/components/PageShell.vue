@@ -319,10 +319,19 @@
                     </div>
                 </div>
             </div>
+            <WorkspaceBootstrapStatus
+                :key="deepLinkScopeKey"
+                ref="workspaceBootstrapStatusRef"
+                :status="workspaceBootstrapStatus?.status ?? null"
+                :record-progress="workspaceBootstrapStatus?.progress"
+                :finishing="workspaceBootstrapStatus?.finishing"
+                :workspace-name="bootstrapWorkspaceName"
+                :offset="showTopOffset && !workspaceTabsLayoutReserved"
+            />
             <div
                 ref="paneContainerRef"
                 :class="[
-                    workspaceTabsLayoutReserved
+                    workspaceTabsLayoutReserved || workspaceBootstrapStatusRef?.shown
                         ? 'pt-0 flex-1 min-h-0'
                         : showTopOffset
                           ? 'pt-[46px] h-full'
@@ -484,6 +493,8 @@ import { useCloudAccess } from '~/core/cloud/access';
 import { useDeepLinkSyncGate } from '~/composables/core/useDeepLinkSyncGate';
 import { isViewOnlyMember, VIEW_ONLY_NOTICE } from '~/composables/auth/useViewOnlyAccess';
 import { useWorkspaceTabMetadata } from '~/composables/core/useWorkspaceTabMetadata';
+import { useWorkspaceBootstrapStatus } from '~/composables/core/useWorkspaceBootstrapStatus';
+import WorkspaceBootstrapStatus from '~/components/workspace-tabs/WorkspaceBootstrapStatus.vue';
 import WorkspaceChrome from '~/components/workspace-tabs/WorkspaceChrome.vue';
 import type { WorkspaceNewTabCreateKind } from '~/components/workspace-tabs/WorkspaceNewTabControl.vue';
 import { usePaneApps } from '~/composables/core/usePaneApps';
@@ -932,6 +943,13 @@ const deepLinkScope = computed(() => {
     }
     return null;
 });
+const workspaceBootstrapStatusRef = ref<InstanceType<typeof WorkspaceBootstrapStatus> | null>(null);
+const bootstrapDatabase = shallowRef(getDb());
+const workspaceBootstrapStatus = useWorkspaceBootstrapStatus(deepLinkScope, () => deepLinkOnline.value, () => bootstrapDatabase.value);
+const bootstrapWorkspaceName = computed(() => {
+    const workspace = deepLinkSession.value?.session?.workspace;
+    return workspace?.id === deepLinkScope.value?.workspaceId ? workspace?.name : undefined;
+});
 const deepLinkScopeKey = computed(() => {
     const scope = deepLinkScope.value;
     return scope ? JSON.stringify([scope.workspaceId, scope.principalId, scope.role]) : '';
@@ -957,6 +975,7 @@ let activeWorkspaceTabsScope = '';
 const workspaceTabsTransitioning = ref(false);
 const disposeWorkspaceScopeSubscription = process.client
     ? subscribeActiveWorkspaceDb(({ newWorkspaceId }) => {
+          bootstrapDatabase.value = getDb();
           workspaceScopeId.value = newWorkspaceId;
           if (workspaceTabsReady.value && workspaceTabsEnabled.value) {
               requestWorkspaceTabsScope(
