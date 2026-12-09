@@ -1,4 +1,6 @@
 import { createError, defineEventHandler, getHeader, setResponseHeader, type H3Event } from 'h3';
+import { useRuntimeConfig } from '#imports';
+import { consumeFairSyncRequest } from '../../utils/sync/fair-rate-limits';
 import type { ZodType } from 'zod';
 import { requireCan } from '../../auth/can';
 import { resolveSessionContext } from '../../auth/session';
@@ -41,7 +43,12 @@ export function defineSyncDataHandler<T extends { scope: { workspaceId: string }
             throw createError({ statusCode: 401, statusMessage: 'Unauthorized' });
         }
         const userId = session.user.id;
-        if (operation === 'push') {
+        const runtime = operation === 'pull' || operation === 'cursor' ? useRuntimeConfig(event) : null;
+        const publicConfig = runtime?.public as { syncFairLimits?: boolean } | undefined;
+        const optedIn = publicConfig?.syncFairLimits === true;
+        const limits = runtime?.limits as { operationRateLimits?: Record<string, unknown> } | undefined;
+        const fair = optedIn && !limits?.operationRateLimits?.[`sync:${operation}`];
+        if (operation === 'push' || (optedIn && operation === 'cursor')) {
             const expectedUser = getHeader(event, 'x-or3-account-id');
             if (expectedUser !== undefined && expectedUser !== userId) {
                 throw createError({ statusCode: 401, statusMessage: 'Workspace session changed' });
@@ -53,6 +60,13 @@ export function defineSyncDataHandler<T extends { scope: { workspaceId: string }
         });
 
         return observeSyncRequest(event, userId, workspaceId, operation, () => {
+            if (fair && (operation === 'pull' || operation === 'cursor')) {
+                const result = consumeFairSyncRequest(userId, operation, getHeader(event, 'x-or3-sync-installation'));
+                setResponseHeader(event, 'X-RateLimit-Limit', String(result.limit));
+                setResponseHeader(event, 'X-RateLimit-Remaining', String(result.remaining));
+                enforceRateLimit(event, result);
+                return handle(event, request.data, userId);
+            }
             const rateKey = `sync:${operation}`;
             enforceRateLimit(event, checkSyncRateLimit(userId, rateKey));
             const stats = getSyncRateLimitStats(userId, rateKey);

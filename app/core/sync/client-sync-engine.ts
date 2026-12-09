@@ -244,6 +244,7 @@ export async function setupSyncEngine(): Promise<void> {
         admin?: { basePath?: string };
         sync?: { enabled?: boolean; provider?: string };
         gzipRequests?: boolean;
+        syncFairLimits?: boolean;
     };
     // Admin pages are currently mounted at `/admin/*` (canonical).
     // `admin.basePath` is treated as an alias that redirects to `/admin/*`.
@@ -277,7 +278,7 @@ export async function setupSyncEngine(): Promise<void> {
     if (ssrAuthEnabled) {
         try {
             if (!getActiveSyncProvider()) {
-                const gatewayProvider = createGatewaySyncProvider({ id: providerId, gzipRequests: publicConfig.gzipRequests === true });
+                const gatewayProvider = createGatewaySyncProvider({ id: providerId, gzipRequests: publicConfig.gzipRequests === true, fairLimits: publicConfig.syncFairLimits === true });
                 registerSyncProvider(gatewayProvider);
             }
             setActiveSyncProvider(providerId);

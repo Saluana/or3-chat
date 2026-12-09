@@ -324,6 +324,7 @@ export interface SyncProvider {
         historyRetention?: 'snapshot-v1';
         /** Cursor-complete pages with acknowledged, provider-owned pagination. */
         subscriptionPages?: 'v1';
+        pacedCursorAcknowledgements?: true;
     };
 
     /**

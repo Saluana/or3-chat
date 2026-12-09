@@ -53,6 +53,7 @@ import {
     getPushResultContractError,
     getSnapshotResponseContractError,
 } from '~~/shared/sync/schemas';
+import { getDeviceId } from '../hlc';
 import { FILE_KIND_CAPABILITY } from '~~/shared/files/file-capability';
 
 const DEFAULT_POLL_INTERVAL_MS = 2000;
@@ -89,6 +90,7 @@ type VersionChannel = {
 export interface GatewaySyncProviderConfig {
     id?: string;
     gzipRequests?: boolean;
+    fairLimits?: boolean;
     baseUrl?: string;
     pollIntervalMs?: number;
     pullLimit?: number;
@@ -221,6 +223,7 @@ async function requestJsonRaw<T>(
     options: {
         allowEmpty?: boolean;
         expectedUserId?: string;
+        installation?: string;
         gzipRequests?: boolean;
         signal?: AbortSignal;
         schema?: {
@@ -240,6 +243,7 @@ async function requestJsonRaw<T>(
             'Content-Type': 'application/json',
             'x-or3-cloud-intent': CLOUD_MUTATION_INTENT,
             ...(options.expectedUserId ? { 'x-or3-account-id': options.expectedUserId } : {}),
+            ...(options.installation ? { 'x-or3-sync-installation': options.installation } : {}),
             ...(payload.compressed ? { 'Content-Encoding': 'gzip' } : {}),
         },
         body: payload.body,
@@ -357,15 +361,21 @@ export function createGatewaySyncProvider(
         // in another tab after the local outbox starts.
         let wireBody = body;
         let expectedUserId: string | undefined;
+        let installation: string | undefined;
+        const fair = config.fairLimits === true && url === '' &&
+            (path === '/api/sync/pull' || path === '/api/sync/update-cursor');
+        if (fair) {
+            try { installation = getDeviceId(); } catch { /* Browser storage may be unavailable. */ }
+        }
         if (body && typeof body === 'object' && 'scope' in body) {
             const { principalId, ...scope } = (body as { scope: SyncScope }).scope;
-            if (path === '/api/sync/push') expectedUserId = principalId;
+            if (path === '/api/sync/push' || (fair && path === '/api/sync/update-cursor')) expectedUserId = principalId;
             wireBody = { ...body, scope };
         }
         try {
             if (controller.signal.aborted) return await cancelled;
             return await Promise.race([requestJsonRaw<T>(path, wireBody, url,
-                { ...options, expectedUserId, gzipRequests: config.gzipRequests, signal: controller.signal }), cancelled]);
+                { ...options, expectedUserId, installation, gzipRequests: config.gzipRequests, signal: controller.signal }), cancelled]);
         } finally {
             clearTimeout(timer);
             options.signal?.removeEventListener('abort', forwardAbort);
@@ -420,6 +430,7 @@ export function createGatewaySyncProvider(
             snapshotBootstrap: 'snapshot-v1',
             historyRetention: 'snapshot-v1',
             subscriptionPages: 'v1',
+            ...(config.fairLimits === true && baseUrl === '' ? { pacedCursorAcknowledgements: true as const } : {}),
         },
 
         async subscribe(
