@@ -23,9 +23,10 @@ async function openWorkspace(page: Page, create = true) {
     }
     const session = await (await page.request.get('/api/auth/session')).json();
     const workspaceId: string = session.session.workspace.id;
-    const requests: string[] = [];
     let initialPullComplete = false;
-    page.on('request', request => requests.push(request.url()));
+    page.on('framenavigated', frame => {
+        if (frame === page.mainFrame()) initialPullComplete = false;
+    });
     page.on('response', response => {
         const request = response.request();
         if (!response.ok() || request.method() !== 'POST' || !/\/api\/sync\/pull(?:\?|$)/.test(response.url())) return;
@@ -34,9 +35,23 @@ async function openWorkspace(page: Page, create = true) {
         } catch { /* Ignore an unrelated or malformed response. */ }
     });
     await page.goto('/');
-    await expect.poll(() => requests.find(url => /\/db\/client\.ts(?:\?|$)/.test(url)), { timeout: 30_000 }).toBeTruthy();
-    const clientUrl = requests.find(url => /\/db\/client\.ts(?:\?|$)/.test(url))!;
-    await expect.poll(() => page.evaluate(async url => (await import(url)).getActiveWorkspaceId(), clientUrl), { timeout: 30_000 }).toBe(workspaceId);
+    // Vite can reload the cold page while optimizing dependencies. Find the
+    // module URL in the current document, not in its predecessor's requests.
+    let clientUrl = '';
+    await expect.poll(async () => {
+        try {
+            const state = await page.evaluate(async () => {
+                const url = performance.getEntriesByType('resource')
+                    .findLast(entry => /\/db\/client\.ts(?:\?|$)/.test(entry.name))?.name;
+                return url ? { url, workspaceId: (await import(url)).getActiveWorkspaceId() } : null;
+            });
+            if (state) clientUrl = state.url;
+            return state?.workspaceId ?? null;
+        } catch (error) {
+            if (error instanceof Error && error.message.includes('Execution context was destroyed')) return null;
+            throw error;
+        }
+    }, { timeout: 30_000 }).toBe(workspaceId);
     // A selected DB is available before the lazy sync plugin installs capture.
     // Bootstrap pulls begin only after capture is attached for this workspace.
     if (create) await expect.poll(() => initialPullComplete, { timeout: 30_000 }).toBe(true);
