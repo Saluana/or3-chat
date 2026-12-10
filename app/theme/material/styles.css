@@ -124,6 +124,8 @@ html[data-theme="material"] {
     --md-sys-typescale-label-small-line-height: var(--app-type-label-small-line-height);
     --md-sys-typescale-label-small-tracking: var(--app-type-label-small-tracking);
     --md-sys-typescale-label-small-weight: var(--app-type-label-small-weight);
+    /* M3 Expressive emphasized styles: same size and line height, one weight step heavier. */
+    --md-sys-typescale-emphasized-weight: 500;
 
     /* Shape scale (md.sys.shape.corner.*). */
     --md-sys-shape-corner-none: 0px;
@@ -163,6 +165,18 @@ html[data-theme="material"] {
     --md-sys-motion-duration-extra-long2: 800ms;
     --md-sys-motion-duration-extra-long3: 900ms;
     --md-sys-motion-duration-extra-long4: 1000ms;
+
+    /*
+     * M3 Expressive spatial springs (Compose MotionScheme.expressive()), sampled
+     * into linear() curves. Fast: damping 0.6, stiffness 800 (~9% overshoot);
+     * default: damping 0.8, stiffness 380 (~1.5% overshoot). Each duration is
+     * the spring's settle time, so pair a curve with its own duration. Colour
+     * and opacity keep the standard easing (the effects springs do not overshoot).
+     */
+    --md-sys-motion-spring-fast-spatial: linear(0, 0.042, 0.147, 0.287, 0.44, 0.59, 0.726, 0.842, 0.934, 1.003, 1.05, 1.079, 1.092, 1.094, 1.088, 1.077, 1.063, 1.049, 1.035, 1.022, 1.012, 1.004, 0.998, 0.994, 0.992, 0.991, 0.991, 0.992, 0.993, 0.994, 0.996, 0.997, 1);
+    --md-sys-motion-spring-fast-spatial-duration: 350ms;
+    --md-sys-motion-spring-default-spatial: linear(0, 0.029, 0.099, 0.195, 0.301, 0.409, 0.512, 0.607, 0.69, 0.763, 0.823, 0.873, 0.913, 0.944, 0.968, 0.985, 0.997, 1.006, 1.011, 1.014, 1.015, 1.015, 1.014, 1.013, 1.011, 1.01, 1.008, 1.007, 1.005, 1.004, 1.003, 1.002, 1);
+    --md-sys-motion-spring-default-spatial-duration: 420ms;
 
     /* Elevation (md.sys.elevation.level0-5): key + ambient shadow pairs. */
     --md-sys-elevation-level0: none;
@@ -300,7 +314,7 @@ html[data-theme="material"] {
         transition:
             background-color var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard),
             border-color var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard),
-            border-radius var(--md-sys-motion-duration-medium1) var(--md-sys-motion-easing-emphasized);
+            border-radius var(--md-sys-motion-spring-default-spatial-duration) var(--md-sys-motion-spring-default-spatial);
     }
 
     .workspace-tab-wrap.is-active .workspace-tab {
@@ -980,7 +994,7 @@ html[data-theme="material"] {
 
     .or3-prose :is(h1, h2, h3, h4) {
         color: var(--md-sys-color-on-surface);
-        font-weight: 400;
+        font-weight: var(--md-sys-typescale-emphasized-weight);
         margin-block: 24px 8px;
         padding-bottom: 0;
         border-bottom: 0;
@@ -2329,7 +2343,7 @@ html[data-theme='material'] .chat-empty-heading {
     color: var(--md-sys-color-on-surface);
     font-family: var(--md-ref-typeface-brand);
     font-size: var(--md-sys-typescale-headline-large-size);
-    font-weight: 400;
+    font-weight: var(--md-sys-typescale-emphasized-weight);
     line-height: var(--md-sys-typescale-headline-large-line-height);
     letter-spacing: 0;
 }
@@ -2398,7 +2412,10 @@ html[data-theme='material'] [data-empty-chat-action='create-document'] .chat-emp
     background: var(--md-sys-color-tertiary-container);
 }
 
-/* Narrow panes stack the cards as a one-column list above the composer. */
+/*
+ * Narrow panes stack the cards as a one-column list. The composer stays at the
+ * bottom; the greeting and cards centre in the space above it.
+ */
 @container chat-pane (width < 900px) and (height > 420px) {
     html[data-theme='material'] .chat-container--empty .chat-input-wrapper {
         justify-content: flex-end;
@@ -2410,7 +2427,7 @@ html[data-theme='material'] [data-empty-chat-action='create-document'] .chat-emp
         flex: 1 1 0;
         min-height: 0;
         max-width: 560px;
-        justify-content: flex-end;
+        justify-content: center;
     }
 
     html[data-theme='material'] .chat-empty-state[data-layout='cards'] .chat-empty-actions {
@@ -3363,7 +3380,7 @@ html[data-theme='material'] #mobile-bottom-nav .m3-nav-bar-item::before {
     background: transparent;
     scale: 0.5 1;
     transition:
-        scale var(--md-sys-motion-duration-medium2) var(--md-sys-motion-easing-emphasized-decelerate),
+        scale var(--md-sys-motion-spring-default-spatial-duration) var(--md-sys-motion-spring-default-spatial),
         background-color var(--md-sys-motion-duration-short2) var(--md-sys-motion-easing-standard);
 }
 
@@ -3421,6 +3438,54 @@ html[data-theme='material'] #mobile-bottom-nav #mobile-nav-create .mobile-nav-cr
     }
 }
 
+/*
+ * ── Press shape-morph (M3 Expressive) ──
+ * Pill buttons and icon buttons squeeze toward a squarer corner while pressed
+ * and spring back on release. The resting corner is the real half-height, not
+ * corner-full: animating from 9999px would hold the pill shape until the last
+ * frames and then snap. Buttons whose corners were overridden (connected
+ * groups, menu rows, custom radii) keep their shape. Layered to beat the
+ * button's own `rounded-full!`; the global reduced-motion rule zeroes the
+ * transition, so the morph becomes an instant state change.
+ */
+@layer utilities {
+    /* Sizes set only the two corners; the shape rules below read them. */
+    html[data-theme='material'] .m3-button {
+        --m3-press-rest-radius: 20px;
+        --m3-press-radius: var(--md-sys-shape-corner-small);
+    }
+
+    html[data-theme='material'] .m3-button:is(.rounded-full, [class~='rounded-full!']):not([class*='rounded-none'], [class*='first:rounded']) {
+        border-radius: var(--m3-press-rest-radius) !important;
+        transition:
+            color var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard),
+            background-color var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard),
+            border-color var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard),
+            box-shadow var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard),
+            border-radius var(--md-sys-motion-spring-fast-spatial-duration) var(--md-sys-motion-spring-fast-spatial);
+    }
+
+    html[data-theme='material'] .m3-button[class*='h-[48px]'] {
+        --m3-press-rest-radius: 24px;
+        --m3-press-radius: var(--md-sys-shape-corner-medium);
+    }
+
+    /* XS / dense buttons are 32 / 36px tall on desktop; on phones they grow to 40px. */
+    @media (min-width: 768px) {
+        html[data-theme='material'] .m3-button[class*='h-[32px]'] {
+            --m3-press-rest-radius: 16px;
+        }
+
+        html[data-theme='material'] .m3-button[class*='h-[36px]'] {
+            --m3-press-rest-radius: 18px;
+        }
+    }
+
+    html[data-theme='material'] .m3-button:is(.rounded-full, [class~='rounded-full!']):not([class*='rounded-none'], [class*='first:rounded'], :disabled, [aria-disabled='true']):active {
+        border-radius: var(--m3-press-radius) !important;
+    }
+}
+
 /* Background actions are ordinary outlined buttons. Layered to beat their own `!important`. */
 @layer utilities {
     html[data-theme='material'] .background-action-row > .background-action-button {
@@ -3439,4 +3504,202 @@ html[data-theme='material'] #mobile-bottom-nav #mobile-nav-create .mobile-nav-cr
 
 html[data-theme='material'] .webhook-dialog fieldset > [data-slot='root']:has(input) {
     width: 100%;
+}
+
+/*
+ * Files pane: the name button's ::after is stretched into the row's hit area,
+ * so the state layer drawn on it painted a full-width pill behind the title.
+ * The row already shows hover and selection, so the title draws no layer.
+ */
+html[data-theme='material'] .files-name-button::after {
+    background-color: transparent !important;
+    background-image: none !important;
+}
+
+/*
+ * ── FAB menu (M3 Expressive) ──
+ * The rail "+" FAB and the phone navigation bar's Create destination open
+ * their create menus as FAB menus: no menu surface, just a stack of
+ * primary-container pills beside the trigger. While open the trigger turns its
+ * "+" to "×" (the rail FAB also morphs from its rounded square into a circle).
+ * Items enter staggered on the default spatial spring; the popovers still own
+ * placement, focus, Escape and keyboard navigation. Shared rules use :where()
+ * so the rail's #id adds no specificity and the phone-only rules can override.
+ */
+html[data-theme='material'] #btn-create {
+    /* M3 small FAB at rest: 12dp corners, squeezing to 8dp when pressed. */
+    --m3-press-rest-radius: var(--md-sys-shape-corner-medium);
+    --m3-press-radius: var(--md-sys-shape-corner-small);
+}
+
+/* Open, the FAB morphs into a round close button (on the press rule's spring). */
+html[data-theme='material'] #btn-create[aria-expanded='true'] {
+    --m3-press-rest-radius: 20px;
+    --m3-press-radius: var(--md-sys-shape-corner-medium);
+}
+
+html[data-theme='material'] :is(#btn-create, #mobile-nav-create) .iconify {
+    transition: rotate var(--md-sys-motion-spring-default-spatial-duration) var(--md-sys-motion-spring-default-spatial);
+}
+
+/* The rail trigger's data-state belongs to its tooltip; aria-expanded tracks the menu. */
+html[data-theme='material'] :is(#btn-create, #mobile-nav-create)[aria-expanded='true'] .iconify {
+    rotate: 45deg;
+}
+
+/* Open, the Create destination's indicator fills with primary, as the rail FAB is. */
+html[data-theme='material'] #mobile-bottom-nav #mobile-nav-create .mobile-nav-create-fab {
+    transition: background-color var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard),
+        color var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard);
+}
+
+html[data-theme='material'] #mobile-bottom-nav #mobile-nav-create[aria-expanded='true'] .mobile-nav-create-fab {
+    background: var(--md-sys-color-primary);
+    color: var(--md-sys-color-on-primary);
+}
+
+/* The popover frame carries nothing: no surface, ring, shadow, padding or arrow. */
+html[data-theme='material'] [data-slot='content']:has(> :where(#rail-create-menu, .mobile-nav-menu)) {
+    padding: 0 !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    --tw-ring-shadow: 0 0 #0000 !important;
+    overflow: visible !important;
+    animation: none !important;
+}
+
+/* Reka writes display: block inline on the arrow. */
+html[data-theme='material'] .mobile-nav-create-arrow {
+    display: none !important;
+}
+
+html[data-theme='material'] [data-slot='content'][data-state='closed']:has(> :where(#rail-create-menu, .mobile-nav-menu)) {
+    animation: m3-menu-exit var(--md-sys-motion-duration-short3) var(--md-sys-motion-easing-emphasized-accelerate) forwards !important;
+}
+
+html[data-theme='material'] :where(#rail-create-menu, .mobile-nav-menu) {
+    /* Read by the shared action-menu rows (assets/css/action-menu.css). */
+    /* Rail pills match the 40dp rail FAB: label-large type, 20dp icons. */
+    --app-menu-row-height: 40px;
+    --app-menu-font-size: var(--md-sys-typescale-label-large-size);
+    --app-menu-font-weight: var(--md-sys-typescale-label-large-weight);
+    --app-menu-icon-size: 20px;
+    min-width: 0;
+    padding: 0 !important;
+    gap: 4px;
+    align-items: flex-start;
+}
+
+/* Phone: 48dp touch-size pills stacked above Create and centred on it. */
+html[data-theme='material'] .mobile-nav-menu {
+    --app-menu-row-height: 48px;
+    align-items: center;
+}
+
+/*
+ * The shared action-menu rows and menu surface set these with layered
+ * `!important` (components layer); the base layer comes earlier, so its
+ * important declarations take precedence.
+ */
+@layer base {
+    html[data-theme='material'] [data-slot='content']:has(> :where(#rail-create-menu, .mobile-nav-menu)) {
+        background: transparent !important;
+    }
+
+    html[data-theme='material'] :where(#rail-create-menu .rail-create-item, .mobile-nav-menu > button) {
+        padding: 0 16px 0 12px !important;
+        gap: 8px !important;
+        line-height: var(--md-sys-typescale-label-large-line-height) !important;
+        letter-spacing: var(--md-sys-typescale-label-large-tracking) !important;
+    }
+
+    html[data-theme='material'] .mobile-nav-menu > button {
+        padding: 0 20px 0 16px !important;
+    }
+}
+
+html[data-theme='material'] :where(#rail-create-menu .rail-create-item, .mobile-nav-menu > button) {
+    width: auto;
+    /*
+     * This palette's light primary-container is too pale to read against the
+     * surface-container sidebar once the pills are flat, so light mode deepens
+     * it with primary, and darkens on-primary-container for the label and
+     * icon (7.7:1, AAA). Dark mode's container already separates with 6.5:1
+     * text, and the mix would drop its text below 4.5:1.
+     */
+    --m3-fab-item-bg: color-mix(in srgb, var(--md-sys-color-primary) 32%, var(--md-sys-color-primary-container));
+    --m3-fab-item-fg: color-mix(in srgb, var(--md-sys-color-on-primary-container) 60%, black);
+    border-radius: var(--md-sys-shape-corner-full);
+    background: var(--m3-fab-item-bg);
+    color: var(--m3-fab-item-fg);
+    white-space: nowrap;
+    /* Flat, as M3 FAB menu items are: the tonal container separates them. */
+    box-shadow: none;
+    animation: m3-fab-menu-item-enter var(--md-sys-motion-spring-default-spatial-duration) var(--md-sys-motion-spring-default-spatial) backwards;
+    transform-origin: left center;
+}
+
+html[data-theme='material'].dark :where(#rail-create-menu .rail-create-item, .mobile-nav-menu > button) {
+    --m3-fab-item-bg: var(--md-sys-color-primary-container);
+    --m3-fab-item-fg: var(--md-sys-color-on-primary-container);
+}
+
+/* Rail: items fan out of the FAB top-down; phone: bottom-up out of Create. */
+html[data-theme='material'] #rail-create-menu .rail-create-item:nth-child(2) { animation-delay: 30ms; }
+html[data-theme='material'] #rail-create-menu .rail-create-item:nth-child(3) { animation-delay: 60ms; }
+
+html[data-theme='material'] .mobile-nav-menu > button {
+    animation-name: m3-fab-menu-item-enter-up;
+    transform-origin: center bottom;
+}
+
+html[data-theme='material'] .mobile-nav-menu > button:nth-last-child(2) { animation-delay: 30ms; }
+html[data-theme='material'] .mobile-nav-menu > button:nth-last-child(3) { animation-delay: 60ms; }
+
+html[data-theme='material'] :where(#rail-create-menu .rail-create-item, .mobile-nav-menu > button):hover {
+    background: color-mix(in srgb, var(--m3-fab-item-fg) var(--md-sys-state-hover-state-layer-opacity), var(--m3-fab-item-bg));
+}
+
+html[data-theme='material'] :where(#rail-create-menu .rail-create-item, .mobile-nav-menu > button):active {
+    background: color-mix(in srgb, var(--m3-fab-item-fg) var(--md-sys-state-pressed-state-layer-opacity), var(--m3-fab-item-bg));
+}
+
+html[data-theme='material'] #rail-create-menu .rail-create-item .page-link-icon-container {
+    color: inherit !important;
+}
+
+@keyframes m3-fab-menu-item-enter {
+    from {
+        opacity: 0;
+        transform: translateX(-12px) scale(0.8);
+    }
+}
+
+@keyframes m3-fab-menu-item-enter-up {
+    from {
+        opacity: 0;
+        transform: translateY(12px) scale(0.8);
+    }
+}
+
+/* Reduced motion: the stagger delay would only hide the items, so drop it. */
+html[data-theme='material'][data-motion-resolved='reduced'] :where(#rail-create-menu .rail-create-item, .mobile-nav-menu > button) {
+    animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    html[data-theme='material']:not([data-motion]) :where(#rail-create-menu .rail-create-item, .mobile-nav-menu > button) {
+        animation: none;
+    }
+}
+
+/*
+ * A dialog that fills the phone screen is an M3 full-screen dialog: square
+ * corners, no elevation (the basic dialog's rounding would float it).
+ */
+@media (max-width: 639px) {
+    html[data-theme='material'] [data-slot='content'][data-mobile-fullscreen] {
+        border-radius: 0 !important;
+        box-shadow: none !important;
+    }
 }

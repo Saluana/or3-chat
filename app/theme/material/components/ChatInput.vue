@@ -292,7 +292,7 @@ function forwardResize(payload: ResizePayload) {
 /*
  * ── Send: filled icon button (primary); Stop: filled icon button (error) ──
  * Pressing morphs the full corners toward medium (12dp), the M3 Expressive
- * shape-morph press feedback, on the spatial spring approximation.
+ * shape-morph press feedback, on the fast spatial spring.
  */
 :deep(.m3-chat-dropper .chat-input-send-btn),
 :deep(.m3-chat-dropper .chat-input-stop-btn) {
@@ -304,13 +304,14 @@ function forwardResize(payload: ResizePayload) {
     aspect-ratio: 1 / 1;
     padding: 0 !important;
     border: 0;
-    border-radius: var(--md-sys-shape-corner-full, 9999px);
+    /* Half the 40dp height rather than corner-full, so the press morph animates from the first frame. */
+    border-radius: 20px;
     background: var(--md-sys-color-primary) !important;
     color: var(--md-sys-color-on-primary) !important;
     box-shadow: none;
     scale: none;
     transition:
-        border-radius var(--md-sys-motion-duration-short4, 200ms) var(--md-sys-motion-easing-emphasized, ease),
+        border-radius var(--md-sys-motion-spring-fast-spatial-duration, 200ms) var(--md-sys-motion-spring-fast-spatial, ease),
         box-shadow var(--md-sys-motion-duration-short4, 200ms) var(--md-sys-motion-easing-standard, ease),
         background-color var(--md-sys-motion-duration-short4, 200ms) var(--md-sys-motion-easing-standard, ease);
 }

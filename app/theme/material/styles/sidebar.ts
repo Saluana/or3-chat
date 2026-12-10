@@ -22,11 +22,11 @@ const SidebarRailButtonConfig = {
     class: `${RailButtonClass} bg-transparent! text-[var(--md-sys-color-on-surface-variant)]! hover:text-[var(--md-sys-color-on-surface)]!`,
     ui: { leadingIcon: 'size-6' },
 };
-// Rail FAB: the M3 small FAB (40dp, 12dp corners, 24dp icon) on
-// the primary color. The standard 56dp FAB is sized for an 80dp rail and
-// crowds this app's 64px rail, so the small variant keeps M3's proportions.
+// Rail FAB: 40dp with a 24dp icon on the primary color (a 56dp FAB dwarfs
+// this 64px rail). It opens the create menu as an M3 Expressive FAB menu; the
+// open state and menu styling live in styles.css ("FAB menu").
 const RailFabClass =
-    'size-10 my-2 shrink-0 flex items-center justify-center p-0! border-0! rounded-[var(--md-sys-shape-corner-medium)]! bg-[var(--md-sys-color-primary)]! text-[var(--md-sys-color-on-primary)]! shadow-none! hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-primary)_8%,var(--md-sys-color-primary))]! active:bg-[color-mix(in_srgb,var(--md-sys-color-on-primary)_10%,var(--md-sys-color-primary))]! transition-colors duration-[var(--md-sys-motion-duration-short4,200ms)] ease-[var(--md-sys-motion-easing-standard)] focus-visible:outline-[length:3px]! focus-visible:outline-[color:var(--md-sys-color-secondary)]! focus-visible:outline-offset-[2px]!';
+    'size-10 my-2 shrink-0 flex items-center justify-center p-0! border-0! rounded-full! bg-[var(--md-sys-color-primary)]! text-[var(--md-sys-color-on-primary)]! shadow-none! hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-primary)_8%,var(--md-sys-color-primary))]! active:bg-[color-mix(in_srgb,var(--md-sys-color-on-primary)_10%,var(--md-sys-color-primary))]! focus-visible:outline-[length:3px]! focus-visible:outline-[color:var(--md-sys-color-secondary)]! focus-visible:outline-offset-[2px]!';
 
 export const sidebarOverrides = {
     'div#sidebar.header:collapsed': {

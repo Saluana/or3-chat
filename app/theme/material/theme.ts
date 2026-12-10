@@ -161,8 +161,11 @@ export default defineTheme({
         surfaceContainerHigh: '#E4EDF4',
         surfaceContainerHighest: '#DDE7EF',
         // on-surface state layers over surface: 8% hover, 10% pressed.
-        surfaceHover: 'color-mix(in srgb, var(--md-on-surface) 8%, var(--md-surface))',
-        surfaceActive: 'color-mix(in srgb, var(--md-on-surface) 10%, var(--md-surface))',
+        // M3 state layers: translucent so they tint whatever container they sit on
+        // (an opaque mix over the page surface read as flat gray on tinted containers).
+        // on-surface-variant keeps the layer in the palette's blue-gray hue.
+        surfaceHover: 'color-mix(in srgb, var(--md-on-surface-variant) 8%, transparent)',
+        surfaceActive: 'color-mix(in srgb, var(--md-on-surface-variant) 10%, transparent)',
         inverseSurface: '#2E3135',
         inverseOnSurface: '#EFF2F6',
         menuSurface: '#EEF3F8',
@@ -321,7 +324,7 @@ export default defineTheme({
                 link: 'h-[var(--app-control-height-large,56px)] px-4 rounded-full text-[length:var(--md-sys-typescale-label-large-size)]! font-medium hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_8%,transparent)] data-[selected]:bg-[var(--md-sys-color-secondary-container)] data-[selected]:text-[var(--md-sys-color-on-secondary-container)] max-md:min-h-[48px]! max-md:text-[16px]!',
             },
         },
-        // Basic dialog: surface-container-high, extra-large corners, no dividers.
+        // Basic dialog: surface-container-high, extra-large corners, no dividers, emphasized headline.
         modal: {
             slots: {
                 overlay: 'fixed inset-0 bg-[var(--md-sys-color-scrim)]/32',
@@ -329,7 +332,7 @@ export default defineTheme({
                     'border-0 rounded-[var(--md-sys-shape-corner-extra-large)] ring-0 fixed divide-y-0 flex flex-col focus:outline-none shadow-[var(--md-sys-elevation-level3)] overflow-hidden bg-[var(--md-sys-color-surface-container-high)] text-[var(--md-sys-color-on-surface)]',
                 body: 'px-6 py-4',
                 header: 'relative flex shrink-0 items-center justify-between gap-4 px-6 pt-6 pb-4 border-0 bg-transparent text-[var(--md-sys-color-on-surface)]',
-                title: 'text-[var(--md-sys-color-on-surface)] font-normal text-[length:var(--md-sys-typescale-headline-small-size)]! leading-[var(--md-sys-typescale-headline-small-line-height)]',
+                title: 'text-[var(--md-sys-color-on-surface)] font-medium text-[length:var(--md-sys-typescale-headline-small-size)]! leading-[var(--md-sys-typescale-headline-small-line-height)]',
                 description: 'hidden',
                 footer: 'px-6 pb-6 pt-2 flex justify-end gap-2 border-0',
                 close: 'relative! top-auto! end-auto! flex items-center justify-center leading-none size-[40px] p-0 rounded-full bg-transparent! text-[var(--md-sys-color-on-surface-variant)]!',
