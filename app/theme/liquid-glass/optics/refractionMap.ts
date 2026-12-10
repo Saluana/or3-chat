@@ -82,9 +82,10 @@ export function createRefractionMap(
 
   const scale = Math.max(max * 2, 1)
   const image = ctx.createImageData(w, h)
+  // The offset buffer stores two entries for each pixel visited here.
   for (let i = 0; i < w * h; i++) {
-    image.data[i * 4] = Math.round((offsets[i * 2] / scale + 0.5) * 255)
-    image.data[i * 4 + 1] = Math.round((offsets[i * 2 + 1] / scale + 0.5) * 255)
+    image.data[i * 4] = Math.round((offsets[i * 2]! / scale + 0.5) * 255)
+    image.data[i * 4 + 1] = Math.round((offsets[i * 2 + 1]! / scale + 0.5) * 255)
     image.data[i * 4 + 2] = 128
     image.data[i * 4 + 3] = 255
   }
