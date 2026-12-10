@@ -389,7 +389,7 @@ export default defineEventHandler(
 
                 const iconName = await bundledPluginIconName(manifest.iconName);
                 const libraryCategory = normalizePluginLibraryCategory(manifest.libraryCategory);
-                const identity: PluginDescriptorIdentity = {
+                const identity = {
                     id: catalog.pluginId,
                     version: manifest.version,
                     manifestVersion: 2,
@@ -440,7 +440,7 @@ export default defineEventHandler(
                         handler: route.handler,
                     })) ?? [],
                 },
-                };
+                } satisfies Omit<PackageV2PluginDescriptor, 'descriptorKey'>;
                 const descriptor: PackageV2PluginDescriptor = {
                 ...identity,
                 descriptorKey: await createDescriptorKey(identity),

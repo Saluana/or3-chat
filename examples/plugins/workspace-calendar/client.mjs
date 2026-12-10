@@ -42,12 +42,14 @@ function viewFor(state, entries, pane) {
         const last = new Date(day.getFullYear(), day.getMonth() + 1, 0, 12).getDate();
         const offset = (first.getDay() + 6) % 7;
         const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+        const calendarRow = children => ({ type: 'stack', direction: 'row', gridColumns: 7, children });
+        nodes.push(calendarRow(weekdays.map(weekday => ui.text(weekday))));
         for (let start = 1 - offset; start <= last; start += 7) {
-            nodes.push(ui.row(...weekdays.map((weekday, index) => {
+            nodes.push(calendarRow(weekdays.map((_, index) => {
                 const num = start + index;
-                if (num < 1 || num > last) return ui.text('·');
+                if (num < 1 || num > last) return ui.text('');
                 const key = dateKey(new Date(day.getFullYear(), day.getMonth(), num, 12));
-                return ui.button('day-' + key, weekday + ' ' + num, 'select:' + key,
+                return ui.button('day-' + key, String(num), 'select:' + key,
                     { variant: num === day.getDate() ? 'primary' : 'secondary' });
             })));
         }

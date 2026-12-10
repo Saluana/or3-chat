@@ -344,8 +344,18 @@ function parseUiNode(raw: unknown, root = false): PortableUiNode {
             if (value.direction !== 'row' && value.direction !== 'column') {
                 invalid('stack.direction must be row|column');
             }
+            const gridColumns = value.gridColumns;
+            if (gridColumns !== undefined && (
+                value.direction !== 'row' || typeof gridColumns !== 'number' ||
+                !Number.isInteger(gridColumns) || gridColumns < 2 || gridColumns > 7
+            )) {
+                invalid('stack.gridColumns must be an integer between 2 and 7 on a row');
+            }
             const children = Array.from(childrenOf(value.children), child => parseUiNode(child));
-            return { type: 'stack', direction: value.direction, children };
+            return {
+                type: 'stack', direction: value.direction, children,
+                ...(gridColumns === undefined ? {} : { gridColumns }),
+            };
         }
         case 'box': {
             const children = Array.from(childrenOf(value.children), child => parseUiNode(child));

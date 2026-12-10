@@ -16,3 +16,7 @@ bun packages/plugin-sdk/bin/or3-plugin.mjs validate examples/plugins/workspace-c
 Install the built package in a disposable workspace and approve its declared grants. Open **Customize start screen**, select an empty cell, and add **Calendar**. Set Display to **Agenda** for a compact event list. Add another Calendar placement to compare months independently. Choose a date, then **Open calendar** to carry that selection to the registered pane.
 
 The manifest provides the static preview used in the picker and editor. The worker handles mount, update, and unmount requests using the host-issued view ID. Rendering with that ID updates one placement. Rendering without it updates the pane. Each activation reads only its member’s authorized data.
+
+## Browser verification
+
+From the OR3 checkout with its pinned dependencies installed, run `bun scripts/test/run-workspace-cloud-e2e.ts --chat-home`. The disposable SQLite and filesystem profile builds the example, admits it into the workspace, and runs the editor and calendar journeys with one browser worker. Screenshots and traces are saved under `output/workspace-chat-home/cloud-sqlite-fs-installed/`.

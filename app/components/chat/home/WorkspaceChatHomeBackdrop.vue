@@ -17,7 +17,6 @@ const theme = useNuxtApp().$theme;
 const currentMode = computed(() => props.mode ?? theme.current.value);
 
 function resolve(appearance: ResolvedChatEmptyState | null | undefined, mode: 'light' | 'dark') {
-    if (props.backdrop === null) return { background: {} };
     const original = appearance?.background || {};
     const override = props.backdrop;
     const asset = override?.[mode];

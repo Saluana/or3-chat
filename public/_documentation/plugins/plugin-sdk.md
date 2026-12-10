@@ -156,6 +156,10 @@ Storage is host-mediated; plugin code should not import database tables.
 
 ## Portable UI and requests
 
+A portable stack with `direction: 'row'` can set `gridColumns` to an integer
+from 2 to 7 for aligned, equal-width tracks. The calendar example uses seven
+tracks for weekday headers and dates. An ordinary `ui.row()` wraps its contents.
+
 `context.render(definePortableUi({ title?, key?, navigation?, nodes }))` sends
 validated UI data to the host. The `ui` helpers include text, headings, Markdown,
 rows/columns, forms, fields, tables, lists, items, buttons, and progress.

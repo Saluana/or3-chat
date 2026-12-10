@@ -333,6 +333,8 @@ export type PortableUiNode =
     | {
           readonly type: 'stack';
           readonly direction: 'row' | 'column';
+          /** Align a row on 2–7 equal-width tracks. Omit for flexible wrapping. */
+          readonly gridColumns?: number;
           readonly children: readonly PortableUiNode[];
       }
     | { readonly type: 'box'; readonly children: readonly PortableUiNode[] }

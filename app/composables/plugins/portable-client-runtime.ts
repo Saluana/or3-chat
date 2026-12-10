@@ -1508,7 +1508,7 @@ function isCurrentChatHomeWidget(view: ChatHomeWidgetView): boolean {
         source.descriptor.descriptorKey === view.source.descriptor.descriptorKey &&
         source.workspaceId === (getActiveWorkspaceId() ?? 'local') &&
         getWorkspaceGeneration() === view.workspaceGeneration &&
-        getCachedSessionContext()?.user.id === view.viewerId &&
+        getCachedSessionContext()?.user?.id === view.viewerId &&
         active?.status === 'active' && active.epoch === view.epoch);
 }
 
@@ -1531,7 +1531,7 @@ export async function mountPortableChatHomeWidget(
         shallowReactive({
             pluginId, source, kind: widget.kind, epoch: current.epoch, view: null,
             workspaceGeneration: getWorkspaceGeneration(),
-            viewerId: getCachedSessionContext()?.user.id,
+            viewerId: getCachedSessionContext()?.user?.id,
         });
     if (!isCurrentChatHomeWidget(entry)) throw new Error('The widget workspace changed.');
     chatHomeWidgetViews.set(mount.viewId, entry);

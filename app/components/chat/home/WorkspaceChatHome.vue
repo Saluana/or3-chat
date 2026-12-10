@@ -230,6 +230,12 @@ function tileWidth(span: number, columns: number) {
     min-width: 0;
     min-height: 120px;
 }
+.workspace-chat-home-widget:has(> section) {
+    padding: 12px;
+    border: 1px solid var(--md-outline-variant);
+    border-radius: var(--md-border-radius-large, 14px);
+    background: var(--md-surface);
+}
 .workspace-chat-home-unavailable {
     border: 1px dashed var(--md-outline-variant);
     border-radius: var(--md-border-radius);

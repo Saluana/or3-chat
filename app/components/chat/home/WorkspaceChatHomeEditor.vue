@@ -34,7 +34,7 @@ const open = defineModel<boolean>('open', { required: true });
 const session = useSessionContext({ autoLoad: false });
 const workspaceId = computed(() => session.data.value?.session?.workspace?.id);
 const key = computed(() => {
-    const user = session.data.value?.session?.user.id;
+    const user = session.data.value?.session?.user?.id;
     return user && workspaceId.value && session.data.value?.session?.role === 'owner'
         ? JSON.stringify([user, workspaceId.value]) : undefined;
 });
@@ -573,7 +573,7 @@ async function resolveConflict(keep: boolean) {
 async function publish() {
     const scope = key.value;
     const id = workspaceId.value;
-    const userId = session.data.value?.session?.user.id;
+    const userId = session.data.value?.session?.user?.id;
     const request = generation;
     if (!scope || !id || !userId || saving.value || conflict.value || !state.value?.canEdit || state.value.readFailed) return;
     const result = layout.value === null ? null : WorkspaceHomeLayoutSchema.safeParse(layout.value);
@@ -652,8 +652,8 @@ function widgetSetting(id: string, event: Event) {
     });
 }
 function textValue(block: WorkspaceHomeBlock) {
-    if (block.kind === 'heading') return block.text ?? appearance.value?.heading ?? '';
-    if (block.kind === 'text') return block.text ?? appearance.value?.description ?? '';
+    if (block.kind === 'heading') return (block.text ?? appearance.value?.heading) || '';
+    if (block.kind === 'text') return (block.text ?? appearance.value?.description) || '';
     return '';
 }
 function showPicker(row: number, cell: number, insert?: true) {
