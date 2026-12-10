@@ -15,7 +15,6 @@ async function openFreshWorkspace(page: Page, info: TestInfo) {
     await page.addLocatorHandler(page.getByRole('button', { name: 'Dismiss welcome', exact: true }), button => button.click());
     await page.goto('/chat', { waitUntil: 'domcontentloaded' });
     await expect(composer(page)).toBeVisible({ timeout: 60_000 });
-    await page.addStyleTag({ content: '[id^="nuxt-devtools"], nuxt-devtools-frame { display: none !important; }' });
 }
 
 async function selectTheme(page: Page, theme: 'retro' | 'cyberpunk') {
@@ -34,7 +33,7 @@ async function selectTheme(page: Page, theme: 'retro' | 'cyberpunk') {
 
 async function screenshot(page: Page, info: TestInfo, name: string) {
     const path = info.outputPath(`${name}.png`);
-    await page.screenshot({ path, animations: 'disabled' });
+    await page.screenshot({ path, animations: 'disabled', style: '[id^="nuxt-devtools"], nuxt-devtools-frame { display: none !important; }' });
     await info.attach(name, { path, contentType: 'image/png' });
 }
 
@@ -93,6 +92,7 @@ test.describe('Workspace chat home', () => {
         const heading = 'Welcome to the workshop';
         await editor.getByRole('textbox', { name: 'Heading', exact: true }).fill(heading);
         await editor.getByRole('textbox', { name: 'Heading', exact: true }).press('Enter');
+        await screenshot(page, info, '04-owner-editor');
         await addSecond.press('Enter');
         await picker.getByRole('button', { name: 'Text', exact: true }).press('Enter');
         await expect(announcements).toHaveText('Added Add your text here to row 1, column group 2.');
@@ -102,8 +102,7 @@ test.describe('Workspace chat home', () => {
         const destination = editor.getByRole('combobox', { name: 'Destination row' });
         await expect(destination).toBeFocused();
         const column = editor.getByRole('combobox', { name: 'Column group', exact: true });
-        await column.press('ArrowUp');
-        await expect(column).toHaveValue('0');
+        await column.selectOption('0');
         await editor.getByRole('button', { name: 'Move widget here', exact: true }).press('Enter');
         await expect(announcements).toContainText(`Moved ${details} to row 1, column group 1`);
         const movedTile = editor.getByRole('button', { name: details, exact: true });
@@ -114,16 +113,26 @@ test.describe('Workspace chat home', () => {
         await expect(announcements).toHaveText('Redid the last change.');
         await movedTile.press('ControlOrMeta+z');
         await expect(announcements).toHaveText('Undid the last change.');
-        await screenshot(page, info, '04-owner-editor');
 
         await editor.getByRole('button', { name: 'Close editor', exact: true }).click();
         await expect(editor).toBeHidden();
+        const { session: { workspace: { id: workspaceId } } } = await (await page.request.get('/api/auth/session')).json();
+        const competingPublish = await page.request.post('/api/workspaces/home', {
+            headers: { origin: new URL(page.url()).origin, 'x-or3-cloud-intent': 'mutation' },
+            data: { workspaceId, revision: 0, layout: { version: 1, rows: [] } },
+        });
+        expect(competingPublish.ok(), await competingPublish.text()).toBe(true);
         await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
         await page.locator('#dashboard-sidebar, #dashboard-plugin-grid').getByRole('button', { name: 'Workspaces', exact: true }).click();
         await page.getByRole('button', { name: /^Chat start screen/ }).click();
         const settings = page.getByRole('dialog', { name: 'Chat start screen', exact: true });
         await settings.getByRole('button', { name: configureButton, exact: true }).click();
         await expect(editor.getByRole('button', { name: heading, exact: true })).toBeVisible();
+        const staleDraft = editor.getByRole('alert').filter({ hasText: 'Another version was published.' });
+        await expect(staleDraft).toBeVisible();
+        await expect(editor.getByRole('button', { name: 'Publish', exact: true })).toBeDisabled();
+        await staleDraft.getByRole('button', { name: 'Keep my draft', exact: true }).click();
+        await expect(staleDraft).toBeHidden();
         await editor.getByRole('button', { name: 'Preview', exact: true }).click();
         await editor.getByRole('button', { name: 'Phone width', exact: true }).click();
         await expect(editor.getByRole('heading', { name: heading })).toBeVisible();
@@ -134,7 +143,7 @@ test.describe('Workspace chat home', () => {
         await confirmation.getByRole('button', { name: 'Publish to workspace' }).click();
         await expect(page.getByText('Members see this on their next new chat.', { exact: true })).toBeVisible();
         const session = await (await page.request.get('/api/auth/session')).json();
-        expect(session.workspaceHome.revision).toBe(1);
+        expect(session.workspaceHome.revision).toBe(2);
         await info.attach('published-layout.json', {
             contentType: 'application/json', body: JSON.stringify(session.workspaceHome.layout, null, 2),
         });
@@ -166,15 +175,17 @@ test.describe('Workspace chat home', () => {
         await expect(composer(page)).toHaveCount(2);
         await screenshot(page, info, '07-published-split-pane');
 
-        await page.setViewportSize({ width: 360, height: 450 });
+        await page.setViewportSize({ width: 320, height: 450 });
         await page.emulateMedia({ reducedMotion: 'reduce' });
         const visibleHome = home.filter({ visible: true });
         const title = visibleHome.getByRole('heading', { name: heading });
         const paragraph = visibleHome.getByText(details, { exact: true });
+        await expect(title).toBeVisible();
+        await expect(paragraph).toBeVisible();
         await expect.poll(async () => {
             const titleBounds = await title.boundingBox();
             const detailsBounds = await paragraph.boundingBox();
-            return !!titleBounds && !!detailsBounds && titleBounds.y < detailsBounds.y;
+            return !!titleBounds && !!detailsBounds && titleBounds.y + titleBounds.height <= detailsBounds.y;
         }).toBe(true);
         const phoneComposer = composer(page).filter({ visible: true });
         await phoneComposer.focus();

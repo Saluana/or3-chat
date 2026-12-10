@@ -96,7 +96,7 @@
                             aria-label="New split"
                             title="New split"
                             :icon="hoistedShellPaneAddIcon"
-                            @click="workspaceTabs.newSplit()"
+                            @click="onWorkspaceNewSplit"
                         />
                     </UTooltip>
                     <UTooltip
@@ -498,6 +498,7 @@ import { useProjectSidebar } from '~/composables/sidebar/useProjectSidebar';
 import type { EmptyChatActionId } from '~/theme/_shared/chat-empty-state';
 import { useLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
+import type { WorkspaceHomeSettings } from '~~/shared/workspace-chat-home/settings';
 import { useOfflineWorkspace } from '~/composables/auth/offline-workspace';
 import { useCloudAccess } from '~/core/cloud/access';
 import { useDeepLinkDocumentPreview } from '~/composables/core/useDeepLinkDocumentPreview';
@@ -927,7 +928,7 @@ function downloadCorruptLayoutBackup(layoutKey: string): void {
 const workspaceScopeId = ref<string | null>(
     process.client ? getActiveWorkspaceId() : null
 );
-const { data: deepLinkSession } = useSessionContext({ autoLoad: false });
+const { data: deepLinkSession, applyWorkspaceHome } = useSessionContext({ autoLoad: false });
 const deepLinkCloudAccess = useCloudAccess();
 const deepLinkOfflineWorkspace = useOfflineWorkspace();
 const deepLinkOnline = ref(!import.meta.client || navigator.onLine);
@@ -1401,7 +1402,25 @@ function closeWorkspaceTabsToRight(tabId: string): void {
     }
 }
 
+// A member can leave chat open while the owner publishes from another device.
+// Revalidate on an explicit new chat without delaying its composer or first paint.
+function refreshNewChatHome(): void {
+    const current = deepLinkSession.value;
+    const userId = current?.session?.user?.id;
+    const workspaceId = current?.session?.workspace?.id;
+    if (!userId || !workspaceId || !current?.workspaceHome || deepLinkOfflineWorkspace.value) return;
+    void $fetch<WorkspaceHomeSettings>('/api/workspaces/home', { query: { workspaceId }, retry: 0 })
+        .then(settings => applyWorkspaceHome({ userId, workspaceId }, settings))
+        .catch(() => { /* Keep the session-delivered home if this background read fails. */ });
+}
+
+function onWorkspaceNewSplit(): void {
+    refreshNewChatHome();
+    void workspaceTabs.newSplit();
+}
+
 function onWorkspaceNewTab(): void {
+    refreshNewChatHome();
     void workspaceTabs.newTab();
 }
 
@@ -2371,6 +2390,7 @@ function onInternalThreadCreated(id: string, paneIndex?: number, originTabId?: s
 }
 function onNewChat() {
     deepLinkGate.cancel();
+    refreshNewChatHome();
     if (workspaceTabsEnabled.value) {
         void workspaceTabs.newTab();
         closeSidebarIfMobile();
@@ -2700,7 +2720,7 @@ async function ensurePaletteSourcesRegistered(): Promise<void> {
             reopenClosedTab: () => void workspaceTabs.reopenClosedTab(),
             nextTab: () => activateRelativeWorkspaceTab(1),
             previousTab: () => activateRelativeWorkspaceTab(-1),
-            newSplit: () => void workspaceTabs.newSplit(),
+            newSplit: onWorkspaceNewSplit,
             closeSplit: () => void workspaceTabs.closeSplit(),
             openSystemPrompts: () =>
                 openSystemPromptsFromPalette({ mode: 'home' }),

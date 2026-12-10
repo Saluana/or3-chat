@@ -1,6 +1,6 @@
 # Workspace Calendar
 
-This portable sample contributes a calendar, an Open calendar shortcut, and a full pane. The recurring demo meetings on the 8th and 18th of each month are shared. The calendar also shows the signed-in member’s saved meeting recordings on their capture dates. It requests recording metadata only. The host scopes the query to the current workspace and member.
+This portable sample contributes a calendar, an Open calendar shortcut, and a full pane. The recurring demo meetings on the 8th and 18th of each month are shared. The calendar can show recordings from the active workspace’s Files catalog on their capture dates. It requests metadata only. In the full pane, enter an event title and choose **Add to selected day** to add a personal event for this session. The event appears in that member’s tiles and is discarded when the plugin activation ends.
 
 ## Run the example
 

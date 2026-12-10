@@ -126,7 +126,9 @@
                     :media-variants="emptyMediaVariants"
                     :available-actions="availableEmptyActionIds"
                     :owner="authSessionState?.session?.role === 'owner'"
+                    :can-edit="workspaceHome?.canEdit"
                     @action="onEmptyChatAction"
+                    @edit-widget="editUnavailableWorkspaceWidget"
                 />
             </div>
         </Transition>
@@ -141,6 +143,8 @@
         <WorkspaceChatHomeEditor
             v-if="canCustomizeWorkspaceHome && viewActive && workspaceHomeEditorVisited"
             v-model:open="workspaceHomeEditorOpen"
+            :widget-edit="workspaceHomeWidgetEdit"
+            :composer-height="effectiveInputHeight"
         />
 
         <!-- First-run welcome: true modal layer above mobile input (z-40) -->
@@ -1935,8 +1939,17 @@ const canCustomizeWorkspaceHome = computed(() => workspaceHome.value?.canEdit ==
 const WorkspaceChatHomeEditor = defineAsyncComponent(() => import('./home/WorkspaceChatHomeEditor.vue'));
 const workspaceHomeEditorOpen = ref(false);
 const workspaceHomeEditorVisited = ref(false);
+const workspaceHomeWidgetEdit = shallowRef<{ blockId: string; action: 'replace' | 'remove' }>();
 let workspaceHomeOpener: HTMLElement | null = null;
 function openWorkspaceHomeEditor(event: MouseEvent) {
+    workspaceHomeWidgetEdit.value = undefined;
+    showWorkspaceHomeEditor(event);
+}
+function editUnavailableWorkspaceWidget(request: NonNullable<typeof workspaceHomeWidgetEdit.value>, event: MouseEvent) {
+    workspaceHomeWidgetEdit.value = request;
+    showWorkspaceHomeEditor(event);
+}
+function showWorkspaceHomeEditor(event: MouseEvent) {
     workspaceHomeOpener = event.currentTarget as HTMLElement;
     workspaceHomeEditorVisited.value = true;
     workspaceHomeEditorOpen.value = true;
@@ -1945,11 +1958,13 @@ watch([activeWorkspaceHomeId, canCustomizeWorkspaceHome, viewActive], () => {
     workspaceHomeOpener = null;
     workspaceHomeEditorOpen.value = false;
     workspaceHomeEditorVisited.value = false;
+    workspaceHomeWidgetEdit.value = undefined;
 });
 watch(workspaceHomeEditorOpen, async (open) => {
     if (open) return;
     await nextTick();
     if (workspaceHomeOpener?.isConnected) workspaceHomeOpener.focus();
+    else if (workspaceHomeOpener && props.paneId && viewActive.value) focusPaneInput(props.paneId);
     workspaceHomeOpener = null;
 });
 function deactivateWorkspaceHome(element: Element) {

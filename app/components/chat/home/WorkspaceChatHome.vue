@@ -24,10 +24,14 @@ const props = defineProps<{
     availableActions?: readonly EmptyChatActionId[];
     preview?: boolean;
     owner?: boolean;
+    canEdit?: boolean;
     mode?: string;
     draftImages?: Readonly<Record<string, string>>;
 }>();
-const emit = defineEmits<{ action: [id: EmptyChatActionId] }>();
+const emit = defineEmits<{
+    action: [id: EmptyChatActionId];
+    editWidget: [request: { blockId: string; action: 'replace' | 'remove' }, event: MouseEvent];
+}>();
 const root = ref<HTMLElement | null>(null);
 const { width } = useElementSize(root, { width: 780, height: 0 });
 const catalog = useChatHomeWidgets();
@@ -158,7 +162,15 @@ function tileWidth(span: number, columns: number) {
                                 </div>
                             </template>
                         </NuxtErrorBoundary>
-                        <div v-else class="workspace-chat-home-unavailable">Widget unavailable</div>
+                        <div v-else class="workspace-chat-home-unavailable">
+                            <span>Widget unavailable</span>
+                            <div v-if="canEdit && !preview" class="flex flex-wrap justify-center gap-1">
+                                <UButton color="neutral" variant="outline" size="xs" aria-label="Replace unavailable widget"
+                                    @click="emit('editWidget', { blockId: block.id, action: 'replace' }, $event)">Replace</UButton>
+                                <UButton color="neutral" variant="ghost" size="xs" aria-label="Remove unavailable widget"
+                                    @click="emit('editWidget', { blockId: block.id, action: 'remove' }, $event)">Remove</UButton>
+                            </div>
+                        </div>
                     </div>
                 </slot>
             </div>
@@ -224,6 +236,8 @@ function tileWidth(span: number, columns: number) {
     min-height: 120px;
     display: grid;
     place-items: center;
+    align-content: center;
+    gap: 0.5rem;
     color: var(--md-on-surface-variant);
     font-size: 0.875rem;
 }

@@ -26,6 +26,10 @@ type CellTarget = { row: number; cell: number; insert?: true; replace?: string }
 type MediaTarget = { blockId: string } | { mode: 'light' | 'dark' };
 type Widget = ReturnType<typeof useChatHomeWidgets>['value'][number];
 
+const props = defineProps<{
+    composerHeight?: number;
+    widgetEdit?: { blockId: string; action: 'replace' | 'remove' };
+}>();
 const open = defineModel<boolean>('open', { required: true });
 const session = useSessionContext({ autoLoad: false });
 const workspaceId = computed(() => session.data.value?.session?.workspace?.id);
@@ -47,6 +51,7 @@ const draftWarning = ref('');
 const conflict = ref(false);
 const initialCustom = ref(false);
 const notice = ref('');
+const widgetEditNotice = ref('');
 const changing = ref(false);
 const baseRevision = ref(0);
 const dirty = ref(false);
@@ -152,6 +157,7 @@ async function load() {
     uploading.value = false;
     error.value = '';
     draftWarning.value = '';
+    widgetEditNotice.value = '';
     selected.value = '';
     panel.value = undefined;
     try {
@@ -173,6 +179,21 @@ async function load() {
         conflict.value = !!restored && restored.revision !== published.revision;
         initialCustom.value = !restored && !published.layout && hasCustomComponent.value;
         if (published.readFailed) error.value = 'Could not read the published start screen.';
+        if (published.canEdit && props.widgetEdit) {
+            preview.value = false;
+            const { blockId, action } = props.widgetEdit;
+            const location = layout.value && locate(layout.value, blockId);
+            if (!location) {
+                widgetEditNotice.value = 'This widget is already missing from your draft.';
+            } else {
+                selectBlock(blockId);
+                if (action === 'replace') replaceWidget();
+                else {
+                    removeBlock();
+                    widgetEditNotice.value = 'Widget removed from your draft. Publish to share the change.';
+                }
+            }
+        }
     } catch {
         if (request === generation) error.value = 'Could not load the published start screen. Try again.';
     } finally {
@@ -210,6 +231,7 @@ function announce(message: string) {
 
 function record(message: string) {
     history.commit();
+    widgetEditNotice.value = '';
     dirty.value = true;
     void persistDraft();
     announce(message);
@@ -473,6 +495,7 @@ function undo(redo = false) {
     if (redo) history.redo();
     else history.undo();
     if (!selectedBlock.value) clearSelection();
+    widgetEditNotice.value = '';
     void persistDraft();
     announce(redo ? 'Redid the last change.' : 'Undid the last change.');
 }
@@ -685,6 +708,7 @@ function cellIndex(row: number, cell: WorkspaceHomeCell) {
                     <UButton v-if="!state || state.readFailed" size="xs" color="neutral" @click="load">Retry</UButton>
                 </div>
                 <p v-if="draftWarning" class="home-status" role="status">{{ draftWarning }}</p>
+                <p v-if="widgetEditNotice" class="home-status" role="status">{{ widgetEditNotice }}</p>
                 <p v-if="state && !state.canEdit && !state.readFailed" class="home-status" role="status">
                     This workspace provider does not support start screen publishing.
                 </p>
@@ -715,10 +739,21 @@ function cellIndex(row: number, cell: WorkspaceHomeCell) {
                         <UButton size="sm" @click="editFromTheme">Use editable layout</UButton>
                     </div>
                     <div v-if="preview || initialCustom" class="home-preview" :class="{ 'home-preview-narrow': narrow }">
-                        <WorkspaceChatHome
-                            :layout="canvas" :appearance="appearance" :media-variants="mediaVariants"
-                            :draft-images="images" preview owner
-                        />
+                        <div class="home-preview-scroll" tabindex="0" role="region" aria-label="Scrollable start screen preview">
+                            <WorkspaceChatHome
+                                :layout="canvas" :appearance="appearance" :media-variants="mediaVariants"
+                                :draft-images="images" preview owner
+                            />
+                        </div>
+                        <div class="home-preview-composer" :style="{ '--home-preview-composer-height': (composerHeight || 112) + 'px' }">
+                            <div role="img" aria-label="Composer preview. This example cannot send messages." class="home-preview-composer-box">
+                                <span aria-hidden="true">Message…</span>
+                                <span aria-hidden="true" class="flex justify-between">
+                                    <UIcon name="i-lucide-paperclip" class="size-4" />
+                                    <UIcon name="i-lucide-arrow-up" class="size-4" />
+                                </span>
+                            </div>
+                        </div>
                     </div>
                     <div v-else class="home-editor-workspace">
                         <main class="home-editor-canvas" aria-label="Edit start screen rows">
@@ -808,7 +843,10 @@ function cellIndex(row: number, cell: WorkspaceHomeCell) {
                                                         @dragstart="startDrag($event, block.id)" @dragend="endDrag"
                                                     >
                                                         <UIcon :name="selected === block.id ? 'i-lucide-check' : 'i-lucide-pencil'" class="shrink-0" />
-                                                        <span>{{ blockLabel(block) || 'Empty text' }}</span>
+                                                        <span v-if="selected === block.id && (block.kind === 'heading' || block.kind === 'text')" class="text-xs text-muted">
+                                                            {{ block.kind === 'heading' ? 'Heading' : 'Text' }}
+                                                        </span>
+                                                        <span v-else>{{ blockLabel(block) || 'Empty text' }}</span>
                                                     </button>
                                                     <TemplateEditableText
                                                         v-if="(block.kind === 'heading' || block.kind === 'text') && selected === block.id"
@@ -1018,7 +1056,10 @@ function cellIndex(row: number, cell: WorkspaceHomeCell) {
 .home-editor { display: grid; gap: 0.75rem; min-width: 0; }
 .home-editor-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
 .home-status { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding: 0.75rem; border: 1px solid var(--ui-border); border-radius: 0.75rem; color: var(--ui-text-muted); font-size: 0.875rem; }
-.home-preview { width: 100%; max-width: 1280px; margin-inline: auto; border: 1px solid var(--ui-border); border-radius: 0.75rem; padding: 1rem; overflow: hidden; }
+.home-preview { display: flex; flex-direction: column; width: 100%; max-width: 1280px; height: clamp(14rem, 65dvh, 52rem); margin-inline: auto; border: 1px solid var(--ui-border); border-radius: 0.75rem; overflow: hidden; }
+.home-preview-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.home-preview-composer { flex: none; height: clamp(5rem, var(--home-preview-composer-height), 35%); padding: 0.5rem max(0.75rem, 6%); background: var(--ui-bg); border-top: 1px solid var(--ui-border); }
+.home-preview-composer-box { display: flex; flex-direction: column; justify-content: space-between; gap: 0.35rem; height: 100%; padding: 0.65rem; border: 1px solid var(--ui-border); border-radius: 0.75rem; color: var(--ui-text-muted); font-size: 0.875rem; }
 .home-preview-narrow { max-width: 390px; }
 .home-editor-workspace { display: grid; align-items: start; gap: 0.75rem; grid-template-columns: minmax(0, 1fr); }
 .home-editor-canvas { position: relative; isolation: isolate; overflow: hidden; min-width: 0; display: grid; justify-items: start; gap: 0.5rem; padding: 1rem; border: 1px solid var(--ui-border); border-radius: 0.75rem; }

@@ -4,7 +4,7 @@
   "id": "or3.workspace-calendar",
   "name": "Workspace Calendar",
   "version": "0.1.0",
-  "description": "Shared demo dates and your saved meeting recordings in a calendar pane and start-screen widget.",
+  "description": "Shared demo dates and workspace meeting recordings in a calendar pane and start-screen widget.",
   "engines": {
     "or3": "^0.3.0",
     "pluginApi": "^2.0.0"

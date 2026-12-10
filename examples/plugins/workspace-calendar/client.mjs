@@ -13,19 +13,19 @@ function selectedDate(key) {
     return dateKey(day) === key ? day : null;
 }
 
-function monthEvents(selected, captures) {
+function monthEvents(selected, entries) {
     const month = dateKey(selected).slice(0, 7);
     return [
         { date: month + '-08', title: 'Team planning', time: '09:00' },
         { date: month + '-18', title: 'Project review', time: '14:00' },
-        ...captures.filter(item => item.date.startsWith(month + '-')),
+        ...entries.filter(item => item.date.startsWith(month + '-')),
     ].sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time));
 }
 
-function viewFor(state, captures, pane) {
+function viewFor(state, entries, pane) {
     const { day, compact } = state;
     const month = day.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
-    const events = monthEvents(day, captures);
+    const events = monthEvents(day, entries);
     const nodes = [ui.heading(month), ui.row(
         ui.button('previous', 'Previous month', 'previous'),
         ui.button('today', 'Today', 'today'), ui.button('next', 'Next month', 'next'),
@@ -57,7 +57,12 @@ function viewFor(state, captures, pane) {
     nodes.push(dailyEvents.length
         ? ui.list(dailyEvents.map(event => ({ label: event.title, description: event.time })))
         : ui.text('No events on this day.'));
-    if (!pane) nodes.push(ui.button('open', 'Open calendar', 'chat-home.open-pane:' + dateKey(day)));
+    if (pane) {
+        nodes.push(ui.form('session-event', [
+            ui.textField('title', 'Event title for this session', { value: '' }),
+            ui.button('add', 'Add to selected day', 'add-event', { submit: true }),
+        ]));
+    } else nodes.push(ui.button('open', 'Open calendar', 'chat-home.open-pane:' + dateKey(day)));
     return { title: 'Calendar', nodes };
 }
 
@@ -67,12 +72,12 @@ export default createPortablePlugin(defineOr3Plugin({
         const views = new Map();
         const pane = { day: new Date(), compact: false };
         const response = await context.media.listCaptures({ limit: 20 });
-        if (!response.ok) throw new Error('Could not read your saved meeting recordings.');
-        const captures = response.value.map(capture => {
+        // Read-only canaries and members without capture access still see shared dates.
+        const entries = (response.ok ? response.value : []).map(capture => {
             const day = new Date(capture.createdAt);
             return { date: dateKey(day), title: capture.name, time: day.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) };
         });
-        const render = (state, id) => context.render(viewFor(state, captures, !id), id);
+        const render = (state, id) => context.render(viewFor(state, entries, !id), id);
         context.onRequest('runtime.chat-home-widget', ({ phase, viewId, width, settings }) => {
             if (phase === 'unmount') { views.delete(viewId); return { ok: true }; }
             if (phase === 'action') return { openPane: true };
@@ -82,9 +87,17 @@ export default createPortablePlugin(defineOr3Plugin({
             render(state, viewId);
             return { ok: true };
         });
-        context.onRequest('runtime.ui-event', ({ action, viewId }) => {
+        context.onRequest('runtime.ui-event', ({ action, viewId, values }) => {
             const state = viewId ? views.get(viewId) : pane;
             if (!state || typeof action !== 'string') return { ok: false };
+            if (!viewId && action === 'add-event') {
+                const title = typeof values?.title === 'string' ? values.title.trim().slice(0, 120) : '';
+                if (!title || entries.length >= 100) return { ok: false };
+                entries.push({ date: dateKey(state.day), title, time: 'All day' });
+                for (const [id, mounted] of views) render(mounted, id);
+                render(pane);
+                return { ok: true, fieldValues: { title: '' } };
+            }
             if (action === 'previous' || action === 'next') {
                 state.day = new Date(state.day.getFullYear(), state.day.getMonth() + (action === 'next' ? 1 : -1), 1, 12);
             } else if (action === 'today') state.day = new Date();
