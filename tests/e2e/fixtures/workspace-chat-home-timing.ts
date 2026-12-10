@@ -51,8 +51,9 @@ export async function submitWithPendingWidget(options: {
         await expect(home.locator('[aria-busy="true"]')).toHaveCount(2);
         const leavingTransitions = await home.evaluateHandle(element => {
             const transitions: string[] = [];
-            element.parentElement!.addEventListener('transitionrun', (event) => {
-                if (event.target === element.parentElement) transitions.push(event.propertyName);
+            const container = element.parentElement!;
+            container.addEventListener('transitionrun', (event) => {
+                if (event.target === container) transitions.push(event.propertyName);
             });
             return transitions;
         });

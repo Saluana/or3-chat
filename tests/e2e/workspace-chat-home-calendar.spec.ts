@@ -156,9 +156,10 @@ test('installed calendar widgets and pane keep independent dates and lose access
     const paneDraft = pane.getByRole('textbox', { name: 'Event title for this session' });
     const pendingTitle = 'Unsubmitted private meeting';
     await paneDraft.fill(pendingTitle);
+    const firstSplitMonth = await month(first).innerText();
     const secondSplitMonth = await month(second).innerText();
     await next(first).click();
-    await expect(month(first)).not.toHaveText(secondSplitMonth);
+    await expect(month(first)).not.toHaveText(firstSplitMonth);
     await expect(month(second)).toHaveText(secondSplitMonth);
     await expect(pane.getByRole('heading', { name: selectedDate, exact: true })).toBeVisible();
     await expect(paneDraft).toHaveValue(pendingTitle);
