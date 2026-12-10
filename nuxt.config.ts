@@ -410,7 +410,7 @@ export default defineNuxtConfig({
             },
             // The scan brings the bundle to ~205 KB uncompressed (default
             // limit 256 KB, which fails the build). Leave room for new icons.
-            sizeLimitKb: 384,
+            sizeLimitKb: 640,
             // Theme tokens are resolved at runtime and cannot be discovered by
             // Nuxt Icon's source scan. Bundle the selected glyphs for static and
             // offline use; custom collections are already included above.

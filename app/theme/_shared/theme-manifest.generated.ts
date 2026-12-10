@@ -48,6 +48,17 @@ export const GENERATED_THEME_METADATA: readonly GeneratedThemeMetadata[] = [
         "hasCssSelectorStyles": true
     },
     {
+        "name": "liquid-glass",
+        "dirName": "liquid-glass",
+        "displayName": "Liquid Glass",
+        "description": "Frosted, light-bending glass over a soft blue atmosphere",
+        "isDefault": false,
+        "stylesheets": [
+            "~/theme/liquid-glass/styles.css"
+        ],
+        "hasCssSelectorStyles": true
+    },
+    {
         "name": "material",
         "dirName": "material",
         "displayName": "Material",

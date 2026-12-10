@@ -1,5 +1,5 @@
 {
-  "sha256": "a689fd8d2ffc2c6c282e9449d21c1d35f1d83f42127cedab6953cdcd3fabc5cb",
+  "sha256": "e9acbe37478a75e726be8bc7153ecb4dbe9f74be91b389bcdc139ace9b36234e",
   "remove": [
     "node_modules/or3-provider-basic-auth",
     "node_modules/or3-provider-fs"
@@ -69,6 +69,7 @@
       "devDependencies": {
         "@iconify-json/carbon": "^1.2.30",
         "@iconify-json/heroicons": "^1.2.3",
+        "@iconify-json/hugeicons": "^1.2.36",
         "@iconify-json/lucide": "^1.2.157",
         "@iconify-json/material-symbols": "^1.2.101",
         "@iconify-json/pixel": "^1.2.2",
