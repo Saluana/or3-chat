@@ -1,10 +1,10 @@
 import { computed } from 'vue';
 import { getActiveWorkspaceId } from '~/db/client';
-import { listPortableClientSources } from './portable-client-runtime';
+import { clientSources } from './portable-client-sources';
 
 /** Only sources selected by the current workspace's verified runtime manifest. */
 export function useChatHomeWidgets() {
-    return computed(() => listPortableClientSources().flatMap(({ descriptor, workspaceId }) => {
+    return computed(() => Array.from(clientSources.values()).flatMap(({ descriptor, workspaceId }) => {
         if (workspaceId !== (getActiveWorkspaceId() ?? 'local') ||
             !descriptor.effectiveGrants.includes('ui.pane.register')) return [];
         return (descriptor.chatHomeWidgets ?? []).map((widget) => ({

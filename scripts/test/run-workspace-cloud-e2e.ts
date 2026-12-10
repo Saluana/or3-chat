@@ -132,8 +132,8 @@ export function applyTemplate(...args: Parameters<typeof apply>) {
     }
     if (storageProvider === 's3') bucket = await prepareS3TestBucket(`http://127.0.0.1:${port}`);
     await writeFile(join(root, 'profile.json'), JSON.stringify({ root, origin: `http://127.0.0.1:${port}`, syncProvider: convex ? 'convex' : 'sqlite', storageProvider, providers }));
-    let calendarArchive: string | undefined;
-    if (chatHome) {
+    let calendarCandidate: string | undefined;
+    if (chatHome && !convex && storageProvider === 'fs' && !process.argv.includes('--build')) {
         const calendarSource = join(sourceRoot, 'examples/plugins/workspace-calendar');
         const calendar = join(root, 'calendar-fixture');
         const sdk = join(sourceRoot, 'packages/plugin-sdk');
@@ -144,11 +144,11 @@ export function applyTemplate(...args: Parameters<typeof apply>) {
         });
         await mkdir(join(calendar, 'node_modules/@or3'), { recursive: true });
         await symlink(sdk, join(calendar, 'node_modules/@or3/plugin-sdk'));
-        calendarArchive = join(root, 'workspace-calendar.zip');
+        calendarCandidate = join(root, 'workspace-calendar-candidate');
+        await writeFile(join(root, 'launcher.json'), JSON.stringify({ host: '127.0.0.1', port }));
         for (const args of [
             ['bun', 'run', '--cwd', sdk, 'build'],
-            ['node', cli, 'build', calendar],
-            ['node', cli, 'pack', calendar, '--archive', calendarArchive],
+            ['bun', cli, 'candidate', calendar, '--out', calendarCandidate],
         ]) {
             const stage = Bun.spawn(args, { cwd: sourceRoot, stdout: 'inherit', stderr: 'inherit' });
             if (await stage.exited !== 0) throw new Error('The workspace calendar package could not be assembled.');
@@ -163,7 +163,7 @@ export function applyTemplate(...args: Parameters<typeof apply>) {
         : ['bunx', 'playwright', 'test', ...testSelection, ...(grep ? ['--grep', grep] : []), '--workers=1', '--reporter=line', '--trace=on', '--output', join(root, 'test-results')];
     if (watch) {
         console.log(`Disposable cloud Chrome profile: http://127.0.0.1:${port}/`);
-        if (calendarArchive) console.log(`Workspace calendar archive: ${calendarArchive}`);
+        if (calendarCandidate) console.log(`Workspace calendar candidate: ${calendarCandidate}`);
     }
     const child = Bun.spawn(command, {
         cwd: root, stdout: 'inherit', stderr: 'inherit', env: {
@@ -190,9 +190,13 @@ export function applyTemplate(...args: Parameters<typeof apply>) {
             OR3_PRODUCTION_JOURNEY_TEST_HARNESS: journeys ? 'true' : 'false',
             OR3_BACKGROUND_STREAMING_ENABLED: 'false', OR3_WORKSPACE_CLOUD_E2E: 'true', OR3_WORKSPACE_CLOUD_E2E_DIR: root,
             OR3_WORKSPACE_CHAT_HOME_E2E: chatHome ? 'true' : 'false',
-            ...(calendarArchive ? {
-                OR3_WORKSPACE_CHAT_HOME_CALENDAR_ARCHIVE: calendarArchive,
+            ...(calendarCandidate ? {
+                OR3_WORKSPACE_CHAT_HOME_CALENDAR_CANDIDATE: calendarCandidate,
+                OR3_PLUGIN_DEVELOPMENT: '1', OR3_PLUGIN_DEV_PROFILE: root,
                 OR3_EXTENSIONS_ROOT: join(root, 'calendar-extensions'),
+                OR3_PLUGIN_MODULE_LOADER_V2_ENABLED: 'true',
+                OR3_PLUGIN_RUNTIME_V2_ENABLED: 'true',
+                OR3_PLUGIN_ISOLATION_ENABLED: 'true',
                 OR3_ADMIN_JWT_SECRET: crypto.randomUUID() + crypto.randomUUID(),
             } : {}),
             // This disposable profile does not persist personal model credentials.
@@ -212,7 +216,10 @@ export function applyTemplate(...args: Parameters<typeof apply>) {
                 OR3_BILLING_BASE_URL: `http://127.0.0.1:${port}`,
                 OR3_BILLING_SQLITE_PATH: join(root, 'billing.sqlite'),
             } : {}),
-            OPENROUTER_API_KEY: '', OR3_OPENROUTER_API_KEY: '', NUXT_OPENROUTER_API_KEY: '',
+            OPENROUTER_API_KEY: chatHome ? 'disposable-chat-home-model-key' : '',
+            OR3_OPENROUTER_API_KEY: chatHome ? 'disposable-chat-home-model-key' : '',
+            NUXT_OPENROUTER_API_KEY: chatHome ? 'disposable-chat-home-model-key' : '',
+            ...(chatHome ? { OR3_OPENROUTER_BASE_URL: `http://127.0.0.1:${port}/api/__or3-e2e` } : {}),
         },
     });
     process.exitCode = await child.exited;

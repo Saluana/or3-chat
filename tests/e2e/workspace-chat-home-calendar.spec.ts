@@ -1,13 +1,21 @@
 import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
+import { checkCalendarMember, checkDisabledCalendarMember, openCalendarMember } from './fixtures/workspace-chat-home-member';
+import { measureChatHomeComposer, submitWithPendingWidget } from './fixtures/workspace-chat-home-timing';
 
 const pluginId = 'or3.workspace-calendar';
 
-test.skip(process.env.OR3_WORKSPACE_CHAT_HOME_E2E !== 'true', 'Use the disposable workspace cloud runner with --chat-home.');
+test.skip(!process.env.OR3_WORKSPACE_CHAT_HOME_CALENDAR_CANDIDATE,
+    'Use the disposable SQLite and filesystem workspace cloud runner with --chat-home.');
 
-test.use({ viewport: { width: 1440, height: 920 }, colorScheme: 'light' });
+test.use({
+    viewport: { width: 1440, height: 920 },
+    colorScheme: 'light',
+    launchOptions: { args: ['--renderer-process-limit=2'] },
+});
 
-test('installed calendar widgets and pane keep independent dates and lose access on disable', async ({ page }, info) => {
+test('installed calendar widgets and pane keep independent dates and lose access on disable', async ({ page, browser }, info) => {
     test.setTimeout(150_000);
     const origin = new URL(info.project.use.baseURL!).origin;
     const adminHeaders = { origin, 'x-or3-admin-intent': 'admin' };
@@ -26,38 +34,58 @@ test('installed calendar widgets and pane keep independent dates and lose access
     } }));
     const session = await checked(await api.get('/api/auth/session'));
     const workspaceId = session.session.workspace.id as string;
-    const archive = await readFile(process.env.OR3_WORKSPACE_CHAT_HOME_CALENDAR_ARCHIVE!);
+    const candidateDirectory = process.env.OR3_WORKSPACE_CHAT_HOME_CALENDAR_CANDIDATE!;
     const packagePath = `/api/admin/plugins/packages/${pluginId}`;
-    const installed = await checked(await api.post('/api/admin/extensions/install', { headers: adminHeaders, multipart: {
-        expectedKind: 'plugin', workspaceId,
-        file: { name: 'workspace-calendar.zip', mimeType: 'application/zip', buffer: archive },
-    } }));
-    expect(installed).toMatchObject({ kind: 'v2-candidate', status: 'candidate-stored' });
-
-    const review = await checked(await api.get(`${packagePath}/review?workspaceId=${encodeURIComponent(workspaceId)}`));
-    await checked(await api.post(`${packagePath}/grants`, { headers: adminHeaders, data: {
-        workspaceId, expectedPackageDigest: review.packageDigest, expectedAuthoritySha256: review.authoritySha256,
-        approvedGrants: review.requestedGrants,
-    } }));
+    const upload = async (name: string, mimeType = 'application/zip') => ({
+        name, mimeType, buffer: await readFile(join(candidateDirectory, name)),
+    });
+    const parts = {
+        workspaceId,
+        package: await upload('package.zip'),
+        source: await upload('source.zip'),
+        receipt: await upload('receipt.json', 'application/json'),
+    };
+    const admit = async (approval?: { requestedGrants: string[]; packageDigest: string; authoritySha256: string }) =>
+        checked(await api.post('/api/admin/plugins/development/admit', { headers: adminHeaders, multipart: {
+            ...parts,
+            ...(approval ? {
+                approvedGrants: JSON.stringify(approval.requestedGrants),
+                expectedPackageDigest: approval.packageDigest,
+                expectedAuthoritySha256: approval.authoritySha256,
+            } : {}),
+        } }));
     await page.addLocatorHandler(page.getByRole('button', { name: 'Dismiss welcome', exact: true }), button => button.click());
     await page.goto('/chat');
     const composer = page.getByRole('textbox', { name: 'Message input', exact: true });
     await expect(composer).toBeVisible({ timeout: 45_000 });
-    const canary = async () => checked(await api.post(`${packagePath}/canary`, { headers: adminHeaders, data: { workspaceId } }));
-    const candidate = await canary();
-    if (!candidate.ok) {
-        expect(candidate.clientCanary?.status).toBe('awaiting-client');
-        const proof = await page.evaluate(async (ticket) => {
-            const source = '/_nuxt/composables/plugins/portable-canary.ts';
-            const module = await import(/* @vite-ignore */ source);
-            return module.reportCandidateClientCanary(ticket);
-        }, candidate.clientCanary.ticket);
-        expect(proof.status, JSON.stringify(proof)).toBe('passed');
-        expect((await canary()).ok).toBe(true);
+    const baseline = await measureChatHomeComposer(composer);
+    const review = await admit();
+    if (review.stage === 'pointer' && review.codes?.includes('already-installed')) {
+        // Watch iterations reuse only the same previously verified package.
+        await checked(await api.post('/api/admin/plugins/workspace-enable', { headers: adminHeaders, data: {
+            workspaceId, pluginId, enabled: true,
+        } }));
+    } else {
+        expect(review, JSON.stringify(review)).toMatchObject({ ok: false, stage: 'grants' });
+        expect(review.requestedGrants).toContain('ui.pane.register');
+        const installed = await admit(review);
+        expect(installed, JSON.stringify(installed)).toMatchObject({ ok: true, packageDigest: review.packageDigest });
+        const canary = async () => checked(await api.post(`${packagePath}/canary`, { headers: adminHeaders, data: { workspaceId } }));
+        const candidate = await canary();
+        if (!candidate.ok) {
+            expect(candidate.clientCanary?.status).toBe('awaiting-client');
+            const proof = await page.evaluate(async (ticket) => {
+                const source = '/_nuxt/composables/plugins/portable-canary.ts';
+                const module = await import(/* @vite-ignore */ source);
+                return module.reportCandidateClientCanary(ticket);
+            }, candidate.clientCanary.ticket);
+            expect(proof.status, JSON.stringify(proof)).toBe('passed');
+            expect((await canary()).ok).toBe(true);
+        }
+        await checked(await api.post(`${packagePath}/promote`, { headers: adminHeaders, data: {
+            workspaceId, candidateDigest: review.packageDigest,
+        } }));
     }
-    await checked(await api.post(`${packagePath}/promote`, { headers: adminHeaders, data: {
-        workspaceId, candidateDigest: review.packageDigest,
-    } }));
 
     const current = await checked(await api.get(`/api/workspaces/home?workspaceId=${encodeURIComponent(workspaceId)}`));
     const tile = (id: string, display: 'month' | 'agenda') => ({
@@ -76,7 +104,6 @@ test('installed calendar widgets and pane keep independent dates and lose access
     } }));
 
     // Hold the real response while the composer first becomes interactive.
-    // The route still resolves to the server's verified package selection.
     let releaseManifest!: () => void;
     const manifestGate = new Promise<void>(resolve => { releaseManifest = resolve; });
     await page.route('**/api/plugins/runtime-manifest', async route => {
@@ -98,7 +125,7 @@ test('installed calendar widgets and pane keep independent dates and lose access
     const first = widgets.nth(0);
     const second = widgets.nth(1);
     await expect(widgets).toHaveCount(2);
-    await expect(previous(first)).toBeVisible();
+    await expect(previous(first)).toBeVisible({ timeout: 20_000 });
     await expect(previous(second)).toBeVisible();
     await expect(composer).toBeFocused();
     expect(Math.abs((await composer.boundingBox())!.y - composerPosition)).toBeLessThan(2);
@@ -109,8 +136,9 @@ test('installed calendar widgets and pane keep independent dates and lose access
     await previous(second).click();
     await expect(month(second)).not.toHaveText(await month(first).innerText());
     await second.getByRole('button', { name: /· Team planning$/ }).click();
-    const selectedDate = await second.getByRole('heading', { level: 3 }).innerText();
     await expect(second.getByText('Team planning', { exact: true })).toBeVisible();
+    const selectedDate = await second.getByRole('heading', { level: 3 })
+        .filter({ hasText: /^[A-Za-z]+, [A-Za-z]+ \d+$/ }).innerText();
 
     const photo = async (name: string) => {
         const path = info.outputPath(`${name}.png`);
@@ -125,20 +153,63 @@ test('installed calendar widgets and pane keep independent dates and lose access
     await page.getByRole('menuitem', { name: 'Open in split', exact: true }).click();
     await expect(widgets).toHaveCount(2);
     await expect(pane.getByRole('heading', { name: selectedDate, exact: true })).toBeVisible();
+    const paneDraft = pane.getByRole('textbox', { name: 'Event title for this session' });
+    const pendingTitle = 'Unsubmitted private meeting';
+    await paneDraft.fill(pendingTitle);
     const secondSplitMonth = await month(second).innerText();
     await next(first).click();
     await expect(month(first)).not.toHaveText(secondSplitMonth);
     await expect(month(second)).toHaveText(secondSplitMonth);
     await expect(pane.getByRole('heading', { name: selectedDate, exact: true })).toBeVisible();
+    await expect(paneDraft).toHaveValue(pendingTitle);
     await photo('10-calendar-and-pane');
 
-    await checked(await api.post('/api/admin/plugins/workspace-enable', { headers: adminHeaders, data: {
-        workspaceId, pluginId, enabled: false,
-    } }));
+    const timingContext = await browser.newContext({
+        baseURL: origin, viewport: page.viewportSize()!, colorScheme: 'light',
+        storageState: { cookies: await page.context().cookies(), origins: [] },
+    });
+    try {
+        const timingPage = await timingContext.newPage();
+        await timingPage.goto('/chat', { waitUntil: 'domcontentloaded' });
+        await submitWithPendingWidget({
+            page: timingPage, info, pluginId, baseline,
+            composer: timingPage.getByRole('textbox', { name: 'Message input', exact: true }),
+        });
+    } finally {
+        await timingContext.close();
+    }
+
+    const privateEvent = 'Owner private calendar entry';
+    await paneDraft.fill(privateEvent);
+    await pane.getByRole('button', { name: 'Add to selected day', exact: true }).click();
+    await expect(pane.getByText(privateEvent, { exact: true })).toBeVisible();
+    const member = await openCalendarMember({ browser, owner: page, origin, workspaceId });
+    try {
+        await checkCalendarMember(member, info, privateEvent);
+        await member.goto('about:blank');
+        await checked(await api.post('/api/admin/plugins/workspace-enable', { headers: adminHeaders, data: {
+            workspaceId, pluginId, enabled: false,
+        } }));
+        await checkDisabledCalendarMember(member);
+    } finally {
+        await member.context().close();
+    }
     // The existing coordinator refreshes when a user returns from Admin.
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     await expect(home.getByText('Widget unavailable', { exact: true })).toHaveCount(2);
     await expect(widgets).toHaveCount(0);
     await expect(pane.getByText('Team planning', { exact: true })).toHaveCount(0);
     await photo('11-calendar-access-removed');
+    await home.getByRole('button', { name: 'Replace unavailable widget', exact: true }).first().press('Enter');
+    const replace = page.getByRole('dialog', { name: 'Add widget', exact: true });
+    await expect(replace.getByRole('button', { name: 'Heading', exact: true })).toBeVisible();
+    await expect(replace.getByRole('button', { name: 'Calendar', exact: true })).toHaveCount(0);
+    await replace.press('Escape');
+    const editor = page.getByRole('dialog', { name: 'Customize start screen', exact: true });
+    await editor.getByRole('button', { name: 'Close editor' }).click();
+    await expect(home.getByRole('button', { name: 'Replace unavailable widget', exact: true }).first()).toBeFocused();
+    await home.getByRole('button', { name: 'Remove unavailable widget', exact: true }).first().press('Enter');
+    await expect(editor.getByText('Widget removed from your draft. Publish to share the change.')).toBeVisible();
+    const published = await checked(await api.get(`/api/workspaces/home?workspaceId=${encodeURIComponent(workspaceId)}`));
+    expect(published.layout.rows[1].cells.flatMap((cell: { blocks: unknown[] }) => cell.blocks)).toHaveLength(2);
 });

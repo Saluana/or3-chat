@@ -139,9 +139,21 @@ export const OR3_PLUGIN_V2_GRANT_REGISTRY: readonly Or3PluginV2GrantQualificatio
                 id: 'usePortableHostActions.document-write',
             },
         },
+        {
+            grant: 'ui.pane.register',
+            status: 'qualified',
+            // Portable packages can place manifest-declared widgets and open
+            // only their own host-registered pane. They receive no host adapter.
+            trustModes: ['trusted-host', 'isolated-client'],
+            reviewDescription: TRUSTED_PLUGIN_GRANT_DESCRIPTIONS['ui.pane.register'],
+            registration: {
+                kind: 'adapter',
+                module: 'app/composables/plugins/trusted-host-context.ts',
+                exportName: 'createTrustedHostContext',
+            },
+        },
         ...Object.entries({
             'ui.sidebar.register': ['app/composables/plugins/trusted-host-context.ts', 'createTrustedHostContext'],
-            'ui.pane.register': ['app/composables/plugins/trusted-host-context.ts', 'createTrustedHostContext'],
             'ui.toast': ['app/composables/plugins/trusted-runtime-services.ts', 'createTrustedRuntimeServices'],
             'ui.workspace-profile.register': ['app/composables/plugins/trusted-runtime-services.ts', 'createTrustedRuntimeServices'],
             'ai.provider': ['app/composables/plugins/trusted-runtime-services.ts', 'createTrustedRuntimeServices'],

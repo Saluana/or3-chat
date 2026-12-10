@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { validChatHomeWidgetManifest } from '../../packages/plugin-sdk/src/chat-home-widget-manifest';
 import { PLUGIN_ICON_NAME_PATTERN } from '../../packages/plugin-sdk/src/manifest';
 import { resolveBundledPluginArtifact, type BundledPluginCatalog } from './bundled-plugin-catalog';
 import { createDescriptorKey } from './descriptor-key';
@@ -86,11 +87,17 @@ const PackageDescriptorSchema = z
         policyRevision: z.string().min(1),
         grantsRevision: z.string().min(1),
         effectiveGrants: z.array(z.string().min(1)).default([]),
+        chatHomeWidgets: z.custom<NonNullable<PackageV2PluginDescriptor['chatHomeWidgets']>>().optional(),
         resolvedDependencyKeys: z.array(z.string().min(1)),
         artifact: PackageArtifactSchema,
         descriptorKey: Sha256Schema,
     })
-    .strict();
+    .strict()
+    .refine(descriptor => validChatHomeWidgetManifest({
+        trust: descriptor.trust,
+        requestedGrants: descriptor.effectiveGrants,
+        chatHomeWidgets: descriptor.chatHomeWidgets,
+    }), 'Invalid chat-home widget descriptor');
 
 const RuntimeEntryEnvelopeSchema = z
     .object({

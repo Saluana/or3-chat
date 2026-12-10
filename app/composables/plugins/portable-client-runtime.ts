@@ -57,6 +57,8 @@ import {
     createHttpCapabilityTransport,
     createRemoteCapabilityMethods,
 } from '~~/shared/plugins/isolation/capability-bridge';
+import { clientSources, type PortableClientSource } from './portable-client-sources';
+export type { PortableClientSource } from './portable-client-sources';
 import { requestWorkspacePluginReconcile } from './workspace-plugin-coordinator';
 import { resolvePackageDescriptor } from '~~/shared/plugins/descriptor-resolver';
 import { getKvByName, getKvRecordByName, setKvByName, tombstoneKvByName } from '~/db/kv';
@@ -947,27 +949,14 @@ export async function activatePortableClient(
     }
 
     update(pluginId, epoch, {
-        status: 'active',
         // Runtime methods use native private fields; Vue proxies cannot be their receiver.
         runtime: markRaw(started.runtime),
         capabilities: started.runtime.capabilities,
+        // Synchronous watchers can mount views as soon as this status changes.
+        status: 'active',
     });
     return snapshot(pluginId);
 }
-/**
- * Verified manifest sources for demand-driven activation. The manifest sync
- * records what may run; a surface starts its plugin when the user opens it,
- * because a contained activation has a hard wall-clock budget and eagerly
- * starting every plugin would consume it before anyone used the plugin.
- */
-export interface PortableClientSource {
-    readonly descriptor: PackageV2PluginDescriptor;
-    readonly workspaceId: string;
-    readonly runtimeEntry: unknown;
-}
-
-const clientSources = shallowReactive(new Map<string, PortableClientSource>());
-
 /** Host drafts survive surface remounts, but never source removal or workspace teardown. */
 const clientDrafts = new Map<string, Map<string, {
     workspaceId: string;

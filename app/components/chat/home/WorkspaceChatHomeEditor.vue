@@ -1086,9 +1086,7 @@ function cellIndex(row: number, cell: WorkspaceHomeCell) {
 .home-control-label > input:not([type='range']), .home-control-label > select { min-width: 0; max-width: 100%; padding: 0.3rem 0.4rem; color: var(--ui-text); border: 1px solid var(--ui-border); border-radius: 0.35rem; background: var(--ui-bg); }
 .home-width-line { display: grid; grid-template-columns: repeat(var(--home-columns), minmax(0, 1fr)); gap: 0.35rem; margin-block: 0.35rem; }
 .home-width-group { grid-column: span var(--home-span); padding: 0.4rem; border: 1px solid var(--ui-border); border-radius: 0.35rem; font-size: 0.75rem; overflow-wrap: anywhere; }
-.home-width-group.home-editor-cell-selected, .home-move-target { border-color: var(--ui-primary); }
-.home-drop-top { box-shadow: 0 -3px var(--ui-primary); }
-.home-drop-bottom { box-shadow: 0 3px var(--ui-primary); }
+.home-width-group.home-editor-cell-selected { border-color: var(--ui-primary); }
 .home-move, .home-picker-item { display: grid; gap: 0.5rem; padding: 0.5rem; border: 1px solid var(--ui-border); border-radius: 0.5rem; }
 @media (min-width: 920px) {
     .home-editor-workspace:has(.home-inspector) { grid-template-columns: minmax(0, 1fr) minmax(15rem, 19rem); }
