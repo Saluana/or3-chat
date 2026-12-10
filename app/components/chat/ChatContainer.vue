@@ -2021,13 +2021,16 @@ html[data-or3-tab-restore] .chat-container--empty > * { visibility: hidden; }
     place-items: center;
     color: var(--md-on-surface-variant);
 }
-/* Patterned themes keep their backdrop visible through the message fade.
-   A theme that draws this transition itself (Blank fades its floating
-   composer) sets --app-chat-list-mask: none. */
+/* Mask the scrolling content so the pane's image stays visible behind the composer. */
+.chat-message-list {
+    --or3-composer-fade: linear-gradient(to bottom,
+        black calc(100% - var(--composer-height, 0px) - 12px),
+        transparent calc(100% - var(--composer-height, 0px)));
+    mask-image: var(--app-chat-list-mask, none);
+}
 @media (width < 768px) {
     .chat-message-list {
-        mask-image: var(--app-chat-list-mask, linear-gradient(to bottom, black calc(100% - var(--composer-height) - 12px),
-            transparent calc(100% - var(--composer-height))));
+        mask-image: var(--app-chat-list-mask, var(--or3-composer-fade));
     }
 }
 /* A soft, blurred surface ring keeps the control readable over message text,

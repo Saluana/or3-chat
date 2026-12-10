@@ -55,7 +55,7 @@ Core components expose these hooks so a theme does not need name checks or
 
 | Hook | Default | Use |
 | --- | --- | --- |
-| `--app-chat-list-mask` | Fade above the composer on phones | Set to `none` when the theme draws its own composer fade |
+| `--app-chat-list-mask` | Message-list fade above the composer (enabled on phones by default) | Set on `.chat-message-list` to `var(--or3-composer-fade)` for all widths, or `none` to disable |
 | `--app-welcome-provider-surface` | `--md-surface-variant` | Provider surface in the chat welcome card |
 | `--app-welcome-separator-width` | `--md-border-width-subtle` | Divider width in the chat welcome card |
 | `--sb-welcome-secondary-bg`, `-fg`, `-hover`, `--sb-welcome-radius` | Accent tint over the surface | Secondary buttons in the sidebar welcome card |
