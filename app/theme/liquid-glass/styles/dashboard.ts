@@ -39,9 +39,7 @@ export const dashboardStyles = selectorStyles({
         backgroundColor: 'var(--md-surface) !important',
     },
     '.dashboard-plugin-icon-button': {
-        border: 'var(--md-border-width) solid var(--md-border-color)',
         borderRadius: 'var(--md-border-radius-large, var(--md-border-radius)) !important',
-        backgroundColor: 'var(--md-surface)',
         color: 'var(--md-on-surface)',
     },
     '.dashboard-plugin-icon-button:hover': {
@@ -52,12 +50,7 @@ export const dashboardStyles = selectorStyles({
     },
     '.section-card': {
         backgroundColor: 'var(--md-surface)',
-        border: 'var(--md-border-width) solid var(--md-border-color) !important',
         borderRadius: 'var(--md-border-radius-large, var(--md-border-radius)) !important',
-        padding: '16px',
-        boxShadow: 'var(--app-elevation-low)',
-        minWidth: '0',
-        maxWidth: '100%',
         boxSizing: 'border-box',
     },
 });

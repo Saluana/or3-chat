@@ -144,8 +144,6 @@ export const sidebarCssSelectors = selectorStyles({
     },
     /* Expanded: hairline against main content (collapsed keeps rail-only edge) */
     '#sidebar-container-outer:has(#top-header[data-sidebar-state="expanded"])': {
-        borderRight:
-            'var(--md-border-width-subtle, var(--md-border-width)) solid color-mix(in srgb, var(--md-border-color) 70%, transparent)',
         boxSizing: 'border-box',
     },
     '.sidenav-header-separator': {
@@ -163,9 +161,6 @@ export const sidebarCssSelectors = selectorStyles({
         borderBottom: 'none',
     },
     '#top-header[data-sidebar-state="collapsed"]': {
-        backgroundColor: 'var(--liquid-glass-rail-bg)',
-        borderBottom: 'none',
-        width: '56px',
         boxSizing: 'border-box',
     },
     '#nav-content-container': {
@@ -181,14 +176,11 @@ export const sidebarCssSelectors = selectorStyles({
     },
     '.page-link-btn': {
         border: '0',
-        boxShadow: 'none',
         borderRadius: 'var(--md-border-radius-small, var(--md-border-radius))',
-        minHeight: '56px',
         marginBottom: '0.5rem',
     },
     '.unified-sb-item': {
         borderRadius: 'var(--md-border-radius-small, var(--md-border-radius))',
-        marginInline: '0',
         border: '0',
     },
     '.unified-sb-item-active': {
@@ -215,7 +207,6 @@ export const sidebarCssSelectors = selectorStyles({
     },
     '#nav-top-section .iconify': {
         fontSize: '22px',
-        width: '22px',
         height: '22px',
     },
     '#nav-top-section .app-icon:has(> .iconify)': { width: '22px', height: '22px' },
@@ -234,20 +225,13 @@ export const sidebarCssSelectors = selectorStyles({
     '#nav-collapsed-container': {
         minWidth: '56px !important',
         maxWidth: '56px !important',
-        width: '56px !important',
-        backgroundColor: 'var(--liquid-glass-rail-bg)',
-        display: 'flex',
-        flexDirection: 'column',
         alignItems: 'center',
-        boxSizing: 'border-box',
         backdropFilter: 'none',
     },
     // SideBar passes this id to the rail root, so rail-wide rules belong here.
     '#sidebar-content-collapsed': {
-        width: '56px !important',
         minWidth: '56px !important',
         maxWidth: '56px !important',
-        backgroundColor: 'var(--liquid-glass-rail-bg)',
         borderRight: '0.5px solid var(--lg-ink-soft)',
         boxSizing: 'border-box',
     },
@@ -255,8 +239,6 @@ export const sidebarCssSelectors = selectorStyles({
     '.bottomnav-root': {
         width: '100% !important',
         borderTop: 'none',
-        paddingBottom: 'calc(12px + env(safe-area-inset-bottom))',
-        paddingTop: '12px',
         gap: '8px !important',
     },
     // A short divider under "+" separates creating from navigating, with 8px either side.
@@ -311,12 +293,10 @@ export const sidebarCssSelectors = selectorStyles({
     },
     '#nav-footer-section': {
         alignItems: 'center',
-        paddingLeft: '0',
         paddingRight: '0',
     },
     /* Mobile bottom nav bar — hairline top edge, soft FAB shadow */
     '#mobile-bottom-nav': {
-        backgroundColor: 'var(--md-surface)',
         borderTop:
             '1px solid color-mix(in srgb, var(--md-border-color) 70%, transparent)',
     },

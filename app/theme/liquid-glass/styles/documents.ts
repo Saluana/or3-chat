@@ -13,18 +13,13 @@ export const documentsStyles = selectorStyles({
         borderBottom: 'var(--md-border-width-subtle, var(--md-border-width)) solid var(--md-border-color)',
     },
     '.document-editor-root .document-editor-toolbar': {
-        borderBottom:
-            'var(--md-border-width-subtle, var(--md-border-width)) solid var(--md-border-color)',
         boxShadow: 'var(--app-elevation-low)',
     },
     '.document-editor-root .document-inspector': {
-        borderLeft:
-            'var(--md-border-width) solid color-mix(in srgb, var(--md-border-color) 70%, transparent)',
         boxShadow: 'none',
     },
     // Same outline and focus ring as the liquid-glass chat composer.
     '.document-editor-root .document-ai-composer': {
-        border: 'var(--md-border-width) solid var(--md-outline)',
         borderRadius: 'var(--chat-composer-border-radius, 28px)',
         boxShadow: 'var(--app-elevation-medium)',
     },
@@ -89,7 +84,6 @@ export const documentsStyles = selectorStyles({
         borderRadius: 'var(--md-border-radius)',
     },
     '.document-editor-root .outline-empty': {
-        border: '1px dashed color-mix(in srgb, var(--md-on-surface) 14%, transparent)',
         borderRadius: 'var(--md-border-radius-large)',
     },
     '.document-editor-root .send-button': {

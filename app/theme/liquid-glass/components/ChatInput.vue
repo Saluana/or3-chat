@@ -1,111 +1,15 @@
 <template>
     <div class="liquid-glass2-chat-shell">
-        <ChatInputDropper
-            class="liquid-glass2-chat-dropper"
-            v-bind="attrs"
-            :loading="props.loading"
-            :container-width="1"
-            :thread-id="props.threadId"
-            :streaming="props.streaming"
-            :pane-id="props.paneId"
-            @send="forwardSend"
-            @prompt-change="forwardPromptChange"
-            @image-add="forwardImageAdd"
-            @image-remove="forwardImageRemove"
-            @model-change="forwardModelChange"
-            @settings-change="forwardSettingsChange"
-            @trigger-file-input="emit('trigger-file-input')"
-            @pending-prompt-selected="forwardPendingPromptSelected"
-            @stop-stream="emit('stop-stream')"
-            @resize="forwardResize"
-        />
+        <!-- Props and listeners fall through; a container width of 1 keeps the
+             favourite-model chips hidden. -->
+        <ChatInputDropper class="liquid-glass2-chat-dropper" v-bind="$attrs" :container-width="1" />
     </div>
 </template>
 
 <script setup lang="ts">
-import { useAttrs } from 'vue';
 import ChatInputDropper from '~/components/chat/ChatInputDropper.vue';
-import type {
-    ImageSettings,
-    LargeTextBlock,
-    UploadedImage,
-} from '~/components/chat/chat-input/types';
-import type { RegisterSendResult } from '~/utils/chat/types';
-import type { OpenRouterModelVariant } from '~~/shared/openrouter/model-variants';
 
 defineOptions({ inheritAttrs: false });
-
-type ChatInputSendPayload = {
-    text: string;
-    images: UploadedImage[];
-    attachments: UploadedImage[];
-    largeTexts: LargeTextBlock[];
-    model: string;
-    settings: ImageSettings;
-    modelVariant: OpenRouterModelVariant;
-    thinkingEnabled: boolean;
-    reasoningEffort: string | null;
-    registerResult: RegisterSendResult;
-};
-
-type ResizePayload = {
-    height: number;
-};
-
-const props = defineProps<{
-    loading?: boolean;
-    containerWidth?: number;
-    threadId?: string;
-    streaming?: boolean;
-    paneId?: string;
-}>();
-
-const emit = defineEmits<{
-    (e: 'send', payload: ChatInputSendPayload): void;
-    (e: 'prompt-change', value: string): void;
-    (e: 'image-add', image: UploadedImage): void;
-    (e: 'image-remove', index: number): void;
-    (e: 'model-change', model: string): void;
-    (e: 'settings-change', settings: ImageSettings): void;
-    (e: 'trigger-file-input'): void;
-    (e: 'pending-prompt-selected', promptId: string | null): void;
-    (e: 'stop-stream'): void;
-    (e: 'resize', payload: ResizePayload): void;
-}>();
-
-const attrs = useAttrs();
-
-function forwardSend(payload: ChatInputSendPayload) {
-    emit('send', payload);
-}
-
-function forwardPromptChange(value: string) {
-    emit('prompt-change', value);
-}
-
-function forwardImageAdd(image: UploadedImage) {
-    emit('image-add', image);
-}
-
-function forwardImageRemove(index: number) {
-    emit('image-remove', index);
-}
-
-function forwardModelChange(model: string) {
-    emit('model-change', model);
-}
-
-function forwardSettingsChange(settings: ImageSettings) {
-    emit('settings-change', settings);
-}
-
-function forwardPendingPromptSelected(promptId: string | null) {
-    emit('pending-prompt-selected', promptId);
-}
-
-function forwardResize(payload: ResizePayload) {
-    emit('resize', payload);
-}
 </script>
 
 <style scoped>
@@ -120,11 +24,7 @@ function forwardResize(payload: ResizePayload) {
 
 /* ── Pill container ── */
 :deep(.liquid-glass2-chat-dropper.chat-input-main) {
-    position: relative;
     overflow: visible;
-    margin: 0 !important;
-    border: var(--md-border-width) solid var(--md-outline);
-    box-shadow: var(--app-elevation-medium);
 }
 
 :deep(.liquid-glass2-chat-dropper.chat-input-main:hover:not(:focus-within)) {
@@ -165,10 +65,7 @@ function forwardResize(payload: ResizePayload) {
     left: 0;
     right: 0;
     bottom: 0;
-    top: auto;
     height: 3.5rem;
-    margin: 0 !important;
-    padding: 0 !important;
     flex-wrap: nowrap !important;
     gap: 0 !important;
     pointer-events: none;
@@ -179,8 +76,6 @@ function forwardResize(payload: ResizePayload) {
     position: absolute !important;
     bottom: 0;
     top: 0;
-    display: flex;
-    align-items: center;
     gap: 0.25rem;
     flex: none !important;
     min-width: 0 !important;
@@ -200,9 +95,6 @@ function forwardResize(payload: ResizePayload) {
     min-height: 2.5rem !important;
     max-height: var(--chat-input-mobile-max-height, min(10rem, 30cqh)) !important;
     padding: 0 3.25rem 0 5.5rem !important;
-    background: transparent;
-    overflow-y: auto;
-    scrollbar-width: thin;
     scrollbar-color: color-mix(in srgb, var(--md-outline) 25%, transparent) transparent;
 }
 
@@ -220,28 +112,13 @@ function forwardResize(payload: ResizePayload) {
     min-height: 2.5rem !important;
     display: flex;
     align-items: center;
-    padding: 0;
 }
 
 :deep(.liquid-glass2-chat-dropper .ProseMirror) {
-    width: 100%;
-    padding: 0;
-    font-size: 1rem;
-    line-height: 1.5;
-    color: var(--md-on-surface);
-    font-weight: 400;
     letter-spacing: -0.003em;
 }
 
-:deep(.liquid-glass2-chat-dropper .ProseMirror p) {
-    margin: 0;
-    width: 100%;
-}
-
 :deep(.liquid-glass2-chat-dropper .ProseMirror p.is-editor-empty:first-child::before) {
-    font-weight: 400;
-    font: inherit;
-    letter-spacing: inherit;
     /*
      * Keep the placeholder in the same inline formatting context as the
      * contenteditable caret. An absolutely positioned pseudo-element gets a
@@ -250,7 +127,6 @@ function forwardResize(payload: ResizePayload) {
     position: static;
     float: left;
     /* Keep a paintable line for ellipsis without adding a second line box. */
-    height: auto;
     margin-block-end: -1lh;
     max-inline-size: 100%;
     white-space: nowrap;
@@ -263,19 +139,11 @@ function forwardResize(payload: ResizePayload) {
 /* ── Action buttons (attach / settings) ── */
 :deep(.liquid-glass2-chat-dropper .chat-input-attachment-btn button),
 :deep(.liquid-glass2-chat-dropper .chat-input-settings-btn button) {
-    min-height: 2rem;
-    width: 2rem;
-    padding: 0;
     border: 0;
     border-radius: 50%;
-    background: transparent !important;
-    box-shadow: none !important;
     color: var(--liquid-glass-sb-icon) !important;
     /* Owns its press transform; skip the shared button scale. */
-    scale: none;
     transition-property: background-color, color, transform;
-    transition-duration: var(--app-motion-duration-fast, 150ms);
-    transition-timing-function: var(--app-motion-easing-standard, ease);
 }
 
 :deep(.liquid-glass2-chat-dropper .chat-input-attachment-btn button:hover),
@@ -290,33 +158,14 @@ function forwardResize(payload: ResizePayload) {
     transform: scale(0.95);
 }
 
-:deep(.liquid-glass2-chat-dropper .chat-input-attachment-btn .w-4),
-:deep(.liquid-glass2-chat-dropper .chat-input-settings-btn .w-4) {
-    width: 1rem;
-    height: 1rem;
-}
-
 /* ── Send / Stop button ── */
 :deep(.liquid-glass2-chat-dropper .chat-input-send-btn),
 :deep(.liquid-glass2-chat-dropper .chat-input-stop-btn) {
     flex: 0 0 2rem;
     min-width: 2rem;
     min-height: 2rem;
-    width: 2rem;
-    height: 2rem;
-    aspect-ratio: 1 / 1;
     padding: 0 !important;
-    border: 0;
-    border-radius: 50%;
-    background: var(--md-primary) !important;
-    color: var(--md-on-primary) !important;
-    box-shadow:
-        0 1px 3px rgba(0, 0, 0, 0.12),
-        0 2px 8px -2px color-mix(in srgb, var(--md-primary) 30%, transparent);
-    scale: none;
     transition-property: background-color, box-shadow, opacity, transform;
-    transition-duration: var(--app-motion-duration-fast, 150ms);
-    transition-timing-function: var(--app-motion-easing-standard, ease);
 }
 
 /* Hover softens the fill instead of growing the button. */
@@ -335,9 +184,6 @@ function forwardResize(payload: ResizePayload) {
 }
 
 :deep(.liquid-glass2-chat-dropper .chat-input-send-btn:disabled) {
-    opacity: 0.35;
-    transform: none;
-    box-shadow: none;
     cursor: default;
 }
 
@@ -357,10 +203,8 @@ function forwardResize(payload: ResizePayload) {
 /* ── Attachments grid: above input like ChatGPT ── */
 :deep(.liquid-glass2-chat-dropper .chat-input-attachments) {
     order: -1;
-    position: relative;
     z-index: 1;
     margin: 0.75rem 0.75rem 0;
-    padding: 0;
     gap: 0.5rem;
 }
 
@@ -368,11 +212,6 @@ function forwardResize(payload: ResizePayload) {
 @media (width < 768px), (pointer: coarse) {
     .liquid-glass2-chat-shell {
         padding: 0 0.5rem;
-    }
-
-    :deep(.liquid-glass2-chat-dropper .chat-input-editor),
-    :deep(.liquid-glass2-chat-dropper .ProseMirror) {
-        font-size: 1rem;
     }
 
     /*
@@ -448,7 +287,6 @@ function forwardResize(payload: ResizePayload) {
 
     :deep(.liquid-glass2-chat-dropper .chat-input-bottom-controls-left) {
         left: 0.5rem;
-        gap: 0.25rem;
     }
 
     /* (3rem - 32px) / 2: same 8px inset on every side of the pill. */
@@ -460,16 +298,6 @@ function forwardResize(payload: ResizePayload) {
         margin: 0.5rem 0.5rem 0;
     }
 
-    :deep(.liquid-glass2-chat-dropper.chat-input-main .chat-input-bottom-controls-left .chat-input-attachment-btn > button),
-    :deep(.liquid-glass2-chat-dropper.chat-input-main .chat-input-bottom-controls-left .chat-input-settings-btn button) {
-        position: relative;
-        min-width: 32px !important;
-        min-height: 32px !important;
-        width: 32px !important;
-        height: 32px !important;
-        padding: 0 !important;
-    }
-
     :deep(.liquid-glass2-chat-dropper.chat-input-main .chat-input-bottom-controls-left .chat-input-attachment-btn > button::before),
     :deep(.liquid-glass2-chat-dropper.chat-input-main .chat-input-bottom-controls-left .chat-input-settings-btn button::before) {
         content: '';
@@ -478,17 +306,6 @@ function forwardResize(payload: ResizePayload) {
         width: auto;
         height: auto;
         transform: none;
-    }
-
-    :deep(.liquid-glass2-chat-dropper.chat-input-main .chat-input-bottom-controls-right .chat-input-send-btn),
-    :deep(.liquid-glass2-chat-dropper.chat-input-main .chat-input-bottom-controls-right .chat-input-stop-btn) {
-        position: relative;
-        flex-basis: 32px;
-        min-width: 32px !important;
-        min-height: 32px !important;
-        width: 32px !important;
-        height: 32px !important;
-        padding: 0 !important;
     }
 
     /* Edge control: extend the 32px circle to a 44px touch target. */
@@ -506,19 +323,15 @@ function forwardResize(payload: ResizePayload) {
     :deep(.liquid-glass2-chat-dropper .chat-input-settings-btn .iconify),
     :deep(.liquid-glass2-chat-dropper .chat-input-send-btn .iconify),
     :deep(.liquid-glass2-chat-dropper .chat-input-stop-btn .iconify) {
-        width: 1.125rem !important;
-        height: 1.125rem !important;
         min-width: 1.125rem;
         min-height: 1.125rem;
     }
-
 }
 
 /* Keep narrow desktop split panes usable without changing liquid-glass's mobile pill. */
 @media (min-width: 768px) {
     @container (max-width: 480px) {
         :deep(.liquid-glass2-chat-dropper .chat-input-inner-container) {
-            padding: 0.5rem 0.75rem !important;
             gap: 0.5rem !important;
         }
 

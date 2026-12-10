@@ -34,31 +34,20 @@ html[data-theme="liquid-glass"] {
     --liquid-glass-radius-xs: 6px;
     --liquid-glass-radius-xl: 20px;
     --liquid-glass-control-rail: 40px;
-    --liquid-glass-gutter: 24px;
     /* Desktop interface scale (shared zoom rules in main.css); users can change it in Theme settings. */
     --app-ui-scale: 0.9;
     /* Distance from the sidebar column edge to the content in every section. */
     --liquid-glass-sb-inset: 14px;
     /* Message action row (32px tall on touch) plus its 2px offset. */
     --liquid-glass-actions-clearance: 34px;
-
-    .chat-scroll-to-bottom {
-        border: max(1px, var(--md-border-width-subtle, var(--md-border-width, 1px))) solid var(--md-border-color) !important;
-    }
     --chat-composer-border-radius: 28px;
     --liquid-glass-brand-accent: var(--md-primary);
     --liquid-glass-scrollbar-thumb: color-mix(in srgb, var(--md-on-surface) 15%, transparent);
     --liquid-glass-sb-row-icon: 16px;
     --liquid-glass-sb-icon: color-mix(in srgb, var(--md-on-surface) 90%, transparent);
-    --liquid-glass-rail-bg: color-mix(in srgb, var(--md-on-surface) 2%, var(--md-surface));
     --liquid-glass-scrollbar-thumb-hover: color-mix(in srgb, var(--md-on-surface) 28%, transparent);
     --md-surface-dim: #ececec;
     --md-surface-bright: #ffffff;
-
-    /* The sidebar draws its own soft edge inside the layout. */
-    #sidebar {
-        border-right-width: 0;
-    }
 
     /* The tab bar and sidebar draw the outer seams; each divider has one owner. */
     .pane-container--multiple > .workspace-pane {
@@ -84,41 +73,9 @@ html[data-theme="liquid-glass"] {
     --or3-chrome-overflow-pad: 0px;
 
     .workspace-chrome {
-        --or3-workspace-chrome-bg: color-mix(
-            in srgb,
-            var(--md-surface) 78%,
-            transparent
-        );
-        --or3-tab-radius: var(--md-border-radius);
         --or3-tab-close-radius: 6px;
         --or3-tab-shadow: none;
         --or3-tab-shadow-active: none;
-        --or3-tab-border: color-mix(
-            in srgb,
-            var(--md-border-color) 72%,
-            transparent
-        );
-        --or3-tab-bg: color-mix(
-            in srgb,
-            var(--md-surface-variant) 48%,
-            var(--md-surface)
-        );
-        --or3-tab-bg-hover: var(--md-surface-hover);
-        --or3-tab-bg-active: color-mix(
-            in srgb,
-            var(--md-primary) 10%,
-            var(--md-surface)
-        );
-        --or3-tab-border-active: color-mix(
-            in srgb,
-            var(--md-primary) 42%,
-            transparent
-        );
-        box-shadow: none;
-        border-bottom: 1px solid
-            color-mix(in srgb, var(--md-border-color) 72%, transparent) !important;
-        -webkit-backdrop-filter: blur(14px) saturate(1.08);
-        backdrop-filter: blur(14px) saturate(1.08);
     }
 
     /* On desktop nothing scrolls under the tab bar: the blur only covers the
@@ -127,17 +84,6 @@ html[data-theme="liquid-glass"] {
        every scroll frame of the content below and the tabs flashed. */
     .workspace-chrome:not(.workspace-chrome--mobile) {
         -webkit-backdrop-filter: none;
-        backdrop-filter: none;
-    }
-
-    .workspace-tab-wrap.is-active .workspace-tab,
-    .workspace-tab-wrap.is-visible:not(.is-active) .workspace-tab {
-        box-shadow: none;
-    }
-
-    .workspace-tab-wrap.is-visible:not(.is-active) .workspace-tab {
-        box-shadow: inset 0 -2px 0
-            color-mix(in srgb, var(--md-primary) 45%, transparent);
     }
 
     .workspace-chrome:not(.workspace-chrome--mobile) .workspace-chrome-actions
@@ -145,8 +91,6 @@ html[data-theme="liquid-glass"] {
     .workspace-chrome:not(.workspace-chrome--mobile) .workspace-chrome-actions
         .theme-btn {
         border: 0;
-        background: transparent;
-        box-shadow: none;
     }
 
     .workspace-tab-title {
@@ -156,7 +100,6 @@ html[data-theme="liquid-glass"] {
     }
 
     .workspace-tab-new {
-        border-color: transparent;
         background: color-mix(
             in srgb,
             var(--md-surface-variant) 42%,
@@ -172,8 +115,6 @@ html[data-theme="liquid-glass"] {
         #top-nav .notification-bell-btn,
         .workspace-chrome-actions .workspace-chrome-action
     ) .iconify {
-        width: 18px !important;
-        height: 18px !important;
         min-width: 18px;
         min-height: 18px;
         font-size: 18px !important;
@@ -195,8 +136,6 @@ html[data-theme="liquid-glass"] {
 
     /* Tab strip controls: 16px glyphs in the shared icon tone. */
     :where(.workspace-tab-new, .workspace-tab-close) .iconify {
-        width: 16px !important;
-        height: 16px !important;
         min-width: 16px;
         min-height: 16px;
         font-size: 16px !important;
@@ -235,13 +174,6 @@ html[data-theme="liquid-glass"] {
 
     .workspace-chrome.workspace-chrome--mobile .workspace-chrome-action {
         border: 0;
-        background: transparent;
-    }
-
-    .workspace-tab-switcher-search-input,
-    .workspace-tab-switcher-sort [data-slot='base'],
-    .workspace-tab-switcher-action {
-        border-radius: var(--app-radius-pill, 999px);
     }
 
     .workspace-tab-switcher-card {
@@ -249,7 +181,6 @@ html[data-theme="liquid-glass"] {
     }
 
     .workspace-tab-switcher-icon-wrap {
-        border: 0;
         border-radius: var(--md-border-radius);
     }
 
@@ -284,12 +215,10 @@ html[data-theme="liquid-glass"] {
      * the list's, so both edges line up whatever the OS scrollbar style.
      */
     #nav-header {
-        margin: 0;
         padding: 0.5rem 0.875rem 0.5rem 0.5rem;
         border: none;
         overflow: hidden;
         scrollbar-gutter: stable;
-        scrollbar-width: thin;
     }
 
     .page-link-btn {
@@ -297,16 +226,11 @@ html[data-theme="liquid-glass"] {
     }
 
     .page-link-btn {
-        border: 0 !important;
         box-shadow: none !important;
-        background: transparent;
         padding-inline: var(--liquid-glass-sb-inset);
-        gap: 12px;
     }
 
     .page-link-label {
-        font-size: var(--liquid-glass-text-body);
-        font-weight: var(--liquid-glass-weight-strong);
         line-height: var(--liquid-glass-leading-body);
     }
 
@@ -325,23 +249,14 @@ html[data-theme="liquid-glass"] {
 
     /* Home link rows: slimmer than the full page links, same inset. */
     .page-link-btn.page-link-btn--compact {
-        gap: 10px;
         /* The full page link is a 56px card with a gap below; these rows are not. */
-        min-height: 36px !important;
         margin-bottom: 0 !important;
-        padding-block: 0 !important;
-    }
-
-    .page-link-btn--compact .page-link-label {
-        font-weight: 400;
     }
 
     /* Rows span the full column like the search and page links; the inset is
        padding, so the selected fill and the content edge stay independent. */
     .unified-sb-item {
-        margin-inline: 0;
         padding-inline: var(--liquid-glass-sb-inset);
-        border-width: 0;
     }
 
     /* The popover follows this anchor as the row's action button fades. */
@@ -350,7 +265,6 @@ html[data-theme="liquid-glass"] {
     }
 
     .unified-sb-item .sb-btn-title {
-        font-size: var(--liquid-glass-text-body);
         line-height: var(--liquid-glass-leading-body);
     }
 
@@ -433,7 +347,6 @@ html[data-theme="liquid-glass"] {
     .project-root-toggle > .project-expand-btn {
         width: calc(var(--liquid-glass-sb-row-icon) + 6px);
         height: calc(var(--liquid-glass-sb-row-icon) + 6px);
-        margin-inline: -3px;
     }
 
     .project-more-btn {
@@ -469,7 +382,6 @@ html[data-theme="liquid-glass"] {
         color: var(--md-on-surface-variant);
         font-size: var(--liquid-glass-text-caption);
         font-weight: var(--liquid-glass-weight-medium);
-        line-height: var(--liquid-glass-leading-caption);
     }
 
     .sb-group-header-action:is(:hover, :focus-visible) {
@@ -556,12 +468,6 @@ html[data-theme="liquid-glass"] {
         opacity: 1 !important;
     }
 
-    /* Soft circles leave room for the category badges' duotone fills. */
-    .page-link-accent-chats .page-link-icon-container {
-        background: color-mix(in srgb, var(--liquid-glass-brand-accent) 10%, var(--md-surface)) !important;
-        color: var(--liquid-glass-brand-accent) !important;
-    }
-
     .page-link-accent-docs .page-link-icon-container {
         background: color-mix(in srgb, var(--md-success) 9%, var(--md-surface)) !important;
     }
@@ -578,20 +484,6 @@ html[data-theme="liquid-glass"] {
 
     /* Expanded: soft outer edge against main content */
     #sidebar-container-outer:has(#top-header[data-sidebar-state='expanded']) {
-        border-right: 1px solid
-            color-mix(in srgb, var(--md-border-color) 70%, transparent) !important;
-        box-sizing: border-box;
-    }
-
-    /* Collapsed: header is the rail top — same edge as the icon column */
-    #top-header[data-sidebar-state='collapsed'] {
-        background-color: var(--liquid-glass-rail-bg) !important;
-        border-right: 1px solid
-            color-mix(in srgb, var(--md-border-color) 70%, transparent) !important;
-        box-sizing: border-box;
-    }
-
-    #nav-collapsed-container {
         border-right: 1px solid
             color-mix(in srgb, var(--md-border-color) 70%, transparent) !important;
     }
@@ -717,7 +609,6 @@ html[data-theme="liquid-glass"] {
     .cm-action-group {
         flex-wrap: nowrap;
         justify-content: inherit;
-        gap: 2px;
     }
 
     .cm-action-group > * {
@@ -839,19 +730,12 @@ html[data-theme="liquid-glass"] {
 
     /* ── Code blocks: map streamdown tokens to theme tokens ── */
     --sd-primary: var(--md-primary);
-    --sd-primary-variant: var(--md-primary-variant);
-    --sd-on-primary: var(--md-on-primary);
     --sd-on-surface: var(--md-on-surface);
     --sd-surface: var(--md-surface);
     --sd-surface-container: var(--md-surface-container);
-    --sd-surface-container-low: var(--md-surface-container-low);
-    --sd-surface-container-lowest: var(--md-surface-container-lowest);
     --sd-surface-container-high: var(--md-surface-container-high);
     --sd-border-color: color-mix(in srgb, var(--md-outline) 20%, transparent);
     --sd-border-radius: var(--md-border-radius-large);
-    --sd-font-family-base: inherit;
-    --sd-font-family-heading: inherit;
-    --sd-font-family-code-header: inherit;
     --sd-font-family-code: var(--font-mono);
 
     .or3-prose [data-streamdown='code-block'] {
@@ -887,13 +771,6 @@ html[data-theme="liquid-glass"] {
         padding: 4px;
         border-width: 0;
         border-radius: var(--md-border-radius-small);
-    }
-
-    /* ── Cards and sections: subtle depth ── */
-    .section-card {
-        border: var(--md-border-width) solid var(--md-border-color) !important;
-        border-radius: var(--md-border-radius-large) !important;
-        box-shadow: var(--app-elevation-low) !important;
     }
 
     /*
@@ -955,16 +832,6 @@ html[data-theme="liquid-glass"] {
         width: var(--liquid-glass-action-w) !important;
         min-width: var(--liquid-glass-action-w) !important;
     }
-}
-
-/* Keep the primary auth action readable when mobile labels need more room. */
-html[data-theme='liquid-glass'] .basic-auth-modal-content div:has(> button[type='submit']) {
-    flex-wrap: wrap;
-}
-
-html[data-theme='liquid-glass'] .basic-auth-modal-content button[type='submit'] {
-    flex-shrink: 0;
-    white-space: nowrap;
 }
 
 /*
@@ -1070,43 +937,6 @@ html[data-theme='liquid-glass'].dark {
     }
 }
 
-/*
- * Agent unlock prompts (sidebar banner + locked launcher/session cards).
- * Keep them on liquid-glass charcoal, not the leftover Material navy wells.
- */
-html[data-theme='liquid-glass'] .agent-connection-notice {
-    border: 1px solid
-        color-mix(in srgb, var(--md-border-color) 85%, transparent);
-    background: color-mix(
-        in srgb,
-        var(--md-surface-hover) 88%,
-        var(--md-surface)
-    ) !important;
-    border-radius: var(--md-border-radius-small) !important;
-}
-
-html[data-theme='liquid-glass'].dark .agent-connection-notice,
-.dark html[data-theme='liquid-glass'] .agent-connection-notice {
-    border-color: #3a3a3a !important;
-    background: #2a2a2a !important;
-    color: #ececec !important;
-}
-
-html[data-theme='liquid-glass'] .agent-connection-notice-copy {
-    color: var(--md-on-surface) !important;
-}
-
-html[data-theme='liquid-glass'].dark .agent-connection-notice-copy,
-.dark html[data-theme='liquid-glass'] .agent-connection-notice-copy {
-    color: #d6d6d6 !important;
-}
-
-html[data-theme='liquid-glass'] .agent-connection-fix {
-    border-radius: var(--liquid-glass-radius-xs) !important;
-    font-weight: var(--liquid-glass-weight-strong) !important;
-}
-
-html[data-theme='liquid-glass'] [data-testid='external-agent-recovery'],
 html[data-theme='liquid-glass']
     [aria-label='Unlock agent conversation'] {
     border: 1px solid
@@ -1116,10 +946,8 @@ html[data-theme='liquid-glass']
     box-shadow: none !important;
 }
 
-html[data-theme='liquid-glass'].dark [data-testid='external-agent-recovery'],
 html[data-theme='liquid-glass'].dark
     [aria-label='Unlock agent conversation'],
-.dark html[data-theme='liquid-glass'] [data-testid='external-agent-recovery'],
 .dark
     html[data-theme='liquid-glass']
     [aria-label='Unlock agent conversation'] {
@@ -1128,7 +956,6 @@ html[data-theme='liquid-glass'].dark
     color: #ececec !important;
 }
 
-html[data-theme='liquid-glass'] [data-testid='external-agent-recovery'] > span,
 html[data-theme='liquid-glass']
     [aria-label='Unlock agent conversation']
     > span:first-child {
@@ -1141,11 +968,9 @@ html[data-theme='liquid-glass']
     color: var(--md-on-surface-variant) !important;
 }
 
-html[data-theme='liquid-glass'].dark [data-testid='external-agent-recovery'] > span,
 html[data-theme='liquid-glass'].dark
     [aria-label='Unlock agent conversation']
     > span:first-child,
-.dark html[data-theme='liquid-glass'] [data-testid='external-agent-recovery'] > span,
 .dark
     html[data-theme='liquid-glass']
     [aria-label='Unlock agent conversation']
@@ -1155,8 +980,6 @@ html[data-theme='liquid-glass'].dark
 }
 
 /* Unlock CTAs use the shared control radius rather than a full pill */
-html[data-theme='liquid-glass'] [data-testid='external-agent-recovery'] .btn,
-html[data-theme='liquid-glass'] [data-testid='external-agent-recovery'] button,
 html[data-theme='liquid-glass']
     [aria-label='Unlock agent conversation']
     button {
@@ -1177,11 +1000,9 @@ html[data-theme='liquid-glass']
         --app-ui-scale: 0.95;
         --liquid-glass-mobile-control-min: 40px;
         --liquid-glass-mobile-control-text: 16px;
-        --liquid-glass-mobile-input-text: 16px;
         --liquid-glass-mobile-label-text: 14px;
         --liquid-glass-mobile-supporting-text: 12px;
     }
-
 
     /*
      * Controls size themselves: Nuxt UI variants and the chat/sidebar overrides
@@ -1210,16 +1031,6 @@ html[data-theme='liquid-glass']
         [data-slot="root"]:has([role="switch"]),
         [data-slot="root"]:has([role="checkbox"]),
         [data-slot="root"]:has([role="radio"])
-    ) {
-        min-height: var(--liquid-glass-mobile-control-min) !important;
-        height: auto !important;
-        touch-action: manipulation;
-    }
-
-    html[data-theme="liquid-glass"] :where(
-        [role="switch"],
-        [role="checkbox"],
-        [role="radio"]
     ) {
         touch-action: manipulation;
     }
@@ -1255,7 +1066,6 @@ html[data-theme='liquid-glass']
         select,
         [contenteditable]:not([contenteditable="false"])
     ) {
-        font-size: var(--liquid-glass-mobile-input-text) !important;
         line-height: 1.45;
     }
 
@@ -1278,27 +1088,13 @@ html[data-theme='liquid-glass']
         min-height: var(--liquid-glass-mobile-control-min) !important;
     }
 
-    html[data-theme="liquid-glass"] :where(
-        .sb-item-time,
-        .sidebar-section-heading,
-        .tool-row-desc,
-        .tool-group-copy span,
-        .settings-heading span,
-        .setting-card-copy span
-    ) {
-        font-size: var(--liquid-glass-mobile-supporting-text) !important;
-        line-height: 1.35;
-    }
-
     /* Sidebar mobile hierarchy: readable rows, compact section actions. */
     html[data-theme="liquid-glass"] .sb-group-header {
         min-height: var(--liquid-glass-mobile-control-min);
-        height: var(--liquid-glass-mobile-control-min);
     }
 
     html[data-theme="liquid-glass"] :where(
         .sb-group-header-label,
-        .sb-recent-header > span,
         .dashboard-plugin-icon-label
     ) {
         font-size: var(--liquid-glass-mobile-label-text) !important;
@@ -1320,7 +1116,6 @@ html[data-theme='liquid-glass']
         .sb-btn-title
     ) {
         font-size: var(--liquid-glass-mobile-control-text) !important;
-        line-height: 1.3;
     }
 
     html[data-theme="liquid-glass"] .unified-sb-item {
@@ -1335,13 +1130,6 @@ html[data-theme='liquid-glass']
         line-height: 1.3;
     }
 
-    html[data-theme="liquid-glass"] .unified-sb-item .sb-btn-title {
-        min-width: 0;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-    }
-
     html[data-theme="liquid-glass"] .page-link-btn .page-link-label {
         font-size: var(--liquid-glass-mobile-control-text) !important;
         line-height: 24px;
@@ -1353,14 +1141,8 @@ html[data-theme='liquid-glass']
     }
 
     @layer utilities {
-        html[data-theme="liquid-glass"] .page-link-btn {
-            min-height: 56px !important;
-            padding-block: 6px !important;
-        }
-
         html[data-theme="liquid-glass"] .page-link-btn.page-link-btn--compact {
             min-height: 44px !important;
-            padding-block: 0 !important;
         }
 
         html[data-theme="liquid-glass"] .bottomnav-root
@@ -1413,40 +1195,8 @@ html[data-theme='liquid-glass']
         .page-link-icon-container > .iconify,
         .page-link-icon
     ) {
-        width: 20px !important;
-        height: 20px !important;
         min-width: 20px;
         min-height: 20px;
-        font-size: 20px !important;
-    }
-
-    html[data-theme="liquid-glass"] .page-link-icon-container {
-        width: 38px;
-        height: 38px;
-    }
-
-    html[data-theme="liquid-glass"] :where(
-        #nav-top-section,
-        #nav-collapsed-container,
-        .bottomnav-root
-    ) .iconify {
-        width: 24px !important;
-        height: 24px !important;
-        font-size: 24px !important;
-    }
-
-    html[data-theme="liquid-glass"] :where(
-        .sidebar-rail-caption
-    ) {
-        font-size: var(--liquid-glass-mobile-supporting-text) !important;
-        line-height: 16px;
-        letter-spacing: normal;
-    }
-
-    /* Keep OpenRouter connect status monochrome (no success/error chrome). */
-    html[data-theme="liquid-glass"] .sidebar-connection-status-bar {
-        background: var(--md-on-surface-variant) !important;
-        opacity: 0.35 !important;
     }
 
     html[data-theme="liquid-glass"] .mobile-nav-more-auth
@@ -1461,8 +1211,7 @@ html[data-theme='liquid-glass']
         color: var(--md-on-surface-variant) !important;
     }
 
-    html[data-theme="liquid-glass"] .more-row-desc--active,
-    html[data-theme="liquid-glass"] .more-status-badge {
+    html[data-theme="liquid-glass"] .more-row-desc--active {
         color: var(--md-on-surface-variant) !important;
         background: color-mix(
             in srgb,
@@ -1510,8 +1259,6 @@ html[data-theme='liquid-glass']
             .chat-input-bottom-controls-left
             :is(.chat-input-attachment-btn, .chat-input-settings-btn)
             button {
-            width: 32px !important;
-            height: 32px !important;
             min-width: 32px !important;
             min-height: 32px !important;
             padding: 0 !important;
@@ -1520,9 +1267,6 @@ html[data-theme='liquid-glass']
         html[data-theme="liquid-glass"] .liquid-glass2-chat-dropper.chat-input-main
             .chat-input-bottom-controls-right
             :is(.chat-input-send-btn, .chat-input-stop-btn) {
-            width: 32px !important;
-            height: 32px !important;
-            min-width: 32px !important;
             min-height: 32px !important;
             padding: 0 !important;
         }
@@ -1535,14 +1279,6 @@ html[data-theme='liquid-glass']
     html[data-theme="liquid-glass"] .workspace-chrome.workspace-chrome--mobile
         .workspace-chrome-active-title {
         min-height: var(--liquid-glass-mobile-control-min) !important;
-        min-width: 0 !important;
-        font-size: var(--liquid-glass-mobile-label-text) !important;
-        padding-block: 0 !important;
-        touch-action: manipulation;
-    }
-
-    html[data-theme="liquid-glass"] .workspace-chrome.workspace-chrome--mobile
-        .workspace-chrome-active-label {
         font-size: var(--liquid-glass-mobile-label-text) !important;
     }
 
@@ -1553,11 +1289,7 @@ html[data-theme='liquid-glass']
     html[data-theme="liquid-glass"] .workspace-chrome.workspace-chrome--mobile
         .workspace-chrome-new-tab .workspace-tab-new {
         position: relative;
-        width: 32px !important;
-        height: 32px !important;
-        min-width: 32px !important;
         min-height: 32px !important;
-        padding: 0 !important;
     }
 
     html[data-theme="liquid-glass"] .workspace-chrome.workspace-chrome--mobile
@@ -1568,8 +1300,6 @@ html[data-theme='liquid-glass']
     }
 
     html[data-theme="liquid-glass"] .workspace-tab-switcher-option {
-        min-height: 4.5rem !important;
-        font-size: var(--liquid-glass-mobile-control-text) !important;
         padding-block: 12px !important;
     }
 
@@ -1583,7 +1313,6 @@ html[data-theme='liquid-glass']
     }
 
     html[data-theme="liquid-glass"] .workspace-tab-switcher-action {
-        min-height: var(--liquid-glass-mobile-control-min) !important;
         border-radius: var(--app-radius-pill, 999px) !important;
     }
 
@@ -1615,40 +1344,6 @@ html[data-theme='liquid-glass']
         font-size: var(--liquid-glass-mobile-supporting-text) !important;
         line-height: 16px;
     }
-
-    /*
-     * Document AI composer: same single-line pill as the mobile chat composer
-     * (ChatInput.vue): 3rem tall, 8px insets, 32px controls whose 44px hit
-     * areas come from DocumentAiPanel.css pseudo-elements.
-     */
-    html[data-theme="liquid-glass"] .document-ai-composer:not(.reviewing) {
-        padding: 0.375rem 0.5rem !important;
-    }
-
-    html[data-theme="liquid-glass"] .document-ai-composer .composer-actions {
-        height: 2.25rem;
-    }
-
-    /* iOS paints the caret at the full line height; keep it at 20px as chat does. */
-    html[data-theme="liquid-glass"] .document-ai-composer .prompt-editor {
-        min-height: 2.25rem;
-    }
-
-    html[data-theme="liquid-glass"] .document-ai-composer :is(.prompt-editor, .ProseMirror, .ProseMirror p) {
-        line-height: 1.25 !important;
-    }
-
-    html[data-theme="liquid-glass"] .document-ai-composer :is(
-        .attachment-button,
-        .settings-button,
-        .send-button
-    ) .iconify {
-        width: 1.125rem !important;
-        height: 1.125rem !important;
-        min-width: 1.125rem;
-        min-height: 1.125rem;
-        font-size: 1.125rem !important;
-    }
 }
 
 /* Desktop lists are denser, with a little air above each time section. */
@@ -1668,601 +1363,10 @@ html[data-theme='liquid-glass']
     }
 }
 
-@media (max-width: 47.999rem) and (display-mode: standalone) {
-    html[data-theme="liquid-glass"] .chat-input-wrapper {
-        padding-bottom: max(34px, env(safe-area-inset-bottom)) !important;
-    }
-}
-
-/*
- * Agent connections modal (teleported) — liquid-glass polish.
- * Soft radii, denser layout, cooler neutrals. Do not mirror retro hard-edge.
- */
-html[data-theme='liquid-glass'] .agent-connections-dialog {
-    --agent-conn-radius: var(--md-border-radius-large);
-    --agent-conn-radius-md: var(--md-border-radius);
-    --agent-conn-radius-sm: var(--md-border-radius-small);
-    --agent-conn-radius-xs: var(--liquid-glass-radius-xs);
-    --agent-conn-border: #e2e5ea;
-    --agent-conn-border-soft: #e8ebf0;
-    --agent-conn-divider: #eceff3;
-    --agent-conn-sidebar: #f2f4f7;
-    --agent-conn-page: #ffffff;
-    /* Strong enough to read against the cooler sidebar, not a near-match tint */
-    --agent-conn-hover: #ffffff;
-    --agent-conn-selected: #e4e9ef;
-    --agent-conn-unlock: #f5f6f8;
-    --agent-conn-icon-well: #eef0f3;
-    --agent-conn-icon: #525860;
-    --agent-conn-muted: #5c6570;
-    --agent-conn-btn: #2a2a2e;
-    --agent-conn-btn-hover: #1a1a1d;
-    --agent-conn-gap: 12px;
-    border-radius: var(--agent-conn-radius) !important;
-    border: 1px solid var(--agent-conn-border) !important;
-    background: var(--agent-conn-page) !important;
-    box-shadow:
-        0 18px 48px color-mix(in srgb, #0d0d0d 12%, transparent),
-        0 2px 8px color-mix(in srgb, #0d0d0d 6%, transparent) !important;
-    overflow: hidden !important;
-}
-
-html[data-theme='liquid-glass'] .agent-connections-dialog-header {
-    border-bottom: 0 !important;
-    padding: 1.5rem 1.5rem 0 !important;
-    background: var(--agent-conn-page) !important;
-}
-
-html[data-theme='liquid-glass'] .agent-connections-dialog .agent-conn-close {
-    box-sizing: border-box !important;
-    width: 36px !important;
-    height: 36px !important;
-    min-width: 36px !important;
-    min-height: 36px !important;
-    padding: 0 !important;
-    border: none !important;
-    border-radius: var(--agent-conn-radius-sm) !important;
-    background: transparent !important;
-    color: color-mix(in srgb, var(--md-on-surface) 45%, transparent) !important;
-    box-shadow: none !important;
-    --tw-shadow: 0 0 #0000 !important;
-    opacity: 0.85;
-}
-
-html[data-theme='liquid-glass'] .agent-connections-dialog .agent-conn-close:hover {
-    background: var(--agent-conn-icon-well) !important;
-    color: var(--md-on-surface) !important;
-    opacity: 1;
-}
-
-html[data-theme='liquid-glass'] [data-testid='agent-connections-modal'] {
-    background: var(--agent-conn-page);
-}
-
-html[data-theme='liquid-glass'] .agent-conn-sidebar {
-    background: var(--agent-conn-sidebar) !important;
-    border-color: var(--agent-conn-divider) !important;
-    border-right-width: 1px !important;
-    padding: 12px !important;
-}
-
-html[data-theme='liquid-glass'] .agent-conn-detail {
-    background: var(--agent-conn-page) !important;
-}
-
-html[data-theme='liquid-glass'] .agent-conn-sidebar-head {
-    align-items: center !important;
-    gap: 8px !important;
-    margin-bottom: 8px !important;
-}
-
-html[data-theme='liquid-glass'] .agent-conn-sidebar-head h3 {
-    letter-spacing: normal !important;
-    font-size: var(--liquid-glass-text-caption) !important;
-    font-weight: var(--liquid-glass-weight-strong) !important;
-    line-height: var(--liquid-glass-leading-caption) !important;
-    text-transform: none !important;
-    color: var(--md-on-surface) !important;
-}
-
-html[data-theme='liquid-glass'] .agent-conn-sidebar-head .agent-conn-muted {
-    margin-top: 4px !important;
-}
-
-html[data-theme='liquid-glass'] .agent-conn-muted {
-    color: var(--agent-conn-muted) !important;
-    opacity: 1 !important;
-}
-
-html[data-theme='liquid-glass'] .agent-conn-add {
-    border: 1px solid var(--agent-conn-border) !important;
-    border-radius: var(--agent-conn-radius-sm) !important;
-    background: var(--agent-conn-page) !important;
-    color: var(--md-on-surface) !important;
-    box-shadow: none !important;
-    --tw-shadow: 0 0 #0000 !important;
-    width: 32px !important;
-    height: 32px !important;
-    min-width: 32px !important;
-    min-height: 32px !important;
-}
-
-html[data-theme='liquid-glass'] .agent-conn-host-list {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    width: 100%;
-    min-width: 0;
-}
-
-/* Shared status chip — Active / Locked / Recommended share one anatomy */
-html[data-theme='liquid-glass'] .agent-conn-badge {
-    display: inline-flex !important;
-    align-items: center !important;
-    justify-content: center !important;
-    min-height: 20px !important;
-    padding: 1px 8px !important;
-    border: 1px solid transparent !important;
-    border-radius: var(--agent-conn-radius-xs) !important;
-    font-size: var(--liquid-glass-text-caption) !important;
-    font-weight: var(--liquid-glass-weight-strong) !important;
-    letter-spacing: normal !important;
-    line-height: var(--liquid-glass-leading-caption) !important;
-    text-transform: none !important;
-}
-
-html[data-theme='liquid-glass'] .agent-conn-badge--active {
-    background: color-mix(in srgb, #10a37f 88%, #0b7a5e) !important;
-    border-color: color-mix(in srgb, #0b7a5e 40%, transparent) !important;
-    color: #fff !important;
-}
-
-html[data-theme='liquid-glass'] .agent-conn-badge--locked {
-    background: color-mix(in srgb, #ef4444 10%, #f3f4f6) !important;
-    border-color: color-mix(in srgb, #ef4444 28%, var(--agent-conn-border)) !important;
-    color: color-mix(in srgb, #b91c1c 70%, #334155) !important;
-}
-
-html[data-theme='liquid-glass'] .agent-conn-badge--online {
-    background: color-mix(in srgb, #10a37f 12%, #fff) !important;
-    border-color: color-mix(in srgb, #10a37f 28%, var(--agent-conn-border)) !important;
-    color: #0b7a5e !important;
-}
-
-html[data-theme='liquid-glass'] .agent-conn-badge--pending,
-html[data-theme='liquid-glass'] .agent-conn-badge--idle {
-    background: #f0f2f5 !important;
-    border-color: var(--agent-conn-border) !important;
-    color: #3f4650 !important;
-}
-
-html[data-theme='liquid-glass'] .agent-conn-icon-tile {
-    border-radius: var(--agent-conn-radius-sm) !important;
-    border: 1px solid var(--agent-conn-border) !important;
-    background: var(--agent-conn-icon-well) !important;
-    color: var(--agent-conn-icon) !important;
-    box-shadow: none !important;
-}
-
-html[data-theme='liquid-glass']
-    .agent-connections-dialog-header
-    .agent-conn-icon-tile {
-    background: var(--agent-conn-icon-well) !important;
-    color: var(--agent-conn-icon) !important;
-}
-
-/* Equal row geometry — selection is tint/accent, not a floating card jump */
-html[data-theme='liquid-glass'] .agent-conn-host {
-    box-sizing: border-box !important;
-    width: 100% !important;
-    max-width: 100% !important;
-    min-height: 56px !important;
-    padding: 8px 12px !important;
-    border: 1px solid transparent !important;
-    border-radius: var(--agent-conn-radius-sm) !important;
-    background: transparent !important;
-    box-shadow: none !important;
-    outline: none !important;
-}
-
-html[data-theme='liquid-glass'] .agent-conn-host:hover:not(.agent-conn-host--selected) {
-    background: var(--agent-conn-hover) !important;
-    border-color: var(--agent-conn-border) !important;
-}
-
-html[data-theme='liquid-glass'] .agent-conn-host--selected {
-    background: var(--agent-conn-selected) !important;
-    border-color: color-mix(in srgb, #64748b 22%, var(--agent-conn-border)) !important;
-    box-shadow: inset 2px 0 0 color-mix(in srgb, #64748b 62%, #64748b) !important;
-}
-
-html[data-theme='liquid-glass'] .agent-conn-host--selected:hover {
-    background: color-mix(in srgb, #64748b 6%, var(--agent-conn-selected)) !important;
-}
-
-html[data-theme='liquid-glass'] .agent-conn-host-name {
-    font-weight: var(--liquid-glass-weight-strong) !important;
-    font-size: var(--liquid-glass-text-body) !important;
-    line-height: var(--liquid-glass-leading-body) !important;
-    color: var(--md-on-surface) !important;
-}
-
-html[data-theme='liquid-glass'] .agent-conn-host-meta {
-    font-size: var(--liquid-glass-text-caption) !important;
-    line-height: var(--liquid-glass-leading-caption) !important;
-    padding-left: 16px !important;
-}
-
-html[data-theme='liquid-glass'] .agent-conn-status-dot {
-    width: 8px !important;
-    height: 8px !important;
-    border-radius: 999px !important;
-    opacity: 1 !important;
-}
-
-html[data-theme='liquid-glass'] .agent-conn-notice {
-    margin-top: 12px !important;
-    padding: 12px !important;
-    border: 1px solid var(--agent-conn-border-soft) !important;
-    border-radius: var(--agent-conn-radius-sm) !important;
-    background: color-mix(in srgb, #fff 70%, var(--agent-conn-sidebar)) !important;
-}
-
-html[data-theme='liquid-glass'] .agent-conn-notice .flex {
-    gap: var(--agent-conn-gap) !important;
-}
-
-html[data-theme='liquid-glass'] .agent-conn-notice-icon {
-    color: var(--agent-conn-icon) !important;
-}
-
-html[data-theme='liquid-glass'] .agent-conn-section {
-    border-bottom: 1px solid var(--agent-conn-divider) !important;
-    padding: 16px !important;
-}
-
-html[data-theme='liquid-glass'] .agent-conn-section > .flex {
-    gap: var(--agent-conn-gap) !important;
-}
-
-html[data-theme='liquid-glass'] .agent-conn-remote {
-    padding-top: 12px !important;
-    padding-bottom: 12px !important;
-}
-
-html[data-theme='liquid-glass'] .agent-conn-remote > .flex {
-    gap: var(--agent-conn-gap) !important;
-}
-
-html[data-theme='liquid-glass'] .agent-conn-remote-title {
-    font-size: var(--liquid-glass-text-body) !important;
-    font-weight: var(--liquid-glass-weight-strong) !important;
-}
-
-html[data-theme='liquid-glass'] .agent-conn-unlock {
-    margin-top: 12px !important;
-    border: 1px solid var(--agent-conn-border-soft) !important;
-    border-radius: var(--agent-conn-radius-sm) !important;
-    background: var(--agent-conn-unlock) !important;
-    box-shadow: none !important;
-}
-
-html[data-theme='liquid-glass'] .agent-conn-unlock > .flex {
-    gap: var(--agent-conn-gap) !important;
-    padding: 12px 12px 8px !important;
-}
-
-html[data-theme='liquid-glass'] .agent-conn-unlock > .flex p.text-sm {
-    font-size: var(--liquid-glass-text-body) !important;
-    line-height: var(--liquid-glass-leading-body) !important;
-}
-
-html[data-theme='liquid-glass'] .agent-conn-unlock > .flex .agent-conn-muted,
-html[data-theme='liquid-glass'] .agent-conn-unlock > .flex p.text-xs {
-    margin-top: 4px !important;
-    line-height: var(--liquid-glass-leading-caption) !important;
-}
-
-html[data-theme='liquid-glass'] .agent-conn-unlock-actions {
-    border-top: 1px solid var(--agent-conn-divider) !important;
-    background: transparent !important;
-    gap: 8px !important;
-    padding: 8px 12px 12px !important;
-}
-
-html[data-theme='liquid-glass'] .agent-conn-pin-input {
-    border: none !important;
-    box-shadow: none !important;
-    background: transparent !important;
-}
-
-html[data-theme='liquid-glass'] .agent-conn-pin-input [data-slot='base'] {
-    border: 1px solid var(--agent-conn-border) !important;
-    border-radius: var(--agent-conn-radius-sm) !important;
-    background: #fff !important;
-    color: var(--md-on-surface) !important;
-    box-shadow: none !important;
-    --tw-ring-shadow: 0 0 #0000 !important;
-}
-
-html[data-theme='liquid-glass'] .agent-conn-pin-input input {
-    border: none !important;
-    background: transparent !important;
-    color: var(--md-on-surface) !important;
-}
-
-html[data-theme='liquid-glass'] .agent-conn-pin-input input::placeholder {
-    color: color-mix(in srgb, var(--md-on-surface) 48%, transparent) !important;
-    opacity: 1 !important;
-}
-
-html[data-theme='liquid-glass'] .agent-conn-pin-input svg,
-html[data-theme='liquid-glass'] .agent-conn-pin-input .iconify {
-    color: color-mix(in srgb, var(--md-on-surface) 58%, transparent) !important;
-    opacity: 1 !important;
-}
-
-/* Override liquid-glass's global rounded-full buttons inside this modal */
-html[data-theme='liquid-glass'] .agent-conn-primary-btn,
-html[data-theme='liquid-glass'] .agent-connections-dialog .agent-conn-primary-btn {
-    border: none !important;
-    border-radius: var(--agent-conn-radius-md) !important;
-    background: var(--agent-conn-btn) !important;
-    color: #fff !important;
-    box-shadow: none !important;
-    --tw-shadow: 0 0 #0000 !important;
-    font-weight: 600 !important;
-    padding-inline: 14px !important;
-    min-height: var(--app-control-height-medium, 36px) !important;
-}
-
-html[data-theme='liquid-glass'] .agent-conn-primary-btn:hover,
-html[data-theme='liquid-glass']
-    .agent-connections-dialog
-    .agent-conn-primary-btn:hover {
-    background: var(--agent-conn-btn-hover) !important;
-}
-
-html[data-theme='liquid-glass'] .agent-conn-forget {
-    border: none !important;
-    border-radius: var(--agent-conn-radius-xs) !important;
-    background: transparent !important;
-    color: #dc2626 !important;
-    font-weight: 500 !important;
-    font-size: var(--liquid-glass-text-caption) !important;
-    padding: 2px 4px !important;
-    min-height: auto !important;
-    height: auto !important;
-    box-shadow: none !important;
-    --tw-shadow: 0 0 #0000 !important;
-    text-decoration: none !important;
-    justify-self: start !important;
-}
-
-html[data-theme='liquid-glass'] .agent-conn-forget:hover {
-    background: color-mix(in srgb, #ef4444 8%, transparent) !important;
-    color: #b91c1c !important;
-}
-
-html[data-theme='liquid-glass'] .agent-conn-advanced {
-    padding: 8px 16px 12px !important;
-}
-
-html[data-theme='liquid-glass'] .agent-conn-advanced-summary {
-    min-height: 32px !important;
-    padding: 6px 8px !important;
-    border-radius: var(--agent-conn-radius-sm) !important;
-    font-size: var(--liquid-glass-text-body) !important;
-    font-weight: var(--liquid-glass-weight-medium) !important;
-}
-
-html[data-theme='liquid-glass'] .agent-conn-advanced-summary:hover {
-    background: color-mix(in srgb, #64748b 5%, transparent) !important;
-}
-
-html[data-theme='liquid-glass'] .agent-conn-sidebar .border-dashed {
-    border-radius: var(--agent-conn-radius-sm) !important;
-    border-color: var(--agent-conn-border) !important;
-}
-
-/*
- * Agent connections — liquid-glass dark mode.
- * Light-token !important polish above would otherwise pin the modal white.
- */
-html[data-theme='liquid-glass'].dark,
-.dark html[data-theme='liquid-glass'] {
-    .agent-connections-dialog {
-        --agent-conn-border: #424242;
-        --agent-conn-border-soft: #383838;
-        --agent-conn-divider: #2f2f2f;
-        --agent-conn-sidebar: #191919;
-        --agent-conn-page: #212121;
-        --agent-conn-hover: #2a2a2a;
-        --agent-conn-selected: #2f2f2f;
-        --agent-conn-unlock: #2a2a2a;
-        --agent-conn-icon-well: #2f2f2f;
-        --agent-conn-icon: #b0b0b0;
-        --agent-conn-muted: #b0b0b0;
-        --agent-conn-btn: #ececec;
-        --agent-conn-btn-hover: #ffffff;
-        --agent-conn-ink: #ececec;
-        border-color: var(--agent-conn-border) !important;
-        background: var(--agent-conn-page) !important;
-        color: var(--agent-conn-ink) !important;
-        box-shadow:
-            0 18px 48px color-mix(in srgb, #000 45%, transparent),
-            0 2px 8px color-mix(in srgb, #000 30%, transparent) !important;
-    }
-
-    .agent-connections-dialog-header {
-        background: var(--agent-conn-page) !important;
-        border-bottom-color: var(--agent-conn-divider) !important;
-        color: var(--agent-conn-ink) !important;
-    }
-
-    .agent-connections-dialog-header :is(h2, h3, span) {
-        color: inherit !important;
-    }
-
-    .agent-connections-dialog .agent-conn-close {
-        color: color-mix(in srgb, var(--agent-conn-ink) 55%, transparent) !important;
-    }
-
-    .agent-connections-dialog .agent-conn-close:hover {
-        background: var(--agent-conn-icon-well) !important;
-        color: var(--agent-conn-ink) !important;
-    }
-
-    [data-testid='agent-connections-modal'] {
-        background: var(--agent-conn-page) !important;
-    }
-
-    .agent-conn-sidebar {
-        background: var(--agent-conn-sidebar) !important;
-        border-color: var(--agent-conn-divider) !important;
-    }
-
-    .agent-conn-detail {
-        background: var(--agent-conn-page) !important;
-    }
-
-    .agent-conn-sidebar-head h3,
-    .agent-conn-title,
-    .agent-conn-host-name,
-    .agent-conn-remote-title,
-    .agent-conn-advanced-summary,
-    .agent-conn-unlock > .flex p.text-sm {
-        color: var(--agent-conn-ink) !important;
-    }
-
-    .agent-conn-muted {
-        color: var(--agent-conn-muted) !important;
-    }
-
-    .agent-conn-add {
-        border-color: var(--agent-conn-border) !important;
-        background: var(--agent-conn-page) !important;
-        color: var(--agent-conn-ink) !important;
-    }
-
-    .agent-conn-badge--active {
-        background: color-mix(in srgb, #10a37f 72%, #0a5c48) !important;
-        border-color: color-mix(in srgb, #10a37f 35%, transparent) !important;
-        color: #fff !important;
-    }
-
-    .agent-conn-badge--locked {
-        background: color-mix(in srgb, #ef4444 16%, #2a2a2a) !important;
-        border-color: color-mix(in srgb, #ef4444 32%, var(--agent-conn-border)) !important;
-        color: #f5a8a8 !important;
-    }
-
-    .agent-conn-badge--online {
-        background: color-mix(in srgb, #10a37f 16%, #2a2a2a) !important;
-        border-color: color-mix(in srgb, #10a37f 30%, var(--agent-conn-border)) !important;
-        color: #6fd4b4 !important;
-    }
-
-    .agent-conn-badge--pending,
-    .agent-conn-badge--idle {
-        background: #2f2f2f !important;
-        border-color: var(--agent-conn-border) !important;
-        color: #d0d0d0 !important;
-    }
-
-    .agent-conn-icon-tile {
-        border-color: var(--agent-conn-border) !important;
-        background: var(--agent-conn-icon-well) !important;
-        color: var(--agent-conn-icon) !important;
-    }
-
-    .agent-conn-host:hover:not(.agent-conn-host--selected) {
-        background: var(--agent-conn-hover) !important;
-        border-color: var(--agent-conn-border) !important;
-    }
-
-    .agent-conn-host--selected {
-        background: var(--agent-conn-selected) !important;
-        border-color: #555555 !important;
-        box-shadow: inset 2px 0 0 #9e9e9e !important;
-    }
-
-    .agent-conn-host--selected:hover {
-        background: #333333 !important;
-    }
-
-    .agent-conn-notice {
-        border-color: var(--agent-conn-border-soft) !important;
-        background: #1c1c1c !important;
-    }
-
-    .agent-conn-section {
-        border-bottom-color: var(--agent-conn-divider) !important;
-    }
-
-    .agent-conn-unlock {
-        border-color: var(--agent-conn-border-soft) !important;
-        background: var(--agent-conn-unlock) !important;
-    }
-
-    .agent-conn-unlock-actions {
-        border-top-color: var(--agent-conn-divider) !important;
-    }
-
-    .agent-conn-pin-input [data-slot='base'] {
-        border-color: var(--agent-conn-border) !important;
-        background: #2f2f2f !important;
-        color: var(--agent-conn-ink) !important;
-    }
-
-    .agent-conn-pin-input input {
-        color: var(--agent-conn-ink) !important;
-    }
-
-    .agent-conn-pin-input input::placeholder {
-        color: color-mix(in srgb, var(--agent-conn-muted) 80%, transparent) !important;
-    }
-
-    .agent-conn-pin-input svg,
-    .agent-conn-pin-input .iconify {
-        color: var(--agent-conn-icon) !important;
-    }
-
-    .agent-conn-primary-btn,
-    .agent-connections-dialog .agent-conn-primary-btn {
-        background: var(--agent-conn-btn) !important;
-        color: #0d0d0d !important;
-    }
-
-    .agent-conn-primary-btn:hover,
-    .agent-connections-dialog .agent-conn-primary-btn:hover {
-        background: var(--agent-conn-btn-hover) !important;
-    }
-
-    .agent-conn-forget {
-        color: #f87171 !important;
-    }
-
-    .agent-conn-forget:hover {
-        background: color-mix(in srgb, #ef4444 12%, transparent) !important;
-        color: #fca5a5 !important;
-    }
-
-    .agent-conn-advanced-summary:hover {
-        background: color-mix(in srgb, #fff 4%, transparent) !important;
-    }
-
-    .agent-conn-sidebar .border-dashed {
-        border-color: var(--agent-conn-border) !important;
-        background: var(--agent-conn-selected) !important;
-    }
-}
-
 /* Illustrated new-chat state: Liquid Glass opts in through its theme definition. */
 html[data-theme='liquid-glass'] .chat-empty-heading { letter-spacing: -0.035em; }
 html[data-theme='liquid-glass'] .chat-empty-action { background: color-mix(in srgb, var(--md-surface) 88%, transparent); border: 1px solid color-mix(in srgb, var(--md-outline) 65%, transparent); box-shadow: 0 1px 3px rgb(0 0 0 / 0.04); border-radius: var(--liquid-glass-radius-xl); }
-html[data-theme='liquid-glass'] .chat-empty-action-label { font-size: var(--liquid-glass-text-body); font-weight: var(--liquid-glass-weight-strong); line-height: var(--liquid-glass-leading-body); }
-html[data-theme='liquid-glass'] .chat-empty-action-description { font-size: var(--liquid-glass-text-caption); line-height: var(--liquid-glass-leading-caption); }
+html[data-theme='liquid-glass'] .chat-empty-action-label { line-height: var(--liquid-glass-leading-body); }
 html[data-theme='liquid-glass'] .chat-empty-action:hover { background: var(--md-surface); box-shadow: var(--app-elevation-low); }
 html[data-theme='liquid-glass'] [data-empty-chat-action='start-chat'] .chat-empty-action-icon { color: #0098ef; background: color-mix(in srgb, #0098ef 14%, var(--md-surface)); }
 html.dark[data-theme='liquid-glass'] [data-empty-chat-action='start-chat'] .chat-empty-action-icon { background: color-mix(in srgb, #0098ef 20%, var(--md-surface)); }
@@ -2297,21 +1401,10 @@ html[data-theme='liquid-glass'].dark .chat-empty-hero {
      * header. The media component writes size/position inline.
      */
     html[data-theme='liquid-glass'] .chat-empty-background {
-        background-size: auto 122% !important;
-        background-position: center 66% !important;
         -webkit-mask-image: none;
         mask-image: none;
     }
-    /*
-     * The dark cloud art is already translucent; dimming it again left the
-     * hero's clouds sitting alone like rocks. Show it at full strength over a
-     * faint moonlit glow so the bird rests in a cloud bank, as in light mode.
-     */
-    html[data-theme='liquid-glass'].dark .chat-container--empty {
-        background-image: radial-gradient(ellipse 85% 40% at 50% 26%, rgb(120 150 200 / 0.26), transparent 75%);
-    }
     html[data-theme='liquid-glass'].dark .chat-empty-background {
-        background-color: transparent !important;
         opacity: 1 !important;
     }
 }
@@ -2332,7 +1425,6 @@ html[data-theme='liquid-glass'].dark .chat-empty-hero {
         min-height: 0;
         flex-direction: column;
         align-items: center;
-        height: auto;
         max-height: none;
         margin-bottom: 0;
     }
@@ -2348,13 +1440,11 @@ html[data-theme='liquid-glass'].dark .chat-empty-hero {
         max-height: 40px;
     }
     html[data-theme='liquid-glass'] .chat-empty-state[data-layout='cards'] .chat-empty-hero {
-        flex: 0 1 auto;
         min-height: 0;
         height: clamp(150px, 26cqh, 230px);
         max-height: calc((100cqw - 64px) * 2 / 3);
     }
     html[data-theme='liquid-glass'] .chat-empty-state[data-layout='cards'] .chat-empty-actions {
-        grid-template-columns: 1fr;
         /* Narrow phones wrap some descriptions; keep the rows even. */
         grid-auto-rows: 1fr;
         gap: 9px;
@@ -2368,9 +1458,7 @@ html[data-theme='liquid-glass'].dark .chat-empty-hero {
         backdrop-filter: blur(14px);
     }
     html[data-theme='liquid-glass'] .chat-empty-state[data-layout='cards'] .chat-empty-action {
-        align-items: center;
         gap: 14px;
-        border-radius: var(--md-border-radius-large);
         background: var(--md-surface);
     }
     /* Override the theme's important touch minimum and button padding. */
@@ -2381,7 +1469,6 @@ html[data-theme='liquid-glass'].dark .chat-empty-hero {
         }
     }
     html[data-theme='liquid-glass'] .chat-empty-state[data-layout='cards'] .chat-empty-action-icon {
-        display: grid;
         flex-basis: 46px;
         height: 46px;
     }
@@ -2393,20 +1480,13 @@ html[data-theme='liquid-glass'].dark .chat-empty-hero {
         flex: 1;
         gap: 3px;
     }
-    html[data-theme='liquid-glass'] .chat-empty-state[data-layout='cards'] .chat-empty-action-label {
-        font-size: var(--liquid-glass-text-body);
-        line-height: var(--liquid-glass-leading-body);
-    }
     html[data-theme='liquid-glass'] .chat-empty-state[data-layout='cards'] .chat-empty-action-description {
         display: block;
-        font-size: var(--liquid-glass-text-caption);
-        line-height: var(--liquid-glass-leading-caption);
         text-wrap: pretty;
     }
     html[data-theme='liquid-glass'] .chat-empty-state[data-layout='cards'] .chat-empty-action-chevron {
         display: block;
         flex: 0 0 18px;
-        width: 18px;
         height: 18px;
         color: var(--md-on-surface-variant);
     }
@@ -2415,75 +1495,6 @@ html[data-theme='liquid-glass'].dark .chat-empty-hero {
         box-shadow:
             0 0 0 5px color-mix(in srgb, var(--md-outline) 45%, transparent),
             0 10px 30px rgb(0 0 0 / 0.06);
-    }
-}
-@container chat-pane (width < 340px) and (height > 420px) {
-    html[data-theme='liquid-glass'] .chat-container--empty .chat-input-wrapper {
-        padding-inline: 12px !important;
-    }
-    html[data-theme='liquid-glass'] .chat-empty-state[data-layout='cards'] .chat-empty-actions {
-        padding: 8px;
-    }
-    html[data-theme='liquid-glass'] .chat-empty-state[data-layout='cards'] .chat-empty-action {
-        gap: 10px;
-    }
-    @layer utilities {
-        html[data-theme='liquid-glass'] .chat-empty-state[data-layout='cards'] .chat-empty-action {
-            padding-inline: 10px 12px !important;
-        }
-    }
-    html[data-theme='liquid-glass'] .chat-empty-state[data-layout='cards'] .chat-empty-action-icon {
-        flex-basis: 36px;
-        height: 36px;
-    }
-}
-@container chat-pane (width < 900px) and (420px < height <= 600px) {
-    html[data-theme='liquid-glass'] .chat-container--empty .chat-input-wrapper {
-        gap: 10px;
-        padding-top: 8px !important;
-    }
-    html[data-theme='liquid-glass'] .chat-empty-state[data-layout='cards'] .chat-empty-hero {
-        height: clamp(72px, 18cqh, 110px);
-    }
-    html[data-theme='liquid-glass'] .chat-empty-state[data-layout='cards'] .chat-empty-actions {
-        gap: 6px;
-        padding: 8px;
-        border-radius: calc(var(--md-border-radius-large) + 8px);
-    }
-    html[data-theme='liquid-glass'] .chat-empty-state[data-layout='cards'] .chat-empty-action {
-        gap: 10px;
-    }
-    @layer utilities {
-        html[data-theme='liquid-glass'] .chat-empty-state[data-layout='cards'] .chat-empty-action {
-            min-height: 60px !important;
-            padding: 8px 14px 8px 10px !important;
-        }
-    }
-    html[data-theme='liquid-glass'] .chat-empty-state[data-layout='cards'] .chat-empty-action-icon {
-        flex-basis: 38px;
-        height: 38px;
-    }
-}
-/* Short panes keep all three actions while giving the composer room. */
-@container chat-pane (width < 900px) and (420px < height <= 500px) {
-    @layer utilities {
-        html[data-theme='liquid-glass'] .chat-empty-state[data-layout='cards'] .chat-empty-action {
-            min-height: 48px !important;
-        }
-    }
-    html[data-theme='liquid-glass'] .chat-empty-state[data-layout='cards'] .chat-empty-action-icon {
-        flex-basis: 32px;
-        height: 32px;
-    }
-    html[data-theme='liquid-glass'] .chat-empty-state[data-layout='cards'] .chat-empty-action-description {
-        display: none;
-    }
-}
-@media (max-width: 767px) and (display-mode: standalone) {
-    @container chat-pane (min-height: 421px) {
-        html[data-theme='liquid-glass'] .chat-container--empty .chat-input-wrapper {
-            padding-bottom: max(34px, env(safe-area-inset-bottom)) !important;
-        }
     }
 }
 
@@ -2501,7 +1512,6 @@ html[data-theme='liquid-glass'] :is(
 
 html[data-theme='liquid-glass'] :is(.chat-settings-heading, .slash-menu-label) {
     font-size: 0.75rem;
-    font-weight: 600;
 }
 
 /* Toolbar buttons rest flat and only fill on hover, so the row reads as one
@@ -2654,29 +1664,11 @@ html[data-theme='liquid-glass'] {
     }
 }
 
-/* Settings sections sit directly on the modal surface and are divided by a
-   hairline, so the controls inside them are the only boxes. */
-html[data-theme='liquid-glass'] .dashboard-page-frame .section-card {
-    background: transparent !important;
-    border: 0 !important;
-    border-radius: 0 !important;
-    padding: 20px 0 !important;
-}
-
 /* UCard carries `ring-0!`, a layered !important that beats an unlayered one,
    so the shadow has to be removed from inside the utilities layer too. */
-@layer utilities {
-    html[data-theme='liquid-glass'] .dashboard-page-frame .section-card {
-        box-shadow: none !important;
-    }
-}
 
 html[data-theme='liquid-glass'] .dashboard-page-frame .section-card [data-slot='body'] {
     padding: 0 !important;
-}
-
-html[data-theme='liquid-glass'] .dashboard-page-frame .section-card + .section-card {
-    border-top: var(--md-border-width) solid var(--md-border-color) !important;
 }
 
 /*
@@ -2694,15 +1686,6 @@ html[data-theme='liquid-glass'] {
         font-size: var(--liquid-glass-text-title);
         font-weight: var(--liquid-glass-weight-strong);
         line-height: var(--liquid-glass-leading-title);
-    }
-
-    .dashboard-page-eyebrow {
-        color: var(--md-on-surface-variant);
-        font-size: var(--liquid-glass-text-caption);
-        font-weight: var(--liquid-glass-weight-medium);
-        letter-spacing: normal;
-        line-height: var(--liquid-glass-leading-caption);
-        text-transform: none;
     }
 
     .dashboard-page-description {
@@ -2912,11 +1895,6 @@ html.dark[data-theme='liquid-glass'] .sb-welcome {
         content: '';
         position: absolute;
         inset: 0 auto 0 0;
-        width: 64px;
-        box-sizing: border-box;
-        background-color: var(--liquid-glass-rail-bg);
-        border-right: 1px solid
-            color-mix(in srgb, var(--md-border-color) 70%, transparent);
     }
 
     /* z-index: flex `order` also reorders painting, which would put the
@@ -2925,7 +1903,6 @@ html.dark[data-theme='liquid-glass'] .sb-welcome {
         position: relative;
         z-index: 1;
         order: -1;
-        margin-inline: 12px;
     }
 
     html[data-theme='liquid-glass'] #top-header[data-sidebar-state='expanded'] > div {
@@ -3022,7 +1999,6 @@ html[data-theme='liquid-glass'] {
         inset 0 0 0 0.5px rgb(255 255 255 / 60%);
     --lg-hairline: 0 0 0 0.5px rgb(16 24 40 / 6%);
     --lg-lift-sm: 0 0.5px 1px rgb(16 24 40 / 5%), 0 6px 16px -6px rgb(16 24 40 / 18%);
-    --lg-lift-md: 0 16.5px 36px rgb(16 24 40 / 7%), 0 26.4px 55.9px rgb(16 24 40 / 7%);
     --lg-lift-lg: 0 28px 70px rgb(16 24 40 / 18%), 0 4px 14px rgb(16 24 40 / 6%);
     --lg-sheen: linear-gradient(135deg, rgb(255 255 255 / 95%), rgb(255 255 255 / 0%) 38%,
             rgb(255 255 255 / 0%) 62%, rgb(255 255 255 / 55%));
@@ -3058,7 +2034,6 @@ html.dark[data-theme='liquid-glass'] {
         inset 0 0 0 0.5px rgb(255 255 255 / 12%);
     --lg-hairline: 0 0 0 0.5px rgb(0 0 0 / 55%);
     --lg-lift-sm: 0 1px 2px rgb(0 0 0 / 30%), 0 6px 16px -6px rgb(0 0 0 / 50%);
-    --lg-lift-md: 0 16px 36px rgb(0 0 0 / 28%), 0 26px 56px rgb(0 0 0 / 22%);
     --lg-lift-lg: 0 28px 70px rgb(0 0 0 / 55%), 0 4px 14px rgb(0 0 0 / 25%);
     --lg-sheen: linear-gradient(135deg, rgb(255 255 255 / 34%), rgb(255 255 255 / 0%) 38%,
             rgb(255 255 255 / 0%) 62%, rgb(255 255 255 / 14%));
@@ -3066,18 +2041,6 @@ html.dark[data-theme='liquid-glass'] {
     --lg-ink-soft: rgb(255 255 255 / 7%);
     --lg-ink-softer: rgb(255 255 255 / 4%);
     --lg-dim: rgb(0 0 0 / 45%);
-}
-
-@media (prefers-reduced-transparency: reduce) {
-    html[data-theme='liquid-glass'] {
-        --lg-clear: var(--md-surface-container-low);
-        --lg-clear-hover: var(--md-surface-container);
-        --lg-card: var(--md-surface);
-        --lg-pane: var(--md-surface);
-        --lg-frost-clear: none;
-        --lg-frost-card: none;
-        --lg-frost-pane: none;
-    }
 }
 
 /* ── The atmosphere ───────────────────────────────────────────────────────
@@ -3118,12 +2081,8 @@ html[data-theme='liquid-glass'] .document-editor-root .editor-topbar {
     html[data-theme='liquid-glass'] #sidebar :is(#top-header[data-sidebar-state='collapsed'], #nav-collapsed-container) {
         border-right: 0 !important;
     }
-    html[data-theme='liquid-glass'] #top-header[data-sidebar-state='collapsed'] {
-        width: 56px !important;
-    }
     html[data-theme='liquid-glass'] #top-header[data-sidebar-state='expanded']::before {
         width: 56px;
-        background: transparent;
         border-right: 0.5px solid var(--lg-ink-soft);
     }
     html[data-theme='liquid-glass'] #top-header[data-sidebar-state='expanded'] #header-content {
@@ -3144,19 +2103,13 @@ html[data-theme='liquid-glass'] .workspace-chrome {
     --or3-tab-bg: transparent;
     --or3-tab-border: transparent;
     --or3-tab-bg-hover: var(--lg-clear);
-    --or3-tab-bg-active: var(--lg-clear-hover);
     --or3-tab-border-active: transparent;
     --or3-tab-radius: 999px;
-    background: transparent !important;
     border-bottom: 0 !important;
     -webkit-backdrop-filter: none;
-    backdrop-filter: none;
 }
 html[data-theme='liquid-glass'] .workspace-tab-wrap.is-active {
     border-radius: 999px;
-    box-shadow: var(--lg-rim), var(--lg-hairline), var(--lg-lift-sm);
-    -webkit-backdrop-filter: var(--lg-frost-clear);
-    backdrop-filter: var(--lg-frost-clear);
 }
 
 /* ── Clear glass: controls ─────────────────────────────────────────────── */
@@ -3252,16 +2205,11 @@ html[data-theme='liquid-glass'] :is(.chat-input-attachment-btn > button, .chat-i
 /* The send button: tinted glass in the accent, lit from above. */
 html[data-theme='liquid-glass'] .chat-input-send-btn:not(:disabled, [aria-disabled='true']),
 html[data-theme='liquid-glass'] :is(.welcome-card-connect, .sb-welcome-primary) {
-    color: #fff !important;
     background: linear-gradient(180deg, color-mix(in srgb, var(--md-primary) 82%, #fff) 0%, var(--md-primary) 55%,
             color-mix(in srgb, var(--md-primary) 85%, #000) 100%) !important;
     box-shadow: inset 0 1px 0 rgb(255 255 255 / 45%), inset 0 -1px 1px rgb(0 0 0 / 12%),
         0 0 0 0.5px color-mix(in srgb, var(--md-primary) 70%, #000), 0 4px 12px -4px
             color-mix(in srgb, var(--md-primary) 65%, transparent) !important;
-}
-html.dark[data-theme='liquid-glass'] .chat-input-send-btn:not(:disabled, [aria-disabled='true']),
-html.dark[data-theme='liquid-glass'] :is(.welcome-card-connect, .sb-welcome-primary) {
-    color: #fff !important;
 }
 html[data-theme='liquid-glass'] :is(.welcome-card-connect, .sb-welcome-primary) {
     border-radius: 999px !important;
@@ -3274,7 +2222,6 @@ html[data-theme='liquid-glass'] .ai-composer-fade {
 /* Scroll to bottom: a small capsule of clear glass. */
 html[data-theme='liquid-glass'] .chat-scroll-to-bottom {
     border-radius: 999px !important;
-    color: var(--md-on-surface) !important;
 }
 
 /* Message actions: plain icons that light up as clear glass. */
@@ -3298,7 +2245,6 @@ html[data-theme='liquid-glass'] :is(.chat-empty-action, .section-card, .welcome-
     position: relative;
     background-color: var(--lg-card) !important;
     border: 0 !important;
-    box-shadow: var(--lg-rim), var(--lg-hairline), var(--lg-lift-md) !important;
     -webkit-backdrop-filter: var(--lg-frost-card);
     backdrop-filter: var(--lg-lens,) var(--lg-frost-card);
 }
@@ -3315,23 +2261,13 @@ html[data-theme='liquid-glass'] .chat-empty-state .chat-empty-action {
         background-color: color-mix(in srgb, var(--lg-card) 85%, #fff 15%) !important;
     }
 }
-html[data-theme='liquid-glass'] .chat-empty-action-description {
-    color: var(--md-on-surface-variant);
-}
-html[data-theme='liquid-glass'] .section-card {
-    border-radius: 22px !important;
-    padding: clamp(14px, 2vw, 24px);
-}
 html[data-theme='liquid-glass'] .chat-empty-state[data-layout='cards'] .chat-empty-hero {
-    object-fit: contain;
     filter: drop-shadow(0 24px 40px rgb(40 90 170 / 18%));
-    mix-blend-mode: normal;
     scale: 0.8;
 }
 html[data-theme='liquid-glass']:not(.dark) [data-empty-chat-action='start-project'] .chat-empty-action-icon {
     color: #89652e;
 }
-
 
 /* ── Pane glass: what opens over the page ──────────────────────────────── */
 html[data-theme='liquid-glass'] :is([role='dialog'].fixed, [data-reka-popper-content-wrapper] > [role='dialog'],
@@ -3370,16 +2306,13 @@ html[data-theme='liquid-glass'] .welcome-card-copy { font-size: 16px; margin-blo
 html[data-theme='liquid-glass'] .welcome-card-brand-logo { width: 52px; height: 52px; }
 html[data-theme='liquid-glass'] .welcome-card-connect { min-height: 48px; }
 html[data-theme='liquid-glass'] .welcome-card-provider {
-    padding: 14px;
     gap: 12px;
     border-radius: 20px !important;
     box-shadow: var(--lg-rim), var(--lg-hairline) !important;
 }
-html[data-theme='liquid-glass'] .welcome-card-provider-logo { width: 44px; height: 44px; border-radius: 12px; }
 
 /* Dialog interiors are glass too: headers and the dashboard's own panels go clear. */
 html[data-theme='liquid-glass'] [role='dialog'].fixed :is([data-slot='header'], [data-slot='body'], [data-slot='footer']) {
-    background: transparent !important;
     border-color: transparent !important;
 }
 html[data-theme='liquid-glass'] #dashboard-shell #dashboard-sidebar {
@@ -3388,11 +2321,8 @@ html[data-theme='liquid-glass'] #dashboard-shell #dashboard-sidebar {
 }
 /* A list group is a label over one glass card, not a card holding a card. */
 html[data-theme='liquid-glass'] #dashboard-shell .dashboard-list-group {
-    background: transparent !important;
     border: 0 !important;
-    box-shadow: none !important;
     -webkit-backdrop-filter: none !important;
-    backdrop-filter: none !important;
 }
 html[data-theme='liquid-glass'] #dashboard-shell .dashboard-list-heading {
     padding: 0 6px 8px !important;
@@ -3400,7 +2330,6 @@ html[data-theme='liquid-glass'] #dashboard-shell .dashboard-list-heading {
 html[data-theme='liquid-glass'] #dashboard-shell .dashboard-list {
     background: var(--lg-card) !important;
     border: 0 !important;
-    border-radius: 22px !important;
     box-shadow: var(--lg-rim), var(--lg-hairline) !important;
 }
 
@@ -3434,14 +2363,10 @@ html[data-theme='liquid-glass'] :is(.fixed.inset-0[data-state]:not([role='dialog
 
 /* The document toolbar floats as one capsule of clear glass; its groups are plain. */
 html[data-theme='liquid-glass'] .document-editor-root .document-editor-toolbar {
-    position: relative;
-    margin: 6px 12px 0;
     border: 0 !important;
     border-radius: 999px;
     background: var(--lg-clear) !important;
     box-shadow: var(--lg-rim), var(--lg-hairline), var(--lg-lift-sm) !important;
-    -webkit-backdrop-filter: var(--lg-frost-card);
-    backdrop-filter: var(--lg-frost-card);
 }
 html[data-theme='liquid-glass'] .document-editor-root .document-editor-toolbar::after {
     content: '';
@@ -3457,7 +2382,6 @@ html[data-theme='liquid-glass'] .document-editor-root .document-editor-toolbar::
 html[data-theme='liquid-glass'] .document-editor-toolbar :is(.toolbar-trailing, .toolbar-primary-rail) {
     background: transparent !important;
     border: 0 !important;
-    box-shadow: none !important;
 }
 html[data-theme='liquid-glass'] .document-editor-toolbar button {
     border-radius: 999px !important;
@@ -3470,7 +2394,6 @@ html[data-theme='liquid-glass'] .document-editor-toolbar button:not(:disabled):h
 html[data-theme='liquid-glass'] .document-editor-toolbar .toolbar-primary-rail > button:first-child {
     background: var(--lg-ink-softer) !important;
     border-color: transparent !important;
-    box-shadow: none;
     padding-inline: 14px 10px !important;
 }
 html[data-theme='liquid-glass'] .document-editor-toolbar .document-toolbar-button:not(:disabled, [aria-disabled='true'], [aria-pressed='true'], .active) {
@@ -3492,9 +2415,6 @@ html[data-theme='liquid-glass'] #sidebar :is(.unified-sb-item[aria-current='page
     .unified-sb-item[data-active='true'], .rail-item > button[aria-current='page'], .rail-item > button.active) {
     background: var(--lg-clear-hover) !important;
     box-shadow: var(--lg-rim), var(--lg-hairline), 0 2px 6px -2px rgb(16 24 40 / 14%) !important;
-}
-html[data-theme='liquid-glass'] #sidebar .rail-item > button {
-    border-radius: 14px !important;
 }
 html[data-theme='liquid-glass'] #sidebar .unified-sb-item {
     border-radius: 12px !important;
@@ -3571,8 +2491,6 @@ html[data-theme='liquid-glass'] button[role='switch']:active [data-slot='thumb']
 html[data-theme='liquid-glass'][data-motion-resolved='reduced'] :is(button, a):is(:hover, :active) {
     scale: none !important;
 }
-
-/* ── Odds and ends kept from the previous pass ──────────────────────────── */
 html[data-theme='liquid-glass'] .chat-input-attachment-image {
     object-fit: contain;
     background: var(--md-surface-container-low);
@@ -3616,13 +2534,11 @@ html[data-theme='liquid-glass'] .chat-message-list .or3-prose li::marker {
         background: transparent !important;
         /* Glyph-wide, so labels line up with the list rows below. */
         width: 16px !important;
-        height: 24px !important;
     }
     html[data-theme='liquid-glass'] #sidebar .page-link-icon-container > .iconify {
         width: 16px !important;
         height: 16px !important;
     }
-    html[data-theme='liquid-glass'] #sidebar .page-link-accent-docs .page-link-icon-container { color: var(--md-success) !important; }
     html[data-theme='liquid-glass'] #sidebar .page-link-accent-projects .page-link-icon-container { color: var(--md-tertiary) !important; }
     html[data-theme='liquid-glass'] #sidebar .page-link-btn {
         border-radius: 12px !important;
@@ -3653,13 +2569,11 @@ html[data-theme='liquid-glass'] #sidebar :is(#sidebar-content-collapsed, #nav-co
 /* Settings sections are glass cards on the dashboard pane: rounded, padded, no frost of their own. */
 html[data-theme='liquid-glass'] .dashboard-page-frame .section-card {
     background: var(--lg-card) !important;
-    border-radius: 22px !important;
     padding: 20px 22px !important;
     -webkit-backdrop-filter: none !important;
     backdrop-filter: none !important;
 }
 html[data-theme='liquid-glass'] .dashboard-page-frame .section-card + .section-card {
-    border-top: 0 !important;
     margin-top: 12px;
 }
 @layer utilities {
@@ -3750,8 +2664,6 @@ html[data-theme='liquid-glass'] #dashboard-shell :is(input:not([type='checkbox']
 html[data-theme='liquid-glass'] :is(.cm-editor-user, .cm-editor-assistant) .message-editor-container {
     outline: none !important;
 }
-
-/* ── Polish round 1 ── */
 /* Task lists: the checkbox is the marker, so no bullet beside it. */
 html[data-theme='liquid-glass'] .or3-prose .contains-task-list {
     list-style: none;
@@ -3763,10 +2675,6 @@ html[data-theme='liquid-glass'] .or3-prose .task-list-item > input[type='checkbo
     accent-color: var(--md-primary);
 }
 /* A disabled send button is a quiet well, not a faded blue one. */
-/* Palette: the selection is a fill alone; hover is quieter than selection. */
-html[data-theme='liquid-glass'] .or3-palette-option[aria-selected='true'] {
-    border-left-color: transparent;
-}
 html[data-theme='liquid-glass'] .or3-palette-option:not([aria-selected='true']):hover {
     background: var(--lg-ink-softer);
 }
@@ -3786,18 +2694,10 @@ html[data-theme='liquid-glass'] :is(.theme-studio-tab.active, .theme-mode-option
 /* Switch thumbs stay white, as on iOS. */
 html.dark[data-theme='liquid-glass'] button[role='switch'] > span {
     background: #fff !important;
-    box-shadow: 0 1px 3px rgb(0 0 0 / 35%), 0 0 0 0.5px rgb(0 0 0 / 10%);
-}
-/* Rename and other small dialogs: a lighter close disc. */
-html[data-theme='liquid-glass'] [role='dialog'].fixed [data-slot='header'] [data-slot='close'] {
-    width: 30px;
-    height: 30px;
 }
 html.dark[data-theme='liquid-glass'] .document-editor-toolbar .document-toolbar-button:not(:disabled, [aria-disabled='true'], [aria-pressed='true'], .active) {
     color: rgb(255 255 255 / 72%);
 }
-
-/* ── Polish round 2 ── */
 /* Tables: row hairlines only, header set apart by tone. */
 html[data-theme='liquid-glass'] .or3-prose :is(table, th, td) {
     border-inline: 0 !important;
@@ -3850,8 +2750,6 @@ html.dark[data-theme='liquid-glass'] .background-toggle-thumb {
 html.dark[data-theme='liquid-glass'] .background-toggle input:not(:checked) + .background-toggle-track {
     background: rgb(255 255 255 / 16%) !important;
 }
-
-/* ── Polish round 3 ── */
 /* Disabled send well. Layered: Nuxt UI's disabled opacity is a layered !important. */
 @layer utilities {
 html[data-theme='liquid-glass'] :is(.chat-input-send-btn, .document-ai-composer .send-button):is(:disabled, [aria-disabled='true']) {
@@ -3864,7 +2762,6 @@ html.dark[data-theme='liquid-glass'] :is(.chat-input-send-btn, .document-ai-comp
     background: rgb(255 255 255 / 8%) !important;
     color: rgb(255 255 255 / 38%) !important;
     box-shadow: var(--lg-rim) !important;
-    opacity: 1 !important;
 }
 }
 /* The first line number's glyph rose above the clipping pre. */
@@ -3929,7 +2826,6 @@ html[data-theme='liquid-glass'] #sidebar .sb-group-header-action {
         border: 0 !important;
         background: var(--lg-clear) !important;
         box-shadow: var(--lg-rim), var(--lg-hairline) !important;
-        padding-inline: 14px !important;
     }
     html[data-theme='liquid-glass'] #dashboard-shell [aria-labelledby='saved-themes-heading'] > .flex > button:hover {
         background: var(--lg-clear-hover) !important;
@@ -3943,7 +2839,6 @@ html[data-theme='liquid-glass'] #dashboard-shell .dashboard-list {
     padding: 6px;
 }
 html[data-theme='liquid-glass'] #dashboard-shell .dashboard-list-row {
-    --dashboard-row-inset: 12px;
     padding-inline: 12px;
     border-radius: 16px;
     transition: background-color 0.18s ease;
@@ -3985,16 +2880,6 @@ html[data-theme='liquid-glass'] .document-editor-root .document-editor-toolbar {
 html[data-theme='liquid-glass'] .document-editor-root .document-editor-toolbar.editor-toolbar--with-inspector {
     --lg-inspector: 332px; /* 320px pane + its 12px outer margin */
 }
-@container (min-width: 720px) and (max-width: 1119px) {
-    html[data-theme='liquid-glass'] .document-editor-root .document-editor-toolbar.editor-toolbar--with-inspector {
-        --lg-inspector: 312px;
-    }
-}
-@container (max-width: 719px) {
-    html[data-theme='liquid-glass'] .document-editor-root .document-editor-toolbar.editor-toolbar--with-inspector {
-        --lg-inspector: 0px;
-    }
-}
 
 /* ── Document inspector: a floating glass pane, like the sidebar ── */
 @container (min-width: 720px) {
@@ -4009,7 +2894,6 @@ html[data-theme='liquid-glass'] .document-editor-root .document-editor-toolbar.e
         background: var(--lg-pane) !important;
         -webkit-backdrop-filter: var(--lg-frost-pane);
         backdrop-filter: var(--lg-frost-pane);
-        box-shadow: var(--lg-rim), var(--lg-hairline), var(--lg-lift-md);
     }
 }
 html[data-theme='liquid-glass'] .document-inspector > header {
@@ -4033,7 +2917,6 @@ html.dark[data-theme='liquid-glass'] .document-inspector .inspector-tabs [role='
     background: rgb(255 255 255 / 14%) !important;
 }
 html[data-theme='liquid-glass'] .document-inspector .inspector-tabs [role='tab'] {
-    position: relative;
     z-index: 1;
     border-radius: 999px;
     padding: 5px 10px;
@@ -4055,11 +2938,6 @@ html[data-theme='liquid-glass'] .document-inspector .empty-panel > span:first-ch
     color: var(--md-primary);
     border-radius: 12px;
 }
-html[data-theme='liquid-glass'] .document-inspector .empty-panel > span:first-child .iconify {
-    color: var(--md-primary) !important;
-}
-
-/* ── Contrast fixes ── */
 /* Inside the glass toolbar, hover is a tint: white glass on white glass vanished. */
 html[data-theme='liquid-glass'] .document-editor-toolbar :is(.document-toolbar-button, .toolbar-primary-rail > button:first-child):not(:disabled, [aria-disabled='true']):hover {
     background: var(--lg-ink-soft) !important;
@@ -4116,16 +2994,6 @@ html[data-theme='liquid-glass'] .workspace-tab-wrap .workspace-tab {
    a faint fill say "on screen" without the active tab's frost and lift. */
 html[data-theme='liquid-glass'] .workspace-tab-wrap.is-visible:not(.is-active) {
     border-radius: 999px;
-    box-shadow: var(--lg-rim), var(--lg-hairline) !important;
-    -webkit-backdrop-filter: blur(2px) saturate(140%);
-    backdrop-filter: blur(2px) saturate(140%);
-}
-html[data-theme='liquid-glass'] .workspace-tab-wrap.is-visible:not(.is-active) .workspace-tab {
-    background: transparent !important;
-    box-shadow: none !important;
-}
-html.dark[data-theme='liquid-glass'] .workspace-tab-wrap.is-visible:not(.is-active) .workspace-tab {
-    background: transparent !important;
 }
 html[data-theme='liquid-glass'] .workspace-tab-wrap.is-visible:not(.is-active):hover .workspace-tab {
     background: rgb(255 255 255 / 30%) !important;
@@ -4196,15 +3064,8 @@ html[data-theme='liquid-glass'] .liquid-glass2-chat-dropper.chat-input-main--mul
    the line instead (phones keep the float and the drawn caret in ChatInput.vue,
    which avoid an iOS WebKit baseline bug). */
 @media (min-width: 768px) and (pointer: fine) {
-    html[data-theme='liquid-glass'] .liquid-glass2-chat-dropper .ProseMirror p.is-editor-empty:first-child {
-        position: relative;
-    }
     html[data-theme='liquid-glass'] .liquid-glass2-chat-dropper .ProseMirror p.is-editor-empty:first-child::before {
         position: absolute;
-        inset-inline-start: 0;
-        inset-block-start: 0;
-        float: none;
         margin: 0;
-        pointer-events: none;
     }
 }
