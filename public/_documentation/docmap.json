@@ -676,6 +676,14 @@
                     "summary": "Publish signup pages, share model selections and workspace configuration, and resume template setup or replace a deleted unfinished workspace."
                 },
                 {
+                    "name": "workspace-chat-home.md",
+                    "path": "/cloud/workspace-chat-home",
+                    "title": "Workspace start screen",
+                    "category": "Workspaces",
+                    "order": 2,
+                    "summary": "Arrange the shared start screen, publish workspace artwork and widgets, and manage private drafts and saved revisions."
+                },
+                {
                     "name": "provider-sqlite.md",
                     "path": "/cloud/provider-sqlite",
                     "title": "SQLite",
@@ -963,7 +971,7 @@
                     "category": "Reference",
                     "categoryOrder": 3,
                     "order": 0,
-                    "summary": "Package manifest fields, post-load offline support, library categories, app icons, policy and setup descriptors, and server routes."
+                    "summary": "Package manifest fields, chat home widgets, post-load offline support, library categories, app icons, policy and setup descriptors, and server routes."
                 },
                 {
                     "name": "plugin-sdk.md",

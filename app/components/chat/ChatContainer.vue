@@ -5,7 +5,8 @@
         :class="[
             'chat-container-root flex w-full flex-1 h-full min-h-0 flex-col overflow-hidden relative [container:chat-pane/size]',
             containerProps?.class ?? '',
-            { 'chat-container--empty': Boolean(emptyAppearance) },
+            { 'chat-container--empty': Boolean(themeEmptyAppearance) },
+            { 'chat-container--workspace-home': Boolean(activeWorkspaceHome) },
             { 'chat-container--rebinding': paneRebinding },
         ]"
         :aria-busy="paneRebinding || undefined"
@@ -15,13 +16,13 @@
         <!-- Or3Scroll is now the scroll container -->
         <!-- Virtualized messages (Req 3.1) -->
         <!-- Or3Scroll is now the scroll container -->
-        <ChatEmptyStateColorMedia v-if="emptyAppearance?.background" :key="emptyMediaKey"
+        <ChatEmptyStateColorMedia v-if="themeEmptyAppearance?.background" :key="emptyMediaKey"
             class="chat-empty-background"
-            :fallback="{ background: emptyAppearance.background, src: emptyAppearance.background.image }"
+            :fallback="{ background: themeEmptyAppearance.background, src: themeEmptyAppearance.background.image }"
             :light="emptyMediaVariants.light?.background && { background: emptyMediaVariants.light.background, src: emptyMediaVariants.light.background.image }"
             :dark="emptyMediaVariants.dark?.background && { background: emptyMediaVariants.dark.background, src: emptyMediaVariants.dark.background.image }" />
         <Or3Scroll
-            v-if="!emptyAppearance && mounted && (!messageRendererLoad || readyMessageRenderer || visibleSubmission)"
+            v-if="!themeEmptyAppearance && !activeWorkspaceHome && mounted && (!messageRendererLoad || readyMessageRenderer || visibleSubmission)"
             ref="scroller"
             :items="scrollItems"
             :item-key="messageKey"
@@ -94,7 +95,7 @@
         <!-- Bottom-anchored like the real list, so messages replace the
              placeholder in place instead of dropping in from the top. -->
         <div
-            v-else-if="!emptyAppearance"
+            v-else-if="!themeEmptyAppearance && !activeWorkspaceHome"
             class="or3-loading-delay chat-message-list flex-1 min-h-0 px-4 pt-7 flex flex-col justify-end"
             :style="{ ...scrollParentStyle, paddingBottom: `${bottomPad}px` }"
             aria-hidden="true"
@@ -104,6 +105,43 @@
                 <div class="h-24 w-5/6 bg-[var(--md-surface-variant)]" />
             </div>
         </div>
+
+        <WorkspaceChatHomeBackdrop
+            v-if="activeWorkspaceHome && (activeWorkspaceHome.rows.length || activeWorkspaceHome.backdrop)"
+            :backdrop="activeWorkspaceHome.backdrop"
+            :appearance="emptyAppearance"
+            :media-variants="emptyMediaVariants"
+            :mode="emptyMode"
+        />
+        <Transition :name="visibleSubmission ? 'workspace-home-dismiss' : undefined" @before-leave="deactivateWorkspaceHome">
+            <div
+                v-if="activeWorkspaceHome?.rows.length"
+                :key="activeWorkspaceHomeId"
+                class="workspace-chat-home-scroll"
+                :style="{ '--workspace-home-bottom': effectiveInputHeight + 'px' }"
+            >
+                <WorkspaceChatHome
+                    :layout="activeWorkspaceHome"
+                    :appearance="emptyAppearance"
+                    :media-variants="emptyMediaVariants"
+                    :available-actions="availableEmptyActionIds"
+                    :owner="authSessionState?.session?.role === 'owner'"
+                    @action="onEmptyChatAction"
+                />
+            </div>
+        </Transition>
+        <UButton
+            v-if="canCustomizeWorkspaceHome && emptyChatEligible && viewActive"
+            class="workspace-chat-home-customize"
+            color="neutral" variant="outline" size="xs"
+            @click="openWorkspaceHomeEditor"
+        >
+            Customize start screen
+        </UButton>
+        <WorkspaceChatHomeEditor
+            v-if="canCustomizeWorkspaceHome && viewActive && workspaceHomeEditorVisited"
+            v-model:open="workspaceHomeEditorOpen"
+        />
 
         <!-- First-run welcome: true modal layer above mobile input (z-40) -->
         <Teleport to="body">
@@ -129,9 +167,9 @@
             <!-- Keep a real parent around the async theme component while history
                  replaces the empty state. Its pending Suspense placeholder must
                  not become an anchor in the chat's outer render block. -->
-            <div v-if="emptyAppearance" class="contents">
+            <div v-if="themeEmptyAppearance" class="contents">
                 <component :is="emptyStateComponent"
-                    :key="emptyMediaKey" v-bind="emptyStateMediaProps" :appearance="emptyAppearance" :actions="emptyActions" @action="onEmptyChatAction" />
+                    :key="emptyMediaKey" v-bind="emptyStateMediaProps" :appearance="themeEmptyAppearance" :actions="emptyActions" @action="onEmptyChatAction" />
             </div>
             <div
                 v-bind="innerInputContainerProps"
@@ -220,6 +258,7 @@ import { pluginOk, pluginError } from '@or3/plugin-sdk';
 // Reqs: 3.1,3.2,3.3,3.4,3.5,3.6,3.10,3.11
 import {
     shallowRef,
+    defineAsyncComponent,
     shallowReactive,
     computed,
     watch,
@@ -257,7 +296,10 @@ import ChatEmptyState from '~/components/chat/ChatEmptyState.vue';
 import { useCachedViewActivity } from '~/composables/core/useCachedViewActivity';
 import ChatMessageHost from '~/components/chat/ChatMessageHost.vue';
 import ChatEmptyStateColorMedia from './ChatEmptyStateColorMedia.vue';
-import { resolveChatEmptyState, type EmptyChatActionId } from '~/theme/_shared/chat-empty-state';
+import WorkspaceChatHome from './home/WorkspaceChatHome.vue';
+import WorkspaceChatHomeBackdrop from './home/WorkspaceChatHomeBackdrop.vue';
+import { useWorkspaceChatHomeTheme } from '~/composables/chat/useWorkspaceChatHomeTheme';
+import type { EmptyChatActionId } from '~/theme/_shared/chat-empty-state';
 import { useEmptyChatActionHost } from '~/composables/chat/useEmptyChatActions';
 import { useSignInGate } from '~/composables/auth/useSignInGate';
 import { focusPaneInput } from '~/composables/chat/useChatInputBridge';
@@ -1266,7 +1308,7 @@ async function restoreViewState(saved?: ReturnType<typeof captureViewState>) {
     if (!saved?.scroll || keptViewRestored) return;
     const revision = scrollRestoreRevision;
     await nextTick();
-    if (revision !== scrollRestoreRevision || keptViewRestored || emptyAppearance.value) return;
+    if (revision !== scrollRestoreRevision || keptViewRestored || themeEmptyAppearance.value || activeWorkspaceHome.value) return;
     if (!scroller.value) {
         await new Promise<void>((resolve) => {
             const stop = watch(scroller, (mountedScroller) => {
@@ -1865,16 +1907,54 @@ const mounted = ref(false);
 const emptyInitialMode = useState('chat-empty-initial-mode', () => emptyTheme.current.value);
 const emptyMode = computed(() => mounted.value ? emptyTheme.current.value : emptyInitialMode.value);
 onMounted(() => { mounted.value = true; });
-const emptyAppearance = computed(() => {
-    if (props.threadId || currentThreadId.value || allMessages.value.length || inputLoading.value || streamingActive.value || compaction.active.value) return null;
-    void emptyTheme.resolversVersion.value;
-    return resolveChatEmptyState(emptyTheme.getTheme(emptyTheme.activeTheme.value)?.chatEmptyState, emptyMode.value);
+const { appearance: emptyAppearance, mediaVariants: emptyMediaVariants } = useWorkspaceChatHomeTheme(emptyMode);
+const emptyChatEligible = computed(() =>
+    !props.threadId && !currentThreadId.value && !allMessages.value.length
+    && !inputLoading.value && !streamingActive.value && !compaction.active.value,
+);
+const workspaceHomeSessionReady = computed(() => {
+    void delegatedWorkspaceGeneration.value;
+    const session = authSessionState.value?.session;
+    return runtimeConfig.public.ssrAuthEnabled !== true
+        || authSessionState.value !== null && (
+            !session?.authenticated || !import.meta.client
+            || session.workspace?.id === getActiveWorkspaceId()
+        );
 });
-const emptyMediaVariants = computed(() => {
-    void emptyTheme.resolversVersion.value;
-    const definition = emptyTheme.getTheme(emptyTheme.activeTheme.value)?.chatEmptyState;
-    return { light: resolveChatEmptyState(definition, 'light'), dark: resolveChatEmptyState(definition, 'dark') };
+const workspaceHome = computed(() => workspaceHomeSessionReady.value ? authSessionState.value?.workspaceHome : undefined);
+const activeWorkspaceHome = computed(() =>
+    emptyChatEligible.value && viewActive.value ? workspaceHome.value?.layout : null,
+);
+const activeWorkspaceHomeId = computed(() => authSessionState.value?.session?.workspace?.id);
+const themeEmptyAppearance = computed(() =>
+    emptyChatEligible.value && workspaceHomeSessionReady.value && !activeWorkspaceHome.value
+        ? emptyAppearance.value : null,
+);
+const canCustomizeWorkspaceHome = computed(() => workspaceHome.value?.canEdit === true
+    || (workspaceHome.value?.readFailed === true && authSessionState.value?.session?.role === 'owner'));
+const WorkspaceChatHomeEditor = defineAsyncComponent(() => import('./home/WorkspaceChatHomeEditor.vue'));
+const workspaceHomeEditorOpen = ref(false);
+const workspaceHomeEditorVisited = ref(false);
+let workspaceHomeOpener: HTMLElement | null = null;
+function openWorkspaceHomeEditor(event: MouseEvent) {
+    workspaceHomeOpener = event.currentTarget as HTMLElement;
+    workspaceHomeEditorVisited.value = true;
+    workspaceHomeEditorOpen.value = true;
+}
+watch([activeWorkspaceHomeId, canCustomizeWorkspaceHome, viewActive], () => {
+    workspaceHomeOpener = null;
+    workspaceHomeEditorOpen.value = false;
+    workspaceHomeEditorVisited.value = false;
 });
+watch(workspaceHomeEditorOpen, async (open) => {
+    if (open) return;
+    await nextTick();
+    if (workspaceHomeOpener?.isConnected) workspaceHomeOpener.focus();
+    workspaceHomeOpener = null;
+});
+function deactivateWorkspaceHome(element: Element) {
+    if (element instanceof HTMLElement) element.inert = true;
+}
 // The core empty state ships in this chunk: loading it separately mounted it
 // after the composer and pushed the composer down on every new chat.
 const emptyStateIsCore = computed(() => {
@@ -1897,16 +1977,20 @@ const emptyInitialActions = useState<readonly EmptyChatActionId[]>(
     'chat-empty-initial-actions',
     () => [...(emptyActionHost?.available.value ?? ['start-chat'])],
 );
-const emptyActions = computed(() => {
-    const available = mounted.value
-        ? emptyActionHost?.available.value : emptyInitialActions.value;
-    return emptyAppearance.value?.actions.filter(action =>
-        action.id === 'start-chat' || available?.includes(action.id)) ?? [];
+const availableEmptyActionIds = computed<readonly EmptyChatActionId[]>(() => {
+    const available = mounted.value ? emptyActionHost?.available.value : emptyInitialActions.value;
+    return available?.includes('start-chat') ? available : ['start-chat', ...(available ?? [])];
 });
+const emptyActions = computed(() => themeEmptyAppearance.value?.actions.filter(action =>
+    availableEmptyActionIds.value.includes(action.id)) ?? []);
+
 async function onEmptyChatAction(id: EmptyChatActionId) {
     // Let the pane click/focus handler select an inactive split before dispatch.
     await nextTick();
-    if (!emptyAppearance.value || !emptyActions.value.some(action => action.id === id) || !props.paneId) return;
+    if (!emptyChatEligible.value || !props.paneId) return;
+    if (activeWorkspaceHome.value
+        ? !availableEmptyActionIds.value.includes(id)
+        : !emptyActions.value.some(action => action.id === id)) return;
     if (emptySignInRequired.value || (id !== 'start-chat' && runtimeConfig.public.ssrAuthEnabled === true
         && authSessionState.value !== null && authSessionState.value.session?.authenticated !== true)) {
         promptEmptySignIn();
@@ -1999,7 +2083,7 @@ function setLastRowElement(element: Element | ComponentPublicInstance | null) {
 const visibleThreadId = computed(() => {
     if (!mounted.value || !viewActive.value || paneRebinding.value || revealRestoringScroll.value) return undefined;
     const threadId = props.threadId ?? '';
-    if ((currentThreadId.value ?? '') !== threadId || (!scroller.value && !emptyAppearance.value)) return undefined;
+    if ((currentThreadId.value ?? '') !== threadId || (!scroller.value && !themeEmptyAppearance.value && !activeWorkspaceHome.value)) return undefined;
     const lastMessage = allMessages.value.at(-1);
     if (lastMessage && !historyNavigation.value && lastRowElement.value?.dataset.msgId !== lastMessage.id) return undefined;
     return threadId;
@@ -2014,7 +2098,7 @@ defineExpose({ visibleThreadId, captureViewState, restoreViewState, scrollToMess
 .chat-container--rebinding > :not(.chat-rebinding-status) { visibility: hidden; }
 /* PageShell's pre-paint script sets this while a saved tab is about to replace
    the server-rendered blank chat, so its artwork never flashes first. */
-html[data-or3-tab-restore] .chat-container--empty > * { visibility: hidden; }
+html[data-or3-tab-restore] :is(.chat-container--empty, .chat-container--workspace-home) > * { visibility: hidden; }
 .chat-rebinding-status {
     position: absolute;
     inset: 0;
@@ -2048,6 +2132,38 @@ html[data-or3-tab-restore] .chat-container--empty > * { visibility: hidden; }
         background: var(--md-surface);
         -webkit-backdrop-filter: none;
         backdrop-filter: none;
+    }
+}
+/* The workspace home scrolls over a bottom-anchored composer shared with history. */
+.workspace-chat-home-scroll {
+    position: absolute;
+    z-index: 2;
+    inset: 0 0 calc(var(--workspace-home-bottom) + env(safe-area-inset-bottom) + 38px);
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: 52px clamp(12px, 3cqw, 28px) 20px;
+    scrollbar-gutter: stable both-edges;
+}
+.workspace-chat-home-scroll > .workspace-chat-home {
+    margin-block: max(0px, 5cqh) 0;
+}
+.workspace-chat-home-customize {
+    position: absolute;
+    z-index: 41;
+    inset: 10px 14px auto auto;
+}
+.workspace-home-dismiss-leave-active {
+    transition: opacity 120ms ease;
+    pointer-events: none;
+}
+.workspace-home-dismiss-leave-to { opacity: 0; }
+@media (prefers-reduced-motion: reduce) {
+    .workspace-home-dismiss-leave-active { transition: none; }
+}
+@container app-viewport (height < 140px) {
+    #page-container[data-keyboard-open] .workspace-chat-home-scroll,
+    #page-container[data-keyboard-open] .workspace-chat-home-customize {
+        display: none;
     }
 }
 /* Host layout must load even when a theme replaces ChatEmptyState. */

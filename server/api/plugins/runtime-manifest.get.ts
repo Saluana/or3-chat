@@ -420,6 +420,8 @@ export default defineEventHandler(
                     ),
                     grantsRevision: eligibility.grantsRevision,
                     effectiveGrants: [...eligibility.grants.approvedGrants],
+                    ...(manifest.chatHomeWidgets?.length && eligibility.grants.approvedGrants.includes('ui.pane.register')
+                        ? { chatHomeWidgets: manifest.chatHomeWidgets } : {}),
                     ...(toolCards.length ? { toolCards } : {}),
                     // A descriptor only includes dependencies that passed the same
                     // workspace/request readiness gate as the package itself.

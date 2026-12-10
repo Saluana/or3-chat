@@ -101,6 +101,7 @@ export type HostPluginEvent =
     | {
           readonly status: 'rendered';
           readonly name: 'ui.render';
+          readonly viewId?: string;
           readonly key?: string | null;
           readonly navigation?: readonly PortableUiNode[];
           readonly title: string | null;
@@ -747,6 +748,11 @@ export class WorkerIsolationRuntime {
      */
     #handlePluginEvent(event: RpcEventEnvelope): boolean {
         if (event.name === UI_RENDER_EVENT) {
+            const viewId = event.payload.viewId;
+            if (viewId !== undefined && (typeof viewId !== 'string' || !/^chat-home:[a-z0-9-]{1,80}$/.test(viewId))) {
+                this.#deliverEvent({ status: 'invalid', name: event.name, reason: 'Invalid render view ID' });
+                return true;
+            }
             const rendered = validateRenderPayload(event.payload);
             if (!rendered.ok) {
                 this.#deliverEvent({
@@ -759,6 +765,7 @@ export class WorkerIsolationRuntime {
             this.#deliverEvent({
                 status: 'rendered',
                 name: UI_RENDER_EVENT,
+                ...(viewId === undefined ? {} : { viewId }),
                 title: rendered.title,
                 nodes: rendered.nodes,
                 navigation: rendered.navigation,

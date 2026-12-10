@@ -54,6 +54,7 @@ export const STORAGE_RATE_LIMITS: Record<string, RateLimitConfig> = {
     'storage:download': { windowMs: 60_000, maxRequests: 100 },
     // Storage commit: 30 per minute per user
     'storage:commit': { windowMs: 60_000, maxRequests: 30 },
+    'workspace:home:write': { windowMs: 60_000, maxRequests: 20 },
 };
 
 /**

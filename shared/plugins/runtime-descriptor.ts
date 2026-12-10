@@ -1,4 +1,4 @@
-import type { PluginLibraryCategory, PluginToolCardManifestEntry } from '../../packages/plugin-sdk/src/manifest';
+import type { PluginChatHomeWidget, PluginLibraryCategory, PluginToolCardManifestEntry } from '../../packages/plugin-sdk/src/manifest';
 /** A host-computed SHA-256 identity, never a plugin-reported version or digest. */
 export type Sha256 = `sha256-${string}`;
 
@@ -102,6 +102,7 @@ export interface PackageV2PluginDescriptor extends PluginDescriptorBase {
      * browser enforces the same authority the server does.
      */
     readonly effectiveGrants: readonly string[];
+    readonly chatHomeWidgets?: readonly PluginChatHomeWidget[];
     readonly toolCards?: readonly PackageV2ToolCardDescriptor[];
     readonly artifact: PackageV2ArtifactIdentity;
 }

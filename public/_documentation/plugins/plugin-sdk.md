@@ -361,3 +361,30 @@ Storage and settings accept bounded JSON values; non-finite numbers are rejected
 See [Interactive tool cards](/documentation/plugins/tool-cards) for cards attached to tool calls, state, chat actions, embeds and browser qualification.
 
 Trusted plugins can observe approvals, persisted jobs, document reviews, project knowledge, answer selections, forks, recovery and delegation. They can also narrow the tools offered for one turn. See [workspace lifecycle hooks](/documentation/hooks/reference#workspace-lifecycle-hooks).
+
+### Chat home widget requests
+
+Declare widgets in the [package manifest](./manifest.md#chat-home-widgets).
+Handle `runtime.chat-home-widget` with `context.onRequest()`. Each request
+includes the `widgetId`, `placementId`, `viewId`, `width` (`compact` or
+`regular`), and validated `settings`. The `phase` identifies the operation.
+
+- `mount` initializes a view or updates the width and settings of an existing
+  view. Store temporary state by `viewId` and call `context.render(view, viewId)`
+  before returning. One plugin can serve multiple placements and an open pane
+  simultaneously. Use `context.render(view)` for the pane.
+- `unmount` releases temporary state for that `viewId`.
+- `action` runs on an explicit click of an action widget. Return
+  `{ openPane: true }` to ask OR3 to open the plugin's registered pane.
+
+A widget's portable `runtime.ui-event` includes its `viewId`. Route the event
+to that view before rendering again. An action named `chat-home.open-pane` or
+prefixed with `chat-home.open-pane:` opens the plugin's registered pane after
+the event succeeds. The plugin can use the suffix to select what to show in its
+pane. Existing pane events omit `viewId`.
+
+Preview mode displays the manifest tree without sending plugin requests. Keep
+per-view state in memory, clear it on unmount, and use mediated capabilities for
+workspace data.
+
+See the maintained [Workspace Calendar example](https://github.com/Saluana/or3-chat/tree/or3-cloud/examples/plugins/workspace-calendar) for two independently mounted views and a pane.

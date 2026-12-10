@@ -90,7 +90,7 @@ export interface PortableClient {
     /** Emit a host-visible named event (logs, diagnostics, progress notes). */
     emit(name: string, payload?: Readonly<Record<string, unknown>>): void;
     /** Render a host-rendered view in the plugin's surface. */
-    render(view: PortableUiView): void;
+    render(view: PortableUiView, viewId?: string): void;
     /**
      * Register a contribution in a host slot. The first portable profile
      * renders the dashboard slot; the command-palette slot is not advertised
@@ -250,8 +250,9 @@ export function createPortableClient(
         emit(name, payload) {
             emit(name, payload ?? {});
         },
-        render(view) {
+        render(view, viewId) {
             emit(PORTABLE_EVENT.render, {
+                ...(viewId === undefined ? {} : { viewId }),
                 ...(view.title === undefined ? {} : { title: view.title }),
                 nodes: view.nodes,
                 ...(view.key === undefined ? {} : {key:view.key}),

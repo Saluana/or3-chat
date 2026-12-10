@@ -108,6 +108,14 @@ export interface CreatePortablePluginOptions {
     readonly bootstrap?: PortableBootstrapPayload;
 }
 
+export interface PortableChatHomeWidgetMount {
+    readonly widgetId: string;
+    readonly placementId: string;
+    readonly viewId: string;
+    readonly width: 'compact' | 'regular';
+    readonly settings: Readonly<Record<string, string>>;
+}
+
 /**
  * The context a portable plugin receives in `setup()`. It is the standard
  * `PluginContext` plus `render`, the host-rendered view for the plugin's own
@@ -115,7 +123,8 @@ export interface CreatePortablePluginOptions {
  */
 export interface PortablePluginContext extends PluginContext {
     readonly media: PortableMediaClient;
-    render(view: PortableUiView): void;
+    /** Omit the view ID for the main pane, or use the ID of a mounted chat-home widget. */
+    render(view: PortableUiView, viewId?: string): void;
     /**
      * Answer a host→plugin request. The host uses this for user interaction with
      * a rendered view (form submit, button action), so a plugin can react and
@@ -505,11 +514,11 @@ export function createPortablePlugin<const TManifest extends PluginManifestV2>(
             onActivate(callback: () => void | Promise<void>) {
                 activations.push(callback);
             },
-            render(view: PortableUiView) {
+            render(view: PortableUiView, viewId?: string) {
                 if (!isPortableView(view)) {
                     throw new Error('render() requires a PortableUiView ({ title?, nodes })');
                 }
-                client.render(view);
+                client.render(view, viewId);
             },
             onRequest(
                 method: string,

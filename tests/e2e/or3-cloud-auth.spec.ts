@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { cp, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { randomUUID, createHash } from 'node:crypto';
 import { defaultProjectSettings, PROJECT_POST_TYPES } from '../../shared/projects/workspace';
+import type { WorkspaceHomeLayout } from '../../shared/workspace-chat-home/schema';
 
 const adminCredentials = {
     username: process.env.OR3_ADMIN_E2E_USERNAME ?? '',
@@ -147,6 +148,91 @@ test.describe('OR3 Cloud Auth Integration', () => {
 // This profile intentionally has no personal credential vault. Use the
 // workspace controls, not the OpenRouter onboarding dialog, as readiness.
 if (process.env.OR3_WORKSPACE_CLOUD_E2E === 'true') {
+    test('workspace cloud profile protects start screen publishing and artwork', async ({ browser, request }, info) => {
+        const origin = new URL(info.project.use.baseURL!).origin;
+        const headers = { origin, 'x-or3-cloud-intent': 'mutation' };
+        const adminHeaders = { ...headers, 'x-or3-admin-intent': 'admin' };
+        const contexts = await Promise.all(Array.from({ length: 4 }, () => browser.newContext({ baseURL: origin })));
+        const [owner, editor, viewer, admin] = contexts.map(context => context.request);
+        const homePath = '/api/workspaces/home';
+        const workspaceSession = async (client: typeof request) => (await client.get('/api/auth/session')).json();
+        const register = async (client: typeof request) => {
+            const password = 'DisposableWorkspaceHome!123';
+            const response = await client.post('/api/basic-auth/register', {
+                headers,
+                data: { email: `home-${randomUUID()}@example.test`, password, confirmPassword: password },
+            });
+            expect(response.ok(), await response.text()).toBe(true);
+            return (await workspaceSession(client)).session;
+        };
+        try {
+            const ownerSession = await register(owner!);
+            const workspaceId = ownerSession.workspace.id;
+            const editorSession = await register(editor!);
+            const viewerSession = await register(viewer!);
+            const adminLogin = await admin!.post('/api/admin/auth/login', { headers: adminHeaders, data: {
+                username: process.env.OR3_ADMIN_USERNAME,
+                password: process.env.OR3_ADMIN_PASSWORD,
+            } });
+            expect(adminLogin.ok(), await adminLogin.text()).toBe(true);
+
+            const assetId = randomUUID();
+            const mediaPath = `/api/workspaces/home-media/${assetId}`;
+            const image = 'R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+            const layout = { version: 1, rows: [], backdrop: { light: { assetId } } } satisfies WorkspaceHomeLayout;
+            const save = (client: typeof request, revision: number, nextLayout: WorkspaceHomeLayout | null, uploads?: { id: string; data: string }[]) =>
+                client.post(homePath, { headers, data: { workspaceId, revision, layout: nextLayout, uploads } });
+
+            expect((await workspaceSession(owner!)).workspaceHome).toMatchObject({ revision: 0, layout: null, canEdit: true });
+            expect((await save(owner!, 0, layout)).status()).toBe(400);
+            expect((await save(owner!, 0, layout, [{ id: assetId, data: 'data:image/gif;base64,SGVsbG8=' }])).status()).toBe(400);
+            expect((await owner!.get(mediaPath)).status()).toBe(404);
+            const published = await save(owner!, 0, layout, [{ id: assetId, data: `data:image/gif;base64,${image}` }]);
+            expect(published.ok(), await published.text()).toBe(true);
+            expect(await published.json()).toMatchObject({ revision: 1, layout });
+            expect((await request.get(mediaPath)).status()).toBe(401);
+            expect((await viewer!.get(mediaPath)).status()).toBe(404);
+            expect((await viewer!.get(homePath, { params: { workspaceId } })).status()).toBe(409);
+
+            for (const [client, session, role] of [[editor!, editorSession, 'editor'], [viewer!, viewerSession, 'viewer']] as const) {
+                const enrolled = await admin!.post('/api/admin/workspace/members/upsert', {
+                    headers: adminHeaders,
+                    data: { workspaceId, emailOrProviderId: session.providerUserId, provider: 'basic-auth', role },
+                });
+                expect(enrolled.ok(), await enrolled.text()).toBe(true);
+                const switched = await client.post('/api/workspaces/active', { headers, data: { id: workspaceId } });
+                expect(switched.ok(), await switched.text()).toBe(true);
+                expect(await workspaceSession(client)).toMatchObject({
+                    session: { role, workspace: { id: workspaceId } },
+                    workspaceHome: { revision: 1, layout, canEdit: false },
+                });
+                const art = await client.get(mediaPath);
+                expect(art.headers()['content-type']).toBe('image/gif');
+                expect(art.headers()['cache-control']).toContain('no-store');
+                expect(await art.body()).toEqual(Buffer.from(image, 'base64'));
+                expect((await save(client, 1, null)).status()).toBe(403);
+            }
+
+            const competing = await Promise.all([
+                save(owner!, 1, { ...layout, backdrop: { ...layout.backdrop, opacity: 0.4 } }),
+                save(owner!, 1, { ...layout, backdrop: { ...layout.backdrop, opacity: 0.8 } }),
+            ]);
+            expect(competing.map(response => response.status()).sort()).toEqual([200, 409]);
+            const reset = await save(owner!, 2, null);
+            expect(reset.ok(), await reset.text()).toBe(true);
+            expect(await reset.json()).toMatchObject({ revision: 3, layout: null });
+            expect((await save(owner!, 2, layout)).status()).toBe(409);
+            expect((await viewer!.get(mediaPath)).status()).toBe(404);
+            expect((await workspaceSession(editor!)).workspaceHome).toMatchObject({ revision: 3, layout: null });
+            await info.attach('workspace-home-revisions.json', {
+                contentType: 'application/json',
+                body: JSON.stringify({ published: 1, concurrentStatuses: [200, 409], reset: 3, memberRoles: ['editor', 'viewer'] }),
+            });
+        } finally {
+            await Promise.all(contexts.map(context => context.close()));
+        }
+    });
+
     test('workspace cloud profile curates models and copies them through a template', async ({ page }, info) => {
         test.setTimeout(90_000);
         const origin = new URL(info.project.use.baseURL!).origin;

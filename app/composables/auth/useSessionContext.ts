@@ -7,6 +7,7 @@ import { useFetch, useRuntimeConfig, useState } from 'nuxt/app';
 import type { ComputedRef, Ref } from 'vue';
 import type { SessionContext } from '~/core/hooks/hook-types';
 import type { CloudAccess } from '~~/shared/cloud/access';
+import type { WorkspaceHomeSettings } from '~~/shared/workspace-chat-home/settings';
 import { fetchClientSession, noteClientSessionRateLimit } from '~/composables/auth/client-session-request';
 import { SESSION_CHECK_TIMEOUT_MS, takeBootSession } from '~/utils/boot-session';
 import {
@@ -27,18 +28,21 @@ export type SessionPayload = {
     cloudAccess?: CloudAccess;
     deviceConnectorsAllowed?: true;
     workspaceTemplatesEnabled?: true;
+    workspaceHome?: WorkspaceHomeSettings;
 };
 type SessionRefreshOptions = {
     dedupe?: 'defer';
     revalidateOfflineWorkspace?: boolean;
     shouldCommit?: (payload: SessionPayload) => boolean | Promise<boolean>;
 };
+type WorkspaceHomeScope = { userId: string; workspaceId: string };
 
 type SessionContextState = {
     data: ComputedRef<SessionPayload | null>;
     pending: Ref<boolean>;
     error: Ref<Error | null | undefined>;
     refresh: (options?: SessionRefreshOptions) => Promise<SessionPayload | void>;
+    applyWorkspaceHome: (scope: WorkspaceHomeScope, settings: WorkspaceHomeSettings) => boolean;
 };
 
 // Every client refresh owns a monotonic generation. A later auth/workspace
@@ -87,6 +91,14 @@ export function useSessionContext(
 
     const data = computed<SessionPayload | null>(() => state.value);
     const offline = useOfflineWorkspace();
+    const applyWorkspaceHome: SessionContextState['applyWorkspaceHome'] = ({ userId, workspaceId }, settings) => {
+        const current = state.value;
+        if (!current?.appAccessAllowed || current.session?.user?.id !== userId
+            || current.session?.workspace?.id !== workspaceId
+            || settings.revision < (current.workspaceHome?.revision ?? 0)) return false;
+        state.value = { ...current, workspaceHome: settings };
+        return true;
+    };
 
     const refresh = async ({ dedupe, revalidateOfflineWorkspace, shouldCommit }: SessionRefreshOptions = {}) => {
         // Never fetch when auth is disabled (static builds, no server)
@@ -112,6 +124,7 @@ export function useSessionContext(
             error.value = null;
 
             const previousRecord = import.meta.client ? readOfflineWorkspaceRecord() : null;
+            const workspaceHomeBeforeRequest = state.value?.workspaceHome;
             const controller = new AbortController();
             let timer: ReturnType<typeof setTimeout> | undefined;
             const deadline = new Promise<never>((_resolve, reject) => {
@@ -140,7 +153,16 @@ export function useSessionContext(
                     if (ownGeneration !== latestRefreshGeneration) return;
                     if (!commit) return payload;
                     if (import.meta.client) rememberOfflineWorkspace(payload, previousRecord);
-                    state.value = payload;
+                    const current = state.value;
+                    const newerHome = current?.workspaceHome;
+                    const sameScope = payload.appAccessAllowed && current?.appAccessAllowed
+                        && payload.session?.user?.id === current.session?.user?.id
+                        && payload.session?.workspace?.id === current.session?.workspace?.id
+                        && payload.session?.role === current.session?.role;
+                    state.value = sameScope && newerHome && newerHome !== workspaceHomeBeforeRequest
+                        && newerHome.revision > (payload.workspaceHome?.revision ?? 0)
+                        ? { ...payload, workspaceHome: newerHome }
+                        : payload;
                     offline.value = null;
                     return state.value;
                 } catch (err) {
@@ -189,7 +211,7 @@ export function useSessionContext(
     if (import.meta.server) {
         // Skip server-side fetch when auth is disabled (static prerender)
         if (isAuthDisabled()) {
-            return { data, pending, error, refresh };
+            return { data, pending, error, refresh, applyWorkspaceHome };
         }
 
         const asyncData = useFetch<SessionPayload>('/api/auth/session', {
@@ -210,6 +232,7 @@ export function useSessionContext(
             pending: asyncData.pending,
             error: asyncData.error,
             refresh: asyncData.refresh,
+            applyWorkspaceHome,
         };
     }
 
@@ -228,6 +251,7 @@ export function useSessionContext(
         pending,
         error,
         refresh,
+        applyWorkspaceHome,
     };
 }
 

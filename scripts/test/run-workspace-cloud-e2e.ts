@@ -12,6 +12,9 @@ const sourceRoot = process.cwd();
 const development = process.argv.includes('--development-providers');
 const journeys = process.argv.includes('--journeys');
 const billing = process.argv.includes('--billing');
+const chatHome = process.argv.includes('--chat-home');
+
+if (billing && chatHome) throw new Error('Select either --billing or --chat-home.');
 const grepIndex = process.argv.indexOf('--grep');
 const grep = grepIndex < 0 ? null : process.argv[grepIndex + 1];
 if (grepIndex >= 0 && !grep) throw new Error('--grep requires a Playwright test pattern.');
@@ -69,6 +72,25 @@ try {
         }
         else if (name !== 'or3.providers.generated.ts') await symlink(join(sourceRoot, name), join(root, name));
     }
+    if (chatHome) {
+        // Exercise both theme branches through the real theme manifest in this disposable copy.
+        const disabled = join(root, 'app/theme/retro/theme.ts');
+        const custom = join(root, 'app/theme/cyberpunk/theme.ts');
+        const declaration = 'export default defineTheme({';
+        for (const [path, fields] of [
+            [disabled, 'chatEmptyState: false,'],
+            [custom, `chatEmptyState: {}, componentContractVersion: 1,
+                customComponents: { 'chat-empty-state': './components/E2eChatHome.vue' },`],
+        ] as const) {
+            const source = await readFile(path, 'utf8');
+            if (!source.includes(declaration)) throw new Error(`Cannot seed the chat-home theme fixture in ${path}`);
+            await writeFile(path, source.replace(declaration, `${declaration}\n    ${fields}`));
+        }
+        const components = join(root, 'app/theme/cyberpunk/components');
+        await mkdir(components, { recursive: true });
+        await writeFile(join(components, 'E2eChatHome.vue'),
+            '<template><section class="chat-empty-state" aria-label="Custom theme start screen"><h1>Custom theme welcome</h1></section></template>');
+    }
     // Wrap the copied setup step only in this disposable server to exercise a real interrupted request.
     const applyPath = join(root, 'server/workspace-templates/apply.ts');
     await cp(applyPath, join(root, 'server/workspace-templates/apply-original.ts'));
@@ -110,11 +132,39 @@ export function applyTemplate(...args: Parameters<typeof apply>) {
     }
     if (storageProvider === 's3') bucket = await prepareS3TestBucket(`http://127.0.0.1:${port}`);
     await writeFile(join(root, 'profile.json'), JSON.stringify({ root, origin: `http://127.0.0.1:${port}`, syncProvider: convex ? 'convex' : 'sqlite', storageProvider, providers }));
+    let calendarArchive: string | undefined;
+    if (chatHome) {
+        const calendarSource = join(sourceRoot, 'examples/plugins/workspace-calendar');
+        const calendar = join(root, 'calendar-fixture');
+        const sdk = join(sourceRoot, 'packages/plugin-sdk');
+        const cli = join(sdk, 'bin/or3-plugin.mjs');
+        await cp(calendarSource, calendar, {
+            recursive: true,
+            filter: path => !['dist', 'node_modules', '.or3-pack'].some(name => path === join(calendarSource, name)),
+        });
+        await mkdir(join(calendar, 'node_modules/@or3'), { recursive: true });
+        await symlink(sdk, join(calendar, 'node_modules/@or3/plugin-sdk'));
+        calendarArchive = join(root, 'workspace-calendar.zip');
+        for (const args of [
+            ['bun', 'run', '--cwd', sdk, 'build'],
+            ['node', cli, 'build', calendar],
+            ['node', cli, 'pack', calendar, '--archive', calendarArchive],
+        ]) {
+            const stage = Bun.spawn(args, { cwd: sourceRoot, stdout: 'inherit', stderr: 'inherit' });
+            if (await stage.exited !== 0) throw new Error('The workspace calendar package could not be assembled.');
+        }
+    }
     const watch = process.argv.includes('--watch');
+    const testSelection = billing ? ['tests/e2e/hosted-billing.spec.ts']
+        : chatHome ? ['tests/e2e/workspace-chat-home.spec.ts', 'tests/e2e/workspace-chat-home-calendar.spec.ts']
+        : ['tests/e2e/or3-cloud-auth.spec.ts', '--grep', 'workspace cloud profile'];
     const command = process.argv.includes('--build') ? ['bun', 'run', 'build']
         : watch ? ['bun', 'run', 'dev', '--host', '127.0.0.1', '--port', String(port)]
-        : ['bunx', 'playwright', 'test', ...(billing ? ['tests/e2e/hosted-billing.spec.ts'] : ['tests/e2e/or3-cloud-auth.spec.ts', '--grep', 'workspace cloud profile']), ...(grep ? ['--grep', grep] : []), '--workers=1', '--reporter=line', '--trace=on', '--output', join(root, 'test-results')];
-    if (watch) console.log(`Disposable cloud Chrome profile: http://127.0.0.1:${port}/`);
+        : ['bunx', 'playwright', 'test', ...testSelection, ...(grep ? ['--grep', grep] : []), '--workers=1', '--reporter=line', '--trace=on', '--output', join(root, 'test-results')];
+    if (watch) {
+        console.log(`Disposable cloud Chrome profile: http://127.0.0.1:${port}/`);
+        if (calendarArchive) console.log(`Workspace calendar archive: ${calendarArchive}`);
+    }
     const child = Bun.spawn(command, {
         cwd: root, stdout: 'inherit', stderr: 'inherit', env: {
             ...process.env,
@@ -139,6 +189,12 @@ export function applyTemplate(...args: Parameters<typeof apply>) {
             OR3_STORAGE_FS_ROOT: join(root, 'storage'), OR3_STORAGE_FS_TOKEN_SECRET: crypto.randomUUID() + crypto.randomUUID(),
             OR3_PRODUCTION_JOURNEY_TEST_HARNESS: journeys ? 'true' : 'false',
             OR3_BACKGROUND_STREAMING_ENABLED: 'false', OR3_WORKSPACE_CLOUD_E2E: 'true', OR3_WORKSPACE_CLOUD_E2E_DIR: root,
+            OR3_WORKSPACE_CHAT_HOME_E2E: chatHome ? 'true' : 'false',
+            ...(calendarArchive ? {
+                OR3_WORKSPACE_CHAT_HOME_CALENDAR_ARCHIVE: calendarArchive,
+                OR3_EXTENSIONS_ROOT: join(root, 'calendar-extensions'),
+                OR3_ADMIN_JWT_SECRET: crypto.randomUUID() + crypto.randomUUID(),
+            } : {}),
             // This disposable profile does not persist personal model credentials.
             NUXT_SECRETS_PROVIDER: '',
             OR3_ADMIN_DATA_DIR: join(root, 'admin'), PW_PORT: String(port), PW_SKIP_WEB_SERVER: 'false',
@@ -160,7 +216,10 @@ export function applyTemplate(...args: Parameters<typeof apply>) {
         },
     });
     process.exitCode = await child.exited;
-    const output = join(sourceRoot, billing ? 'output/hosted-billing' : `output/workspace-assistant-files/review-fixes/cloud-${convex ? 'convex' : 'sqlite'}-${storageProvider}-${development ? 'development' : 'installed'}`);
+    const profile = `cloud-${convex ? 'convex' : 'sqlite'}-${storageProvider}-${development ? 'development' : 'installed'}`;
+    const output = join(sourceRoot, billing ? 'output/hosted-billing'
+        : chatHome ? `output/workspace-chat-home/${profile}`
+        : `output/workspace-assistant-files/review-fixes/${profile}`);
     await mkdir(output, { recursive: true });
     try { await cp(join(root, 'test-results'), join(output, 'test-results'), { recursive: true }); }
     catch (error) { if ((error as { code?: string }).code !== 'ENOENT') throw error; }

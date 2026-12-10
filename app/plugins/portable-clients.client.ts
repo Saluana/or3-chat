@@ -189,7 +189,7 @@ export default defineNuxtPlugin(async () => {
         const wanted = new Map<string, PackageV2PluginDescriptor>();
         for (const pluginId of manifest.enabledPluginIds) {
             const entry = manifest.runtime[pluginId];
-            if (!entry || entry.descriptorStatus !== 'ready') continue;
+            if (!entry?.loadAllowed || entry.descriptorStatus !== 'ready') continue;
             if (!isPortableClientDescriptor(entry.descriptor)) continue;
             wanted.set(pluginId, entry.descriptor);
         }
