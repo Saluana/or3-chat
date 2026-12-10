@@ -132,7 +132,7 @@
                 <ChatMemorySettings :state="contextState" :thread-id="threadId"
                     :compaction-state="compactionState" :blocked-reason="compactionBlockedReason"
                     @compact="emit('compact')" @cancel="emit('cancel-compaction')"
-                    @close="emit('close')" />
+                    @close="emit('close')" @expand="holdMemoryHeight" @collapsed="memoryHeight = undefined" />
             </section>
 
             <section class="chat-settings-section">
@@ -811,14 +811,20 @@ const backLabel = computed(() => {
     return 'Back to chat settings';
 });
 
+// Expanded memory details scroll inside the popover rather than growing it.
+const memoryHeight = ref<number>();
+function holdMemoryHeight() {
+    if (!props.sheet && !memoryHeight.value) memoryHeight.value = root.value?.offsetHeight;
+}
+
 // The popover keeps a fixed height while a sub-view is open so it does not
 // jump; the sheet only keeps library pages from shrinking below the main view.
 const rootStyle = computed(() => {
-    if (!lockedHeight.value) return undefined;
     if (props.sheet) {
-        return libraryPage.value ? { minHeight: `${lockedHeight.value}px` } : undefined;
+        return libraryPage.value && lockedHeight.value ? { minHeight: `${lockedHeight.value}px` } : undefined;
     }
-    return { height: `${lockedHeight.value}px` };
+    const height = lockedHeight.value ?? memoryHeight.value;
+    return height ? { height: `${height}px` } : undefined;
 });
 
 const openModelTouch = useTouchActivation(() => { void openLibraryPage('models'); });
