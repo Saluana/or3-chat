@@ -128,8 +128,8 @@ export async function reconcileBackgroundJobHistory(
       const result = await callHistoryAdapter(() => adapter.admitChatGeneration(actor, admission));
       // Older sync adapters cannot tell a replay after cleanup from an admission
       // retried before dispatch. Leave the row recoverable when the adapter upgrades.
-      if (result?.replayed && !adapter.hasSettledChatGeneration && !result.settled) return 'unchanged';
-      if (result?.settled) {
+      if (result.replayed && !adapter.hasSettledChatGeneration && !result.settled) return 'unchanged';
+      if (result.settled) {
         // The admission_pending row cannot be claimed. An interrupted cleanup
         // retries this branch without writing the existing canonical message.
         if (job.status === 'streaming') await provider.abortJob(job.id, job.userId);

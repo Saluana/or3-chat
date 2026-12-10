@@ -37,7 +37,8 @@ export default defineEventHandler(async (event) => {
         const { generationId, threadId, messageId } = query;
         if (typeof generationId === 'string' && generationId.length <= 256 && typeof threadId === 'string' &&
             threadId.length <= 256 && typeof messageId === 'string' && messageId.length <= 256) {
-            const sync = getSyncGatewayAdapter(String(useRuntimeConfig().public.sync?.provider ?? ''));
+            const publicConfig: { sync?: { provider?: string } } = useRuntimeConfig().public;
+            const sync = getSyncGatewayAdapter(String(publicConfig.sync?.provider ?? ''));
             if (await sync?.hasSettledChatGeneration?.({ userId, workspaceId }, { admissionId, generationId, threadId, messageId })) {
                 return { status: 'settled' as const, threadId, messageId, historyVersion: 1 };
             }

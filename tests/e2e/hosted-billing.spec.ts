@@ -1,4 +1,4 @@
-import { expect, test, type APIRequestContext } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Response } from '@playwright/test';
 import Database from 'better-sqlite3';
 import { createHash } from 'node:crypto';
 import { text } from 'node:stream/consumers';
@@ -713,7 +713,7 @@ test('owner-paid sharing is scoped to the active workspace and stops at expiry',
     const [owner, member, admin] = contexts.map(context => context.request);
     const headers = { origin: baseURL!, 'x-or3-cloud-intent': 'mutation' };
     const adminHeaders = { origin: baseURL!, 'x-or3-admin-intent': 'admin' };
-    const db = new Database(process.env.OR3_BILLING_SQLITE_PATH);
+    let db: Database.Database | undefined;
     try {
         async function register(api: APIRequestContext, role: string) {
             const email = `sharing-${role}-${Date.now()}@example.test`;
@@ -725,8 +725,11 @@ test('owner-paid sharing is scoped to the active workspace and stops at expiry',
         }
         const o = await register(owner!, 'owner');
         const m = await register(member!, 'member');
+        // The HTTP calls must provision both records before opening the fixture
+        // connection. Retries share the dev server but use different owners.
+        db = new Database(process.env.OR3_BILLING_SQLITE_PATH, { fileMustExist: true });
         const paidUntil = Date.now() + 86_400_000;
-        expect(db.prepare("UPDATE billing_accounts SET subscription_status = 'active', subscription_id = 'sub_owner_sharing_fixture', paid_until = ?, trial_ends_at = 0 WHERE user_id = ?").run(paidUntil, o.user.id).changes).toBe(1);
+        expect(db.prepare("UPDATE billing_accounts SET subscription_status = 'active', subscription_id = ?, paid_until = ?, trial_ends_at = 0 WHERE user_id = ?").run('sub_owner_sharing_' + o.user.id, paidUntil, o.user.id).changes).toBe(1);
         expect(db.prepare('UPDATE billing_accounts SET trial_ends_at = 0 WHERE user_id = ?').run(m.user.id).changes).toBe(1);
         const ownerBilling = await owner!.get('/api/billing/status');
         expect(ownerBilling.ok(), await ownerBilling.text()).toBe(true);
@@ -776,12 +779,31 @@ test('owner-paid sharing is scoped to the active workspace and stops at expiry',
         await editorPage.addLocatorHandler(welcome, () => welcome.click());
         await editorPage.getByRole('complementary', { name: 'Navigation' }).getByRole('button', { name: 'Files', exact: true }).click();
         const commit = editorPage.waitForResponse(response => new URL(response.url()).pathname === '/api/storage/commit');
+        const fileHash = `sha256:${createHash('sha256').update(fileBytes).digest('hex')}`;
+        // With filesystem storage, the blob commit completes before the editor has
+        // sent the new file_meta revision containing the committed locator.
+        // Wait for both durable writes, not just the initial catalog push.
+        function fileMetadataOp(response: Response) {
+            if (new URL(response.url()).pathname !== '/api/sync/push') return undefined;
+            const ops = response.request().postDataJSON()?.ops as Array<{
+                stamp: { opId: string }; tableName: string; pk: string; payload?: { storage_id?: string };
+            }> | undefined;
+            return ops?.find(op => op.tableName === 'file_meta' && op.pk === fileHash && Boolean(op.payload?.storage_id));
+        }
         const catalogPush = editorPage.waitForResponse(response =>
             new URL(response.url()).pathname === '/api/sync/push' &&
             (response.request().postData() ?? '').includes(fileName));
-        await editorPage.getByLabel('Upload files', { exact: true }).setInputFiles({ name: fileName, mimeType: 'text/plain', buffer: fileBytes });
-        expect((await commit).ok()).toBe(true);
-        expect((await catalogPush).ok()).toBe(true);
+        const syncedMetadata = editorPage.waitForResponse(response => Boolean(fileMetadataOp(response)));
+        const [commitResult, catalogResult, metadataResult] = await Promise.all([
+            commit, catalogPush, syncedMetadata,
+            editorPage.getByLabel('Upload files', { exact: true }).setInputFiles({ name: fileName, mimeType: 'text/plain', buffer: fileBytes }),
+        ]);
+        expect(commitResult.ok(), await commitResult.text()).toBe(true);
+        expect(catalogResult.ok()).toBe(true);
+        expect(metadataResult.ok()).toBe(true);
+        const metadataOp = fileMetadataOp(metadataResult);
+        expect(metadataOp?.stamp.opId).toBeTruthy();
+        expect((await metadataResult.json()).results).toContainEqual(expect.objectContaining({ opId: metadataOp?.stamp.opId, success: true, applied: true }));
         await editorPage.close();
         const makeViewer = await admin!.post('/api/admin/workspace/members/upsert', { headers: adminHeaders, data: {
             workspaceId, provider: 'basic-auth', emailOrProviderId: m.providerUserId, role: 'viewer',
@@ -817,7 +839,7 @@ test('owner-paid sharing is scoped to the active workspace and stops at expiry',
         expect(viewerPushes).toBe(0);
 
         const downloadBody = { workspace_id: workspaceId,
-            hash: `sha256:${createHash('sha256').update(fileBytes).digest('hex')}`, disposition: 'attachment', file_kind_capability: 'v1' };
+            hash: fileHash, disposition: 'attachment', file_kind_capability: 'v1' };
         const outsider = await browser.newContext({ baseURL });
         contexts.push(outsider);
         await register(outsider.request, 'outsider');
@@ -843,7 +865,7 @@ test('owner-paid sharing is scoped to the active workspace and stops at expiry',
         expect(recovery.ok()).toBe(true);
         expect(await (await owner!.get((await recovery.json()).url)).body()).toEqual(fileBytes);
     } finally {
-        db.close();
+        db?.close();
         await Promise.all(contexts.map(context => context.close()));
     }
 });

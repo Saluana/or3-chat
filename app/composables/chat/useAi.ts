@@ -1483,9 +1483,9 @@ export function useChat(
             messageId: info?.messageId ?? null,
         });
         try {
-            let stopping = false;
+            const cancellation = { pending: false };
             const aborted = await abortBackgroundJob(jobId, (state) => {
-                stopping = state === 'cancel_requested';
+                cancellation.pending = state === 'cancel_requested';
                 logBgStream('abort-background-outcome', { jobId, state });
             });
             if (aborted) {
@@ -1493,7 +1493,7 @@ export function useChat(
                 await markBackgroundStopped(request);
                 return;
             }
-            if (stopping) {
+            if (cancellation.pending) {
                 if (backgroundJobId.value === jobId && stoppingJobId !== jobId) {
                     stoppingJobId = jobId;
                     toast.add({ id: `background-stop:${jobId}`, title: 'Stopping response…', color: 'info', duration: 0 });

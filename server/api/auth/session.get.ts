@@ -52,6 +52,7 @@ export default defineEventHandler(async (event) => {
 
     // Get proxy-safe client IP
     const config = useRuntimeConfig();
+    const syncConfig = (config as { sync?: { enabled?: boolean } }).sync;
     const secrets = config.secrets as typeof config.secrets | undefined;
     const proxyConfig = normalizeProxyTrustConfig(config.security.proxy);
     
@@ -116,7 +117,7 @@ export default defineEventHandler(async (event) => {
         ...(cloudAccess ? { cloudAccess } : {}),
         ...(appAccessAllowed && await canUseDeviceConnectors(event, session) ? { deviceConnectorsAllowed: true } : {}),
         ...(secrets?.provider ? { secretStoreEnabled: true } : {}),
-        ...(appAccessAllowed && config.sync?.enabled === true && typeof sync?.readDocumentPreview === 'function'
+        ...(appAccessAllowed && syncConfig?.enabled === true && typeof sync?.readDocumentPreview === 'function'
             ? { documentPreviewCapability: 'v1' as const } : {}),
         ...(workspaceItemCapability ? { workspaceItemCapability } : {}),
         ...(explorerCapability ? { explorerCapability } : {}),

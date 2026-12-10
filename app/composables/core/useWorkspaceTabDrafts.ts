@@ -174,8 +174,11 @@ function fromPersisted(value: UntrustedPersistedDraft | null | undefined): Works
         attachments: [],
         attachmentRefs: value.attachments.filter((ref): ref is PersistedWorkspaceTabDraft['attachments'][number] => typeof ref?.hash === 'string' && Boolean(ref.hash)),
         largeTextBlocks: value.largeTextBlocks,
-        quotes: Array.isArray(value.quotes) ? value.quotes.filter(q =>
-            typeof q?.id === 'string' && typeof q.text === 'string' && typeof q.comment === 'string') : undefined,
+        quotes: Array.isArray(value.quotes) ? value.quotes.filter((quote: unknown): quote is PassageQuote =>
+            typeof quote === 'object' && quote !== null &&
+            'id' in quote && typeof quote.id === 'string' &&
+            'text' in quote && typeof quote.text === 'string' &&
+            'comment' in quote && typeof quote.comment === 'string') : undefined,
         composer: value.composer,
         updatedAt: typeof value.updatedAt === 'number' ? value.updatedAt : Date.now(),
     };

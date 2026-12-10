@@ -2,11 +2,6 @@ import { watch } from 'vue';
 import { liveQuery } from 'dexie';
 import { getDb, setActiveWorkspaceDb } from '~/db/client';
 import { clearClientWorkspaceSession, useSessionContext } from '~/composables/auth/useSessionContext';
-import { confirmClientSignedOut } from '~/composables/auth/confirmClientSignedOut';
-import { useWorkspaceManager } from '~/composables/workspace/useWorkspaceManager';
-import { clearPersistedUserApiKey } from '~/core/auth/useUserApiKey';
-import { stopWorkspacePluginsAndAwait } from '~/composables/plugins/workspace-plugin-coordinator';
-import { abortBackgroundClientToolDispatchesForWorkspace } from '~/utils/chat/useAi-internal/backgroundJobs';
 import {
     bindOfflineWorkspaceDb,
     invalidateOfflineWorkspace,
@@ -50,13 +45,31 @@ export default defineNuxtPlugin(async () => {
     };
     enterOfflineWorkspace();
     // A failed session check is not evidence that local data needs cleanup.
-    const [validated, { cleanupCursorManager }, { cleanupHookBridge }, { cleanupSubscriptionManager },
-        { logoutCleanup, clearDevicePluginSecrets, cleanupConfirmedLogout }] = await Promise.all([
+    // Only hosted sessions use these modules. Keep the auth and background job
+    // graph out of the initial plugin evaluation, but resolve it before binding
+    // the workspace or installing any of its security and cleanup watchers.
+    const [
+        validated,
+        { cleanupCursorManager },
+        { cleanupHookBridge },
+        { cleanupSubscriptionManager },
+        { logoutCleanup, clearDevicePluginSecrets, cleanupConfirmedLogout },
+        { confirmClientSignedOut },
+        { useWorkspaceManager },
+        { clearPersistedUserApiKey },
+        { stopWorkspacePluginsAndAwait },
+        { abortBackgroundClientToolDispatchesForWorkspace },
+    ] = await Promise.all([
         refresh({ dedupe: 'defer' }).catch(() => { enterOfflineWorkspace(); return undefined; }),
         import('~/core/sync/cursor-manager'),
         import('~/core/sync/hook-bridge'),
         import('~/core/sync/subscription-manager'),
         import('~/utils/logout-cleanup'),
+        import('~/composables/auth/confirmClientSignedOut'),
+        import('~/composables/workspace/useWorkspaceManager'),
+        import('~/core/auth/useUserApiKey'),
+        import('~/composables/plugins/workspace-plugin-coordinator'),
+        import('~/utils/chat/useAi-internal/backgroundJobs'),
     ]);
     const initialSession = data.value?.session;
     if (

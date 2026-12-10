@@ -79,7 +79,7 @@ export async function loadThemeIconSources(themeRoot: string): Promise<ThemeIcon
         const mapFile = join(themeRoot, dir, THEME_ICON_MAP_FILE);
         if (existsSync(mapFile)) {
             const map = await importDefault<Record<string, unknown>>(mapFile);
-            for (const icon of Object.values(map ?? {})) {
+            for (const icon of Object.values(map)) {
                 if (typeof icon === 'string') tokenIcons.push(icon);
             }
         }

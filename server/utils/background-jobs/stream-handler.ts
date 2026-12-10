@@ -705,7 +705,7 @@ async function* readBackgroundModelEvents(stream: ReadableStream<Uint8Array>, mo
     const arm = () => {
         started = Date.now();
         timer = setTimeout(() => deadline.abort(new OpenRouterTimeoutError('idle', timeout)), remaining);
-        timer.unref?.();
+        timer.unref();
     };
     const progress = () => {
         clearTimeout(timer);

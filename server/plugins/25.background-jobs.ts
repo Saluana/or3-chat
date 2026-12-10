@@ -66,11 +66,11 @@ export default defineNitroPlugin((nitroApp) => {
     let nextCleanupAt = 0;
     schedule(async () => {
         const provider = await getJobProvider();
-        let failed = false;
+        const recovery = { failed: false };
         const phase = async (label: string, work: () => Promise<number>) => {
             try { return await work(); }
             catch {
-                failed = true;
+                recovery.failed = true;
                 recordBackgroundRecovery('failure');
                 console.warn(`[background-jobs] ${label} failed; recovery will retry.`);
                 return 0;
@@ -86,7 +86,7 @@ export default defineNitroPlugin((nitroApp) => {
         const limit = getJobConfig().maxConcurrentJobs;
         const delivered = await phase('History recovery', () => reconcilePendingBackgroundHistory(provider, limit));
         const coordinated = await phase('Delegation recovery', () => reconcileDueDelegationWaits(provider, limit));
-        delay = failed || delivered || coordinated || !controller.canStartWork() ? RECONCILE_INTERVAL_MS
+        delay = recovery.failed || delivered || coordinated || !controller.canStartWork() ? RECONCILE_INTERVAL_MS
             : Math.min(delay * 2, MAX_IDLE_INTERVAL_MS);
         return delay;
     }, 1_000);

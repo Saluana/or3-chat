@@ -100,15 +100,16 @@
                     :data-theme-matches="editorProps?.['data-theme-matches']"
                 >
                     <!-- TipTap Editor -->
-                    <EditorContent
-                        v-if="editor"
+                    <component
+                        :is="editorContent"
+                        v-if="editor && editorContent"
                         class="chat-input-editor prosemirror-host"
                         :editor="(editor as any)"
                         :data-theme-target="editorProps?.['data-theme-target']"
                         :data-theme-matches="
                             editorProps?.['data-theme-matches']
                         "
-                    ></EditorContent>
+                    />
                     <!-- Keep the same themed line box while TipTap initializes. -->
                     <div v-else class="chat-input-editor prosemirror-host" aria-hidden="true">
                         <div class="tiptap ProseMirror">
@@ -271,13 +272,13 @@
                     <AttachmentCompatibilityPopover v-if="modelCannotReadAttachments && !streaming"
                         ref="attachmentWarningButton" :title="attachmentWarningTitle" @choose-model="showModelCatalog = true" />
                     <UButton v-if="showTouchQuote" key="quote" data-quote-control
-                            type="button" color="primary" class="passage-quote-button" :icon="iconQuote"
+                            type="button" color="primary" class="passage-quote-button"
+                            :icon="iconQuote"
                             @touchstart.prevent="quoteTouch.onTouchstart" @touchmove.passive="quoteTouch.onTouchmove"
                             @touchend="quoteTouch.onTouchend($event, undefined)" @touchcancel="quoteTouch.onTouchcancel"
-                            :aria-disabled="alreadyQuoted" @pointerdown.prevent @click.stop="queuePassage">
-                            {{ alreadyQuoted ? 'Quoted' : 'Quote' }}
-                        </UButton>
-                    <div v-else class="or3-view-stack">
+                            :aria-label="alreadyQuoted ? 'Quoted' : 'Quote'"
+                            :aria-disabled="alreadyQuoted" @pointerdown.prevent @click.stop="queuePassage" />
+                    <div class="or3-view-stack">
                         <Transition name="or3-fade" @before-leave="makeLeavingInert">
                         <UButton
                             class="chat-input-send-btn"
@@ -294,9 +295,7 @@
                                 sendBusy ||
                                 !!toolPolicyError ||
                                 viewOnly ||
-                                (!quotes.length && !promptText.trim() &&
-                                    uploadedImages.length === 0 &&
-                                    largeTextBlocks.length === 0)
+                                !hasSendableDraft
                             "
                             type="button"
                             aria-label="Send message"
@@ -511,10 +510,8 @@ import { useSystemPromptsModal } from '~/composables/chat/useSystemPromptsModal'
 import { clearPanePendingPrompt, getPanePendingPrompt, setPanePendingPrompt, usePanePendingPrompt } from '~/composables/core/usePanePrompt';
 import { resolveOpenRouterKeyAvailability } from '~/core/auth/openRouterKeyAvailability';
 import { getPendingAttachmentCount, guardPendingAttachmentSend } from '~/composables/chat/pendingAttachmentGuard';
-import { Editor, EditorContent } from '@tiptap/vue-3';
-import { Extension, Node, type JSONContent } from '@tiptap/core';
-import StarterKit from '@tiptap/starter-kit';
-import { Placeholder } from '@tiptap/extensions/placeholder';
+import type { Editor } from '@tiptap/vue-3';
+import type { Extension, Node, JSONContent } from '@tiptap/core';
 import { isMobile } from '~/state/global';
 import {
     useToast,
@@ -584,23 +581,6 @@ const loadChatSettings = () => import('~/components/chat/ChatSettingsPopover.vue
 const ChatSettingsPopover = defineAsyncComponent(loadChatSettings);
 function warmChatSettings() {
     void loadChatSettings().catch(() => undefined);
-}
-
-function isEditorExtension(value: unknown): value is Extension | Node {
-    if (value instanceof Extension || value instanceof Node) return true;
-    if (!value || typeof value !== 'object') return false;
-    const candidate = value as {
-        type?: unknown;
-        name?: unknown;
-        config?: unknown;
-        configure?: unknown;
-    };
-    // Installed trusted packages may bundle a second TipTap constructor. Its
-    // extension instances still follow the shape consumed by Editor.
-    return (candidate.type === 'extension' || candidate.type === 'node') &&
-        typeof candidate.name === 'string' && candidate.name.length > 0 &&
-        candidate.config !== null && typeof candidate.config === 'object' &&
-        typeof candidate.configure === 'function';
 }
 
 function contentForEditor(doc: JSONContent, editor: Editor): JSONContent {
@@ -690,6 +670,12 @@ async function initializeEditor(replaceExisting = false) {
     if (!process.client) return;
     const build = ++editorBuild;
     try {
+        // Keep the editor engine out of shell hydration. The existing themed
+        // placeholder preserves the composer geometry until the editor mounts.
+        const { Editor, EditorContent, Extension, StarterKit, Placeholder, isEditorExtension } =
+            await import('./chat-input/editor-runtime');
+        if (componentDisposed || build !== editorBuild) return;
+
         // Minimal shortcut: Enter sends, Shift+Enter = newline
         const enterToSend = Extension.create({
             name: 'enterToSend',
@@ -793,6 +779,7 @@ async function initializeEditor(replaceExisting = false) {
         const selection = previous?.state.selection.from ?? 1;
         const wasFocused = previous?.isFocused ?? false;
         previous?.destroy();
+        editorContent.value = EditorContent;
         editor.value = nextEditor;
         nextEditor.storage.or3MentionAttachments = { attachImage: attachMentionImage };
         if (replaceExisting && previous) {
@@ -969,6 +956,7 @@ const promptText = ref('');
 // Fallback textarea ref (used while TipTap not yet integrated / or fallback active)
 const textareaRef = ref<HTMLTextAreaElement | null>(null);
 const editor = ref<Editor | null>(null);
+const editorContent = shallowRef<typeof import('@tiptap/vue-3').EditorContent>();
 // The placeholder callback only runs on editor transactions; nudge one when
 // the session resolves so an empty composer updates without a keystroke.
 watch([signInRequired, viewOnly], () => {
@@ -1074,7 +1062,7 @@ const previewReasoning = computed(() => {
 });
 const quotes = ref<PassageQuote[]>([]);
 const { passage, touch: touchQuote, anchor: quoteAnchor, inComposer: quoteInComposer, position: quotePosition, editing: editingQuote,
-    comment: quoteComment, clear: clearSelection, restoreRange } = usePassageSelection(
+    comment: quoteComment, clear: clearSelection, dismiss: dismissPassage, restoreRange } = usePassageSelection(
     () => composerShell.value?.rootElement ?? null, () => inputActive.value && !viewOnly.value);
 const quotePopoverStyle = computed(() => ({
     left: quotePosition.value.left + 'px',
@@ -1087,6 +1075,8 @@ onBeforeUnmount(() => clearTimeout(addedQuoteTimer));
 const alreadyQuoted = computed(() => quotes.value.some(q => q.id === passage.value?.id && q.text === passage.value.text));
 const showTouchQuote = computed(() => quoteAnchor.value && touchQuote.value && !streaming.value &&
     !(quoteInComposer.value && alreadyQuoted.value));
+const hasSendableDraft = computed(() => Boolean(quotes.value.length || promptText.value.trim() ||
+    uploadedImages.value.length || largeTextBlocks.value.length));
 const quoteCommentInput = ref<HTMLInputElement>();
 async function openQuote() {
     editingQuote.value = true;
@@ -1100,7 +1090,10 @@ function queuePassage() {
     clearTimeout(addedQuoteTimer);
     addedQuoteTimer = setTimeout(() => { addedQuoteId.value = ''; }, 850);
     editingQuote.value = false;
-    if (touchQuote.value) void nextTick(restoreRange);
+    if (touchQuote.value) {
+        if (quoteInComposer.value) dismissPassage();
+        else void nextTick(restoreRange);
+    }
 }
 const quoteTouch = useTouchActivation<void>(queuePassage);
 const quotedText = computed(() => quotes.value.map(q =>
@@ -1554,7 +1547,7 @@ function updateEditorMultiline() {
     }
     updateEditorOverflow();
 }
-// The wider Quote button can temporarily wrap a one-line draft. Measure it
+// The extra quote actions can temporarily wrap a one-line draft. Measure it
 // again at the normal send width when the user resumes typing.
 watch(showTouchQuote, async (visible, previous) => {
     if (visible || !previous || !editorMultiline.value) return;
@@ -2025,6 +2018,7 @@ const performSend = async (decision: { inspectLossyRequest?: boolean; lossyConfi
 const sendTouch = useTouchActivation<void>(handleSendClick);
 
 function handleSendClick(): void {
+    if (showTouchQuote.value && hasSendableDraft.value && !alreadyQuoted.value) queuePassage();
     void handleSend();
 }
 
@@ -2185,7 +2179,29 @@ if (import.meta.client) {
 </script>
 
 <style>
-.chat-input-main .passage-quote-button { width: auto; min-width: max-content; min-height: 40px; padding-inline: .75rem; border-radius: var(--md-border-radius-large); color: var(--md-on-primary); background: var(--md-primary); }
+@layer utilities {
+    .chat-input-main .passage-quote-button {
+        display: inline-grid;
+        place-items: center;
+        box-sizing: border-box;
+        flex: none;
+        /* Themes can give text buttons a taller minimum than icon buttons. */
+        width: var(--passage-button-size) !important;
+        height: var(--passage-button-size) !important;
+        min-width: var(--passage-button-size) !important;
+        min-height: var(--passage-button-size) !important;
+        padding: 0 !important;
+        border-radius: 50% !important;
+    }
+}
+.chat-input-main .passage-quote-button {
+    --passage-button-size: 34px;
+    margin-inline: 5px;
+    color: var(--md-on-surface-variant);
+    background: var(--md-surface-variant);
+    position: relative;
+}
+.chat-input-main .passage-quote-button::before { content: ''; position: absolute; inset: -5px; }
 ::highlight(or3-passage) { background-color: color-mix(in srgb, var(--md-primary) 32%, transparent); }
 .passage-popover {
     position: fixed;

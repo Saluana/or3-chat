@@ -237,7 +237,36 @@ jobs:
       # reject >10% regression if the base also fails on this same runner.
       - run: bun run scripts/performance/compare-populated-workspace.ts
       - run: bunx playwright install --with-deps chromium
-      - run: bun run performance:browser:check
+      # Development-only geometry checks still need Vite's request graph. Use
+      # the optimized app for release timing, with the same assertions and caps.
+      - run: bun run performance:browser:check --grep-invert 'browser Core Web Vitals stay inside release budgets'
+      - name: Verify browser release timing on the optimized app
+        env:
+          SSR_AUTH_ENABLED: 'false'
+          OR3_SYNC_ENABLED: 'false'
+          OR3_CLOUD_SYNC_ENABLED: 'false'
+          OR3_STORAGE_ENABLED: 'false'
+          OR3_CLOUD_STORAGE_ENABLED: 'false'
+          OR3_BACKGROUND_STREAMING_ENABLED: 'false'
+          OR3_E2E_PERFORMANCE: 'true'
+          PW_SKIP_WEB_SERVER: 'true'
+          PW_PORT: '3112'
+        run: |
+          set -euo pipefail
+          scratch="$(mktemp -d "$RUNNER_TEMP/or3-vitals.XXXXXX")"
+          export OR3_ADMIN_DATA_DIR="$scratch/admin" OR3_EXTENSIONS_ROOT="$scratch/extensions"
+          mkdir -p "$OR3_ADMIN_DATA_DIR" "$OR3_EXTENSIONS_ROOT"
+          bun run build
+          HOST=127.0.0.1 PORT="$PW_PORT" node .output/server/index.mjs &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for attempt in {1..30}; do
+            kill -0 "$server"
+            if curl --noproxy '*' --fail --silent --output /dev/null "http://127.0.0.1:$PW_PORT/api/health"; then break; fi
+            sleep 1
+          done
+          curl --noproxy '*' --fail --silent --output /dev/null "http://127.0.0.1:$PW_PORT/api/health"
+          bunx playwright test tests/e2e/performance-budgets.e2e.ts --grep 'browser Core Web Vitals stay inside release budgets' --workers=1 --reporter=line
       - run: bun run build
       - run: bun run performance:production-build:check
       - name: Upload performance trends
