@@ -60,10 +60,11 @@ export async function submitWithPendingWidget(options: {
         await composer.fill('Can I send while the calendar is loading?');
         await expect(composer).toBeFocused();
         const beforeSubmit = (await composer.boundingBox())!.y;
-        const requestSent = page.waitForRequest(request => request.url().endsWith('/api/openrouter/stream') && request.method() === 'POST');
-        await page.getByRole('button', { name: 'Send message', exact: true }).click();
+        await Promise.all([
+            page.waitForRequest(streamUrl, { timeout: 15_000 }),
+            page.getByRole('button', { name: 'Send message', exact: true }).click(),
+        ]);
         await expect(home).toHaveCount(0);
-        await requestSent;
         expect(await leavingTransitions.jsonValue()).toEqual([]);
         await leavingTransitions.dispose();
         const afterHide = (await composer.boundingBox())!.y;
@@ -87,8 +88,5 @@ export async function submitWithPendingWidget(options: {
     } finally {
         releaseWidget();
         releaseReply();
-        await page.unroute(activationUrl);
-        await page.unroute(streamUrl);
-        await page.emulateMedia({ reducedMotion: 'no-preference' });
     }
 }

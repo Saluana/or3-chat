@@ -32,6 +32,57 @@ test.describe('Workspace chat home drafts', () => {
     test.describe.configure({ timeout: 120_000 });
     test.use({ viewport: { width: 1280, height: 800 }, colorScheme: 'light' });
 
+    const layout = (text: string) => ({
+        version: 1, rows: [{ id: 'row', columns: 1, cells: [
+            { id: 'cell', span: 1, blocks: [{ id: 'title', kind: 'heading', text }] },
+        ] }],
+    });
+
+    async function publish(page: Page) {
+        await page.getByRole('button', { name: 'Publish', exact: true }).click();
+        await page.getByRole('button', { name: 'Publish to workspace' }).click();
+        await expect(page.getByRole('region', { name: configureButton })).toHaveCount(0);
+    }
+
+    test('publishing leaves a newer draft from another tab available for recovery', async ({ page }, info) => {
+        await openFreshWorkspace(page, info);
+        await seedDraft(page, layout('First tab'));
+        const customize = page.getByRole('button', { name: configureButton, exact: true });
+        await customize.click();
+        const editor = page.getByRole('region', { name: configureButton });
+        await expect(editor.getByRole('button', { name: 'First tab', exact: true })).toBeVisible();
+        const other = await page.context().newPage();
+        await other.goto('/chat', { waitUntil: 'domcontentloaded' });
+        await seedDraft(other, layout('Second tab'));
+        await other.close();
+        await publish(page);
+        await customize.click();
+        await expect(editor.getByRole('button', { name: 'Second tab', exact: true })).toBeVisible();
+        await expect(editor.getByText(/Another version was published/)).toBeVisible();
+    });
+
+    test('keeps local copy and resolves retired artwork before republishing', async ({ page }, info) => {
+        await openFreshWorkspace(page, info);
+        const headers = { origin: new URL(info.project.use.baseURL!).origin, 'x-or3-cloud-intent': 'mutation' };
+        const workspaceId = (await (await page.request.get('/api/auth/session')).json()).session.workspace.id;
+        const id = crypto.randomUUID();
+        const backdrop = { light: { assetId: id } };
+        const first = await page.request.post('/api/workspaces/home', { headers, data: {
+            workspaceId, revision: 0, layout: { ...layout('Original'), backdrop },
+            uploads: [{ id, data: 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7' }],
+        } });
+        expect(first.ok(), await first.text()).toBe(true);
+        await seedDraft(page, { ...layout('Keep this heading'), backdrop });
+        const reset = await page.request.post('/api/workspaces/home', { headers, data: { workspaceId, revision: 1, layout: null } });
+        expect(reset.ok(), await reset.text()).toBe(true);
+        await page.getByRole('button', { name: configureButton }).click();
+        await page.getByRole('button', { name: 'Keep my draft' }).click();
+        await expect(page.getByRole('button', { name: 'Publish', exact: true })).toBeDisabled();
+        await page.getByRole('button', { name: 'Remove missing artwork' }).click();
+        await publish(page);
+        await expect(page.getByRole('heading', { name: 'Keep this heading' })).toBeVisible();
+    });
+
     test('publishes a heading that starts with Data:', async ({ page }, info) => {
         await openFreshWorkspace(page, info);
         await page.getByRole('button', { name: configureButton, exact: true }).click();

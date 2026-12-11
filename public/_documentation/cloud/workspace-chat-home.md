@@ -13,7 +13,7 @@ With the example Calendar plugin enabled, choose a three-column row and add its 
 
 ## Drafts and revisions
 
-Drafts are private to the current user and workspace on the current browser. Use **⌘Z** and **⇧⌘Z** on macOS, or **Ctrl+Z** and **Ctrl+Shift+Z** elsewhere, to undo or redo edits. If another owner publishes first, reload the saved layout or keep your local work for reapplication. Publishing an empty layout displays the composer by itself. Reset brings back the theme’s start screen.
+Drafts are private to the current user and workspace on the current browser. Use **⌘Z** and **⇧⌘Z** on macOS, or **Ctrl+Z** and **Ctrl+Shift+Z** elsewhere, to undo or redo edits. Publishing in one tab preserves newer work saved in another tab. If another owner publishes first, reload the saved layout or choose **Keep my draft**. If they removed artwork that your draft uses, replace it or choose **Remove missing artwork** before publishing. The rest of your edits stay in place. Publishing an empty layout displays the composer by itself. Reset brings back the theme’s start screen.
 
 ## Artwork storage
 

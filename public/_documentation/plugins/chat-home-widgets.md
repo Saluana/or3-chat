@@ -66,7 +66,9 @@ Add up to 16 entries to `chatHomeWidgets` in `or3.manifest.json`:
 | `preview` | A static tree with optional `title` and `nodes`, using only `text`, `heading`, `badge`, `divider`, `table`, `list`, `progress`, `stack`, `box`, `columns`, and `column`. |
 | `settings` | Up to 5 owner choices, each with up to 12 `{ value, label }` choices. IDs and values follow the `id` rules. |
 
-OR3 shows the preview in the widget picker, in the start screen editor, in **Preview**, and while the live view loads. The editor never sends your plugin requests, so arranging a widget cannot change its data.
+OR3 shows the preview in the widget picker, in the start screen editor, in **Preview**, and while the live view loads. Opening Customize keeps the live widget mounted behind the editor. The sample sends no plugin requests. Closing Customize returns to the same live view unless the placement or its access changed.
+
+Run `or3-plugin validate dist` before sharing a package. The SDK and host check the same node fields and UI tree limits. A text node, for example, needs a string in `text` even in a static preview.
 
 ### 2. Render each placement
 

@@ -1,3 +1,4 @@
+import { validateRenderPayload } from './ui-validation';
 import { PLUGIN_ICON_NAME_PATTERN } from './manifest';
 
 const ID = /^[a-z][a-z0-9_-]{0,63}$/;
@@ -31,10 +32,11 @@ function unique(values: readonly unknown[], key: string): boolean {
 function validSettings(settings: unknown): boolean {
     return settings === undefined || (
         Array.isArray(settings) && settings.length <= 5 && unique(settings, 'id') &&
-        settings.every((setting) => record(setting) && id(setting.id) && text(setting.label, 100) &&
+        settings.every((setting) => record(setting) && Object.keys(setting).every(key => ['id', 'label', 'choices'].includes(key)) && id(setting.id) &&
+            !Object.hasOwn(Object.prototype, setting.id) && setting.id !== 'prototype' && text(setting.label, 100) &&
             Array.isArray(setting.choices) && setting.choices.length > 0 &&
             setting.choices.length <= 12 && unique(setting.choices, 'value') &&
-            setting.choices.every((choice) => record(choice) && id(choice.value) && text(choice.label, 100)))
+            setting.choices.every((choice) => record(choice) && Object.keys(choice).every(key => key === 'value' || key === 'label') && id(choice.value) && text(choice.label, 100)))
     );
 }
 
@@ -64,10 +66,12 @@ export function validChatHomeWidgetManifest(manifest: {
     return widgets.every((widget) => {
         if (
             !record(widget) || !id(widget.id) || !text(widget.label, 100) ||
+            Object.keys(widget).some(key => !['id', 'label', 'icon', 'preferredColumns', 'kind', 'preview', 'settings'].includes(key)) ||
             !text(widget.icon, 80) || !PLUGIN_ICON_NAME_PATTERN.test(widget.icon) ||
             (widget.preferredColumns !== 1 && widget.preferredColumns !== 2) ||
             (widget.kind !== 'view' && widget.kind !== 'action') ||
             !record(widget.preview) || !validStaticChatHomeWidgetNodes(widget.preview.nodes) ||
+            !validateRenderPayload(widget.preview).ok ||
             (widget.preview.title !== undefined && !text(widget.preview.title, 100)) ||
             Object.keys(widget.preview).some((key) => key !== 'title' && key !== 'nodes')
         ) return false;

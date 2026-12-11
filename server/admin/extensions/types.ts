@@ -1,5 +1,5 @@
 import { validChatHomeWidgetManifest, validStaticChatHomeWidgetNodes } from '../../../packages/plugin-sdk/src/chat-home-widget-manifest';
-import { validateRenderPayload } from '~~/shared/plugins/isolation/worker-runtime';
+import { validateRenderPayload } from '../../../packages/plugin-sdk/src/ui-validation';
 import { toolCardManifestProblems } from '../../../packages/plugin-sdk/src/tool-card-manifest';
 /**
  * @module server/admin/extensions/types.ts

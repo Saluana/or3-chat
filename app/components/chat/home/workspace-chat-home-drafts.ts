@@ -26,6 +26,12 @@ export function writeWorkspaceHomeDraft(key: string, draft: WorkspaceHomeDraft) 
     return store().put(draft, key);
 }
 
-export function deleteWorkspaceHomeDraft(key: string) {
-    return store().delete(key);
+/** Another tab can autosave under the same key while a publish is in flight. */
+export async function deleteWorkspaceHomeDraft(key: string, expected: WorkspaceHomeDraft | undefined) {
+    if (!expected) return;
+    const table = store();
+    await table.db.transaction('rw', table, async () => {
+        const current = await table.get(key);
+        if (current && JSON.stringify(current) === JSON.stringify(expected)) await table.delete(key);
+    });
 }

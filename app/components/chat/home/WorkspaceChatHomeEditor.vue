@@ -186,6 +186,8 @@ function currentImages(value: WorkspaceHomeLayout | null) {
     return Object.fromEntries(Object.entries(images.value).filter(([id]) => refs.has(id)));
 }
 
+let localDraft: WorkspaceHomeDraft | undefined;
+
 async function persistDraft() {
     const scope = key.value;
     if (!scope) return;
@@ -193,6 +195,7 @@ async function persistDraft() {
         revision: baseRevision.value, layout: copy(layout.value), images: currentImages(layout.value),
     };
     try {
+        localDraft = draft;
         await writeWorkspaceHomeDraft(scope, draft);
     } catch {
         if (scope === key.value) draftWarning.value = 'This draft could not be kept in this browser.';
@@ -236,6 +239,7 @@ async function load() {
         const restored = draft && (draft.layout === null || WorkspaceHomeLayoutSchema.safeParse(draft.layout).success)
             ? draft : undefined;
         if (draft && !restored) draftWarning.value = 'This draft could not be loaded.';
+        localDraft = restored;
         baseRevision.value = restored?.revision ?? published.revision;
         replaceLayout(restored ? restored.layout : published.layout);
         images.value = restored?.images ?? {};
@@ -280,12 +284,15 @@ watch([open, key], ([visible, scope], previous) => {
     }
 }, { immediate: true });
 watch(target, value => {
-    if (!value) return;
+    if (!value) {
+        pickerAnchor.value = undefined;
+        return;
+    }
     query.value = '';
-    pickerAnchor.value = document.querySelector<HTMLElement>(value.replace
+    pickerAnchor.value = editor.value?.querySelector<HTMLElement>(value.replace
         ? `[data-block-id="${value.replace}"]`
         : `[data-cell-add="${value.row}-${value.cell}${value.insert ? '-empty' : ''}"]`) ?? undefined;
-});
+}, { flush: 'post' });
 
 function announce(message: string) {
     notice.value = '';
@@ -408,15 +415,14 @@ function appendBlock(block: WorkspaceHomeBlock, preferred: WorkspaceHomeColumns 
     const place = target.value;
     if (!place || !place.replace && blockCount.value >= maxBlocks) return;
     if (place.replace) {
-        const replacement = { ...block, id: place.replace };
         const location = locate(canvas.value, place.replace);
         if (!location) return;
         change(`Replaced the widget with ${blockLabel(block)}.`, next => {
-            next.rows[location.row]!.cells[location.cell]!.blocks[location.index] = replacement;
+            next.rows[location.row]!.cells[location.cell]!.blocks[location.index] = block;
         });
         target.value = undefined;
-        selectBlock(replacement.id);
-        focusBlock(replacement.id);
+        selectBlock(block.id);
+        focusBlock(block.id);
         return;
     }
     change(`Added ${blockLabel(block) || 'empty text'} to row ${place.row + 1}, column group ${place.cell + 1}.`, next => {
@@ -777,6 +783,27 @@ async function upload(event: Event) {
     }
 }
 
+// Published assets retire with their layout. A local upload still has its own bytes.
+const missingArtwork = computed(() => {
+    const current = state.value;
+    if (!current || current.readFailed || conflict.value || !layout.value) return new Set<string>();
+    const published = new Set(current.layout ? workspaceHomeAssetIds(current.layout) : []);
+    return new Set(workspaceHomeAssetIds(layout.value).filter(id => !published.has(id) && !images.value[id]));
+});
+
+function removeMissingArtwork() {
+    const missing = missingArtwork.value;
+    change('Removed missing artwork.', next => {
+        for (const mode of ['light', 'dark'] as const) {
+            const asset = next.backdrop?.[mode];
+            if (next.backdrop && asset && missing.has(asset.assetId)) next.backdrop[mode] = null;
+        }
+        for (const row of next.rows) for (const cell of row.cells) for (const block of cell.blocks) {
+            if (block.kind === 'artwork' && block.image && missing.has(block.image.assetId)) block.image = null;
+        }
+    });
+}
+
 async function resolveConflict(keep: boolean) {
     const request = generation;
     const scope = key.value;
@@ -794,7 +821,9 @@ async function resolveConflict(keep: boolean) {
             images.value = {};
             dirty.value = false;
             clearSelection();
-            if (scope) await deleteWorkspaceHomeDraft(scope);
+            const discarded = localDraft;
+            localDraft = undefined;
+            if (scope) await deleteWorkspaceHomeDraft(scope, discarded);
         }
     } catch {
         if (request === generation) error.value = 'Could not reload the saved start screen. Try again.';
@@ -806,7 +835,7 @@ async function publish() {
     const id = workspaceId.value;
     const userId = session.data.value?.session?.user?.id;
     const request = generation;
-    if (!scope || !id || !userId || saving.value || conflict.value || !state.value?.canEdit || state.value.readFailed) return;
+    if (!scope || !id || !userId || saving.value || conflict.value || missingArtwork.value.size || !state.value?.canEdit || state.value.readFailed) return;
     const result = layout.value === null ? null : WorkspaceHomeLayoutSchema.safeParse(layout.value);
     if (result && !result.success) {
         error.value = result.error.issues[0]?.message ?? 'Check the start screen layout.';
@@ -817,6 +846,7 @@ async function publish() {
         error.value = 'Use up to six new images under 1 MB per publish.';
         return;
     }
+    const publishing = localDraft;
     saving.value = true;
     error.value = '';
     try {
@@ -830,7 +860,8 @@ async function publish() {
         });
         if (scope !== key.value || request !== generation) return;
         dirty.value = false;
-        await deleteWorkspaceHomeDraft(scope).catch(() => {});
+        await deleteWorkspaceHomeDraft(scope, publishing).catch(() => {});
+        if (scope !== key.value || request !== generation) return;
         session.applyWorkspaceHome({ userId, workspaceId: id }, settings);
         toast.add({ title: 'Published', description: 'Your start screen is live. Members see it on their next new chat.', color: 'success' });
         confirm.value = false;
@@ -1173,7 +1204,7 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
                 </button>
             </div>
             <!-- Edit tools stay in place (dimmed) during preview so the bar keeps its width. -->
-            <div class="home-edit-tools" :inert="preview">
+            <div class="home-edit-tools" :inert="preview || !state?.canEdit || state.readFailed">
                 <span class="home-edit-divider" aria-hidden="true" />
                 <UTooltip text="Undo" :kbds="['meta', 'z']">
                     <UButton icon="i-lucide-undo-2" color="neutral" variant="ghost" aria-label="Undo layout change" class="home-bar-icon" :disabled="!history.canUndo.value" @click="undo()" />
@@ -1201,7 +1232,7 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
             </UTooltip>
             <UButton
                 icon="i-lucide-send"
-                :disabled="!state?.canEdit || state.readFailed || !dirty || conflict || loading || uploading || saving"
+                :disabled="!state?.canEdit || state.readFailed || !dirty || conflict || missingArtwork.size > 0 || loading || uploading || saving"
                 @click="finishCopy(); confirm = true"
             >Publish</UButton>
         </div>
@@ -1218,6 +1249,10 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
                 <span>Another version was published. This device still has your draft.</span>
                 <UButton size="sm" color="neutral" variant="soft" @click="resolveConflict(true)">Keep my draft</UButton>
                 <UButton size="sm" color="neutral" variant="ghost" @click="resolveConflict(false)">Reload saved version</UButton>
+            </div>
+            <div v-if="missingArtwork.size" class="home-callout" data-tone="warning" role="alert">
+                <span>Some artwork was removed from the published screen. Replace or remove it before publishing. Your other edits will stay.</span>
+                <UButton size="sm" color="neutral" variant="soft" @click="removeMissingArtwork">Remove missing artwork</UButton>
             </div>
             <p v-if="draftWarning" class="home-callout" role="status">
                 <UIcon name="i-lucide-hard-drive" aria-hidden="true" /><span>{{ draftWarning }}</span>
@@ -1494,7 +1529,7 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
         </ResponsiveSettingsSurface>
 
         <ResponsiveSettingsSurface
-            :open="!!target" :mobile="isMobile" :reference="pickerAnchor" title="Add widget" description="Choose what to place in this spot."
+            :open="!!target && (isMobile || !!pickerAnchor)" :mobile="isMobile" :reference="pickerAnchor" title="Add widget" description="Choose what to place in this spot."
             @update:open="value => { if (!value) closePicker(); }"
         >
             <template #content>

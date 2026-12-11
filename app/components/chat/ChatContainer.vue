@@ -152,13 +152,16 @@
                 :widget-edit="workspaceHomeWidgetEdit"
                 :available-actions="availableEmptyActionIds"
             />
-            <div v-else-if="emptyScreen" class="contents">
+            <!-- Keep live views and their unsent form values while the editor shows samples. -->
+            <div v-if="activeWorkspaceHome || themeEmptyAppearance" v-show="!workspaceHomeEditorOpen"
+                class="contents" :inert="workspaceHomeEditorOpen || undefined">
                 <component
                     :is="customEmptyState" v-if="themeEmptyAppearance && customEmptyState"
                     :key="emptyMediaKey" :appearance="themeEmptyAppearance" :actions="emptyActions" @action="onEmptyChatAction"
                 />
                 <WorkspaceChatHome
                     v-else
+                    :key="JSON.stringify([authSessionState?.session?.user?.id, activeWorkspaceHomeId])"
                     :layout="activeWorkspaceHome ?? emptyThemeLayout"
                     :appearance="emptyAppearance"
                     :media-variants="emptyMediaVariants"
@@ -2210,10 +2213,10 @@ html[data-or3-tab-restore] .chat-container--empty > * { visibility: hidden; }
 }
 /* Widgets load after the composer is usable, so a home with widgets starts at
    the top and keeps the composer at the bottom instead of re-centering it. */
-.chat-container--empty .chat-input-wrapper:has(.workspace-chat-home--widgets) {
+.chat-container--empty .chat-input-wrapper:has(> :not([inert]) > .workspace-chat-home--widgets) {
     justify-content: flex-start;
 }
-.chat-container--empty .chat-input-wrapper:has(.workspace-chat-home--widgets) > .chat-inner-input-container {
+.chat-container--empty .chat-input-wrapper:has(> :not([inert]) > .workspace-chat-home--widgets) > .chat-inner-input-container {
     margin-top: auto;
 }
 /* The editor's toolbar and settings stay pinned to this pane while it scrolls. */

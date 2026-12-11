@@ -38,10 +38,12 @@ const emit = defineEmits<{
     editWidget: [request: { blockId: string; action: 'replace' | 'remove' }, event: MouseEvent];
 }>();
 const root = ref<HTMLElement | null>(null);
-const { width } = useElementSize(root, { width: 780, height: 0 });
+const { width: measuredWidth } = useElementSize(root, { width: 780, height: 0 });
+// Hiding the live view for Customize must not send widgets a spurious compact resize.
+const width = computed((previous: number | undefined): number => measuredWidth.value || previous || 780);
 const catalog = useChatHomeWidgets();
 const widgetSourcesReady = useChatHomeWidgetSourcesReady();
-const capacity = computed(() => workspaceHomeTrackCapacity(width.value || 780));
+const capacity = computed(() => workspaceHomeTrackCapacity(width.value));
 
 function widgetEntry(block: Extract<WorkspaceHomeBlock, { kind: 'widget' }>) {
     return catalog.value.find(item => item.pluginId === block.pluginId && item.id === block.widgetId);

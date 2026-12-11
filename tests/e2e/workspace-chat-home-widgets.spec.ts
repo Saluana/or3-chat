@@ -122,7 +122,8 @@ test('calendar widget keeps its month without remounting after another plugin so
     await page.reload({ waitUntil: 'domcontentloaded' });
     const calendar = page.getByRole('region', { name: 'Calendar', exact: true });
     const month = calendar.getByRole('heading').filter({ hasText: /^[A-Za-z]+ \d{4}$/ });
-    await expect(month).toBeVisible({ timeout: 45_000 });
+    // The static preview has a sample month but no navigation controls.
+    await expect(calendar.getByRole('button', { name: 'Next month' })).toBeEnabled({ timeout: 45_000 });
     const initialMonth = await month.innerText();
     await calendar.getByRole('button', { name: 'Next month' }).click();
     const nextMonth = new Date(`${initialMonth} 1`);

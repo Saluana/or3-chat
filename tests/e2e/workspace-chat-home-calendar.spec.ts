@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
+import { DEFAULT_CHAT_MODEL } from '../../shared/ai/chat-model';
 import { checkCalendarMember, checkDisabledCalendarMember, openCalendarMember } from './fixtures/workspace-chat-home-member';
 import { measureChatHomeComposer, submitWithPendingWidget } from './fixtures/workspace-chat-home-timing';
 
@@ -136,9 +137,10 @@ test('installed calendar widgets and pane keep independent dates and lose access
     await previous(second).click();
     await expect(month(second)).not.toHaveText(await month(first).innerText());
     await second.getByRole('button', { name: /^Team planning/ }).click();
-    await expect(second.getByText('Team planning', { exact: true })).toBeVisible();
-    const selectedDate = await second.getByRole('heading', { level: 3 })
-        .filter({ hasText: /^[A-Za-z]+, [A-Za-z]+ \d+$/ }).innerText();
+    const day = second.getByRole('heading', { level: 3 }).filter({ hasText: /, / });
+    // The agenda already lists the meeting before the async selection arrives.
+    await expect(day).toHaveText(/ 8$/);
+    const selectedDate = await day.innerText();
 
     const photo = async (name: string) => {
         const path = info.outputPath(`${name}.png`);
@@ -158,10 +160,11 @@ test('installed calendar widgets and pane keep independent dates and lose access
     await page.keyboard.press('Escape');
     await homeEditor.getByRole('button', { name: 'Undo layout change', exact: true }).click();
     await homeEditor.getByRole('button', { name: 'Close editor', exact: true }).click();
+    await expect(day).toHaveText(selectedDate);
     await second.getByRole('button', { name: 'Open calendar', exact: true }).click();
     const pane = page.getByTestId('portable-plugin-view');
     await expect(pane.getByRole('heading', { name: selectedDate, exact: true })).toBeVisible();
-    await page.getByRole('tab', { name: 'Workspace Calendar', exact: true }).click({ button: 'right' });
+    await page.getByRole('tab', { name: 'New chat', exact: true }).click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Open in split', exact: true }).click();
     await expect(widgets).toHaveCount(2);
     await expect(pane.getByRole('heading', { name: selectedDate, exact: true })).toBeVisible();
@@ -183,6 +186,14 @@ test('installed calendar widgets and pane keep independent dates and lose access
     });
     try {
         const timingPage = await timingContext.newPage();
+        const catalog = [{
+            id: DEFAULT_CHAT_MODEL, canonical_slug: DEFAULT_CHAT_MODEL, name: 'Test chat model', context_length: 100_000,
+            top_provider: { context_length: 100_000, max_completion_tokens: 4096 },
+            architecture: { input_modalities: ['text'], output_modalities: ['text'] },
+            supported_parameters: ['tools'], pricing: { prompt: '0', completion: '0' },
+        }];
+        await timingPage.route('**/api/openrouter/models', route => route.fulfill({ json: catalog }));
+        await timingPage.route('https://openrouter.ai/api/v1/models**', route => route.fulfill({ json: { data: catalog } }));
         await timingPage.goto('/chat', { waitUntil: 'domcontentloaded' });
         await submitWithPendingWidget({
             page: timingPage, info, pluginId, baseline,
@@ -217,8 +228,10 @@ test('installed calendar widgets and pane keep independent dates and lose access
     const replace = page.getByRole('dialog', { name: 'Add widget', exact: true });
     await expect(replace.getByRole('option', { name: /^Heading/ })).toBeVisible();
     await expect(replace.getByRole('option', { name: /^Calendar/ })).toHaveCount(0);
-    await replace.press('Escape');
+    await replace.getByRole('option', { name: /^Heading/ }).click({ timeout: 5000 });
     const editor = page.getByRole('region', { name: 'Customize start screen', exact: true });
+    await expect(editor.getByRole('textbox', { name: 'Heading', exact: true })).toBeVisible();
+    await editor.getByRole('button', { name: 'Undo layout change', exact: true }).click();
     await editor.getByRole('button', { name: 'Close editor' }).click();
     await expect(home.getByRole('button', { name: 'Replace unavailable widget', exact: true }).first()).toBeFocused();
     await home.getByRole('button', { name: 'Remove unavailable widget', exact: true }).first().press('Enter');

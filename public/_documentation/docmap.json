@@ -681,7 +681,7 @@
                     "title": "Workspace start screen",
                     "category": "Workspaces",
                     "order": 2,
-                    "summary": "Arrange the shared start screen, publish workspace artwork and widgets, and manage private drafts and saved revisions."
+                    "summary": "Arrange the shared start screen, publish workspace artwork and widgets, and recover private drafts and resolve missing artwork."
                 },
                 {
                     "name": "provider-sqlite.md",

@@ -92,7 +92,7 @@ export interface PluginChatHomeWidget {
     readonly icon: string;
     readonly preferredColumns: 1 | 2;
     readonly kind: 'view' | 'action';
-    readonly preview: PortableUiView;
+    readonly preview: Pick<PortableUiView, 'title' | 'nodes'>;
     readonly settings?: readonly {
         readonly id: string;
         readonly label: string;
