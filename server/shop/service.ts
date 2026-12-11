@@ -159,6 +159,7 @@ export async function shopPlugin(event: H3Event, visitor: ShopVisitor, pluginId:
         inLibrary,
         owned,
         enabledHere,
+        canManage,
         ...(runtimeBlock ? { runtimeBlock } : {}),
         planEndsAt: access.planEndsAt,
         action: await action(),
@@ -255,13 +256,13 @@ export async function setUpOwnedPlugin(event: H3Event, visitor: ShopVisitor, plu
     return { plugin: await shopPlugin(event, refreshedVisitor, pluginId), setup };
 }
 
-/** Save the right first, then try the current workspace. A failed setup never undoes the claim. */
-export async function getPlugin(
+/** Return only after the personal claim is durable, before any rollout work. */
+export async function savePluginClaim(
     event: H3Event,
     visitor: ShopVisitor,
     pluginId: string,
     request: { offerRevision: number; requestId: string; packageDigest?: string }
-): Promise<ShopSetupResult> {
+): Promise<{ canManage: boolean }> {
     try {
         // Offer edits take the same lock, so the terms cannot change while a claim is saved.
         await new ImmutablePluginPackageStore().runPluginOperation(pluginId, async () => {
@@ -292,5 +293,13 @@ export async function getPlugin(
         throw error;
     }
     forgetShopRecords(event);
+    return { canManage: visitor.canManage };
+}
+
+/** Templates and callers requesting a combined result still wait for setup. */
+export async function getPlugin(
+    event: H3Event, visitor: ShopVisitor, pluginId: string, request: Parameters<typeof savePluginClaim>[3],
+): Promise<ShopSetupResult> {
+    await savePluginClaim(event, visitor, pluginId, request);
     return setUpOwnedPlugin(event, visitor, pluginId);
 }

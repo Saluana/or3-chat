@@ -907,7 +907,18 @@ test('a changed offer needs a fresh decision and saved setup enables the same cl
     await get.click();
     await expect(pane.getByTestId('shop-action-message')).toContainText('The details changed');
     expect((await plugin(shopper, id)).inLibrary).toBe(false);
+    let resume!: () => void;
+    const held = new Promise<void>((resolve) => { resume = resolve; });
+    await page.route('**/api/shop/plugins/shop.project-labels/enable', async route => {
+        await held;
+        await route.continue();
+    }, { times: 1 });
     await get.click();
+    try {
+        await expect(pane.getByTestId('shop-action-message')).toContainText('Saved to My plugins. Setting up');
+        expect((await plugin(shopper, id)).inLibrary).toBe(true);
+        await page.screenshot({ path: info.outputPath('shop-saved-before-setup.png') });
+    } finally { resume(); }
     await pane.getByRole('button', { name: 'Finish setup: Project Labels' }).click();
     const dialog = page.getByRole('dialog', { name: 'Set up Project Labels' });
     await dialog.getByLabel('Workspace label').fill('Planning');

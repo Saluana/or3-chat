@@ -30,6 +30,7 @@ const emit = defineEmits<{
 
 const OPEN_WAIT_MS = 10_000;
 const session = useSessionContext();
+const userId = computed(() => session.data.value?.session?.user?.id);
 const workspaceId = computed(() => session.data.value?.session?.workspace?.id ?? null);
 const { listPaneApps } = usePaneApps();
 const closeDashboard = inject<() => void>('or3:dashboard:close', () => {});
@@ -54,7 +55,7 @@ let disposed = false;
 
 /** A repeated press keeps its request id, so a lost answer cannot claim twice. */
 watch(() => [props.plugin.pluginId, props.plugin.offerRevision], () => { requestId = crypto.randomUUID(); });
-watch([() => props.plugin.pluginId, workspaceId], () => {
+watch([() => props.plugin.pluginId, userId, workspaceId], () => {
     message.value = '';
     interrupted.value = false;
     setupOpen.value = false;
@@ -94,6 +95,9 @@ function actionExplanation(plugin: ShopPlugin): string {
 const explanation = computed(() => {
     if (message.value) return message.value;
     if (blockedByBrowser.value) return 'This browser can’t run this plugin. Open this site in Chrome, Edge or another Chromium browser to add it.';
+    if (adding.value) return props.plugin.canManage
+        ? 'Saves to My plugins, then starts setup in this workspace.'
+        : 'Saves to My plugins. Only a workspace owner can turn it on here.';
     return actionExplanation(props.plugin);
 });
 
@@ -113,16 +117,30 @@ async function change(step: 'get' | 'enable'): Promise<ShopSetupResult['setup'] 
         message.value = 'Your workspace is still loading. Try again in a moment.';
         return null;
     }
-    const current = () => !disposed && props.plugin.pluginId === plugin.pluginId && workspaceId.value === workspace;
+    const user = userId.value;
+    const current = () => !disposed && props.plugin.pluginId === plugin.pluginId && workspaceId.value === workspace && userId.value === user;
+    const path = `/api/shop/plugins/${encodeURIComponent(plugin.pluginId)}` as const;
+    const headers = { 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT };
+    let saved = false;
     try {
-        const result = await $fetch<ShopSetupResult, `/api/shop/plugins/${string}/${"get" | "enable"}`>(`/api/shop/plugins/${encodeURIComponent(plugin.pluginId)}/${step}`, {
-            method: 'POST',
-            headers: { 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT },
-            body: step === 'get'
-                ? { workspaceId: workspace, offerRevision: plugin.offerRevision, requestId }
-                : { workspaceId: workspace },
+        if (step === 'get') {
+            const { canManage } = await $fetch<{ canManage: boolean }, `/api/shop/plugins/${string}/get`>(`${path}/get`, {
+                method: 'POST', headers,
+                body: { workspaceId: workspace, offerRevision: plugin.offerRevision, requestId, claimOnly: true },
+            });
+            if (!current()) return null;
+            saved = true;
+            message.value = canManage ? 'Saved to My plugins. Setting up in this workspace…' : RESULT_MESSAGES['ask-owner'];
+            emit('updated', {
+                ...plugin, canManage, inLibrary: true, owned: plugin.terms?.kind === 'free',
+                action: canManage ? 'turn-on' : 'ask-owner',
+            });
+            if (!canManage) return 'ask-owner';
+        }
+        const result = await $fetch<ShopSetupResult, `/api/shop/plugins/${string}/enable`>(`${path}/enable`, {
+            method: 'POST', headers, body: { workspaceId: workspace },
         });
-        if (result.setup === 'enabled') requestWorkspacePluginReconcile();
+        if (workspaceId.value === workspace && userId.value === user && result.setup === 'enabled') requestWorkspacePluginReconcile();
         if (!current()) return null;
         interrupted.value = result.setup === 'retry';
         message.value = result.setup === 'enabled' && result.plugin.action !== 'open'
@@ -133,7 +151,8 @@ async function change(step: 'get' | 'enable'): Promise<ShopSetupResult['setup'] 
     } catch (error) {
         if (!current()) return null;
         const failure = shopError(error);
-        message.value = failure.message;
+        interrupted.value = saved || step === 'enable';
+        message.value = interrupted.value ? `Saved to My plugins. Setup could not be confirmed. ${failure.message}` : failure.message;
         if (failure.code === 'workspace_changed') void session.refresh();
         if (failure.code) emit('refresh');
         return null;

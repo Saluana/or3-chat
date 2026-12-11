@@ -46,6 +46,7 @@ export interface ShopPlugin extends ShopItemDisplay {
     /** A right that does not depend on a plan. */
     owned: boolean;
     enabledHere: boolean;
+    canManage: boolean;
     /** Why an enabled plugin cannot run for this workspace member. */
     runtimeBlock?: 'workspace-policy' | 'dependency' | 'host';
     planEndsAt: number | null;
