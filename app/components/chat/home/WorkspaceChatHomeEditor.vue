@@ -1567,6 +1567,10 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
     padding: 52px 20px 0;
 }
 .home-edit--preview { display: contents; }
+/* Narrow panes can place the first block at the very top, under the fixed bar. */
+@container chat-pane (width < 900px) or (height <= 420px) {
+    .home-edit--preview > .workspace-chat-home { margin-top: 56px; }
+}
 /* While editing, the canvas is a plain grid inside that placement. */
 .home-edit :deep(.chat-empty-state.workspace-chat-home--editing[data-layout]) {
     flex: none;
