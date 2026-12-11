@@ -1,13 +1,13 @@
 import { defineEventHandler, getQuery } from 'h3';
 import { SHOP_ITEM_KINDS } from '~~/shared/shop/listings';
 import { SHOP_SHELF_PREVIEW_SIZE, shopFront } from '~~/shared/shop/storefront';
-import type { ShopCatalogPage } from '~~/shared/shop/view';
+import type { ShopCatalogResponse } from '~~/shared/shop/view';
 import { publicStorefront, taxonomyFor } from '../../shop/access';
 import { shopPage, shopRead } from '../../shop/route';
-import { catalogItemReader, listedItems, requireShopOpen } from '../../shop/service';
+import { catalogCards, listedItems, requireShopOpen } from '../../shop/service';
 
 /** Built from this site's own records, so it works while the marketplace is unreachable. */
-export default defineEventHandler(async (event): Promise<ShopCatalogPage> => {
+export default defineEventHandler(async (event): Promise<ShopCatalogResponse> => {
     const visitor = await shopRead(event);
     requireShopOpen(event);
     const query = getQuery(event);
@@ -30,27 +30,31 @@ export default defineEventHandler(async (event): Promise<ShopCatalogPage> => {
         else grouped.set(item.category, [item]);
     }
     const availableCategories = categories.filter(({ id }) => grouped.has(id));
-    const reader = catalogItemReader(event, visitor);
     const featured = home && !storefront ? all
         .filter((item): item is Extract<typeof item, { kind: 'plugin' }> => item.kind === 'plugin' && item.featured)
         .slice(0, page.pageSize) : [];
     const front = storefront && shopFront(storefront, all);
-    const [items, featuredItems, sections, categoryPreviews] = await Promise.all([
-        reader.items(page.items),
-        reader.plugins(featured),
-        front && Promise.all(front.sections.map(async (section) =>
-            section.kind === 'banner' ? section : { ...section, items: await reader.items(section.items) })),
-        home && !front && page.total >= 9 ? Promise.all(availableCategories.map(async (group) => {
-            const groupItems = grouped.get(group.id)!;
-            return { ...group, total: groupItems.length, items: await reader.items(groupItems.slice(0, SHOP_SHELF_PREVIEW_SIZE)) };
-        })) : [],
-    ]);
+    const rows = home && !front && page.total >= 9 ? availableCategories.map(group => {
+        const entries = grouped.get(group.id)!;
+        return { ...group, total: entries.length, items: entries.slice(0, SHOP_SHELF_PREVIEW_SIZE) };
+    }) : [];
+    const main = rows.length ? [] : page.items;
+    const visible = new Map(main.map(item => [item.pluginId, item]));
+    const shelves = front?.sections.flatMap(section => section.kind === 'shelf' ? section.items : []) ?? [];
+    for (const item of [...featured, ...shelves, ...rows.flatMap(row => row.items)]) visible.set(item.pluginId, item);
+    const cards = await catalogCards(event, visitor, [...visible.values()]);
+    const byId = new Map(cards.map(card => [card.pluginId, card]));
+    const ids = (items: typeof main) => items.map(item => item.pluginId).filter(id => byId.has(id));
+    const mainIds = new Set(ids(main));
     return {
-        ...page, items,
-        featured: featuredItems,
+        ...page,
+        items: cards.filter(card => mainIds.has(card.pluginId)),
+        cards: cards.filter(card => !mainIds.has(card.pluginId)),
+        featured: ids(featured),
         categories: availableCategories,
-        categoryPreviews,
+        categoryPreviews: rows.map(row => ({ ...row, items: ids(row.items) })),
         kinds: SHOP_ITEM_KINDS.filter((value) => all.some((item) => item.kind === value)),
-        storefront: sections && { sections },
+        storefront: front && { sections: front.sections.map(section =>
+            section.kind === 'banner' ? section : { ...section, items: ids(section.items) }) },
     };
 });

@@ -35,6 +35,9 @@ async function admin<T = any>(path: string, data?: object, status?: number): Pro
 const saved = async (id: string) => (await admin('/api/admin/shop/offers')).plugins.find((entry: { pluginId: string }) => entry.pluginId === id);
 const operations = async (id: string) => (await admin(`/api/admin/plugins/acquisitions?pluginId=${id}`)).operations;
 const catalog = async () => (await visitor.request.get('/api/shop/catalog')).json();
+const shelfNames = (shop: { items: ShopName[]; cards: ShopName[] }, ids: string[]) =>
+    ids.map(id => [...shop.items, ...shop.cards].find(item => item.pluginId === id)?.name);
+type ShopName = { pluginId: string; name: string };
 const marketplace = (online: boolean) => page.request.post(`${process.env.OR3_MARKETPLACE_REGISTRY_ORIGIN}/test/online`, { data: String(online), ignoreHTTPSErrors: true });
 
 const row = (id: string) => page.locator(`[data-shop-plugin="${id}"]`);
@@ -464,7 +467,7 @@ test('Shop admin organizes categories, tags and the storefront', async ({}, info
         await addSection('shelf');
         await page.getByLabel('Title', { exact: true }).fill(title);
         await pick(page.getByRole('combobox', { name: 'What goes on it' }), kind);
-        await pick(page.getByRole('combobox', { name: kind.endsWith('tag') ? 'Tag' : 'Category', exact: true }), value);
+        await pick(page.locator('form').getByRole('combobox', { name: kind.endsWith('tag') ? 'Tag' : 'Category', exact: true }), value);
         if (title === 'In the kitchen') await page.getByRole('switch', { name: 'Show this shelf' }).click();
     }
     await save.click();
@@ -479,7 +482,7 @@ test('Shop admin organizes categories, tags and the storefront', async ({}, info
     expect(sections.find((section: { kind: string }) => section.kind === 'banner')).toMatchObject({ headline: 'Good tools for a busy week', artwork: 'sunrise' });
     const shelves = sections.filter((section: { kind: string }) => section.kind === 'shelf');
     expect(shelves.map((shelf: { title: string }) => shelf.title)).toEqual(titles);
-    expect(shelves[0].items.map((item: { name: string }) => item.name)).toEqual(['Quick Notes', 'Color Cards']);
+    expect(shelfNames(shop, shelves[0].items)).toEqual(['Quick Notes', 'Color Cards']);
     expect(JSON.stringify(shop)).not.toContain('foodies');
     expect(JSON.stringify(shop)).not.toContain(THEMES);
     expect(shop.categories.slice(0, 1)).toEqual([{ id: expect.any(String), name: 'Food' }]);
@@ -734,12 +737,17 @@ test('Shop admin publishes banner destinations, full shelves and shareable listi
     const section = home.getByRole('region', { name: shelf.title, exact: true });
     await expect(section.getByRole('listitem')).toHaveCount(4, { timeout: 90_000 });
     await expect(section.getByRole('heading', { level: 4 })).toHaveText(items.slice(0, 4).map(({ name }) => name));
-    await expect(home.getByRole('region', { name: short.title }).getByRole('link', { name: /See all/i })).toHaveCount(0);
+    await expect(home.getByRole('region', { name: short.title }).getByRole('button', { name: /See all/i })).toHaveCount(0);
     await expect(home.getByRole('link', { name: /read the guide/i })).toHaveAttribute('href', webBanner.destination.url);
     await expect(home.getByRole('link', { name: pluginBanner.headline, exact: true })).toHaveAttribute('href', pluginPath);
-    await section.getByRole('link', { name: /See all/i }).click();
-    await expect(shopper).toHaveURL(origin + shelfPath);
-    await shopper.reload();
+    await section.getByRole('button', { name: /See all/i }).click();
+    const pane = shopper.getByTestId('shop-pane');
+    await expect(pane.locator('[data-shop-results]').getByRole('heading', { level: 3 })).toContainText(shelf.title);
+    await expect(pane.locator('[data-shop-results]').getByTestId('shop-card')).toHaveCount(items.length);
+    await shopper.screenshot({ path: info.outputPath('in-pane-shelf.png') });
+    await pane.getByRole('button', { name: 'Back to Shop' }).click();
+    await expect(section.getByRole('button', { name: /See all/i })).toBeFocused();
+    await shopper.goto(shelfPath);
     await expect(shopper.getByRole('heading', { name: shelf.title, exact: true })).toBeVisible();
     const cards = shopper.locator('main').getByRole('link').filter({ hasText: target.name });
     await expect(cards.first()).toHaveAttribute('href', pluginPath);
@@ -931,8 +939,8 @@ test('Shop admin writes prompts and connectors and puts them on shelves', async 
     let shop = await catalog();
     expect(shop.kinds).toEqual(expect.arrayContaining(['connector', 'prompt']));
     const shelf = (title: string) => shop.storefront.sections.find((section: { title?: string }) => section.title === title);
-    expect(shelf('Useful picks').items.map((item: { name: string }) => item.name)).toEqual(['Friendly editor', 'Temporary', 'Team Notes']);
-    expect(shelf('Connect your tools').items.map((item: { name: string }) => item.name)).toEqual(['Team Notes']);
+    expect(shelfNames(shop, shelf('Useful picks').items)).toEqual(['Friendly editor', 'Temporary', 'Team Notes']);
+    expect(shelfNames(shop, shelf('Connect your tools').items)).toEqual(['Team Notes']);
     expect(JSON.stringify(shop)).not.toContain('Fix grammar and spelling');
     expect((await (await visitor.request.get('/api/shop/catalog?kind=prompt')).json()).items.map((item: { name: string }) => item.name)).toEqual(['Friendly editor', 'Temporary']);
 
@@ -980,7 +988,7 @@ test('Shop admin writes prompts and connectors and puts them on shelves', async 
     await dialog().getByRole('button', { name: 'Delete' }).click();
     await said('Temporary was deleted.');
     shop = await catalog();
-    expect(shelf('Useful picks').items.map((item: { name: string }) => item.name)).toEqual(['Friendly editor', 'Team Notes']);
+    expect(shelfNames(shop, shelf('Useful picks').items)).toEqual(['Friendly editor', 'Team Notes']);
 
     // P6 and P19: one damaged record hides itself, is named here and is never replaced.
     const file = join(root, 'admin', 'shop', 'listings', `${connector.pluginId}.json`);

@@ -858,11 +858,13 @@ test('Shop supports keyboard browsing and shows outside costs on the card and de
     await page.close();
 });
 
-test('catalog layout handles loading, retry, empty, one listing and fifty listings', { tag: '@shop-display' }, async ({}, info) => {
+test('catalog layout handles loading, retry, empty, automatic shelves and sixty categories', { tag: '@shop-display' }, async ({}, info) => {
     // Vary the catalog response to inspect the same screen at both design limits.
     // The other journeys exercise real offers and personal access.
     const catalog = await json(await owner.api.get('/api/shop/catalog'));
-    const first = catalog.items[0];
+    const sample = catalog.items[0] ?? catalog.cards[0];
+    const first = { ...sample, categoryName: catalog.categories.find((group: { id: string }) => group.id === sample.category)?.name };
+    expect(first).not.toHaveProperty('permissions');
     const page = await owner.context.newPage();
     const pane = page.getByTestId('shop-pane');
     let count = -1;
@@ -875,18 +877,25 @@ test('catalog layout handles loading, retry, empty, one listing and fifty listin
             ...first, pluginId: 'layout.plugin-' + index, name: 'Tool ' + index,
             category: index % 2 ? 'design' : 'writing', categoryName: index % 2 ? 'Design' : 'Writing',
         });
+        if (count === 60) items.forEach((item, index) => {
+            item.category = 'group-' + index;
+            item.categoryName = 'Category ' + index;
+        });
         const categories = [...new Map(items.map(item => [item.category, { id: item.category, name: item.categoryName }])).values()];
         const category = new URL(route.request().url()).searchParams.get('category');
         const matches = category ? items.filter(item => item.category === category) : items;
         const categoryPreviews = category || count < 9 ? [] : categories.map((group) => {
             const entries = items.filter(item => item.category === group.id);
-            return { ...group, items: entries.slice(0, 4), total: entries.length };
+            return { ...group, items: entries.slice(0, 4).map(item => item.pluginId), total: entries.length };
         });
-        await route.fulfill({ json: { items: matches.slice(0, 24), categories, categoryPreviews, kinds: items.length ? ['plugin'] : [], storefront: null, featured: items.slice(0, 1),
+        await route.fulfill({ json: { items: categoryPreviews.length ? [] : matches.slice(0, 24), cards: categoryPreviews.length ? items : [], categories, categoryPreviews, kinds: items.length ? ['plugin'] : [], storefront: null, featured: items.slice(0, 1).map(item => item.pluginId),
             total: matches.length, page: 1, pageSize: 24 } });
     });
     try {
+        // The disposable host boots a fresh workspace before the Shop can request its catalog.
+        const requested = page.waitForRequest('**/api/shop/catalog*');
         await page.goto('/chat?dashboard=shop');
+        await requested;
         await expect(page.locator('#dashboard-shell')).toBeHidden();
         await expect(pane.getByTestId('shop-loading')).toBeVisible();
         await expect(pane.getByRole('heading', { name: 'Shop', exact: true })).toBeVisible();
@@ -900,11 +909,24 @@ test('catalog layout handles loading, retry, empty, one listing and fifty listin
         await expect(pane.getByTestId('shop-empty')).toBeVisible();
         await expect(page.locator('#dashboard-shell')).toBeHidden();
         await expect(page.getByRole('tab', { name: 'Shop', exact: true })).toHaveCount(1);
-        for (count of [1, 50]) {
+        for (count of [1, 50, 60]) {
             await page.reload();
             await expect(pane.getByTestId('shop-featured')).toBeVisible();
             if (count === 1) await expect(pane.getByTestId('shop-featured').getByRole('heading', { name: first.name })).toBeVisible();
-            else await expect(pane.getByRole('heading', { name: 'Writing', exact: true })).toBeVisible();
+            else if (count === 50) {
+                const all = pane.getByRole('region', { name: 'Writing', exact: true }).getByRole('button', { name: /See all/ });
+                await all.click();
+                await expect(pane.locator('[data-shop-results] h3')).toContainText('Writing');
+                await pane.getByRole('button', { name: 'Back to Shop' }).click();
+                await expect(all).toBeFocused();
+            } else {
+                const category = pane.getByRole('combobox', { name: 'Category', exact: true });
+                await expect(category).toBeVisible();
+                await category.click();
+                await expect(page.getByRole('option', { name: 'Category 59', exact: true })).toBeAttached();
+                await page.keyboard.press('Escape');
+                expect(await pane.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+            }
             await page.screenshot({ path: info.outputPath('catalog-' + count + '.png') });
         }
     } finally {

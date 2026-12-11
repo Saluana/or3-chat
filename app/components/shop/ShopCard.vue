@@ -46,31 +46,31 @@ const extraPrice = computed(() => {
 const pill = computed(() => {
     const { plugin } = props;
     if (plugin.kind === 'prompt') {
-        if (props.preview) return 'Add';
+        if (props.preview) return 'Available';
         if (!mounted.value || !promptCopies?.ready.value) return '';
-        return promptCopies.value.has(plugin.pluginId) ? 'Added' : 'Add';
+        return promptCopies.value.has(plugin.pluginId) ? 'Added' : 'Available';
     }
     if (plugin.kind === 'connector') {
-        if (props.preview) return 'Connect';
+        if (props.preview) return 'Available';
         if (!mounted.value || !connectors?.ready.value) return '';
-        if (connectors.cloudPlanRequired.value) return 'Upgrade';
+        if (connectors.cloudPlanRequired.value) return 'Plan required';
         const saved = connectors.connectors.value.find((row) => !row.retired && row.url === plugin.connector.url);
-        return saved ? (saved.status === 'ready' ? 'Added' : 'Finish setup') : 'Connect';
+        return saved ? (saved.status === 'ready' ? 'Added' : 'Setup required') : 'Available';
     }
     const { action, inLibrary, portableClient } = plugin;
     switch (action) {
         case 'get-free':
         case 'add-to-library':
-            if (portableClient && !qualified.value) return 'View details';
-            return action === 'get-free' ? 'Get' : 'Add';
+            if (portableClient && !qualified.value) return 'Unsupported';
+            return plugin.canManage === false ? 'Owner required' : 'Available';
         case 'open': return 'Installed';
-        case 'upgrade': return 'Upgrade';
+        case 'upgrade': return 'Plan required';
         case 'unavailable': return 'Unavailable';
-        case 'cannot-check': return 'Check access';
-        case 'ask-owner': return 'Ask owner';
+        case 'cannot-check': return 'Access unknown';
+        case 'ask-owner': return 'Owner required';
         case 'needs-approval': return 'Needs approval';
-        case 'finish-setup': return 'Finish setup';
-        case 'turn-on': return inLibrary ? 'Added' : 'Turn on';
+        case 'finish-setup': return 'Setup required';
+        case 'turn-on': return inLibrary ? 'Added' : 'Off';
     }
 });
 const ownedStatus = computed(() => pill.value === 'Installed' || pill.value === 'Added');
@@ -89,7 +89,7 @@ const ownedStatus = computed(() => pill.value === 'Installed' || pill.value === 
             <p v-if="plugin.summary" :id="id + '-summary'" class="mt-3 line-clamp-2 text-sm leading-snug wrap-anywhere">{{ plugin.summary }}</p>
         </div>
         <footer class="shop-card-footer">
-            <p :id="id + '-price'" :title="[price, plugin.externalCostNote].filter(Boolean).join(' · ')" class="min-w-0 truncate text-xs font-medium">
+            <p :id="id + '-price'" :title="[price, plugin.externalCostNote].filter(Boolean).join(' · ')" class="min-w-0 wrap-anywhere text-xs font-medium">
                 <template v-if="extraPrice">
                     <span aria-hidden="true">{{ price }} · <span>{{ extraPrice }}</span></span>
                     <span class="sr-only">{{ price }}. {{ plugin.externalCostNote }}</span>
@@ -97,19 +97,21 @@ const ownedStatus = computed(() => pill.value === 'Installed' || pill.value === 
                 <template v-else>{{ price }}</template>
             </p>
             <component
-                :is="preview ? 'span' : to ? NuxtLink : 'button'"
-                v-bind="preview ? {} : to ? { to } : { type: 'button' }"
-                class="shop-card-pill"
-                :class="{ 'shop-card-open': !preview, quiet: ownedStatus || !pill, primary: ['Get', 'Add', 'Connect'].includes(pill) }"
-                :data-shop-plugin="preview ? undefined : plugin.pluginId"
-                :aria-labelledby="preview ? undefined : id + '-name'"
-                :aria-describedby="preview ? undefined : describedBy"
-                @click="!preview && $emit('open')"
+                v-if="!preview"
+                :is="to ? NuxtLink : 'button'"
+                v-bind="to ? { to } : { type: 'button' }"
+                class="shop-card-open"
+                :data-shop-plugin="plugin.pluginId"
+                :aria-labelledby="id + '-name'"
+                :aria-describedby="describedBy"
+                @click="$emit('open')"
             >
-                <span v-if="to" class="sr-only">{{ plugin.name }}</span>
+                <span class="sr-only">{{ plugin.name }}</span>
+            </component>
+            <span v-if="pill" class="shop-card-pill" :class="{ quiet: ownedStatus }">
                 <UIcon v-if="ownedStatus" name="i-lucide-check" class="size-3.5" aria-hidden="true" />
                 <span :id="id + '-status'">{{ pill }}</span>
-            </component>
+            </span>
         </footer>
     </article>
 </template>
@@ -130,7 +132,7 @@ const ownedStatus = computed(() => pill.value === 'Installed' || pill.value === 
     display: flex;
     align-items: center;
     justify-content: space-between;
-    height: 2.5rem;
+    min-height: 2.5rem;
     flex-shrink: 0;
     gap: 0.625rem;
     padding-top: 0.625rem;
@@ -150,10 +152,6 @@ const ownedStatus = computed(() => pill.value === 'Installed' || pill.value === 
     background: var(--ui-bg-elevated);
     color: var(--ui-text);
 }
-.shop-card-pill.primary {
-    background: var(--ui-text-highlighted);
-    color: var(--ui-bg);
-}
 .shop-card-pill.quiet {
     padding-inline: 0;
     background: transparent;
@@ -161,7 +159,6 @@ const ownedStatus = computed(() => pill.value === 'Installed' || pill.value === 
     font-weight: 500;
 }
 .shop-card.is-interactive:hover { border-color: var(--ui-primary); }
-.shop-card-open { text-align: start; cursor: pointer; outline: none; }
-.shop-card-open::after { position: absolute; inset: 0; content: ''; border-radius: inherit; }
+.shop-card-open { position: absolute; inset: 0; cursor: pointer; outline: none; border-radius: inherit; }
 .shop-card:has(:focus-visible) { outline: 2px solid var(--ui-primary); outline-offset: 2px; }
 </style>

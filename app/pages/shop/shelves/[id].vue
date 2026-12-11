@@ -2,7 +2,7 @@
 /** Everything on one Shop shelf. The Shop itself shows only the first few. */
 import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from 'vue';
 import { shopPluginPath } from '~~/shared/shop/storefront';
-import type { ShopItem, ShopShelfPage } from '~~/shared/shop/view';
+import type { ShopCardItem, ShopShelfPage } from '~~/shared/shop/view';
 import ShopCard from '~/components/shop/ShopCard.vue';
 import { shopError, shopNoun } from '~/components/shop/shop-ui';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
@@ -99,7 +99,7 @@ function focusPlugin(pluginId: string, preventScroll = false): void {
 }
 
 let returnTo: { pluginId: string; top: number } | null = null;
-function rememberPosition({ pluginId }: ShopItem) {
+function rememberPosition({ pluginId }: ShopCardItem) {
     returnTo = { pluginId, top: root.value?.scrollTop ?? 0 };
     shelfReturn.value = { shelfId, pluginId };
 }

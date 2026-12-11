@@ -31,12 +31,12 @@ vi.mock('../../../shop/route', () => ({
 vi.mock('../../../shop/service', () => ({
     listedItems: () => mock.cards,
     requireShopOpen: () => {},
-    catalogItemReader: (_: H3Event, { userId }: { userId: string }) => {
+    catalogCards: (_: H3Event, { userId }: { userId: string }, cards: typeof mock.cards) => {
         const get = (items: typeof mock.cards) => items.map((item) => {
             mock.rendered(item.pluginId);
             return { ...item, owned: userId === 'owner' };
         });
-        return { items: get, plugins: get };
+        return get(cards);
     },
 }));
 
@@ -66,8 +66,10 @@ describe('shop catalog page', () => {
         const home = await request();
         expect(home.categoryPreviews.map(({ id, items, total }) => [id, items.length, total]))
             .toEqual([['tools', 4, 495], ['writing', 4, 5]]);
-        expect(home.featured).toHaveLength(2);
-        expect(mock.rendered).toHaveBeenCalledTimes(34);
+        expect(home.featured).toEqual(['plugin-0', 'plugin-1']);
+        expect(home.cards).toHaveLength(8);
+        expect(home.items).toEqual([]);
+        expect(mock.rendered).toHaveBeenCalledTimes(8);
     });
 
     it('hydrates a saved storefront shelf preview without returning all matching cards', async () => {
@@ -78,8 +80,7 @@ describe('shop catalog page', () => {
         expect(home.featured).toEqual([]);
         expect(home.categoryPreviews).toEqual([]);
         expect(home.storefront?.sections[0]).toMatchObject({ total: 500, items: [
-            { pluginId: 'plugin-499', owned: true }, { pluginId: 'plugin-498' },
-            { pluginId: 'plugin-497' }, { pluginId: 'plugin-496' },
+            'plugin-499', 'plugin-498', 'plugin-497', 'plugin-496',
         ] });
         expect(mock.rendered).toHaveBeenCalledTimes(28);
     });

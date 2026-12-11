@@ -63,22 +63,7 @@
                 <div class="flex flex-col gap-5">
                     <template v-if="shown.length">
                         <UInput v-model="search" type="search" icon="i-lucide-search" size="lg" :placeholder="searchLabel" :aria-label="searchLabel" maxlength="80" />
-                        <div v-if="kinds.length > 1" class="flex flex-wrap gap-2" role="group" aria-label="Type">
-                            <UButton v-for="id in ['' as const, ...kinds]" :key="id" color="neutral" :variant="kind === id ? 'solid' : 'outline'" :aria-pressed="kind === id" @click="chooseKind(id)">{{ id ? SHOP_KIND_LABELS[id].many : 'Everything' }}</UButton>
-                        </div>
-                        <div v-if="categories.length" class="flex flex-wrap items-center gap-2" role="group" aria-label="Categories">
-                            <UButton
-                                v-for="{ id, name } in [{ id: '', name: 'All' }, ...categories]"
-                                :key="id"
-                                size="sm"
-                                color="neutral"
-                                :variant="category === id ? 'solid' : 'soft'"
-                                :aria-pressed="category === id"
-                                @click="category = id"
-                            >
-                                {{ name }}
-                            </UButton>
-                        </div>
+                        <ShopFilters :kinds="kinds" :categories="categories" :kind="kind" :category="category" @kind="chooseKind" @category="category = $event" />
                     </template>
                     <div v-if="filtering && front.sections.length" class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-(--ui-text-muted)">
                         <p>Storefront layout is hidden while preview filters are active.</p>
@@ -111,6 +96,7 @@ import { ShopBannerDestinationSchema, shopFront, SHOP_MAX_BANNERS, SHOP_MAX_SHEL
 import BannerEditor from '~/components/admin/shop/BannerEditor.vue';
 import ShelfEditor from '~/components/admin/shop/ShelfEditor.vue';
 import SortableList from '~/components/admin/shop/SortableList.vue';
+import ShopFilters from '~/components/shop/ShopFilters.vue';
 import ShopCard from '~/components/shop/ShopCard.vue';
 import ShopStorefront from '~/components/shop/ShopStorefront.vue';
 import { shopNoun } from '~/components/shop/shop-ui';

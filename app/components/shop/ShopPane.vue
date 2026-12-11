@@ -2,9 +2,9 @@
 /** The Shop and My plugins. My plugins also works while the Shop is closed. Prompts and connectors live in their own places. */
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, shallowReactive, shallowRef, useTemplateRef, watch } from 'vue';
 import type { PanePluginApi } from '~/plugins/pane-plugin-api.client';
-import { SHOP_SHELF_PREVIEW_SIZE } from '~~/shared/shop/storefront';
+import type { ShopFront } from '~~/shared/shop/storefront';
 import { SHOP_KIND_LABELS, type ShopItemKind } from '~~/shared/shop/listings';
-import type { ShopCatalogPage, ShopItem, ShopPlugin, ShopPluginDetails } from '~~/shared/shop/view';
+import type { ShopCardItem, ShopCatalogPage, ShopCatalogResponse, ShopShelfPage, ShopItem, ShopPlugin, ShopPluginDetails } from '~~/shared/shop/view';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
 import {
     findOpenShopTab, MY_PLUGINS_PANE_ID, openShopPane, SHOP_PANE_ID, useShopListingIntent,
@@ -12,6 +12,7 @@ import {
 } from '~/composables/shop/useShopNavigation';
 import { holdLeavingView } from '~/utils/motion';
 import ShopCard from './ShopCard.vue';
+import ShopFilters from './ShopFilters.vue';
 import ShopFeatured from './ShopFeatured.vue';
 import ShopLibrary from './ShopLibrary.vue';
 import ShopPluginPage from './ShopPluginPage.vue';
@@ -60,7 +61,7 @@ const loadMoreFailure = ref('');
 const libraryDirty = ref(false);
 let libraryRevision = 0;
 
-const selected = shallowRef<ShopItem | null>(null);
+const selected = shallowRef<ShopCardItem | null>(null);
 const details = shallowRef<ShopPluginDetails | null>(null);
 const detailsFailed = ref(false);
 const detailsUnavailable = ref(false);
@@ -72,40 +73,63 @@ const detailsCache = shallowReactive(new Map<string, ShopPluginDetails>());
 const pendingDetails = new Map<string, AbortController>();
 
 // Commit filters with their results so pending requests cannot relabel the previous grid.
-const displayedFilters = shallowRef<{ search: string; category: string; kind: ShopItemKind | '' }>({ search: '', category: '', kind: '' });
+const shelf = ref('');
+const displayedFilters = shallowRef({ search: '', category: '', kind: '' as ShopItemKind | '', shelf: '' });
+const shelfTitle = ref('');
+const automatic = computed<ShopFront<ShopCardItem>>(() => ({
+    sections: rows.value.map(row => ({ ...row, kind: 'shelf', title: row.name, subtitle: '', visible: true })),
+}));
 const filtering = computed(() => Object.values(displayedFilters.value).some(Boolean));
 const featuredId = ref('');
 const featured = computed(() => {
     const page = catalog.value;
-    return page?.featured.length ? page.featured : page?.items.slice(0, 1) ?? [];
+    return page?.featured.length ? page.featured : page?.items.length ? page.items.slice(0, 1) : rows.value[0]?.items.slice(0, 1) ?? [];
 });
 const resultCount = computed(() => {
     const total = catalog.value?.total ?? 0;
     return `${total} ${noun(total)}`;
 });
 /** Choosing a filter fades the new results in. Typing does not, so the cards stay steady. */
-const resultsKey = computed(() => `${filtering.value}:${displayedFilters.value.kind}:${displayedFilters.value.category}`);
+const resultsKey = computed(() => `${filtering.value}:${displayedFilters.value.kind}:${displayedFilters.value.category}:${displayedFilters.value.shelf}`);
 const noun = (count?: number) => shopNoun(displayedFilters.value.kind ? [displayedFilters.value.kind] : catalog.value?.kinds ?? [], count);
+const resultsTitle = computed(() => {
+    const { category, shelf, kind, search } = displayedFilters.value;
+    if (shelf) return shelfTitle.value;
+    if (category) return catalog.value?.categories.find(group => group.id === category)?.name ?? 'Results';
+    if (kind && !search) return SHOP_KIND_LABELS[kind].many;
+    return filtering.value ? 'Results' : `All ${noun()}`;
+});
 const searchLabel = computed(() => `Search ${(catalog.value?.kinds.length ?? 1) > 1 ? 'the Shop' : shopNoun(catalog.value?.kinds ?? ['plugin'])}`);
-/** The type filter appears once there is more than one type to choose from. */
-const kindFilters = computed<{ id: ShopItemKind | ''; name: string }[]>(() => (catalog.value?.kinds.length ?? 0) > 1
-    ? [{ id: '', name: 'Everything' }, ...catalog.value!.kinds.map((id) => ({ id, name: SHOP_KIND_LABELS[id].many }))]
-    : []);
-
 let listRequest: AbortController | undefined;
 let detailRequest: AbortController | undefined;
 let searchTimer: ReturnType<typeof setTimeout> | undefined;
 
-const filters = () => ({ search: search.value.trim(), category: category.value, kind: kind.value });
+const filters = () => ({ search: search.value.trim(), category: category.value, kind: kind.value, shelf: shelf.value });
 const draftPending = computed(() => {
     const displayed = displayedFilters.value;
     const draft = filters();
-    return draft.search !== displayed.search || draft.category !== displayed.category || draft.kind !== displayed.kind;
+    return draft.search !== displayed.search || draft.category !== displayed.category || draft.kind !== displayed.kind || draft.shelf !== displayed.shelf;
 });
-const fetchCatalog = (query: ReturnType<typeof filters> & { page?: number }, signal: AbortSignal) =>
-    $fetch<ShopCatalogPage, '/api/shop/catalog'>('/api/shop/catalog', { query: {
+async function fetchCatalog(query: ReturnType<typeof filters> & { page?: number }, signal: AbortSignal): Promise<ShopCatalogPage> {
+    if (query.shelf) {
+        const result = await $fetch<ShopShelfPage, `/api/shop/shelves/${string}`>(`/api/shop/shelves/${encodeURIComponent(query.shelf)}`, {
+            query: { page: query.page }, signal,
+        });
+        if (!signal.aborted) shelfTitle.value = result.title;
+        return { ...result, kinds: catalog.value?.kinds ?? [], categories: [], featured: [], categoryPreviews: [], storefront: null };
+    }
+    const page = await $fetch<ShopCatalogResponse, '/api/shop/catalog'>('/api/shop/catalog', { query: {
         search: query.search || undefined, category: query.category || undefined, kind: query.kind || undefined, page: query.page,
     }, signal });
+    const byId = new Map([...page.items, ...page.cards].map(card => [card.pluginId, card]));
+    const cards = (ids: string[]) => ids.map(id => byId.get(id)!);
+    return {
+        ...page, featured: cards(page.featured),
+        categoryPreviews: page.categoryPreviews.map(row => ({ ...row, items: cards(row.items) })),
+        storefront: page.storefront && { sections: page.storefront.sections.map(section =>
+            section.kind === 'banner' ? section : { ...section, items: cards(section.items) }) },
+    };
+}
 
 async function load(): Promise<void> {
     if (paneSessionVersion !== sessionVersion.value) return;
@@ -197,16 +221,37 @@ function chooseKind(id: ShopItemKind | ''): void {
     if (kind.value === id) return;
     clearTimeout(searchTimer);
     kind.value = id;
+    category.value = '';
     void load();
 }
-async function seeAllCategory(id: string): Promise<void> {
+const shelfReturn = shallowRef<{ section: string; top: number } | null>(null);
+async function seeAll(id: string, automatic: boolean): Promise<void> {
+    clearTimeout(searchTimer);
+    rememberScroll();
+    shelfReturn.value = { section: (automatic ? 'category:' : 'shelf:') + id, top: savedScrollTop };
+    shelf.value = automatic ? '' : id;
+    category.value = automatic ? id : '';
+    kind.value = '';
+    search.value = '';
     scrollTo(0);
-    await chooseCategory(id);
-    if (displayedFilters.value.category !== id) return;
+    await load();
     await nextTick();
-    currentView.value?.querySelector<HTMLElement>('[data-shop-results] h3')?.focus({ preventScroll: true });
+    if (isActive.value && props.focused && shelfReturn.value) currentView.value?.querySelector<HTMLElement>('[data-shop-results] h3')?.focus({ preventScroll: true });
+}
+async function backToShop(): Promise<void> {
+    const place = shelfReturn.value;
+    shelfReturn.value = null;
+    shelf.value = '';
+    category.value = '';
+    await load();
+    await nextTick();
+    if (!place || draftPending.value || !isActive.value || !props.focused) return;
+    scrollTo(place.top);
+    currentView.value?.querySelector<HTMLElement>(`[data-shop-section="${CSS.escape(place.section)}"] [data-shop-all]`)?.focus({ preventScroll: true });
 }
 function clearFilters(): void {
+    shelfReturn.value = null;
+    shelf.value = '';
     search.value = '';
     kind.value = '';
     void chooseCategory('');
@@ -234,8 +279,8 @@ async function loadFeaturedDetails(id: string): Promise<void> {
 }
 
 function applyDetails(answer: ShopPluginDetails): void {
-    if (selectedMutated && selected.value?.pluginId === answer.plugin.pluginId) {
-        details.value = { ...answer, plugin: selected.value };
+    if (selectedMutated && details.value?.plugin.pluginId === answer.plugin.pluginId) {
+        details.value = { ...answer, plugin: details.value.plugin };
     } else {
         details.value = answer;
         replace(answer.plugin);
@@ -249,7 +294,7 @@ async function loadDetails(force = false): Promise<void> {
     detailsFailed.value = false;
     detailsUnavailable.value = false;
     const cached = !force ? detailsCache.get(plugin.pluginId) : undefined;
-    if (cached) details.value = { ...cached, plugin };
+    if (cached) details.value = cached;
 
     const controller = new AbortController();
     detailRequest = controller;
@@ -270,11 +315,6 @@ async function loadDetails(force = false): Promise<void> {
         if (detailsUnavailable.value) {
             detailsCache.delete(plugin.pluginId);
             details.value = null;
-            if (!selectedMutated) {
-                selected.value = plugin.kind === 'plugin'
-                    ? { ...plugin, action: 'unavailable' }
-                    : { ...plugin, listed: false };
-            }
         }
     } finally {
         if (detailRequest === controller) {
@@ -316,7 +356,7 @@ function refreshLibrary(): void {
 
 /** One answer updates every place this plugin is shown. */
 function replace(plugin: ShopItem): void {
-    const swap = <T extends ShopItem>(items: T[]) => items.map((item) => item.pluginId === plugin.pluginId ? plugin as T : item);
+    const swap = (items: ShopCardItem[]) => items.map(item => item.pluginId === plugin.pluginId ? plugin : item);
     if (selected.value?.pluginId === plugin.pluginId) selected.value = plugin;
     if (catalog.value) {
         const { items, featured: picks, storefront } = catalog.value;
@@ -330,7 +370,9 @@ function replace(plugin: ShopItem): void {
             },
         };
     }
-    if (library.value) library.value = { ...library.value, items: swap(library.value.items) };
+    if (library.value && plugin.kind === 'plugin') {
+        library.value = { ...library.value, items: library.value.items.map(item => item.pluginId === plugin.pluginId ? plugin : item) };
+    }
     rows.value = rows.value.map((row) => ({ ...row, items: swap(row.items) }));
 }
 
@@ -360,7 +402,7 @@ function scrollTo(top: number): void {
     savedScrollTop = top;
     if (root.value?.isConnected) root.value.scrollTop = top;
 }
-async function openPlugin(plugin: ShopItem): Promise<void> {
+async function openPlugin(plugin: ShopCardItem): Promise<void> {
     const section = clickedTrigger?.dataset.shopPlugin === plugin.pluginId
         ? clickedTrigger?.closest<HTMLElement>('[data-shop-section]')?.dataset.shopSection
         : undefined;
@@ -520,6 +562,8 @@ function resetPaneData(): void {
     library.value = null;
     markLibraryDirty();
     featuredId.value = '';
+    shelfReturn.value = null;
+    shelf.value = '';
     rows.value = [];
     returnTo = null;
     clickedTrigger = null;
@@ -581,7 +625,17 @@ onBeforeUnmount(() => {
                         <UButton class="self-start" color="neutral" variant="ghost" icon="i-lucide-arrow-left" @click="closePlugin">
                             {{ view === 'library' ? 'My plugins' : 'Shop' }}
                         </UButton>
-                        <ShopPluginPage :plugin="selected" :details="details" :failed="detailsFailed" :unavailable="detailsUnavailable" :checking="loadingDetails" :shareable="view === 'home' && shopOpen && !detailsFailed" @updated="onPluginUpdated" @refresh="refreshDetails" />
+                        <ShopPluginPage v-if="details" :plugin="details.plugin" :details="details" :failed="detailsFailed" :unavailable="detailsUnavailable" :checking="loadingDetails" :shareable="view === 'home' && shopOpen && !detailsFailed" @updated="onPluginUpdated" @refresh="refreshDetails" />
+                        <div v-else class="shop-message">
+                            <h2 tabindex="-1" class="text-2xl font-semibold outline-none" data-shop-heading>{{ selected.name }}</h2>
+                            <p>{{ selected.summary }}</p>
+                            <p v-if="detailsUnavailable" role="alert" data-testid="shop-details-unavailable">This listing is no longer available.</p>
+                            <template v-else-if="detailsFailed">
+                                <p role="alert">Couldn’t load the listing.</p>
+                                <UButton @click="refreshDetails">Try again</UButton>
+                            </template>
+                            <USkeleton v-else class="or3-loading-delay h-40 w-full" />
+                        </div>
                         </template>
 
                         <template v-else-if="loadingLinked || failedLinkedId">
@@ -601,7 +655,8 @@ onBeforeUnmount(() => {
                             <UButton v-else-if="shopOpen" color="neutral" variant="soft" icon="i-lucide-store" data-testid="shop-open-home" @click="navigateView('home')">Shop</UButton>
                         </header>
 
-                        <div v-if="view === 'home' && shopOpen && (catalog?.categories.length || catalog?.total || catalog?.items.length || filtering)" class="or3-new-content flex flex-col gap-5">
+                        <UButton v-if="view === 'home' && shelfReturn" class="self-start" color="neutral" variant="ghost" icon="i-lucide-arrow-left" @click="backToShop">Back to Shop</UButton>
+                        <div v-else-if="view === 'home' && shopOpen && (catalog?.categories.length || catalog?.total || catalog?.items.length || filtering)" class="or3-new-content flex flex-col gap-5">
                             <UInput
                                 v-model="search"
                                 type="search"
@@ -613,22 +668,7 @@ onBeforeUnmount(() => {
                                 data-testid="shop-search"
                                 @update:model-value="onSearch"
                             />
-                            <div v-if="kindFilters.length" class="flex flex-wrap gap-2" role="group" aria-label="Type">
-                                <UButton v-for="{ id, name } in kindFilters" :key="id" color="neutral" :variant="kind === id ? 'solid' : 'outline'" :aria-pressed="kind === id" @click="chooseKind(id)">{{ name }}</UButton>
-                            </div>
-                            <div v-if="catalog?.categories.length" class="flex flex-wrap items-center gap-2" role="group" aria-label="Categories">
-                                <UButton
-                                    v-for="{ id, name } in [{ id: '', name: 'All' }, ...catalog.categories]"
-                                    :key="id"
-                                    size="sm"
-                                    color="neutral"
-                                    :variant="category === id ? 'solid' : 'soft'"
-                                    :aria-pressed="category === id"
-                                    @click="chooseCategory(id)"
-                                >
-                                    {{ name }}
-                                </UButton>
-                            </div>
+                            <ShopFilters v-if="catalog" :kinds="catalog.kinds" :categories="catalog.categories" :kind="kind" :category="category" @kind="chooseKind" @category="chooseCategory" />
                         </div>
 
                         <p role="status" class="sr-only">{{ view === 'home' && filtering && !loading ? resultCount : '' }}</p>
@@ -665,26 +705,16 @@ onBeforeUnmount(() => {
                                         <UButton color="neutral" variant="soft" @click="clearFilters">Show everything</UButton>
                                     </div>
                                 </template>
-                                <ShopStorefront v-else-if="catalog.storefront?.sections.length" :front="catalog.storefront" @open="openPlugin" />
+                                <ShopStorefront v-else-if="catalog.storefront?.sections.length" :front="catalog.storefront" @open="openPlugin" @all="seeAll($event, false)" />
                                 <div v-else-if="!catalog.total && !catalog.items.length" class="shop-message" data-testid="shop-empty">
                                     <h3 class="text-lg font-semibold">Nothing in the Shop yet</h3>
                                     <p class="text-(--ui-text-muted)">Things appear here when an administrator adds them.</p>
                                 </div>
                                 <ShopFeatured v-else-if="!catalog.storefront && featured.length" v-model:selected-id="featuredId" :plugins="featured" :fallback="!catalog.featured.length" :details-cache="detailsCache" :load-details="loadFeaturedDetails" @open="openPlugin" />
 
-                                <template v-if="!filtering && rows.length">
-                                    <section v-for="row in rows" :key="row.id" :aria-label="row.name" data-testid="shop-row" :data-shop-section="'category:' + row.id">
-                                        <div class="mb-3 flex items-center justify-between gap-3">
-                                            <h3 class="text-lg font-semibold">{{ row.name }}</h3>
-                                            <UButton v-if="row.total > SHOP_SHELF_PREVIEW_SIZE" size="sm" color="neutral" variant="ghost" :aria-label="`See all ${row.name}`" @click="seeAllCategory(row.id)">See all</UButton>
-                                        </div>
-                                        <ul class="shop-row">
-                                            <li v-for="plugin in row.items.slice(0, SHOP_SHELF_PREVIEW_SIZE)" :key="plugin.pluginId"><ShopCard :plugin="plugin" @open="openPlugin(plugin)" /></li>
-                                        </ul>
-                                    </section>
-                                </template>
+                                <ShopStorefront v-if="!filtering && rows.length" :front="automatic" automatic @open="openPlugin" @all="seeAll($event, true)" />
                                 <section v-else-if="catalog.items.length && (filtering || catalog.storefront || catalog.total > 1)" :aria-label="filtering ? 'Results' : `All ${noun()}`" data-shop-results data-shop-section="results">
-                                    <h3 class="mb-3 text-lg font-semibold" tabindex="-1">{{ displayedFilters.category ? catalog.categories.find(({ id }) => id === displayedFilters.category)?.name : filtering ? displayedFilters.kind && !displayedFilters.search ? SHOP_KIND_LABELS[displayedFilters.kind].many : 'Results' : `All ${noun()}` }} <span v-if="filtering" aria-hidden="true" class="ms-1 font-normal text-(--ui-text-muted)">{{ catalog.total }}</span></h3>
+                                    <h3 class="mb-3 text-lg font-semibold" tabindex="-1">{{ resultsTitle }} <span v-if="filtering" aria-hidden="true" class="ms-1 font-normal text-(--ui-text-muted)">{{ catalog.total }}</span></h3>
                                     <ul class="shop-grid">
                                         <li v-for="plugin in catalog.items" :key="plugin.pluginId"><ShopCard :plugin="plugin" @open="openPlugin(plugin)" /></li>
                                     </ul>
@@ -746,23 +776,6 @@ onBeforeUnmount(() => {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr));
     gap: 1rem;
-}
-
-/* Padding keeps the focus ring and card edge inside the scroll area. */
-.shop-row {
-    display: grid;
-    grid-auto-flow: column;
-    grid-auto-columns: min(78cqw, 15rem);
-    gap: 1rem;
-    overflow-x: auto;
-    padding: 4px 4px 0.75rem;
-    margin-inline: -4px;
-    scroll-snap-type: x proximity;
-    scroll-padding-inline: 4px;
-}
-
-.shop-row > li {
-    scroll-snap-align: start;
 }
 
 .shop-message {

@@ -1,14 +1,11 @@
 import { computed } from 'vue';
 import { useState } from '#imports';
 import { SHOP_KIND_LABELS, type ShopItemKind } from '~~/shared/shop/listings';
-import type { RecommendedPlugin, ShopItem, ShopListing, ShopPlugin } from '~~/shared/shop/view';
+import type { RecommendedPlugin, ShopItem, ShopCardItem } from '~~/shared/shop/view';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
 import { formatDate } from '~/utils/date';
 
-/** What a card shows. The admin preview has no visitor, so it fills in only these. */
-type CardDisplay = 'pluginId' | 'name' | 'publisherName' | 'summary' | 'category' | 'icon' | 'externalCostNote';
-export type ShopCardPlugin = Pick<ShopPlugin, CardDisplay | 'kind' | 'terms' | 'action' | 'inLibrary'> & Partial<Pick<ShopPlugin, 'portableClient'>>;
-export type ShopCardItem = ShopCardPlugin | (Pick<ShopListing, CardDisplay> & ({ kind: 'prompt' } | { kind: 'connector'; connector: { url: string } }));
+export type { ShopCardItem } from '~~/shared/shop/view';
 
 /** "3 plugins" when everything is one kind, otherwise "3 items". */
 export function shopNoun(kinds: Iterable<ShopItemKind>, count = 2): string {

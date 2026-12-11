@@ -71,7 +71,7 @@ async function copyLink(): Promise<void> {
 }
 
 const cost = computed(() => shopCostNote(props.plugin));
-const { canManage, cloudPlanRequired } = useConnectors();
+const { cloudPlanRequired } = useConnectors();
 const terms = computed(() => shopTerms(props.plugin, cloudPlanRequired.value));
 const facts = computed(() => {
     const { plugin } = props;
@@ -100,7 +100,7 @@ const expectations = computed(() => {
     return [
         'The assistant can use it in this workspace’s chats.',
         ...(plugin.connector.signIn === 'members' ? ['Each person signs in with their own account.'] : []),
-        canManage.value ? 'You choose which actions it can take.' : 'Workspace owners choose which actions it can take.',
+        'The person who sets it up chooses which actions it can take.',
     ];
 });
 </script>

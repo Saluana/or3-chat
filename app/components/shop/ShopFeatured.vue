@@ -1,17 +1,17 @@
 <script setup lang="ts">
 import { computed, watch } from 'vue';
 import { SHOP_KIND_LABELS } from '~~/shared/shop/listings';
-import type { ShopItem, ShopPluginDetails } from '~~/shared/shop/view';
+import type { ShopCardItem, ShopPluginDetails } from '~~/shared/shop/view';
 import ShopArtwork from './ShopArtwork.vue';
 import { shopCardLabel, shopCostNote } from './shop-ui';
 
 const props = defineProps<{
-    plugins: readonly ShopItem[];
+    plugins: readonly ShopCardItem[];
     fallback?: boolean;
     detailsCache: ReadonlyMap<string, ShopPluginDetails>;
     loadDetails: (id: string) => void;
 }>();
-defineEmits<{ open: [plugin: ShopItem] }>();
+defineEmits<{ open: [plugin: ShopCardItem] }>();
 const selectedId = defineModel<string>('selectedId', { required: true });
 const selected = computed(() => props.plugins.find((plugin) => plugin.pluginId === selectedId.value) ?? props.plugins[0]!);
 const cost = computed(() => shopCostNote(selected.value));

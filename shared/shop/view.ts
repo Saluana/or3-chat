@@ -57,20 +57,31 @@ export interface ShopPlugin extends ShopItemDisplay {
 export type ShopListing = ShopItemDisplay & ({ kind: 'prompt' } | { kind: 'connector'; connector: ShopConnectorSettings });
 export type ShopItem = ShopPlugin | ShopListing;
 
-export interface ShopCatalogPage {
-    items: ShopItem[];
-    featured: ShopPlugin[];
+type CardDisplay = Pick<ShopItem, 'pluginId' | 'name' | 'publisherName' | 'summary' | 'category' | 'icon' | 'externalCostNote'>;
+export type ShopCardItem = CardDisplay & (
+    // Admin previews have no workspace or browser eligibility.
+    | (Pick<ShopPlugin, 'kind' | 'terms' | 'action' | 'inLibrary'> & Partial<Pick<ShopPlugin, 'portableClient' | 'canManage'>>)
+    | { kind: 'prompt' }
+    | { kind: 'connector'; connector: { url: string } }
+);
+
+export interface ShopCatalogPage<T = ShopCardItem> {
+    items: ShopCardItem[];
+    featured: T[];
     categories: ShopGroup[];
     /** First page of the default home view only. */
-    categoryPreviews: (ShopGroup & { items: ShopItem[]; total: number })[];
+    categoryPreviews: (ShopGroup & { items: T[]; total: number })[];
     /** The kinds of item in the Shop, whatever the current filters. */
     kinds: ShopItemKind[];
     /** Null until an administrator saves a storefront, and while searching. */
-    storefront: ShopFront<ShopItem> | null;
+    storefront: ShopFront<T> | null;
     total: number;
     page: number;
     pageSize: number;
 }
+
+/** Shelf IDs resolve against the main page plus the extra cards, each sent once. */
+export type ShopCatalogResponse = ShopCatalogPage<string> & { cards: ShopCardItem[] };
 
 export interface ShopPluginDetails<T extends ShopItem = ShopItem> {
     plugin: T;
@@ -88,7 +99,7 @@ export interface ShopShelfPage {
     id: string;
     title: string;
     subtitle: string;
-    items: ShopItem[];
+    items: ShopCardItem[];
     total: number;
     page: number;
     pageSize: number;

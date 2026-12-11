@@ -6,7 +6,7 @@ import { normalizePluginLibraryCategory } from '~~/shared/plugins/library-catego
 import { isLiveGrant } from '~~/shared/shop/access';
 import type { ShopLibraryItem, ShopOffer } from '~~/shared/shop/contracts';
 import { pluginGroups } from '~~/shared/shop/storefront';
-import type { ShopAction, ShopItem, ShopListing, ShopPlugin, ShopSetupResult } from '~~/shared/shop/view';
+import type { ShopAction, ShopCardItem, ShopListing, ShopPlugin, ShopSetupResult } from '~~/shared/shop/view';
 import { EXTENSIONS_BASE_DIR } from '../admin/extensions/paths';
 import { PluginPackageRouteCatalog } from '../admin/plugins/package-route-catalog';
 import { evaluateSelectedPackageRuntimeEligibility, shopRuntimeDecision } from '../admin/plugins/package-runtime-eligibility';
@@ -22,7 +22,7 @@ import { fileSnapshot } from '../utils/file-snapshot';
 import { forgetShopRecords, grantsFor, libraryFor, offerFor, resolveShopAccess, taxonomyFor } from './access';
 import { mapShopFiles, shopPath, ShopStoreError } from './files';
 import { claimPlugin, readLibrary } from './library';
-import { listListingCards } from './listings';
+import { listingCard, listListingCards } from './listings';
 import { keptOfferIds, listOffers, readOffer } from './offers';
 import { browseRelease, installedRelease, reviewProblem } from './release';
 
@@ -203,35 +203,28 @@ export function listedItems(event: H3Event): Promise<readonly ShopCatalogItem[]>
     });
 }
 
-/** Personalize only cards being returned, once even if they appear on several shelves. */
-export function catalogItemReader(event: H3Event, visitor: ShopVisitor) {
-    const pending = new Map<string, Promise<ShopPlugin | null>>();
-    // A home view can return many shelves, but should not issue their per-card reads all at once.
-    const lanes = Array.from({ length: 16 }, () => Promise.resolve());
-    let nextLane = 0;
-    const readPlugin = (item: Pick<ShopPlugin, 'pluginId'>): Promise<ShopPlugin | null> => {
-        let plugin = pending.get(item.pluginId);
-        if (!plugin) {
-            const lane = nextLane++ % lanes.length;
-            plugin = lanes[lane]!.then(() => shopPlugin(event, visitor, item.pluginId, 'listing')).catch((error: unknown) => {
-                // An administrator can unlist an item while a browse request is in flight.
-                if (typeof error === 'object' && error !== null && 'statusCode' in error && error.statusCode === 404) return null;
-                throw error;
-            });
-            lanes[lane] = plugin.then(() => undefined, () => undefined);
-            pending.set(item.pluginId, plugin);
+/** Callers supply the unique cards visible on this page. */
+export async function catalogCards(event: H3Event, visitor: ShopVisitor, items: readonly ShopCatalogItem[]): Promise<ShopCardItem[]> {
+    const cards = await mapShopFiles(items, async (item): Promise<ShopCardItem | null> => {
+        try {
+            // Directory snapshots see atomic saves. Check individual visible records for in-place damage too.
+            const plugin = item.kind === 'plugin' ? await shopPlugin(event, visitor, item.pluginId, 'listing')
+                : await listingCard(item.pluginId, await taxonomyFor(event));
+            if (!plugin?.listed) return null;
+            const { pluginId, name, summary, publisherName, category, icon, externalCostNote, kind } = plugin;
+            const display = { pluginId, name, summary, publisherName, category, icon, externalCostNote };
+            if (kind === 'prompt') return { ...display, kind };
+            if (kind === 'connector') return { ...display, kind, connector: { url: plugin.connector.url } };
+            const { action, terms, inLibrary, portableClient, canManage } = plugin;
+            return { ...display, kind, action, terms, inLibrary, portableClient, canManage };
+        } catch (error) {
+            if (error instanceof ShopStoreError && error.code === 'listing-invalid') return null;
+            // An administrator can unlist an item during the request.
+            if (typeof error === 'object' && error !== null && 'statusCode' in error && error.statusCode === 404) return null;
+            throw error;
         }
-        return plugin;
-    };
-    return {
-        async items(items: readonly ShopCatalogItem[]): Promise<ShopItem[]> {
-            return (await Promise.all(items.map((item) => item.kind === 'plugin' ? readPlugin(item) : item)))
-                .filter((item): item is ShopItem => item !== null);
-        },
-        async plugins(items: readonly Pick<ShopPlugin, 'pluginId'>[]): Promise<ShopPlugin[]> {
-            return (await Promise.all(items.map(readPlugin))).filter((item): item is ShopPlugin => item !== null);
-        },
-    };
+    });
+    return cards.filter(card => card !== null);
 }
 
 /** Claims and kept plugins, including unlisted ones, whether or not the Shop is open. */
