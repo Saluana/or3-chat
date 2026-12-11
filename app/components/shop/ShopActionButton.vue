@@ -10,6 +10,7 @@ import type { ShopAction, ShopPlugin, ShopSetupResult } from '~~/shared/shop/vie
 import AppModal from '~/components/ui/AppModal.vue';
 import PluginSetupPage from '~/components/plugins/PluginSetupPage.vue';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
+import { useShopChanges, useShopMutationVersion, useShopSessionVersion } from '~/composables/shop/useShopNavigation';
 import { usePaneApps } from '~/composables/core/usePaneApps';
 import { getPortableClientSource } from '~/composables/plugins/portable-client-runtime';
 import { openInstalledPluginPane } from '~/composables/plugins/portable-pane';
@@ -30,6 +31,9 @@ const emit = defineEmits<{
 
 const OPEN_WAIT_MS = 10_000;
 const session = useSessionContext();
+const changes = useShopChanges();
+const mutationVersion = useShopMutationVersion();
+const sessionVersion = useShopSessionVersion();
 const userId = computed(() => session.data.value?.session?.user?.id);
 const workspaceId = computed(() => session.data.value?.session?.workspace?.id ?? null);
 const { listPaneApps } = usePaneApps();
@@ -118,7 +122,15 @@ async function change(step: 'get' | 'enable'): Promise<ShopSetupResult['setup'] 
         return null;
     }
     const user = userId.value;
-    const current = () => !disposed && props.plugin.pluginId === plugin.pluginId && workspaceId.value === workspace && userId.value === user;
+    // Leaving the listing must not cancel setup. Changing account or workspace must.
+    const version = sessionVersion.value;
+    const sameSession = () => sessionVersion.value === version && workspaceId.value === workspace && userId.value === user;
+    const current = () => !disposed && props.plugin.pluginId === plugin.pluginId && sameSession();
+    function publish(next: ShopPlugin) {
+        mutationVersion.value++;
+        changes.emit(next);
+        if (current()) emit('updated', next);
+    }
     const path = `/api/shop/plugins/${encodeURIComponent(plugin.pluginId)}` as const;
     const headers = { 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT };
     let saved = false;
@@ -128,10 +140,10 @@ async function change(step: 'get' | 'enable'): Promise<ShopSetupResult['setup'] 
                 method: 'POST', headers,
                 body: { workspaceId: workspace, offerRevision: plugin.offerRevision, requestId, claimOnly: true },
             });
-            if (!current()) return null;
+            if (!sameSession()) return null;
             saved = true;
-            message.value = canManage ? 'Saved to My plugins. Setting up in this workspace…' : RESULT_MESSAGES['ask-owner'];
-            emit('updated', {
+            if (current()) message.value = canManage ? 'Saved to My plugins. Setting up in this workspace…' : RESULT_MESSAGES['ask-owner'];
+            publish({
                 ...plugin, canManage, inLibrary: true, owned: plugin.terms?.kind === 'free',
                 action: canManage ? 'turn-on' : 'ask-owner',
             });
@@ -140,13 +152,14 @@ async function change(step: 'get' | 'enable'): Promise<ShopSetupResult['setup'] 
         const result = await $fetch<ShopSetupResult, `/api/shop/plugins/${string}/enable`>(`${path}/enable`, {
             method: 'POST', headers, body: { workspaceId: workspace },
         });
-        if (workspaceId.value === workspace && userId.value === user && result.setup === 'enabled') requestWorkspacePluginReconcile();
+        if (!sameSession()) return null;
+        if (result.setup === 'enabled') requestWorkspacePluginReconcile();
+        publish(result.plugin);
         if (!current()) return null;
         interrupted.value = result.setup === 'retry';
         message.value = result.setup === 'enabled' && result.plugin.action !== 'open'
             ? actionExplanation(result.plugin) || 'Saved to My plugins. Check the current access requirements before opening it.'
             : RESULT_MESSAGES[result.setup];
-        emit('updated', result.plugin);
         return result.setup;
     } catch (error) {
         if (!current()) return null;

@@ -209,6 +209,40 @@ test('installs signed plugins and lists them under their licenses', async () => 
     expect(items.find((item) => item.pluginId === CALENDAR)!.externalCostNote).toContain('Service B');
 });
 
+test('leaving a listing during Get finishes setup and refreshes a cached My plugins tab', async ({ browser }, info) => {
+    const buyer = await register(browser, 'navigate');
+    const page = await buyer.context.newPage();
+    const pane = page.getByTestId('shop-pane');
+    await page.goto('/chat?dashboard=my-plugins');
+    await expect(pane.getByTestId('shop-library-empty')).toBeVisible({ timeout: 90_000 });
+    await page.getByRole('button', { name: 'Plugins', exact: true }).click();
+    await page.getByRole('button', { name: 'Shop', exact: true }).click();
+    await pane.getByRole('searchbox').fill('Color Cards');
+    await pane.getByRole('button', { name: 'Color Cards', exact: true }).click();
+
+    let resume!: () => void;
+    const held = new Promise<void>(resolve => { resume = resolve; });
+    const claim = '**/api/shop/plugins/shop.color-cards/get';
+    await page.route(claim, async route => {
+        await held;
+        await route.continue();
+    }, { times: 1 });
+    const requested = page.waitForRequest(claim);
+    try {
+        await pane.getByRole('button', { name: 'Get: Color Cards' }).click();
+        await requested;
+        await pane.getByRole('button', { name: 'Shop', exact: true }).click();
+        await expect(pane.getByTestId('shop-plugin-page')).toHaveCount(0);
+        await pane.getByTestId('shop-open-library').click();
+        await expect(pane.getByTestId('shop-library-empty')).toBeVisible();
+    } finally { resume(); }
+    await expect.poll(async () => (await plugin(buyer, COLORS)).enabledHere, { timeout: 15_000 }).toBe(true);
+    await expect(pane.getByRole('button', { name: 'Open: Color Cards' })).toBeVisible();
+    await expect(page.getByRole('tab', { name: 'My plugins', exact: true })).toHaveCount(1);
+    await page.screenshot({ path: info.outputPath('shop-return-after-get.png') });
+    await page.close();
+});
+
 /** Every address that could hand a plugin's code or powers to this person. */
 async function addresses(person: Person, pluginId: string) {
     const manifest = await runtime(owner);

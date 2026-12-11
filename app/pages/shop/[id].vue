@@ -6,7 +6,7 @@ import type { ShopItem, ShopPluginDetails } from '~~/shared/shop/view';
 import ShopPluginPage from '~/components/shop/ShopPluginPage.vue';
 import { shopError } from '~/components/shop/shop-ui';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
-import { useShopMutationVersion, useShopShelfReturn } from '~/composables/shop/useShopNavigation';
+import { useShopShelfReturn } from '~/composables/shop/useShopNavigation';
 
 definePageMeta({ lockPageProtected: true, lockPageSignInRequired: true, keepalive: false, key: (route) => route.path });
 
@@ -17,7 +17,6 @@ const kindName = SHOP_KIND_LABELS[kind].one;
 const request = useRequestFetch();
 const session = useSessionContext();
 const shelfReturn = useShopShelfReturn();
-const mutationVersion = useShopMutationVersion();
 if (import.meta.server) {
     const cacheControl = useResponseHeader('Cache-Control');
     cacheControl.value = 'private, no-store';
@@ -39,7 +38,6 @@ const fromShelf = computed(() => {
 });
 function onUpdated(next: ShopItem) {
     actionUpdate.value = next;
-    mutationVersion.value++;
 }
 useHead({ title: computed(() => plugin.value ? `${plugin.value.name} · Shop` : 'Shop') });
 

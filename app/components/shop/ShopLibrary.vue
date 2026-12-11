@@ -3,13 +3,15 @@ import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { CLOUD_MUTATION_INTENT } from '~~/shared/sync/types';
 import type { ShopPlugin } from '~~/shared/shop/view';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
+import { useShopChanges } from '~/composables/shop/useShopNavigation';
 import ShopActionButton from './ShopActionButton.vue';
 import ShopArtwork from './ShopArtwork.vue';
 import { shopCostNote, shopError, shopTerms } from './shop-ui';
 
 const props = defineProps<{ items: readonly ShopPlugin[]; complete: boolean; shopOpen: boolean }>();
-const emit = defineEmits<{ open: [plugin: ShopPlugin]; updated: [plugin: ShopPlugin]; dirty: []; refresh: []; browse: [] }>();
+const emit = defineEmits<{ open: [plugin: ShopPlugin]; dirty: []; refresh: []; browse: [] }>();
 const session = useSessionContext();
+const changes = useShopChanges();
 const workspaceId = computed(() => session.data.value?.session?.workspace?.id ?? null);
 
 const pending = shallowRef<{ pluginId: string; hidden: boolean } | null>(null);
@@ -67,7 +69,7 @@ async function setHidden(plugin: ShopPlugin, value: boolean): Promise<void> {
         });
         if (pending.value !== operation || workspaceId.value !== workspace) return;
         lastChange.value = { plugin, hidden: value };
-        emit('refresh');
+        changes.emit(null);
     } catch (error) {
         if (pending.value !== operation || workspaceId.value !== workspace) return;
         if (value) hiddenIds.value.delete(pluginId);
@@ -115,7 +117,7 @@ async function setHidden(plugin: ShopPlugin, value: boolean): Promise<void> {
                         <p v-if="shopCostNote(plugin)" class="text-sm text-(--ui-text-muted)">{{ shopCostNote(plugin) }}</p>
                     </div>
                     <div class="shop-owned-actions">
-                        <ShopActionButton :plugin="plugin" @updated="$emit('updated', $event)" @refresh="$emit('refresh')" />
+                        <ShopActionButton :plugin="plugin" @refresh="$emit('refresh')" />
                         <UButton v-if="plugin.enabledHere && canDisable" :to="installed" color="neutral" variant="ghost">Manage in Installed</UButton>
                         <UButton color="neutral" variant="ghost" :disabled="!!pending" :aria-label="`Hide ${plugin.name} from list`" @click="setHidden(plugin, true)">
                             Hide from list

@@ -1,3 +1,5 @@
+import { useEventBus } from '@vueuse/core';
+import type { ShopPlugin } from '~~/shared/shop/view';
 import { useState } from '#imports';
 
 import { getOpenWorkspaceTabs } from '~/core/search/command-palette/sources/workspace-tab-source';
@@ -14,7 +16,9 @@ export const useShopTabViews = () => useState<Map<string, { view: ShopView }>>('
 export const useShopSessionVersion = () => useState<number>('shop-session-version', () => 0);
 /** Tracks the shelf a listing was opened from so standalone detail pages can navigate back cleanly. */
 export const useShopShelfReturn = () => useState<{ shelfId: string; pluginId: string } | null>('shop-shelf-return', () => null);
-/** Incremented when a standalone listing updates a plugin so cached shelf views refresh on return. */
+// Client panes subscribe for their lifetime, including while kept alive. Null means visibility changed.
+export const useShopChanges = () => useEventBus<ShopPlugin | null>('or3:shop:changes');
+/** Cached standalone shelves check this on return. */
 export const useShopMutationVersion = () => useState<number>('shop-mutation-version', () => 0);
 
 export function findOpenShopTab(appId: typeof SHOP_PANE_ID | typeof MY_PLUGINS_PANE_ID) {

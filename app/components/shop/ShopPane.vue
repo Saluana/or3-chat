@@ -8,7 +8,7 @@ import type { ShopCardItem, ShopCatalogPage, ShopCatalogResponse, ShopShelfPage,
 import { useSessionContext } from '~/composables/auth/useSessionContext';
 import {
     findOpenShopTab, MY_PLUGINS_PANE_ID, openShopPane, SHOP_PANE_ID, useShopListingIntent,
-    useShopSessionVersion, useShopTabViews, useShopViewIntent, type ShopView,
+    useShopChanges, useShopSessionVersion, useShopTabViews, useShopViewIntent, type ShopView,
 } from '~/composables/shop/useShopNavigation';
 import { holdLeavingView } from '~/utils/motion';
 import ShopCard from './ShopCard.vue';
@@ -336,8 +336,15 @@ function markLibraryDirty(): void {
     libraryDirty.value = true;
 }
 
-function onPluginUpdated(plugin: ShopItem): void {
+const changes = useShopChanges();
+if (import.meta.client) changes.on((plugin) => {
+    if (paneSessionVersion !== sessionVersion.value) return;
     markLibraryDirty();
+    if (view.value === 'library' && !selected.value) {
+        if (isActive.value) void load();
+        else listRequest?.abort();
+    }
+    if (!plugin) return;
     detailsCache.delete(plugin.pluginId);
     pendingDetails.get(plugin.pluginId)?.abort();
     pendingDetails.delete(plugin.pluginId);
@@ -346,7 +353,7 @@ function onPluginUpdated(plugin: ShopItem): void {
         if (details.value) details.value = { ...details.value, plugin };
     }
     replace(plugin);
-}
+});
 
 function refreshLibrary(): void {
     markLibraryDirty();
@@ -600,7 +607,7 @@ onActivated(async () => {
     await nextTick();
     if (!isActive.value) return;
     scrollTo(savedScrollTop);
-    consumeIntents();
+    if (!consumeIntents() && view.value === 'library' && libraryDirty.value && !selected.value && (!listRequest || listRequest.signal.aborted)) void load();
 });
 watch([listingIntent, viewIntent, () => props.focused], consumeIntents, { flush: 'post' });
 onBeforeUnmount(() => {
@@ -625,7 +632,7 @@ onBeforeUnmount(() => {
                         <UButton class="self-start" color="neutral" variant="ghost" icon="i-lucide-arrow-left" @click="closePlugin">
                             {{ view === 'library' ? 'My plugins' : 'Shop' }}
                         </UButton>
-                        <ShopPluginPage v-if="details" :plugin="details.plugin" :details="details" :failed="detailsFailed" :unavailable="detailsUnavailable" :checking="loadingDetails" :shareable="view === 'home' && shopOpen && !detailsFailed" @updated="onPluginUpdated" @refresh="refreshDetails" />
+                        <ShopPluginPage v-if="details" :plugin="details.plugin" :details="details" :failed="detailsFailed" :unavailable="detailsUnavailable" :checking="loadingDetails" :shareable="view === 'home' && shopOpen && !detailsFailed" @refresh="refreshDetails" />
                         <div v-else class="shop-message">
                             <h2 tabindex="-1" class="text-2xl font-semibold outline-none" data-shop-heading>{{ selected.name }}</h2>
                             <p>{{ selected.summary }}</p>
@@ -685,7 +692,6 @@ onBeforeUnmount(() => {
                             :shop-open="shopOpen"
                             data-shop-section="library"
                             @open="openPlugin"
-                            @updated="onPluginUpdated"
                             @dirty="markLibraryDirty"
                             @refresh="refreshLibrary"
                             @browse="navigateView('home')"
