@@ -69,7 +69,7 @@ const loadingLinked = ref(false);
 const failedLinkedId = ref<string | null>(null);
 let selectedMutated = false;
 const detailsCache = shallowReactive(new Map<string, ShopPluginDetails>());
-const pendingDetails = new Map<string, { controller: AbortController; answer: Promise<ShopPluginDetails> }>();
+const pendingDetails = new Map<string, AbortController>();
 
 // Commit filters with their results so pending requests cannot relabel the previous grid.
 const displayedFilters = shallowRef<{ search: string; category: string; kind: ShopItemKind | '' }>({ search: '', category: '', kind: '' });
@@ -213,29 +213,24 @@ function clearFilters(): void {
     currentView.value?.querySelector<HTMLElement>('[data-testid="shop-search"] input, input[data-testid="shop-search"]')?.focus();
 }
 
-function fetchDetails(id: string, signal: AbortSignal, listing = false) {
+function fetchDetails(id: string, signal: AbortSignal, listing = false, media = false) {
     return $fetch<ShopPluginDetails, `/api/shop/plugins/${string}`>(`/api/shop/plugins/${encodeURIComponent(id)}`, {
-        signal, query: listing ? { listing: '1' } : undefined,
+        signal, query: { listing: listing ? '1' : undefined, media: media ? '1' : undefined },
     });
 }
 
-function requestDetails(id: string) {
-    const pending = pendingDetails.get(id);
-    if (pending && !pending.controller.signal.aborted) return pending;
-
+async function loadFeaturedDetails(id: string): Promise<void> {
+    if (detailsCache.has(id) || pendingDetails.has(id)) return;
     const controller = new AbortController();
-    const request = { controller, answer: fetchDetails(id, controller.signal).then((answer) => {
-        if (!controller.signal.aborted && pendingDetails.get(id) === request) detailsCache.set(id, answer);
-        return answer;
-    }).finally(() => {
-        if (pendingDetails.get(id) === request) pendingDetails.delete(id);
-    }) };
-    pendingDetails.set(id, request);
-    return request;
-}
-
-function loadFeaturedDetails(id: string): void {
-    if (!detailsCache.has(id)) void requestDetails(id).answer.catch(() => {});
+    pendingDetails.set(id, controller);
+    try {
+        const answer = await fetchDetails(id, controller.signal, false, true);
+        if (!controller.signal.aborted) detailsCache.set(id, answer);
+    } catch {
+        // The hero can always use its bundled artwork.
+    } finally {
+        if (pendingDetails.get(id) === controller) pendingDetails.delete(id);
+    }
 }
 
 function applyDetails(answer: ShopPluginDetails): void {
@@ -260,12 +255,14 @@ async function loadDetails(force = false): Promise<void> {
     detailRequest = controller;
     loadingDetails.value = !cached || force;
     try {
-        const data = force
-            ? await fetchDetails(plugin.pluginId, controller.signal)
-            : await (pendingDetails.get(plugin.pluginId)?.answer ?? fetchDetails(plugin.pluginId, controller.signal));
+        const data = await fetchDetails(plugin.pluginId, controller.signal);
         if (controller.signal.aborted) return;
-        detailsCache.set(plugin.pluginId, data);
-        applyDetails(data);
+        const answer = cached?.detailsAvailable && !cached.mediaPending && data.mediaPending
+            ? { ...cached, plugin: data.plugin } : data;
+        if (!selectedMutated) detailsCache.set(plugin.pluginId, answer);
+        const focusedHeading = !details.value && currentView.value?.querySelector('[data-shop-heading]') === document.activeElement;
+        applyDetails(answer);
+        if (focusedHeading) await focusHeading();
     } catch (error) {
         if (controller.signal.aborted) return;
         detailsFailed.value = true;
@@ -302,9 +299,7 @@ function markLibraryDirty(): void {
 function onPluginUpdated(plugin: ShopItem): void {
     markLibraryDirty();
     detailsCache.delete(plugin.pluginId);
-    // Let an open detail request supply the media, without caching its older action.
-    const pending = pendingDetails.get(plugin.pluginId);
-    if (pending && pending.controller !== detailRequest) pending.controller.abort();
+    pendingDetails.get(plugin.pluginId)?.abort();
     pendingDetails.delete(plugin.pluginId);
     if (selected.value?.pluginId === plugin.pluginId) {
         selectedMutated = true;
@@ -509,7 +504,7 @@ watch(() => session.data.value?.shopEnabled, (enabled) => {
         && !listRequest && !loadingLinked.value && !selected.value && !failedLinkedId.value) void load();
 });
 function clearDetailsCache(): void {
-    for (const { controller } of pendingDetails.values()) controller.abort();
+    for (const controller of pendingDetails.values()) controller.abort();
     pendingDetails.clear();
     detailsCache.clear();
 }

@@ -30,13 +30,41 @@ export default defineEventHandler(async (event): Promise<ShopPluginDetails> => {
         if ((error as { statusCode?: number } | null)?.statusCode === 404) requireShopOpen(event);
         throw error;
     });
-    const entry = (await readCatalogEntry(plugin.pluginId).catch(() => null)) as Record<string, unknown> | null;
-    const media = marketplaceListing(entry?.listing as Record<string, unknown> | undefined, acquisitionConfig().registryOrigin);
-    return {
-        plugin,
-        detailsAvailable: entry !== null,
-        description: typeof entry?.description === 'string' ? entry.description.slice(0, 20_000) : '',
-        screenshots: media.screenshots,
-        ...(media.sourceUrl ? { sourceUrl: media.sourceUrl } : {}),
-    };
+    // Local terms and permissions never wait for the remote registry.
+    const media = shopMedia(id, getQuery(event).media === '1');
+    return media ? { plugin, ...await media }
+        : { plugin, detailsAvailable: true, mediaPending: true, description: '', screenshots: [] };
 });
+
+type Media = Omit<ShopPluginDetails, 'plugin'>;
+const cache = new Map<string, { expires: number; result: Media | Promise<Media> }>();
+
+/** Share only public display fields. Review, acquisition and billing reads stay fresh. */
+function shopMedia(id: string, load: boolean): Media | Promise<Media> | undefined {
+    const origin = acquisitionConfig().registryOrigin;
+    const key = JSON.stringify([origin, id]);
+    const cached = cache.get(key);
+    if (cached && cached.expires > Date.now()) {
+        return !load && cached.result instanceof Promise ? undefined : cached.result;
+    }
+    if (!load) return;
+    if (cache.size >= 128) cache.delete(cache.keys().next().value!);
+    const result = readCatalogEntry(id).then((value): Media => {
+        const entry = value as Record<string, unknown> | null;
+        const media = marketplaceListing(entry?.listing as Record<string, unknown> | undefined, origin);
+        return {
+            detailsAvailable: entry !== null,
+            description: typeof entry?.description === 'string' ? entry.description.slice(0, 20_000) : '',
+            screenshots: media.screenshots,
+            ...(media.sourceUrl ? { sourceUrl: media.sourceUrl } : {}),
+        };
+    }).catch((): Media => ({ detailsAvailable: false, description: '', screenshots: [] }));
+    cache.set(key, { result, expires: Date.now() + 60_000 });
+    void result.then(media => {
+        const entry = cache.get(key);
+        if (entry?.result !== result) return;
+        if (media.detailsAvailable) entry.result = media;
+        else cache.delete(key);
+    });
+    return result;
+}

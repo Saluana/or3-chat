@@ -76,6 +76,7 @@ export interface ShopPluginDetails<T extends ShopItem = ShopItem> {
     plugin: T;
     /** False when the marketplace could not be reached. */
     detailsAvailable: boolean;
+    mediaPending?: boolean;
     description: string;
     screenshots: { url: string; alt: string }[];
     sourceUrl?: string;

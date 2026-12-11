@@ -387,6 +387,21 @@ test('saves a claim once and only to the right person and workspace', async ({ b
     await switchTo(guest, buyer.workspaceId);
     expect(await plugin(guest, COLORS)).toMatchObject({ action: 'open', inLibrary: false, owned: false });
 
+    // A member sees the owner requirement before saving, and never starts a rollout.
+    const memberPage = await guest.context.newPage();
+    let enabled = false;
+    memberPage.on('request', request => {
+        if (request.url().endsWith('/' + QUICK_NOTES + '/enable')) enabled = true;
+    });
+    await memberPage.goto('/chat?dashboard=shop&plugin=' + QUICK_NOTES);
+    const message = memberPage.getByTestId('shop-action-message');
+    await expect(message).toContainText('Only a workspace owner', { timeout: 90_000 });
+    await memberPage.getByRole('button', { name: 'Get: Quick Notes' }).click();
+    await expect(message).toContainText('Saved to My plugins. Only a workspace owner');
+    expect(await plugin(guest, QUICK_NOTES)).toMatchObject({ action: 'ask-owner', inLibrary: true, enabledHere: false });
+    expect(enabled).toBe(false);
+    await memberPage.close();
+
     // O4: the claim survives a setup that could not finish.
     await marketplace(false);
     const { offerRevision: notes } = await plugin(buyer, QUICK_NOTES);
@@ -711,7 +726,7 @@ test('an open plugin pauses when the plan ends and resumes with the same text', 
     setPlan(visitor.id, 'paid', Date.now() + 8_000);
     await look();
     await expect(page.getByTestId('portable-plugin-plan-ends')).toBeVisible();
-    await page.route('**/api/plugins/runtime-manifest', route => route.fulfill({ status: 503 }));
+    await page.route(/\/api\/plugins\/runtime-manifest(?:\?|$)/, route => route.fulfill({ status: 503 }));
     await text.fill('First draft, unchecked');
     await save.click();
     await expect(view).toContainText('Saved: First draft, unchecked');
@@ -721,7 +736,7 @@ test('an open plugin pauses when the plan ends and resumes with the same text', 
     await expect(download).toBeDisabled();
     await shot('access-unchecked');
     setPlan(visitor.id, 'paid');
-    await page.unroute('**/api/plugins/runtime-manifest');
+    await page.unroute(/\/api\/plugins\/runtime-manifest(?:\?|$)/);
     await expect(paused).toBeHidden({ timeout: 60_000 });
     await expect(text).toHaveValue('First draft, unchecked');
 
@@ -764,13 +779,14 @@ test('Shop supports keyboard browsing and shows outside costs on the card and de
     });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.emulateMedia({ colorScheme: 'light' });
+    // Start offline before the featured card can warm the Marketplace media cache.
+    expect((await marketplace(false)).ok()).toBe(true);
     await page.goto('/chat?dashboard=shop');
     await expect(pane.getByTestId('shop-featured')).toBeVisible({ timeout: 90_000 });
     expect(dashboardShown).toBe(false);
     await page.screenshot({ path: info.outputPath('shop-desktop-light.png') });
     await page.setViewportSize({ width: 360, height: 820 });
     await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
-    expect((await marketplace(false)).ok()).toBe(true);
     const search = pane.getByRole('searchbox', { name: 'Search plugins' });
     await search.focus();
     await search.press('End');
@@ -783,13 +799,21 @@ test('Shop supports keyboard browsing and shows outside costs on the card and de
     await expect(listing).not.toContainText('Version 1.0.0');
     await expect(listing.getByText('From $5/mo extra', { exact: true })).toBeVisible();
     await expect(card).toHaveAccessibleDescription(/Needs a Service B account, from \$5 a month/);
-    await expect(card).toHaveText('Installed');
+    await expect(listing.getByText('Installed', { exact: true })).toBeVisible();
+    let showMedia!: () => void;
+    const mediaPending = new Promise<void>(resolve => { showMedia = resolve; });
+    await page.route('**/api/shop/plugins/shop.calendar-helper?media=1', async route => {
+        await mediaPending;
+        await route.continue();
+    }, { times: 1 });
     await tabTo(card);
     await page.keyboard.press('Enter');
     const heading = pane.getByTestId('shop-plugin-page').getByRole('heading', { name: 'Calendar Helper' });
     await expect(heading).toBeFocused();
     await expect(pane.getByText(note, { exact: true })).toBeVisible();
     await expect(pane.getByRole('heading', { name: 'Details', exact: true })).toBeVisible();
+    await expect(pane.getByRole('button', { name: 'Open: Calendar Helper' })).toBeVisible();
+    showMedia();
     await expect(pane.getByTestId('shop-details-unavailable')).toBeVisible();
     const detailTree = await pane.ariaSnapshot();
     expect(detailTree).toContain(note);
