@@ -216,7 +216,8 @@ test('leaving a listing during Get finishes setup and refreshes a cached My plug
     await page.goto('/chat?dashboard=my-plugins');
     await expect(pane.getByTestId('shop-library-empty')).toBeVisible({ timeout: 90_000 });
     await page.getByRole('button', { name: 'Plugins', exact: true }).click();
-    await page.getByRole('button', { name: 'Shop', exact: true }).click();
+    await page.getByTestId('sidebar-inner').getByRole('button', { name: 'Shop', exact: true }).click();
+    await expect(page.getByRole('tab', { name: 'My plugins', exact: true })).toHaveCount(1);
     await pane.getByRole('searchbox').fill('Color Cards');
     await pane.getByRole('button', { name: 'Color Cards', exact: true }).click();
 
