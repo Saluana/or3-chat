@@ -1,4 +1,4 @@
-import { shallowReactive } from 'vue';
+import { shallowReactive, shallowRef } from 'vue';
 import type { PackageV2PluginDescriptor } from '~~/shared/plugins/runtime-descriptor';
 
 /**
@@ -14,3 +14,4 @@ export interface PortableClientSource {
 }
 
 export const clientSources = shallowReactive(new Map<string, PortableClientSource>());
+export const clientSourcesReadyWorkspaceId = shallowRef<string | null>(null);

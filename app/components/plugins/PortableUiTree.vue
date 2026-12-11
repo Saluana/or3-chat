@@ -728,7 +728,11 @@ defineOptions({ name: 'PortableUiTree' });
             :data-direction="node.direction"
             class="portable-stack"
             :class="
-                node.gridColumns ? 'portable-controls portable-controls-grid grid items-stretch gap-1'
+                node.gridColumns ? [
+                    'portable-controls portable-controls-grid grid items-stretch gap-1',
+                    { 'portable-calendar-days': node.children.some(child =>
+                        child.type === 'button' && child.id.startsWith('or3.calendar-day:')) },
+                ]
                     : node.direction === 'row'
                         ? 'portable-controls flex flex-wrap items-center gap-2'
                         : 'flex flex-col gap-3'
@@ -1049,6 +1053,7 @@ defineOptions({ name: 'PortableUiTree' });
                 :title="node.iconOnly ? node.label : undefined"
                 :data-icon-only="node.iconOnly ? 'true' : undefined"
                 :data-tone="node.variant ?? 'neutral'"
+                :data-calendar-event="node.id.startsWith('or3.calendar-day:event:') || undefined"
                 size="sm"
                 :type="isSubmitButton(node) ? 'submit' : 'button'"
                 :disabled="node.disabled || disabled"
@@ -1392,7 +1397,6 @@ defineOptions({ name: 'PortableUiTree' });
     .portable-controls { --portable-control-height: max(40px, var(--app-control-height-medium, 36px)); }
     .portable-workspace .portable-item :deep(button[role='checkbox']) { min-height: 20px; }
 }
-/* Fixed portable rows share track widths across independent bands. */
 .portable-controls-grid > :deep(p) {
     text-align: center;
     overflow-wrap: anywhere;
@@ -1402,5 +1406,46 @@ defineOptions({ name: 'PortableUiTree' });
     min-width: 0;
     justify-content: center;
     padding-inline: 0;
+}
+.portable-calendar-days,
+.portable-controls-grid:has(+ .portable-calendar-days) { gap: 2px; }
+.portable-calendar-days > :deep(p),
+.portable-controls-grid:has(+ .portable-calendar-days) > :deep(p) {
+    align-self: center;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--md-on-surface-variant);
+}
+.portable-calendar-days > :deep(.portable-control-button > button) {
+    position: relative;
+    height: 36px;
+    min-height: 0;
+    border-radius: var(--md-border-radius-small, var(--md-border-radius));
+    font-variant-numeric: tabular-nums;
+}
+.portable-calendar-days > :deep(.portable-control-button > button[data-tone='neutral']) {
+    background: transparent;
+    color: var(--md-on-surface);
+    font-weight: 400;
+}
+.portable-calendar-days > :deep(.portable-control-button > button[data-tone='neutral']:hover),
+.portable-calendar-days > :deep(.portable-control-button > button[data-tone='secondary']:hover) {
+    background: var(--md-surface-hover, color-mix(in srgb, var(--md-on-surface) 8%, transparent));
+}
+.portable-calendar-days > :deep(.portable-control-button > button[data-tone='secondary']) {
+    background: transparent;
+    color: var(--md-on-surface);
+    font-weight: 600;
+}
+.portable-calendar-days > :deep(.portable-control-button > button[data-calendar-event]:not([data-tone='primary']))::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    bottom: 5px;
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: var(--md-primary);
+    translate: -50% 0;
 }
 </style>

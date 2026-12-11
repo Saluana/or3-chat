@@ -8,12 +8,10 @@ export const workspaceHomeMaxBlocks = 32;
 const id = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/i);
 const pluginId = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,127}$/);
 const widgetId = z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/);
-const safeText = (max: number) =>
-    z.string().max(max).refine((value) => !/^\s*data:/i.test(value), 'Data URIs are not allowed');
 const color = z.string().regex(/^#(?:[a-f\d]{3,4}|[a-f\d]{6}|[a-f\d]{8})$/i);
 const columns = z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]);
 const asset = z.strictObject({ assetId: z.uuid() });
-const copyFields = { id, text: safeText(2000).optional(), color: color.optional() };
+const copyFields = { id, text: z.string().max(2000).optional(), color: color.optional() };
 const settingKey = widgetId.refine(
     (key) => !Object.hasOwn(Object.prototype, key) && key !== 'prototype',
     'Use a display setting ID',
@@ -26,15 +24,15 @@ const block = z.discriminatedUnion('kind', [
         id,
         kind: z.literal('artwork'),
         image: asset.nullable().optional(),
-        alt: safeText(250).optional(),
+        alt: z.string().max(250).optional(),
         themeSlot: z.enum(['hero', 'accent']).optional(),
     }),
     z.strictObject({
         id,
         kind: z.literal('action'),
         actionId: z.enum(EMPTY_CHAT_ACTION_IDS),
-        label: safeText(120).optional(),
-        description: safeText(300).optional(),
+        label: z.string().max(120).optional(),
+        description: z.string().max(300).optional(),
         icon: z.string().regex(/^[a-z0-9][a-z0-9_.:-]{0,127}$/i).optional(),
     }),
     z.strictObject({
@@ -48,7 +46,12 @@ const block = z.discriminatedUnion('kind', [
     }),
 ]);
 const cell = z.strictObject({ id, span: columns, blocks: z.array(block).max(workspaceHomeMaxBlocks) });
-const row = z.strictObject({ id, columns, cells: z.array(cell).max(workspaceHomeMaxBlocks + 4) });
+/** Optional row look. Omitted fields follow the theme. */
+const rowStyle = z.strictObject({
+    surface: z.enum(['none', 'frosted', 'solid', 'tinted']).optional(),
+    spacing: z.enum(['compact', 'roomy']).optional(),
+});
+const row = z.strictObject({ id, columns, style: rowStyle.optional(), cells: z.array(cell).max(workspaceHomeMaxBlocks + 4) });
 const backdrop = z.strictObject({
     light: asset.nullable().optional(),
     dark: asset.nullable().optional(),
@@ -95,6 +98,7 @@ export type WorkspaceHomeRow = z.infer<typeof row>;
 export type WorkspaceHomeCell = z.infer<typeof cell>;
 export type WorkspaceHomeBlock = z.infer<typeof block>;
 export type WorkspaceHomeColumns = z.infer<typeof columns>;
+export type WorkspaceHomeRowStyle = z.infer<typeof rowStyle>;
 
 export function workspaceHomeAssetIds(layout: WorkspaceHomeLayout): string[] {
     const ids = new Set<string>();

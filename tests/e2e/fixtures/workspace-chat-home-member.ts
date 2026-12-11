@@ -1,5 +1,5 @@
-import { randomUUID } from 'node:crypto';
 import { expect, type Browser, type Page, type TestInfo } from '@playwright/test';
+import { registerAccount } from './workspace-chat-home-account';
 
 export async function openCalendarMember(options: {
     browser: Browser;
@@ -12,12 +12,7 @@ export async function openCalendarMember(options: {
     try {
         const member = await context.newPage();
         const cloudHeaders = { origin, 'x-or3-cloud-intent': 'mutation' };
-        const password = 'DisposableWorkspaceCalendar!123';
-        const registered = await member.request.post('/api/basic-auth/register', {
-            headers: cloudHeaders,
-            data: { email: `calendar-member-${randomUUID()}@example.test`, password, confirmPassword: password },
-        });
-        expect(registered.ok(), await registered.text()).toBe(true);
+        await registerAccount(member.request, origin);
         const { session: identity } = await (await member.request.get('/api/auth/session')).json();
         const enrolled = await owner.request.post('/api/admin/workspace/members/upsert', {
             headers: { origin, 'x-or3-admin-intent': 'admin' },
@@ -43,7 +38,7 @@ export async function checkCalendarMember(member: Page, info: TestInfo, ownerPri
     await expect(previous).toBeVisible({ timeout: 30_000 });
     // The owner selected the shared meeting in the preceding month before adding their private entry.
     await previous.click();
-    await agenda.getByRole('button', { name: /· Team planning$/ }).click();
+    await agenda.getByRole('button', { name: /^Team planning/ }).click();
     await expect(agenda.getByText('Team planning', { exact: true })).toBeVisible();
     await expect(member.getByText(ownerPrivateEvent, { exact: false })).toHaveCount(0);
     await expect(member.getByRole('button', { name: 'Customize start screen', exact: true })).toHaveCount(0);
@@ -58,6 +53,6 @@ export async function checkDisabledCalendarMember(member: Page) {
     await expect(home.getByRole('heading', { name: 'Team calendar', exact: true })).toBeVisible();
     await expect(member.getByRole('textbox', { name: 'Message input' })).toBeVisible();
     await expect(home.getByRole('region', { name: 'Calendar', exact: true })).toHaveCount(0);
-    await expect(home.getByText('Widget unavailable', { exact: true })).toHaveCount(0);
+    await expect(home.getByText('This app is no longer available.', { exact: true })).toHaveCount(0);
     await expect(member.getByRole('button', { name: /^(?:Customize start screen|Replace unavailable widget|Remove unavailable widget)$/ })).toHaveCount(0);
 }

@@ -25,6 +25,8 @@ const props = defineProps<{
     title: string;
     description: string;
     popoverClass?: string;
+    /** Anchors the desktop popover to an element when it has no trigger slot. */
+    reference?: HTMLElement;
 }>();
 const open = defineModel<boolean>('open', { required: true });
 const popover = resolveComponent('UPopover');
@@ -69,6 +71,7 @@ const surfaceProps = computed(() => props.mobile ? {
     'onAfter:leave': () => { reset(); resampleStatusBarTint(); },
 } : {
     class: props.popoverClass,
+    reference: props.reference,
     content: { side: 'top' as const, collisionPadding: 16, 'aria-label': props.title },
     ui: {
         content: 'data-[state=open]:animate-[fade-in_100ms_var(--ease-out)] data-[state=closed]:animate-[fade-out_100ms_var(--ease-out)] motion-reduce:data-[state=open]:animate-none motion-reduce:data-[state=closed]:animate-none',

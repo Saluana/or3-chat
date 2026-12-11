@@ -1,6 +1,10 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
-import { useManualRefHistory } from '@vueuse/core';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+import { createReusableTemplate, useManualRefHistory } from '@vueuse/core';
+import { useToast } from '#imports';
+import { isMobile } from '~/state/global';
+import type { EmptyChatActionId } from '~/theme/_shared/chat-empty-state';
+import ResponsiveSettingsSurface from '~/components/ui/ResponsiveSettingsSurface.vue';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
 import { useChatHomeWidgets } from '~/composables/plugins/useChatHomeWidgets';
 import { useWorkspaceChatHomeTheme } from '~/composables/chat/useWorkspaceChatHomeTheme';
@@ -10,7 +14,7 @@ import { readTemplateImage } from '~/components/dashboard/templates/template-ima
 import { CLOUD_MUTATION_INTENT } from '~~/shared/sync/types';
 import {
     WorkspaceHomeLayoutSchema, workspaceHomeAssetIds, workspaceHomeMaxRows, workspaceHomeMaxBlocks, type WorkspaceHomeBlock, type WorkspaceHomeCell,
-    type WorkspaceHomeColumns, type WorkspaceHomeLayout,
+    type WorkspaceHomeColumns, type WorkspaceHomeLayout, type WorkspaceHomeRow, type WorkspaceHomeRowStyle,
 } from '~~/shared/workspace-chat-home/schema';
 import { workspaceHomeMaxArtworkBytes, workspaceHomeMaxArtworkUploads, type WorkspaceHomeSettings } from '~~/shared/workspace-chat-home/settings';
 import { packWorkspaceHomeRow } from '~~/shared/workspace-chat-home/packing';
@@ -20,14 +24,13 @@ import {
 } from './workspace-chat-home-drafts';
 import WorkspaceChatHome from './WorkspaceChatHome.vue';
 import WorkspaceChatHomeBackdrop from './WorkspaceChatHomeBackdrop.vue';
-import PortableChatHomeWidget from '~/components/plugins/PortableChatHomeWidget.vue';
 
 type CellTarget = { row: number; cell: number; insert?: true; replace?: string };
 type MediaTarget = { blockId: string } | { mode: 'light' | 'dark' };
 type Widget = ReturnType<typeof useChatHomeWidgets>['value'][number];
 
 const props = defineProps<{
-    composerHeight?: number;
+    availableActions: readonly EmptyChatActionId[];
     widgetEdit?: { blockId: string; action: 'replace' | 'remove' };
 }>();
 const open = defineModel<boolean>('open', { required: true });
@@ -39,7 +42,7 @@ const key = computed(() => {
         ? JSON.stringify([user, workspaceId.value]) : undefined;
 });
 const toast = useToast();
-const { appearance, mediaVariants, themeLayout, hasCustomComponent } = useWorkspaceChatHomeTheme();
+const { appearance, mediaVariants, themeLayout } = useWorkspaceChatHomeTheme();
 const widgets = useChatHomeWidgets();
 const state = shallowRef<WorkspaceHomeSettings>();
 const layout = ref<WorkspaceHomeLayout | null>(null);
@@ -49,28 +52,45 @@ const saving = ref(false);
 const error = ref('');
 const draftWarning = ref('');
 const conflict = ref(false);
-const initialCustom = ref(false);
 const notice = ref('');
 const widgetEditNotice = ref('');
-const changing = ref(false);
+const pendingCopy = shallowRef<{ id: string; text: string }>();
 const baseRevision = ref(0);
 const dirty = ref(false);
 const preview = ref(false);
-const narrow = ref(false);
 const selected = ref('');
-const panel = ref<'backdrop' | 'block'>();
+const panel = ref<'backdrop' | 'block' | 'row'>();
+/** The row whose style the sheet shows, by ID so removing or moving rows cannot retarget it. */
+const styledRowId = ref('');
+const styledRow = computed(() => {
+    const index = canvas.value.rows.findIndex(row => row.id === styledRowId.value);
+    return index < 0 ? undefined : { index, row: canvas.value.rows[index]! };
+});
 const insertRowAt = ref<number>();
 const target = ref<CellTarget>();
 const query = ref('');
-const picker = ref();
-const moving = ref(false);
+const pickerAnchor = shallowRef<HTMLElement>();
+const [DefineSheet, ReuseSheet] = createReusableTemplate();
+const [DefinePresets, ReusePresets] = createReusableTemplate<{ at: number }>();
+const sheetLabel = computed(() => panel.value === 'backdrop' ? 'Backdrop settings' : panel.value === 'row' ? 'Row settings' : 'Selected block settings');
+const surfaces = [
+    { value: undefined, label: 'Theme' },
+    { value: 'none', label: 'None' },
+    { value: 'frosted', label: 'Frosted' },
+    { value: 'solid', label: 'Solid' },
+    { value: 'tinted', label: 'Tinted' },
+] as const;
+const spacings = [
+    { value: 'compact', label: 'Compact' },
+    { value: undefined, label: 'Default' },
+    { value: 'roomy', label: 'Roomy' },
+] as const;
 const dragged = ref('');
-const draggingTo = ref<{ row: number; cell: number; index: number }>();
-const moveRow = ref(0);
-const moveCell = ref(0);
-const moveIndex = ref(0);
+/** Where a dragged block would land: an insert position, a new cell (`insert`), or a block to trade places with (`swap`). */
+const draggingTo = ref<{ row: number; cell: number; index: number; insert?: true; swap?: string }>();
 const confirm = ref(false);
-const pendingWidth = shallowRef<{ row: number; cell: WorkspaceHomeCell; width: WorkspaceHomeColumns; lines: WorkspaceHomeCell[][] }>();
+/** A width being dragged: the cell, the span under the pointer, and that span's width in pixels. */
+const resizing = shallowRef<{ cellId: string; span: WorkspaceHomeColumns; width: number }>();
 const fileInput = ref<HTMLInputElement>();
 const mediaTarget = ref<MediaTarget>();
 const uploading = ref(false);
@@ -103,21 +123,26 @@ const selectedWidget = computed(() => {
         ? widgets.value.find(widget => widget.pluginId === block.pluginId && widget.id === block.widgetId)
         : undefined;
 });
-const filteredBuiltins = computed(() => builtins.filter(block => matches(block.label)));
-const widgetGroups = computed(() => {
-    const groups = new Map<string, Widget[]>();
-    for (const widget of widgets.value) {
-        if (!matches(widget.label + ' ' + widget.pluginName)) continue;
-        const group = groups.get(widget.pluginName) ?? [];
-        group.push(widget);
-        groups.set(widget.pluginName, group);
-    }
-    return [...groups];
+// The theme boxes every text input; inside the picker the search is the header row.
+const pickerUi = { input: 'border-0 rounded-none! [&_input]:rounded-none! [&_input]:border-0! [&_input]:bg-transparent! [&_input]:shadow-none! [&_input]:ring-0! [&_input]:outline-none!' };
+const pickerGroups = computed(() => {
+    const builtin = (item: typeof builtins[number]) => ({ label: item.label, icon: item.icon, onSelect: () => addBuiltin(item) });
+    const apps = new Map<string, Widget[]>();
+    for (const widget of widgets.value) apps.set(widget.pluginName, [...apps.get(widget.pluginName) ?? [], widget]);
+    return [
+        { id: 'content', label: 'Content', items: builtins.filter(item => item.kind !== 'action').map(builtin) },
+        { id: 'shortcuts', label: 'Shortcuts', items: builtins.filter(item => item.kind === 'action').map(builtin) },
+        ...[...apps].map(([name, group]) => ({
+            id: 'app-' + name,
+            label: name,
+            items: group.map(widget => ({
+                label: widget.label,
+                icon: widget.icon?.replace('lucide:', 'i-lucide-') ?? 'i-lucide-puzzle',
+                onSelect: () => addWidget(widget),
+            })),
+        })),
+    ];
 });
-
-function matches(label: string) {
-    return label.toLowerCase().includes(query.value.trim().toLowerCase());
-}
 
 function currentImages(value: WorkspaceHomeLayout | null) {
     const refs = new Set(value ? workspaceHomeAssetIds(value) : []);
@@ -158,6 +183,7 @@ async function load() {
     error.value = '';
     draftWarning.value = '';
     widgetEditNotice.value = '';
+    pendingCopy.value = undefined;
     selected.value = '';
     panel.value = undefined;
     try {
@@ -172,12 +198,12 @@ async function load() {
         state.value = published;
         const restored = draft && (draft.layout === null || WorkspaceHomeLayoutSchema.safeParse(draft.layout).success)
             ? draft : undefined;
+        if (draft && !restored) draftWarning.value = 'This draft could not be loaded.';
         baseRevision.value = restored?.revision ?? published.revision;
         replaceLayout(restored ? restored.layout : published.layout);
         images.value = restored?.images ?? {};
         dirty.value = !!restored;
         conflict.value = !!restored && restored.revision !== published.revision;
-        initialCustom.value = !restored && !published.layout && hasCustomComponent.value;
         if (published.readFailed) error.value = 'Could not read the published start screen.';
         if (published.canEdit && props.widgetEdit) {
             preview.value = false;
@@ -195,7 +221,7 @@ async function load() {
             }
         }
     } catch {
-        if (request === generation) error.value = 'Could not load the published start screen. Try again.';
+        if (request === generation) error.value = 'Couldn’t load the published start screen.';
     } finally {
         if (request === generation) loading.value = false;
     }
@@ -212,16 +238,16 @@ watch([open, key], ([visible, scope], previous) => {
     if (visible) void load();
     else {
         target.value = undefined;
-        pendingWidth.value = undefined;
         confirm.value = false;
         ++generation;
     }
 }, { immediate: true });
-watch(target, async value => {
+watch(target, value => {
     if (!value) return;
     query.value = '';
-    await nextTick();
-    picker.value?.$el?.querySelector('input')?.focus();
+    pickerAnchor.value = document.querySelector<HTMLElement>(value.replace
+        ? `[data-block-id="${value.replace}"]`
+        : `[data-cell-add="${value.row}-${value.cell}${value.insert ? '-empty' : ''}"]`) ?? undefined;
 });
 
 function announce(message: string) {
@@ -237,9 +263,22 @@ function record(message: string) {
     announce(message);
 }
 
+const rejectedEdits = ref(0);
+let rejection = '';
+/** Edits that would make the draft unpublishable are refused, so autosave never stores one. */
 function change(message: string, apply: (next: WorkspaceHomeLayout) => void) {
     const next = copy(canvas.value);
     apply(next);
+    const issue = WorkspaceHomeLayoutSchema.safeParse(next).error?.issues[0];
+    if (issue) {
+        rejection = issue.path.at(-1) === 'icon' ? 'Use an icon name like lucide:message-square.' : 'That value can’t be used here.';
+        error.value = rejection;
+        rejectedEdits.value++;
+        announce(rejection);
+        return;
+    }
+    if (rejection && error.value === rejection) error.value = '';
+    rejection = '';
     layout.value = next;
     record(message);
 }
@@ -247,7 +286,6 @@ function change(message: string, apply: (next: WorkspaceHomeLayout) => void) {
 function clearSelection() {
     selected.value = '';
     panel.value = undefined;
-    moving.value = false;
 }
 
 function addRow(index: number, count: WorkspaceHomeColumns) {
@@ -260,6 +298,23 @@ function addRow(index: number, count: WorkspaceHomeColumns) {
     });
     insertRowAt.value = undefined;
     focusControl(`[data-cell-add="${index}-0"]`);
+}
+
+function styleRow(id: string) {
+    selected.value = '';
+    styledRowId.value = id;
+    panel.value = 'row';
+}
+function setRowStyle<K extends keyof WorkspaceHomeRowStyle>(key: K, value: WorkspaceHomeRowStyle[K], label: string) {
+    const current = styledRow.value;
+    if (!current || current.row.style?.[key] === value) return;
+    change(`Row ${current.index + 1} ${key === 'surface' ? 'background' : 'spacing'}: ${label}.`, next => {
+        const row = next.rows[current.index]!;
+        const style: WorkspaceHomeRowStyle = { ...row.style, [key]: value };
+        if (value === undefined) delete style[key];
+        if (Object.keys(style).length) row.style = style;
+        else delete row.style;
+    });
 }
 
 function resizeRow(index: number, count: WorkspaceHomeColumns) {
@@ -304,7 +359,9 @@ function blockLabel(block: WorkspaceHomeBlock) {
         case 'heading': return block.text ?? 'Theme heading';
         case 'text': return block.text ?? 'Theme text';
         case 'artwork': return 'Artwork';
-        case 'action': return block.label ?? builtins.find(item => item.kind === 'action' && item.actionId === block.actionId)?.label ?? 'Action';
+        // Name shortcuts the way the canvas shows them: the theme's label unless the owner set one.
+        case 'action': return block.label ?? appearance.value?.actions.find(item => item.id === block.actionId)?.label
+            ?? builtins.find(item => item.kind === 'action' && item.actionId === block.actionId)?.label ?? 'Action';
         case 'widget': return widgets.value.find(widget => widget.pluginId === block.pluginId && widget.id === block.widgetId)?.label ?? 'Unavailable widget';
     }
 }
@@ -324,7 +381,7 @@ function appendBlock(block: WorkspaceHomeBlock, preferred: WorkspaceHomeColumns 
         focusBlock(replacement.id);
         return;
     }
-    change(`Added ${blockLabel(block)} to row ${place.row + 1}, column group ${place.cell + 1}.`, next => {
+    change(`Added ${blockLabel(block) || 'empty text'} to row ${place.row + 1}, column group ${place.cell + 1}.`, next => {
         const row = next.rows[place.row]!;
         const existing = place.insert ? undefined : row.cells[place.cell];
         const cell = existing ?? { id: crypto.randomUUID(), span: 1, blocks: [] };
@@ -345,7 +402,7 @@ function addBuiltin(item: typeof builtins[number]) {
     const id = crypto.randomUUID();
     if (item.kind === 'action') appendBlock({ id, kind: 'action', actionId: item.actionId });
     else if (item.kind === 'artwork') appendBlock({ id, kind: 'artwork', themeSlot: 'hero' });
-    else appendBlock({ id, kind: item.kind, text: item.kind === 'heading' ? 'Welcome' : 'Add your text here' });
+    else appendBlock({ id, kind: item.kind, text: item.kind === 'heading' ? 'Welcome' : '' });
 }
 
 function addWidget(widget: Widget) {
@@ -363,18 +420,24 @@ function locate(next: WorkspaceHomeLayout, id: string) {
     }
 }
 
-function updateBlock(message: string, apply: (block: WorkspaceHomeBlock) => void) {
-    const place = locate(canvas.value, selected.value);
+function updateBlock(message: string, apply: (block: WorkspaceHomeBlock) => void, id = selected.value) {
+    const place = locate(canvas.value, id);
     if (!place) return;
     change(message, next => {
         apply(next.rows[place.row]!.cells[place.cell]!.blocks[place.index]!);
     });
 }
 
-function selectBlock(id: string) {
+/** On phones a tap on text starts typing; its handle opens the settings sheet. */
+function tapBlock(block: WorkspaceHomeBlock) {
+    if (!isMobile.value || !isText(block)) return selectBlock(block.id, true);
+    selectBlock(block.id, false);
+    void nextTick(() => editor.value?.querySelector<HTMLElement>(`[data-block-id="${CSS.escape(block.id)}"]`)
+        ?.closest('.workspace-chat-home-block')?.querySelector<HTMLElement>('[contenteditable]')?.focus());
+}
+function selectBlock(id: string, openSettings = !isMobile.value) {
     selected.value = id;
-    panel.value = 'block';
-    moving.value = false;
+    panel.value = openSettings ? 'block' : undefined;
 }
 
 const editor = ref<HTMLElement>();
@@ -409,84 +472,148 @@ function duplicateBlock() {
     focusBlock(duplicate.id);
 }
 
-function beginMove() {
-    const place = locate(canvas.value, selected.value);
-    if (!place) return;
-    moveRow.value = place.row;
-    moveCell.value = place.cell;
-    moveIndex.value = place.index;
-    moving.value = true;
-    focusControl('[data-move-row]');
-}
-
-const movePositions = computed(() => {
-    const cell = canvas.value.rows[moveRow.value]?.cells[moveCell.value];
-    return 1 + (cell?.blocks.filter(block => block.id !== selected.value).length ?? 0);
-});
-function relocate(id: string, destination: { row: number; cell: number; index: number }) {
+function relocate(id: string, destination: { row: number; cell: number; index: number; insert?: true }) {
     const from = locate(canvas.value, id);
     const block = from && canvas.value.rows[from.row]?.cells[from.cell]?.blocks[from.index];
-    const { row, cell, index } = destination;
+    const { row, cell, index, insert } = destination;
     if (!from || !block || (from.row === row && from.cell === cell && from.index === index)) return;
     change(`Moved ${blockLabel(block)} to row ${row + 1}, column group ${cell + 1}, position ${index + 1}.`, next => {
         next.rows[from.row]!.cells[from.cell]!.blocks.splice(from.index, 1);
         const destinationRow = next.rows[row]!;
-        if (!destinationRow.cells[cell]) destinationRow.cells.push({ id: crypto.randomUUID(), span: 1, blocks: [] });
+        if (insert || !destinationRow.cells[cell]) destinationRow.cells.splice(cell, 0, { id: crypto.randomUUID(), span: 1, blocks: [] });
         destinationRow.cells[cell]!.blocks.splice(index, 0, block);
     });
-    selectBlock(id);
-    focusBlock(id);
+    settle(id);
 }
-function moveBlock() {
-    relocate(selected.value, { row: moveRow.value, cell: moveCell.value, index: moveIndex.value });
-    moving.value = false;
+/** After a move the block stays selected; an open settings sheet stays open and keeps focus. */
+function settle(id: string) {
+    selectBlock(id, panel.value === 'block');
+    if (!isMobile.value || !panel.value) focusBlock(id);
+}
+/** Moves a block one step in reading order. Into a neighbouring column it trades places, like dragging. */
+function stepBlock(id: string, step: -1 | 1) {
+    const place = locate(canvas.value, id);
+    if (!place) return;
+    const { row, cell, index } = place;
+    const cells = canvas.value.rows[row]!.cells;
+    const within = cells[cell]!.blocks[index + step];
+    if (within) return swapBlocks(id, within.id);
+    const neighbour = cells[cell + step];
+    if (neighbour) {
+        const other = neighbour.blocks.at(step > 0 ? 0 : -1);
+        return other ? swapBlocks(id, other.id) : relocate(id, { row, cell: cell + step, index: 0 });
+    }
+    const next = canvas.value.rows[row + step];
+    if (!next) return announce(step > 0 ? 'Already the last block.' : 'Already the first block.');
+    const last = Math.max(0, next.cells.length - 1);
+    relocate(id, step > 0 ? { row: row + step, cell: 0, index: 0 } : { row: row + step, cell: last, index: next.cells[last]?.blocks.length ?? 0 });
+}
+function startResize(event: PointerEvent, row: WorkspaceHomeRow, cell: WorkspaceHomeCell) {
+    const handle = event.currentTarget as HTMLElement;
+    const rowElement = handle.closest<HTMLElement>('.workspace-chat-home-row');
+    const cellElement = handle.closest<HTMLElement>('.workspace-chat-home-cell');
+    if (!rowElement || !cellElement) return;
+    event.preventDefault();
+    handle.setPointerCapture(event.pointerId);
+    const style = getComputedStyle(rowElement);
+    const tracks = style.gridTemplateColumns.split(' ').length;
+    const gap = parseFloat(style.columnGap) || 0;
+    const unit = (rowElement.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - gap * (tracks - 1)) / tracks;
+    const left = cellElement.getBoundingClientRect().left;
+    const max = Math.min(row.columns, tracks);
+    const measure = (span: number) => ({ cellId: cell.id, span: span as WorkspaceHomeColumns, width: span * unit + (span - 1) * gap });
+    resizing.value = measure(cell.span);
+    const move = (moved: PointerEvent) => {
+        resizing.value = measure(Math.min(max, Math.max(1, Math.round((moved.clientX - left + gap) / (unit + gap)))));
+    };
+    const finish = (apply: boolean) => () => {
+        handle.removeEventListener('pointermove', move);
+        const span = resizing.value?.span;
+        resizing.value = undefined;
+        if (apply && span) resizeCell(canvas.value.rows.indexOf(row), cell.id, span);
+    };
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', finish(true), { once: true });
+    handle.addEventListener('pointercancel', finish(false), { once: true });
+}
+function nudgeWidth(row: WorkspaceHomeRow, cell: WorkspaceHomeCell, step: -1 | 1) {
+    const span = cell.span + step;
+    if (span >= 1 && span <= row.columns) resizeCell(canvas.value.rows.indexOf(row), cell.id, span as WorkspaceHomeColumns);
 }
 function startDrag(event: DragEvent, id: string) {
     if (!event.dataTransfer) return;
     dragged.value = id;
     event.dataTransfer.effectAllowed = 'move';
     event.dataTransfer.setData('text/plain', id);
+    // Show the whole block under the pointer, not the grip or the invisible hit area.
+    const block = (event.target as HTMLElement).closest<HTMLElement>('.workspace-chat-home-block');
+    if (block) {
+        const box = block.getBoundingClientRect();
+        event.dataTransfer.setDragImage(block, event.clientX - box.left, event.clientY - box.top);
+    }
 }
-function dragTo(event: DragEvent, row: number, cell: number, index: number) {
+function dragTo(event: DragEvent, row: number, cell: number, index: number, insert?: true) {
     if (!dragged.value) return;
     event.preventDefault();
     event.stopPropagation();
     if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
-    draggingTo.value = { row, cell, index };
+    draggingTo.value = { row, cell, index, insert };
+}
+/** Over a block: reorder within its own cell (top or bottom half), or trade places with a block elsewhere. */
+function dragOverBlock(event: DragEvent, row: number, cell: number, index: number, id: string) {
+    const from = dragged.value ? locate(canvas.value, dragged.value) : undefined;
+    if (!from) return;
+    dragTo(event, row, cell, index);
+    if (id === dragged.value) draggingTo.value = undefined;
+    else if (from.row !== row || from.cell !== cell) draggingTo.value = { row, cell, index, swap: id };
+    else {
+        const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+        const at = index + Number(event.clientY > box.top + box.height / 2);
+        draggingTo.value = at === from.index || at === from.index + 1 ? undefined : { row, cell, index: at };
+    }
 }
 function endDrag() {
     dragged.value = '';
     draggingTo.value = undefined;
 }
 function drop(event: DragEvent) {
-    const position = draggingTo.value;
-    if (!position || !dragged.value) return;
     event.preventDefault();
-    const from = locate(canvas.value, dragged.value);
-    const earlier = from?.row === position.row && from.cell === position.cell && from.index < position.index;
-    relocate(dragged.value, { ...position, index: position.index - Number(earlier) });
+    const position = draggingTo.value;
+    const id = dragged.value;
     endDrag();
+    if (!position || !id) return;
+    if (position.swap) return swapBlocks(id, position.swap);
+    const from = locate(canvas.value, id);
+    const earlier = !position.insert && from?.row === position.row && from.cell === position.cell && from.index < position.index;
+    relocate(id, { ...position, index: position.index - Number(earlier) });
+}
+function swapBlocks(id: string, other: string) {
+    const a = locate(canvas.value, id);
+    const b = locate(canvas.value, other);
+    if (!a || !b) return;
+    const first = canvas.value.rows[a.row]!.cells[a.cell]!.blocks[a.index]!;
+    const second = canvas.value.rows[b.row]!.cells[b.cell]!.blocks[b.index]!;
+    change(`Swapped ${blockLabel(first) || 'empty text'} with ${blockLabel(second) || 'empty text'}.`, next => {
+        next.rows[a.row]!.cells[a.cell]!.blocks[a.index] = second;
+        next.rows[b.row]!.cells[b.cell]!.blocks[b.index] = first;
+    });
+    settle(id);
 }
 function replaceWidget() {
     const location = locate(canvas.value, selected.value);
     if (location) target.value = { row: location.row, cell: location.cell, replace: selected.value };
 }
 
-function updateCopy(id: string, value: string) {
-    const block = selectedBlock.value;
-    if (block?.id !== id || (block.kind !== 'heading' && block.kind !== 'text')) return;
-    const next = copy(canvas.value);
-    const place = locate(next, id)!;
-    const item = next.rows[place.row]!.cells[place.cell]!.blocks[place.index]!;
-    if (item.kind !== 'heading' && item.kind !== 'text') return;
-    item.text = value;
-    layout.value = next;
-    changing.value = true;
+function updateCopy(id: string, text: string) {
+    if (selected.value === id) pendingCopy.value = { id, text };
 }
 function finishCopy() {
-    if (!changing.value) return;
-    changing.value = false;
-    record('Updated text.');
+    const edit = pendingCopy.value;
+    if (!edit) return;
+    pendingCopy.value = undefined;
+    updateBlock('Updated text.', block => {
+        if (isText(block)) block.text = edit.text;
+    }, edit.id);
 }
 
 function undo(redo = false) {
@@ -500,6 +627,17 @@ function undo(redo = false) {
     announce(redo ? 'Redid the last change.' : 'Undid the last change.');
 }
 function keyboard(event: KeyboardEvent) {
+    if (event.key === 'Escape' && !event.defaultPrevented) {
+        if (event.target instanceof HTMLElement && event.target.closest('[contenteditable]')) return;
+        event.preventDefault();
+        if (panel.value) {
+            const id = selected.value;
+            clearSelection();
+            if (id) focusBlock(id);
+        } else if (insertRowAt.value !== undefined) insertRowAt.value = undefined;
+        else if (!saving.value) open.value = false;
+        return;
+    }
     if (event.key.toLowerCase() !== 'z' || !(event.ctrlKey || event.metaKey)) return;
     if (event.target instanceof HTMLElement && event.target.closest('input, textarea, [contenteditable]')) return;
     event.preventDefault();
@@ -601,7 +739,7 @@ async function publish() {
         dirty.value = false;
         await deleteWorkspaceHomeDraft(scope).catch(() => {});
         session.applyWorkspaceHome({ userId, workspaceId: id }, settings);
-        toast.add({ title: 'Published', description: 'Members see this on their next new chat.', color: 'success' });
+        toast.add({ title: 'Published', description: 'Your start screen is live. Members see it on their next new chat.', color: 'success' });
         confirm.value = false;
         open.value = false;
     } catch (failure) {
@@ -615,12 +753,6 @@ async function publish() {
     } finally {
         if (request === generation) saving.value = false;
     }
-}
-
-function editFromTheme() {
-    initialCustom.value = false;
-    layout.value = copy(themeLayout.value);
-    record('Started a layout from the standard theme.');
 }
 
 function resetToTheme() {
@@ -670,430 +802,1238 @@ function startRow(index: number) {
     if (insertRowAt.value !== undefined) focusControl('[data-row-preset]');
 }
 const fieldValue = (event: Event) => (event.target as HTMLInputElement).value;
-function previewWidth(row: number, cell: WorkspaceHomeCell, width: WorkspaceHomeColumns) {
-    if (cell.span === width) return;
-    const current = canvas.value.rows[row];
-    if (!current) return;
-    // Changes that only use an adjacent empty group can apply directly.
-    const neighbor = current.cells[cellIndex(row, cell) + 1];
-    if (width > cell.span && neighbor?.blocks.length) {
-        const projected = copy(current);
-        projected.cells[cellIndex(row, cell)]!.span = width;
-        const lines = packWorkspaceHomeRow(projected);
-        pendingWidth.value = { row, cell, width, lines };
-        return;
-    }
-    resizeCell(row, cell.id, width);
-}
-function applyWidth() {
-    const pending = pendingWidth.value;
-    if (!pending) return;
-    resizeCell(pending.row, pending.cell.id, pending.width);
-    pendingWidth.value = undefined;
-}
 function cellIndex(row: number, cell: WorkspaceHomeCell) {
     return canvas.value.rows[row]!.cells.findIndex(item => item.id === cell.id);
 }
+
+const isText = (block: WorkspaceHomeBlock) => block.kind === 'heading' || block.kind === 'text';
+const editingText = (block: WorkspaceHomeBlock) => selected.value === block.id && isText(block);
+// Empty text shows its placeholder in place, so it never turns into an invisible block.
+const inlineText = (block: WorkspaceHomeBlock) => editingText(block) || isText(block) && !textValue(block);
+function kindName(block: WorkspaceHomeBlock) {
+    switch (block.kind) {
+        case 'heading': return 'Heading';
+        case 'text': return 'Text';
+        case 'artwork': return 'Artwork';
+        case 'action': return 'Shortcut';
+        case 'widget': return blockLabel(block);
+    }
+}
+function kindIcon(block: WorkspaceHomeBlock): string {
+    if (block.kind === 'widget') {
+        const icon = widgets.value.find(widget => widget.pluginId === block.pluginId && widget.id === block.widgetId)?.icon;
+        return icon ? icon.replace('lucide:', 'i-lucide-') : 'i-lucide-puzzle';
+    }
+    if (block.kind === 'action') {
+        return builtins.find(item => item.kind === 'action' && item.actionId === block.actionId)?.icon ?? 'i-lucide-mouse-pointer-click';
+    }
+    return builtins.find(item => item.kind === block.kind)?.icon ?? 'i-lucide-square';
+}
+const status = computed(() => {
+    if (conflict.value) return { tone: 'warning', label: 'Draft out of date' };
+    if (dirty.value) return { tone: 'draft', label: 'Unpublished changes' };
+    if (!state.value?.layout) return null;
+    return { tone: 'idle', label: 'Matches published version' };
+});
+const moreItems = computed(() => [[
+    ...isMobile.value ? [{ label: 'Backdrop', icon: 'i-lucide-wallpaper', onSelect: () => { clearSelection(); panel.value = 'backdrop'; } }] : [],
+    { label: 'Reset to theme', icon: 'i-lucide-rotate-ccw', disabled: layout.value === null, onSelect: resetToTheme },
+    {
+        label: 'Clear layout', icon: 'i-lucide-eraser', color: 'error' as const,
+        disabled: !!layout.value && !layout.value.rows.length && layout.value.backdrop === undefined, onSelect: emptyHome,
+    },
+]]);
+onMounted(() => { announce('Editing the start screen. Select anything to change it.'); });
 </script>
 
 <template>
-    <UModal v-model:open="open" title="Customize start screen" fullscreen :dismissible="!saving">
-        <template #body>
-            <div ref="editor" class="home-editor" @keydown="keyboard">
-                <div role="status" aria-live="polite" class="sr-only">{{ notice }}</div>
-                <input ref="fileInput" type="file" accept="image/jpeg,image/png,image/webp" hidden @change="upload" />
-                <p v-if="loading" class="p-4 text-sm text-muted" role="status">Loading start screen…</p>
-                <div v-if="error" class="home-status" role="alert">
-                    {{ error }}
-                    <UButton v-if="!state || state.readFailed" size="xs" color="neutral" @click="load">Retry</UButton>
+    <div
+        ref="editor" class="home-edit chat-empty-state" :class="{ 'home-edit--preview': preview, 'home-edit--sheet': !!panel && !preview && !isMobile, 'home-edit--dragging': !!dragged }"
+        :data-layout="appearance?.layout ?? 'cards'" @dragover="draggingTo = undefined"
+        role="region" aria-label="Customize start screen" @keydown="keyboard"
+    >
+        <div role="status" aria-live="polite" class="sr-only">{{ notice }}</div>
+        <DefinePresets v-slot="{ at }">
+            <div class="home-presets" :class="{ 'home-presets--end': at === canvas.rows.length }" role="group" aria-label="Choose a row layout">
+                <div class="home-presets-header">
+                    <span>New row</span>
+                    <UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-x" aria-label="Cancel adding a row" @click="insertRowAt = undefined" />
                 </div>
-                <p v-if="draftWarning" class="home-status" role="status">{{ draftWarning }}</p>
-                <p v-if="widgetEditNotice" class="home-status" role="status">{{ widgetEditNotice }}</p>
-                <p v-if="state && !state.canEdit && !state.readFailed" class="home-status" role="status">
-                    This workspace provider does not support start screen publishing.
-                </p>
-                <template v-if="state && !state.readFailed">
-                    <div v-if="conflict" class="home-status" role="alert">
-                        Another version was published. This device still has your draft.
-                        <UButton size="xs" color="neutral" variant="outline" @click="resolveConflict(false)">Reload saved version</UButton>
-                        <UButton size="xs" color="neutral" variant="outline" @click="resolveConflict(true)">Keep my draft</UButton>
-                    </div>
-                    <div class="home-editor-toolbar">
-                        <div class="flex flex-wrap items-center gap-1" role="group" aria-label="Editor view">
-                            <UButton size="sm" :variant="preview ? 'ghost' : 'soft'" color="neutral" :aria-pressed="!preview" @click="preview = false">Edit</UButton>
-                            <UButton size="sm" :variant="preview ? 'soft' : 'ghost'" color="neutral" :aria-pressed="preview" @click="preview = true">Preview</UButton>
-                            <template v-if="preview || initialCustom">
-                                <UButton icon="i-lucide-monitor" size="sm" variant="ghost" color="neutral" aria-label="Desktop width" :aria-pressed="!narrow" @click="narrow = false" />
-                                <UButton icon="i-lucide-smartphone" size="sm" variant="ghost" color="neutral" aria-label="Phone width" :aria-pressed="narrow" @click="narrow = true" />
-                            </template>
-                        </div>
-                        <div class="flex flex-wrap items-center gap-1" role="group" aria-label="Layout changes">
-                            <UButton icon="i-lucide-undo-2" size="sm" color="neutral" variant="ghost" aria-label="Undo layout change" :disabled="!history.canUndo.value" @click="undo()" />
-                            <UButton icon="i-lucide-redo-2" size="sm" color="neutral" variant="ghost" aria-label="Redo layout change" :disabled="!history.canRedo.value" @click="undo(true)" />
-                            <UButton size="sm" color="neutral" variant="ghost" :disabled="layout === null" @click="resetToTheme">Reset to theme</UButton>
-                            <UButton size="sm" color="neutral" variant="ghost" :disabled="!!layout && !layout.rows.length && layout.backdrop === undefined" @click="emptyHome">Clear layout</UButton>
-                        </div>
-                    </div>
-                    <div v-if="initialCustom" class="home-status">
-                        Your theme uses a custom start screen. Preview the standard editable layout before applying any changes.
-                        <UButton size="sm" @click="editFromTheme">Use editable layout</UButton>
-                    </div>
-                    <div v-if="preview || initialCustom" class="home-preview" :class="{ 'home-preview-narrow': narrow }">
-                        <div class="home-preview-scroll" tabindex="0" role="region" aria-label="Scrollable start screen preview">
-                            <WorkspaceChatHome
-                                :layout="canvas" :appearance="appearance" :media-variants="mediaVariants"
-                                :draft-images="images" preview owner
-                            />
-                        </div>
-                        <div class="home-preview-composer" :style="{ '--home-preview-composer-height': (composerHeight || 112) + 'px' }">
-                            <div role="img" aria-label="Composer preview. This example cannot send messages." class="home-preview-composer-box">
-                                <span aria-hidden="true">Message…</span>
-                                <span aria-hidden="true" class="flex justify-between">
-                                    <UIcon name="i-lucide-paperclip" class="size-4" />
-                                    <UIcon name="i-lucide-arrow-up" class="size-4" />
-                                </span>
-                            </div>
-                        </div>
-                    </div>
-                    <div v-else class="home-editor-workspace">
-                        <main class="home-editor-canvas" aria-label="Edit start screen rows">
-                            <WorkspaceChatHomeBackdrop
-                                class="home-editor-backdrop"
-                                :backdrop="canvas.backdrop" :appearance="appearance" :media-variants="mediaVariants"
-                                :draft-images="images"
-                            />
-                            <UButton
-                                size="sm" variant="outline" color="neutral" icon="i-lucide-image"
-                                :aria-pressed="panel === 'backdrop'" @click="clearSelection(); panel = 'backdrop'"
-                            >Backdrop</UButton>
-                            <template v-for="rowNumber in canvas.rows.length + 1" :key="canvas.rows[rowNumber - 1]?.id ?? 'last'">
-                                <div class="home-row-insert">
-                                    <UButton
-                                        size="xs" color="neutral" variant="ghost" icon="i-lucide-plus"
-                                        :data-row-insert="rowNumber - 1" :disabled="canvas.rows.length >= maxRows"
-                                        :aria-expanded="insertRowAt === rowNumber - 1"
-                                        @click="startRow(rowNumber - 1)"
-                                    >Add row</UButton>
-                                    <div v-if="insertRowAt === rowNumber - 1" class="flex flex-wrap items-center justify-center gap-2" role="group" aria-label="Row layout">
-                                        <button
-                                            v-for="count in columns" :key="count" type="button" class="home-preset"
-                                            :data-row-preset="count === 1 ? '' : undefined" @click="addRow(rowNumber - 1, count)"
-                                        >
-                                            <span aria-hidden="true" class="home-preset-diagram"><i v-for="track in count" :key="track" /></span>
-                                            {{ count }} {{ count === 1 ? 'column' : 'columns' }}
-                                        </button>
-                                    </div>
-                                </div>
-                                <template v-for="row in canvas.rows.slice(rowNumber - 1, rowNumber)" :key="row.id">
-                                    <section class="home-row" :aria-label="'Row ' + rowNumber">
-                                        <div class="home-row-controls">
-                                            <h3 class="font-medium text-highlighted">Row {{ rowNumber }}</h3>
-                                            <label class="home-control-label">
-                                                Columns
-                                                <select :value="row.columns" @change="resizeRow(rowNumber - 1, Number(fieldValue($event)) as WorkspaceHomeColumns)">
-                                                    <option v-for="count in columns" :key="count" :value="count">{{ count }}</option>
-                                                </select>
-                                            </label>
-                                            <UButton
-                                                v-if="!row.cells.some(cell => cell.blocks.length)" size="xs" variant="ghost" color="neutral"
-                                                icon="i-lucide-trash-2" :aria-label="'Remove row ' + rowNumber"
-                                                @click="removeRow(rowNumber - 1)"
-                                            />
-                                        </div>
-                                        <div
-                                            v-for="(line, lineIndex) in (row.cells.length ? packWorkspaceHomeRow(row) : [[]])" :key="lineIndex"
-                                            class="home-edit-line" :style="{ '--home-columns': row.columns }"
-                                        >
-                                            <div
-                                                v-for="cell in line" :key="cell.id" class="home-editor-cell"
-                                                :class="{
-                                                    'home-editor-cell-selected': cell.blocks.some(block => block.id === selected),
-                                                    'home-move-target': moving && moveRow === rowNumber - 1 && moveCell === cellIndex(rowNumber - 1, cell),
-                                                    'home-drop-bottom': draggingTo?.row === rowNumber - 1 && draggingTo?.cell === cellIndex(rowNumber - 1, cell) && draggingTo?.index === cell.blocks.length,
-                                                }"
-                                                :style="{ '--home-span': cell.span }"
-                                                @dragover="dragTo($event, rowNumber - 1, cellIndex(rowNumber - 1, cell), cell.blocks.length)"
-                                                @drop="drop"
-                                            >
-                                                <div class="home-cell-controls">
-                                                    <label class="home-control-label">
-                                                        Width
-                                                        <select
-                                                            :value="cell.span"
-                                                            :aria-label="'Width of column group ' + (cellIndex(rowNumber - 1, cell) + 1) + ' in row ' + rowNumber"
-                                                            @change="previewWidth(rowNumber - 1, cell, Number(fieldValue($event)) as WorkspaceHomeColumns); ($event.target as HTMLSelectElement).value = String(cell.span)"
-                                                        >
-                                                            <option v-for="count in row.columns" :key="count" :value="count">
-                                                                {{ count }} {{ count === 1 ? 'column' : 'columns' }}
-                                                            </option>
-                                                        </select>
-                                                    </label>
-                                                </div>
-                                                <div
-                                                    v-for="(block, blockIndex) in cell.blocks" :key="block.id" class="home-edit-tile"
-                                                    :class="{
-                                                        'home-edit-tile-selected': selected === block.id,
-                                                        'home-drop-top': draggingTo?.row === rowNumber - 1 && draggingTo?.cell === cellIndex(rowNumber - 1, cell) && draggingTo?.index === blockIndex,
-                                                    }"
-                                                    @dragover="dragTo($event, rowNumber - 1, cellIndex(rowNumber - 1, cell), blockIndex)"
-                                                >
-                                                    <button
-                                                        type="button" class="home-tile-select" :data-block-id="block.id"
-                                                        draggable="true" :aria-pressed="selected === block.id" @click="selectBlock(block.id)"
-                                                        @dragstart="startDrag($event, block.id)" @dragend="endDrag"
-                                                    >
-                                                        <UIcon :name="selected === block.id ? 'i-lucide-check' : 'i-lucide-pencil'" class="shrink-0" />
-                                                        <span v-if="selected === block.id && (block.kind === 'heading' || block.kind === 'text')" class="text-xs text-muted">
-                                                            {{ block.kind === 'heading' ? 'Heading' : 'Text' }}
-                                                        </span>
-                                                        <span v-else>{{ blockLabel(block) || 'Empty text' }}</span>
-                                                    </button>
-                                                    <TemplateEditableText
-                                                        v-if="(block.kind === 'heading' || block.kind === 'text') && selected === block.id"
-                                                        class="home-inline-copy" :style="{ color: block.color }"
-                                                        :value="textValue(block)" :label="block.kind === 'heading' ? 'Heading' : 'Text'"
-                                                        placeholder="Type here" :maxlength="2000" :multiline="block.kind === 'text'"
-                                                        editable @update="updateCopy(block.id, $event)" @focusout="finishCopy"
-                                                    />
-                                                    <PortableChatHomeWidget
-                                                        v-else-if="block.kind === 'widget'" :plugin-id="block.pluginId" :widget-id="block.widgetId"
-                                                        :placement-id="block.id" :width="cell.span > 1 ? 'regular' : 'compact'"
-                                                        :settings="block.settings" preview
-                                                    />
-                                                    <WorkspaceChatHome
-                                                        v-else-if="block.kind === 'artwork' && block.image !== null"
-                                                        :layout="{ version: 1, backdrop: null, rows: [{ id: row.id, columns: 1, cells: [{ id: cell.id, span: 1, blocks: [block] }] }] }"
-                                                        :appearance="appearance" :media-variants="mediaVariants" :draft-images="images" preview
-                                                    />
-                                                </div>
-                                                <UButton
-                                                    size="xs" color="neutral" variant="ghost" icon="i-lucide-plus"
-                                                    :data-cell-add="rowNumber - 1 + '-' + cellIndex(rowNumber - 1, cell)"
-                                                    :disabled="blockCount >= maxBlocks"
-                                                    :aria-label="'Add widget to row ' + rowNumber + ', column group ' + (cellIndex(rowNumber - 1, cell) + 1)"
-                                                    @click="showPicker(rowNumber - 1, cellIndex(rowNumber - 1, cell))"
-                                                >{{ cell.blocks.length ? 'Stack widget' : 'Add widget' }}</UButton>
-                                            </div>
-                                            <div
-                                                v-if="line.reduce((used, cell) => used + cell.span, 0) < row.columns"
-                                                class="home-editor-cell"
-                                                :style="{ '--home-span': row.columns - line.reduce((used, cell) => used + cell.span, 0) }"
-                                            >
-                                                <UButton
-                                                    size="xs" color="neutral" variant="ghost" icon="i-lucide-plus"
-                                                    :data-cell-add="rowNumber - 1 + '-' + (line.length ? cellIndex(rowNumber - 1, line[line.length - 1]!) + 1 : 0) + '-empty'"
-                                                    :disabled="blockCount >= maxBlocks"
-                                                    @click="showPicker(rowNumber - 1, line.length ? cellIndex(rowNumber - 1, line[line.length - 1]!) + 1 : 0, true)"
-                                                >Add widget</UButton>
-                                            </div>
-                                        </div>
-                                    </section>
-                                </template>
-                            </template>
-                        </main>
-                        <aside v-if="panel" class="home-inspector" aria-label="Selected element controls">
-                            <div class="flex items-center justify-between gap-2">
-                                <h3 class="font-semibold text-highlighted">{{ panel === 'backdrop' ? 'Backdrop' : 'Widget settings' }}</h3>
-                                <UButton size="xs" variant="ghost" color="neutral" icon="i-lucide-x" aria-label="Close element controls" @click="clearSelection" />
-                            </div>
-                            <template v-if="panel === 'backdrop'">
-                                <div v-for="mode in (['light', 'dark'] as const)" :key="mode" class="space-y-1">
-                                    <p class="text-sm font-medium capitalize">{{ mode }} image</p>
-                                    <div class="flex flex-wrap gap-1">
-                                        <UButton size="xs" color="neutral" variant="outline" :disabled="uploading || !state.canUploadArtwork" @click="chooseMedia({ mode })">Upload</UButton>
-                                        <UButton size="xs" color="neutral" variant="ghost" @click="backdrop(value => { value[mode] = null; })">Hide</UButton>
-                                        <UButton size="xs" color="neutral" variant="ghost" @click="backdrop(value => { delete value[mode]; })">Theme default</UButton>
-                                    </div>
-                                </div>
-                                <TemplateColorField
-                                    label="Backdrop tint" fallback="#171717" :model-value="canvas.backdrop?.color"
-                                    @update:model-value="backdrop(value => { value.color = $event; })"
-                                />
-                                <label class="home-control-label">
-                                    Tint opacity
-                                    <input type="range" min="0" max="1" step="0.05" :value="canvas.backdrop?.opacity ?? 0.45" @change="backdrop(value => { value.opacity = Number(fieldValue($event)); })" />
-                                </label>
-                                <UButton size="xs" color="neutral" variant="outline" @click="change('Restored the theme backdrop.', next => { delete next.backdrop; })">Restore backdrop</UButton>
-                                <UButton size="xs" color="neutral" variant="outline" @click="change('Hid the backdrop.', next => { next.backdrop = null; })">Hide backdrop</UButton>
-                            </template>
-                            <template v-else-if="selectedBlock">
-                                <template v-if="selectedBlock.kind === 'heading' || selectedBlock.kind === 'text'">
-                                    <TemplateColorField
-                                        label="Text color" fallback="#171717" :model-value="selectedBlock.color"
-                                        @update:model-value="updateBlock('Updated text color.', block => { if (block.kind === 'heading' || block.kind === 'text') block.color = $event; })"
-                                    />
-                                    <UButton size="xs" color="neutral" variant="outline" @click="updateBlock('Restored the theme text.', block => { if (block.kind === 'heading' || block.kind === 'text') delete block.text; })">Restore theme text</UButton>
-                                </template>
-                                <template v-else-if="selectedBlock.kind === 'artwork'">
-                                    <label class="home-control-label">
-                                        Alt text
-                                        <input :value="selectedBlock.alt" maxlength="250" @change="updateBlock('Updated alternative text.', block => { if (block.kind === 'artwork') block.alt = fieldValue($event); })" />
-                                    </label>
-                                    <div class="flex flex-wrap gap-1">
-                                        <UButton size="xs" color="neutral" variant="outline" :disabled="uploading || !state.canUploadArtwork" @click="chooseMedia({ blockId: selected })">Replace image</UButton>
-                                        <UButton size="xs" color="neutral" variant="ghost" @click="updateBlock('Hid artwork.', block => { if (block.kind === 'artwork') block.image = null; })">Hide</UButton>
-                                        <UButton size="xs" color="neutral" variant="ghost" @click="updateBlock('Restored theme artwork.', block => { if (block.kind === 'artwork') { delete block.image; delete block.alt; } })">Theme default</UButton>
-                                    </div>
-                                </template>
-                                <template v-else-if="selectedBlock.kind === 'action'">
-                                    <label class="home-control-label">
-                                        Label
-                                        <input :value="selectedBlock.label" :placeholder="blockLabel(selectedBlock)" maxlength="120" @change="actionField('label', fieldValue($event) || undefined)" />
-                                    </label>
-                                    <label class="home-control-label">
-                                        Description
-                                        <input :value="selectedBlock.description" placeholder="Theme default" maxlength="300" @change="actionField('description', fieldValue($event) || undefined)" />
-                                    </label>
-                                    <label class="home-control-label">
-                                        Icon
-                                        <input :value="selectedBlock.icon" placeholder="lucide:message-square" maxlength="128" @change="actionField('icon', fieldValue($event) || undefined)" />
-                                    </label>
-                                    <UButton size="xs" color="neutral" variant="outline" @click="updateBlock('Restored the theme action.', block => { if (block.kind === 'action') { delete block.label; delete block.description; delete block.icon; } })">Theme default</UButton>
-                                </template>
-                                <template v-else>
-                                    <label v-for="setting in selectedWidget?.settings" :key="setting.id" class="home-control-label">
-                                        {{ setting.label }}
-                                        <select :value="selectedBlock.settings?.[setting.id] ?? ''" @change="widgetSetting(setting.id, $event)">
-                                            <option value="">App default</option>
-                                            <option v-for="option in setting.choices" :key="option.value" :value="option.value">{{ option.label }}</option>
-                                        </select>
-                                    </label>
-                                </template>
-                                <div v-if="moving" class="home-move">
-                                    <label class="home-control-label">
-                                        Destination row
-                                        <select v-model.number="moveRow" data-move-row @change="moveCell = 0; moveIndex = 0">
-                                            <option v-for="(row, index) in canvas.rows" :key="row.id" :value="index">Row {{ index + 1 }}</option>
-                                        </select>
-                                    </label>
-                                    <label class="home-control-label">
-                                        Column group
-                                        <select v-model.number="moveCell" @change="moveIndex = 0">
-                                            <option v-for="(cell, index) in canvas.rows[moveRow]?.cells" :key="cell.id" :value="index">{{ index + 1 }}</option>
-                                            <option v-if="!canvas.rows[moveRow]?.cells.length" :value="0">1</option>
-                                        </select>
-                                    </label>
-                                    <label class="home-control-label">
-                                        Stack position
-                                        <select v-model.number="moveIndex">
-                                            <option v-for="position in movePositions" :key="position" :value="position - 1">{{ position }}</option>
-                                        </select>
-                                    </label>
-                                    <UButton size="xs" @click="moveBlock">Move widget here</UButton>
-                                    <UButton size="xs" color="neutral" variant="ghost" @click="moving = false; focusBlock(selected)">Cancel move</UButton>
-                                </div>
-                                <div v-else class="flex flex-wrap gap-1">
-                                    <UButton v-if="selectedBlock.kind === 'widget'" size="xs" color="neutral" variant="outline" icon="i-lucide-repeat-2" @click="replaceWidget">Replace</UButton>
-                                    <UButton size="xs" color="neutral" variant="outline" icon="i-lucide-move" @click="beginMove">Move</UButton>
-                                    <UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-copy" :disabled="blockCount >= maxBlocks" @click="duplicateBlock">Duplicate</UButton>
-                                    <UButton size="xs" color="error" variant="ghost" icon="i-lucide-trash-2" @click="removeBlock">Remove</UButton>
-                                </div>
-                            </template>
-                        </aside>
-                    </div>
-                </template>
-
-                <UModal :open="!!target" title="Add widget" @update:open="value => { if (!value) closePicker(); }">
-                    <template #body>
-                        <div class="grid gap-4">
-                            <UInput ref="picker" v-model="query" placeholder="Search widgets" aria-label="Search widgets" icon="i-lucide-search" />
-                            <section v-if="filteredBuiltins.length" aria-label="Built-in widgets" class="grid gap-2">
-                                <h3 class="text-sm font-semibold text-highlighted">Built-in widgets</h3>
-                                <div class="flex flex-wrap gap-1.5">
-                                    <UButton v-for="item in filteredBuiltins" :key="item.label" :icon="item.icon" color="neutral" variant="outline" size="sm" @click="addBuiltin(item)">{{ item.label }}</UButton>
-                                </div>
-                            </section>
-                            <section v-for="[name, group] in widgetGroups" :key="name" :aria-label="name" class="grid gap-2">
-                                <h3 class="text-sm font-semibold text-highlighted">{{ name }}</h3>
-                                <article v-for="widget in group" :key="widget.pluginId + ':' + widget.id" class="home-picker-item">
-                                    <UButton :icon="widget.icon" color="neutral" variant="ghost" size="sm" @click="addWidget(widget)">{{ widget.label }}</UButton>
-                                    <PortableChatHomeWidget :plugin-id="widget.pluginId" :widget-id="widget.id" :placement-id="'preview-' + widget.id" width="compact" preview />
-                                </article>
-                            </section>
-                            <p v-if="!filteredBuiltins.length && !widgetGroups.length" class="text-sm text-muted" role="status">No matching widgets.</p>
-                        </div>
-                    </template>
-                </UModal>
-                <UModal :open="!!pendingWidth" title="Preview width change" @update:open="value => { if (!value) pendingWidth = undefined; }">
-                    <template #body>
-                        <p class="mb-3 text-sm text-muted">This width changes where the row wraps. All widgets stay in order.</p>
-                        <div v-for="(line, index) in pendingWidth?.lines" :key="index" class="home-width-line"
-                            :style="{ '--home-columns': canvas.rows[pendingWidth!.row]?.columns }">
-                            <span v-for="cell in line" :key="cell.id" class="home-width-group"
-                                :class="{ 'home-editor-cell-selected': cell.id === pendingWidth?.cell.id }"
-                                :style="{ '--home-span': cell.span }">
-                                {{ cell.blocks.map(blockLabel).join(', ') || 'Empty group' }}
-                            </span>
-                        </div>
-                    </template>
-                    <template #footer>
-                        <UButton color="neutral" variant="ghost" @click="pendingWidth = undefined">Cancel</UButton>
-                        <UButton @click="applyWidth">Apply width</UButton>
-                    </template>
-                </UModal>
-                <UModal v-model:open="confirm" title="Publish start screen?" :dismissible="!saving">
-                    <template #body>
-                        <p class="text-sm text-muted">Members see this on their next new chat.</p>
-                    </template>
-                    <template #footer>
-                        <UButton color="neutral" variant="ghost" :disabled="saving" @click="confirm = false">Cancel</UButton>
-                        <UButton :loading="saving" :disabled="conflict" @click="publish">Publish to workspace</UButton>
-                    </template>
-                </UModal>
+                <div class="home-presets-grid">
+                    <button
+                        v-for="count in columns" :key="count" type="button" class="home-preset"
+                        :data-row-preset="count === 1 ? '' : undefined" @click="addRow(at, count)"
+                    >
+                        <span aria-hidden="true" class="home-preset-diagram"><i v-for="track in count" :key="track" /></span>
+                        {{ count }} {{ count === 1 ? 'column' : 'columns' }}
+                    </button>
+                </div>
             </div>
-        </template>
-        <template #footer>
-            <UButton color="neutral" variant="ghost" :disabled="saving" @click="open = false">Close editor</UButton>
+        </DefinePresets>
+        <DefineSheet>
+                <header class="home-sheet-header">
+                    <span class="home-sheet-icon" aria-hidden="true">
+                        <UIcon :name="panel === 'backdrop' ? 'i-lucide-wallpaper' : panel === 'row' ? 'i-lucide-palette' : selectedBlock ? kindIcon(selectedBlock) : 'i-lucide-square'" />
+                    </span>
+                    <div class="min-w-0 flex-1">
+                        <h3 class="home-sheet-title">{{ panel === 'backdrop' ? 'Backdrop' : panel === 'row' ? 'Row ' + ((styledRow?.index ?? 0) + 1) : selectedBlock ? kindName(selectedBlock) : '' }}</h3>
+                        <p v-if="selectedBlock && isText(selectedBlock)" class="home-sheet-subtitle">Type directly on the screen.</p>
+                        <p v-else-if="panel === 'backdrop'" class="home-sheet-subtitle">Behind everything on the start screen.</p>
+                        <p v-else-if="panel === 'row'" class="home-sheet-subtitle">The box around this row and the space inside it.</p>
+                    </div>
+                    <UButton icon="i-lucide-x" color="neutral" variant="ghost" aria-label="Close element controls" @click="clearSelection" />
+                </header>
+
+                <div class="home-sheet-body">
+                    <template v-if="panel === 'backdrop'">
+                        <section class="home-sheet-section">
+                            <h4>Image</h4>
+                            <div v-for="mode in (['light', 'dark'] as const)" :key="mode" class="home-sheet-line">
+                                <span class="home-sheet-line-label">
+                                    <UIcon :name="mode === 'light' ? 'i-lucide-sun' : 'i-lucide-moon'" aria-hidden="true" />
+                                    {{ mode === 'light' ? 'Light mode' : 'Dark mode' }}
+                                </span>
+                                <UButton size="sm" color="neutral" variant="soft" :aria-label="'Upload ' + mode + ' mode image'" :disabled="uploading || !state?.canUploadArtwork" @click="chooseMedia({ mode })">Upload</UButton>
+                                <UDropdownMenu :items="[[
+                                    { label: 'Hide image', icon: 'i-lucide-eye-off', onSelect: () => backdrop(value => { value[mode] = null; }) },
+                                    { label: 'Use theme image', icon: 'i-lucide-rotate-ccw', onSelect: () => backdrop(value => { delete value[mode]; }) },
+                                ]]">
+                                    <UButton size="sm" icon="i-lucide-ellipsis" color="neutral" variant="ghost" :aria-label="mode + ' mode image options'" />
+                                </UDropdownMenu>
+                            </div>
+                        </section>
+                        <section class="home-sheet-section">
+                            <h4>Tint</h4>
+                            <TemplateColorField
+                                label="Backdrop tint" fallback="#171717" :model-value="canvas.backdrop?.color"
+                                @update:model-value="backdrop(value => { value.color = $event; })"
+                            />
+                            <label class="home-field">
+                                <span>Strength <output>{{ Math.round((canvas.backdrop?.opacity ?? 0.45) * 100) }}%</output></span>
+                                <input type="range" min="0" max="1" step="0.05" :value="canvas.backdrop?.opacity ?? 0.45" @change="backdrop(value => { value.opacity = Number(fieldValue($event)); })" />
+                            </label>
+                        </section>
+                        <div class="home-sheet-actions">
+                            <UButton color="neutral" variant="soft" icon="i-lucide-rotate-ccw" @click="change('Restored the theme backdrop.', next => { delete next.backdrop; })">Use theme backdrop</UButton>
+                            <UButton color="neutral" variant="ghost" icon="i-lucide-eye-off" @click="change('Hid the backdrop.', next => { next.backdrop = null; })">Hide backdrop</UButton>
+                        </div>
+                    </template>
+
+                    <template v-else-if="panel === 'row' && styledRow">
+                        <section class="home-sheet-section">
+                            <h4>Background</h4>
+                            <div class="home-surfaces" role="group" aria-label="Row background">
+                                <button
+                                    v-for="option in surfaces" :key="option.label" type="button" class="home-surface"
+                                    :aria-pressed="styledRow.row.style?.surface === option.value"
+                                    @click="setRowStyle('surface', option.value, option.label)"
+                                >
+                                    <span class="home-surface-swatch" :data-swatch="option.value ?? 'theme'" aria-hidden="true" />
+                                    {{ option.label }}
+                                </button>
+                            </div>
+                        </section>
+                        <section class="home-sheet-section">
+                            <h4>Spacing</h4>
+                            <div class="home-seg home-seg--fill" role="group" aria-label="Row spacing">
+                                <button
+                                    v-for="option in spacings" :key="option.label" type="button" class="flex-1"
+                                    :aria-pressed="styledRow.row.style?.spacing === option.value"
+                                    @click="setRowStyle('spacing', option.value, option.label)"
+                                >{{ option.label }}</button>
+                            </div>
+                        </section>
+                    </template>
+
+                    <template v-else-if="selectedBlock">
+                        <section v-if="selectedBlock.kind === 'heading' || selectedBlock.kind === 'text'" class="home-sheet-section">
+                            <h4>Style</h4>
+                            <TemplateColorField
+                                label="Text color" fallback="#171717" :model-value="selectedBlock.color"
+                                @update:model-value="updateBlock('Updated text color.', block => { if (block.kind === 'heading' || block.kind === 'text') block.color = $event; })"
+                            />
+                            <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-rotate-ccw" class="justify-self-start -ms-2.5" @click="updateBlock('Restored the theme text.', block => { if (block.kind === 'heading' || block.kind === 'text') delete block.text; })">Use theme text</UButton>
+                        </section>
+                        <section v-else-if="selectedBlock.kind === 'artwork'" class="home-sheet-section">
+                            <h4>Image</h4>
+                            <div class="flex flex-wrap gap-2">
+                                <UButton color="neutral" variant="soft" icon="i-lucide-upload" :disabled="uploading || !state?.canUploadArtwork" @click="chooseMedia({ blockId: selected })">Replace image</UButton>
+                                <UButton color="neutral" variant="ghost" icon="i-lucide-rotate-ccw" @click="updateBlock('Restored theme artwork.', block => { if (block.kind === 'artwork') { delete block.image; delete block.alt; } })">Use theme art</UButton>
+                                <UButton color="neutral" variant="ghost" icon="i-lucide-eye-off" @click="updateBlock('Hid artwork.', block => { if (block.kind === 'artwork') block.image = null; })">Hide</UButton>
+                            </div>
+                            <label class="home-field">
+                                <span>Description for screen readers</span>
+                                <UInput :model-value="selectedBlock.alt" maxlength="250" placeholder="What the image shows" @change="updateBlock('Updated alternative text.', block => { if (block.kind === 'artwork') block.alt = fieldValue($event); })" />
+                            </label>
+                        </section>
+                        <section v-else-if="selectedBlock.kind === 'action'" class="home-sheet-section">
+                            <h4>Content</h4>
+                            <label class="home-field">
+                                <span>Label</span>
+                                <UInput :model-value="selectedBlock.label" :placeholder="blockLabel(selectedBlock)" maxlength="120" @change="actionField('label', fieldValue($event) || undefined)" />
+                            </label>
+                            <label class="home-field">
+                                <span>Description</span>
+                                <UInput :model-value="selectedBlock.description" placeholder="Theme default" maxlength="300" @change="actionField('description', fieldValue($event) || undefined)" />
+                            </label>
+                            <label class="home-field">
+                                <span>Icon</span>
+                                <UInput :key="rejectedEdits" :model-value="selectedBlock.icon" placeholder="lucide:message-square" maxlength="128" @change="actionField('icon', fieldValue($event) || undefined)" />
+                            </label>
+                            <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-rotate-ccw" class="justify-self-start -ms-2.5" @click="updateBlock('Restored the theme action.', block => { if (block.kind === 'action') { delete block.label; delete block.description; delete block.icon; } })">Use theme defaults</UButton>
+                        </section>
+                        <section v-else-if="selectedWidget?.settings?.length" class="home-sheet-section">
+                            <h4>Display</h4>
+                            <label v-for="setting in selectedWidget.settings" :key="setting.id" class="home-field">
+                                <span>{{ setting.label }}</span>
+                                <select class="home-select" :value="selectedBlock.settings?.[setting.id] ?? ''" @change="widgetSetting(setting.id, $event)">
+                                    <option value="">App default</option>
+                                    <option v-for="option in setting.choices" :key="option.value" :value="option.value">{{ option.label }}</option>
+                                </select>
+                            </label>
+                        </section>
+
+                        <section class="home-sheet-section">
+                            <h4>Arrange</h4>
+                            <div class="home-sheet-grid">
+                                <template v-if="isMobile">
+                                    <UButton color="neutral" variant="soft" icon="i-lucide-arrow-up" @click="stepBlock(selected, -1)">Move up</UButton>
+                                    <UButton color="neutral" variant="soft" icon="i-lucide-arrow-down" @click="stepBlock(selected, 1)">Move down</UButton>
+                                </template>
+                                <UButton color="neutral" variant="soft" icon="i-lucide-copy" :disabled="blockCount >= maxBlocks" @click="duplicateBlock">Duplicate</UButton>
+                                <UButton v-if="selectedBlock.kind === 'widget'" color="neutral" variant="soft" icon="i-lucide-repeat-2" @click="replaceWidget">Replace</UButton>
+                            </div>
+                        </section>
+                    </template>
+                </div>
+                <footer v-if="panel === 'block' && selectedBlock" class="home-sheet-footer">
+                    <UButton color="error" variant="soft" icon="i-lucide-trash-2" block @click="removeBlock">Remove</UButton>
+                </footer>
+        </DefineSheet>
+        <input ref="fileInput" type="file" accept="image/jpeg,image/png,image/webp" hidden @change="upload" />
+        <WorkspaceChatHomeBackdrop
+            class="home-edit-backdrop"
+            :backdrop="canvas.backdrop" :appearance="appearance" :media-variants="mediaVariants"
+            :draft-images="images"
+        />
+
+        <!-- Floating edit bar: everything that affects the whole screen. -->
+        <div class="home-edit-bar" role="toolbar" aria-label="Start screen editing">
+            <span v-if="loading || status" class="home-edit-status" :data-tone="status?.tone">
+                <span class="home-edit-status-dot" aria-hidden="true" />
+                <span class="home-edit-status-label home-label">{{ loading ? 'Loading…' : status?.label }}</span>
+            </span>
+            <div class="home-seg" role="group" aria-label="Editor view">
+                <button type="button" :aria-pressed="!preview" @click="preview = false">
+                    <UIcon name="i-lucide-pencil" aria-hidden="true" /><span class="home-label">Edit</span>
+                </button>
+                <button type="button" :aria-pressed="preview" @click="preview = true; clearSelection()">
+                    <UIcon name="i-lucide-eye" aria-hidden="true" /><span class="home-label">Preview</span>
+                </button>
+            </div>
+            <!-- Edit tools stay in place (dimmed) during preview so the bar keeps its width. -->
+            <div class="home-edit-tools" :inert="preview">
+                <span class="home-edit-divider" aria-hidden="true" />
+                <UTooltip text="Undo" :kbds="['meta', 'z']">
+                    <UButton icon="i-lucide-undo-2" color="neutral" variant="ghost" aria-label="Undo layout change" class="home-bar-icon" :disabled="!history.canUndo.value" @click="undo()" />
+                </UTooltip>
+                <UTooltip text="Redo" :kbds="['meta', 'shift', 'z']">
+                    <UButton icon="i-lucide-redo-2" color="neutral" variant="ghost" aria-label="Redo layout change" class="home-bar-icon" :disabled="!history.canRedo.value" @click="undo(true)" />
+                </UTooltip>
+                <UButton
+                    v-if="!isMobile"
+                    icon="i-lucide-wallpaper" color="neutral" :variant="panel === 'backdrop' ? 'soft' : 'ghost'"
+                    class="home-edit-label-button" :aria-pressed="panel === 'backdrop'"
+                    @click="clearSelection(); panel = 'backdrop'"
+                ><span class="home-label">Backdrop</span></UButton>
+                <UDropdownMenu :items="moreItems" :content="{ align: 'end' }">
+                    <UButton icon="i-lucide-ellipsis" color="neutral" variant="ghost" aria-label="More layout options" class="home-bar-icon" />
+                </UDropdownMenu>
+            </div>
+            <span class="home-edit-divider" aria-hidden="true" />
+            <UTooltip text="Close. Your draft stays on this device.">
+                <UButton color="neutral" variant="ghost" aria-label="Close editor" :icon="isMobile ? 'i-lucide-x' : undefined" :square="isMobile" class="home-bar-icon" :disabled="saving" @click="open = false">{{ isMobile ? '' : 'Close' }}</UButton>
+            </UTooltip>
             <UButton
+                icon="i-lucide-send"
                 :disabled="!state?.canEdit || state.readFailed || !dirty || conflict || loading || uploading || saving"
                 @click="finishCopy(); confirm = true"
             >Publish</UButton>
-        </template>
-    </UModal>
+        </div>
+
+        <!-- Only things that need the owner's attention appear here. -->
+        <div class="home-edit-notices">
+            <div v-if="error" class="home-callout" data-tone="error" role="alert">
+                <UIcon name="i-lucide-circle-alert" aria-hidden="true" />
+                <span>{{ error }}</span>
+                <UButton v-if="!state || state.readFailed" size="sm" color="neutral" variant="soft" @click="load">Try again</UButton>
+            </div>
+            <div v-if="conflict" class="home-callout" data-tone="warning" role="alert">
+                <UIcon name="i-lucide-git-compare" aria-hidden="true" />
+                <span>Another version was published. This device still has your draft.</span>
+                <UButton size="sm" color="neutral" variant="soft" @click="resolveConflict(true)">Keep my draft</UButton>
+                <UButton size="sm" color="neutral" variant="ghost" @click="resolveConflict(false)">Reload saved version</UButton>
+            </div>
+            <p v-if="draftWarning" class="home-callout" role="status">
+                <UIcon name="i-lucide-hard-drive" aria-hidden="true" /><span>{{ draftWarning }}</span>
+            </p>
+            <p v-if="widgetEditNotice" class="home-callout" role="status">
+                <UIcon name="i-lucide-info" aria-hidden="true" /><span>{{ widgetEditNotice }}</span>
+            </p>
+            <p v-if="state && !state.canEdit && !state.readFailed" class="home-callout" role="status">
+                <UIcon name="i-lucide-lock" aria-hidden="true" />
+                <span>This workspace provider does not support start screen publishing.</span>
+            </p>
+        </div>
+
+        <WorkspaceChatHome
+            v-if="state && !state.readFailed"
+            :layout="canvas" :appearance="appearance" :media-variants="mediaVariants"
+            :draft-images="images" :editing="!preview" :preview="preview"
+            :available-actions="availableActions" owner
+            :override-block="inlineText"
+        >
+            <template #block="{ block }">
+                <TemplateEditableText
+                    v-if="block.kind === 'heading' || block.kind === 'text'"
+                    :tag="block.kind === 'heading' ? 'h1' : 'p'"
+                    class="home-inline-text"
+                    :class="block.kind === 'heading' ? 'chat-empty-heading workspace-chat-home-heading' : 'chat-empty-description workspace-chat-home-copy'"
+                    :style="{ color: block.color }"
+                    :key="rejectedEdits"
+                    :value="pendingCopy?.id === block.id ? pendingCopy.text : textValue(block)"
+                    :label="block.kind === 'heading' ? 'Heading' : 'Text'"
+                    placeholder="Add your text here" :maxlength="2000" :multiline="block.kind === 'text'"
+                    editable @update="updateCopy(block.id, $event)" @focusout="finishCopy"
+                />
+            </template>
+
+            <template #before-row="{ row, index }">
+                <ReusePresets v-if="insertRowAt === index" :at="index" />
+                <!-- Row controls and the add-row-above line share one line, so neither runs under the other. -->
+                <div class="home-row-head">
+                    <div class="home-row-chrome">
+                        <span class="home-row-name">Row {{ index + 1 }}</span>
+                        <div class="home-seg home-seg--small" role="group" :aria-label="'Columns in row ' + (index + 1)">
+                            <UTooltip v-for="count in columns" :key="count" :text="count + (count === 1 ? ' column' : ' columns')">
+                                <button
+                                    type="button" :aria-pressed="row.columns === count"
+                                    :aria-label="count + (count === 1 ? ' column' : ' columns') + ' in row ' + (index + 1)"
+                                    @click="resizeRow(index, count)"
+                                ><span aria-hidden="true" class="home-mini-diagram"><i v-for="track in count" :key="track" /></span></button>
+                            </UTooltip>
+                        </div>
+                        <UTooltip text="Row style">
+                            <button
+                                type="button" class="home-row-remove" :class="{ 'is-active': panel === 'row' && styledRowId === row.id }"
+                                :aria-label="'Style row ' + (index + 1)" :aria-pressed="panel === 'row' && styledRowId === row.id"
+                                @click="styleRow(row.id)"
+                            ><UIcon name="i-lucide-palette" aria-hidden="true" /></button>
+                        </UTooltip>
+                        <UTooltip v-if="!row.cells.some(cell => cell.blocks.length)" text="Remove empty row">
+                            <button type="button" class="home-row-remove" :aria-label="'Remove row ' + (index + 1)" @click="removeRow(index)">
+                                <UIcon name="i-lucide-trash-2" aria-hidden="true" />
+                            </button>
+                        </UTooltip>
+                    </div>
+                    <div class="home-row-gap">
+                        <button
+                            v-if="insertRowAt !== index" type="button" class="home-row-insert"
+                            :data-row-insert="index" :disabled="canvas.rows.length >= maxRows"
+                            :aria-label="'Add row above row ' + (index + 1)" :aria-expanded="false"
+                            @click="startRow(index)"
+                        ><UIcon name="i-lucide-plus" aria-hidden="true" /></button>
+                    </div>
+                </div>
+            </template>
+
+            <template #block-chrome="{ block, row, cell }">
+                <div
+                    class="home-block-chrome"
+                    :class="{ 'is-selected': selected === block.id, 'is-text': editingText(block), 'is-dragging': dragged === block.id, 'is-drop-target': draggingTo?.swap === block.id }"
+                >
+                    <div
+                        v-if="!editingText(block) || dragged" class="home-block-hit" aria-hidden="true" :draggable="!isMobile"
+                        @click="tapBlock(block)" @dragstart="startDrag($event, block.id)" @dragend="endDrag"
+                        @dragover="dragOverBlock($event, canvas.rows.indexOf(row), cellIndex(canvas.rows.indexOf(row), cell), cell.blocks.indexOf(block), block.id)"
+                        @drop="drop"
+                    />
+                    <span
+                        v-if="draggingTo && !draggingTo.swap && !draggingTo.insert && draggingTo.row === canvas.rows.indexOf(row) && draggingTo.cell === cellIndex(canvas.rows.indexOf(row), cell) && draggingTo.index === cell.blocks.indexOf(block)"
+                        class="home-drop-line" aria-hidden="true"
+                    />
+                    <button
+                        type="button" class="home-block-handle" :data-block-id="block.id" :draggable="!isMobile"
+                        :aria-label="blockLabel(block) || 'Empty text'" :aria-pressed="selected === block.id" :title="kindName(block)"
+                        @click="selectBlock(block.id, true)" @dragstart="startDrag($event, block.id)" @dragend="endDrag"
+                        @keydown.left.prevent="stepBlock(block.id, -1)" @keydown.up.prevent="stepBlock(block.id, -1)"
+                        @keydown.right.prevent="stepBlock(block.id, 1)" @keydown.down.prevent="stepBlock(block.id, 1)"
+                    >
+                        <UIcon name="i-lucide-grip-vertical" aria-hidden="true" />
+                    </button>
+                    <button
+                        type="button" class="home-block-remove" :aria-label="'Remove ' + (blockLabel(block) || 'block')"
+                        @click="selectBlock(block.id); removeBlock()"
+                    ><UIcon name="i-lucide-minus" aria-hidden="true" /></button>
+                    <template v-if="selected === block.id && !isMobile && row.columns > 1">
+                        <span
+                            v-if="resizing?.cellId === cell.id" class="home-resize-preview" aria-hidden="true"
+                            :style="{ width: resizing.width + 'px' }"
+                        ><b>{{ resizing.span }} / {{ row.columns }}</b></span>
+                        <span
+                            class="home-block-resize" role="slider" tabindex="0"
+                            :class="{ 'is-resizing': resizing?.cellId === cell.id }"
+                            :style="resizing?.cellId === cell.id ? { left: resizing.width + 5 + 'px', right: 'auto' } : undefined"
+                            :aria-label="'Width of ' + (blockLabel(block) || 'empty text')"
+                            aria-valuemin="1" :aria-valuemax="row.columns" :aria-valuenow="cell.span"
+                            :aria-valuetext="cell.span + ' of ' + row.columns + ' columns'"
+                            @pointerdown="startResize($event, row, cell)"
+                            @keydown.left.prevent="nudgeWidth(row, cell, -1)" @keydown.down.prevent="nudgeWidth(row, cell, -1)"
+                            @keydown.right.prevent="nudgeWidth(row, cell, 1)" @keydown.up.prevent="nudgeWidth(row, cell, 1)"
+                        />
+                    </template>
+                </div>
+            </template>
+
+            <template #cell-end="{ index, cell }">
+                <button
+                    type="button" class="home-add" :class="{ 'home-add--empty': !cell.blocks.length }"
+                    :data-cell-add="index + '-' + cellIndex(index, cell)"
+                    :disabled="blockCount >= maxBlocks"
+                    :aria-label="'Add widget to row ' + (index + 1) + ', column group ' + (cellIndex(index, cell) + 1)"
+                    @click="showPicker(index, cellIndex(index, cell))"
+                    @dragover="dragTo($event, index, cellIndex(index, cell), cell.blocks.length)"
+                    @drop="drop"
+                >
+                    <span v-if="draggingTo && !draggingTo.swap && !draggingTo.insert && draggingTo.row === index && draggingTo.cell === cellIndex(index, cell) && draggingTo.index === cell.blocks.length" class="home-drop-line" aria-hidden="true" />
+                    <UIcon name="i-lucide-plus" aria-hidden="true" />
+                    <span v-if="!cell.blocks.length">Add widget</span>
+                </button>
+            </template>
+
+            <template #filler="{ index, insertAt }">
+                <button
+                    type="button" class="home-add home-add--empty"
+                    :data-cell-add="index + '-' + insertAt + '-empty'"
+                    :disabled="blockCount >= maxBlocks"
+                    :aria-label="'Add widget to row ' + (index + 1) + ', column group ' + (insertAt + 1)"
+                    @click="showPicker(index, insertAt, true)"
+                    @dragover="dragTo($event, index, insertAt, 0, true)" @drop="drop"
+                >
+                    <span v-if="draggingTo?.insert && draggingTo.row === index && draggingTo.cell === insertAt" class="home-drop-line" aria-hidden="true" />
+                    <UIcon name="i-lucide-plus" aria-hidden="true" /><span>Add widget</span>
+                </button>
+            </template>
+
+            <template #after-rows>
+                <template v-if="!preview">
+                    <div v-if="!canvas.rows.length && insertRowAt !== 0" class="home-empty">
+                        <span class="home-empty-icon" aria-hidden="true"><UIcon name="i-lucide-layout-dashboard" /></span>
+                        <h2>Your start screen is empty</h2>
+                        <p>Add a row for text, shortcuts or app widgets. Publish when you’re ready to share it with members.</p>
+                        <UButton icon="i-lucide-plus" data-row-insert="0" :aria-expanded="false" @click="startRow(0)">Add row</UButton>
+                    </div>
+                    <ReusePresets v-else-if="insertRowAt === canvas.rows.length" :at="canvas.rows.length" />
+                    <button
+                        v-else type="button" class="home-add-row" :data-row-insert="canvas.rows.length"
+                        :disabled="canvas.rows.length >= maxRows" :aria-expanded="false" @click="startRow(canvas.rows.length)"
+                    >
+                        <UIcon name="i-lucide-plus" aria-hidden="true" />
+                        <span>Add row</span>
+                    </button>
+                </template>
+            </template>
+        </WorkspaceChatHome>
+        <p v-if="!preview && !panel && canvas.rows.length" class="home-edit-hint" aria-hidden="true">
+            Select anything to change it. Use <UIcon name="i-lucide-plus" /> to add widgets.
+        </p>
+
+        <!-- Settings sheet for the selected block or the backdrop. -->
+        <Transition name="home-sheet">
+            <aside v-if="panel && !preview && !isMobile" class="home-sheet" :aria-label="sheetLabel">
+                <ReuseSheet />
+            </aside>
+        </Transition>
+        <ResponsiveSettingsSurface
+            v-if="isMobile" :open="!!panel && !preview" mobile :title="sheetLabel" description="Change the selected part of the start screen."
+            @update:open="value => { if (!value) clearSelection(); }"
+        >
+            <template #content>
+                <div class="home-sheet home-sheet--mobile"><ReuseSheet /></div>
+            </template>
+        </ResponsiveSettingsSurface>
+
+        <ResponsiveSettingsSurface
+            :open="!!target" :mobile="isMobile" :reference="pickerAnchor" title="Add widget" description="Choose what to place in this spot."
+            @update:open="value => { if (!value) closePicker(); }"
+        >
+            <template #content>
+                <UCommandPalette
+                    v-model:search-term="query" :groups="pickerGroups" placeholder="Search widgets"
+                    :ui="pickerUi" empty="Nothing matches that search."
+                    :class="isMobile ? 'min-h-0 flex-1' : 'w-[320px] max-h-[min(440px,60vh)]'"
+                />
+            </template>
+        </ResponsiveSettingsSurface>
+        <UModal v-model:open="confirm" title="Publish start screen?" description="Everyone in this workspace sees it the next time they start a new chat." :dismissible="!saving">
+            <template #body>
+                <p class="text-sm text-(--md-on-surface-variant)">Everyone in this workspace sees it the next time they start a new chat.</p>
+            </template>
+            <template #footer>
+                <div class="flex w-full flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                    <UButton color="neutral" variant="ghost" class="justify-center" :disabled="saving" @click="confirm = false">Keep editing</UButton>
+                    <UButton icon="i-lucide-send" class="justify-center" :loading="saving" :disabled="conflict" @click="publish">Publish to workspace</UButton>
+                </div>
+            </template>
+        </UModal>
+    </div>
 </template>
 
 <style scoped>
-.home-editor { display: grid; gap: 0.75rem; min-width: 0; }
-.home-editor-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
-.home-status { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding: 0.75rem; border: 1px solid var(--ui-border); border-radius: 0.75rem; color: var(--ui-text-muted); font-size: 0.875rem; }
-.home-preview { display: flex; flex-direction: column; width: 100%; max-width: 1280px; height: clamp(14rem, 65dvh, 52rem); margin-inline: auto; border: 1px solid var(--ui-border); border-radius: 0.75rem; overflow: hidden; }
-.home-preview-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-.home-preview-composer { flex: none; height: clamp(5rem, var(--home-preview-composer-height), 35%); padding: 0.5rem max(0.75rem, 6%); background: var(--ui-bg); border-top: 1px solid var(--ui-border); }
-.home-preview-composer-box { display: flex; flex-direction: column; justify-content: space-between; gap: 0.35rem; height: 100%; padding: 0.65rem; border: 1px solid var(--ui-border); border-radius: 0.75rem; color: var(--ui-text-muted); font-size: 0.875rem; }
-.home-preview-narrow { max-width: 390px; }
-.home-editor-workspace { display: grid; align-items: start; gap: 0.75rem; grid-template-columns: minmax(0, 1fr); }
-.home-editor-canvas { position: relative; isolation: isolate; overflow: hidden; min-width: 0; display: grid; justify-items: start; gap: 0.5rem; padding: 1rem; border: 1px solid var(--ui-border); border-radius: 0.75rem; }
-.home-editor-backdrop { z-index: -1; }
-.home-row-insert { display: grid; justify-items: center; gap: 0.5rem; width: 100%; }
-.home-preset { display: grid; gap: 0.35rem; width: 5rem; padding: 0.4rem; border: 1px solid var(--ui-border); border-radius: 0.5rem; font-size: 0.75rem; }
-.home-preset:hover { border-color: var(--ui-primary); }
-.home-preset-diagram { display: flex; gap: 0.2rem; height: 1.4rem; }
-.home-preset-diagram i { flex: 1; border-radius: 0.18rem; background: var(--ui-bg-accented); }
-.home-row { display: grid; width: 100%; min-width: 0; gap: 0.5rem; padding: 0.5rem; border: 1px solid var(--ui-border); background: var(--ui-bg); border-radius: 0.65rem; }
-.home-row-controls, .home-cell-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
-.home-row-controls h3 { margin-inline-end: auto; font-size: 0.875rem; }
-.home-edit-line { display: grid; grid-template-columns: repeat(var(--home-columns), minmax(0, 1fr)); gap: 0.5rem; align-items: start; }
-.home-editor-cell { display: grid; grid-column: span var(--home-span); min-width: 0; gap: 0.35rem; padding: 0.35rem; border: 1px dashed var(--ui-border-accented); border-radius: 0.5rem; background: var(--ui-bg-muted); }
-.home-editor-cell-selected, .home-move-target { border-color: var(--ui-primary); }
-.home-drop-top { box-shadow: 0 -3px var(--ui-primary); }
-.home-drop-bottom { box-shadow: 0 3px var(--ui-primary); }
-.home-edit-tile { overflow: hidden; min-width: 0; border: 1px solid var(--ui-border); border-radius: 0.5rem; background: var(--ui-bg); }
-.home-edit-tile-selected { border-color: var(--ui-primary); }
-.home-tile-select { display: flex; width: 100%; min-height: 2.25rem; align-items: center; gap: 0.35rem; padding: 0.35rem 0.55rem; font-size: 0.875rem; text-align: start; overflow-wrap: anywhere; }
-.home-inline-copy { display: block; margin: 0.35rem 0.55rem 0.65rem; }
-.home-inspector { display: grid; gap: 0.75rem; min-width: 0; padding: 0.75rem; border: 1px solid var(--ui-border); border-radius: 0.75rem; background: var(--ui-bg); }
-.home-control-label { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.25rem 0.5rem; font-size: 0.75rem; color: var(--ui-text-muted); }
-.home-control-label > input:not([type='range']), .home-control-label > select { min-width: 0; max-width: 100%; padding: 0.3rem 0.4rem; color: var(--ui-text); border: 1px solid var(--ui-border); border-radius: 0.35rem; background: var(--ui-bg); }
-.home-width-line { display: grid; grid-template-columns: repeat(var(--home-columns), minmax(0, 1fr)); gap: 0.35rem; margin-block: 0.35rem; }
-.home-width-group { grid-column: span var(--home-span); padding: 0.4rem; border: 1px solid var(--ui-border); border-radius: 0.35rem; font-size: 0.75rem; overflow-wrap: anywhere; }
-.home-width-group.home-editor-cell-selected { border-color: var(--ui-primary); }
-.home-move, .home-picker-item { display: grid; gap: 0.5rem; padding: 0.5rem; border: 1px solid var(--ui-border); border-radius: 0.5rem; }
-@media (min-width: 920px) {
-    .home-editor-workspace:has(.home-inspector) { grid-template-columns: minmax(0, 1fr) minmax(15rem, 19rem); }
-    .home-inspector { position: sticky; top: 0; }
+/* The editor sits where the start screen renders, beside the real composer, and
+   takes the theme's start-screen placement (.chat-empty-state). Preview dissolves
+   into that slot, so it lays out exactly like the live screen. */
+.home-edit {
+    /* Pills and round badges follow the theme's corner scale, so square themes stay square. */
+    --home-round: calc(var(--md-border-radius, 10px) * 3);
+    width: 100%;
+    /* Room for the rows' dashed edges, which bleed 20px past the blocks. */
+    padding: 52px 20px 0;
+    transition: padding-right var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, ease);
 }
-@media (max-width: 639px) {
-    .home-edit-line { grid-template-columns: minmax(0, 1fr); }
-    .home-editor-cell { grid-column: auto; }
+.home-edit--preview { display: contents; }
+/* The desktop settings panel floats at the pane's right edge. Move the canvas
+   out from under it, without squeezing the canvas below a usable width. */
+.home-edit--sheet { padding-right: clamp(20px, 100% - 480px, 344px); }
+/* While editing, the canvas is a plain grid inside that placement. */
+.home-edit :deep(.chat-empty-state.workspace-chat-home--editing[data-layout]) {
+    flex: none;
+    min-height: auto;
+    justify-content: normal;
+    align-items: normal;
 }
+/* The pane is the containing block (see ChatContainer), so these stay pinned. */
+.home-edit > .home-edit-backdrop {
+    position: fixed;
+    z-index: -1;
+}
+
+/* Floating bar */
+.home-edit-bar {
+    position: fixed;
+    z-index: 4;
+    top: 10px;
+    left: 50%;
+    translate: -50% 0;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    max-width: calc(100% - 20px);
+    padding: 5px 5px 5px 14px;
+    border: var(--md-border-width, 1px) solid var(--md-border-color, var(--md-outline-variant));
+    border-radius: var(--home-round);
+    background: color-mix(in srgb, var(--md-surface) 88%, transparent);
+    backdrop-filter: blur(14px) saturate(1.4);
+    box-shadow: var(--app-elevation-medium, 0 8px 28px rgb(0 0 0 / 0.12));
+    white-space: nowrap;
+}
+.home-edit-bar :deep(button) { border-radius: var(--home-round); }
+.home-edit-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    margin-inline-end: 6px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--md-on-surface-variant);
+}
+.home-edit-status-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--md-outline-variant);
+}
+.home-edit-status[data-tone='draft'] .home-edit-status-dot { background: var(--md-primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--md-primary) 22%, transparent); }
+.home-edit-status[data-tone='warning'] .home-edit-status-dot { background: var(--md-warning, var(--md-error)); }
+.home-edit-tools { display: flex; align-items: center; gap: inherit; transition: opacity var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease); }
+.home-edit-tools[inert] { opacity: 0.35; }
+.home-edit-divider {
+    width: 1px;
+    height: 20px;
+    margin-inline: 4px;
+    background: var(--md-outline-variant);
+}
+
+/* Segmented controls */
+.home-seg {
+    display: inline-flex;
+    padding: 3px;
+    gap: 2px;
+    border-radius: var(--home-round);
+    background: var(--md-surface-container-high, var(--md-surface-variant));
+}
+.home-seg button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-width: 32px;
+    height: 30px;
+    padding-inline: 12px;
+    border-radius: var(--home-round);
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--md-on-surface-variant);
+    transition: background var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease),
+        color var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease);
+}
+.home-seg button:hover { color: var(--md-on-surface); }
+.home-seg button[aria-pressed='true'] {
+    background: var(--md-surface);
+    color: var(--md-on-surface);
+    box-shadow: var(--app-elevation-low, 0 1px 2px rgb(0 0 0 / 0.12));
+}
+.home-seg--small button { height: 24px; min-width: 28px; padding-inline: 6px; }
+.home-seg--fill { display: flex; }
+.home-seg--fill button { flex: 1; }
+:is(.home-seg button, .home-row-insert, .home-add, .home-add-row, .home-block-handle, .home-block-remove, .home-row-remove, .home-preset):focus-visible {
+    outline: var(--app-focus-ring-width, 2px) solid var(--md-focus-ring, var(--md-primary));
+    outline-offset: var(--app-focus-ring-offset, 2px);
+}
+
+.home-edit-notices {
+    display: grid;
+    justify-items: center;
+    gap: 8px;
+    width: min(100%, 640px);
+    margin: 0 auto 16px;
+}
+.home-edit-notices:empty { display: none; }
+/* Notices match the floating bar. The theme centres start-screen text, so
+   alignment is set here rather than inherited. */
+.home-callout {
+    --home-callout-tone: var(--md-on-surface-variant);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    width: fit-content;
+    max-width: 100%;
+    margin: 0;
+    padding: 8px 8px 8px 12px;
+    border: var(--md-border-width, 1px) solid color-mix(in srgb, var(--home-callout-tone) 30%, var(--md-outline-variant));
+    border-radius: var(--md-border-radius-large, 14px);
+    background: color-mix(in srgb, var(--home-callout-tone) 6%, color-mix(in srgb, var(--md-surface) 92%, transparent));
+    backdrop-filter: blur(14px) saturate(1.4);
+    box-shadow: var(--app-elevation-low, none);
+    color: var(--md-on-surface);
+    font-size: 13px;
+    line-height: 1.4;
+    text-align: start;
+}
+.home-callout > :first-child { flex: none; width: 18px; height: 18px; color: var(--home-callout-tone); }
+.home-callout > span { flex: 1 1 12rem; min-width: 0; }
+.home-callout:not(:has(button)) { padding-right: 14px; }
+.home-callout[data-tone='error'] { --home-callout-tone: var(--md-error); }
+.home-callout[data-tone='warning'] { --home-callout-tone: var(--md-warning, var(--md-primary)); }
+.home-callout[data-tone='info'] { --home-callout-tone: var(--md-primary); }
+
+.home-edit :deep(.template-editable:focus),
+.home-edit :deep(.template-editable:hover) { outline-color: transparent !important; }
+.home-edit-hint {
+    margin-top: 20px;
+    text-align: center;
+    font-size: 13px;
+    color: var(--md-on-surface-variant);
+    user-select: none;
+}
+.home-edit-hint :deep(svg) { display: inline; vertical-align: -2px; width: 14px; height: 14px; }
+
+/* Rows */
+.home-edit :deep(.workspace-chat-home--editing) { gap: 0; }
+/* Rows pad their blocks away from the dashed edge so the corner badges and the
+   selection ring never meet it. The negative margin keeps the blocks at their
+   published width. */
+.home-edit :deep(.workspace-chat-home--editing .workspace-chat-home-row) {
+    width: auto;
+    margin-inline: -20px;
+    padding: 28px 20px 16px;
+    outline: 1px dashed var(--md-outline-variant);
+    border-radius: calc(var(--md-border-radius-large, 14px) + min(8px, var(--md-border-radius-large, 14px)));
+    transition: outline-color var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease);
+}
+.home-edit :deep(.workspace-chat-home--editing .workspace-chat-home-row:hover),
+.home-edit :deep(.workspace-chat-home--editing .workspace-chat-home-row:focus-within) {
+    outline-color: color-mix(in srgb, var(--md-primary) 50%, var(--md-outline-variant));
+}
+.home-row-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    height: 44px;
+    margin-inline: -20px;
+}
+.home-row-chrome {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.home-row-name {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--md-on-surface-variant);
+}
+.home-mini-diagram { display: flex; gap: 2px; width: 18px; height: 12px; }
+.home-mini-diagram i { flex: 1; border-radius: 2px; background: currentColor; opacity: 0.55; }
+[aria-pressed='true'] > .home-mini-diagram i { opacity: 1; }
+.home-row-remove {
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    border-radius: var(--home-round);
+    color: var(--md-on-surface-variant);
+}
+.home-row-remove:hover { background: var(--md-surface-hover); color: var(--md-error); }
+.home-row-remove[aria-label^='Style']:hover { color: var(--md-on-surface); }
+.home-row-remove.is-active { background: var(--md-primary); color: var(--md-on-primary) !important; }
+.home-surfaces { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 6px; }
+.home-surface {
+    display: grid;
+    justify-items: center;
+    gap: 6px;
+    padding: 8px 6px 6px;
+    border: var(--md-border-width, 1px) solid transparent;
+    border-radius: var(--md-border-radius-large, 14px);
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--md-on-surface-variant);
+}
+.home-surface:hover { background: var(--md-surface-hover); }
+.home-surface[aria-pressed='true'] { border-color: var(--md-primary); color: var(--md-on-surface); background: color-mix(in srgb, var(--md-primary) 6%, transparent); }
+/* Each swatch is a tiny row box over a colored scene, using the same tokens
+   as the published row styles, so translucency is visible. */
+.home-surface-swatch {
+    position: relative;
+    width: 100%;
+    height: 34px;
+    overflow: hidden;
+    border-radius: var(--md-border-radius-small, 8px);
+    background: linear-gradient(135deg, color-mix(in srgb, var(--md-primary) 40%, var(--md-surface)), color-mix(in srgb, var(--md-tertiary, var(--md-primary)) 12%, var(--md-surface)));
+}
+.home-surface-swatch::before {
+    content: '';
+    position: absolute;
+    inset: 7px 9px;
+    border: var(--md-border-width, 1px) solid var(--swatch-border, transparent);
+    border-radius: max(0px, calc(var(--md-border-radius-small, 8px) - 3px));
+    background: var(--swatch-background, transparent);
+}
+.home-surface-swatch[data-swatch='theme'] {
+    --swatch-border: var(--md-outline-variant);
+    --swatch-background: repeating-linear-gradient(45deg, color-mix(in srgb, var(--md-surface) 80%, transparent) 0 3px, transparent 3px 7px);
+}
+.home-surface-swatch[data-swatch='none']::before { content: none; }
+.home-surface-swatch[data-swatch='frosted'] {
+    --swatch-border: color-mix(in srgb, var(--md-outline) 50%, transparent);
+    --swatch-background: color-mix(in srgb, var(--md-surface) 72%, transparent);
+}
+.home-surface-swatch[data-swatch='frosted']::before { backdrop-filter: blur(4px); }
+.home-surface-swatch[data-swatch='solid'] {
+    --swatch-border: var(--md-outline-variant);
+    --swatch-background: var(--md-surface-container, var(--md-surface));
+}
+.home-surface-swatch[data-swatch='tinted'] {
+    --swatch-border: color-mix(in srgb, var(--md-primary) 30%, transparent);
+    --swatch-background: color-mix(in srgb, var(--md-primary) 14%, var(--md-surface));
+}
+
+.home-row-gap {
+    position: relative;
+    flex: 1;
+    align-self: stretch;
+    display: grid;
+    place-items: center;
+}
+.home-row-insert {
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    border-radius: var(--home-round);
+    background: var(--md-primary);
+    color: var(--md-on-primary);
+    opacity: 0;
+    scale: 0.8;
+    transition: opacity var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease),
+        scale var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease);
+}
+.home-row-gap:hover .home-row-insert,
+.home-row-insert:focus-visible { opacity: 1; scale: 1; }
+.home-row-gap:hover::before {
+    content: '';
+    position: absolute;
+    inset: 50% 0 auto;
+    height: 1px;
+    background: color-mix(in srgb, var(--md-primary) 24%, transparent);
+    z-index: -1;
+}
+@media (hover: none) {
+    .home-row-insert {
+        opacity: 1;
+        scale: 1;
+        border: var(--md-border-width, 1px) solid var(--md-outline-variant);
+        background: var(--md-surface);
+        color: var(--md-on-surface-variant);
+    }
+}
+
+.home-presets {
+    width: min(100%, 460px);
+    margin-inline: auto;
+    padding: 10px 12px 12px;
+    border: var(--md-border-width, 1px) solid var(--md-border-color, var(--md-outline-variant));
+    border-radius: var(--md-border-radius-large, 14px);
+    background: var(--md-surface);
+    box-shadow: var(--app-elevation-low, none);
+}
+.home-presets--end { margin-top: 16px; }
+.home-presets-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 8px;
+    font-size: 13px;
+    font-weight: 600;
+}
+.home-presets-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.home-preset {
+    display: grid;
+    justify-items: center;
+    gap: 8px;
+    padding: 10px 4px 8px;
+    border-radius: var(--md-border-radius, 10px);
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--md-on-surface-variant);
+    transition: background var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease),
+        color var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease);
+}
+.home-preset:hover { background: var(--md-surface-hover, var(--md-surface-container-low)); color: var(--md-on-surface); }
+.home-preset:focus-visible { outline: var(--app-focus-ring-width, 2px) solid var(--md-focus-ring, var(--md-primary)); outline-offset: -2px; }
+.home-preset-diagram { display: flex; gap: 3px; width: min(56px, 100%); height: 28px; }
+.home-preset-diagram i { flex: 1; border-radius: 4px; background: var(--md-outline-variant); }
+.home-preset:hover .home-preset-diagram i { background: color-mix(in srgb, var(--md-on-surface) 40%, transparent); }
+
+.home-add-row {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    width: 100%;
+    margin-top: 16px;
+    padding: 14px;
+    border: 1.5px dashed var(--md-outline-variant);
+    border-radius: var(--md-border-radius-large, 14px);
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--md-on-surface-variant);
+    transition: border-color var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease), background var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease), color var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease);
+}
+.home-add-row:hover:not(:disabled) { border-color: var(--md-primary); color: var(--md-primary); background: color-mix(in srgb, var(--md-primary) 5%, transparent); }
+
+/* Add slots */
+.home-add {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    width: 100%;
+    height: 32px;
+    border: 1.5px dashed transparent;
+    border-radius: var(--md-border-radius, 10px);
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--md-on-surface-variant);
+    opacity: 0.7;
+    transition: border-color var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease), background var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease), color var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease), opacity var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease);
+}
+.home-add:hover:not(:disabled) { opacity: 1; border-color: var(--md-outline-variant); color: var(--md-primary); }
+.home-add--empty {
+    height: auto;
+    min-height: 112px;
+    border-color: var(--md-outline-variant);
+    background: color-mix(in srgb, var(--md-on-surface) 3%, transparent);
+    opacity: 1;
+}
+.home-add--empty:hover:not(:disabled) { border-color: var(--md-primary); background: color-mix(in srgb, var(--md-primary) 6%, transparent); }
+.home-add:disabled { cursor: not-allowed; opacity: 0.4; }
+
+/* Block chrome */
+.home-edit :deep(.workspace-chat-home--editing .workspace-chat-home-block) { cursor: pointer; }
+.home-block-chrome {
+    position: absolute;
+    inset: -6px;
+    pointer-events: none;
+    border-radius: calc(var(--md-border-radius-large, 14px) + min(4px, var(--md-border-radius-large, 14px)));
+    outline: 2px solid transparent;
+    transition: outline-color var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease);
+}
+.home-edit :deep(.workspace-chat-home-block:hover) > .home-block-chrome { outline-color: color-mix(in srgb, var(--md-primary) 35%, transparent); }
+.home-block-chrome.is-selected { outline-color: var(--md-primary) !important; }
+.home-block-chrome.is-dragging { opacity: 0.4; }
+.home-block-chrome.is-drop-target { outline: 2px solid var(--md-primary) !important; background: color-mix(in srgb, var(--md-primary) 8%, transparent); }
+/* While dragging, only drop zones take the pointer. */
+.home-edit--dragging .home-block-chrome > :not(.home-block-hit),
+.home-drop-line { pointer-events: none !important; }
+.home-block-chrome > * { pointer-events: auto; }
+.home-block-hit { position: absolute; inset: 0; border-radius: inherit; }
+/* Corner badges, like home-screen editing: grip top-left, remove top-right.
+   The settings sheet names the block, so neither needs a text label. */
+.home-block-handle,
+.home-block-remove {
+    position: absolute;
+    top: -6px;
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    border-radius: var(--home-round);
+    box-shadow: var(--app-elevation-low, none);
+    opacity: 0;
+    scale: 0.8;
+    transition: opacity var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease),
+        scale var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease);
+}
+.home-block-handle {
+    left: -6px;
+    background: var(--md-surface);
+    border: var(--md-border-width, 1px) solid var(--md-border-color, var(--md-outline-variant));
+    color: var(--md-on-surface-variant);
+    cursor: grab;
+}
+.home-block-handle :deep(svg) { width: 14px; height: 14px; }
+.home-block-remove {
+    right: -6px;
+    background: var(--md-error);
+    color: var(--md-on-error, #fff);
+}
+.home-block-remove :deep(svg) { width: 16px; height: 16px; }
+.home-edit :deep(.workspace-chat-home-block:hover) > .home-block-chrome :is(.home-block-handle, .home-block-remove),
+.home-block-chrome.is-selected :is(.home-block-handle, .home-block-remove),
+.home-block-chrome :is(.home-block-handle, .home-block-remove):focus-visible { opacity: 1; scale: 1; }
+.home-block-chrome.is-selected .home-block-handle { background: var(--md-primary); border-color: var(--md-primary); color: var(--md-on-primary); }
+@media (hover: none) {
+    /* Touch has no hover: controls appear on the block you tap, nowhere else. */
+    .home-edit :deep(.workspace-chat-home-cell:not(:has(.is-selected))) > .home-add:not(.home-add--empty) { display: none; }
+    /* Invisible controls must not take taps: a stray touch could remove a block. */
+    .home-block-chrome:not(.is-selected) :is(.home-block-handle, .home-block-remove) { visibility: hidden; }
+}
+/* Drag the right edge of the selected block to change how many columns it spans.
+   Styled like the sidebar and pane resize handles. */
+.home-block-resize {
+    position: absolute;
+    z-index: 2;
+    top: 50%;
+    right: -7px;
+    width: 14px;
+    height: clamp(28px, 60%, 72px);
+    translate: 0 -50%;
+    cursor: ew-resize;
+    touch-action: none;
+    outline: none;
+    transition: left var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease);
+}
+.home-block-resize::after {
+    content: '';
+    position: absolute;
+    inset: 0 4px;
+    border-radius: var(--home-round);
+    background: color-mix(in srgb, var(--md-outline-variant) 70%, transparent);
+    transition: background-color var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease),
+        box-shadow var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease);
+}
+.home-block-resize:is(:hover, :focus-visible, .is-resizing)::after {
+    background: var(--md-primary);
+    box-shadow: 0 0 6px rgb(0 0 0 / 0.15);
+}
+.home-block-resize:focus-visible::after { outline: var(--app-focus-ring-width, 2px) solid var(--md-focus-ring, var(--md-primary)); outline-offset: 2px; }
+.home-resize-preview {
+    position: absolute;
+    z-index: 1;
+    inset: 6px auto 6px 6px;
+    display: grid;
+    place-items: center;
+    border: 2px dashed var(--md-primary);
+    border-radius: var(--md-border-radius-large, 14px);
+    background: color-mix(in srgb, var(--md-primary) 8%, transparent);
+    font-size: 12px;
+    font-weight: 600;
+    pointer-events: none !important;
+    transition: width var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease),
+        opacity var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease);
+}
+@starting-style { .home-resize-preview { opacity: 0; } }
+.home-resize-preview > b {
+    padding: 2px 8px;
+    border-radius: var(--home-round);
+    background: var(--md-primary);
+    color: var(--md-on-primary);
+}
+@media (prefers-reduced-motion: reduce) {
+    .home-block-resize, .home-resize-preview { transition: none; }
+}
+.home-drop-line { pointer-events: none !important; }
+.home-block-chrome > * { pointer-events: auto; }
+.home-block-hit { position: absolute; inset: 0; border-radius: inherit; }
+/* Corner badges, like home-screen editing: grip top-left, remove top-right.
+   The settings sheet names the block, so neither needs a text label. */
+.home-block-handle,
+.home-block-remove {
+    position: absolute;
+    top: -6px;
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    border-radius: var(--home-round);
+    box-shadow: var(--app-elevation-low, none);
+    opacity: 0;
+    scale: 0.8;
+    transition: opacity var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease),
+        scale var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease);
+}
+.home-block-handle {
+    left: -6px;
+    background: var(--md-surface);
+    border: var(--md-border-width, 1px) solid var(--md-border-color, var(--md-outline-variant));
+    color: var(--md-on-surface-variant);
+    cursor: grab;
+}
+.home-block-handle :deep(svg) { width: 14px; height: 14px; }
+.home-block-remove {
+    right: -6px;
+    background: var(--md-error);
+    color: var(--md-on-error, #fff);
+}
+.home-block-remove :deep(svg) { width: 16px; height: 16px; }
+.home-edit :deep(.workspace-chat-home-block:hover) > .home-block-chrome :is(.home-block-handle, .home-block-remove),
+.home-block-chrome.is-selected :is(.home-block-handle, .home-block-remove),
+.home-block-chrome :is(.home-block-handle, .home-block-remove):focus-visible { opacity: 1; scale: 1; }
+.home-block-chrome.is-selected .home-block-handle { background: var(--md-primary); border-color: var(--md-primary); color: var(--md-on-primary); }
+@media (hover: none) {
+    /* Touch has no hover: controls appear on the block you tap, nowhere else. */
+    .home-edit :deep(.workspace-chat-home-cell:not(:has(.is-selected))) > .home-add:not(.home-add--empty) { display: none; }
+    /* Invisible controls must not take taps: a stray touch could remove a block. */
+    .home-block-chrome:not(.is-selected) :is(.home-block-handle, .home-block-remove) { visibility: hidden; }
+}
+/* Drag the right edge of the selected block to change how many columns it spans. */
+.home-block-resize {
+    position: absolute;
+    top: 50%;
+    right: -1px;
+    width: 10px;
+    height: clamp(18px, 45%, 40px);
+    translate: 0 -50%;
+    border: var(--md-border-width, 1px) solid var(--md-primary);
+    border-radius: var(--home-round);
+    background: var(--md-surface);
+    box-shadow: var(--app-elevation-low, none);
+    cursor: ew-resize;
+    touch-action: none;
+}
+.home-block-resize::after {
+    content: '';
+    position: absolute;
+    inset: 25% 3px;
+    border-inline: 1px solid color-mix(in srgb, var(--md-primary) 60%, transparent);
+}
+.home-block-resize:focus-visible { outline: var(--app-focus-ring-width, 2px) solid var(--md-focus-ring, var(--md-primary)); outline-offset: 2px; }
+.home-resize-preview {
+    position: absolute;
+    z-index: 1;
+    inset: 6px auto 6px 6px;
+    display: grid;
+    place-items: center;
+    border: 2px dashed var(--md-primary);
+    border-radius: var(--md-border-radius-large, 14px);
+    background: color-mix(in srgb, var(--md-primary) 8%, transparent);
+    font-size: 12px;
+    font-weight: 600;
+    pointer-events: none !important;
+}
+.home-resize-preview > b {
+    padding: 2px 8px;
+    border-radius: var(--home-round);
+    background: var(--md-primary);
+    color: var(--md-on-primary);
+}
+.home-drop-line {
+    position: absolute;
+    inset: -4px 6px auto;
+    height: 3px;
+    border-radius: 2px;
+    background: var(--md-primary);
+}
+.home-inline-text {
+    display: block;
+    border-radius: var(--md-border-radius-small, 6px);
+    outline: none;
+    cursor: text;
+}
+.home-inline-text:focus-visible { box-shadow: 0 0 0 4px color-mix(in srgb, var(--md-primary) 14%, transparent); }
+
+.home-empty {
+    display: grid;
+    justify-items: center;
+    gap: 10px;
+    padding: 48px 24px;
+    border: 1.5px dashed var(--md-outline-variant);
+    border-radius: var(--md-border-radius-large, 14px);
+    text-align: center;
+}
+.home-empty-icon {
+    display: grid;
+    place-items: center;
+    width: 52px;
+    height: 52px;
+    margin-bottom: 4px;
+    border-radius: var(--md-border-radius-large, 16px);
+    background: color-mix(in srgb, var(--md-primary) 12%, transparent);
+    color: var(--md-primary);
+}
+.home-empty-icon :deep(svg) { width: 26px; height: 26px; }
+.home-empty h2 { font-size: 18px; font-weight: 600; }
+.home-empty p { max-width: 26rem; font-size: 14px; color: var(--md-on-surface-variant); margin-bottom: 6px; }
+
+/* Settings sheet */
+.home-sheet.home-sheet--mobile {
+    position: static;
+    flex: 1 1 auto;
+    min-height: 0;
+    width: auto;
+    max-height: none;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+}
+.home-sheet {
+    position: fixed;
+    z-index: 5;
+    top: 64px;
+    right: 12px;
+    display: flex;
+    flex-direction: column;
+    width: min(320px, calc(100% - 24px));
+    max-height: min(640px, calc(100% - var(--workspace-home-bottom) - 114px - env(safe-area-inset-bottom)));
+    border: var(--md-border-width, 1px) solid var(--md-border-color, var(--md-outline-variant));
+    border-radius: var(--md-border-radius-large, 16px);
+    background: var(--md-surface);
+    box-shadow: var(--app-elevation-medium, 0 12px 36px rgb(0 0 0 / 0.16));
+    overflow: hidden;
+}
+.home-sheet-header {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 10px 12px 14px;
+    border-bottom: var(--md-border-width, 1px) solid var(--md-outline-variant);
+}
+.home-sheet-icon {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 34px;
+    height: 34px;
+    border-radius: var(--md-border-radius, 10px);
+    background: color-mix(in srgb, var(--md-primary) 12%, transparent);
+    color: var(--md-primary);
+}
+.home-sheet-title { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.home-sheet-subtitle { font-size: 12px; color: var(--md-on-surface-variant); }
+.home-sheet-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 4px 14px 14px; }
+.home-sheet-section {
+    display: grid;
+    gap: 10px;
+    padding-block: 14px;
+    border-bottom: var(--md-border-width, 1px) solid color-mix(in srgb, var(--md-outline-variant) 60%, transparent);
+}
+.home-sheet-section:last-child { border-bottom: 0; }
+.home-sheet-section h4 {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--md-on-surface-variant);
+}
+.home-sheet-line { display: flex; align-items: center; gap: 6px; }
+.home-sheet-line-label { display: inline-flex; flex: 1; align-items: center; gap: 8px; font-size: 14px; }
+.home-sheet-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; }
+/* Sheet buttons keep their label on one line in every theme. */
+.home-sheet :deep(button) { white-space: nowrap; }
+.home-sheet-grid > :deep(button) { justify-content: center; }
+.home-sheet-actions { display: grid; gap: 6px; padding-top: 14px; }
+.home-sheet-footer { padding: 10px 14px 14px; border-top: var(--md-border-width, 1px) solid var(--md-outline-variant); }
+.home-field { display: grid; gap: 6px; font-size: 13px; font-weight: 500; }
+.home-field > span:first-child { display: flex; justify-content: space-between; color: var(--md-on-surface); }
+.home-field output { color: var(--md-on-surface-variant); font-variant-numeric: tabular-nums; }
+.home-field input[type='range'] { accent-color: var(--md-primary); }
+.home-select {
+    height: var(--app-control-height-medium, 36px);
+    padding-inline: 10px;
+    border: var(--md-border-width, 1px) solid var(--md-border-color, var(--md-outline-variant));
+    border-radius: var(--md-border-radius-small, var(--md-border-radius));
+    background: var(--md-surface);
+    color: var(--md-on-surface);
+    font-size: 14px;
+}
+.home-select:focus-visible { outline: var(--app-focus-ring-width, 2px) solid var(--md-focus-ring, var(--md-primary)); outline-offset: 1px; }
+.home-sheet-enter-active,
+.home-sheet-leave-active { transition: opacity 160ms var(--app-motion-easing-standard, ease), translate 160ms var(--app-motion-easing-standard, ease); }
+.home-sheet-enter-from,
+.home-sheet-leave-to { opacity: 0; translate: 12px 0; }
+
+/* Narrow panes: compact bar and a bottom sheet. */
+@container chat-pane (width < 760px) {
+    /* Visually hidden; the label still names the control. */
+    .home-label {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+    }
+    .home-seg button { padding-inline: 9px; }
+    .home-sheet {
+        top: auto;
+        left: 8px;
+        right: 8px;
+        bottom: calc(var(--workspace-home-bottom) + env(safe-area-inset-bottom) + 46px);
+        width: auto;
+        max-height: 62%;
+    }
+    .home-sheet-enter-from,
+    .home-sheet-leave-to { translate: 0 16px; }
+}
+@container chat-pane (width < 560px) {
+    .home-edit { padding-inline: 0; }
+    .home-row-name { display: none; }
+    /* Phones have no gutter to bleed into: keep the dashed edge on screen. */
+    .home-edit :deep(.workspace-chat-home--editing .workspace-chat-home-row) { margin-inline: 0; padding-inline: 16px; }
+    .home-row-head { margin-inline: 0; }
+}
+@container chat-pane (width < 440px) {
+    .home-edit-status { display: none; }
+    .home-edit-bar { gap: 2px; padding-left: 5px; }
+    .home-edit-divider { margin-inline: 2px; }
+    .home-edit-bar :deep(.home-bar-icon) { width: 36px; min-width: 36px; padding-inline: 0 !important; justify-content: center; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .home-sheet-enter-active,
+    .home-sheet-leave-active { transition: none; }
+}
+
 </style>

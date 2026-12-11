@@ -667,7 +667,7 @@ function parseUiNode(raw: unknown, root = false): PortableUiNode {
         case 'file-download':
             return { type: 'file-download', id: boundedId(value.id, 'file-download.id') };
         case 'button': {
-            const icons = ['plus', 'search', 'settings', 'x', 'trash-2', 'check', 'undo-2'] as const;
+            const icons = ['plus', 'search', 'settings', 'x', 'trash-2', 'check', 'undo-2', 'chevron-left', 'chevron-right'] as const;
             if (value.icon !== undefined && !icons.includes(value.icon as typeof icons[number])) invalid('Invalid button icon');
             const id = boundedId(value.id, 'button.id');
             const label = boundedString(value.label, 'button.label', 512);

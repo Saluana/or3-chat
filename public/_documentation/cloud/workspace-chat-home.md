@@ -4,9 +4,9 @@ Workspace owners can publish a shared start screen for empty chats in signed-in 
 
 ## Create a home
 
-1. Open the editor and start from the editable theme layout. Existing custom theme components stay active until you publish your changes.
-2. Choose a row preset, select a cell, then add a heading, text, artwork, quick action, or available plugin widget. Use the move and span controls to arrange blocks. On a narrower pane, the same blocks wrap while keeping their order.
-3. Edit copy and artwork in the preview. Choose a tint and separate light and dark artwork for the backdrop. Use the device sizes to check the result at different widths.
+1. Select **Customize** on an empty chat. The start screen becomes editable in place, starting from your theme's own layout. A theme that ships its own start-screen component keeps it until you publish.
+2. Choose a row preset, select a cell, then add a heading, text, artwork, quick action, or available plugin widget. Drag a block onto another to swap them, or drop it in an empty spot to move it. Drag a selected block's right edge to make it wider or narrower. With a keyboard, use the arrow keys on a block's handle to move it, or on its edge handle to resize it. On a phone, use Move up and Move down in the block's settings. On a narrower pane, the same blocks wrap while keeping their order. Select a row's palette button to give it a background (Theme, None, Frosted, Solid, or Tinted) and spacing. Each style uses the active theme's colors.
+3. Edit copy and artwork on the canvas. Choose a tint and separate light and dark artwork for the backdrop. Switch to **Preview** to see the screen exactly as members will, in the same place beside the composer. To check a narrower layout, narrow the pane or open the editor on a phone.
 4. Publish when ready. Members see the published layout the next time they open a new chat. Widgets use each member’s access and data. The editor displays sample content so arranging a widget leaves its live data untouched.
 
 With the example Calendar plugin enabled, choose a three-column row and add its Calendar widget. Give it two columns and stack quick actions in the remaining column. Add a second row with another Calendar to browse a different date alongside the first one. Open either widget’s calendar pane for the full calendar.

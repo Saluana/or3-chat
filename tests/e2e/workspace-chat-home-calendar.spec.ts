@@ -135,7 +135,7 @@ test('installed calendar widgets and pane keep independent dates and lose access
     await expect(month(second)).toHaveText(initialMonth);
     await previous(second).click();
     await expect(month(second)).not.toHaveText(await month(first).innerText());
-    await second.getByRole('button', { name: /· Team planning$/ }).click();
+    await second.getByRole('button', { name: /^Team planning/ }).click();
     await expect(second.getByText('Team planning', { exact: true })).toBeVisible();
     const selectedDate = await second.getByRole('heading', { level: 3 })
         .filter({ hasText: /^[A-Za-z]+, [A-Za-z]+ \d+$/ }).innerText();
@@ -146,6 +146,18 @@ test('installed calendar widgets and pane keep independent dates and lose access
         await info.attach(name, { path, contentType: 'image/png' });
     };
     await photo('09-live-calendar-widgets');
+    // The picker with an installed app widget, for design review.
+    await page.getByRole('button', { name: 'Customize start screen', exact: true }).click();
+    const homeEditor = page.getByRole('region', { name: 'Customize start screen', exact: true });
+    await homeEditor.getByRole('button', { name: 'Add row', exact: true }).click();
+    await homeEditor.getByRole('button', { name: '1 column', exact: true }).click();
+    await homeEditor.getByRole('button', { name: 'Add widget to row 3, column group 1', exact: true }).click();
+    const appPicker = page.getByRole('dialog', { name: 'Add widget', exact: true });
+    await expect(appPicker.getByRole('option', { name: /^Calendar/ })).toBeVisible();
+    await photo('10-widget-picker-apps');
+    await page.keyboard.press('Escape');
+    await homeEditor.getByRole('button', { name: 'Undo layout change', exact: true }).click();
+    await homeEditor.getByRole('button', { name: 'Close editor', exact: true }).click();
     await second.getByRole('button', { name: 'Open calendar', exact: true }).click();
     const pane = page.getByTestId('portable-plugin-view');
     await expect(pane.getByRole('heading', { name: selectedDate, exact: true })).toBeVisible();
@@ -197,16 +209,16 @@ test('installed calendar widgets and pane keep independent dates and lose access
     }
     // The existing coordinator refreshes when a user returns from Admin.
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-    await expect(home.getByText('Widget unavailable', { exact: true })).toHaveCount(2);
+    await expect(home.getByText('This app is no longer available.', { exact: true })).toHaveCount(2);
     await expect(widgets).toHaveCount(0);
     await expect(pane.getByText('Team planning', { exact: true })).toHaveCount(0);
     await photo('11-calendar-access-removed');
     await home.getByRole('button', { name: 'Replace unavailable widget', exact: true }).first().press('Enter');
     const replace = page.getByRole('dialog', { name: 'Add widget', exact: true });
-    await expect(replace.getByRole('button', { name: 'Heading', exact: true })).toBeVisible();
-    await expect(replace.getByRole('button', { name: 'Calendar', exact: true })).toHaveCount(0);
+    await expect(replace.getByRole('option', { name: /^Heading/ })).toBeVisible();
+    await expect(replace.getByRole('option', { name: /^Calendar/ })).toHaveCount(0);
     await replace.press('Escape');
-    const editor = page.getByRole('dialog', { name: 'Customize start screen', exact: true });
+    const editor = page.getByRole('region', { name: 'Customize start screen', exact: true });
     await editor.getByRole('button', { name: 'Close editor' }).click();
     await expect(home.getByRole('button', { name: 'Replace unavailable widget', exact: true }).first()).toBeFocused();
     await home.getByRole('button', { name: 'Remove unavailable widget', exact: true }).first().press('Enter');

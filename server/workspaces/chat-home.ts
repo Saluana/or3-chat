@@ -117,19 +117,29 @@ export async function writeWorkspaceHome(event: H3Event, input: z.output<typeof 
     const used = new Set(layout ? workspaceHomeAssetIds(layout) : []);
     const pending = new Map<string, ReturnType<typeof decodeArtwork>>();
     for (const { id, data } of uploads) {
-        if (!used.has(id) || pending.has(id) || Object.hasOwn(previous.assets, id)) throw invalidArtwork();
+        if (!used.has(id) || pending.has(id)) throw invalidArtwork();
         pending.set(id, decodeArtwork(data));
     }
     const assets: Record<string, StoredAsset> = {};
     for (const id of used) {
         const existing = previous.assets[id];
-        if (existing) assets[id] = existing;
-        else if (!pending.has(id)) throw invalidArtwork();
+        if (existing) {
+            assets[id] = existing;
+            pending.delete(id);
+        } else if (!pending.has(id)) throw invalidArtwork();
     }
 
     const media = mediaStore(event);
     if (pending.size && !media) {
         throw createError({ statusCode: 503, statusMessage: 'Artwork uploads need a compatible workspace storage provider.' });
+    }
+    const retired = Object.entries(previous.assets)
+        .filter(([id]) => !used.has(id))
+        .map(([, stored]) => stored);
+    // Storage that is switched off may come back, so keep its objects referenced until it does.
+    // Objects in a provider the workspace has moved away from cannot be reached and are not blocked on.
+    if (retired.length && !media) {
+        throw createError({ statusCode: 503, statusMessage: 'Removing artwork needs workspace storage.' });
     }
     const staged: StoredAsset[] = [];
     if (media) {
@@ -151,12 +161,7 @@ export async function writeWorkspaceHome(event: H3Event, input: z.output<typeof 
         if (media) await discardArtwork(media.store, staged);
         throw conflict();
     }
-    if (media) {
-        const retired = Object.entries(previous.assets)
-            .filter(([id, stored]) => !used.has(id) && stored.provider === media.provider)
-            .map(([, stored]) => stored);
-        await discardArtwork(media.store, retired);
-    }
+    if (media) await discardArtwork(media.store, retired.filter(stored => stored.provider === media.provider));
     return { revision: next.revision, layout, canEdit: true, canUploadArtwork: Boolean(media) };
 }
 

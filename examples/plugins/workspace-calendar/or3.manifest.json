@@ -54,15 +54,112 @@
         "title": "Calendar",
         "nodes": [
           {
-            "type": "text",
-            "text": "Monday, 8 June"
+            "type": "heading",
+            "text": "June 2026",
+            "meta": "2 events"
           },
           {
-            "type": "list",
-            "items": [
+            "type": "stack",
+            "direction": "row",
+            "gridColumns": 7,
+            "children": [
               {
-                "label": "Team planning",
-                "description": "09:00"
+                "type": "text",
+                "text": "Mon"
+              },
+              {
+                "type": "text",
+                "text": "Tue"
+              },
+              {
+                "type": "text",
+                "text": "Wed"
+              },
+              {
+                "type": "text",
+                "text": "Thu"
+              },
+              {
+                "type": "text",
+                "text": "Fri"
+              },
+              {
+                "type": "text",
+                "text": "Sat"
+              },
+              {
+                "type": "text",
+                "text": "Sun"
+              }
+            ]
+          },
+          {
+            "type": "stack",
+            "direction": "row",
+            "gridColumns": 7,
+            "children": [
+              {
+                "type": "text",
+                "text": "1"
+              },
+              {
+                "type": "text",
+                "text": "2"
+              },
+              {
+                "type": "text",
+                "text": "3"
+              },
+              {
+                "type": "text",
+                "text": "4"
+              },
+              {
+                "type": "text",
+                "text": "5"
+              },
+              {
+                "type": "text",
+                "text": "6"
+              },
+              {
+                "type": "text",
+                "text": "7"
+              }
+            ]
+          },
+          {
+            "type": "stack",
+            "direction": "row",
+            "gridColumns": 7,
+            "children": [
+              {
+                "type": "text",
+                "text": "8"
+              },
+              {
+                "type": "text",
+                "text": "9"
+              },
+              {
+                "type": "text",
+                "text": "10"
+              },
+              {
+                "type": "text",
+                "text": "11"
+              },
+              {
+                "type": "text",
+                "text": "12"
+              },
+              {
+                "type": "text",
+                "text": "13"
+              },
+              {
+                "type": "text",
+                "text": "14"
               }
             ]
           }

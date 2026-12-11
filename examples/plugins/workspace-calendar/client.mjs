@@ -24,23 +24,33 @@ function monthEvents(selected, entries) {
 
 function viewFor(state, entries, pane) {
     const { day, compact } = state;
+    const selectedKey = dateKey(day);
     const month = day.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
     const events = monthEvents(day, entries);
-    const nodes = [ui.heading(month), ui.row(
-        ui.button('previous', 'Previous month', 'previous'),
-        ui.button('today', 'Today', 'today'), ui.button('next', 'Next month', 'next'),
-    )];
+    const shortDate = date => selectedDate(date).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+    const eventItem = (event, index, withDate) => ui.item({
+        id: 'event-' + index, label: event.title, meta: event.time, action: 'select:' + event.date,
+        selected: event.date === selectedKey, ...(withDate ? { description: shortDate(event.date) } : {}),
+    });
+    const nodes = [
+        ui.heading(month, { meta: events.length === 1 ? '1 event' : events.length + ' events' }),
+        ui.row(
+            ui.button('previous', 'Previous month', 'previous', { icon: 'chevron-left', iconOnly: true }),
+            ui.button('today', 'Today', 'today'),
+            ui.button('next', 'Next month', 'next', { icon: 'chevron-right', iconOnly: true }),
+        ),
+    ];
     if (compact) {
-        const days = new Set(events.map(event => event.date));
-        for (const date of days) {
-            nodes.push(ui.button('day-' + date, selectedDate(date).toLocaleDateString(undefined, {
-                month: 'short', day: 'numeric',
-            }) + ' · ' + events.filter(event => event.date === date).map(event => event.title).join(', '), 'select:' + date));
-        }
+        nodes.push(...(events.length
+            ? events.map((event, index) => eventItem(event, index, true))
+            : [ui.text('Nothing scheduled this month.')]));
+        // Name the day "Open calendar" will open.
+        nodes.push(ui.heading(day.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' }), { level: 3 }));
     } else {
         const first = new Date(day.getFullYear(), day.getMonth(), 1, 12);
         const last = new Date(day.getFullYear(), day.getMonth() + 1, 0, 12).getDate();
         const offset = (first.getDay() + 6) % 7;
+        const busy = new Set(events.map(event => event.date));
         const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
         const calendarRow = children => ({ type: 'stack', direction: 'row', gridColumns: 7, children });
         nodes.push(calendarRow(weekdays.map(weekday => ui.text(weekday))));
@@ -49,23 +59,25 @@ function viewFor(state, entries, pane) {
                 const num = start + index;
                 if (num < 1 || num > last) return ui.text('');
                 const key = dateKey(new Date(day.getFullYear(), day.getMonth(), num, 12));
-                return ui.button('day-' + key, String(num), 'select:' + key,
-                    { variant: num === day.getDate() ? 'primary' : 'secondary' });
+                const hasEvent = busy.has(key);
+                const variant = key === selectedKey ? 'primary' : hasEvent ? 'secondary' : undefined;
+                const id = 'or3.calendar-day:' + (hasEvent ? 'event:' : '') + key;
+                return ui.button(id, String(num), 'select:' + key, variant ? { variant } : {});
             })));
         }
+        const dailyEvents = events.filter(event => event.date === selectedKey);
+        nodes.push(ui.heading(day.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' }), { level: 3 }));
+        nodes.push(...(dailyEvents.length
+            ? dailyEvents.map((event, index) => eventItem(event, index, false))
+            : [ui.text('Nothing scheduled.')]));
     }
-    nodes.push(ui.heading(day.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' }), { level: 3 }));
-    const dailyEvents = events.filter(event => event.date === dateKey(day));
-    nodes.push(dailyEvents.length
-        ? ui.list(dailyEvents.map(event => ({ label: event.title, description: event.time })))
-        : ui.text('No events on this day.'));
     if (pane) {
         nodes.push(ui.form('session-event', [
             ui.textField('title', 'Event title for this session', { value: '' }),
             ui.button('add', 'Add to selected day', 'add-event', { submit: true }),
         ]));
-    } else nodes.push(ui.button('open', 'Open calendar', 'chat-home.open-pane:' + dateKey(day)));
-    return { title: 'Calendar', nodes };
+    } else nodes.push(ui.button('open', 'Open calendar', 'chat-home.open-pane:' + selectedKey));
+    return { title: !pane && compact ? 'Agenda' : 'Calendar', nodes };
 }
 
 export default createPortablePlugin(defineOr3Plugin({

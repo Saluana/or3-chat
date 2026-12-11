@@ -37,6 +37,7 @@ const mounted = ref<PortableChatHomeWidgetMount | null>(null);
 const ready = ref(false);
 const busy = ref(false);
 const error = ref<string | null>(null);
+const tree = ref<{ replaceValues: (values: Record<string, string | boolean>) => void } | null>(null);
 const view = computed(() => mounted.value ? getPortableChatHomeWidgetView(mounted.value.viewId) : null);
 const draft = computed(() => {
     const source = getPortableClientSource(props.pluginId);
@@ -85,8 +86,12 @@ watch(
     { immediate: true, flush: 'sync' },
 );
 
-watch([() => props.width, settings], () => {
+watch([() => props.width, () => JSON.stringify(Object.entries(settings.value).sort())], () => {
     if (mounted.value) void renderWidget();
+});
+
+watch(view, (current) => {
+    if (current) error.value = null;
 });
 
 async function renderWidget() {
@@ -142,6 +147,7 @@ async function invoke(event?: PortableUiEvent) {
             : delivered.openPane)) {
             await openPortablePane(pluginId);
         }
+        if (delivered?.fieldValues && mounted.value?.viewId === mount.viewId) tree.value?.replaceValues(delivered.fieldValues);
     } catch {
         if (mounted.value?.viewId === mount.viewId) error.value = 'The plugin could not complete this action.';
     } finally {
@@ -151,33 +157,90 @@ async function invoke(event?: PortableUiEvent) {
 </script>
 
 <template>
-    <section v-if="definition" class="min-h-28 min-w-0" :aria-label="definition.label">
-        <div v-if="error" role="status" class="flex flex-wrap items-center gap-2 text-sm text-muted">
+    <section v-if="definition" class="chat-home-widget" :aria-label="definition.label">
+        <header class="chat-home-widget-header">
+            <UIcon :name="definition.icon.replace('lucide:', 'i-lucide-')" class="chat-home-widget-icon" aria-hidden="true" />
+            <h3 class="chat-home-widget-title">{{ (view && !preview ? view.title : definition.preview.title) || definition.label }}</h3>
+        </header>
+        <div v-if="error" role="status" class="chat-home-widget-error">
+            <UIcon name="i-lucide-circle-alert" class="size-5" aria-hidden="true" />
             <span>{{ error }}</span>
-            <UButton size="xs" color="neutral" variant="outline" @click="retry">Retry</UButton>
+            <UButton size="sm" color="neutral" variant="soft" @click="retry">Try again</UButton>
         </div>
         <UButton
             v-else-if="definition.kind === 'action' && !preview && mounted"
             :icon="definition.icon.replace('lucide:', 'i-lucide-')"
             :loading="busy"
+            block
             @click="invoke()"
         >
             {{ definition.label }}
         </UButton>
-        <template v-else-if="view && !preview">
-            <h3 v-if="view.title" class="font-medium">{{ view.title }}</h3>
-            <PortableUiTree
-                v-if="draft"
-                :nodes="view.nodes"
-                :store="draft.values"
-                :retained-dirty-keys="draft.dirty"
-                :disabled="busy"
-                @ui-event="invoke"
-            />
-        </template>
-        <div v-else inert :aria-busy="preview ? undefined : true">
-            <h3 v-if="definition.preview.title" class="font-medium">{{ definition.preview.title }}</h3>
+        <PortableUiTree
+            v-else-if="view && !preview && draft"
+            ref="tree"
+            class="chat-home-widget-body"
+            :nodes="view.nodes"
+            :store="draft.values"
+            :retained-dirty-keys="draft.dirty"
+            :disabled="busy"
+            @ui-event="invoke"
+        />
+        <div v-else class="chat-home-widget-body" inert :aria-busy="preview ? undefined : true"
+            :class="{ 'chat-home-widget-loading': !preview }">
             <PortableUiTree :nodes="definition.preview.nodes" disabled />
         </div>
     </section>
 </template>
+
+<style scoped>
+.chat-home-widget {
+    display: grid;
+    gap: 12px;
+    min-width: 0;
+    min-height: 88px;
+}
+.chat-home-widget-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    color: var(--md-on-surface-variant);
+}
+.chat-home-widget-icon {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    color: var(--md-primary);
+}
+.chat-home-widget-title {
+    min-width: 0;
+    overflow: hidden;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.chat-home-widget-body { min-width: 0; }
+.chat-home-widget-error {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    color: var(--md-on-surface-variant);
+    font-size: 14px;
+}
+/* The static preview doubles as a skeleton with the widget's final shape. */
+.chat-home-widget-loading {
+    opacity: 0.55;
+    animation: chat-home-widget-pulse 1.4s var(--app-motion-easing-standard, ease) infinite alternate;
+}
+@keyframes chat-home-widget-pulse {
+    to { opacity: 0.3; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .chat-home-widget-loading { animation: none; }
+}
+</style>

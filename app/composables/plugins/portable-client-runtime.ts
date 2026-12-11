@@ -1552,10 +1552,34 @@ export function unmountPortableChatHomeWidget(mount: PortableChatHomeWidgetMount
     }).catch(() => {});
 }
 
+/** Validated `fieldValues` a plugin returns to replace form inputs. */
+export function readFieldReplacement(
+    response: unknown
+): Record<string, string | boolean> | null {
+    if (!response || typeof response !== 'object') return null;
+    const envelope = response as { ok?: unknown; result?: unknown };
+    if (envelope.ok !== true) return null;
+    const result = envelope.result;
+    if (!result || typeof result !== 'object' || Array.isArray(result)) return null;
+    const raw = (result as { fieldValues?: unknown }).fieldValues;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const values: Record<string, string | boolean> = {};
+    for (const [id, value] of Object.entries(raw)) {
+        if (!id || id.length > 64) continue;
+        if (typeof value === 'string') {
+            if (new TextEncoder().encode(value).byteLength > 8 * 1024) continue;
+            values[id] = value;
+            continue;
+        }
+        if (typeof value === 'boolean') values[id] = value;
+    }
+    return Object.keys(values).length > 0 ? values : null;
+}
+
 export async function dispatchPortableChatHomeWidget(
     mount: PortableChatHomeWidgetMount,
     event?: Readonly<Record<string, unknown>>
-): Promise<{ openPane: boolean } | null> {
+): Promise<{ openPane: boolean; fieldValues: Record<string, string | boolean> | null } | null> {
     const entry = chatHomeWidgetViews.get(mount.viewId);
     if (!entry || !isCurrentChatHomeWidget(entry) || (entry.kind === 'view') !== Boolean(event)) return null;
     const runtime = activations.get(entry.pluginId)?.runtime;
@@ -1569,8 +1593,11 @@ export async function dispatchPortableChatHomeWidget(
         'ok' in response.result && response.result.ok === false) {
         throw new Error('The plugin declined this action.');
     }
-    return { openPane: typeof response.result === 'object' && response.result !== null &&
-        'openPane' in response.result && response.result.openPane === true };
+    return {
+        openPane: typeof response.result === 'object' && response.result !== null &&
+            'openPane' in response.result && response.result.openPane === true,
+        fieldValues: readFieldReplacement(response),
+    };
 }
 
 export function listPortableActivations(): readonly PortableActivation[] {

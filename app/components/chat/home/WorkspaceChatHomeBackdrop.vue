@@ -40,31 +40,33 @@ const dark = computed(() => resolve(props.mediaVariants ? props.mediaVariants.da
     <div
         v-if="backdrop !== null && (light.src || dark.src || light.background.color || dark.background.color)"
         class="workspace-chat-home-backdrop"
-        :class="{ 'has-light-image': light.src, 'has-dark-image': dark.src }"
+        :class="{ 'has-light-upload': backdrop?.light, 'has-dark-upload': backdrop?.dark }"
         aria-hidden="true"
     >
         <ChatEmptyStateColorMedia
             class="workspace-chat-home-backdrop-image"
+            :class="{ 'chat-empty-background': !backdrop?.light && !backdrop?.dark }"
             :fallback="currentMode === 'dark' ? dark : light"
             :light="light"
             :dark="dark"
         />
-        <div v-if="light.src || dark.src" class="workspace-chat-home-backdrop-tint" />
+        <div v-if="backdrop?.light || backdrop?.dark" class="workspace-chat-home-backdrop-tint" />
     </div>
 </template>
 
 <style scoped>
+/* The media renders several roots, so scoped styles reach it only through :deep. */
 .workspace-chat-home-backdrop,
 .workspace-chat-home-backdrop-tint,
-.workspace-chat-home-backdrop-image {
+.workspace-chat-home-backdrop > :deep(.workspace-chat-home-backdrop-image) {
     position: absolute;
     inset: 0;
     pointer-events: none;
 }
-.workspace-chat-home-backdrop-tint { display: none; }
-:global(html:not(.dark)) .has-light-image .workspace-chat-home-backdrop-tint,
-:global(html.dark) .has-dark-image .workspace-chat-home-backdrop-tint {
-    display: block;
+.workspace-chat-home-backdrop-tint {
+    display: none;
     background: color-mix(in srgb, var(--md-surface) 78%, transparent);
 }
+html:not(.dark) .has-light-upload > .workspace-chat-home-backdrop-tint,
+html.dark .has-dark-upload > .workspace-chat-home-backdrop-tint { display: block; }
 </style>

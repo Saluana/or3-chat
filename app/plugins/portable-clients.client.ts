@@ -34,6 +34,7 @@ import {
     type DashboardPluginPage,
 } from '~/composables/dashboard/useDashboardPlugins';
 import { getWorkspacePluginCoordinator } from '~/composables/plugins/workspace-plugin-coordinator';
+import { clientSourcesReadyWorkspaceId } from '~/composables/plugins/portable-client-sources';
 
 import { usePaneApps } from "~/composables/core/usePaneApps";
 import { registerSidebarPage } from "~/composables/sidebar/registerSidebarPage";
@@ -184,6 +185,7 @@ export default defineNuxtPlugin(async () => {
         manifest: PluginRuntimeManifestResponse,
         isCurrent: () => boolean
     ): Promise<void> => {
+        clientSourcesReadyWorkspaceId.value = null;
         const workspaceId = manifest.workspaceId!;
         // Ready isolated-client descriptors, keyed by plugin id.
         const wanted = new Map<string, PackageV2PluginDescriptor>();
@@ -322,6 +324,7 @@ export default defineNuxtPlugin(async () => {
                 });
             }
         }
+        if (isCurrent()) clientSourcesReadyWorkspaceId.value = workspaceId;
     };
 
     const unregister = getWorkspacePluginCoordinator().register({
@@ -341,6 +344,7 @@ export default defineNuxtPlugin(async () => {
             }));
         },
         async stop() {
+            clientSourcesReadyWorkspaceId.value = null;
             const ids = new Set([
                 ...listPortableClientSources().map((source) => source.descriptor.id),
                 ...listPortableActivations().map((activation) => activation.pluginId),
