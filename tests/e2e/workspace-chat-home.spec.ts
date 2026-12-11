@@ -1,4 +1,4 @@
-import { expect, test, type Page, type TestInfo } from '@playwright/test';
+import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { registerAccount } from './fixtures/workspace-chat-home-account';
 
 const configureButton = 'Customize start screen';
@@ -24,6 +24,57 @@ async function selectTheme(page: Page, theme: 'retro' | 'cyberpunk' | 'carbon') 
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
     await appearance.getByRole('button', { name: 'Close dashboard', exact: true }).click();
     await expect(appearance).toBeHidden();
+}
+
+/** The block toolbar sits centered just above its block, or just below it, clear of the edit bar, with row controls under it hidden. */
+async function expectToolsAtBlock(page: Page) {
+    const tools = page.getByRole('toolbar', { name: 'Block tools' });
+    await expect(tools).toBeVisible();
+    await expect.poll(() => tools.evaluate(element => {
+        const box = element.getBoundingClientRect();
+        const editor = element.closest('.home-edit')!;
+        const block = editor.querySelector('.is-selected')!.closest('.workspace-chat-home-block')!.getBoundingClientRect();
+        const bar = editor.querySelector('.home-edit-bar')!.getBoundingClientRect();
+        const gap = Math.min(Math.abs(block.top - box.bottom), Math.abs(box.top - block.bottom));
+        return [
+            Math.abs(box.left + box.width / 2 - (block.left + block.width / 2)) > 2 && 'not centered',
+            (gap < 6 || gap > 14) && 'not next to its block',
+            box.top < bar.bottom && 'under the edit bar',
+            [...editor.querySelectorAll('.home-row-chrome:not(.is-covered)')].some(chrome => {
+                const rect = chrome.getBoundingClientRect();
+                return rect.left < box.right && rect.right > box.left && rect.top < box.bottom && rect.bottom > box.top;
+            }) && 'over visible row controls',
+            (box.left < 0 || box.right > window.innerWidth) && 'off screen',
+        ].filter(Boolean);
+    })).toEqual([]);
+}
+
+/** Selects every block in turn and checks where its toolbar lands. */
+async function expectEveryToolbarAtBlock(page: Page, editor: Locator) {
+    const blocks = editor.locator('.workspace-chat-home-block');
+    for (let index = 0; index < await blocks.count(); index++) {
+        await blocks.nth(index).locator('.home-block-handle').click();
+        await expectToolsAtBlock(page);
+    }
+}
+
+/** Drags like a person: the block toolbar must get out of the way before the drop. */
+/** Where an element rests once scrolling and layout have finished moving it. */
+async function restingBox(locator: Locator) {
+    let last = '';
+    await expect.poll(async () => last === (last = JSON.stringify(await locator.boundingBox()))).toBe(true);
+    return JSON.parse(last) as NonNullable<Awaited<ReturnType<Locator['boundingBox']>>>;
+}
+
+async function drag(page: Page, source: Locator, target: Locator) {
+    const from = await restingBox(source);
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(from.x + from.width / 2 + 12, from.y + from.height / 2, { steps: 4 });
+    await expect(page.getByRole('toolbar', { name: 'Block tools' })).toBeHidden();
+    const to = await restingBox(target);
+    await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 8 });
+    await page.mouse.up();
 }
 
 async function screenshot(page: Page, info: TestInfo, name: string) {
@@ -89,7 +140,7 @@ test.describe('Workspace chat home', () => {
 
         await editor.getByRole('button', { name: 'Edit', exact: true }).click();
         await editor.getByRole('button', { name: 'Backdrop', exact: true }).click();
-        await editor.getByRole('slider').fill('0.65');
+        await page.getByRole('dialog', { name: 'Backdrop', exact: true }).getByRole('slider').fill('0.65');
         await expect(editor.getByRole('button', { name: 'Publish', exact: true })).toBeEnabled();
         await editor.getByRole('button', { name: 'Preview', exact: true }).click();
         const draft = await measure();
@@ -245,7 +296,7 @@ test.describe('Workspace chat home', () => {
             return names.map((name, i) => [xs[i]!, name] as const).sort((p, q) => p[0] - q[0]).map(([, name]) => name);
         };
         expect(await order()).toEqual(['Start a chat', 'Start a project', 'Create a document']);
-        await card('Create a document').dragTo(card('Start a chat'));
+        await drag(page, card('Create a document'), card('Start a chat'));
         await expect.poll(order).toEqual(['Create a document', 'Start a project', 'Start a chat']);
 
         // New text starts empty, and text being edited still takes a drop.
@@ -255,7 +306,7 @@ test.describe('Workspace chat home', () => {
         await page.getByRole('dialog', { name: 'Add widget', exact: true }).getByRole('option', { name: /^Text/ }).click();
         const text = editor.getByRole('textbox', { name: 'Text', exact: true });
         await expect(text).toHaveText('');
-        await card('Start a chat').dragTo(text);
+        await drag(page, card('Start a chat'), text);
         const copy = block('.workspace-chat-home-copy');
         await expect.poll(async () => (await box(card('Start a chat'))).y).toBeGreaterThan((await box(copy)).y);
         // Moved away and unselected, empty text still shows where it is.
@@ -268,7 +319,7 @@ test.describe('Workspace chat home', () => {
         await page.getByRole('button', { name: configureButton, exact: true }).click();
         const editor = page.getByRole('region', { name: configureButton, exact: true });
         await editor.getByRole('button', { name: 'Style row 2', exact: true }).click();
-        const settings = page.getByRole('complementary', { name: 'Row settings' });
+        const settings = page.getByRole('dialog', { name: 'Style row 2', exact: true });
         await settings.getByRole('button', { name: 'Frosted', exact: true }).click();
         await settings.getByRole('button', { name: 'Roomy', exact: true }).click();
         await expect(settings.getByRole('button', { name: 'Frosted', exact: true })).toHaveAttribute('aria-pressed', 'true');
@@ -288,6 +339,34 @@ test.describe('Workspace chat home', () => {
         await screenshot(page, info, '11-row-style-published');
     });
 
+    test('command palette shortcuts run their command from the published start screen', async ({ page }, info) => {
+        await openFreshWorkspace(page, info);
+        await page.getByRole('button', { name: configureButton, exact: true }).click();
+        const editor = page.getByRole('region', { name: configureButton, exact: true });
+        await editor.getByRole('button', { name: 'Add row', exact: true }).click();
+        await editor.getByRole('button', { name: '2 columns', exact: true }).click();
+        const picker = page.getByRole('dialog', { name: 'Add widget', exact: true });
+        await editor.getByRole('button', { name: 'Add widget to row 3, column group 1' }).click();
+        for (const name of ['Start chat', 'New system prompt', 'System prompts', 'Dashboard', 'Image library', 'Theme settings', 'AI settings', 'Light or dark'])
+            await expect(picker.getByRole('option', { name: new RegExp('^' + name) })).toBeVisible();
+        await screenshot(page, info, '18-command-shortcuts');
+        await picker.getByRole('option', { name: /^Light or dark/ }).click();
+        await editor.getByRole('button', { name: 'Add widget to row 3, column group 2' }).click();
+        await picker.getByRole('option', { name: /^Dashboard/ }).click();
+        await editor.getByRole('button', { name: 'Publish', exact: true }).click();
+        await page.getByRole('dialog', { name: 'Publish start screen?' }).getByRole('button', { name: 'Publish to workspace' }).click();
+        await expect(editor).toBeHidden();
+        await screenshot(page, info, '19-command-shortcuts-published');
+
+        const dark = () => page.evaluate(() => document.documentElement.classList.contains('dark'));
+        const before = await dark();
+        const home = page.locator('.workspace-chat-home');
+        await home.getByRole('button', { name: 'Light or dark', exact: true }).click();
+        await expect.poll(dark).toBe(!before);
+        await home.getByRole('button', { name: 'Dashboard', exact: true }).click();
+        await expect(page.getByRole('button', { name: 'Close dashboard', exact: true })).toBeVisible();
+    });
+
     test('an owner resizes a block by dragging its edge and moves it with the keyboard', async ({ page }, info) => {
         await openFreshWorkspace(page, info);
         await page.getByRole('button', { name: configureButton, exact: true }).click();
@@ -295,9 +374,7 @@ test.describe('Workspace chat home', () => {
         const card = (name: string) => editor.locator('.workspace-chat-home-block').filter({ has: page.locator(`.chat-empty-action:has-text("${name}")`) });
         const box = async (name: string) => (await card(name).boundingBox())!;
         await card('Start a chat').locator('.home-block-hit').click();
-        const settings = page.getByRole('complementary', { name: 'Selected block settings' });
-        await expect(settings.getByRole('heading', { name: 'Placement' })).toHaveCount(0);
-        await expect(settings.getByRole('combobox')).toHaveCount(0);
+        await expect(page.getByRole('toolbar', { name: 'Block tools' }).getByRole('button', { name: 'Icon' })).toBeVisible();
 
         await editor.locator('.home-block-handle').and(editor.getByRole('button', { name: 'Create a document', exact: true })).press('ArrowLeft');
         await expect.poll(async () => (await box('Create a document')).x < (await box('Start a project')).x).toBe(true);
@@ -319,6 +396,62 @@ test.describe('Workspace chat home', () => {
         await expect.poll(async () => Math.round((await box('Start a chat')).width)).toBe(Math.round(one.width));
     });
 
+    test('an owner edits blocks in place from a toolbar on the block', async ({ page }, info) => {
+        await openFreshWorkspace(page, info);
+        await page.getByRole('button', { name: configureButton, exact: true }).click();
+        const editor = page.getByRole('region', { name: configureButton, exact: true });
+        const tools = page.getByRole('toolbar', { name: 'Block tools' });
+        const bar = editor.getByRole('toolbar', { name: 'Start screen editing' });
+        const below = async (menu: Locator) => (await menu.boundingBox())!.y >= (await bar.boundingBox())!.y + (await bar.boundingBox())!.height;
+        await expectEveryToolbarAtBlock(page, editor);
+
+        // Shortcut text is typed on the card.
+        const card = editor.locator('.workspace-chat-home-block').filter({ has: page.locator('.chat-empty-action:has-text("Start a chat")') });
+        await card.locator('.home-block-hit').click();
+        await expectToolsAtBlock(page);
+        await screenshot(page, info, '14-shortcut-toolbar');
+        const label = editor.getByRole('textbox', { name: 'Shortcut label', exact: true });
+        await label.click();
+        await page.keyboard.press('ControlOrMeta+a');
+        await page.keyboard.type('Talk to OR3');
+        await label.press('Enter');
+        await expect(editor.locator('.chat-empty-action-label', { hasText: 'Talk to OR3' })).toBeVisible();
+        await expect(editor.getByRole('textbox', { name: 'Shortcut description', exact: true })).toHaveText('Ask anything, explore ideas, or get help.');
+
+        // Icons come from a searchable grid.
+        await tools.getByRole('button', { name: 'Icon' }).click();
+        const icons = page.getByRole('dialog', { name: 'Icon', exact: true });
+        expect(await below(icons)).toBe(true);
+        // The picker leaves the shortcut in view so hovered icons preview on it.
+        const shortcut = (await editor.locator('.workspace-chat-home-block', { hasText: 'Talk to OR3' }).boundingBox())!;
+        const picker = (await icons.boundingBox())!;
+        expect(picker.y + picker.height <= shortcut.y || picker.y >= shortcut.y + shortcut.height).toBe(true);
+        await icons.getByRole('textbox', { name: 'Search icons' }).fill('rock');
+        await expect(icons.getByRole('button')).toHaveCount(1);
+        await icons.getByRole('textbox', { name: 'Search icons' }).fill('');
+        await screenshot(page, info, '15-icon-picker');
+        await icons.getByRole('button', { name: 'rocket', exact: true }).click();
+        await expect(icons.getByRole('button', { name: 'rocket', exact: true })).toHaveAttribute('aria-pressed', 'true');
+        await page.keyboard.press('Escape');
+        await expect(icons).toBeHidden();
+        await expectToolsAtBlock(page);
+        await page.keyboard.press('Escape');
+        await expect(tools).toBeHidden();
+
+        // Row style and backdrop are small menus below the editing bar.
+        await editor.getByRole('button', { name: 'Style row 2', exact: true }).click();
+        const rowMenu = page.getByRole('dialog', { name: 'Style row 2', exact: true });
+        await expect(rowMenu.getByRole('button', { name: 'Frosted', exact: true })).toBeVisible();
+        expect(await below(rowMenu)).toBe(true);
+        await screenshot(page, info, '16-row-menu');
+        await page.keyboard.press('Escape');
+        await editor.getByRole('button', { name: 'Backdrop', exact: true }).click();
+        const backdropMenu = page.getByRole('dialog', { name: 'Backdrop', exact: true });
+        await expect(backdropMenu.getByRole('slider')).toBeVisible();
+        expect(await below(backdropMenu)).toBe(true);
+        await screenshot(page, info, '17-backdrop-menu');
+    });
+
     test.describe('in a narrow pane', () => {
         test.use({ viewport: { width: 1100, height: 800 } });
 
@@ -334,9 +467,14 @@ test.describe('Workspace chat home', () => {
             await expect(editor.locator('.home-edit-bar')).toHaveCSS('border-radius', '0px');
             await cards.first().locator('.home-block-hit').click();
             await expect(editor.locator('.home-block-handle').first()).toHaveCSS('border-radius', '0px');
-            // The settings panel makes room, but shortcut cards stay side by side.
-            await expect.poll(async () => new Set(await cards.evaluateAll(items => items.map(item => Math.round(item.getBoundingClientRect().top)))).size).toBe(2);
+            // Selecting keeps the columns where they are.
+            expect(new Set(await cards.evaluateAll(items => items.map(item => Math.round(item.getBoundingClientRect().top)))).size).toBe(1);
+            await expectToolsAtBlock(page);
             await screenshot(page, info, '13-carbon-narrow');
+            // Carbon stacks its heading and text in one cell: the closest fit there.
+            await expectEveryToolbarAtBlock(page, editor);
+            await editor.locator('.home-block-handle').nth(1).click();
+            await screenshot(page, info, '13b-carbon-stacked-text');
         });
     });
 
@@ -369,12 +507,10 @@ test.describe('Workspace chat home', () => {
             const settings = page.getByRole('dialog', { name: 'Selected block settings' });
             await expect(settings.getByRole('button', { name: 'Remove', exact: true })).toBeVisible();
             await screenshot(page, info, 'm06b-phone-block-sheet');
-            // An unpublishable value is refused before autosave can store it.
-            const icon = settings.getByPlaceholder('lucide:message-square');
-            await icon.fill('my icon');
-            await icon.press('Enter');
-            await expect(page.getByText('Use an icon name like lucide:message-square.').first()).toBeVisible();
-            await expect(icon).toHaveValue('');
+            // The sheet holds the same icon grid as the desktop toolbar.
+            await settings.getByRole('textbox', { name: 'Search icons' }).fill('rocket');
+            await settings.getByRole('button', { name: 'rocket', exact: true }).click();
+            await expect(settings.getByRole('button', { name: 'rocket', exact: true })).toHaveAttribute('aria-pressed', 'true');
             await settings.getByRole('button', { name: 'Close element controls', exact: true }).click();
             await expect(settings).toBeHidden();
             // Text that is not selected can still be edited in place.
@@ -389,7 +525,7 @@ test.describe('Workspace chat home', () => {
             await editor.getByRole('button', { name: '4 columns', exact: true }).click();
             await screenshot(page, info, 'm06d-phone-four-columns');
             await editor.getByRole('button', { name: 'Preview', exact: true }).click();
-            await expect(editor.getByRole('complementary')).toHaveCount(0);
+            await expect(page.getByRole('dialog', { name: 'Selected block settings' })).toHaveCount(0);
             await expect(editor.getByRole('button', { name: 'Publish', exact: true })).toBeInViewport({ ratio: 1 });
             await screenshot(page, info, 'm07-phone-preview');
             await editor.getByRole('button', { name: 'Publish', exact: true }).click();

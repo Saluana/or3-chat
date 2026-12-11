@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
-import { createReusableTemplate, useManualRefHistory } from '@vueuse/core';
+import { createReusableTemplate, useEventListener, useManualRefHistory, useResizeObserver } from '@vueuse/core';
 import { useToast } from '#imports';
 import { isMobile } from '~/state/global';
 import type { EmptyChatActionId } from '~/theme/_shared/chat-empty-state';
@@ -28,6 +28,18 @@ import WorkspaceChatHomeBackdrop from './WorkspaceChatHomeBackdrop.vue';
 type CellTarget = { row: number; cell: number; insert?: true; replace?: string };
 type MediaTarget = { blockId: string } | { mode: 'light' | 'dark' };
 type Widget = ReturnType<typeof useChatHomeWidgets>['value'][number];
+type CopyField = 'text' | 'label' | 'description';
+
+/** Lucide icons offered for shortcuts. */
+const shortcutIcons = [
+    'message-square', 'message-circle', 'messages-square', 'sparkles', 'bot', 'brain', 'lightbulb', 'wand-sparkles',
+    'file-text', 'file-plus', 'notebook-pen', 'pencil', 'book-open', 'list-checks', 'clipboard-list', 'folder',
+    'folder-plus', 'folder-open', 'calendar', 'clock', 'bell', 'star', 'heart', 'bookmark',
+    'flag', 'target', 'rocket', 'zap', 'globe', 'search', 'link', 'code',
+    'terminal', 'database', 'mail', 'send', 'users', 'user', 'briefcase', 'graduation-cap',
+    'image', 'camera', 'music', 'video', 'mic', 'trending-up', 'compass', 'map',
+    'house', 'coffee', 'gift', 'settings', 'wrench', 'shopping-cart',
+];
 
 const props = defineProps<{
     availableActions: readonly EmptyChatActionId[];
@@ -54,7 +66,8 @@ const draftWarning = ref('');
 const conflict = ref(false);
 const notice = ref('');
 const widgetEditNotice = ref('');
-const pendingCopy = shallowRef<{ id: string; text: string }>();
+/** Text typed on the canvas, committed when the field loses focus. */
+const pendingCopy = shallowRef<{ id: string; field: CopyField; text: string }>();
 const baseRevision = ref(0);
 const dirty = ref(false);
 const preview = ref(false);
@@ -71,6 +84,20 @@ const target = ref<CellTarget>();
 const query = ref('');
 const pickerAnchor = shallowRef<HTMLElement>();
 const [DefineSheet, ReuseSheet] = createReusableTemplate();
+const [DefineRowStyle, ReuseRowStyle] = createReusableTemplate();
+const [DefineBackdrop, ReuseBackdrop] = createReusableTemplate();
+const [DefineIconPicker, ReuseIconPicker] = createReusableTemplate();
+const [DefineWidgetSettings, ReuseWidgetSettings] = createReusableTemplate();
+/** Desktop block toolbar, placed in editor coordinates where it covers nothing. */
+const tools = ref<HTMLElement>();
+/** Rows whose controls sit under the block toolbar. */
+const coveredRows = shallowRef<number[]>([]);
+const toolsAt = shallowRef<{ left: number; top: number; above: boolean }>();
+/** Viewport offset that keeps small menus below the editing bar. */
+const menuTop = ref(16);
+const iconQuery = ref('');
+/** Icon shown on the selected shortcut while the pointer rests on a choice. */
+const previewIcon = ref('');
 const [DefinePresets, ReusePresets] = createReusableTemplate<{ at: number }>();
 const sheetLabel = computed(() => panel.value === 'backdrop' ? 'Backdrop settings' : panel.value === 'row' ? 'Row settings' : 'Selected block settings');
 const surfaces = [
@@ -104,6 +131,13 @@ const builtins = [
     { label: 'Start chat', kind: 'action', actionId: 'start-chat', icon: 'i-lucide-message-square-plus' },
     { label: 'New project', kind: 'action', actionId: 'start-project', icon: 'i-lucide-folder-plus' },
     { label: 'New document', kind: 'action', actionId: 'create-document', icon: 'i-lucide-file-plus' },
+    { label: 'New system prompt', kind: 'action', actionId: 'new-system-prompt', icon: 'i-lucide-file-plus-2' },
+    { label: 'System prompts', kind: 'action', actionId: 'open-system-prompts', icon: 'i-lucide-scroll-text' },
+    { label: 'Dashboard', kind: 'action', actionId: 'open-dashboard', icon: 'i-lucide-layout-dashboard' },
+    { label: 'Image library', kind: 'action', actionId: 'open-image-library', icon: 'i-lucide-images' },
+    { label: 'Theme settings', kind: 'action', actionId: 'open-theme-settings', icon: 'i-lucide-palette' },
+    { label: 'AI settings', kind: 'action', actionId: 'open-ai-settings', icon: 'i-lucide-bot' },
+    { label: 'Light or dark', kind: 'action', actionId: 'toggle-theme', icon: 'i-lucide-sun-moon' },
 ] as const;
 const maxRows = workspaceHomeMaxRows;
 const maxBlocks = workspaceHomeMaxBlocks;
@@ -131,7 +165,10 @@ const pickerGroups = computed(() => {
     for (const widget of widgets.value) apps.set(widget.pluginName, [...apps.get(widget.pluginName) ?? [], widget]);
     return [
         { id: 'content', label: 'Content', items: builtins.filter(item => item.kind !== 'action').map(builtin) },
-        { id: 'shortcuts', label: 'Shortcuts', items: builtins.filter(item => item.kind === 'action').map(builtin) },
+        {
+            id: 'shortcuts', label: 'Shortcuts',
+            items: builtins.filter(item => item.kind === 'action' && props.availableActions.includes(item.actionId)).map(builtin),
+        },
         ...[...apps].map(([name, group]) => ({
             id: 'app-' + name,
             label: name,
@@ -287,6 +324,7 @@ function clearSelection() {
     selected.value = '';
     panel.value = undefined;
 }
+
 
 function addRow(index: number, count: WorkspaceHomeColumns) {
     if (canvas.value.rows.length >= maxRows) return;
@@ -444,6 +482,53 @@ const editor = ref<HTMLElement>();
 function focusControl(selector: string) {
     void nextTick(() => editor.value?.querySelector<HTMLElement>(selector)?.focus());
 }
+
+/** Centers the toolbar just above the selected block, or just below it when the space above is out of view. */
+function placeTools() {
+    const root = editor.value;
+    const bar = root?.querySelector('.home-edit-bar')?.getBoundingClientRect().bottom ?? 0;
+    menuTop.value = Math.round(bar) + 8;
+    const element = tools.value;
+    const block = root?.querySelector(`[data-block-id="${CSS.escape(selected.value)}"]`)?.closest('.workspace-chat-home-block');
+    if (!root || !element || !block) {
+        toolsAt.value = undefined;
+        coveredRows.value = [];
+        return;
+    }
+    const frame = root.getBoundingClientRect();
+    const target = block.getBoundingClientRect();
+    const { width, height } = element.getBoundingClientRect();
+    // Clears the block's corner handle above it.
+    const gap = 12;
+    const above = target.top - gap - height >= menuTop.value;
+    const spot = {
+        left: Math.min(Math.max(target.left + (target.width - width) / 2, frame.left), frame.right - width),
+        top: above ? target.top - gap - height : target.bottom + gap,
+    };
+    // Row controls under the toolbar fade out rather than peek around it.
+    coveredRows.value = [...root.querySelectorAll<HTMLElement>('.home-row-chrome')].filter(chrome => {
+        const rect = chrome.getBoundingClientRect();
+        return rect.left < spot.left + width && rect.right > spot.left && rect.top < spot.top + height && rect.bottom > spot.top;
+    }).map(chrome => Number(chrome.dataset.row));
+    // Screen measurements include the app's UI zoom; CSS offsets do not.
+    const zoom = frame.width / root.offsetWidth || 1;
+    toolsAt.value = {
+        left: Math.round((spot.left - frame.left) / zoom), top: Math.round((spot.top - frame.top) / zoom), above,
+    };
+}
+watch([selected, canvas, preview, isMobile, panel], () => nextTick(placeTools), { flush: 'post', deep: true });
+useResizeObserver([editor, tools], () => placeTools());
+useEventListener(window, 'resize', () => placeTools(), { passive: true });
+useEventListener(window, 'scroll', () => placeTools(), { capture: true, passive: true });
+
+/** Small menus open below their button, never under the editing bar, and take its name. */
+const menu = (side: 'top' | 'bottom' = 'bottom') => ({
+    side, sideOffset: 8,
+    collisionPadding: { top: menuTop.value, right: 12, bottom: 12, left: 12 },
+});
+
+/** Toolbar menus open away from the block, so a previewed change stays in view. */
+const toolMenu = computed(() => menu(toolsAt.value?.above ? 'top' : 'bottom'));
 
 function focusBlock(id: string) {
     focusControl(`[data-block-id="${CSS.escape(id)}"]`);
@@ -604,15 +689,23 @@ function replaceWidget() {
     if (location) target.value = { row: location.row, cell: location.cell, replace: selected.value };
 }
 
-function updateCopy(id: string, text: string) {
-    if (selected.value === id) pendingCopy.value = { id, text };
+function updateCopy(id: string, text: string, field: CopyField = 'text') {
+    if (selected.value === id) pendingCopy.value = { id, field, text };
 }
+/** A shortcut's label or description, including text still being typed. */
+function shortcutCopy(id: string, field: string, text: string | false) {
+    const edit = pendingCopy.value;
+    return edit?.id === id && edit.field === field ? edit.text : text || '';
+}
+
 function finishCopy() {
     const edit = pendingCopy.value;
     if (!edit) return;
     pendingCopy.value = undefined;
-    updateBlock('Updated text.', block => {
-        if (isText(block)) block.text = edit.text;
+    updateBlock(edit.field === 'text' ? 'Updated text.' : 'Updated the shortcut.', block => {
+        if (edit.field === 'text' && isText(block)) block.text = edit.text;
+        // Cleared shortcut text falls back to the theme's wording.
+        else if (edit.field !== 'text' && block.kind === 'action') block[edit.field] = edit.text || undefined;
     }, edit.id);
 }
 
@@ -810,6 +903,25 @@ const isText = (block: WorkspaceHomeBlock) => block.kind === 'heading' || block.
 const editingText = (block: WorkspaceHomeBlock) => selected.value === block.id && isText(block);
 // Empty text shows its placeholder in place, so it never turns into an invisible block.
 const inlineText = (block: WorkspaceHomeBlock) => editingText(block) || isText(block) && !textValue(block);
+/** The shortcut whose label and description are typed on the card (desktop). */
+const editingAction = computed(() => !isMobile.value && selectedBlock.value?.kind === 'action' ? selected.value : undefined);
+const typingOnCanvas = (block: WorkspaceHomeBlock) => editingText(block) || editingAction.value === block.id;
+const shownIcons = computed(() => {
+    const term = iconQuery.value.trim().toLowerCase().replace(/\s+/g, '-');
+    return term ? shortcutIcons.filter(name => name.includes(term)) : shortcutIcons;
+});
+/** The canvas with a hovered icon previewed on the selected shortcut. */
+const shown = computed(() => {
+    const icon = previewIcon.value;
+    if (!icon) return canvas.value;
+    return { ...canvas.value, rows: canvas.value.rows.map(row => ({ ...row, cells: row.cells.map(cell => ({
+        ...cell, blocks: cell.blocks.map(block => block.id === selected.value && block.kind === 'action' ? { ...block, icon } : block),
+    })) })) };
+});
+function closeIcons() {
+    previewIcon.value = '';
+    iconQuery.value = '';
+}
 function kindName(block: WorkspaceHomeBlock) {
     switch (block.kind) {
         case 'heading': return 'Heading';
@@ -848,7 +960,7 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
 
 <template>
     <div
-        ref="editor" class="home-edit chat-empty-state" :class="{ 'home-edit--preview': preview, 'home-edit--sheet': !!panel && !preview && !isMobile, 'home-edit--dragging': !!dragged }"
+        ref="editor" class="home-edit chat-empty-state" :class="{ 'home-edit--preview': preview, 'home-edit--dragging': !!dragged }"
         :data-layout="appearance?.layout ?? 'cards'" @dragover="draggingTo = undefined"
         role="region" aria-label="Customize start screen" @keydown="keyboard"
     >
@@ -870,6 +982,93 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
                 </div>
             </div>
         </DefinePresets>
+        <DefineBackdrop>
+            <section class="home-sheet-section">
+                <h4>Image</h4>
+                <div v-for="mode in (['light', 'dark'] as const)" :key="mode" class="home-sheet-line">
+                    <span class="home-sheet-line-label">
+                        <UIcon :name="mode === 'light' ? 'i-lucide-sun' : 'i-lucide-moon'" aria-hidden="true" />
+                        {{ mode === 'light' ? 'Light mode' : 'Dark mode' }}
+                    </span>
+                    <UButton size="sm" color="neutral" variant="soft" :aria-label="'Upload ' + mode + ' mode image'" :disabled="uploading || !state?.canUploadArtwork" @click="chooseMedia({ mode })">Upload</UButton>
+                    <UDropdownMenu :items="[[
+                        { label: 'Hide image', icon: 'i-lucide-eye-off', onSelect: () => backdrop(value => { value[mode] = null; }) },
+                        { label: 'Use theme image', icon: 'i-lucide-rotate-ccw', onSelect: () => backdrop(value => { delete value[mode]; }) },
+                    ]]">
+                        <UButton size="sm" icon="i-lucide-ellipsis" color="neutral" variant="ghost" :aria-label="mode + ' mode image options'" />
+                    </UDropdownMenu>
+                </div>
+            </section>
+            <section class="home-sheet-section">
+                <h4>Tint</h4>
+                <TemplateColorField
+                    label="Backdrop tint" fallback="#171717" :model-value="canvas.backdrop?.color"
+                    @update:model-value="backdrop(value => { value.color = $event; })"
+                />
+                <label class="home-field">
+                    <span>Strength <output>{{ Math.round((canvas.backdrop?.opacity ?? 0.45) * 100) }}%</output></span>
+                    <input type="range" min="0" max="1" step="0.05" :value="canvas.backdrop?.opacity ?? 0.45" @change="backdrop(value => { value.opacity = Number(fieldValue($event)); })" />
+                </label>
+            </section>
+            <div class="home-sheet-actions">
+                <UButton color="neutral" variant="soft" icon="i-lucide-rotate-ccw" @click="change('Restored the theme backdrop.', next => { delete next.backdrop; })">Use theme backdrop</UButton>
+                <UButton color="neutral" variant="ghost" icon="i-lucide-eye-off" @click="change('Hid the backdrop.', next => { next.backdrop = null; })">Hide backdrop</UButton>
+            </div>
+        </DefineBackdrop>
+        <DefineRowStyle>
+            <template v-if="styledRow">
+                <section class="home-sheet-section">
+                    <h4>Background</h4>
+                    <div class="home-surfaces" role="group" aria-label="Row background">
+                        <button
+                            v-for="option in surfaces" :key="option.label" type="button" class="home-surface"
+                            :aria-pressed="styledRow.row.style?.surface === option.value"
+                            @click="setRowStyle('surface', option.value, option.label)"
+                        >
+                            <span class="home-surface-swatch" :data-swatch="option.value ?? 'theme'" aria-hidden="true" />
+                            {{ option.label }}
+                        </button>
+                    </div>
+                </section>
+                <section class="home-sheet-section">
+                    <h4>Spacing</h4>
+                    <div class="home-seg home-seg--fill" role="group" aria-label="Row spacing">
+                        <button
+                            v-for="option in spacings" :key="option.label" type="button" class="flex-1"
+                            :aria-pressed="styledRow.row.style?.spacing === option.value"
+                            @click="setRowStyle('spacing', option.value, option.label)"
+                        >{{ option.label }}</button>
+                    </div>
+                </section>
+            </template>
+        </DefineRowStyle>
+        <DefineIconPicker>
+            <div class="home-icons">
+                <UInput v-model="iconQuery" icon="i-lucide-search" size="sm" placeholder="Search icons" aria-label="Search icons" class="w-full" />
+                <div v-if="shownIcons.length" class="home-icon-grid" role="group" aria-label="Icons">
+                    <UTooltip v-for="name in shownIcons" :key="name" :text="name.replaceAll('-', ' ')" :delay-duration="400">
+                        <button
+                            type="button" class="home-icon-option" :aria-label="name.replaceAll('-', ' ')"
+                            :aria-pressed="selectedBlock?.kind === 'action' && selectedBlock.icon === 'lucide:' + name"
+                            @pointerenter="previewIcon = 'lucide:' + name" @pointerleave="previewIcon = ''"
+                            @click="actionField('icon', 'lucide:' + name)"
+                        ><UIcon :name="'i-lucide-' + name" aria-hidden="true" /></button>
+                    </UTooltip>
+                </div>
+                <p v-else class="home-icons-empty">No icons match “{{ iconQuery }}”.</p>
+            </div>
+        </DefineIconPicker>
+        <DefineWidgetSettings>
+            <template v-if="selectedBlock?.kind === 'widget'">
+                <label v-for="setting in selectedWidget?.settings ?? []" :key="setting.id" class="home-field">
+                    <span>{{ setting.label }}</span>
+                    <select class="home-select" :value="selectedBlock.settings?.[setting.id] ?? ''" @change="widgetSetting(setting.id, $event)">
+                        <option value="">App default</option>
+                        <option v-for="option in setting.choices" :key="option.value" :value="option.value">{{ option.label }}</option>
+                    </select>
+                </label>
+            </template>
+        </DefineWidgetSettings>
         <DefineSheet>
                 <header class="home-sheet-header">
                     <span class="home-sheet-icon" aria-hidden="true">
@@ -886,63 +1085,11 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
 
                 <div class="home-sheet-body">
                     <template v-if="panel === 'backdrop'">
-                        <section class="home-sheet-section">
-                            <h4>Image</h4>
-                            <div v-for="mode in (['light', 'dark'] as const)" :key="mode" class="home-sheet-line">
-                                <span class="home-sheet-line-label">
-                                    <UIcon :name="mode === 'light' ? 'i-lucide-sun' : 'i-lucide-moon'" aria-hidden="true" />
-                                    {{ mode === 'light' ? 'Light mode' : 'Dark mode' }}
-                                </span>
-                                <UButton size="sm" color="neutral" variant="soft" :aria-label="'Upload ' + mode + ' mode image'" :disabled="uploading || !state?.canUploadArtwork" @click="chooseMedia({ mode })">Upload</UButton>
-                                <UDropdownMenu :items="[[
-                                    { label: 'Hide image', icon: 'i-lucide-eye-off', onSelect: () => backdrop(value => { value[mode] = null; }) },
-                                    { label: 'Use theme image', icon: 'i-lucide-rotate-ccw', onSelect: () => backdrop(value => { delete value[mode]; }) },
-                                ]]">
-                                    <UButton size="sm" icon="i-lucide-ellipsis" color="neutral" variant="ghost" :aria-label="mode + ' mode image options'" />
-                                </UDropdownMenu>
-                            </div>
-                        </section>
-                        <section class="home-sheet-section">
-                            <h4>Tint</h4>
-                            <TemplateColorField
-                                label="Backdrop tint" fallback="#171717" :model-value="canvas.backdrop?.color"
-                                @update:model-value="backdrop(value => { value.color = $event; })"
-                            />
-                            <label class="home-field">
-                                <span>Strength <output>{{ Math.round((canvas.backdrop?.opacity ?? 0.45) * 100) }}%</output></span>
-                                <input type="range" min="0" max="1" step="0.05" :value="canvas.backdrop?.opacity ?? 0.45" @change="backdrop(value => { value.opacity = Number(fieldValue($event)); })" />
-                            </label>
-                        </section>
-                        <div class="home-sheet-actions">
-                            <UButton color="neutral" variant="soft" icon="i-lucide-rotate-ccw" @click="change('Restored the theme backdrop.', next => { delete next.backdrop; })">Use theme backdrop</UButton>
-                            <UButton color="neutral" variant="ghost" icon="i-lucide-eye-off" @click="change('Hid the backdrop.', next => { next.backdrop = null; })">Hide backdrop</UButton>
-                        </div>
+                        <ReuseBackdrop />
                     </template>
 
                     <template v-else-if="panel === 'row' && styledRow">
-                        <section class="home-sheet-section">
-                            <h4>Background</h4>
-                            <div class="home-surfaces" role="group" aria-label="Row background">
-                                <button
-                                    v-for="option in surfaces" :key="option.label" type="button" class="home-surface"
-                                    :aria-pressed="styledRow.row.style?.surface === option.value"
-                                    @click="setRowStyle('surface', option.value, option.label)"
-                                >
-                                    <span class="home-surface-swatch" :data-swatch="option.value ?? 'theme'" aria-hidden="true" />
-                                    {{ option.label }}
-                                </button>
-                            </div>
-                        </section>
-                        <section class="home-sheet-section">
-                            <h4>Spacing</h4>
-                            <div class="home-seg home-seg--fill" role="group" aria-label="Row spacing">
-                                <button
-                                    v-for="option in spacings" :key="option.label" type="button" class="flex-1"
-                                    :aria-pressed="styledRow.row.style?.spacing === option.value"
-                                    @click="setRowStyle('spacing', option.value, option.label)"
-                                >{{ option.label }}</button>
-                            </div>
-                        </section>
+                        <ReuseRowStyle />
                     </template>
 
                     <template v-else-if="selectedBlock">
@@ -976,21 +1123,15 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
                                 <span>Description</span>
                                 <UInput :model-value="selectedBlock.description" placeholder="Theme default" maxlength="300" @change="actionField('description', fieldValue($event) || undefined)" />
                             </label>
-                            <label class="home-field">
+                            <div class="home-field">
                                 <span>Icon</span>
-                                <UInput :key="rejectedEdits" :model-value="selectedBlock.icon" placeholder="lucide:message-square" maxlength="128" @change="actionField('icon', fieldValue($event) || undefined)" />
-                            </label>
+                                <ReuseIconPicker />
+                            </div>
                             <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-rotate-ccw" class="justify-self-start -ms-2.5" @click="updateBlock('Restored the theme action.', block => { if (block.kind === 'action') { delete block.label; delete block.description; delete block.icon; } })">Use theme defaults</UButton>
                         </section>
                         <section v-else-if="selectedWidget?.settings?.length" class="home-sheet-section">
                             <h4>Display</h4>
-                            <label v-for="setting in selectedWidget.settings" :key="setting.id" class="home-field">
-                                <span>{{ setting.label }}</span>
-                                <select class="home-select" :value="selectedBlock.settings?.[setting.id] ?? ''" @change="widgetSetting(setting.id, $event)">
-                                    <option value="">App default</option>
-                                    <option v-for="option in setting.choices" :key="option.value" :value="option.value">{{ option.label }}</option>
-                                </select>
-                            </label>
+                            <ReuseWidgetSettings />
                         </section>
 
                         <section class="home-sheet-section">
@@ -1040,12 +1181,16 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
                 <UTooltip text="Redo" :kbds="['meta', 'shift', 'z']">
                     <UButton icon="i-lucide-redo-2" color="neutral" variant="ghost" aria-label="Redo layout change" class="home-bar-icon" :disabled="!history.canRedo.value" @click="undo(true)" />
                 </UTooltip>
-                <UButton
-                    v-if="!isMobile"
-                    icon="i-lucide-wallpaper" color="neutral" :variant="panel === 'backdrop' ? 'soft' : 'ghost'"
-                    class="home-edit-label-button" :aria-pressed="panel === 'backdrop'"
-                    @click="clearSelection(); panel = 'backdrop'"
-                ><span class="home-label">Backdrop</span></UButton>
+                <UPopover
+                    v-if="!isMobile" :open="panel === 'backdrop'" :content="menu()"
+                    @update:open="(value: boolean) => { if (value) { clearSelection(); panel = 'backdrop'; } else if (panel === 'backdrop') panel = undefined; }"
+                >
+                    <UButton
+                        icon="i-lucide-wallpaper" color="neutral" :variant="panel === 'backdrop' ? 'soft' : 'ghost'"
+                        class="home-edit-label-button" :aria-pressed="panel === 'backdrop'"
+                    ><span class="home-label">Backdrop</span></UButton>
+                    <template #content><div class="home-menu"><ReuseBackdrop /></div></template>
+                </UPopover>
                 <UDropdownMenu :items="moreItems" :content="{ align: 'end' }">
                     <UButton icon="i-lucide-ellipsis" color="neutral" variant="ghost" aria-label="More layout options" class="home-bar-icon" />
                 </UDropdownMenu>
@@ -1088,11 +1233,20 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
 
         <WorkspaceChatHome
             v-if="state && !state.readFailed"
-            :layout="canvas" :appearance="appearance" :media-variants="mediaVariants"
+            :layout="shown" :appearance="appearance" :media-variants="mediaVariants"
             :draft-images="images" :editing="!preview" :preview="preview"
             :available-actions="availableActions" owner
-            :override-block="inlineText"
+            :override-block="inlineText" :editing-action="editingAction"
         >
+            <template #action-text="{ block, field, text }">
+                <TemplateEditableText
+                    :key="rejectedEdits" class="home-inline-text"
+                    :value="shortcutCopy(block.id, field, text)"
+                    :label="field === 'label' ? 'Shortcut label' : 'Shortcut description'"
+                    :placeholder="field === 'label' ? 'Shortcut name' : 'Add a description'" :maxlength="field === 'label' ? 120 : 300"
+                    editable @update="updateCopy(block.id, $event, field as CopyField)" @focusout="finishCopy"
+                />
+            </template>
             <template #block="{ block }">
                 <TemplateEditableText
                     v-if="block.kind === 'heading' || block.kind === 'text'"
@@ -1112,7 +1266,7 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
                 <ReusePresets v-if="insertRowAt === index" :at="index" />
                 <!-- Row controls and the add-row-above line share one line, so neither runs under the other. -->
                 <div class="home-row-head">
-                    <div class="home-row-chrome">
+                    <div class="home-row-chrome" :data-row="index" :class="{ 'is-covered': !!toolsAt && !dragged && !resizing && coveredRows.includes(index) }">
                         <span class="home-row-name">Row {{ index + 1 }}</span>
                         <div class="home-seg home-seg--small" role="group" :aria-label="'Columns in row ' + (index + 1)">
                             <UTooltip v-for="count in columns" :key="count" :text="count + (count === 1 ? ' column' : ' columns')">
@@ -1123,13 +1277,19 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
                                 ><span aria-hidden="true" class="home-mini-diagram"><i v-for="track in count" :key="track" /></span></button>
                             </UTooltip>
                         </div>
-                        <UTooltip text="Row style">
-                            <button
-                                type="button" class="home-row-remove" :class="{ 'is-active': panel === 'row' && styledRowId === row.id }"
-                                :aria-label="'Style row ' + (index + 1)" :aria-pressed="panel === 'row' && styledRowId === row.id"
-                                @click="styleRow(row.id)"
-                            ><UIcon name="i-lucide-palette" aria-hidden="true" /></button>
-                        </UTooltip>
+                        <!-- A small menu on desktop; the settings sheet on phones. -->
+                        <UPopover
+                            :open="!isMobile && panel === 'row' && styledRowId === row.id" :content="{ ...menu(), align: 'start' }"
+                            @update:open="(value: boolean) => { if (value) styleRow(row.id); else if (panel === 'row') clearSelection(); }"
+                        >
+                            <UTooltip text="Row style">
+                                <button
+                                    type="button" class="home-row-remove" :class="{ 'is-active': panel === 'row' && styledRowId === row.id }"
+                                    :aria-label="'Style row ' + (index + 1)" :aria-pressed="panel === 'row' && styledRowId === row.id"
+                                ><UIcon name="i-lucide-palette" aria-hidden="true" /></button>
+                            </UTooltip>
+                            <template #content><div class="home-menu"><ReuseRowStyle /></div></template>
+                        </UPopover>
                         <UTooltip v-if="!row.cells.some(cell => cell.blocks.length)" text="Remove empty row">
                             <button type="button" class="home-row-remove" :aria-label="'Remove row ' + (index + 1)" @click="removeRow(index)">
                                 <UIcon name="i-lucide-trash-2" aria-hidden="true" />
@@ -1150,10 +1310,10 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
             <template #block-chrome="{ block, row, cell }">
                 <div
                     class="home-block-chrome"
-                    :class="{ 'is-selected': selected === block.id, 'is-text': editingText(block), 'is-dragging': dragged === block.id, 'is-drop-target': draggingTo?.swap === block.id }"
+                    :class="{ 'is-selected': selected === block.id, 'is-text': typingOnCanvas(block), 'is-dragging': dragged === block.id, 'is-drop-target': draggingTo?.swap === block.id }"
                 >
                     <div
-                        v-if="!editingText(block) || dragged" class="home-block-hit" aria-hidden="true" :draggable="!isMobile"
+                        v-if="!typingOnCanvas(block) || dragged" class="home-block-hit" aria-hidden="true" :draggable="!isMobile"
                         @click="tapBlock(block)" @dragstart="startDrag($event, block.id)" @dragend="endDrag"
                         @dragover="dragOverBlock($event, canvas.rows.indexOf(row), cellIndex(canvas.rows.indexOf(row), cell), cell.blocks.indexOf(block), block.id)"
                         @drop="drop"
@@ -1171,8 +1331,9 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
                     >
                         <UIcon name="i-lucide-grip-vertical" aria-hidden="true" />
                     </button>
+                    <!-- Desktop removes from the block toolbar. -->
                     <button
-                        type="button" class="home-block-remove" :aria-label="'Remove ' + (blockLabel(block) || 'block')"
+                        v-if="isMobile" type="button" class="home-block-remove" :aria-label="'Remove ' + (blockLabel(block) || 'block')"
                         @click="selectBlock(block.id); removeBlock()"
                     ><UIcon name="i-lucide-minus" aria-hidden="true" /></button>
                     <template v-if="selected === block.id && !isMobile && row.columns > 1">
@@ -1248,18 +1409,87 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
             Select anything to change it. Use <UIcon name="i-lucide-plus" /> to add widgets.
         </p>
 
-        <!-- Settings sheet for the selected block or the backdrop. -->
-        <Transition name="home-sheet">
-            <aside v-if="panel && !preview && !isMobile" class="home-sheet" :aria-label="sheetLabel">
-                <ReuseSheet />
-            </aside>
-        </Transition>
+        <!-- Desktop: a slim toolbar beside the selected block. Text is typed on the canvas. -->
+        <div
+            v-if="!isMobile && !preview && selectedBlock && panel === 'block'" v-show="!dragged && !resizing"
+            ref="tools" class="home-tools" role="toolbar" aria-label="Block tools"
+            :style="toolsAt ? { left: toolsAt.left + 'px', top: toolsAt.top + 'px' } : { visibility: 'hidden' }"
+        >
+            <template v-if="selectedBlock.kind === 'action'">
+                <UPopover :content="toolMenu" @update:open="(value: boolean) => { if (!value) closeIcons(); }">
+                    <UButton color="neutral" variant="ghost" size="sm" :icon="selectedBlock.icon?.replace('lucide:', 'i-lucide-') ?? 'i-lucide-shapes'" trailing-icon="i-lucide-chevron-down">Icon</UButton>
+                    <template #content><div class="home-menu home-menu--icons"><ReuseIconPicker /></div></template>
+                </UPopover>
+                <UTooltip text="Use theme label, description, and icon">
+                    <UButton
+                        color="neutral" variant="ghost" size="sm" square icon="i-lucide-rotate-ccw" aria-label="Use theme defaults"
+                        @click="updateBlock('Restored the theme action.', block => { if (block.kind === 'action') { delete block.label; delete block.description; delete block.icon; } })"
+                    />
+                </UTooltip>
+            </template>
+            <template v-else-if="selectedBlock.kind === 'heading' || selectedBlock.kind === 'text'">
+                <UPopover :content="toolMenu">
+                    <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-palette" trailing-icon="i-lucide-chevron-down">Color</UButton>
+                    <template #content>
+                        <div class="home-menu">
+                            <TemplateColorField
+                                label="Text color" fallback="#171717" :model-value="selectedBlock.color"
+                                @update:model-value="updateBlock('Updated text color.', block => { if (block.kind === 'heading' || block.kind === 'text') block.color = $event; })"
+                            />
+                        </div>
+                    </template>
+                </UPopover>
+                <UTooltip text="Use theme text">
+                    <UButton
+                        color="neutral" variant="ghost" size="sm" square icon="i-lucide-rotate-ccw" aria-label="Use theme text"
+                        @click="updateBlock('Restored the theme text.', block => { if (block.kind === 'heading' || block.kind === 'text') delete block.text; })"
+                    />
+                </UTooltip>
+            </template>
+            <template v-else-if="selectedBlock.kind === 'artwork'">
+                <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-upload" :disabled="uploading || !state?.canUploadArtwork" @click="chooseMedia({ blockId: selected })">Replace</UButton>
+                <UPopover :content="toolMenu">
+                    <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-text" trailing-icon="i-lucide-chevron-down">Alt text</UButton>
+                    <template #content>
+                        <label class="home-menu home-field">
+                            <span>Description for screen readers</span>
+                            <UInput :model-value="selectedBlock.alt" maxlength="250" placeholder="What the image shows" @change="updateBlock('Updated alternative text.', block => { if (block.kind === 'artwork') block.alt = fieldValue($event); })" />
+                        </label>
+                    </template>
+                </UPopover>
+                <UTooltip text="Use theme art">
+                    <UButton
+                        color="neutral" variant="ghost" size="sm" square icon="i-lucide-rotate-ccw" aria-label="Use theme art"
+                        @click="updateBlock('Restored theme artwork.', block => { if (block.kind === 'artwork') { delete block.image; delete block.alt; } })"
+                    />
+                </UTooltip>
+                <UTooltip text="Hide image">
+                    <UButton color="neutral" variant="ghost" size="sm" square icon="i-lucide-eye-off" aria-label="Hide image" @click="updateBlock('Hid artwork.', block => { if (block.kind === 'artwork') block.image = null; })" />
+                </UTooltip>
+            </template>
+            <template v-else-if="selectedBlock.kind === 'widget'">
+                <UPopover v-if="selectedWidget?.settings?.length" :content="toolMenu">
+                    <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-settings-2" trailing-icon="i-lucide-chevron-down">Settings</UButton>
+                    <template #content><div class="home-menu"><ReuseWidgetSettings /></div></template>
+                </UPopover>
+                <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-repeat-2" @click="replaceWidget">Replace</UButton>
+            </template>
+            <span class="home-tools-divider" aria-hidden="true" />
+            <UTooltip text="Duplicate">
+                <UButton color="neutral" variant="ghost" size="sm" square icon="i-lucide-copy" aria-label="Duplicate" :disabled="blockCount >= maxBlocks" @click="duplicateBlock" />
+            </UTooltip>
+            <UTooltip text="Remove">
+                <UButton color="error" variant="ghost" size="sm" square icon="i-lucide-trash-2" aria-label="Remove" @click="removeBlock" />
+            </UTooltip>
+        </div>
+
+        <!-- Phones: the settings sheet for the selected block, row or backdrop. -->
         <ResponsiveSettingsSurface
             v-if="isMobile" :open="!!panel && !preview" mobile :title="sheetLabel" description="Change the selected part of the start screen."
             @update:open="value => { if (!value) clearSelection(); }"
         >
             <template #content>
-                <div class="home-sheet home-sheet--mobile"><ReuseSheet /></div>
+                <div class="home-sheet"><ReuseSheet /></div>
             </template>
         </ResponsiveSettingsSurface>
 
@@ -1296,15 +1526,12 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
 .home-edit {
     /* Pills and round badges follow the theme's corner scale, so square themes stay square. */
     --home-round: calc(var(--md-border-radius, 10px) * 3);
+    position: relative;
     width: 100%;
     /* Room for the rows' dashed edges, which bleed 20px past the blocks. */
     padding: 52px 20px 0;
-    transition: padding-right var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, ease);
 }
 .home-edit--preview { display: contents; }
-/* The desktop settings panel floats at the pane's right edge. Move the canvas
-   out from under it, without squeezing the canvas below a usable width. */
-.home-edit--sheet { padding-right: clamp(20px, 100% - 480px, 344px); }
 /* While editing, the canvas is a plain grid inside that placement. */
 .home-edit :deep(.chat-empty-state.workspace-chat-home--editing[data-layout]) {
     flex: none;
@@ -1477,7 +1704,11 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
     flex: none;
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 8px;    transition: opacity 0.15s ease, visibility 0.15s;
+}
+.home-row-chrome.is-covered {
+    opacity: 0;
+    visibility: hidden;
 }
 .home-row-name {
     font-size: 12px;
@@ -1909,31 +2140,72 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
 .home-empty p { max-width: 26rem; font-size: 14px; color: var(--md-on-surface-variant); margin-bottom: 6px; }
 
 /* Settings sheet */
-.home-sheet.home-sheet--mobile {
-    position: static;
-    flex: 1 1 auto;
-    min-height: 0;
-    width: auto;
-    max-height: none;
-    border: 0;
-    border-radius: 0;
-    box-shadow: none;
-}
+/* Phone settings sheet */
 .home-sheet {
-    position: fixed;
-    z-index: 5;
-    top: 64px;
-    right: 12px;
     display: flex;
+    flex: 1 1 auto;
     flex-direction: column;
-    width: min(320px, calc(100% - 24px));
-    max-height: min(640px, calc(100% - var(--workspace-home-bottom) - 114px - env(safe-area-inset-bottom)));
-    border: var(--md-border-width, 1px) solid var(--md-border-color, var(--md-outline-variant));
-    border-radius: var(--md-border-radius-large, 16px);
-    background: var(--md-surface);
-    box-shadow: var(--app-elevation-medium, 0 12px 36px rgb(0 0 0 / 0.16));
-    overflow: hidden;
+    min-height: 0;
 }
+/* Desktop block toolbar and its small menus */
+.home-tools {
+    position: absolute;
+    z-index: 3;
+    /* Its size must not depend on where it last sat, or placement measures a wrapped bar. */
+    width: max-content;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 4px;
+    border: var(--md-border-width, 1px) solid var(--md-border-color, var(--md-outline-variant));
+    border-radius: var(--home-round);
+    background: var(--md-surface);
+    box-shadow: var(--app-elevation-medium, 0 8px 28px rgb(0 0 0 / 0.12));
+    white-space: nowrap;
+}
+.home-tools :deep(button) { border-radius: var(--home-round); }
+.home-tools-divider {
+    width: 1px;
+    height: 18px;
+    margin-inline: 3px;
+    background: var(--md-outline-variant);
+}
+.home-menu {
+    display: grid;
+    gap: 4px;
+    width: 300px;
+    max-height: var(--reka-popover-content-available-height, 70vh);
+    overflow: auto;
+    padding: 4px 14px 12px;
+}
+.home-menu.home-field { padding-top: 12px; }
+.home-menu--icons { width: auto; padding-top: 12px; }
+.home-menu :deep(button) { white-space: nowrap; }
+.home-icons { display: grid; gap: 10px; }
+.home-icon-grid {
+    display: grid;
+    grid-template-columns: repeat(8, 32px);
+    gap: 4px;
+    max-height: 196px;
+    overflow: auto;
+}
+.home-icon-option {
+    display: grid;
+    place-items: center;
+    height: 32px;
+    border-radius: var(--md-border-radius-small, 8px);
+    color: var(--md-on-surface);
+    transition: background var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease);
+}
+.home-icon-option:hover { background: var(--md-surface-container-high, var(--md-surface-variant)); }
+.home-icon-option[aria-pressed='true'] {
+    background: color-mix(in srgb, var(--md-primary) 14%, transparent);
+    color: var(--md-primary);
+    box-shadow: inset 0 0 0 1.5px var(--md-primary);
+}
+.home-icon-option :deep(svg) { width: 18px; height: 18px; }
+.home-icon-option:focus-visible { outline: var(--app-focus-ring-width, 2px) solid var(--md-focus-ring, var(--md-primary)); outline-offset: 1px; }
+.home-icons-empty { padding: 12px 4px; font-size: 13px; color: var(--md-on-surface-variant); }
 .home-sheet-header {
     display: flex;
     align-items: center;
@@ -1990,12 +2262,8 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
     font-size: 14px;
 }
 .home-select:focus-visible { outline: var(--app-focus-ring-width, 2px) solid var(--md-focus-ring, var(--md-primary)); outline-offset: 1px; }
-.home-sheet-enter-active,
-.home-sheet-leave-active { transition: opacity 160ms var(--app-motion-easing-standard, ease), translate 160ms var(--app-motion-easing-standard, ease); }
-.home-sheet-enter-from,
-.home-sheet-leave-to { opacity: 0; translate: 12px 0; }
 
-/* Narrow panes: compact bar and a bottom sheet. */
+/* Narrow panes: compact bar. */
 @container chat-pane (width < 760px) {
     /* Visually hidden; the label still names the control. */
     .home-label {
@@ -2007,16 +2275,6 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
         white-space: nowrap;
     }
     .home-seg button { padding-inline: 9px; }
-    .home-sheet {
-        top: auto;
-        left: 8px;
-        right: 8px;
-        bottom: calc(var(--workspace-home-bottom) + env(safe-area-inset-bottom) + 46px);
-        width: auto;
-        max-height: 62%;
-    }
-    .home-sheet-enter-from,
-    .home-sheet-leave-to { translate: 0 16px; }
 }
 @container chat-pane (width < 560px) {
     .home-edit { padding-inline: 0; }
@@ -2031,9 +2289,4 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
     .home-edit-divider { margin-inline: 2px; }
     .home-edit-bar :deep(.home-bar-icon) { width: 36px; min-width: 36px; padding-inline: 0 !important; justify-content: center; }
 }
-@media (prefers-reduced-motion: reduce) {
-    .home-sheet-enter-active,
-    .home-sheet-leave-active { transition: none; }
-}
-
 </style>

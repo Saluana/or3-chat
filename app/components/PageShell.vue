@@ -495,7 +495,8 @@ import { useWorkspaceTabs } from '~/composables/core/useWorkspaceTabs';
 import { getWorkspaceTabsStorageKey } from '~/composables/core/useWorkspaceTabPersistence';
 import { useEmptyChatActions } from '~/composables/chat/useEmptyChatActions';
 import { useProjectSidebar } from '~/composables/sidebar/useProjectSidebar';
-import type { EmptyChatActionId } from '~/theme/_shared/chat-empty-state';
+import { EMPTY_CHAT_COMMAND_IDS, type EmptyChatActionId } from '~/theme/_shared/chat-empty-state';
+import { getPaletteCommand } from '~/core/search/command-palette/registry';
 import { useLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
 import type { WorkspaceHomeSettings } from '~~/shared/workspace-chat-home/settings';
@@ -2146,7 +2147,11 @@ const emptyAvailable = computed<readonly EmptyChatActionId[]>(() => {
     const showCreation = runtimeConfig.public.ssrAuthEnabled !== true
         || emptySession.value?.session?.authenticated !== true
         || role === 'owner' || role === 'editor';
-    return showCreation ? ['start-chat', 'start-project', ...(documentsEnabled.value ? ['create-document' as const] : [])] : ['start-chat'];
+    const creation: EmptyChatActionId[] = showCreation
+        ? ['start-chat', 'start-project', ...(documentsEnabled.value ? ['create-document' as const] : [])]
+        : ['start-chat'];
+    // Command shortcuts follow the command palette, which hides commands that are switched off.
+    return [...creation, ...EMPTY_CHAT_COMMAND_IDS.filter(id => getPaletteCommand(id))];
 });
 const { openProjectSidebar: openEmptyProject } = useProjectSidebar();
 const emptyProjectIcon = useIcon('sidebar.folder');

@@ -94,7 +94,7 @@ export function useSessionContext(
     const applyWorkspaceHome: SessionContextState['applyWorkspaceHome'] = ({ userId, workspaceId }, settings) => {
         const current = state.value;
         if (!current?.appAccessAllowed || current.session?.user?.id !== userId
-            || current.session?.workspace?.id !== workspaceId
+            || current.session.workspace?.id !== workspaceId
             || settings.revision < (current.workspaceHome?.revision ?? 0)) return false;
         state.value = { ...current, workspaceHome: settings };
         return true;

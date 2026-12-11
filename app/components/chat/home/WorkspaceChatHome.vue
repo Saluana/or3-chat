@@ -6,7 +6,7 @@ import { useThemeOverrides } from '~/composables/useThemeResolver';
 import type { IconToken } from '~/config/icon-tokens';
 import {
     EMPTY_CHAT_ACTION_IDS,
-    resolveChatEmptyState,
+    EMPTY_CHAT_ACTIONS,
     type EmptyChatActionId,
     type ResolvedChatEmptyState,
 } from '~/theme/_shared/chat-empty-state';
@@ -30,6 +30,8 @@ const props = defineProps<{
     editing?: boolean;
     /** Blocks the parent renders itself through the `block` slot. */
     overrideBlock?: (block: WorkspaceHomeBlock) => boolean;
+    /** Shortcut whose label and description the parent edits through the `action-text` slot. */
+    editingAction?: string;
 }>();
 const emit = defineEmits<{
     action: [id: EmptyChatActionId];
@@ -39,7 +41,6 @@ const root = ref<HTMLElement | null>(null);
 const { width } = useElementSize(root, { width: 780, height: 0 });
 const catalog = useChatHomeWidgets();
 const widgetSourcesReady = useChatHomeWidgetSourcesReady();
-const defaults = resolveChatEmptyState({}, 'light')!.actions;
 const capacity = computed(() => workspaceHomeTrackCapacity(width.value || 780));
 
 function widgetAvailable(block: Extract<WorkspaceHomeBlock, { kind: 'widget' }>) {
@@ -97,7 +98,7 @@ const rows = computed(() => props.layout.rows.flatMap((row, index) => {
 
 function action(block: Extract<WorkspaceHomeBlock, { kind: 'action' }>) {
     const inherited = props.appearance?.actions.find(item => item.id === block.actionId)
-        ?? defaults.find(item => item.id === block.actionId)!;
+        ?? EMPTY_CHAT_ACTIONS.find(item => item.id === block.actionId)!;
     return {
         label: block.label ?? inherited.label,
         description: block.description ?? inherited.description,
@@ -106,7 +107,7 @@ function action(block: Extract<WorkspaceHomeBlock, { kind: 'action' }>) {
 }
 const iconByAction = Object.fromEntries(EMPTY_CHAT_ACTION_IDS.map(id => [id, useIcon(
     () => (props.appearance?.actions.find(item => item.id === id)?.icon
-        ?? defaults.find(item => item.id === id)!.icon) as IconToken,
+        ?? EMPTY_CHAT_ACTIONS.find(item => item.id === id)!.icon) as IconToken,
 )]));
 
 const rootProps = useThemeOverrides({ component: 'section', context: 'chat', identifier: 'chat.empty-state', isNuxtUI: false });
@@ -150,7 +151,7 @@ function tileWidth(span: number, columns: number) {
                 >
                     <div v-for="block in cell.blocks" :key="block.id" class="workspace-chat-home-block">
                         <slot v-if="editing && overrideBlock?.(block)" name="block" :block="block" />
-                        <div v-else class="workspace-chat-home-block-body" :inert="editing || (preview && block.kind === 'action') || undefined">
+                        <div v-else class="workspace-chat-home-block-body" :inert="editing && block.id !== editingAction || (preview && block.kind === 'action') || undefined">
                             <h1 v-if="block.kind === 'heading'" class="chat-empty-heading workspace-chat-home-heading" :data-home-custom="block.text !== undefined || undefined" :style="{ color: block.color }">
                                 {{ block.text ?? appearance?.heading }}
                             </h1>
@@ -183,16 +184,23 @@ function tileWidth(span: number, columns: number) {
                                 color="neutral" variant="outline"
                                 v-bind="actionProps[block.actionId]?.value"
                                 class="chat-empty-action workspace-chat-home-action"
+                                :as="block.id === editingAction ? 'div' : undefined"
                                 :data-empty-chat-action="block.actionId"
-                                :aria-label="action(block).label"
-                                @click="emit('action', block.actionId)"
+                                :aria-label="block.id === editingAction ? undefined : action(block).label"
+                                @click="editing || emit('action', block.actionId)"
                             >
                                 <span class="chat-empty-action-icon" aria-hidden="true">
                                     <UIcon :name="block.icon ?? iconByAction[block.actionId]?.value ?? action(block).icon" />
                                 </span>
                                 <span class="chat-empty-action-copy">
-                                    <span class="chat-empty-action-label">{{ action(block).label }}</span>
-                                    <span v-if="action(block).description" class="chat-empty-action-description">{{ action(block).description }}</span>
+                                    <template v-if="block.id === editingAction">
+                                        <span class="chat-empty-action-label"><slot name="action-text" :block="block" field="label" :text="action(block).label" /></span>
+                                        <span class="chat-empty-action-description"><slot name="action-text" :block="block" field="description" :text="action(block).description ?? ''" /></span>
+                                    </template>
+                                    <template v-else>
+                                        <span class="chat-empty-action-label">{{ action(block).label }}</span>
+                                        <span v-if="action(block).description" class="chat-empty-action-description">{{ action(block).description }}</span>
+                                    </template>
                                 </span>
                                 <UIcon :name="chevronIcon" class="chat-empty-action-chevron" aria-hidden="true" />
                             </UButton>

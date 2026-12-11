@@ -9,7 +9,6 @@
             { 'chat-container--home-editing': workspaceHomeEditorOpen },
             { 'chat-container--rebinding': paneRebinding },
         ]"
-        :style="{ '--workspace-home-bottom': effectiveInputHeight + 'px' }"
         :aria-busy="paneRebinding || undefined"
     >
         <div v-if="paneRebinding" class="chat-rebinding-status or3-loading-delay" role="status">Loading…</div>
