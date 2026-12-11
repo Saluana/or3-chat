@@ -397,27 +397,35 @@ export default defineNuxtConfig({
         },
         customCollections: customIconCollections,
         clientBundle: {
-            // Custom icons must also work in static builds without an icon API.
-            includeCustomCollections: true,
+            // Theme custom icon collections (blank-solar, glass, m3-symbols)
+            // and theme token icon sets load lazily per active theme from
+            // modules/theme-assets.ts so inactive themes never bloat startup.
+            includeCustomCollections: false,
             // Bundle literal icon names from app templates and registries so
             // menus, dialogs and pickers render their icons in the first frame
-            // instead of waiting on /api/_nuxt_icon (~22 KB gzip for ~400 icons).
+            // instead of waiting on /api/_nuxt_icon.
             scan: {
                 globInclude: ['app/**/*.{vue,ts}', 'shared/workspace-templates/schema.ts'],
-                globExclude: ['node_modules', 'dist', '**/__tests__/**', '**/*.test.ts', '**/*.spec.ts', '.*'],
-                // Lucide names render as theme icons (app/theme/_shared/lucide-aliases.ts).
-                ignoreCollections: ['lucide'],
+                globExclude: [
+                    'node_modules',
+                    'dist',
+                    '**/__tests__/**',
+                    '**/*.test.ts',
+                    '**/*.spec.ts',
+                    '.*',
+                    'app/theme/*/icons.config.ts',
+                    'app/theme/*/icon-collection.ts',
+                    'app/theme/*/theme.ts',
+                ],
+                // Lucide names render as theme icons; theme-owned icon sets
+                // load lazily with their active theme chunk.
+                ignoreCollections: ['lucide', 'blank-solar', 'glass', 'm3-symbols'],
             },
-            // The scan brings the bundle to ~205 KB uncompressed (default
-            // limit 256 KB, which fails the build). Leave room for new icons.
             sizeLimitKb: 640,
-            // Theme tokens are resolved at runtime and cannot be discovered by
-            // Nuxt Icon's source scan. Bundle the selected glyphs for static and
-            // offline use; custom collections are already included above.
-            // Every theme's icons.config.ts is discovered automatically.
+            // Keep DEFAULT_ICONS available globally as the fallback set; each
+            // theme's own icons bundle inside its lazy theme-<name> chunk.
             icons: clientBundleIconNames([
                 ...Object.values(DEFAULT_ICONS),
-                ...themeIconSources.tokenIcons,
             ], customIconCollections),
         },
     },
@@ -992,12 +1000,22 @@ export default defineNuxtConfig({
                                     // components or stylesheet/font assets into it.
                                     debugName: 'theme-assets',
                                     name: (id: string) => {
-                                        const match = id.replaceAll('\\', '/').match(
+                                        let decoded = id;
+                                        try { decoded = decodeURIComponent(id); } catch {}
+                                        const normalized = decoded.replaceAll('\\', '/');
+                                        const match = normalized.match(
                                             /\/app\/theme\/([^/]+)\/(?:theme\.ts|icons\.config\.ts|app\.config\.ts)$/,
                                         );
-                                        return match && match[1] !== '_shared'
-                                            ? `theme-${match[1]}`
-                                            : null;
+                                        if (match && match[1] !== '_shared') {
+                                            return `theme-${match[1]}`;
+                                        }
+                                        const iconBundleMatch = normalized.match(
+                                            /\/or3\/theme-icons\/([^/]+)\.mjs$/,
+                                        );
+                                        if (iconBundleMatch && iconBundleMatch[1] !== 'index' && iconBundleMatch[1] !== 'shared') {
+                                            return `theme-${iconBundleMatch[1]}`;
+                                        }
+                                        return null;
                                     },
                                     maxSize: 500_000,
                                 },

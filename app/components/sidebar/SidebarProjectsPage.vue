@@ -46,7 +46,7 @@ import {
 } from '~/utils/projects/source-intake';
 import { getFileBlob } from '~/db/files';
 import { newId, nowSec } from '~/db/util';
-import { getPaletteHostContext } from '~/composables/search/useCommandPalette';
+import { ensurePaletteHostContext } from '~/composables/search/useCommandPalette';
 import {
     useToolRegistry,
     type RegisteredTool,
@@ -780,7 +780,8 @@ async function createInExplorer(kind: 'chat' | 'document', folder: ExplorerFolde
         if (!entry) return;
         origin.assertCurrent();
         await placeCreatedItem(origin, projectId, { kind: 'document', item_id: entry.id }, folder);
-        const result = await getPaletteHostContext()?.openDocument(entry.id, 'active');
+        const host = await projectNavigationHost();
+        const result = await host?.openDocument(entry.id, 'active');
         if (result && !result.ok) throw new Error(result.error.message);
     });
 }
@@ -811,14 +812,22 @@ async function newChat(folder?: ExplorerFolderRow) {
     if (folder) await placeCreatedItem(captured, projectId, { kind: 'chat', item_id: thread.id }, folder);
     await openChat(thread.id);
 }
+async function projectNavigationHost() {
+    const origin = requireScope();
+    const host = await ensurePaletteHostContext();
+    origin.assertCurrent();
+    return host;
+}
 async function openChat(threadId: string) {
-    const result = await getPaletteHostContext()?.openChat(threadId, 'active');
+    const host = await projectNavigationHost();
+    const result = await host?.openChat(threadId, 'active');
     if (result && !result.ok) throw new Error(result.error.message);
 }
 async function openActivity(item: UnifiedSidebarItem) {
     requireScope().assertCurrent();
     if (item.type === 'thread') return openChat(item.id);
-    const result = await getPaletteHostContext()?.openDocument(
+    const host = await projectNavigationHost();
+    const result = await host?.openDocument(
         item.id,
         'active',
     );
@@ -921,7 +930,8 @@ async function showRevision(
     const revision = source.value.revisions.find((r) => r.id === revisionId)!;
     previewLocations.value = revision.locations;
     if (source.value.kind === 'document') {
-        const result = await getPaletteHostContext()?.openDocument(
+        const host = await projectNavigationHost();
+        const result = await host?.openDocument(
             source.value.item_id,
             'active',
         );

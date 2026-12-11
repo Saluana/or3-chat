@@ -893,6 +893,27 @@ describe('ChatInputDropper', () => {
         }
     });
 
+    it('clears the outgoing fallback text when the destination tab has no draft', async () => {
+        const previous = process.client; process.client = true;
+        const gate = deferred<void>();
+        editorExtensionsAction.apply = () => gate.promise;
+        const wrapper = mount(ChatInputDropper, { props: { loading: false, tabId: 'outgoing' },
+            global: { mocks: { $theme: createThemeMock() } } });
+        try {
+            const drafts = useWorkspaceTabDrafts();
+            await vi.waitFor(() => expect(drafts.isLoaded('outgoing')).toBe(true));
+            const input = wrapper.get('[contenteditable="true"]');
+            input.element.textContent = 'Outgoing draft';
+            await input.trigger('input');
+            await wrapper.setProps({ tabId: 'empty-destination' });
+            await vi.waitFor(() => expect(drafts.isLoaded('empty-destination')).toBe(true));
+            gate.resolve();
+            await vi.waitFor(() => expect(wrapper.getComponent(EditorContent).props('editor')!.getText()).toBe(''));
+        } finally {
+            gate.resolve(); wrapper.unmount(); await clearDraftFixtures(); process.client = previous;
+        }
+    });
+
     it('retains editor JSON when a tab prop restores text before the held editor is constructed', async () => {
         const previous = process.client; process.client = true;
         const workspace = `draft-early-tab-restore-${crypto.randomUUID()}`;

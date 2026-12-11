@@ -228,12 +228,12 @@ function forwardResize(payload: ResizePayload) {
     scrollbar-color: var(--cds-border-strong-01) transparent;
 }
 
-:deep(.carbon-chat-dropper:has(.chat-input-attachments) .chat-input-editor-container) {
+:deep(.carbon-chat-dropper.chat-input-main--has-attachments .chat-input-editor-container) {
     max-height: var(--chat-input-mobile-max-height, min(10rem, 20cqh)) !important;
 }
 
 @container chat-pane (height <= 500px) {
-    :deep(.carbon-chat-dropper:has(.chat-input-attachments) .chat-input-editor-container) {
+    :deep(.carbon-chat-dropper.chat-input-main--has-attachments .chat-input-editor-container) {
         max-height: var(--chat-input-mobile-max-height, 12cqh) !important;
     }
 }
@@ -573,7 +573,7 @@ function forwardResize(payload: ResizePayload) {
     }
 }
 
-:deep(.carbon-chat-dropper:has(.chat-input-compatibility-btn) .chat-input-editor-container) {
+:deep(.carbon-chat-dropper.chat-input-main--has-compat .chat-input-editor-container) {
     padding-right: 6rem !important;
 }
 
@@ -616,7 +616,7 @@ function forwardResize(payload: ResizePayload) {
     }
 }
 /* The labeled selection action occupies more space than the send arrow. */
-:deep(.carbon-chat-dropper:not(.chat-input-main--multiline):has(.passage-quote-button) .chat-input-editor-container) {
+:deep(.carbon-chat-dropper.chat-input-main--has-quote:not(.chat-input-main--multiline) .chat-input-editor-container) {
     padding-inline-end: 6rem !important;
 }
 </style>

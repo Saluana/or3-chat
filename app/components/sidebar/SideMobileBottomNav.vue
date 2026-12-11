@@ -135,7 +135,7 @@
             :transition="false"
             :overlay="false"
             :ui="{ content: 'more-sheet-dialog bg-transparent! border-0! ring-0! p-0! divide-y-0! z-[80]!' }"
-            @update:open="(open) => (open ? (moreOpen = true) : closeMore())"
+            @update:open="(open: boolean) => (open ? (moreOpen = true) : closeMore())"
         >
             <template #content>
                 <!-- The modal's own transition is off: the sheet slides itself

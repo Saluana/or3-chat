@@ -62,13 +62,13 @@ describe('useChatInputBridge', () => {
         expect(newFocus).not.toHaveBeenCalled();
     });
 
-    it('inserts a reference through the composer without replacing its draft or sending', () => {
+    it('inserts a reference through the composer without replacing its draft or sending', async () => {
         const setText = vi.fn();
         const triggerSend = vi.fn();
-        const insertReference = vi.fn(() => true);
+        const insertReference = vi.fn(async () => true);
         registerPaneInput('pane-1', { setText, triggerSend, focus: vi.fn(), insertReference });
         const reference = { id: 'catalog-id', source: 'file' as const, label: 'Saved file' };
-        expect(programmaticInsertReference('pane-1', reference)).toEqual({ status: 'ready' });
+        expect(await programmaticInsertReference('pane-1', reference)).toEqual({ status: 'ready' });
         expect(insertReference).toHaveBeenCalledWith(reference);
         expect(setText).not.toHaveBeenCalled();
         expect(triggerSend).not.toHaveBeenCalled();

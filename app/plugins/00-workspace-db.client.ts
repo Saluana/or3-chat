@@ -3,10 +3,8 @@ import { liveQuery } from 'dexie';
 import { getDb, setActiveWorkspaceDb } from '~/db/client';
 import { clearClientWorkspaceSession, useSessionContext } from '~/composables/auth/useSessionContext';
 import { confirmClientSignedOut } from '~/composables/auth/confirmClientSignedOut';
-import { useWorkspaceManager } from '~/composables/workspace/useWorkspaceManager';
 import { clearPersistedUserApiKey } from '~/core/auth/useUserApiKey';
 import { stopWorkspacePluginsAndAwait } from '~/composables/plugins/workspace-plugin-coordinator';
-import { abortBackgroundClientToolDispatchesForWorkspace } from '~/utils/chat/useAi-internal/backgroundJobs';
 import {
     bindOfflineWorkspaceDb,
     invalidateOfflineWorkspace,
@@ -51,12 +49,14 @@ export default defineNuxtPlugin(async () => {
     enterOfflineWorkspace();
     // A failed session check is not evidence that local data needs cleanup.
     const [validated, { cleanupCursorManager }, { cleanupHookBridge }, { cleanupSubscriptionManager },
-        { logoutCleanup, clearDevicePluginSecrets, cleanupConfirmedLogout }] = await Promise.all([
+        { logoutCleanup, clearDevicePluginSecrets, cleanupConfirmedLogout },
+        { useWorkspaceManager }] = await Promise.all([
         refresh({ dedupe: 'defer' }).catch(() => { enterOfflineWorkspace(); return undefined; }),
         import('~/core/sync/cursor-manager'),
         import('~/core/sync/hook-bridge'),
         import('~/core/sync/subscription-manager'),
         import('~/utils/logout-cleanup'),
+        import('~/composables/workspace/useWorkspaceManager'),
     ]);
     const initialSession = data.value?.session;
     if (
@@ -154,11 +154,14 @@ export default defineNuxtPlugin(async () => {
         async (newWorkspaceId, oldWorkspaceId) => {
             // Clean up resources from old workspace
             if (oldWorkspaceId) {
-                abortBackgroundClientToolDispatchesForWorkspace(oldWorkspaceId);
                 const dbName = `or3-db-${oldWorkspaceId}`;
                 cleanupCursorManager(dbName);
                 cleanupHookBridge(dbName);
                 cleanupSubscriptionManager(`${oldWorkspaceId}:default`);
+                const { abortBackgroundClientToolDispatchesForWorkspace } = await import(
+                    '~/utils/chat/useAi-internal/backgroundJobs'
+                );
+                abortBackgroundClientToolDispatchesForWorkspace(oldWorkspaceId);
             }
         }
     );

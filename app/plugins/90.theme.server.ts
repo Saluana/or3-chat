@@ -190,15 +190,6 @@ export default defineNuxtPlugin(async (nuxtApp) => {
                 : { ...CORE_APP_COMPONENT_DEFAULTS };
     };
 
-    // Ensure the default theme is available for initial SSR render
-    try {
-        await ensureThemeLoaded(DEFAULT_THEME);
-    } catch (error) {
-        if (import.meta.dev) {
-            console.warn('[theme] Failed to load default theme on SSR.', error);
-        }
-    }
-
     const requestedTheme = readCookie(
         nuxtApp.ssrContext?.event.node.req.headers.cookie,
         ACTIVE_THEME_COOKIE
@@ -221,23 +212,37 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         previousDefault !== DEFAULT_THEME &&
         cookieTheme === previousDefault;
 
-    if (!shouldMigrateDefault && cookieTheme && cookieTheme !== DEFAULT_THEME) {
+    const initialTheme = !shouldMigrateDefault && cookieTheme ? cookieTheme : DEFAULT_THEME;
+    if (initialTheme !== DEFAULT_THEME) {
         try {
-            const available = await ensureThemeLoaded(cookieTheme);
-
+            const available = await ensureThemeLoaded(initialTheme);
             if (available) {
-                activeTheme.value = cookieTheme;
-            } else if (import.meta.dev) {
-                console.warn(
-                    `[theme] Cookie theme "${cookieTheme}" unavailable on SSR. Using "${DEFAULT_THEME}".`
-                );
+                activeTheme.value = initialTheme;
+            } else {
+                if (import.meta.dev) {
+                    console.warn(
+                        `[theme] Cookie theme "${initialTheme}" unavailable on SSR. Using "${DEFAULT_THEME}".`
+                    );
+                }
+                await ensureThemeLoaded(DEFAULT_THEME);
             }
         } catch (error) {
             if (import.meta.dev) {
                 console.warn(
-                    `[theme] Failed to initialize cookie theme "${cookieTheme}" on SSR. Using "${DEFAULT_THEME}".`,
+                    `[theme] Failed to initialize cookie theme "${initialTheme}" on SSR. Using "${DEFAULT_THEME}".`,
                     error
                 );
+            }
+            try {
+                await ensureThemeLoaded(DEFAULT_THEME);
+            } catch {}
+        }
+    } else {
+        try {
+            await ensureThemeLoaded(DEFAULT_THEME);
+        } catch (error) {
+            if (import.meta.dev) {
+                console.warn('[theme] Failed to load default theme on SSR.', error);
             }
         }
     }

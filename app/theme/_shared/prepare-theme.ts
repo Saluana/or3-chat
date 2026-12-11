@@ -15,27 +15,28 @@ export interface PreparedThemeEntry {
 export async function prepareThemeEntry(
     manifestEntry: ThemeManifestEntry
 ): Promise<PreparedThemeEntry> {
-    const themeModule = await manifestEntry.loader() as Partial<Awaited<ReturnType<ThemeManifestEntry['loader']>>> | null | undefined;
+    const [themeModule, iconModule, appConfig] = await Promise.all([
+        manifestEntry.loader() as Promise<Partial<Awaited<ReturnType<ThemeManifestEntry['loader']>>> | null | undefined>,
+        manifestEntry.iconsLoader
+            ? manifestEntry.iconsLoader().catch((error) => {
+                  if (import.meta.dev) {
+                      console.warn(
+                          `[theme] Failed to load icons for theme "${manifestEntry.name}":`,
+                          error
+                      );
+                  }
+                  return null;
+              }) as Promise<Partial<Awaited<ReturnType<NonNullable<ThemeManifestEntry['iconsLoader']>>>> | null | undefined>
+            : Promise.resolve(null),
+        loadThemeAppConfig(manifestEntry),
+    ]);
     const definition = themeModule?.default;
     if (!definition) {
         throw new Error(`Theme "${manifestEntry.name}" has no default export.`);
     }
 
     updateManifestEntry(manifestEntry, definition);
-    let icons = definition.icons;
-    if (!icons && manifestEntry.iconsLoader) {
-        try {
-            const iconModule = await manifestEntry.iconsLoader() as Partial<Awaited<ReturnType<NonNullable<ThemeManifestEntry['iconsLoader']>>>> | null | undefined;
-            icons = iconModule?.default;
-        } catch (error) {
-            if (import.meta.dev) {
-                console.warn(
-                    `[theme] Failed to load icons for theme "${manifestEntry.name}":`,
-                    error
-                );
-            }
-        }
-    }
+    const icons = definition.icons ?? iconModule?.default;
 
     return {
         compiledTheme: compileThemeDefinition(definition, {
@@ -44,6 +45,6 @@ export async function prepareThemeEntry(
             hasStyleSelectors: manifestEntry.hasCssSelectorStyles,
             icons,
         }),
-        appConfig: (await loadThemeAppConfig(manifestEntry)) ?? null,
+        appConfig: appConfig ?? null,
     };
 }

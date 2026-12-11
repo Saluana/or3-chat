@@ -13,6 +13,7 @@ import {
     type ComputedRef,
     type Ref,
 } from 'vue';
+import { ensureDeferredBootGroup } from '~/utils/deferred-boot';
 import { getWorkspaceGeneration } from '~/db/client';
 import { executePaletteAction } from '~/core/search/command-palette/action-executor';
 import type {
@@ -138,6 +139,13 @@ export function setPaletteHostContext(
 }
 
 export function getPaletteHostContext(): PaletteHostContext | null {
+    return hostContext;
+}
+
+export async function ensurePaletteHostContext(): Promise<PaletteHostContext | null> {
+    if (!hostContext) {
+        await ensureDeferredBootGroup('palette');
+    }
     return hostContext;
 }
 

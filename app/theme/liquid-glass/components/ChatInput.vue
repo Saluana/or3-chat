@@ -98,12 +98,12 @@ defineOptions({ inheritAttrs: false });
     scrollbar-color: color-mix(in srgb, var(--md-outline) 25%, transparent) transparent;
 }
 
-:deep(.liquid-glass2-chat-dropper:has(.chat-input-attachments) .chat-input-editor-container) {
+:deep(.liquid-glass2-chat-dropper.chat-input-main--has-attachments .chat-input-editor-container) {
     max-height: var(--chat-input-mobile-max-height, min(10rem, 20cqh)) !important;
 }
 
 @container chat-pane (height <= 500px) {
-    :deep(.liquid-glass2-chat-dropper:has(.chat-input-attachments) .chat-input-editor-container) {
+    :deep(.liquid-glass2-chat-dropper.chat-input-main--has-attachments .chat-input-editor-container) {
         max-height: var(--chat-input-mobile-max-height, 12cqh) !important;
     }
 }
@@ -357,7 +357,7 @@ defineOptions({ inheritAttrs: false });
     }
 }
 
-:deep(.liquid-glass2-chat-dropper:has(.chat-input-compatibility-btn) .chat-input-editor-container) {
+:deep(.liquid-glass2-chat-dropper.chat-input-main--has-compat .chat-input-editor-container) {
     padding-right: 6rem !important;
 }
 
@@ -400,7 +400,7 @@ defineOptions({ inheritAttrs: false });
     }
 }
 /* The labeled selection action occupies more space than the send arrow. */
-:deep(.liquid-glass2-chat-dropper:not(.chat-input-main--multiline):has(.passage-quote-button) .chat-input-editor-container) {
+:deep(.liquid-glass2-chat-dropper.chat-input-main--has-quote:not(.chat-input-main--multiline) .chat-input-editor-container) {
     padding-inline-end: 6rem !important;
 }
 </style>

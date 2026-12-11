@@ -142,8 +142,9 @@ async function updateProposal() {
         if (!api || index < 0) throw new Error('Return to the originating chat and retry.');
         const pane = api.panes.value[index]!;
         api.setActive(index);
-        const result = programmaticInsertReference(pane.id, { id: latest.source.id, source: 'document', label: latest.source.title },
+        const result = await programmaticInsertReference(pane.id, { id: latest.source.id, source: 'document', label: latest.source.title },
             'Read the latest version of this document and prepare a new proposal for the requested changes. Do not apply it.');
+        origin.assertCurrent();
         if (result.status !== 'ready') throw new Error('Enable document mentions in this chat and retry.');
         requestPrepared.value = true;
         open.value = false;

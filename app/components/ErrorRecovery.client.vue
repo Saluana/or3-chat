@@ -1,5 +1,5 @@
 <template>
-    <AppModal :open="Boolean(databaseRecovery)" title="Workspace storage upgrade" :dismissible="false">
+    <AppModal v-if="databaseRecovery" :open="Boolean(databaseRecovery)" title="Workspace storage upgrade" :dismissible="false">
         <div role="status" aria-live="polite" aria-atomic="true" class="space-y-4">
             <p v-if="databaseRecovery?.phase === 'upgrading'">
                 Updating local data. Keep this tab open until your workspace is ready.
@@ -17,11 +17,12 @@
         </template>
     </AppModal>
     <OpenRouterKeyModal v-if="keyActivated" v-model:open="keyOpen" />
-    <AppModal v-model:open="signInOpen" title="Sign in to OR3">
+    <AppModal v-if="signInActivated" v-model:open="signInOpen" title="Sign in to OR3">
         <p class="mb-4">Use your OR3 account to continue.</p>
         <component :is="authComponent" v-if="authComponent" />
     </AppModal>
     <AppModal
+        v-if="detailsActivated"
         :open="Boolean(details)"
         @after:leave="finishRecovery"
         title="Error details"
@@ -55,7 +56,7 @@
     </AppModal>
 </template>
 <script setup lang="ts">
-import { computed, nextTick, ref, onMounted, onUnmounted } from 'vue';
+import { computed, defineAsyncComponent, nextTick, ref, watch, onMounted, onUnmounted } from 'vue';
 import { databaseRecovery } from '~/db/client';
 import { useRuntimeConfig, navigateTo, useRoute } from '#imports';
 import { setErrorRecoveryApi, type ErrorToastDetails } from '~/utils/errors';
@@ -64,9 +65,9 @@ import {
     presentError,
     type RecoveryAction,
 } from '~~/shared/errors';
-import AppModal from '~/components/ui/AppModal.vue';
-import OpenRouterKeyModal from '~/components/chat/OpenRouterKeyModal.vue';
-import ChatDiagnosticReport from '~/components/ChatDiagnosticReport.client.vue';
+const AppModal = defineAsyncComponent(() => import('~/components/ui/AppModal.vue'));
+const OpenRouterKeyModal = defineAsyncComponent(() => import('~/components/chat/OpenRouterKeyModal.vue'));
+const ChatDiagnosticReport = defineAsyncComponent(() => import('~/components/ChatDiagnosticReport.client.vue'));
 
 const retryingDatabase = ref(false);
 async function retryDatabase() {
@@ -83,7 +84,11 @@ const route = useRoute();
 const keyOpen = ref(false);
 const keyActivated = ref(false);
 const signInOpen = ref(false);
+const signInActivated = ref(false);
+watch(signInOpen, (open) => { if (open) signInActivated.value = true; });
 const details = ref<ErrorToastDetails | null>(null);
+const detailsActivated = ref(false);
+watch(details, (val) => { if (val) detailsActivated.value = true; });
 const diagnosticsEnabled = import.meta.dev || config.public.errorDiagnosticsEnabled === true;
 const showDiagnostics = computed(() => diagnosticsEnabled && Boolean(details.value?.diagnostics));
 const diagnosticText = computed(() => {

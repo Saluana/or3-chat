@@ -60,8 +60,8 @@
             @sidebar-footer-action="handleSidebarFooterAction"
         />
         <!-- Mobile-only bottom navigation bar (replaces the icon rail) -->
-        <SidebarSideMobileBottomNav
-            v-if="isMobile"
+        <SideMobileBottomNavAsync
+            v-if="isMobile && mobileNavActivated"
             @new-chat="onNewChat"
             @new-document="createDocument"
             @new-project="openCreateProject"
@@ -142,6 +142,7 @@ import { policyNumber } from '~~/shared/config/operator-policy';
 import { useLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
 import { useSignInGate } from '~/composables/auth/useSignInGate';
 import {
+    inject,
     onMounted,
     onUnmounted,
     ref,
@@ -150,6 +151,7 @@ import {
     computed,
     nextTick,
     defineAsyncComponent,
+    type Ref,
 } from 'vue';
 import { useHooks } from '~/core/hooks/useHooks';
 import { liveQuery } from 'dexie';
@@ -189,8 +191,10 @@ import { relatedChatsNotice } from '~/utils/projects/related-chats';
 import { createSidebarModalProps } from '~/components/sidebar/modalProps';
 import type { ThreadItem, DocumentItem } from '~/types/sidebar';
 import { getOpenDocumentIds, getOpenThreadIds } from '~/utils/multiPaneHelpers';
+import SidebarEntityModals from './SidebarEntityModals.vue';
 const SidebarAddToProjectModal = defineAsyncComponent(() => import('./SidebarAddToProjectModal.vue'));
 const SidebarCreateProjectModal = defineAsyncComponent(() => import('./SidebarCreateProjectModal.vue'));
+const SideMobileBottomNavAsync = defineAsyncComponent(() => import('./SideMobileBottomNav.vue'));
 import {
     isDocumentPost,
     type SidebarRenamePayload,
@@ -430,9 +434,17 @@ watch(() => Boolean(sidebarQuery.value.trim()), () => {
     if (workspaceQueriesMounted) bindSearchQueries();
 }, { flush: 'sync' });
 
-onMounted(async () => {
-    await nextTick();
-    if (sidebarDisposed) return;
+const sidebarOpen = inject<Ref<boolean> | null>('or3:sidebar-open', null);
+const mobileNavActivated = ref(false);
+let mobileQueryWarmTimer: ReturnType<typeof setTimeout> | undefined;
+
+function startWorkspaceQueries() {
+    mobileNavActivated.value = true;
+    if (workspaceQueriesMounted || sidebarDisposed) return;
+    if (mobileQueryWarmTimer !== undefined) {
+        clearTimeout(mobileQueryWarmTimer);
+        mobileQueryWarmTimer = undefined;
+    }
     workspaceQueriesMounted = true;
     bindWorkspaceQueries();
     stopWorkspaceSubscription = subscribeActiveWorkspaceDb(() => {
@@ -440,6 +452,32 @@ onMounted(async () => {
         deleteTarget.value = null;
         bindWorkspaceQueries();
     });
+}
+
+if (sidebarOpen) {
+    watch(sidebarOpen, (open) => {
+        if (open) startWorkspaceQueries();
+    });
+}
+
+onMounted(async () => {
+    await nextTick();
+    if (sidebarDisposed) return;
+    if (isMobile.value && sidebarOpen && !sidebarOpen.value) {
+        mobileQueryWarmTimer = setTimeout(() => {
+            mobileQueryWarmTimer = undefined;
+            startWorkspaceQueries();
+        }, 700);
+        return;
+    }
+    startWorkspaceQueries();
+});
+
+onUnmounted(() => {
+    if (mobileQueryWarmTimer !== undefined) {
+        clearTimeout(mobileQueryWarmTimer);
+        mobileQueryWarmTimer = undefined;
+    }
 });
 
 // --------------- Command palette project reveal ---------------

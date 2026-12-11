@@ -585,3 +585,9 @@ export function serializeError(
 ): string {
     return JSON.stringify(publicErrorEnvelope(input, context));
 }
+
+/** Handler failures must stay non-empty and safe to persist, display and send to the model. */
+export function toolExecutionErrorMessage(error: unknown): string {
+    const message = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
+    return redactErrorText(message).trim() || 'Tool execution failed.';
+}

@@ -1,5 +1,6 @@
 <template>
     <SidebarRenameEntityModal
+        v-if="renameModalMounted"
         :modal-props="renameModalProps"
         :open="showRenameModal"
         :title="isRenamingDoc ? 'Rename document' : 'Rename chat'"
@@ -12,6 +13,7 @@
     />
 
     <SidebarRenameEntityModal
+        v-if="renameProjectModalMounted"
         :modal-props="renameProjectModalProps"
         :open="showRenameProjectModal"
         :value="renameProjectName"
@@ -24,6 +26,7 @@
     />
 
     <AppModal
+        v-if="deleteModalMounted"
         v-bind="deleteDialog?.modalProps"
         :open="deleteTarget !== null"
         :title="deleteDialog?.title ?? ''"
@@ -38,7 +41,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
 import type { SidebarDeleteTarget } from '~/core/sidebar/sidebar-types';
 import { createSidebarModalProps } from './modalProps';
 import AppModal from '~/components/ui/AppModal.vue';
@@ -59,6 +62,13 @@ const props = defineProps<{
     deleteTarget: SidebarDeleteTarget | null;
     documentTrashEnabled: boolean;
 }>();
+
+const renameModalMounted = ref(props.showRenameModal);
+const renameProjectModalMounted = ref(props.showRenameProjectModal);
+const deleteModalMounted = ref(props.deleteTarget !== null);
+watch(() => props.showRenameModal, (open) => { if (open) renameModalMounted.value = true; });
+watch(() => props.showRenameProjectModal, (open) => { if (open) renameProjectModalMounted.value = true; });
+watch(() => props.deleteTarget, (target) => { if (target !== null) deleteModalMounted.value = true; });
 
 const base = { ui: { footer: 'justify-end' }, class: 'border-[var(--md-border-width)]' };
 const deleteModalProps = {

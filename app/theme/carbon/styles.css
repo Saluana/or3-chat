@@ -407,14 +407,14 @@ html[data-theme="carbon"] :is(.dashboard-main, .dashboard-page-frame .section-ca
 
     /* A footer made only of buttons is Carbon's: 64px, full bleed, equal
        shares, secondary actions filled gray and the primary one last. */
-    html[data-theme='carbon'] .cds--modal-footer:not(:has(> :not(button))) {
+    html[data-theme='carbon'] .cds--modal-footer.app-modal-footer--buttons-only {
         flex-wrap: nowrap;
         justify-content: flex-end !important;
         gap: 0 !important;
         padding: 0 0 var(--dialog-safe-area-bottom, 0) !important;
     }
 
-    html[data-theme='carbon'] .cds--modal-footer:not(:has(> :not(button))) > button {
+    html[data-theme='carbon'] .cds--modal-footer.app-modal-footer--buttons-only > button {
         flex: 0 1 50%;
         align-items: flex-start !important;
         justify-content: flex-start !important;
@@ -426,7 +426,7 @@ html[data-theme="carbon"] :is(.dashboard-main, .dashboard-page-frame .section-ca
         text-align: start;
     }
 
-    html[data-theme='carbon'] .cds--modal-footer:not(:has(> :not(button))) > button:not(:last-child, :disabled, [aria-disabled='true']) {
+    html[data-theme='carbon'] .cds--modal-footer.app-modal-footer--buttons-only > button:not(:last-child, :disabled, [aria-disabled='true']) {
         border: 0 !important;
         box-shadow: inset -1px 0 0 var(--cds-button-separator) !important;
         background: var(--cds-modal-secondary-fill) !important;
@@ -4390,7 +4390,7 @@ html[data-theme='carbon'] .chat-scroll-to-bottom-backdrop {
 }
 
 /* Dashboard surfaces and the standalone image library share Carbon's square corners. */
-html[data-theme='carbon'] :is(.app-modal:has(#dashboard-shell), .image-library-page, .webhook-dialog) {
+html[data-theme='carbon'] :is(.app-modal--dashboard, .image-library-page, .webhook-dialog) {
     --md-border-radius-small: 0px;
     --md-border-radius: 0px;
     --md-border-radius-large: 0px;
@@ -4756,7 +4756,7 @@ html[data-theme='carbon'] {
  * A side nav, a flush structured list and a detail panel on the modal's layer. */
 html[data-theme='carbon'] {
     @layer components {
-        .app-modal:has(.model-catalog-shell, .system-prompts-shell) > [data-slot='header'] {
+        .app-modal--workspace:not(.app-modal--dashboard) > [data-slot='header'] {
             border-bottom: 1px solid var(--cds-border-subtle-01) !important;
         }
     }

@@ -8,7 +8,12 @@
                 ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20'
                 : 'hover:border-(--md-primary) focus-within:border-(--md-primary) dark:focus-within:border-gray-600',
             loading ? 'opacity-90 pointer-events-auto' : '',
-            { 'chat-input-main--multiline': editorMultiline },
+            {
+                'chat-input-main--multiline': editorMultiline,
+                'chat-input-main--has-attachments': uploadedImages.length > 0 || largeTextBlocks.length > 0,
+                'chat-input-main--has-compat': modelCannotReadAttachments && !streaming,
+                'chat-input-main--has-quote': showTouchQuote,
+            },
             mainContainerProps?.class || '',
         ]"
         :data-theme-target="mainContainerProps?.['data-theme-target']"
@@ -99,20 +104,34 @@
                     :data-theme-target="editorProps?.['data-theme-target']"
                     :data-theme-matches="editorProps?.['data-theme-matches']"
                 >
-                    <!-- TipTap Editor -->
-                    <EditorContent
-                        v-if="editor"
+                    <!-- TipTap Editor (lazy loaded on interaction or idle) -->
+                    <component
+                        :is="EditorContentComponent"
+                        v-if="editor && EditorContentComponent"
                         class="chat-input-editor prosemirror-host"
                         :editor="(editor as any)"
                         :data-theme-target="editorProps?.['data-theme-target']"
                         :data-theme-matches="
                             editorProps?.['data-theme-matches']
                         "
-                    ></EditorContent>
-                    <!-- Keep the same themed line box while TipTap initializes. -->
-                    <div v-else class="chat-input-editor prosemirror-host" aria-hidden="true">
-                        <div class="tiptap ProseMirror">
-                            <p class="is-editor-empty" :data-placeholder="composerPlaceholder"><br /></p>
+                    />
+                    <!-- Keep the exact same themed line box and interactive textbox while TipTap loads lazily. -->
+                    <div v-else class="chat-input-editor prosemirror-host">
+                        <div
+                            ref="fallbackEditorRef"
+                            class="tiptap ProseMirror"
+                            :role="composerMounted ? 'textbox' : undefined"
+                            :aria-label="composerMounted ? 'Message input' : undefined"
+                            :aria-multiline="composerMounted ? 'true' : undefined"
+                            :contenteditable="composerMounted && !viewOnly ? 'true' : undefined"
+                            @focus="onFallbackFocus"
+                            @blur="pendingFocusAfterInit = false"
+                            @pointerdown="onFallbackInteract"
+                            @input="onFallbackInput"
+                            @keydown="onFallbackKeydown"
+                            @paste="onFallbackPaste"
+                        >
+                            <p :class="{ 'is-editor-empty': !promptText }" :data-placeholder="composerPlaceholder"><br /></p>
                         </div>
                     </div>
                 </div>
@@ -476,7 +495,7 @@ import { acceptsAudioInput, acceptsVideoInput, acceptsImageInput, findToolCapabl
 import { modelPrices } from '~~/shared/ai/model-catalog';
 import { isModelHidden } from '~~/shared/ai/workspace-models';
 import { useWorkspaceModels } from '~/composables/chat/useWorkspaceModels';
-import { useChatConnectors } from '~/composables/connectors/useConnectors';
+import { useChatConnectorsRead } from '~/composables/connectors/connector-bridge';
 import { useChatToolPreferences } from '~/composables/chat/useChatToolPreferences';
 import { openRouterToolCapability, stripLegacyThinkingSuffix } from '~~/shared/openrouter/selection';
 import { presentError } from '~~/shared/errors';
@@ -484,7 +503,7 @@ import { claimAutomaticCompaction, CompactionError } from '~/db/compaction';
 import { useContextPreview } from '~/composables/chat/useContextPreview';
 import ResponsiveSettingsSurface from '~/components/ui/ResponsiveSettingsSurface.vue';
 import { useModelStore } from '~/composables/chat/useModelStore';
-import { useToolRegistry } from '~/utils/chat/tool-registry';
+import { useToolRegistryRead } from '~/utils/chat/tool-registry-store';
 import { hasConnectorGrant } from '~/utils/chat/tool-preferences';
 import { useOpenAiKey } from '~/core/auth/useOpenAiKey';
 import { canAdmitTurnModel, filterTurnTools, turnCredentialSource } from '~/utils/chat/turn-model';
@@ -505,16 +524,15 @@ import {
     getCurrentInstance,
     useId,
     defineAsyncComponent,
+    type Component,
 } from 'vue';
 import { isMentionSourceEnabled, useOr3Config } from '~/composables/useOr3Config';
 import { useSystemPromptsModal } from '~/composables/chat/useSystemPromptsModal';
 import { clearPanePendingPrompt, getPanePendingPrompt, setPanePendingPrompt, usePanePendingPrompt } from '~/composables/core/usePanePrompt';
 import { resolveOpenRouterKeyAvailability } from '~/core/auth/openRouterKeyAvailability';
 import { getPendingAttachmentCount, guardPendingAttachmentSend } from '~/composables/chat/pendingAttachmentGuard';
-import { Editor, EditorContent } from '@tiptap/vue-3';
-import { Extension, Node, type JSONContent } from '@tiptap/core';
-import StarterKit from '@tiptap/starter-kit';
-import { Placeholder } from '@tiptap/extensions/placeholder';
+import type { Editor } from '@tiptap/vue-3';
+import type { Extension, Node, JSONContent } from '@tiptap/core';
 import { isMobile } from '~/state/global';
 import {
     useToast,
@@ -548,7 +566,6 @@ import { FileOriginalUnavailableError } from '~/db/files-util';
 import AttachmentCompatibilityPopover from './AttachmentCompatibilityPopover.vue';
 import ChatComposerShell from '~/components/chat/ChatComposerShell.vue';
 import ChatProjectChoice from '~/components/projects/ChatProjectChoice.vue';
-import ConnectorReadRecovery from '~/components/connectors/ConnectorReadRecovery.vue';
 import ChatConnectorKeyNotice from '~/components/connectors/ChatConnectorKeyNotice.vue';
 import { useChatModelSelection } from '~/composables/chat/useChatModelSelection';
 import { SIGN_IN_PROMPT, useSignInGate } from '~/composables/auth/useSignInGate';
@@ -579,6 +596,9 @@ const online = useOnline();
 const OpenRouterKeyModal = defineAsyncComponent(
     () => import('~/components/chat/OpenRouterKeyModal.vue')
 );
+const ConnectorReadRecovery = defineAsyncComponent(
+    () => import('~/components/connectors/ConnectorReadRecovery.vue')
+);
 
 const loadChatSettings = () => import('~/components/chat/ChatSettingsPopover.vue');
 const ChatSettingsPopover = defineAsyncComponent(loadChatSettings);
@@ -586,8 +606,74 @@ function warmChatSettings() {
     void loadChatSettings().catch(() => undefined);
 }
 
-function isEditorExtension(value: unknown): value is Extension | Node {
-    if (value instanceof Extension || value instanceof Node) return true;
+type TipTapModules = {
+    Editor: typeof import('@tiptap/vue-3').Editor;
+    EditorContent: Component;
+    Extension: typeof import('@tiptap/core').Extension;
+    Node: typeof import('@tiptap/core').Node;
+    StarterKit: typeof import('@tiptap/starter-kit').default;
+    Placeholder: typeof import('@tiptap/extensions/placeholder').Placeholder;
+};
+
+let tipTapModulesPromise: Promise<TipTapModules> | null = null;
+function loadTipTapModules(): Promise<TipTapModules> {
+    return (tipTapModulesPromise ??= Promise.all([
+        import('@tiptap/vue-3'),
+        import('@tiptap/core'),
+        import('@tiptap/starter-kit'),
+        import('@tiptap/extensions/placeholder'),
+    ]).then(([vue3, core, starterKit, placeholder]) => ({
+        Editor: vue3.Editor,
+        EditorContent: vue3.EditorContent as unknown as Component,
+        Extension: core.Extension,
+        Node: core.Node,
+        StarterKit: starterKit.default,
+        Placeholder: placeholder.Placeholder,
+    })));
+}
+
+const EditorContentComponent = shallowRef<Component | null>(null);
+const fallbackEditorRef = ref<HTMLElement | null>(null);
+
+function plainTextDoc(value: string): JSONContent {
+    return { type: 'doc', content: value.split(/\r?\n/u).map(text => ({
+        type: 'paragraph', ...(text ? { content: [{ type: 'text', text }] } : {}),
+    })) };
+}
+
+function readFallbackText(el: HTMLElement): string {
+    const raw = (el.innerText ?? el.textContent ?? '').replace(/\r\n?/g, '\n');
+    if (raw === '\n') return '';
+    return raw.endsWith('\n') ? raw.slice(0, -1) : raw;
+}
+
+function syncFallbackElementText(text: string): void {
+    const el = fallbackEditorRef.value;
+    if (!el || editor.value) return;
+    if (!text) {
+        const p = el.querySelector('p');
+        if (p && el.childNodes.length === 1) {
+            p.innerHTML = '<br>';
+            p.classList.add('is-editor-empty');
+        } else {
+            el.innerHTML = '';
+            const nextP = document.createElement('p');
+            nextP.className = 'is-editor-empty';
+            nextP.dataset.placeholder = composerPlaceholder.value;
+            nextP.appendChild(document.createElement('br'));
+            el.appendChild(nextP);
+        }
+        return;
+    }
+    el.textContent = text;
+}
+
+function isEditorExtension(
+    value: unknown,
+    ExtensionCtor?: typeof import('@tiptap/core').Extension,
+    NodeCtor?: typeof import('@tiptap/core').Node
+): value is Extension | Node {
+    if ((ExtensionCtor && value instanceof ExtensionCtor) || (NodeCtor && value instanceof NodeCtor)) return true;
     if (!value || typeof value !== 'object') return false;
     const candidate = value as {
         type?: unknown;
@@ -685,13 +771,131 @@ function hasModelConnection(id: string) {
 }
 let componentDisposed = false;
 let editorBuild = 0;
+let editorInitPromise: Promise<void> | null = null;
+let idleEditorTimer: ReturnType<typeof setTimeout> | undefined;
+let idleEditorCallbackId: number | undefined;
+let typingUpgradeTimer: ReturnType<typeof setTimeout> | undefined;
+let pendingFocusAfterInit = false;
+let pendingRestoredEditorJson: Record<string, unknown> | undefined;
+
+function cancelIdleEditorInit(): void {
+    if (idleEditorTimer !== undefined) {
+        clearTimeout(idleEditorTimer);
+        idleEditorTimer = undefined;
+    }
+    if (typingUpgradeTimer !== undefined) {
+        clearTimeout(typingUpgradeTimer);
+        typingUpgradeTimer = undefined;
+    }
+    if (idleEditorCallbackId !== undefined && typeof window !== 'undefined' && typeof window.cancelIdleCallback === 'function') {
+        window.cancelIdleCallback(idleEditorCallbackId);
+        idleEditorCallbackId = undefined;
+    }
+}
+
+function ensureEditorInitialized(): Promise<void> {
+    if (!process.client || componentDisposed) return Promise.resolve();
+    if (editor.value && !editor.value.isDestroyed) return Promise.resolve();
+    cancelIdleEditorInit();
+    if (!editorInitPromise) {
+        editorInitPromise = initializeEditor(false).finally(() => {
+            editorInitPromise = null;
+        });
+    }
+    return editorInitPromise;
+}
+
+function scheduleIdleEditorInit(): void {
+    if (!process.client || componentDisposed || editor.value || editorInitPromise) return;
+    cancelIdleEditorInit();
+    const idleDelayMs = import.meta.env?.MODE === 'test' ? 0 : 2600;
+    idleEditorTimer = setTimeout(() => {
+        idleEditorTimer = undefined;
+        if (componentDisposed || editor.value || editorInitPromise) return;
+        const trigger = () => {
+            idleEditorCallbackId = undefined;
+            if (!componentDisposed && !editor.value && !editorInitPromise) {
+                void ensureEditorInitialized();
+            }
+        };
+        if (idleDelayMs > 0 && typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+            idleEditorCallbackId = window.requestIdleCallback(trigger, { timeout: 2500 });
+        } else {
+            trigger();
+        }
+    }, idleDelayMs);
+}
+
+function schedulePostTypingUpgrade(): void {
+    if (!process.client || componentDisposed || editor.value || editorInitPromise) return;
+    if (typingUpgradeTimer !== undefined) clearTimeout(typingUpgradeTimer);
+    typingUpgradeTimer = setTimeout(() => {
+        typingUpgradeTimer = undefined;
+        if (!componentDisposed && !editor.value && !editorInitPromise) {
+            void ensureEditorInitialized();
+        }
+    }, 450);
+}
+
+function onFallbackInteract(): void {
+    void loadTipTapModules();
+    schedulePostTypingUpgrade();
+}
+
+function onFallbackFocus(): void {
+    pendingFocusAfterInit = true;
+    void loadTipTapModules();
+    schedulePostTypingUpgrade();
+}
+
+function onFallbackInput(event: Event): void {
+    const el = event.currentTarget as HTMLElement | null;
+    if (!el) return;
+    const nextText = readFallbackText(el);
+    composerRevision++;
+    if (props.tabId) tabContentRevisions.set(props.tabId, (tabContentRevisions.get(props.tabId) ?? 0) + 1);
+    if (nextText || promptText.value) noteDraftEdit(true);
+    pendingRestoredEditorJson = undefined;
+    promptText.value = nextText;
+    if (!restoringDraft.value) scheduleDraftCapture(props.tabId);
+    // Keep typing at native 60fps; upgrade immediately only if the user invokes
+    // a mention trigger (`@`), otherwise upgrade seamlessly after a short pause.
+    if (nextText.includes('@')) {
+        void ensureEditorInitialized();
+    } else {
+        void loadTipTapModules();
+        schedulePostTypingUpgrade();
+    }
+}
+
+function onFallbackKeydown(event: KeyboardEvent): void {
+    if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
+    if (quotes.value.length || isMobile.value || policyString('workspaceDefaults.composer.desktopEnterBehavior', 'send') === 'newline') return;
+    event.preventDefault();
+    void handleSend();
+}
+
+function onFallbackPaste(event: ClipboardEvent): void {
+    void handlePaste(event);
+}
 
 async function initializeEditor(replaceExisting = false) {
     if (!process.client) return;
+    cancelIdleEditorInit();
     const build = ++editorBuild;
     try {
+        const {
+            Editor: TipTapEditor,
+            EditorContent: LoadedEditorContent,
+            Extension: TipTapExtension,
+            Node: TipTapNode,
+            StarterKit: TipTapStarterKit,
+            Placeholder: TipTapPlaceholder,
+        } = await loadTipTapModules();
+        if (componentDisposed || build !== editorBuild) return;
+
         // Minimal shortcut: Enter sends, Shift+Enter = newline
-        const enterToSend = Extension.create({
+        const enterToSend = TipTapExtension.create({
             name: 'enterToSend',
             addKeyboardShortcuts() {
                 return {
@@ -712,12 +916,12 @@ async function initializeEditor(replaceExisting = false) {
         // Collect extensions (plugins can augment via hooks)
         let extensions: Array<Extension | Node> = [
             enterToSend,
-            Placeholder.configure({
+            TipTapPlaceholder.configure({
                 // A view-only composer is read-only but still explains why.
                 showOnlyWhenEditable: false,
                 placeholder: () => composerPlaceholder.value,
             }),
-            StarterKit.configure({
+            TipTapStarterKit.configure({
                 // The composer sends plain text. Keep pasted URLs editable
                 // instead of turning them into links that navigate on click.
                 link: false,
@@ -749,14 +953,14 @@ async function initializeEditor(replaceExisting = false) {
             if (Array.isArray(filtered)) {
                 const next: Array<Extension | Node> = [];
                 for (const item of filtered) {
-                    if (isEditorExtension(item)) next.push(item);
+                    if (isEditorExtension(item, TipTapExtension, TipTapNode)) next.push(item);
                 }
                 if (next.length) extensions = next;
             }
         } catch {}
         if (componentDisposed || build !== editorBuild) return;
 
-        const nextEditor = new Editor({
+        const nextEditor = new TipTapEditor({
             extensions,
             editable: !viewOnly.value,
             editorProps: {
@@ -789,15 +993,27 @@ async function initializeEditor(replaceExisting = false) {
         }
         const previous = editor.value;
         const previousJson = replaceExisting ? previous?.getJSON() : undefined;
-        const text = replaceExisting ? previous?.getText({ blockSeparator: '\n' }) ?? promptText.value : '';
+        const fallbackEl = !previous ? fallbackEditorRef.value : null;
+        const fallbackFocused = Boolean(
+            fallbackEl &&
+            document.activeElement &&
+            (document.activeElement === fallbackEl || fallbackEl.contains(document.activeElement))
+        );
+        const fallbackText = fallbackEl ? readFallbackText(fallbackEl) : '';
+        if (fallbackText && fallbackText !== promptText.value) {
+            promptText.value = fallbackText;
+        }
+        const text = replaceExisting ? previous?.getText({ blockSeparator: '\n' }) ?? promptText.value : promptText.value;
         const selection = previous?.state.selection.from ?? 1;
-        const wasFocused = previous?.isFocused ?? false;
+        const wasFocused = previous?.isFocused ?? (fallbackFocused || pendingFocusAfterInit);
+        pendingFocusAfterInit = false;
         previous?.destroy();
+        EditorContentComponent.value = LoadedEditorContent;
         editor.value = nextEditor;
         nextEditor.storage.or3MentionAttachments = { attachImage: attachMentionImage };
         if (replaceExisting && previous) {
             nextEditor.commands.setContent(
-                previousJson ? contentForEditor(previousJson, nextEditor) : text,
+                previousJson ? contentForEditor(previousJson, nextEditor) : plainTextDoc(text),
                 { emitUpdate: false }
             );
             promptText.value = nextEditor.getText();
@@ -806,29 +1022,54 @@ async function initializeEditor(replaceExisting = false) {
             );
             if (wasFocused) nextEditor.commands.focus();
         } else {
-            await restoreDraft(props.tabId);
+            const restoredJson = pendingRestoredEditorJson;
+            pendingRestoredEditorJson = undefined;
+            if (restoredJson) {
+                nextEditor.commands.setContent(
+                    contentForEditor(restoredJson as JSONContent, nextEditor),
+                    { emitUpdate: false }
+                );
+                promptText.value = nextEditor.getText();
+            } else if (text) {
+                nextEditor.commands.setContent(plainTextDoc(text), { emitUpdate: false });
+            }
+            if (!draftHydrated && !restoringDraft.value) {
+                await restoreDraft(props.tabId);
+            } else if (draftHydrated && pendingStarter) {
+                requestConnectorStarter(pendingStarter);
+            }
+            if (wasFocused && !componentDisposed && editor.value === nextEditor) {
+                await nextTick();
+                if (!componentDisposed && editor.value === nextEditor && !nextEditor.isDestroyed) {
+                    nextEditor.commands.focus('end');
+                }
+            }
         }
     } catch (err) {
         // Silently handle TipTap init failure
     }
 }
 
-onMounted(async () => {
+onMounted(() => {
     // Capture before the shell's bubbling unload guard evaluates durability.
     window.addEventListener('beforeunload', saveDraftNow, { capture: true });
     window.addEventListener('pagehide', saveDraftNow);
     document.addEventListener('visibilitychange', saveDraftWhenHidden);
-    await initializeEditor();
     inputReady = true;
     if (props.paneId && !componentDisposed && inputActive.value) {
         registerPaneInput(props.paneId, { tabId: props.tabId, setText, focus, triggerSend, sendText, insertReference, attachFile, attachStoredFile });
     }
+    if (process.client) {
+        void restoreDraft(props.tabId);
+        scheduleIdleEditorInit();
+    }
 });
 watch(trustedEditorRevision, () => {
-    if (!componentDisposed) void initializeEditor(true);
+    if (!componentDisposed && (editor.value || editorInitPromise)) void initializeEditor(true);
 });
 
 onBeforeUnmount(() => {
+    cancelIdleEditorInit();
     window.removeEventListener('beforeunload', saveDraftNow, { capture: true });
     window.removeEventListener('pagehide', saveDraftNow);
     document.removeEventListener('visibilitychange', saveDraftWhenHidden);
@@ -1053,7 +1294,7 @@ const {
         const initiatingTab = props.tabId;
         const post = await importChatTextAttachment(file, owner);
         if (componentDisposed || props.tabId !== initiatingTab) throw new Error('File saved in Files; the originating chat is no longer open.');
-        if (!insertReference({ id: post.id, source: 'file', label: post.title })) {
+        if (!await insertReference({ id: post.id, source: 'file', label: post.title })) {
             throw new Error('File saved in Files. Enable mentions to insert a chat reference.');
         }
     },
@@ -1235,9 +1476,9 @@ function captureDraft(tabId = props.tabId): void {
     // Until saved content is applied the composer holds nothing the user wrote;
     // capturing now would overwrite the saved draft with an empty one.
     if (!tabId || draftContentLoading) return;
-    // Preserve unread content before initialization, while retaining files that
-    // the user may already have selected through the attachment picker.
-    if (!editor.value && !promptText.value.trim() && !attachments.value.length && !largeTextBlocks.value.length && !quotes.value.length) return;
+    // Preserve unread content before initialization, while retaining files or
+    // composer settings that the user may already have selected.
+    if (!editor.value && !draftHydrated && !promptText.value.trim() && !attachments.value.length && !largeTextBlocks.value.length && !quotes.value.length && !getPanePendingPrompt(tabId)) return;
     if (draftRestoreFailed && !promptText.value.trim() && !attachments.value.length && !largeTextBlocks.value.length && !quotes.value.length) return;
     draftRestoreFailed = false;
     const scope = draftScope ?? tabDrafts.scope();
@@ -1373,7 +1614,14 @@ async function restoreDraft(tabId = props.tabId, retry = false): Promise<void> {
         quotes.value = [...mergedQuotes.values()];
         if (draftTextRevision === textBeforeLoad) {
             promptText.value = draft?.text ?? '';
-            editor.value?.commands.setContent(draft?.editorJson ?? draft?.text ?? '', { emitUpdate: false });
+            if (editor.value) {
+                pendingRestoredEditorJson = undefined;
+                editor.value.commands.setContent(draft?.editorJson ?? draft?.text ?? '', { emitUpdate: false });
+            } else {
+                pendingRestoredEditorJson = draft?.editorJson;
+                syncFallbackElementText(draft?.text ?? '');
+                if (draft?.editorJson || draft?.text) void ensureEditorInitialized();
+            }
         }
         if (!editedDuringRestore && !pendingTextImports.value) {
             replaceDraft(draft?.attachments ?? [], draft?.largeTextBlocks ?? []);
@@ -1643,6 +1891,10 @@ const handleContainerClick = (event: MouseEvent) => {
     // Focus the editor
     if (editor.value) {
         editor.value.commands.focus('end');
+    } else {
+        pendingFocusAfterInit = true;
+        fallbackEditorRef.value?.focus();
+        void ensureEditorInitialized();
     }
 };
 
@@ -1653,7 +1905,7 @@ onBeforeUnmount(stopContextWorkspace);
 // Compare each source independently; a watch getter returning a new array
 // would also invalidate when a dependency republishes an unchanged value.
 const invalidateContextDecision = () => { sendBlock.value = undefined; lossyPreview.value = undefined; };
-const contextTools = useToolRegistry();
+const contextTools = useToolRegistryRead();
 const toolsAcknowledged = ref(false);
 const compatibilityTools = useChatToolPreferences({ threadId: () => props.threadId, draftId: () => promptOwnerId.value });
 const compatibilityModel = computed(() => previewModels.resolveKnownModel(selectedModel.value).model);
@@ -1674,7 +1926,7 @@ const attachmentWarningTitle = computed(() => {
 });
 const attachmentWarningMessage = computed(() => `${attachmentWarningTitle.value}. Switch models or remove the attachment to send.`);
 const attachmentWarningButton = ref<InstanceType<typeof AttachmentCompatibilityPopover> | null>(null);
-const compatibilityConnectors = useChatConnectors({ threadId: () => props.threadId, draftId: () => promptOwnerId.value }, compatibilityTools);
+const compatibilityConnectors = useChatConnectorsRead({ threadId: () => props.threadId, draftId: () => promptOwnerId.value }, compatibilityTools);
 const projectToolSettings = useChatProjectToolSettings(() => props.threadId);
 const selectedToolDefinitions = computed(() => contextTools.getEnabledDefinitions(
     { workspaceId: getActiveWorkspaceId(), threadId: props.threadId ?? null },
@@ -1894,11 +2146,9 @@ const performSend = async (decision: { inspectLossyRequest?: boolean; lossyConfi
         // Provide the current editor JSON to hooks so downstream filters (mentions)
         // can extract structured mentions before the text is flattened.
         // Programmatic text is literal text, never editor HTML or the user's mentions.
-        const editorDoc = independent ? { type: 'doc', content: explicitText.split(/\r?\n/u).map(text => ({
-            type: 'paragraph', ...(text ? { content: [{ type: 'text', text }] } : {}),
-        })) } : editor.value?.getJSON?.();
-        const submittedEditorDoc = editorDoc ? structuredClone(editorDoc) : undefined;
         const submittedText = independent ? explicitText : promptText.value;
+        const editorJson = independent ? undefined : editor.value?.getJSON();
+        const submittedEditorDoc = structuredClone(editorJson ?? plainTextDoc(submittedText));
         const submittedQuotes = independent ? [] : quotes.value.slice();
         const messageText = independent ? explicitText : [quotedText.value, submittedText].filter(Boolean).join('\n\n');
         const submittedAttachments = independent ? [] : attachments.value.slice();
@@ -1907,7 +2157,7 @@ const performSend = async (decision: { inspectLossyRequest?: boolean; lossyConfi
         const submittedRevision = composerRevision;
         const submittedTabRevision = submittedTabId ? tabContentRevisions.get(submittedTabId) ?? 0 : 0;
         const submittedScope = draftScope;
-        const submittedContent = JSON.stringify({ quotes: submittedQuotes, text: submittedText, editorJson: submittedEditorDoc,
+        const submittedContent = JSON.stringify({ quotes: submittedQuotes, text: submittedText, editorJson,
             attachments: submittedAttachments, largeTextBlocks: submittedLargeTexts });
         const submittedWorkspaceGeneration = getWorkspaceGeneration();
         const submittedSettings = {
@@ -1918,10 +2168,9 @@ const performSend = async (decision: { inspectLossyRequest?: boolean; lossyConfi
             reasoningEffort: thinkingEnabled.value && modelSupportsThinking.value ? reasoningEffort.value ?? null : null,
         };
         try {
-            const json = submittedEditorDoc ? structuredClone(submittedEditorDoc) : undefined;
             // Fire as an action to avoid transforming data; listeners can stash it
-            if (json && !decision.inspectLossyRequest) {
-                await hooks.doAction('ui.chat.editor:action:before_send', json);
+            if (!decision.inspectLossyRequest) {
+                await hooks.doAction('ui.chat.editor:action:before_send', structuredClone(submittedEditorDoc));
             }
         } catch (e) {
             // Silently handle editor JSON dispatch failure
@@ -2000,8 +2249,13 @@ const performSend = async (decision: { inspectLossyRequest?: boolean; lossyConfi
         clearSelection();
         // Reset local state and editor content so placeholder shows again
         promptText.value = '';
+        pendingRestoredEditorJson = undefined;
         try {
-            editor.value?.commands.clearContent();
+            if (editor.value) {
+                editor.value.commands.clearContent();
+            } else {
+                syncFallbackElementText('');
+            }
         } catch (e) {
             // noop
         }
@@ -2030,16 +2284,31 @@ function handleSendClick(): void {
 
 // Imperative bridge API (used by programmatic pane plugin sends)
 function setText(t: string) {
+    const previousText = promptText.value;
     promptText.value = t;
+    pendingRestoredEditorJson = undefined;
     try {
         if (editor.value) {
             editor.value.commands.setContent(t, { emitUpdate: true });
+        } else {
+            composerRevision++;
+            if (props.tabId) tabContentRevisions.set(props.tabId, (tabContentRevisions.get(props.tabId) ?? 0) + 1);
+            if (t || previousText) noteDraftEdit(true);
+            syncFallbackElementText(t);
+            if (!restoringDraft.value) scheduleDraftCapture(props.tabId);
+            if (t) void ensureEditorInitialized();
         }
     } catch {}
     autoResize();
 }
 function focus() {
-    editor.value?.commands.focus('end');
+    if (editor.value) {
+        editor.value.commands.focus('end');
+    } else {
+        pendingFocusAfterInit = true;
+        fallbackEditorRef.value?.focus();
+        void ensureEditorInitialized();
+    }
 }
 function triggerSend(): Promise<SendResult> {
     return handleSend();
@@ -2047,8 +2316,12 @@ function triggerSend(): Promise<SendResult> {
 function sendText(text: string): Promise<SendResult> {
     return handleSend({}, text);
 }
-function insertReference(reference: { id: string; source: 'document' | 'chat' | 'file'; label: string }, afterText = ''): boolean {
+async function insertReference(reference: { id: string; source: 'document' | 'chat' | 'file'; label: string }, afterText = ''): Promise<boolean> {
     if (!isMentionSourceEnabled(reference.source === 'chat' ? 'conversations' : 'documents')) return false;
+    const tab = props.tabId;
+    const generation = getWorkspaceGeneration();
+    if (!editor.value) await ensureEditorInitialized();
+    if (componentDisposed || props.tabId !== tab || generation !== getWorkspaceGeneration()) return false;
     const current = editor.value;
     if (!current?.schema.nodes.mention) return false;
     const inserted = current.chain().focus('end').insertContent([

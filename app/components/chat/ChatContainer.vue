@@ -27,7 +27,7 @@
             :item-key="messageKey"
             :estimate-height="80"
             :overscan="chatOverscan"
-            :prefetch-overscan="5500"
+            :prefetch-overscan="2400"
             :content-key="scrollContentKey"
             mutation-mode="append-prepend"
             :maintain-bottom="!anyEditing"
@@ -287,7 +287,7 @@ import { useModelStore } from '~/composables/chat/useModelStore';
 import { isOpenAiModel } from '~~/shared/openai/models';
 import { readLocalOpenAiKey } from '~/core/auth/useOpenAiKey';
 import { useChatToolPreferences } from '~/composables/chat/useChatToolPreferences';
-import { useToolRegistry } from '~/utils/chat/tool-registry';
+import { useToolRegistryRead } from '~/utils/chat/tool-registry-store';
 import { DEFAULT_CHAT_MODEL } from '~~/shared/ai/chat-model';
 import { appendModelVariant } from '~~/shared/openrouter/model-variants';
 import { openRouterCatalogLookupId, stripLegacyThinkingSuffix } from '~~/shared/openrouter/selection';
@@ -941,7 +941,7 @@ function messageKey(message: UiChatMessage) {
 }
 const compactionPreferences = useAiSettings();
 const compactionModels = useModelStore();
-const historyRegistry = useToolRegistry();
+const historyRegistry = useToolRegistryRead();
 const chatTools = useChatToolPreferences({ threadId: () => currentThreadId.value, draftId: () => promptOwnerId.value });
 const historyRetrievalAvailable = computed(() => {
     const id = openRouterCatalogLookupId(model.value);
@@ -1072,9 +1072,10 @@ watch(
     { immediate: true }
 );
 
-// Keep extra rows ahead of fast touch flings while limiting desktop render work.
+// Keep enough rows mounted for smooth touch flings without synchronously
+// mounting dozens of markdown messages on every mobile thread switch.
 const finePointer = useMediaQuery('(hover: hover) and (pointer: fine)');
-const chatOverscan = computed(() => finePointer.value ? 1200 : 2500);
+const chatOverscan = computed(() => finePointer.value ? 800 : 700);
 
 // Media prefetch looks farther ahead than the mounted row buffer.
 const mediaPrefetch = createMessageMediaPrefetchController({ concurrency: 4 });

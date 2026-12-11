@@ -81,7 +81,7 @@ interface ChatInputImperativeApi {
     focus(): void;
     triggerSend(): Promise<SendResult>; // send current text/attachments
     sendText?: (text: string) => Promise<SendResult>; // submit without changing the draft
-    insertReference?: (reference: { id: string; source: 'document' | 'chat' | 'file'; label: string }, afterText?: string) => boolean;
+    insertReference?: (reference: { id: string; source: 'document' | 'chat' | 'file'; label: string }, afterText?: string) => Promise<boolean>;
     attachFile?: (file: File) => Promise<boolean>;
     attachStoredFile?: (reference: StoredAttachmentSource) => Promise<boolean>;
 }
@@ -198,13 +198,13 @@ export function programmaticPrefill(
 }
 
 /** Insert a removable mention without replacing the user's current draft. */
-export function programmaticInsertReference(paneId: string,
+export async function programmaticInsertReference(paneId: string,
     reference: { id: string; source: 'document' | 'chat' | 'file'; label: string }, afterText?: string):
-    { status: 'ready' } | { status: 'unavailable' } {
+    Promise<{ status: 'ready' } | { status: 'unavailable' }> {
     const registered = find(paneId);
-    const inserted = afterText === undefined ? registered?.api.insertReference?.(reference)
-        : registered?.api.insertReference?.(reference, afterText);
-    if (!inserted || !registered) return { status: 'unavailable' };
+    const inserted = afterText === undefined ? await registered?.api.insertReference?.(reference)
+        : await registered?.api.insertReference?.(reference, afterText);
+    if (!inserted || !registered || find(paneId) !== registered) return { status: 'unavailable' };
     registered.api.focus();
     return { status: 'ready' };
 }

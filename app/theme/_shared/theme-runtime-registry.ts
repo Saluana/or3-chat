@@ -1,3 +1,5 @@
+import { addCollection, type IconifyJSON } from '@iconify/vue';
+import { themeIconBundleLoaders } from '#build/or3/theme-icons';
 import type { IconRegistry } from './icon-registry';
 import { lucideAliases } from './lucide-aliases';
 import { prepareThemeEntry } from './prepare-theme';
@@ -5,6 +7,27 @@ import { RuntimeResolver } from './runtime-resolver';
 import { ensureThemeLoaded, type ThemeLoadState } from './theme-loader';
 import type { ThemeManifestEntry } from './theme-manifest';
 import type { CompiledTheme } from './types';
+
+const registeredClientIconThemes = new Set<string>();
+
+async function ensureThemeClientIconsLoaded(dirName: string): Promise<void> {
+    if (!import.meta.client || registeredClientIconThemes.has(dirName)) return;
+    const loader = (themeIconBundleLoaders as Record<string, (() => Promise<{ default?: IconifyJSON[] }>) | undefined>)[dirName];
+    if (!loader) {
+        registeredClientIconThemes.add(dirName);
+        return;
+    }
+    try {
+        const mod = await loader();
+        const collections = mod.default;
+        if (Array.isArray(collections)) {
+            for (const col of collections) addCollection(col);
+        }
+        registeredClientIconThemes.add(dirName);
+    } catch {
+        // Icon API / fallback collection handles missing glyphs if dynamic load fails.
+    }
+}
 
 /** Owned by one Nuxt app on the client or one render on the server. */
 export function createThemeRuntimeRegistry(
@@ -34,7 +57,10 @@ export function createThemeRuntimeRegistry(
             resolverFor(name);
             return;
         }
-        const { compiledTheme, appConfig } = await prepareThemeEntry(entry);
+        const [{ compiledTheme, appConfig }] = await Promise.all([
+            prepareThemeEntry(entry),
+            ensureThemeClientIconsLoaded(entry.dirName),
+        ]);
         onPrepared?.(entry);
         themes.set(name, compiledTheme);
         if (compiledTheme.icons) icons.registerTheme(name, compiledTheme.icons);

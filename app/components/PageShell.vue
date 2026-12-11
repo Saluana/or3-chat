@@ -129,7 +129,7 @@
                             @click="toggleTheme"
                         />
                     </UTooltip>
-                    <NotificationsNotificationBell
+                    <LazyNotificationsNotificationBell
                         v-if="showNotificationBell"
                         :button-props="notificationButtonProps"
                         button-class="workspace-chrome-action"
@@ -559,7 +559,7 @@ import type { ThemePlugin } from '~/plugins/90.theme.client';
 import type { PanePluginApi } from '~/plugins/pane-plugin-api.client';
 import { usePageShellTheme } from '~/composables/core/usePageShellTheme';
 import { CORE_APP_COMPONENT_DEFAULTS } from '~/theme/_shared/theme-components-registry';
-import { loadAsyncComponent, prefetchWhenIdle } from '~/utils/prefetch-when-idle';
+import { loadAsyncComponent } from '~/utils/prefetch-when-idle';
 import {
     validateDbRecordWithRetry,
     type ValidationStatus,
@@ -582,21 +582,12 @@ import {
     useDashboardNavigation,
 } from '~/composables/dashboard/useDashboardPlugins';
 import {
-    coreSettingsPageLoaders,
-    createCoreDashboardItems,
-    registerCoreDashboardPages,
-} from '~/core/dashboard/core-items';
-import {
     setPaletteHostContext,
     useCommandPalette,
 } from '~/composables/search/useCommandPalette';
 import { useCommandPaletteShortcut } from '~/composables/search/useCommandPaletteShortcut';
 import { useRailLayout } from '~/composables/sidebar/useRailLayout';
 import { sidebarPluginPages } from '~/composables/sidebar/useActiveSidebarPage';
-import { createPaletteHostContext } from '~/core/search/command-palette/host-context';
-import { registerCorePaletteSources } from '~/core/search/command-palette/sources/register-core';
-import { SIDEBAR_PLUGIN_SOURCE_ID } from '~/core/search/command-palette/sources/sidebar-plugin-source';
-import { setWorkspaceTabPaletteProvider } from '~/core/search/command-palette/sources/workspace-tab-source';
 import {
     useSystemPromptsModal,
     type SystemPromptsModalMode,
@@ -610,6 +601,7 @@ import type {
 } from '~/core/workspace-tabs/types';
 import { usePinnedItems } from '~/composables/sidebar/usePinnedItems';
 import type { PinKind } from '~/utils/sidebar/pins';
+import { ensureDeferredBootGroup, registerDeferredBootTask } from '~/utils/deferred-boot';
 
 const moreIcon = useIcon('ui.more');
 
@@ -645,8 +637,10 @@ const showDashboardModal = ref(false);
 provide('or3:dashboard-modal-open', showDashboardModal);
 const dashboardModalActivated = ref(false);
 watch(showDashboardModal, (open) => {
-    if (open) dashboardModalActivated.value = true;
-    else if (route.query.dashboard) {
+    if (open) {
+        void ensureCoreDashboardRegistered();
+        dashboardModalActivated.value = true;
+    } else if (route.query.dashboard) {
         const query = { ...route.query };
         const keys = query.dashboard === 'marketplace'
             ? ['dashboard', 'page', 'plugin', 'workspace', 'version', 'installRequest', 'setup', 'from', 'acquisition', 'rollout']
@@ -1127,23 +1121,8 @@ const {
     paneCloseButtonProps,
 } = usePageShellTheme(themePlugin);
 
-// Warm frequently opened surfaces once the workspace is restored.
-if (import.meta.client && props.routeSync) {
-    const stopPrefetchWatch = watch(hasSyncedInitial, (ready) => {
-        if (!ready) return;
-        stopPrefetchWatch();
-        prefetchWhenIdle([
-            () => import('~/components/search/CommandPalette.vue'),
-            ...(dashboardEnabled.value
-                ? [
-                    () => loadAsyncComponent(dashboardModalComponent.value),
-                    coreSettingsPageLoaders.appearance,
-                    coreSettingsPageLoaders.ai,
-                ]
-                : []),
-        ]);
-    });
-}
+// Dashboard, settings pages, and command palette load on demand when opened
+// instead of injecting their scripts and stylesheets during initial boot.
 
 const {
     paneContainerRef,
@@ -2507,13 +2486,27 @@ const themeToggleIcon = computed(() =>
 
 // --------------- Command palette ---------------
 // PageShell is the single host: it owns the navigation context the palette
-// actions dispatch through, and registers the core sources once per session.
-// Deep links and palette actions need core pages before the modal first opens.
-const coreDashboardItems = dashboardEnabled.value
-    ? createCoreDashboardItems(runtimeConfig.public.ssrAuthEnabled === true)
-    : [];
-registerCoreDashboardPages(coreDashboardItems);
-const dashboardNavigation = useDashboardNavigation({ baseItems: coreDashboardItems });
+// actions dispatch through, and registers core dashboard pages and palette
+// sources lazily on first open or after initial hydration.
+const dashboardNavigation = useDashboardNavigation();
+let coreDashboardRegistered = false;
+let coreDashboardPromise: Promise<void> | null = null;
+function ensureCoreDashboardRegistered(): Promise<void> {
+    if (!dashboardEnabled.value || coreDashboardRegistered) return Promise.resolve();
+    if (!coreDashboardPromise) {
+        coreDashboardPromise = import('~/core/dashboard/core-items')
+            .then(({ createCoreDashboardItems, registerCoreDashboardPages }) => {
+                const items = createCoreDashboardItems(runtimeConfig.public.ssrAuthEnabled === true);
+                registerCoreDashboardPages(items);
+                useDashboardNavigation({ baseItems: items });
+                coreDashboardRegistered = true;
+            })
+            .catch(() => {
+                coreDashboardPromise = null;
+            });
+    }
+    return coreDashboardPromise;
+}
 const {
     isOpen: commandPaletteOpen,
     close: closeCommandPalette,
@@ -2528,7 +2521,10 @@ onActivated(() => { shellActive.value = true; });
 onDeactivated(() => { shellActive.value = false; });
 const commandPaletteActivated = ref(commandPaletteOpen.value);
 watch(commandPaletteOpen, (open) => {
-    if (open) commandPaletteActivated.value = true;
+    if (open) {
+        commandPaletteActivated.value = true;
+        void ensureDeferredBootGroup('palette');
+    }
 });
 const {
     isOpen: systemPromptsModalOpen,
@@ -2545,11 +2541,14 @@ let disposeWorkspaceTabPaletteProvider: (() => void) | null = null;
 let disposeWorkspaceResourceNavigation: (() => void) | null = null;
 let disposeSidebarLayout: (() => void) | null = null;
 let disposeCorePaletteCommands: (() => void) | null = null;
+let disposeDeferredPaletteTask: (() => void) | null = null;
 let paletteHostActive = false;
+let paletteSourcesEpoch = 0;
+let paletteSourcesLoaded = false;
 
 watch(sidebarPluginPages, () => {
-    if (paletteHostActive) {
-        void getPaletteCoordinator()?.refreshSources([SIDEBAR_PLUGIN_SOURCE_ID]);
+    if (paletteHostActive && paletteSourcesLoaded) {
+        void getPaletteCoordinator()?.refreshSources(['sidebar-plugin']);
     }
 });
 
@@ -2594,6 +2593,7 @@ async function consumeDashboardDeepLink(): Promise<void> {
     if (!dashboardEnabled.value) return;
     const link = parseDashboardDeepLink(route.query);
     if (!link) return;
+    await ensureCoreDashboardRegistered();
     const pageId = dashboardDeepLinkPageId(
         link,
         listDashboardPluginPages(link.pluginId).map((page) => page.id)
@@ -2604,6 +2604,7 @@ async function consumeDashboardDeepLink(): Promise<void> {
 
 async function openDashboardPage(pluginId: string, pageId: string) {
     if (!dashboardEnabled.value) return;
+    await ensureCoreDashboardRegistered();
     const opening = dashboardNavigation.openPage(pluginId, pageId);
     setDashboardOpen(true);
     await opening;
@@ -2619,25 +2620,21 @@ async function openNewProjectModal() {
     sideNavExpandedRef.value?.openCreateProject?.();
 }
 
-function activatePaletteHost(consumeDeepLink = true) {
-    if (paletteHostActive) return;
-    paletteHostActive = true;
-    disposeSidebarLayout = setGlobalSidebarLayoutApi({
-        close: () => layoutRef.value?.close(),
-        open: () => layoutRef.value?.expand(),
-        toggleCollapse: () => layoutRef.value?.toggle(),
-        expand: () => layoutRef.value?.expand(),
-        isMobile: () => isMobile.value,
-        closeSidebarIfMobile: () => {
-            if (isMobile.value) layoutRef.value?.close();
-        },
-    });
-    disposeWorkspaceResourceNavigation?.();
-    disposeWorkspaceResourceNavigation = setWorkspaceResourceNavigationApi({
-        canOpenInNewTab: () => workspaceTabsEnabled.value,
-        canOpenInNewPane: () => canAddPane.value,
-        openResource: openWorkspaceResource,
-    });
+async function ensurePaletteSourcesRegistered(): Promise<void> {
+    if (!paletteHostActive || paletteSourcesLoaded) return;
+    const epoch = paletteSourcesEpoch;
+    const [
+        { createPaletteHostContext },
+        { registerCorePaletteSources },
+        { setWorkspaceTabPaletteProvider },
+    ] = await Promise.all([
+        import('~/core/search/command-palette/host-context'),
+        import('~/core/search/command-palette/sources/register-core'),
+        import('~/core/search/command-palette/sources/workspace-tab-source'),
+        ensureCoreDashboardRegistered(),
+    ]);
+    if (!paletteHostActive || epoch !== paletteSourcesEpoch) return;
+    paletteSourcesLoaded = true;
     disposeWorkspaceTabPaletteProvider?.();
     disposeWorkspaceTabPaletteProvider = setWorkspaceTabPaletteProvider(
         () => workspaceTabsReady.value && !workspaceTabsTransitioning.value
@@ -2672,6 +2669,7 @@ function activatePaletteHost(consumeDeepLink = true) {
         })
     );
 
+    disposeCorePaletteCommands?.();
     disposeCorePaletteCommands = registerCorePaletteSources({
         commandDeps: {
             isFeatureEnabled: (feature) => {
@@ -2710,6 +2708,39 @@ function activatePaletteHost(consumeDeepLink = true) {
                 openSystemPromptsFromPalette({ mode: 'new' }),
         },
     });
+}
+
+function activatePaletteHost(consumeDeepLink = true) {
+    if (paletteHostActive) return;
+    paletteHostActive = true;
+    paletteSourcesEpoch++;
+    paletteSourcesLoaded = false;
+    disposeSidebarLayout = setGlobalSidebarLayoutApi({
+        close: () => layoutRef.value?.close(),
+        open: () => layoutRef.value?.expand(),
+        toggleCollapse: () => layoutRef.value?.toggle(),
+        expand: () => layoutRef.value?.expand(),
+        isMobile: () => isMobile.value,
+        closeSidebarIfMobile: () => {
+            if (isMobile.value) layoutRef.value?.close();
+        },
+    });
+    disposeWorkspaceResourceNavigation?.();
+    disposeWorkspaceResourceNavigation = setWorkspaceResourceNavigationApi({
+        canOpenInNewTab: () => workspaceTabsEnabled.value,
+        canOpenInNewPane: () => canAddPane.value,
+        openResource: openWorkspaceResource,
+    });
+    if (import.meta.client) {
+        const epoch = paletteSourcesEpoch;
+        disposeDeferredPaletteTask?.();
+        disposeDeferredPaletteTask = registerDeferredBootTask('palette', () => {
+            if (paletteHostActive && epoch === paletteSourcesEpoch) {
+                return ensurePaletteSourcesRegistered();
+            }
+        });
+        if (commandPaletteOpen.value) void ensureDeferredBootGroup('palette');
+    }
 
     // A deep link opens its dashboard app once the shell is ready; a later
     // navigation to another link is handled by the watcher below.
@@ -2719,6 +2750,10 @@ function activatePaletteHost(consumeDeepLink = true) {
 function deactivatePaletteHost() {
     if (!paletteHostActive) return;
     paletteHostActive = false;
+    paletteSourcesEpoch++;
+    paletteSourcesLoaded = false;
+    disposeDeferredPaletteTask?.();
+    disposeDeferredPaletteTask = null;
     disposeSidebarLayout?.();
     disposeSidebarLayout = null;
     disposeCorePaletteCommands?.();

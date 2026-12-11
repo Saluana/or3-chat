@@ -320,7 +320,10 @@ async function openResponsiveChat(
     await expect(page.getByRole('textbox', { name: 'Message input' }).first())
         .toBeVisible({ timeout: 30_000 });
     const dismiss = page.getByRole('button', { name: 'Dismiss welcome' });
-    if (dismissWelcome && await dismiss.isVisible()) await dismiss.click();
+    if (dismissWelcome) {
+        await dismiss.waitFor({ state: 'visible', timeout: 2000 }).catch(() => {});
+        if (await dismiss.isVisible()) await dismiss.click();
+    }
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
 }
 

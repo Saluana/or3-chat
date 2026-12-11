@@ -2134,7 +2134,7 @@ html.dark[data-theme='liquid-glass'] :is(.liquid-glass2-chat-dropper.chat-input-
             rgb(255 255 255 / 0%) 85%, rgb(255 255 255 / 6%));
 }
 html[data-theme='liquid-glass'] :is(.chat-input-main--multiline.liquid-glass2-chat-dropper,
-    .liquid-glass2-chat-dropper.chat-input-main:has(.chat-input-attachments > *), .document-ai-composer) {
+    .liquid-glass2-chat-dropper.chat-input-main.chat-input-main--has-attachments, .document-ai-composer) {
     border-radius: 26px !important;
 }
 html[data-theme='liquid-glass'] .liquid-glass2-chat-dropper.chat-input-main:focus-within {
@@ -2294,7 +2294,7 @@ html[data-theme='liquid-glass'] [data-reka-popper-content-wrapper] > div:has(> .
 html[data-theme='liquid-glass'] [role='dialog'].fixed:not([class*='inset-0']):not([class*='inset-y-0']):not([class*='inset-x-0']) {
     border-radius: 32px !important;
 }
-html[data-theme='liquid-glass'] :is(.welcome-card, [role='dialog']:has(#dashboard-shell)) {
+html[data-theme='liquid-glass'] :is(.welcome-card, .app-modal--dashboard) {
     border-radius: 38px !important;
 }
 html[data-theme='liquid-glass'] .welcome-card {

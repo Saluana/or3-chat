@@ -118,7 +118,7 @@ import { presentError } from '~~/shared/errors';
 import { computed, defineAsyncComponent, ref } from 'vue';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
 import { useButtonOverrides } from '~/composables/useTypedThemeOverrides';
-import { useToolRegistry } from '~/utils/chat/tool-registry';
+import { useToolRegistryRead } from '~/utils/chat/tool-registry-store';
 import { useIcon } from '~/composables/useIcon';
 import { useWorkspaceToolReceipts } from '~/composables/chat/useWorkspaceToolReceipts';
 import type { WorkspaceSourceReceipt } from '~/utils/chat/workspace-source-receipts';
@@ -143,7 +143,7 @@ const emit = defineEmits<{
     resize: [];
 }>();
 
-const toolRegistry = useToolRegistry();
+const toolRegistry = useToolRegistryRead();
 function toolLabel(call: ToolCall): string {
     return call.label || toolRegistry.getTool(call.name)?.definition.ui?.label
         || call.name.replace(/[_-]+/g, ' ').replace(/^./, character => character.toUpperCase());

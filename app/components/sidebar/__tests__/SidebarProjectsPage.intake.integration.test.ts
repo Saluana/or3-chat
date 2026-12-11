@@ -23,7 +23,7 @@ vi.mock('~/composables/sidebar/useProjectSidebar', () => ({
 vi.mock('~/composables/sidebar/useActiveSidebarPage', () => ({ useActiveSidebarPage: () => ({ setActivePage: async () => {} }) }));
 vi.mock('~/utils/chat/tool-registry', () => ({ useToolRegistry: () => ({ listTools: shallowRef(toolCatalog.tools) }) }));
 vi.mock('~/composables/chat/useModelStore', () => ({ useModelStore: () => ({ catalog: ref([]), favoriteModels: ref([]) }) }));
-vi.mock('~/composables/search/useCommandPalette', () => ({ getPaletteHostContext: () => null }));
+vi.mock('~/composables/search/useCommandPalette', () => ({ ensurePaletteHostContext: () => null }));
 vi.mock('~/composables/auth/useSessionContext', () => ({
     useSessionContext: () => ({ data: authPayload, refresh: refreshSession }),
     getCachedSessionContext: () => authSession.value,

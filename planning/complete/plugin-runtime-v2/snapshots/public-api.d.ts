@@ -3528,78 +3528,11 @@ export declare function tryGetHooks(): TypedHookEngine | null;
 export declare function useHooks(): TypedHookEngine;
 
 // ---- app/utils/chat/tool-registry.ts ----
-/**
- * @module app/utils/chat/tool-registry
- *
- * Purpose:
- * Provides a global registry for AI tools with enablement persistence and
- * execution helpers.
- *
- * Behavior:
- * - Tools are registered with metadata and a handler
- * - Enablement state is stored in localStorage (debounced)
- * - Execution validates arguments and enforces a timeout
- *
- * Constraints:
- * - Persistence is client-only
- * - Handlers must return a string
- */
-import { type Ref } from 'vue';
 import type { ToolDefinition, ToolExecutionAdmission, ToolExecutionContext, ToolRuntime } from './types';
+import { isChatToolSelected, type LegacyToolHandler, type ContextualToolHandler, type ToolHandler, type ExtendedToolDefinition, type TypedToolDefinition, type RegisteredTool, type ToolAvailabilityContext, type ToolRegistryState } from './tool-registry-store';
+export { isChatToolSelected, type LegacyToolHandler, type ContextualToolHandler, type ToolHandler, type ExtendedToolDefinition, type TypedToolDefinition, type RegisteredTool, type ToolAvailabilityContext, type ToolRegistryState, };
 import type { ChatToolPreferences } from './tool-preferences';
 import type { WorkflowToolRegistrationPolicy } from '~~/shared/chat/workflow-tool-policy';
-/**
- * `ToolHandler`
- *
- * Purpose:
- * Tool handler signature. Handlers run in the app context.
- */
-export type LegacyToolHandler<TArgs = Record<string, unknown>> = (args: TArgs) => Promise<string> | string;
-export type ContextualToolHandler<TArgs = Record<string, unknown>> = (args: TArgs, context: ToolExecutionContext) => Promise<string> | string;
-export type ToolHandler<TArgs = Record<string, unknown>> = ContextualToolHandler<TArgs>;
-/**
- * `ExtendedToolDefinition`
- *
- * Purpose:
- * Tool definition with optional UI metadata.
- */
-export interface ExtendedToolDefinition extends ToolDefinition {
-    description?: string;
-    icon?: string;
-    category?: string;
-    defaultEnabled?: boolean;
-}
-export type TypedToolDefinition<TArgs extends Record<string, unknown>> = ExtendedToolDefinition & {
-    readonly __toolArgs?: TArgs;
-};
-/**
- * `RegisteredTool`
- *
- * Purpose:
- * Registered tool record with handler and reactive state.
- */
-export interface RegisteredTool {
-    definition: ExtendedToolDefinition;
-    handler: ContextualToolHandler;
-    enabled: Ref<boolean>;
-    lastError: Ref<string | null>;
-    runtime: ToolRuntime;
-    available?: (context: ToolAvailabilityContext) => boolean;
-    ownerPluginId?: string;
-    chatOptInKey?: string;
-    /** Requires this tool to be enabled explicitly in each chat. */
-    requiresChatOptIn?: boolean;
-    workflowPolicy?: WorkflowToolRegistrationPolicy;
-    timeoutMs?: number;
-    /** Removes this exact registration; returns false after replacement/disposal. */
-    dispose: () => boolean;
-    _owner: symbol;
-    _stopWatcher: () => void;
-}
-export interface ToolAvailabilityContext {
-    workspaceId: string | null;
-    threadId: string | null;
-}
 export interface RegisterOptions {
     ownerPluginId?: string;
     override?: boolean;
@@ -3614,19 +3547,6 @@ export interface RegisterOptions {
     workflowPolicy?: WorkflowToolRegistrationPolicy;
     /** Host-owned long-running tools may opt into a longer bounded timeout. */
     timeoutMs?: number;
-}
-export declare function isChatToolSelected(tool: RegisteredTool, preferences: ChatToolPreferences): boolean;
-/**
- * `ToolRegistryState`
- *
- * Purpose:
- * Internal singleton state for the tool registry.
- */
-export interface ToolRegistryState {
-    tools: Map<string, RegisteredTool>;
-    storageHydrated: boolean;
-    pendingEnabledStates?: Record<string, boolean>;
-    persistDebounceTimer: NodeJS.Timeout | null;
 }
 /**
  * `useToolRegistry`

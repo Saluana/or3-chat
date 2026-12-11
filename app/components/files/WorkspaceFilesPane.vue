@@ -1081,7 +1081,7 @@ async function askInChat(row: Post) {
     try {
         origin = scope ?? capture();
         const sourceKind = row.postType === 'doc' ? 'document' : 'file';
-        const [{ readWorkspaceItem }, { getGlobalMultiPaneApi }, { getPaletteHostContext },
+        const [{ readWorkspaceItem }, { getGlobalMultiPaneApi }, { ensurePaletteHostContext },
             { getPaneInputTabId, hasPane, programmaticInsertReference, programmaticAttachStoredFile, waitForPaneInput },
             { getOpenWorkspaceTabs }] = await Promise.all([
             import('~/utils/chat/workspace-items'),
@@ -1109,8 +1109,9 @@ async function askInChat(row: Post) {
             }
         }
         assertCurrent();
+        const host = await ensurePaletteHostContext();
+        assertCurrent();
         const api = getGlobalMultiPaneApi();
-        const host = getPaletteHostContext();
         if (!api || !host) throw new Error('Chat navigation is unavailable.');
         const chatIndex = api.panes.value.findIndex(pane => pane.mode === 'chat');
         const chatPane = api.panes.value[chatIndex];
@@ -1144,14 +1145,14 @@ async function askInChat(row: Post) {
         assertCurrent();
         if (!isTargetChat()) return;
         if (!ready) throw new Error('The chat composer is unavailable.');
-        let result: ReturnType<typeof programmaticInsertReference>;
+        let result: Awaited<ReturnType<typeof programmaticInsertReference>>;
         if (attachment) {
             result = await programmaticAttachStoredFile(paneId, attachment);
         } else {
             const latest = await readWorkspaceItem(origin, { kind: sourceKind, id: row.id });
             assertCurrent();
             if (!isTargetChat()) return;
-            result = programmaticInsertReference(paneId, { id: row.id, source: sourceKind, label: latest.source.title });
+            result = await programmaticInsertReference(paneId, { id: row.id, source: sourceKind, label: latest.source.title });
         }
         assertCurrent();
         if (!isTargetChat()) return;

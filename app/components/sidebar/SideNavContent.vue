@@ -122,7 +122,7 @@ const pageEvents = [
 </script>
 
 <script setup lang="ts">
-import { ref, computed, inject, watch, type Component, type ComputedRef } from 'vue';
+import { ref, computed, inject, onBeforeUnmount, onMounted, watch, type Component, type ComputedRef } from 'vue';
 import { getGlobalMultiPaneApi } from '~/utils/multiPaneApi';
 import { useActiveSidebarPage } from '~/composables/sidebar/useActiveSidebarPage';
 import { useSidebarPages } from '~/composables/sidebar/useSidebarPages';
@@ -193,6 +193,40 @@ const pageActivated = ref(false);
 watch(sidebarVisible, (visible) => {
     if (visible) pageActivated.value = true;
 }, { immediate: true });
+
+// On mobile, pre-mount the off-canvas sidebar body during post-boot idle time
+// so the first drawer open slides cleanly at 60fps instead of mounting the full
+// navigation tree on frame 0 of the transform animation.
+if (import.meta.client) {
+    let warmTimer: ReturnType<typeof setTimeout> | undefined;
+    let idleHandle: number | undefined;
+    const cancelWarm = () => {
+        if (warmTimer !== undefined) {
+            clearTimeout(warmTimer);
+            warmTimer = undefined;
+        }
+        if (idleHandle !== undefined && typeof cancelIdleCallback === 'function') {
+            cancelIdleCallback(idleHandle);
+            idleHandle = undefined;
+        }
+    };
+    onMounted(() => {
+        if (pageActivated.value) return;
+        warmTimer = setTimeout(() => {
+            warmTimer = undefined;
+            if (pageActivated.value) return;
+            if (typeof requestIdleCallback === 'function') {
+                idleHandle = requestIdleCallback(() => {
+                    idleHandle = undefined;
+                    pageActivated.value = true;
+                }, { timeout: 1500 });
+            } else {
+                pageActivated.value = true;
+            }
+        }, 900);
+    });
+    onBeforeUnmount(cancelWarm);
+}
 
 const projectsRef = computed(() => props.projects);
 const threadsRef = computed(() => props.displayThreads);

@@ -5,13 +5,13 @@ import { nextTick, ref } from 'vue';
 import WorkspaceChrome from '../WorkspaceChrome.vue';
 import WorkspaceTabSwitcher from '../WorkspaceTabSwitcher.vue';
 import { IconRegistry } from '~/theme/_shared/icon-registry';
-import retroTheme from '~/theme/retro/theme';
+import retroIcons from '~/theme/retro/icons.config';
 import blankIcons from '~/theme/blank/icons.config';
 
 const iconTheme = ref('blank');
 const iconRegistry = new IconRegistry();
 iconRegistry.registerTheme('blank', blankIcons);
-iconRegistry.registerTheme('retro', retroTheme.icons ?? {});
+iconRegistry.registerTheme('retro', retroIcons);
 
 vi.mock('#app', () => ({
     useNuxtApp: () => ({ $iconRegistry: iconRegistry }),
@@ -237,7 +237,7 @@ describe.each(['bar', 'switcher', 'mobile'] as const)('workspace tab icons in th
             iconTheme.value = theme;
             await nextTick();
             const expected = theme === 'retro'
-                ? ['pixelarticons:chat', 'pixelarticons:note', 'pixelarticons:files', 'custom:planet', 'pixelarticons:grid']
+                ? ['retro-pixel:chat', 'retro-pixel:note', 'retro-pixel:files', 'custom:planet', 'retro-pixel:grid']
                 : ['blank-solar:chat-square-line-linear', 'blank-solar:document-text-linear', 'blank-solar:documents-linear', 'custom:planet', 'blank-solar:panels-top-left-linear'];
             for (const [index, tab] of iconTabs.entries()) {
                 if (view === 'mobile') await wrapper.setProps({ activeTabId: tab.id });
@@ -250,7 +250,7 @@ describe.each(['bar', 'switcher', 'mobile'] as const)('workspace tab icons in th
             }
             if (view === 'bar') {
                 expect(wrapper.get('.workspace-tab-close [data-icon]').attributes('data-icon')).toBe(
-                    theme === 'retro' ? 'pixelarticons:close' : 'blank-solar:close-linear'
+                    theme === 'retro' ? 'retro-pixel:close' : 'blank-solar:close-linear'
                 );
             }
         }

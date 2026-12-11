@@ -8,7 +8,7 @@ import { useModelStore } from './useModelStore';
 import { admitChatContext, type ContextAdmission, type CountableChatMessage } from '~~/shared/chat/context-budget';
 import { useChatToolPreferences } from './useChatToolPreferences';
 import { readChatToolPreferences } from '~/utils/chat/tool-preferences';
-import { useToolRegistry } from '~/utils/chat/tool-registry';
+import { useToolRegistryRead } from '~/utils/chat/tool-registry-store';
 import { acceptsAudioInput, acceptsVideoInput } from '~/utils/modelCatalog';
 import { chatAudioFormat, isChatVideoMime, isSupportedRasterMimeType } from '~~/shared/files/file-kind';
 import { parseFileHashes } from '~/db/files-util';
@@ -29,7 +29,7 @@ export function useContextPreview(options: {
 }) {
     const state = shallowRef<{ admission?: ContextAdmission; pending: boolean; unavailable?: string }>({ pending: false });
     const preferences = useAiSettings(); const models = useModelStore();
-    const tools = useToolRegistry();
+    const tools = useToolRegistryRead();
     const chatTools = useChatToolPreferences({ threadId: () => toValue(options.threadId), draftId: () => toValue(options.draftId) });
     const workspaceRevision = shallowRef(getWorkspaceGeneration());
     let sequence = 0; let timer: ReturnType<typeof setTimeout> | undefined; let controller: AbortController | undefined;

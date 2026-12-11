@@ -273,7 +273,9 @@ export default defineNuxtPlugin(async (nuxtApp) => {
     const storageKey = 'theme';
     const root = document.documentElement;
     const selectionRepository = useThemeSelection();
-    await selectionRepository.ensureLoaded();
+    // Do not block hydration waiting for IndexedDB. SSR already rendered the
+    // cookie/default theme; reconcile any differing KV preference after ready.
+    const kvSelectionPromise = selectionRepository.ensureLoaded().catch(() => {});
 
     const getSystemPref = () =>
         window.matchMedia('(prefers-color-scheme: dark)').matches
@@ -281,8 +283,14 @@ export default defineNuxtPlugin(async (nuxtApp) => {
             : 'light';
 
     const apply = (name: string) => {
-        for (const cls of THEME_CLASSES) root.classList.remove(cls);
-        root.classList.add(name);
+        for (const cls of THEME_CLASSES) {
+            if (cls !== name && root.classList.contains(cls)) {
+                root.classList.remove(cls);
+            }
+        }
+        if (!root.classList.contains(name)) {
+            root.classList.add(name);
+        }
     };
 
     const read = () => {
@@ -374,12 +382,6 @@ export default defineNuxtPlugin(async (nuxtApp) => {
     const sanitizeTheme = (themeName: string | null) =>
         sanitizeThemeName(themeName, availableThemes);
 
-    const rawStoredTheme =
-        selectionRepository.selectedTheme.value ||
-        readActiveThemeCookie() ||
-        readActiveTheme();
-    const storedTheme = sanitizeTheme(rawStoredTheme);
-
     // Hydrate with the exact theme emitted by SSR. Persisted client state can
     // differ on a first request (for example, legacy localStorage exists but
     // its cookie has not been sent yet). Activating that preference here would
@@ -407,13 +409,21 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         const theme = themeRegistry.get(activeTheme.value);
         const manifest = themeManifest.get(activeTheme.value);
 
-        activeComponents.value =
+        const next =
             theme && manifest
                 ? createThemeComponentMap(
                       manifest.dirName,
                       theme.customComponents
                   )
                 : { ...CORE_APP_COMPONENT_DEFAULTS };
+        const currentMap = activeComponents.value;
+        const keys = Object.keys(next) as Array<keyof typeof next>;
+        const unchanged =
+            keys.length === Object.keys(currentMap).length &&
+            keys.every((k) => currentMap[k] === next[k]);
+        if (!unchanged) {
+            activeComponents.value = next;
+        }
     };
 
     /**
@@ -422,7 +432,7 @@ export default defineNuxtPlugin(async (nuxtApp) => {
      * This switches the active theme and persists the selection.
      */
     let templateWorkspace: string | null = null;
-    const setActiveTheme = async (themeName: string, isValid?: () => boolean) => {
+    const setActiveTheme = async (themeName: string, isValid?: () => boolean, persist = true) => {
         if (isValid && !isValid()) return;
         const transaction = activationCoordinator.begin();
         const canCommit = () => transaction.isCurrent() && (isValid?.() ?? true);
@@ -518,12 +528,14 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         }
 
         activeTheme.value = target;
-        if (templateWorkspace) {
-            localStorage.setItem(activeThemeStorageKey + ':' + templateWorkspace, target);
-        } else {
-            localStorage.setItem(activeThemeStorageKey, target);
-            void selectionRepository.setSelectedTheme(target);
-            writeActiveThemeCookie(target);
+        if (persist) {
+            if (templateWorkspace) {
+                localStorage.setItem(activeThemeStorageKey + ':' + templateWorkspace, target);
+            } else {
+                localStorage.setItem(activeThemeStorageKey, target);
+                void selectionRepository.setSelectedTheme(target);
+                writeActiveThemeCookie(target);
+            }
         }
         iconRegistry.setActiveTheme(target);
 
@@ -536,8 +548,10 @@ export default defineNuxtPlugin(async (nuxtApp) => {
                 unloadThemeCSS(target);
             }
 
-            // Set data-theme attribute (activates CSS selectors)
-            document.documentElement.setAttribute('data-theme', target);
+            // Set data-theme attribute only when changed to avoid redundant style invalidation
+            if (document.documentElement.getAttribute('data-theme') !== target) {
+                document.documentElement.setAttribute('data-theme', target);
+            }
 
             // Apply runtime classes (Tailwind utilities)
             if (theme.cssSelectors) {
@@ -563,55 +577,22 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         void behaviorHost.activate(target, manifest?.dirName ?? target, theme?.behavior);
     };
 
-    // Initialize: ensure default theme is available
-    try {
-        await ensureThemeLoaded(DEFAULT_THEME);
-    } catch (error) {
-        if (import.meta.dev) {
-            console.warn('[theme] Failed to load default theme.', error);
+    const resolvePreferredTheme = () => {
+        const raw =
+            selectionRepository.selectedTheme.value ||
+            readActiveThemeCookie() ||
+            readActiveTheme();
+        const sanitized = sanitizeTheme(raw);
+        if (shouldMigrateDefault) return DEFAULT_THEME;
+        if (raw && !sanitized && import.meta.dev) {
+            console.warn(
+                `[theme] Ignoring stored theme "${raw}" because it is not registered. ` +
+                    `Registered themes: ${manifestEntries.map((entry) => entry.name).join(', ')}. ` +
+                    'A newly added theme folder is registered once it compiles (`bun run theme:validate`).'
+            );
         }
-    }
-
-    const sanitizedStoredTheme = sanitizeTheme(storedTheme);
-
-    // If we migrated default, treat sanitizedStoredTheme as null so we adopt new default automatically
-    const effectiveStoredTheme = shouldMigrateDefault
-        ? null
-        : sanitizedStoredTheme;
-    let preferredTheme = DEFAULT_THEME;
-
-    if (effectiveStoredTheme && effectiveStoredTheme !== DEFAULT_THEME) {
-        try {
-            const available = await ensureThemeLoaded(effectiveStoredTheme);
-
-            if (available) {
-                preferredTheme = effectiveStoredTheme;
-            } else {
-                if (import.meta.dev) {
-                    console.warn(
-                        `[theme] Stored theme "${rawStoredTheme}" unavailable. Falling back to "${DEFAULT_THEME}".`
-                    );
-                }
-                localStorage.setItem(activeThemeStorageKey, DEFAULT_THEME);
-                writeActiveThemeCookie(DEFAULT_THEME);
-            }
-        } catch (error) {
-            if (import.meta.dev) {
-                console.warn(
-                    `[theme] Failed to initialize stored theme "${storedTheme}". Falling back to "${DEFAULT_THEME}".`,
-                    error
-                );
-            }
-            localStorage.setItem(activeThemeStorageKey, DEFAULT_THEME);
-            writeActiveThemeCookie(DEFAULT_THEME);
-        }
-    } else if (rawStoredTheme && !effectiveStoredTheme && import.meta.dev) {
-        console.warn(
-            `[theme] Ignoring stored theme "${rawStoredTheme}" because it is not registered. ` +
-                `Registered themes: ${manifestEntries.map((entry) => entry.name).join(', ')}. ` +
-                'A newly added theme folder is registered once it compiles (`bun run theme:validate`).'
-        );
-    }
+        return sanitized || DEFAULT_THEME;
+    };
 
     const themeApi: ThemePlugin = {
         // Original theme API (for light/dark mode)
@@ -644,16 +625,19 @@ export default defineNuxtPlugin(async (nuxtApp) => {
 
     nuxtApp.provide('theme', themeApi);
 
-    // Apply only the server-rendered theme before hydration. Once Nuxt has
-    // resolved the root suspense boundary, switch to a differing client
-    // preference without corrupting the DOM Vue is hydrating.
+    // Apply only the server-rendered theme before hydration (loading only that
+    // theme's chunk, not an extra copy of DEFAULT_THEME). Once Nuxt has mounted,
+    // reconcile against KV/localStorage without blocking initial hydration.
     try {
-        await themeApi.setActiveTheme(renderedTheme);
-        if (preferredTheme !== renderedTheme) {
-            onNuxtReady(() => {
-                void themeApi.setActiveTheme(preferredTheme);
-            });
-        }
+        await setActiveTheme(renderedTheme, undefined, false);
+        onNuxtReady(async () => {
+            await kvSelectionPromise;
+            if (appliedThemeName !== renderedTheme) return;
+            const preferredTheme = resolvePreferredTheme();
+            if (preferredTheme !== activeTheme.value) {
+                await themeApi.setActiveTheme(preferredTheme);
+            }
+        });
     } catch (e) {
         if (import.meta.dev) {
             console.warn(
@@ -680,5 +664,8 @@ function injectThemeVariables(themeName: string, css: string) {
         style.setAttribute('data-theme-style', safeThemeName);
         document.head.appendChild(style);
     }
-    style.textContent = css.replace(/<\/style>/gi, '<\\/style>');
+    const nextCss = css.replace(/<\/style>/gi, '<\\/style>');
+    if (style.textContent !== nextCss) {
+        style.textContent = nextCss;
+    }
 }

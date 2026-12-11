@@ -536,6 +536,7 @@
 
 <script setup lang="ts">
 import { useTouchActivation } from '~/composables/ui/useTouchActivation';
+import { ensureDeferredBootGroup } from '~/utils/deferred-boot';
 import { isChatToolSelected } from '~/utils/chat/tool-registry';
 import { makeLeavingInert } from '~/utils/motion';
 import ChatMemorySettings from './ChatMemorySettings.vue';
@@ -584,6 +585,8 @@ import {
     THINKING_DISABLED,
     type OpenRouterReasoningEffort,
 } from '~~/shared/openrouter/reasoning';
+
+void ensureDeferredBootGroup('tools');
 
 const props = defineProps<{
     sheet?: boolean;

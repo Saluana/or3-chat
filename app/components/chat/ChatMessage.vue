@@ -429,106 +429,69 @@
                 <UFieldGroup
                     class="bg-(--md-surface) rounded-[var(--md-border-radius-small,var(--md-border-radius))] cm-action-group"
                 >
-                    <UTooltip
-                        :delay-duration="500"
-                        text="Copy"
-                        :teleport="true"
-                    >
-                        <UButton
-                            v-bind="copyButtonProps"
-                            aria-label="Copy message"
-                            @click="copyMessage"
-                        ></UButton>
-                    </UTooltip>
-                    <UTooltip
+                    <UButton
+                        v-bind="copyButtonProps"
+                        title="Copy"
+                        aria-label="Copy message"
+                        @click="copyMessage"
+                    />
+                    <UButton
                         v-if="props.canRetry"
-                        :delay-duration="500"
-                        text="Retry"
-                        :popper="{ strategy: 'fixed' }"
-                        :teleport="true"
-                    >
-                        <UButton
-                            v-bind="retryButtonProps"
-                            aria-label="Retry message"
-                            :disabled="props.retryDisabled"
-                            @click="onRetry"
-                        ></UButton>
-                    </UTooltip>
-                    <UTooltip
+                        v-bind="retryButtonProps"
+                        title="Retry"
+                        aria-label="Retry message"
+                        :disabled="props.retryDisabled"
+                        @click="onRetry"
+                    />
+                    <UButton
                         v-if="showContinueButton"
-                        :delay-duration="500"
-                        text="Continue"
-                        :popper="{ strategy: 'fixed' }"
-                        :teleport="true"
-                    >
-                        <UButton
-                            v-bind="continueButtonProps"
-                            aria-label="Continue generation"
-                            @click="onContinue"
-                        ></UButton>
-                    </UTooltip>
-                    <UTooltip
-                        :delay-duration="500"
-                        text="Branch"
-                        :teleport="true"
-                    >
-                        <UButton
-                            v-bind="branchButtonProps"
-                            aria-label="Branch conversation"
-                            :disabled="
-                                props.message.pending === true || branching
-                            "
-                            @click="onBranch"
-                        ></UButton>
-                    </UTooltip>
-                    <UTooltip
-                        :delay-duration="500"
-                        text="Edit"
-                        :teleport="true"
-                    >
-                        <UButton
-                            ref="editButton"
-                            v-bind="editButtonProps"
-                            aria-label="Edit message"
-                            :disabled="props.message.pending === true"
-                            @click="wrappedBeginEdit"
-                        ></UButton>
-                    </UTooltip>
-                    <UTooltip
-                        v-if="projectMessageContext?.canRemember && !props.message.pending"
-                        :delay-duration="500"
-                        text="Remember for this project"
-                        :teleport="true"
-                    >
-                        <UButton
-                            v-bind="pluginActionButtonProps"
-                            :icon="saveMemoryIcon"
-                            aria-label="Remember for this project"
-                            @click="projectMessageContext?.startRemember()"
-                        />
-                    </UTooltip>
+                        v-bind="continueButtonProps"
+                        title="Continue"
+                        aria-label="Continue generation"
+                        @click="onContinue"
+                    />
+                    <UButton
+                        v-bind="branchButtonProps"
+                        title="Branch"
+                        aria-label="Branch conversation"
+                        :disabled="
+                            props.message.pending === true || branching
+                        "
+                        @click="onBranch"
+                    />
+                    <UButton
+                        ref="editButton"
+                        v-bind="editButtonProps"
+                        title="Edit"
+                        aria-label="Edit message"
+                        :disabled="props.message.pending === true"
+                        @click="wrappedBeginEdit"
+                    />
+                    <UButton
+                        v-if="canRememberProjectMemory"
+                        v-bind="pluginActionButtonProps"
+                        :icon="saveMemoryIcon"
+                        title="Remember for this project"
+                        aria-label="Remember for this project"
+                        @click="projectMessageContext?.startRemember()"
+                    />
                     <!-- Dynamically registered plugin actions -->
-                    <template v-for="action in extraActions" :key="action.id">
-                        <UTooltip
-                            :delay-duration="500"
-                            :text="
-                                action.disabledReason?.(
-                                    messageActionContext()
-                                ) || action.tooltip
-                            "
-                            :teleport="true"
-                        >
-                            <UButton
-                                v-bind="pluginActionButtonProps"
-                                :icon="action.icon"
-                                :aria-label="action.tooltip || action.id"
-                                :disabled="
-                                    action.disabled?.(messageActionContext())
-                                "
-                                @click="() => runExtraAction(action)"
-                            ></UButton>
-                        </UTooltip>
-                    </template>
+                    <UButton
+                        v-for="action in extraActions"
+                        :key="action.id"
+                        v-bind="pluginActionButtonProps"
+                        :icon="action.icon"
+                        :title="
+                            action.disabledReason?.(
+                                messageActionContext()
+                            ) || action.tooltip
+                        "
+                        :aria-label="action.tooltip || action.id"
+                        :disabled="
+                            action.disabled?.(messageActionContext())
+                        "
+                        @click="() => runExtraAction(action)"
+                    />
                 </UFieldGroup>
                 <UTooltip
                     v-if="usageLabel"
@@ -623,9 +586,15 @@
                 </div>
             </div>
         </template>
-        <ProjectMessageContext ref="projectMessageContext" :thread-id="props.threadId" :message-id="props.message.id" :text="props.message.text" />
+        <ProjectMessageContext
+            v-if="chatProjectId"
+            ref="projectMessageContext"
+            :thread-id="props.threadId"
+            :message-id="props.message.id"
+            :text="props.message.text"
+        />
         <ThreadChildLinks
-            v-if="props.message.id && !props.message.pending"
+            v-if="showThreadChildLinks"
             :thread-id="props.threadId"
             :message-id="props.message.id"
             :tool-result-message-ids="props.message.toolResultMessageIds"
@@ -668,8 +637,9 @@ import { StreamMarkdown, streamMarkdownComponents } from '~/utils/stream-markdow
 import ChatMessageImage from './ChatMessageImage.vue';
 import ReasoningAccordion from './ReasoningAccordion.vue';
 import { useRafFn, useClipboard } from '@vueuse/core';
-import { useThemeOverrides } from '~/composables/useThemeResolver';
-import { useIcon } from '~/composables/useIcon';
+import { useChatMessageSharedTheme } from '~/composables/chat/useChatMessageSharedTheme';
+import { useChatProjectOwner } from '~/composables/projects/useChatProjectOwner';
+import { useChatBranchAnchors } from '~/composables/projects/useChatBranchAnchors';
 import { useMessageThumbnails } from '~/composables/chat/useMessageThumbnails';
 import {
     processAssistantMarkdown,
@@ -748,144 +718,55 @@ const emit = defineEmits<{
     (e: 'view-related-thread', target: { threadId: string; originThreadId: string; anchorMessageId: string; generation: number }): void;
 }>();
 
-const warningIcon = useIcon('ui.warning');
-const copyIcon = useIcon('chat.message.copy');
-const copiedIcon = useIcon('ui.check');
+const chatProjectId = useChatProjectOwner(() => props.threadId);
+const canRememberProjectMemory = computed(
+    () => Boolean(chatProjectId.value && props.message.id && props.message.text && !props.message.pending)
+);
+const branchAnchors = useChatBranchAnchors();
+const showThreadChildLinks = computed(() => {
+    if (!props.message.id || props.message.pending) return false;
+    if (!branchAnchors) return true;
+    if (branchAnchors.threadId() !== props.threadId) return false;
+    const anchors = branchAnchors.anchors.value;
+    return (
+        anchors === null ||
+        [props.message.id, ...(props.message.toolResultMessageIds ?? [])].some((id) =>
+            anchors.has(id)
+        )
+    );
+});
+
+const {
+    warningIcon,
+    usageIcon,
+    saveMemoryIcon,
+    previousIcon,
+    nextIcon,
+    baseCopyButtonProps,
+    copiedButtonProps,
+    retryButtonProps,
+    continueButtonProps,
+    branchButtonProps,
+    editButtonProps,
+    pluginActionButtonProps,
+    saveEditButtonProps,
+    cancelEditButtonProps,
+    userContainerOverrides,
+    assistantContainerOverrides,
+} = useChatMessageSharedTheme();
+
 const copied = ref(false);
 let copiedTimer: ReturnType<typeof setTimeout> | undefined;
-const retryIcon = useIcon('chat.message.retry');
-const usageIcon = useIcon('chat.message.usage');
-const continueIcon = useIcon('chat.message.continue');
-const branchIcon = useIcon('chat.message.branch');
-const editIcon = useIcon('chat.message.edit');
-const saveMemoryIcon = useIcon('sidebar.project.memory');
-const previousIcon = useIcon('ui.chevron.left');
-const nextIcon = useIcon('ui.chevron.right');
 
-const copyButtonOverrides = useThemeOverrides({
-    component: 'button',
-    context: 'message',
-    identifier: 'message.copy',
-    isNuxtUI: true,
-});
-const retryButtonOverrides = useThemeOverrides({
-    component: 'button',
-    context: 'message',
-    identifier: 'message.retry',
-    isNuxtUI: true,
-});
-const continueButtonOverrides = useThemeOverrides({
-    component: 'button',
-    context: 'message',
-    identifier: 'message.continue',
-    isNuxtUI: true,
-});
-const branchButtonOverrides = useThemeOverrides({
-    component: 'button',
-    context: 'message',
-    identifier: 'message.branch',
-    isNuxtUI: true,
-});
-const editButtonOverrides = useThemeOverrides({
-    component: 'button',
-    context: 'message',
-    identifier: 'message.edit',
-    isNuxtUI: true,
-});
-const pluginActionButtonOverrides = useThemeOverrides({
-    component: 'button',
-    context: 'message',
-    identifier: 'message.plugin-action',
-    isNuxtUI: true,
-});
-const saveEditButtonOverrides = useThemeOverrides({
-    component: 'button',
-    context: 'message',
-    identifier: 'message.save-edit',
-    isNuxtUI: true,
-});
-const cancelEditButtonOverrides = useThemeOverrides({
-    component: 'button',
-    context: 'message',
-    identifier: 'message.cancel-edit',
-    isNuxtUI: true,
-});
-const messageContainerOverrides = useThemeOverrides(
-    computed(() => ({
-        component: 'div',
-        context: 'message',
-        identifier:
-            props.message.role === 'user'
-                ? 'message.user-container'
-                : 'message.assistant-container',
-        isNuxtUI: false,
-    }))
+const copyButtonProps = computed(() =>
+    copied.value ? copiedButtonProps.value : baseCopyButtonProps.value
 );
 
-// Theme overrides for message buttons
-const copyButtonProps = computed(() => ({
-    icon: copyIcon.value,
-    color: 'info' as const,
-    size: 'sm' as const,
-    class: 'text-black dark:text-white/95 flex items-center justify-center',
-    ...copyButtonOverrides.value,
-    ...(copied.value ? { icon: copiedIcon.value } : {}),
-}));
-
-const retryButtonProps = computed(() => ({
-    icon: retryIcon.value,
-    color: 'info' as const,
-    size: 'sm' as const,
-    class: 'text-black dark:text-white/95 flex items-center justify-center',
-    ...retryButtonOverrides.value,
-}));
-
-const continueButtonProps = computed(() => ({
-    icon: continueIcon.value || 'heroicons:play-20-solid',
-    color: 'success' as const,
-    size: 'sm' as const,
-    class: 'text-black dark:text-white/95 flex items-center justify-center',
-    ...continueButtonOverrides.value,
-}));
-
-const branchButtonProps = computed(() => ({
-    icon: branchIcon.value,
-    color: 'info' as const,
-    size: 'sm' as const,
-    class: 'text-black dark:text-white/95 flex items-center justify-center',
-    ...branchButtonOverrides.value,
-}));
-
-const editButtonProps = computed(() => ({
-    icon: editIcon.value,
-    color: 'info' as const,
-    size: 'sm' as const,
-    class: 'text-black dark:text-white/95 flex items-center justify-center',
-    ...editButtonOverrides.value,
-}));
-
-const pluginActionButtonProps = computed(() => ({
-    color: 'info' as const,
-    size: 'sm' as const,
-    class: 'text-black dark:text-white/95 flex items-center justify-center',
-    ...pluginActionButtonOverrides.value,
-}));
-
-const saveEditButtonProps = computed(() => ({
-    size: 'sm' as const,
-    color: 'success' as const,
-    class: 'theme-btn',
-    ...saveEditButtonOverrides.value,
-}));
-
-const cancelEditButtonProps = computed(() => ({
-    size: 'sm' as const,
-    color: 'error' as const,
-    class: 'theme-btn',
-    ...cancelEditButtonOverrides.value,
-}));
-
-const messageContainerProps = computed(() => messageContainerOverrides.value);
+const messageContainerProps = computed(() =>
+    props.message.role === 'user'
+        ? userContainerOverrides.value
+        : assistantContainerOverrides.value
+);
 
 const roleVariant = computed<'user' | 'assistant'>(() =>
     props.message.role === 'user' ? 'user' : 'assistant'

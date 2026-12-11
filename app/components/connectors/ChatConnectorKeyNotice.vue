@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { useChatConnectors } from '~/composables/connectors/useConnectors';
+import { useChatConnectorsRead } from '~/composables/connectors/connector-bridge';
 import { useIcon } from '~/composables/useIcon';
 
 /** Before sending, names this chat's connectors that lost their key on reload.
@@ -9,7 +9,7 @@ import { useIcon } from '~/composables/useIcon';
 const props = defineProps<{ threadId?: string; draftId?: string }>();
 const emit = defineEmits<{ open: [id: string] }>();
 
-const chat = useChatConnectors({ threadId: () => props.threadId, draftId: () => props.draftId });
+const chat = useChatConnectorsRead({ threadId: () => props.threadId, draftId: () => props.draftId });
 const keyIcon = useIcon('connectors.key');
 const missing = computed(() => chat.ready.value ? chat.missingKeys.value : []);
 </script>

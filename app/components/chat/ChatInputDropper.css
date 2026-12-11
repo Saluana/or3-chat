@@ -101,12 +101,12 @@ textarea::-webkit-scrollbar-thumb:hover {
         black 1rem, black calc(100% - 1rem), var(--attachment-right-alpha, black));
 }
 
-.chat-input-main:has(.chat-input-attachments:not(:empty)) .chat-input-editor-container {
+.chat-input-main.chat-input-main--has-attachments .chat-input-editor-container {
     max-height: var(--chat-input-mobile-max-height, min(16rem, 20cqh));
 }
 
 @container chat-pane (height <= 500px) {
-    .chat-input-main:has(.chat-input-attachments:not(:empty)) .chat-input-editor-container {
+    .chat-input-main.chat-input-main--has-attachments .chat-input-editor-container {
         max-height: var(--chat-input-mobile-max-height, 12cqh);
     }
 
@@ -123,7 +123,7 @@ textarea::-webkit-scrollbar-thumb:hover {
             --chat-input-mobile-max-height: 7rem;
         }
 
-        .chat-input-main:has(.chat-input-attachments:not(:empty)) .chat-input-editor-container {
+        .chat-input-main.chat-input-main--has-attachments .chat-input-editor-container {
             --chat-input-mobile-max-height: 5rem;
         }
     }

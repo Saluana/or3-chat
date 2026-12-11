@@ -128,7 +128,7 @@
                     "category": "Reference",
                     "categoryOrder": 2,
                     "order": 4,
-                    "summary": "Typed client and server hooks, bounded sync observer completion, and global plugin rollback and uninstall payloads."
+                    "summary": "Typed client and server hooks, composer snapshots before editor initialization, bounded sync observer completion, and global plugin rollback and uninstall payloads."
                 }
             ]
         },
