@@ -243,6 +243,76 @@ test('leaving a listing during Get finishes setup and refreshes a cached My plug
     await page.close();
 });
 
+test('populated Shop serves all categories and counts retained claims', async ({}, info) => {
+    // Seed the disposable host directly so setup time and admin write throttles stay out of the measurements.
+    const buyer = await existingPerson('navigate');
+    const offer = { pluginId: QUICK_NOTES, expectedRevision: (await adminOffer(QUICK_NOTES)).offer.revision,
+        ...await reviewed(QUICK_NOTES), action: 'preview', terms: { kind: 'plan' }, featured: false, licenseConfirmed: false };
+    const baseline = await admin('/api/admin/shop/offers', offer);
+    const categories = (await admin('/api/admin/shop/storefront')).taxonomy.value.categories;
+    while (categories.length < 60) categories.push({ id: 'group-' + categories.length, name: 'Group ' + categories.length });
+    const plugins: Record<string, { categoryId: string; tagIds: string[] }> = {};
+    const now = Date.now();
+    const record = { schemaVersion: 1, revision: 1, updatedAt: now, updatedBy: 'benchmark' };
+    const created: string[] = [];
+    async function seed(path: string, value: object) {
+        await writeFile(path, JSON.stringify(value), { flag: 'wx' });
+        created.push(path);
+    }
+    await mkdir(shopFile('listings'), { recursive: true });
+    await mkdir(shopFile('users'), { recursive: true });
+    try {
+        for (let i = 0; i < 500; i++) {
+            const kind = i % 3 ? 'prompt' : 'connector';
+            const id = kind + '.sample-' + i.toString(16).padStart(8, '0');
+            plugins[id] = { categoryId: categories[i % categories.length].id, tagIds: [] };
+            const content = {
+                kind, name: 'Sample ' + i, summary: 'A sample for browsing and filtering.', publisherName: 'Sample',
+                description: 'Description. '.repeat(100), icon: 'lucide:book-open', externalCostNote: null,
+                ...(kind === 'prompt' ? { text: 'Write a report. '.repeat(500) }
+                    : { connector: { url: 'https://example.com/mcp/' + i, signIn: 'none' } }),
+            };
+            await seed(shopFile('listings', id + '.json'), { ...record, id, listed: true, listedAt: now, requestId: randomUUID(), content });
+            const userId = 'sample-' + i;
+            await seed(libraryFile(userId), { schemaVersion: 1, revision: 1, userId, items: [{
+                pluginId: QUICK_NOTES, addedAt: now, hidden: false,
+                grants: [{ id: randomUUID(), kind: 'free', reference: null, startsAt: now, endsAt: null, revokedAt: null }],
+            }] });
+        }
+        await seed(shopFile('categories.json'), { ...record, taxonomy: { categories, tags: [], plugins } });
+
+        const timings: Record<string, number[]> = {};
+        async function measure<T>(name: string, request: () => Promise<T>) {
+            const start = performance.now();
+            const result = await request();
+            (timings[name] ??= []).push(Math.round((performance.now() - start) * 10) / 10);
+            return result;
+        }
+        async function read(query = '') {
+            return json(await owner.api.get('/api/shop/catalog' + query));
+        }
+        const first = await measure('coldCatalog', read);
+        expect(first.total).toBe(503);
+        expect(first.categoryPreviews).toHaveLength(60);
+        for (let i = 0; i < 20; i++) {
+            expect(await measure('warmCatalog', () => read())).toMatchObject({ total: 503 });
+            expect(await measure('search', () => read('?search=Sample&page=2'))).toMatchObject({ total: 500, page: 2 });
+            expect(await measure('library', async () => json(await buyer.api.get('/api/shop/library')))).toMatchObject({
+                complete: true, items: [{ pluginId: COLORS, enabledHere: true }],
+            });
+        }
+        for (let i = 0; i < 5; i++) {
+            expect(await measure('paidPreview', () => admin('/api/admin/shop/offers', offer))).toMatchObject({ kept: baseline.kept + 500 });
+        }
+        await writeFile(info.outputPath('shop-scale.json'), JSON.stringify({
+            listings: first.total, categories: first.categoryPreviews.length, syntheticLibraries: 500, existingOwners: baseline.kept,
+            catalogBytes: Buffer.byteLength(JSON.stringify(first)), timingsMs: timings,
+        }, null, 2));
+    } finally {
+        for (const path of created) await rm(path);
+    }
+});
+
 /** Every address that could hand a plugin's code or powers to this person. */
 async function addresses(person: Person, pluginId: string) {
     const manifest = await runtime(owner);
