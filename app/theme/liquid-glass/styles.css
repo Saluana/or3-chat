@@ -78,14 +78,6 @@ html[data-theme="liquid-glass"] {
         --or3-tab-shadow-active: none;
     }
 
-    /* On desktop nothing scrolls under the tab bar: the blur only covers the
-       static content background, so it looks the same without it. A backdrop
-       blur also samples past the bar's edge, so the browser recomputed it for
-       every scroll frame of the content below and the tabs flashed. */
-    .workspace-chrome:not(.workspace-chrome--mobile) {
-        -webkit-backdrop-filter: none;
-    }
-
     .workspace-chrome:not(.workspace-chrome--mobile) .workspace-chrome-actions
         .workspace-chrome-action,
     .workspace-chrome:not(.workspace-chrome--mobile) .workspace-chrome-actions
@@ -1454,8 +1446,8 @@ html[data-theme='liquid-glass'].dark .chat-empty-hero {
         border-radius: calc(var(--md-border-radius-large) + 12px);
         background: color-mix(in srgb, var(--md-surface) 72%, transparent);
         box-shadow: 0 12px 36px rgb(0 0 0 / 0.05);
-        -webkit-backdrop-filter: blur(14px);
-        backdrop-filter: blur(14px);
+        -webkit-backdrop-filter: var(--lg-frost-card);
+        backdrop-filter: var(--lg-frost-card);
     }
     html[data-theme='liquid-glass'] .chat-empty-state[data-layout='cards'] .chat-empty-action {
         gap: 14px;
@@ -2107,6 +2099,7 @@ html[data-theme='liquid-glass'] .workspace-chrome {
     --or3-tab-radius: 999px;
     border-bottom: 0 !important;
     -webkit-backdrop-filter: none;
+    backdrop-filter: none;
 }
 html[data-theme='liquid-glass'] .workspace-tab-wrap.is-active {
     border-radius: 999px;
@@ -2447,6 +2440,19 @@ html[data-theme='liquid-glass'] button[role='switch']:active [data-slot='thumb']
 @keyframes lg-shrink { to { opacity: 0; scale: 0.94; filter: blur(3px); } }
 @keyframes lg-in { from { opacity: 0; filter: blur(3px); translate: 0 4px; } }
 @keyframes lg-arrive { from { opacity: 0; scale: 0.9; translate: 0 14px; filter: blur(4px); } }
+
+@media (max-width: 767px), (pointer: coarse) {
+    html[data-theme='liquid-glass'] {
+        --lg-frost-clear: blur(4px) saturate(180%);
+        --lg-frost-card: blur(8px) saturate(170%);
+        --lg-frost-pane: blur(12px) saturate(180%);
+    }
+
+    @keyframes lg-swell { from { scale: 0.82; } }
+    @keyframes lg-shrink { to { opacity: 0; scale: 0.94; } }
+    @keyframes lg-in { from { opacity: 0; translate: 0 4px; } }
+    @keyframes lg-arrive { from { opacity: 0; scale: 0.9; translate: 0 14px; } }
+}
 
 @media (prefers-reduced-motion: no-preference) {
     html[data-theme='liquid-glass']:not([data-motion-resolved='reduced']) {

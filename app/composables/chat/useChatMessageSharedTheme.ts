@@ -1,9 +1,28 @@
-import { computed, effectScope } from 'vue';
+import { computed, effectScope, type ComputedRef, type InjectionKey } from 'vue';
+import type { RuntimeOptions } from '@nuxt/icon/module';
 import { useNuxtApp } from '#app';
+import { useAppConfig, type useToast } from '#imports';
+import { useMessageActions } from '~/composables/chat/useMessageActions';
 import { useIcon } from '~/composables/useIcon';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
+import { mergeOverrideClasses } from '~/theme/_shared/merge-override-classes';
 
-function createSharedChatMessageTheme() {
+export const chatMessageViewKey: InjectionKey<{
+    actionIconClasses: ComputedRef<ReadonlyMap<string, string>>;
+    toast: ReturnType<typeof useToast>;
+}> = Symbol('chat-message-view');
+
+const ACTION_BUTTON_BASE = 'inline-flex items-center justify-center aspect-square h-8 p-0 rounded-[var(--md-border-radius-small)] cursor-pointer transition-colors disabled:cursor-not-allowed disabled:opacity-75 aria-disabled:cursor-not-allowed aria-disabled:opacity-75 focus-visible:outline-3 focus-visible:outline-(--cm-action-color)/25';
+const ACTION_VARIANTS: Record<string, string> = {
+    solid: 'text-inverted bg-(--cm-action-color) hover:bg-(--cm-action-color)/75 active:bg-(--cm-action-color)/75 disabled:bg-(--cm-action-color) aria-disabled:bg-(--cm-action-color)',
+    outline: 'text-(--cm-action-color) ring ring-inset ring-(--cm-action-color)/50 hover:bg-(--cm-action-color)/10 active:bg-(--cm-action-color)/10',
+    soft: 'text-(--cm-action-color) bg-(--cm-action-color)/10 hover:bg-(--cm-action-color)/15 active:bg-(--cm-action-color)/15',
+    subtle: 'text-(--cm-action-color) bg-(--cm-action-color)/10 ring ring-inset ring-(--cm-action-color)/25 hover:bg-(--cm-action-color)/15 active:bg-(--cm-action-color)/15',
+    ghost: 'text-(--cm-action-color) hover:bg-(--cm-action-color)/10 active:bg-(--cm-action-color)/10 disabled:bg-transparent aria-disabled:bg-transparent',
+    link: 'text-(--cm-action-color) hover:text-(--cm-action-color)/75 active:text-(--cm-action-color)/75',
+};
+
+function createSharedChatMessageTheme(nuxtApp: ReturnType<typeof useNuxtApp>) {
     const warningIcon = useIcon('ui.warning');
     const copyIcon = useIcon('chat.message.copy');
     const copiedIcon = useIcon('ui.check');
@@ -16,41 +35,86 @@ function createSharedChatMessageTheme() {
     const previousIcon = useIcon('ui.chevron.left');
     const nextIcon = useIcon('ui.chevron.right');
 
-    const copyButtonOverrides = useThemeOverrides({
-        component: 'button',
-        context: 'message',
-        identifier: 'message.copy',
-        isNuxtUI: true,
-    });
-    const retryButtonOverrides = useThemeOverrides({
-        component: 'button',
-        context: 'message',
-        identifier: 'message.retry',
-        isNuxtUI: true,
-    });
-    const continueButtonOverrides = useThemeOverrides({
-        component: 'button',
-        context: 'message',
-        identifier: 'message.continue',
-        isNuxtUI: true,
-    });
-    const branchButtonOverrides = useThemeOverrides({
-        component: 'button',
-        context: 'message',
-        identifier: 'message.branch',
-        isNuxtUI: true,
-    });
-    const editButtonOverrides = useThemeOverrides({
-        component: 'button',
-        context: 'message',
-        identifier: 'message.edit',
-        isNuxtUI: true,
-    });
-    const pluginActionButtonOverrides = useThemeOverrides({
-        component: 'button',
-        context: 'message',
-        identifier: 'message.plugin-action',
-        isNuxtUI: true,
+    const appConfig = useAppConfig();
+    type ButtonUiConfig = {
+        defaultVariants?: { variant?: string };
+        variants?: Record<string, Record<string, unknown>>;
+        slots?: { base?: string | string[]; leadingIcon?: string | string[] };
+    };
+    function actionButton(identifier: string, icon?: () => string, defaultColor = 'info', grouped = true) {
+        const overrides = useThemeOverrides({
+            component: 'button',
+            context: 'message',
+            identifier,
+            isNuxtUI: true,
+        });
+        return computed(() => {
+            const props = overrides.value;
+            const buttonConfig = (appConfig.ui as { button?: ButtonUiConfig } | undefined)?.button;
+            const color = String(props.color ?? defaultColor);
+            const actionColor = { '--cm-action-color': `var(--ui-${color}, var(--ui-text))` };
+            const variant = String(props.variant ?? buttonConfig?.defaultVariants?.variant ?? 'solid');
+            const variants = buttonConfig?.variants;
+            const className = mergeOverrideClasses(ACTION_BUTTON_BASE, [
+                buttonConfig?.slots?.base,
+                ACTION_VARIANTS[variant],
+                variants?.color?.[color],
+                variants?.variant?.[variant],
+                grouped && 'not-only:first:rounded-e-none not-only:last:rounded-s-none not-last:not-first:rounded-none focus-visible:z-[1]',
+                props.ui?.base,
+                props.class ?? 'text-black dark:text-white/95',
+            ]);
+            return {
+                attrs: {
+                    type: 'button' as const,
+                    class: className,
+                    style: props.style ? [actionColor, props.style] : actionColor,
+                    disabled: props.disabled === true || props.loading === true,
+                    'data-slot': 'base',
+                    'data-theme-target': props['data-theme-target'],
+                    'data-theme-matches': props['data-theme-matches'],
+                    'aria-disabled': props['aria-disabled'] as boolean | 'true' | 'false' | undefined,
+                },
+                icon: String(props.icon ?? icon?.() ?? ''),
+                iconClass: mergeOverrideClasses('size-4 shrink-0', [buttonConfig?.slots?.leadingIcon, props.ui?.leadingIcon]),
+            };
+        });
+    }
+
+    const baseCopyButtonProps = actionButton('message.copy', () => copyIcon.value);
+    const copiedButtonProps = computed(() => ({ ...baseCopyButtonProps.value, icon: copiedIcon.value }));
+    const retryButtonProps = actionButton('message.retry', () => retryIcon.value);
+    const continueButtonProps = actionButton('message.continue', () => continueIcon.value || 'heroicons:play-20-solid', 'success');
+    const branchButtonProps = actionButton('message.branch', () => branchIcon.value);
+    const editButtonProps = actionButton('message.edit', () => editIcon.value);
+    const pluginActionButtonProps = actionButton('message.plugin-action');
+    const versionButtonProps = actionButton('message.plugin-action', undefined, 'info', false);
+    const userActions = useMessageActions({ role: 'user' });
+    const assistantActions = useMessageActions({ role: 'assistant' });
+    const actionIconClasses = computed(() => {
+        const options = appConfig.icon as Partial<RuntimeOptions> | undefined;
+        const prefix = options?.cssSelectorPrefix;
+        const classes = new Map<string, string>();
+        if (options?.mode !== 'css' || prefix === undefined || options.size || options.class || options.customize ||
+            Object.keys(options.attrs ?? {}).some(key => key !== 'aria-hidden')) return classes;
+
+        const names = [
+            baseCopyButtonProps.value.icon, copiedButtonProps.value.icon, retryButtonProps.value.icon,
+            continueButtonProps.value.icon, branchButtonProps.value.icon, editButtonProps.value.icon,
+            usageIcon.value, saveMemoryIcon.value, previousIcon.value, nextIcon.value,
+            ...userActions.value.map(action => action.icon),
+            ...assistantActions.value.map(action => action.icon),
+        ];
+        for (const name of names) {
+            // Nuxt Icon CSS uses the resolved name verbatim. The view renders a
+            // hidden UIcon for each name so Nuxt still loads and installs its CSS.
+            if (name && /^[a-z\d]+(?:-[a-z\d]+)*:[a-z\d]+(?:-[a-z\d]+)*$/.test(name) &&
+                !(prefix && name.startsWith(prefix)) && !options.aliases?.[name] &&
+                !nuxtApp.vueApp.component(name)) {
+                classes.set(name, `iconify ${prefix}${name}`);
+            }
+        }
+        return classes;
     });
     const saveEditButtonOverrides = useThemeOverrides({
         component: 'button',
@@ -77,51 +141,6 @@ function createSharedChatMessageTheme() {
         isNuxtUI: false,
     });
 
-    const baseCopyButtonProps = computed(() => ({
-        icon: copyIcon.value,
-        color: 'info' as const,
-        size: 'sm' as const,
-        class: 'text-black dark:text-white/95 flex items-center justify-center',
-        ...copyButtonOverrides.value,
-    }));
-    const copiedButtonProps = computed(() => ({
-        ...baseCopyButtonProps.value,
-        icon: copiedIcon.value,
-    }));
-    const retryButtonProps = computed(() => ({
-        icon: retryIcon.value,
-        color: 'info' as const,
-        size: 'sm' as const,
-        class: 'text-black dark:text-white/95 flex items-center justify-center',
-        ...retryButtonOverrides.value,
-    }));
-    const continueButtonProps = computed(() => ({
-        icon: continueIcon.value || 'heroicons:play-20-solid',
-        color: 'success' as const,
-        size: 'sm' as const,
-        class: 'text-black dark:text-white/95 flex items-center justify-center',
-        ...continueButtonOverrides.value,
-    }));
-    const branchButtonProps = computed(() => ({
-        icon: branchIcon.value,
-        color: 'info' as const,
-        size: 'sm' as const,
-        class: 'text-black dark:text-white/95 flex items-center justify-center',
-        ...branchButtonOverrides.value,
-    }));
-    const editButtonProps = computed(() => ({
-        icon: editIcon.value,
-        color: 'info' as const,
-        size: 'sm' as const,
-        class: 'text-black dark:text-white/95 flex items-center justify-center',
-        ...editButtonOverrides.value,
-    }));
-    const pluginActionButtonProps = computed(() => ({
-        color: 'info' as const,
-        size: 'sm' as const,
-        class: 'text-black dark:text-white/95 flex items-center justify-center',
-        ...pluginActionButtonOverrides.value,
-    }));
     const saveEditButtonProps = computed(() => ({
         size: 'sm' as const,
         color: 'success' as const,
@@ -136,6 +155,9 @@ function createSharedChatMessageTheme() {
     }));
 
     return {
+        actionIconClasses,
+        userActions,
+        assistantActions,
         warningIcon,
         usageIcon,
         saveMemoryIcon,
@@ -148,6 +170,7 @@ function createSharedChatMessageTheme() {
         branchButtonProps,
         editButtonProps,
         pluginActionButtonProps,
+        versionButtonProps,
         saveEditButtonProps,
         cancelEditButtonProps,
         userContainerOverrides,
@@ -169,7 +192,7 @@ export function useChatMessageSharedTheme(): SharedChatMessageTheme {
     const existing = cache.get(nuxtApp);
     if (existing) return existing;
     const scope = effectScope(true);
-    const created = scope.run(() => createSharedChatMessageTheme())!;
+    const created = scope.run(() => createSharedChatMessageTheme(nuxtApp))!;
     cache.set(nuxtApp, created);
     if (import.meta.client) {
         nuxtApp.vueApp.onUnmount(() => {

@@ -552,6 +552,7 @@ import { createRuntimeUuid } from '~~/shared/runtime-id';
 import { trustedEditorRevision } from '~/composables/plugins/trusted-editor';
 import { useIcon } from '~/composables/useIcon';
 import {
+    getPaneInputTabId,
     registerPaneInput,
     unregisterPaneInput,
 } from '~/composables/chat/useChatInputBridge';
@@ -1056,9 +1057,7 @@ onMounted(() => {
     window.addEventListener('pagehide', saveDraftNow);
     document.addEventListener('visibilitychange', saveDraftWhenHidden);
     inputReady = true;
-    if (props.paneId && !componentDisposed && inputActive.value) {
-        registerPaneInput(props.paneId, { tabId: props.tabId, setText, focus, triggerSend, sendText, insertReference, attachFile, attachStoredFile });
-    }
+    if (!componentDisposed && inputActive.value) registerOwnedInput();
     if (process.client) {
         void restoreDraft(props.tabId);
         scheduleIdleEditorInit();
@@ -1348,7 +1347,8 @@ const quotedText = computed(() => quotes.value.map(q =>
     [q.text.split(/\r?\n/u).map(line => '> ' + line).join('\n'), q.comment].filter(Boolean).join('\n\n')
 ).join('\n\n'));
 const contextPreview = useContextPreview({ threadId: () => props.threadId, draftId: promptOwnerId, model: previewModel,
-    enabled: () => inputActive.value && Boolean(props.threadId || connected.value || apiKey.value || hasInstanceKey.value || isOpenAiModel(selectedModel.value) || chatSettingsOpen.value || showModelCatalog.value),
+    enabled: () => inputActive.value && !props.streaming && !props.loading &&
+        Boolean(props.threadId || connected.value || apiKey.value || hasInstanceKey.value || isOpenAiModel(selectedModel.value) || chatSettingsOpen.value || showModelCatalog.value),
     text: promptText, extraText: () => [quotedText.value, ...largeTextBlocks.value.map(block => block.text)].filter(Boolean).join('\n\n'),
     attachments: () => attachments.value, promptSelection: stagedPromptId,
     revision: () => [props.contextRevision, promptSelectionRevision.value], reasoning: previewReasoning });
@@ -2370,16 +2370,25 @@ defineExpose({ setText, focus, triggerSend, sendText, insertReference, attachFil
     }),
 });
 
-onBeforeUnmount(() => {
-    if (props.paneId) unregisterPaneInput(props.paneId);
-});
+let registeredInput: { paneId: string; tabId?: string } | undefined;
+function registerOwnedInput() {
+    if (!props.paneId) return;
+    registeredInput = { paneId: props.paneId, tabId: props.tabId };
+    registerPaneInput(props.paneId, { tabId: props.tabId, setText, focus, triggerSend, sendText, insertReference, attachFile, attachStoredFile });
+}
+function unregisterOwnedInput() {
+    const owner = registeredInput;
+    registeredInput = undefined;
+    if (owner && getPaneInputTabId(owner.paneId) === owner.tabId) unregisterPaneInput(owner.paneId);
+}
+onBeforeUnmount(unregisterOwnedInput);
 // A cached (hidden) chat view must not receive input meant for the view now
 // showing in its pane.
 watch(inputActive, (active) => {
     if (!active) {
-        if (props.paneId) unregisterPaneInput(props.paneId);
-    } else if (props.paneId && !componentDisposed && inputReady) {
-        registerPaneInput(props.paneId, { tabId: props.tabId, setText, focus, triggerSend, sendText, insertReference, attachFile, attachStoredFile });
+        unregisterOwnedInput();
+    } else if (!componentDisposed && inputReady) {
+        registerOwnedInput();
     }
 }, { flush: 'sync' });
 

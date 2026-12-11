@@ -29,8 +29,11 @@ textarea::-webkit-scrollbar-thumb:hover {
     opacity: 1;
 }
 
-/* Smooth transitions */
-* {
+button,
+a,
+input,
+textarea,
+[role='button'] {
     transition-property: color, background-color, border-color, opacity,
         transform;
     transition-timing-function: var(--app-motion-easing-standard, cubic-bezier(0, 0, 0.2, 1));

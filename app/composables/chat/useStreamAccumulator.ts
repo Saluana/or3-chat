@@ -28,7 +28,7 @@
  * - Reset: `reset()` clears state and prepares for new stream (reusable accumulator)
  *
  * **Performance**
- * - RAF batching reduces reactive updates from ~100/sec to ~60/sec (one per frame)
+ * - The first update runs on the next frame. Short replies then wait at least 48 ms between updates.
  * - Expected token rate: 10-100 tokens/sec from LLM (depends on model speed)
  * - Memory: typical message accumulates 1-10KB, warns at 100KB
  * - Version counter: increments on every flush (used by watchers)
@@ -65,6 +65,7 @@ import { normalizeStreamingMessage } from '~/utils/chat/messages';
 
 const MEDIUM_STREAM_LENGTH = 20_000;
 const LARGE_STREAM_LENGTH = 60_000;
+const NORMAL_FLUSH_INTERVAL_MS = 48;
 const MEDIUM_FLUSH_INTERVAL_MS = 80;
 const LARGE_FLUSH_INTERVAL_MS = 125;
 
@@ -169,19 +170,23 @@ export function createStreamAccumulator(): StreamAccumulatorApi {
         state.version++;
     }
 
+    function flushInterval() {
+        const length = state.text.length + state.reasoningText.length + pendingLength;
+        if (length >= LARGE_STREAM_LENGTH) return LARGE_FLUSH_INTERVAL_MS;
+        if (length >= MEDIUM_STREAM_LENGTH) return MEDIUM_FLUSH_INTERVAL_MS;
+        return NORMAL_FLUSH_INTERVAL_MS;
+    }
+
     function schedule() {
         if (microtaskToken != null || _finalized) return;
         if (typeof (globalThis as GlobalWithRAF).requestAnimationFrame === 'function') {
-            const length = state.text.length + state.reasoningText.length + pendingLength;
-            const interval = length >= LARGE_STREAM_LENGTH ? LARGE_FLUSH_INTERVAL_MS
-                : length >= MEDIUM_STREAM_LENGTH ? MEDIUM_FLUSH_INTERVAL_MS : 0;
-            const delay = lastFlush == null ? 0 : Math.max(0, interval - (performance.now() - lastFlush));
+            const interval = flushInterval();
+            // On short replies the next eligible animation frame is close
+            // enough to wait for directly, without a timer before that frame.
+            const delay = lastFlush == null || interval === NORMAL_FLUSH_INTERVAL_MS
+                ? 0 : Math.max(0, interval - (performance.now() - lastFlush));
             if (delay > 0) {
-                if (timeout != null) clearTimeout(timeout);
-                if (frame != null) {
-                    getCAF()(frame);
-                    frame = null;
-                }
+                if (timeout != null || frame != null) return;
                 timeout = setTimeout(() => {
                     timeout = null;
                     frame = getRAF()(flushWhenDue);
@@ -204,10 +209,7 @@ export function createStreamAccumulator(): StreamAccumulatorApi {
 
     function flushWhenDue() {
         frame = null;
-        const length = state.text.length + state.reasoningText.length + pendingLength;
-        const interval = length >= LARGE_STREAM_LENGTH ? LARGE_FLUSH_INTERVAL_MS
-            : length >= MEDIUM_STREAM_LENGTH ? MEDIUM_FLUSH_INTERVAL_MS : 0;
-        if (lastFlush != null && performance.now() - lastFlush < interval) {
+        if (lastFlush != null && performance.now() - lastFlush < flushInterval()) {
             schedule();
             return;
         }

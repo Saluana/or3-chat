@@ -198,11 +198,16 @@ describe('WorkspaceTabBar', () => {
         const pointer = { bubbles: true, pointerId: 1, pointerType: 'mouse', isPrimary: true };
         source.dispatchEvent(new PointerEvent('pointerdown', { ...pointer, button: 0, clientX: 10 }));
         source.dispatchEvent(new PointerEvent('pointermove', { ...pointer, clientX: 250 }));
+        await wrapper.setProps({ activeTabId: 'tab-doc', visibleTabIds: new Set(['tab-doc']) });
+        expect(wrapper.get('.workspace-tab-bar').classes()).toContain('is-drag-active');
+        expect(source.classList.contains('is-dragging')).toBe(true);
         source.dispatchEvent(new PointerEvent('pointerup', { ...pointer, clientX: 250 }));
         await wrapper.vm.$nextTick();
 
         expect(wrapper.emitted('reorder')).toEqual([['tab-chat', 1]]);
         expect(wrapper.emitted('activate')).toBeUndefined();
+        expect(wrapper.get('.workspace-tab-bar').classes()).not.toContain('is-drag-active');
+        expect(source.classList.contains('is-dragging')).toBe(false);
         wrapper.unmount();
     });
 });
