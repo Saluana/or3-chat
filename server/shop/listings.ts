@@ -1,15 +1,15 @@
 import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
-import { createError, setResponseHeader, type H3Event } from 'h3';
+import { createError, getQuery, setResponseHeader, type H3Event } from 'h3';
 import { z } from 'zod';
 import {
     SHOP_LISTING_IMAGE_MAX_BYTES, ShopListingContentSchema, ShopListingIdSchema, type ShopListingChange, type ShopListingContent,
 } from '~~/shared/shop/listings';
 import { pluginGroups, type ShopTaxonomy } from '~~/shared/shop/storefront';
 import type { ShopListing } from '~~/shared/shop/view';
-import { decodeShopImage } from './banner-images';
+import { decodeShopImage, shopImageCached } from './banner-images';
 import { shopConnectorUrl } from './connector-check';
-import { readShopFile, shopPath, ShopStoreError, withShopLock, writeShopFile } from './files';
+import { mapShopFiles, readShopFile, shopFileCache, shopPath, ShopStoreError, withShopLock, writeShopFile } from './files';
 import { readTaxonomy, writeTaxonomy } from './storefront';
 
 const maxListings = 500;
@@ -23,7 +23,7 @@ function isConnectorAddress(value: string) {
     }
 }
 const timestamp = z.number().int().nonnegative();
-const ListingFile = z.object({
+const ListingRecord = z.object({
     schemaVersion: z.literal(1),
     id: ShopListingIdSchema,
     requestId: z.uuid(),
@@ -32,14 +32,30 @@ const ListingFile = z.object({
     listedAt: timestamp.nullable(),
     updatedBy: z.string().min(1).max(256),
     updatedAt: timestamp,
-    content: ShopListingContentSchema.refine((content) => content.kind === 'prompt'
-        || [content.connector.url, content.connector.issuer].every((address) => address === undefined || isConnectorAddress(address))),
-    image: z.string().refine((value) => decodeLogo(value) !== undefined).optional(),
-}).strict().refine(({ id, content, listed, listedAt }) => id.startsWith(`${content.kind}.`) && (!listed || listedAt !== null));
+    image: z.string().max(4 * Math.ceil(SHOP_LISTING_IMAGE_MAX_BYTES / 3) + 32).optional(),
+});
+const validListing = ({ id, content, listed, listedAt }: {
+    id: string; content: { kind: 'prompt' } | Pick<Extract<ShopListingContent, { kind: 'connector' }>, 'kind' | 'connector'>;
+    listed: boolean; listedAt: number | null;
+}) => id.startsWith(`${content.kind}.`) && (!listed || listedAt !== null) && (content.kind === 'prompt'
+    || [content.connector.url, content.connector.issuer].every(address => address === undefined || isConnectorAddress(address)));
+const ListingFile = ListingRecord.extend({ content: ShopListingContentSchema }).strict().refine(validListing);
+// Skip prompt body validation, description processing and base64 decoding on display-only scans.
+const [prompt, connector] = ShopListingContentSchema.options;
+const ListingCard = ListingRecord.extend({
+    content: z.discriminatedUnion('kind', [
+        prompt.omit({ description: true, text: true }).strip(),
+        connector.omit({ description: true }).strip(),
+    ]),
+}).strict().refine(validListing);
+type Card = z.infer<typeof ListingCard>;
 type Listing = z.infer<typeof ListingFile>;
 
-async function readListing(id: string): Promise<Listing | null> {
+async function readListing(id: string, checkImage = true): Promise<Listing | null> {
     const listing = await readShopFile(listingPath(id), ListingFile, 'listing-invalid');
+    if (checkImage && listing?.image !== undefined && !decodeLogo(listing.image)) {
+        throw new ShopStoreError('listing-invalid', 'The listing logo is damaged');
+    }
     if (listing && listing.id !== id) {
         throw new ShopStoreError('listing-invalid', `The listing for ${id} has a different id`);
     }
@@ -57,28 +73,50 @@ export async function findListing(id: string): Promise<Listing | null> {
 }
 
 /** A damaged entry stays on disk and does not hide the other listings. */
-export async function listListings(): Promise<{ listings: Listing[]; damagedListings: string[] }> {
+export function listListings() {
+    return scanListings(readListing);
+}
+
+const cards = shopFileCache<ShopListing | null>(maxListings);
+
+export function listingCard(id: string, taxonomy: ShopTaxonomy) {
+    const path = listingPath(ShopListingIdSchema.parse(id));
+    return cards([path, shopPath('categories.json')], async () => {
+        const card = await readShopFile(path, ListingCard, 'listing-invalid');
+        if (card && card.id !== id) throw new ShopStoreError('listing-invalid', 'Mismatched listing ID');
+        return card && publicListing(card, taxonomy);
+    });
+}
+
+export function listListingCards(taxonomy: ShopTaxonomy) {
+    return scanListings(id => listingCard(id, taxonomy));
+}
+
+async function scanListings<T extends object>(read: (id: string) => Promise<T | null>): Promise<{ listings: T[]; damagedListings: string[] }> {
     const names = await fs.readdir(shopPath('listings')).catch((error: NodeJS.ErrnoException) => {
         if (error.code === 'ENOENT') return [];
         throw error;
     });
-    const listings: Listing[] = [];
+    const listings: T[] = [];
     const damagedListings: string[] = [];
-    for (const name of names.sort()) {
+    const entries = await mapShopFiles(names.sort(), async (name) => {
         const id = name.endsWith('.json') ? name.slice(0, -5) : '';
-        if (!ShopListingIdSchema.safeParse(id).success) continue;
+        if (!ShopListingIdSchema.safeParse(id).success) return null;
         try {
-            const listing = await readListing(id);
-            if (listing) listings.push(listing);
+            return await read(id);
         } catch (error) {
             if (!(error instanceof ShopStoreError)) throw error;
-            damagedListings.push(id);
+            return id;
         }
+    });
+    for (const entry of entries) {
+        if (typeof entry === 'string') damagedListings.push(entry);
+        else if (entry) listings.push(entry);
     }
     return { listings, damagedListings };
 }
 
-function listingDisplay(listing: Listing, taxonomy: ShopTaxonomy, admin: boolean) {
+function listingDisplay(listing: Card, taxonomy: ShopTaxonomy, admin: boolean) {
     const { id, content, listed, listedAt, updatedAt } = listing;
     const { name, summary, publisherName, externalCostNote, icon } = content;
     return {
@@ -93,7 +131,7 @@ function listingDisplay(listing: Listing, taxonomy: ShopTaxonomy, admin: boolean
     };
 }
 
-export function publicListing(listing: Listing, taxonomy: ShopTaxonomy): ShopListing {
+export function publicListing(listing: Card, taxonomy: ShopTaxonomy): ShopListing {
     const { content } = listing;
     const display = listingDisplay(listing, taxonomy, false);
     return content.kind === 'prompt' ? { ...display, kind: content.kind }
@@ -246,11 +284,23 @@ export async function changeListing(change: ShopListingChange, actor: string) {
     }
 }
 
-export async function serveListingImage(event: H3Event, id: string | undefined, admin = false): Promise<Buffer> {
+async function readLogo(id: string) {
+    const listing = await readListing(id, false).catch(() => null);
+    const image = listing?.image && decodeLogo(listing.image);
+    return listing && image ? { ...image, revision: listing.revision, listed: listing.listed } : null;
+}
+
+// At most 4 MiB of decoded logo bytes. A replacement or unlisting changes the file stamp.
+const logos = shopFileCache<Awaited<ReturnType<typeof readLogo>>>(32);
+
+export async function serveListingImage(event: H3Event, id: string | undefined, admin = false): Promise<Buffer | undefined> {
     setResponseHeader(event, 'Cache-Control', 'no-store');
-    const listing = id ? await findListing(id) : null;
-    const image = listing?.image && (admin || listing.listed) ? decodeLogo(listing.image) : undefined;
-    if (!image) throw createError({ statusCode: 404, statusMessage: 'Listing image not found.' });
+    const missing = () => createError({ statusCode: 404, statusMessage: 'Listing image not found.' });
+    if (!id || !ShopListingIdSchema.safeParse(id).success) throw missing();
+    const image = await logos([listingPath(id)], () => readLogo(id));
+    const version = getQuery(event).v;
+    if (!image || (!admin && !image.listed) || (version !== undefined && version !== String(image.revision))) throw missing();
+    if (!admin && version && shopImageCached(event, id + '-' + version)) return;
     setResponseHeader(event, 'Content-Type', image.contentType);
     setResponseHeader(event, 'X-Content-Type-Options', 'nosniff');
     return image.bytes;

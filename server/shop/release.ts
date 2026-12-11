@@ -1,19 +1,39 @@
 import { createHash } from 'node:crypto';
 import { constants, promises as fs } from 'node:fs';
 import { join } from 'node:path';
-import type { ShopOffer } from '~~/shared/shop/contracts';
+import { ShopPluginIdSchema, type ShopOffer } from '~~/shared/shop/contracts';
+import { shopFileCache } from './files';
+import { EXTENSIONS_BASE_DIR } from '../admin/extensions/paths';
 import type { Or3ExtensionManifestV2 } from '../admin/extensions/types';
-import { PluginPackageRouteCatalog } from '../admin/plugins/package-route-catalog';
+import { PluginPackageRouteCatalog, type SelectedPackageRouteCatalog } from '../admin/plugins/package-route-catalog';
 import { SitePluginPolicyStore, type ApprovedSiteRelease } from '../admin/plugins/site-policy';
 
 const MAX_LICENSE_BYTES = 256 * 1024;
 
 export interface InstalledRelease {
     approved: ApprovedSiteRelease;
+    selected: Extract<SelectedPackageRouteCatalog, { status: 'ready' }>;
     manifest: Or3ExtensionManifestV2;
     license: { expression: string; text: string; textSha256: string };
 }
 export type ReleaseProblem = 'not-approved' | 'not-installed' | 'license-missing';
+
+type BrowseRelease = ReleaseProblem | (Omit<InstalledRelease, 'license'> & {
+    license: Omit<InstalledRelease['license'], 'text'>;
+});
+const summaries = shopFileCache<BrowseRelease>(512);
+
+/** Display only. Pointer and policy replacements invalidate the verified immutable release.
+ * Claims, approvals, installation and execution always use fresh verification. */
+export function browseRelease(pluginId: string): Promise<BrowseRelease> {
+    if (!ShopPluginIdSchema.safeParse(pluginId).success) return Promise.resolve('not-approved');
+    return summaries(['.plugin-admin', '.active'].map(dir => join(EXTENSIONS_BASE_DIR, dir, pluginId + '.json')), async () => {
+        const release = await installedRelease(pluginId);
+        if (typeof release === 'string') return release;
+        const { expression, textSha256 } = release.license;
+        return { ...release, license: { expression, textSha256 } };
+    });
+}
 
 /** The exact approved release installed on this site. Uses local records only. */
 export async function installedRelease(pluginId: string): Promise<InstalledRelease | ReleaseProblem> {
@@ -24,7 +44,7 @@ export async function installedRelease(pluginId: string): Promise<InstalledRelea
         return 'not-installed';
     }
     const license = await packageLicense(selected.packagePath, selected.manifest);
-    return license ? { approved: policy.approvedRelease, manifest: selected.manifest, license } : 'license-missing';
+    return license ? { selected, approved: policy.approvedRelease, manifest: selected.manifest, license } : 'license-missing';
 }
 
 /** The license a package declares, with the text it actually carries. */
@@ -62,7 +82,7 @@ export async function withRequirements(pluginIds: readonly string[]): Promise<{ 
 }
 
 /** Why an existing review no longer covers the installed release, or null when it does. */
-export function reviewProblem(offer: ShopOffer, release: InstalledRelease): 'permissions' | 'license' | null {
+export function reviewProblem(offer: ShopOffer, release: InstalledRelease | Exclude<BrowseRelease, string>): 'permissions' | 'license' | null {
     if (
         offer.approval?.authoritySha256 !== release.approved.authoritySha256 ||
         release.manifest.requestedGrants.some((grant) => !offer.approval!.grants.includes(grant))

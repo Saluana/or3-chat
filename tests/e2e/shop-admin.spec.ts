@@ -641,6 +641,9 @@ test('Shop admin uploads, replaces and removes custom banner images', async ({},
     expect(visible.status()).toBe(200);
     expect(visible.headers()['content-type']).toContain('image/png');
     expect(await visible.body()).toEqual(Buffer.from(first, 'base64'));
+    expect(visible.headers()['cache-control']).toContain('private');
+    expect(visible.headers()['cache-control']).toContain('immutable');
+    expect((await visitor.request.get(publicPath, { headers: { 'if-none-match': visible.headers().etag! } })).status()).toBe(304);
     await input.setInputFiles({ name: 'broken.png', mimeType: 'image/png', buffer: Buffer.from('not an image') });
     await expect(form.getByRole('alert')).toBeVisible();
     await expect(banner.locator('img')).toHaveAttribute('src', new RegExp(saved.image + '$'));
@@ -892,10 +895,10 @@ test('Shop admin writes prompts and connectors and puts them on shelves', async 
     await expect(dialog().getByRole('alert')).toContainText('Someone else changed this listing.');
     await expect(dialog().getByLabel('Short description')).toHaveValue('Typed in the slower tab.');
     // A reload that fails keeps the text too.
-    await page.route('**/api/admin/shop/offers', (route) => route.abort());
+    await page.route('**/api/admin/shop/offers?view=listings', (route) => route.abort());
     await dialog().getByRole('button', { name: 'Load the latest version' }).click();
     await expect(page.getByText('Could not load the prompts')).toBeAttached();
-    await page.unroute('**/api/admin/shop/offers');
+    await page.unroute('**/api/admin/shop/offers?view=listings');
     await expect(dialog().getByLabel('Short description')).toHaveValue('Typed in the slower tab.');
     await dialog().getByRole('button', { name: 'Load the latest version' }).click();
     await expect(dialog().getByLabel('Short description')).toHaveValue('Fixes grammar and keeps your voice.');
@@ -942,6 +945,11 @@ test('Shop admin writes prompts and connectors and puts them on shelves', async 
     const detail = `/api/shop/plugins/${prompt.pluginId}`;
     const logo = `/api/shop/listings/${connector.pluginId}/image`;
     expect((await visitor.request.get(detail)).status()).toBe(200);
+    const versioned = logo + '?v=' + (await listing('Team Notes')).revision;
+    const cached = await visitor.request.get(versioned);
+    expect(cached.headers()['cache-control']).toContain('immutable');
+    expect((await visitor.request.get(versioned, { headers: { 'if-none-match': cached.headers().etag! } })).status()).toBe(304);
+    expect((await visitor.request.get(logo + '?v=0')).status()).toBe(404);
     const served = await visitor.request.get(logo);
     expect([served.status(), served.headers()['x-content-type-options']]).toEqual([200, 'nosniff']);
     for (const [name, path, reader] of [['Friendly editor', '/admin/shop/prompts', detail], ['Team Notes', '/admin/shop/connectors', logo]] as const) {

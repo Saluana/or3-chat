@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import { ShopLibrarySchema, type ShopLibrary, type ShopLibraryItem } from '~~/shared/shop/contracts';
 import { isLiveGrant } from '~~/shared/shop/access';
-import { readShopFile, shopPath, ShopStoreError, withShopLock, writeShopFile } from './files';
+import { mapShopFiles, readShopFile, shopPath, ShopStoreError, withShopLock, writeShopFile } from './files';
 
 // Hashed so any provider's user ID is a safe, case-insensitive-filesystem-proof name.
 const fileId = (userId: string) => createHash('sha256').update(userId).digest('hex');
@@ -75,13 +75,13 @@ export async function lastingOwners(pluginId: string): Promise<string[]> {
         throw error;
     });
     const now = Date.now();
-    const owners: string[] = [];
-    for (const name of names) {
-        if (!/^[a-f0-9]{64}\.json$/.test(name)) continue;
+    const owners = await mapShopFiles(names, async (name) => {
+        if (!/^[a-f0-9]{64}\.json$/.test(name)) return null;
         const library = await readShopFile(shopPath('users', name), ShopLibrarySchema, 'library-invalid').catch(() => null);
         if (library?.items.some((item) => item.pluginId === pluginId && item.grants.some((grant) => isLiveGrant(grant, now) && grant.endsAt === null))) {
-            owners.push(library.userId);
+            return library.userId;
         }
-    }
-    return owners;
+        return null;
+    });
+    return owners.filter((id) => id !== null);
 }

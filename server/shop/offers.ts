@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import { z } from 'zod';
+import { fileSnapshot } from '../utils/file-snapshot';
 import { ShopOfferSchema, ShopPluginIdSchema, type ShopGrant, type ShopOffer } from '~~/shared/shop/contracts';
-import { readShopFile, shopPath, ShopStoreError, writeShopFile } from './files';
+import { mapShopFiles, readShopFile, shopPath, ShopStoreError, writeShopFile } from './files';
 
 const KeptSchema = z
     .object({
@@ -27,25 +28,37 @@ export async function readOffer(pluginId: string): Promise<ShopOffer | null> {
 }
 
 /** One damaged offer never hides the others. */
-export async function listOffers(): Promise<{ offers: ShopOffer[]; damaged: string[] }> {
+export async function listOffers(read: (id: string) => Promise<ShopOffer | null | 'invalid'> = readOffer): Promise<{ offers: ShopOffer[]; damaged: string[] }> {
     const names = await fs.readdir(shopPath('offers')).catch((error: NodeJS.ErrnoException) => {
         if (error.code === 'ENOENT') return [];
         throw error;
     });
     const offers: ShopOffer[] = [];
     const damaged: string[] = [];
-    for (const name of names.sort()) {
+    const entries = await mapShopFiles(names.sort(), async (name) => {
         const pluginId = name.endsWith('.json') ? name.slice(0, -5) : '';
-        if (!ShopPluginIdSchema.safeParse(pluginId).success) continue;
+        if (!ShopPluginIdSchema.safeParse(pluginId).success) return null;
         try {
-            const offer = await readOffer(pluginId);
-            if (offer) offers.push(offer);
+            const offer = await read(pluginId);
+            return offer === 'invalid' ? pluginId : offer;
         } catch (error) {
             if (!(error instanceof ShopStoreError)) throw error;
-            damaged.push(pluginId);
+            return pluginId;
         }
+    });
+    for (const entry of entries) {
+        if (typeof entry === 'string') damaged.push(entry);
+        else if (entry) offers.push(entry);
     }
     return { offers, damaged };
+}
+
+const keptIndex = fileSnapshot<string[]>(30_000);
+
+/** Cache discovery only. Each request reads the actual offers and rights afresh. */
+export function keptOfferIds(read: (id: string) => Promise<ShopOffer | null | 'invalid'>): Promise<string[]> {
+    return keptIndex([shopPath('offers')], async () => (await listOffers(read)).offers
+        .filter((offer) => offer.keptGrantSnapshots.length > 0).map((offer) => offer.pluginId));
 }
 
 export type ShopOfferDecision = Omit<

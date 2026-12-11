@@ -105,7 +105,7 @@ async function load(): Promise<boolean> {
     loading.value = true;
     loadError.value = '';
     try {
-        const [answer, settings] = await Promise.all([$fetch<AdminShop, '/api/admin/shop/offers'>('/api/admin/shop/offers'), $fetch<unknown, '/api/admin/shop/storefront'>('/api/admin/shop/storefront')]);
+        const [answer, settings] = await Promise.all([$fetch<AdminShop, '/api/admin/shop/offers'>('/api/admin/shop/offers', { query: { view: 'listings' } }), $fetch<unknown, '/api/admin/shop/storefront'>('/api/admin/shop/storefront')]);
         shop.value = answer;
         taxonomy.value = settings.taxonomy.value;
         return true;

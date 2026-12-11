@@ -93,7 +93,16 @@ export async function changeOffer(event: H3Event, input: ShopOfferChange, actor:
             });
         }
 
-        const note = await externalCostNote(pluginId, await readOffer(pluginId));
+        const previous = await readOffer(pluginId);
+        if ((previous?.revision ?? 0) !== expectedRevision) {
+            throw new ShopStoreError('offer-conflict', 'This listing changed in another tab. Reload and review it again.');
+        }
+        // Personal grants are already durable. Only the displayed count needs the library scan.
+        const restricts = input.terms.kind !== 'free' && (!previous || previous.terms.kind === 'free');
+        const [note, owners] = await Promise.all([
+            externalCostNote(pluginId, previous),
+            restricts ? lastingOwners(pluginId) : [],
+        ]);
         return await lock(async () => {
             const current = await readOffer(pluginId);
             if ((current?.revision ?? 0) !== expectedRevision) {
@@ -101,10 +110,9 @@ export async function changeOffer(event: H3Event, input: ShopOfferChange, actor:
             }
             const release = await reviewedRelease(input);
             const basis = licenseBasis(input, release.license.expression);
-            const restricts = input.terms.kind !== 'free' && (current === null || current.terms.kind === 'free');
             const keep = restricts ? await membersWithAccess(event, pluginId) : new Set<string>();
             // People who pressed Get already hold a lasting right. They are only counted here.
-            const kept = restricts ? new Set([...keep, ...(await lastingOwners(pluginId))]).size : 0;
+            const kept = new Set([...keep, ...owners]).size;
             if (input.action === 'preview') return { offer: null, kept };
             const offer = await saveOfferWithinOperation(pluginId, expectedRevision, {
                 listed: input.listed,

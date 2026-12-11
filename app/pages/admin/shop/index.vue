@@ -188,7 +188,7 @@ async function load() {
     loading.value = true;
     loadError.value = '';
     try {
-        const [shop, settings] = await Promise.all([$fetch<AdminShop, '/api/admin/shop/offers'>('/api/admin/shop/offers'), $fetch<unknown, '/api/admin/shop/storefront'>('/api/admin/shop/storefront')]);
+        const [shop, settings] = await Promise.all([$fetch<AdminShop, '/api/admin/shop/offers'>('/api/admin/shop/offers', { query: { view: 'storefront' } }), $fetch<unknown, '/api/admin/shop/storefront'>('/api/admin/shop/storefront')]);
         plugins.value = previewPlugins(shop);
         shopOpen.value = shop.shopOpen;
         taxonomy.value = settings.taxonomy.value;

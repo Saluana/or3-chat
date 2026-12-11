@@ -141,7 +141,7 @@ async function load() {
     loadError.value = '';
     problem.value = '';
     try {
-        const [shop, settings] = await Promise.all([$fetch<AdminShop, '/api/admin/shop/offers'>('/api/admin/shop/offers'), $fetch<unknown, '/api/admin/shop/storefront'>('/api/admin/shop/storefront')]);
+        const [shop, settings] = await Promise.all([$fetch<AdminShop, '/api/admin/shop/offers'>('/api/admin/shop/offers', { query: { view: 'categories' } }), $fetch<unknown, '/api/admin/shop/storefront'>('/api/admin/shop/storefront')]);
         plugins.value = [...shop.plugins, ...shop.listings].sort((a, b) => a.name.localeCompare(b.name));
         reset(settings.taxonomy.value, settings.taxonomy.revision);
     } catch (error) {

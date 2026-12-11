@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import { setTimeout as delay } from 'node:timers/promises';
 import { dirname, join } from 'node:path';
 import type { z } from 'zod';
+import { fileSnapshot } from '../utils/file-snapshot';
 import { resolveAdminDataDir } from '../admin/auth/data-paths';
 
 export type ShopStoreErrorCode = 'offer-invalid' | 'listing-invalid' | 'kept-invalid' | 'library-invalid' | 'storefront-invalid' | 'categories-invalid' | 'offer-conflict';
@@ -17,6 +18,30 @@ export class ShopStoreError extends Error {
 
 /** Shop records live in the admin data directory, which managed backups already cover. */
 export const shopPath = (...parts: string[]) => join(resolveAdminDataDir(), 'shop', ...parts);
+
+// One stamp-checked result per entry, bounded even if callers request arbitrary IDs.
+export function shopFileCache<T>(limit: number) {
+    const entries = new Map<string, ReturnType<typeof fileSnapshot<T>>>();
+    return (paths: string[], load: () => Promise<T>) => {
+        const key = paths[0]!;
+        let read = entries.get(key);
+        if (!read) {
+            if (entries.size >= limit) entries.delete(entries.keys().next().value!);
+            read = fileSnapshot<T>(30_000);
+            entries.set(key, read);
+        }
+        return read(paths, load);
+    };
+}
+
+/** Keep cold directory scans in filename order and bound open files and temporary buffers. */
+export async function mapShopFiles<T, R>(entries: readonly T[], read: (entry: T) => Promise<R>): Promise<R[]> {
+    const results: R[] = [];
+    for (let start = 0; start < entries.length; start += 16) {
+        results.push(...await Promise.all(entries.slice(start, start + 16).map(read)));
+    }
+    return results;
+}
 
 /** Null when the file does not exist. A damaged file is kept and reported, never replaced. */
 export async function readShopFile<T>(

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { constants, promises as fs } from 'node:fs';
-import { createError, setResponseHeader, type H3Event } from 'h3';
+import { createError, getRequestHeader, setResponseHeader, setResponseStatus, type H3Event } from 'h3';
 import { imageMeta } from 'image-meta';
 import {
     SHOP_BANNER_IMAGE_MAX_BYTES, SHOP_BANNER_IMAGE_MAX_DIMENSION, SHOP_BANNER_IMAGE_SAVE_MAX_BYTES, ShopBannerImageIdSchema,
@@ -92,8 +92,18 @@ export async function pruneBannerImages(storefront: ShopStorefront | null): Prom
     }
 }
 
+/** Only call after checking the requested public image is currently visible. */
+export function shopImageCached(event: H3Event, identity: string): boolean {
+    const etag = '"' + identity + '"';
+    setResponseHeader(event, 'ETag', etag);
+    setResponseHeader(event, 'Cache-Control', 'private, max-age=31536000, immutable');
+    const matches = getRequestHeader(event, 'if-none-match')?.split(',').some(value => value.trim().replace(/^W\//, '') === etag);
+    if (matches) setResponseStatus(event, 304);
+    return Boolean(matches);
+}
+
 /** Serve only images referenced by the caller's authorized layout. */
-export async function serveBannerImage(event: H3Event, id: string | undefined, storefront: ShopStorefront | null, admin = false): Promise<Buffer> {
+export async function serveBannerImage(event: H3Event, id: string | undefined, storefront: ShopStorefront | null, admin = false): Promise<Buffer | undefined> {
     const notFound = () => createError({ statusCode: 404, statusMessage: 'Banner image not found.' });
     setResponseHeader(event, 'Cache-Control', 'no-store');
     if (!ShopBannerImageIdSchema.safeParse(id).success || !id || !storefront?.sections.some(
@@ -108,10 +118,13 @@ export async function serveBannerImage(event: H3Event, id: string | undefined, s
     try {
         const stat = await file.stat();
         if (!stat.isFile() || stat.size > SHOP_BANNER_IMAGE_MAX_BYTES) throw notFound();
+        if (!admin && shopImageCached(event, id)) return;
         const bytes = await file.readFile();
-        if (createHash('sha256').update(bytes).digest('hex') !== id) throw notFound();
-        const detected = imageType(bytes);
-        if (!detected) throw notFound();
+        const detected = createHash('sha256').update(bytes).digest('hex') === id && imageType(bytes);
+        if (!detected) {
+            setResponseHeader(event, 'Cache-Control', 'no-store');
+            throw notFound();
+        }
         setResponseHeader(event, 'Content-Type', detected);
         setResponseHeader(event, 'X-Content-Type-Options', 'nosniff');
         return bytes;
