@@ -244,3 +244,7 @@ Optional `settings` entries have an `id`, a `label`, and `choices` containing
 `value` and `label`. OR3 sends eligible values chosen by the workspace owner
 to the live mount. The widget uses the package's existing workspace and viewer
 grants, including when it shares an activation with a plugin pane.
+
+`chatHomeWidgets` is for portable packages. A `trusted-host` package registers
+a Vue widget at setup instead. See [Chat home widgets](/documentation/plugins/chat-home-widgets)
+for both, with complete examples.

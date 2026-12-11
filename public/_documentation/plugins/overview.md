@@ -15,7 +15,7 @@ file. The host reviews the package's permissions before it runs.
 | Path | Use it for | How it runs |
 | --- | --- | --- |
 | Portable plugin | Package-owned interactive panes, forms, lists, saved data, document utilities, approved model calls, and client chat tools | JavaScript in an isolated worker; OR3 renders its UI and mediates capabilities |
-| Trusted-host plugin | Custom Vue components, pane registrations, chat renderers, editor extensions, hooks, and declared server routes | Reviewed code in the host page or server; it has no sandbox boundary |
+| Trusted-host plugin | Custom Vue components, pane registrations, start screen widgets, chat renderers, editor extensions, hooks, and declared server routes | Reviewed code in the host page or server; it has no sandbox boundary |
 | Admin plugin | Pages and overview widgets in the global administrator dashboard | A separate extension API with build-time discovery; see [Admin plugins](/documentation/plugins/admin-plugins) |
 
 Start with a portable plugin unless your feature needs trusted-host integrations.

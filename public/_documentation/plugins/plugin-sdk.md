@@ -161,11 +161,12 @@ from 2 to 7 for aligned, equal-width tracks. The calendar example uses seven
 tracks for weekday headers and dates. An ordinary `ui.row()` wraps its contents.
 
 `context.render(definePortableUi({ title?, key?, navigation?, nodes }))` sends
-validated UI data to the host. The `ui` helpers include text, headings, Markdown,
-rows/columns, forms, fields, tables, lists, items, buttons, and progress.
-`ui.openDocument()` performs authorized document navigation; `ui.openPane()`
-is currently refused by the portable renderer because it has no portable pane-ID
-mapping.
+validated UI data to the host, which draws it in the active theme. The
+[portable UI reference](/documentation/plugins/portable-ui) lists every node,
+helper, field, and styling option. `ui.openDocument()` performs authorized
+document navigation. The `ui.openPane()` node is not rendered yet because the
+portable renderer has no pane-ID mapping; a chat home widget opens its plugin's
+pane with a `chat-home.open-pane` action instead.
 
 `context.onRequest('runtime.ui-event', handler)` receives actions and form values.
 Return `{ ok: true, fieldValues: { fieldId: newValue } }` to explicitly replace
@@ -248,6 +249,12 @@ Register through `context.contributions.register()` and dispose on cleanup:
 | --- | --- | --- |
 | `chat.message.renderer` | `{ match, component }` with a package-owned Vue renderer | `chat.message.renderer` |
 | `editor.extension` | `{ extension, suggestion?, onSlashCommand? }` with a package-owned TipTap extension | `chat.editor.extension` |
+
+A trusted package can also add a start screen widget with
+`context.ui.registerChatHomeWidget({ id, label, icon, preferredColumns?, settings?, component })`.
+It requires `ui.pane.register`. The component receives `PluginChatHomeWidgetProps`
+(`placementId`, `width`, `settings`, `preview`). See
+[trusted Vue widgets](/documentation/plugins/chat-home-widgets#trusted-vue-widgets).
 
 These integrations do not themselves grant message writes or model calls.
 Custom trusted components import `vue` as the host singleton; no app aliases,
@@ -368,7 +375,9 @@ Trusted plugins can observe approvals, persisted jobs, document reviews, project
 
 ### Chat home widget requests
 
-Declare widgets in the [package manifest](./manifest.md#chat-home-widgets).
+Declare widgets in the [package manifest](/documentation/plugins/manifest#chat-home-widgets).
+[Chat home widgets](/documentation/plugins/chat-home-widgets) walks through a
+complete portable widget and a trusted Vue widget.
 Handle `runtime.chat-home-widget` with `context.onRequest()`. Each request
 includes the `widgetId`, `placementId`, `viewId`, `width` (`compact` or
 `regular`), and validated `settings`. The `phase` identifies the operation.

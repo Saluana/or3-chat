@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { PortableUiEvent } from '~~/shared/plugins/isolation/ui-primitives';
 import { isHostAction } from '~/utils/plugins/portable-host-actions';
-import { useChatHomeWidgets } from '~/composables/plugins/useChatHomeWidgets';
+import { chatHomeWidgetSettings, useChatHomeWidgets } from '~/composables/plugins/useChatHomeWidgets';
 import { openPortablePane } from '~/composables/plugins/portable-pane';
 import {
     dispatchPortableChatHomeWidget,
@@ -28,9 +28,10 @@ const props = defineProps<{
 }>();
 
 const catalog = useChatHomeWidgets();
-const definition = computed(() => catalog.value.find(
-    (widget) => widget.pluginId === props.pluginId && widget.id === props.widgetId,
-));
+const definition = computed(() => {
+    const widget = catalog.value.find((item) => item.pluginId === props.pluginId && item.id === props.widgetId);
+    return widget && 'preview' in widget ? widget : undefined;
+});
 const activations = usePortableActivations();
 const activation = computed(() => activations.get(props.pluginId));
 const mounted = ref<PortableChatHomeWidgetMount | null>(null);
@@ -44,13 +45,7 @@ const draft = computed(() => {
     if (!mounted.value || !source || !view.value) return undefined;
     return getPortableClientDraft(props.pluginId, source.workspaceId, mounted.value.viewId);
 });
-const settings = computed(() => Object.fromEntries((definition.value?.settings ?? []).flatMap(
-    (field) => {
-        const value = props.settings?.[field.id];
-        return value !== undefined && field.choices.some((choice) => choice.value === value)
-            ? [[field.id, value]] : [];
-    },
-)));
+const settings = computed(() => chatHomeWidgetSettings(definition.value?.settings, props.settings));
 let mountAttempt = 0;
 
 function release() {

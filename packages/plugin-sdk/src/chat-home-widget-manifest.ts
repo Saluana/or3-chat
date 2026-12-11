@@ -28,6 +28,25 @@ function unique(values: readonly unknown[], key: string): boolean {
     return new Set(values.map((value) => record(value) ? value[key] : undefined)).size === values.length;
 }
 
+function validSettings(settings: unknown): boolean {
+    return settings === undefined || (
+        Array.isArray(settings) && settings.length <= 5 && unique(settings, 'id') &&
+        settings.every((setting) => record(setting) && id(setting.id) && text(setting.label, 100) &&
+            Array.isArray(setting.choices) && setting.choices.length > 0 &&
+            setting.choices.length <= 12 && unique(setting.choices, 'value') &&
+            setting.choices.every((choice) => record(choice) && id(choice.value) && text(choice.label, 100)))
+    );
+}
+
+/** A trusted-host widget follows the manifest rules, with a Vue component instead of a preview. */
+export function validTrustedChatHomeWidget(widget: unknown): boolean {
+    return record(widget) && id(widget.id) && text(widget.label, 100) &&
+        text(widget.icon, 80) && PLUGIN_ICON_NAME_PATTERN.test(widget.icon) &&
+        (widget.preferredColumns === undefined || widget.preferredColumns === 1 || widget.preferredColumns === 2) &&
+        (typeof widget.component === 'function' || record(widget.component)) &&
+        validSettings(widget.settings);
+}
+
 export function validChatHomeWidgetManifest(manifest: {
     chatHomeWidgets?: unknown;
     trust?: unknown;
@@ -52,13 +71,6 @@ export function validChatHomeWidgetManifest(manifest: {
             (widget.preview.title !== undefined && !text(widget.preview.title, 100)) ||
             Object.keys(widget.preview).some((key) => key !== 'title' && key !== 'nodes')
         ) return false;
-        const settings = widget.settings;
-        return settings === undefined || (
-            Array.isArray(settings) && settings.length <= 5 && unique(settings, 'id') &&
-            settings.every((setting) => record(setting) && id(setting.id) && text(setting.label, 100) &&
-                Array.isArray(setting.choices) && setting.choices.length > 0 &&
-                setting.choices.length <= 12 && unique(setting.choices, 'value') &&
-                setting.choices.every((choice) => record(choice) && id(choice.value) && text(choice.label, 100)))
-        );
+        return validSettings(widget.settings);
     });
 }

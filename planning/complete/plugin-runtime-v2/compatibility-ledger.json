@@ -7972,7 +7972,7 @@
     },
     {
       "source": "app/composables/plugins/trusted-host-context.ts",
-      "apiSha256": "84a379b72224996c60327a27481725224dc37f1466c219e63bbe093ac249dc23",
+      "apiSha256": "4eb95a43ef41c511a9907de85b7a234e36d143466ccd55589e88327b123bd218",
       "runtime": "client",
       "publicPaths": [
         "~/composables/plugins/trusted-host-context"
@@ -7994,7 +7994,7 @@
               "resolvedReturnType": "TrustedHostContext",
               "declaration": {
                 "source": "app/composables/plugins/trusted-host-context.ts",
-                "line": 278,
+                "line": 283,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function createTrustedHostContext(\n    input: CreateTrustedHostContextInput\n): TrustedHostContext;"
               }
@@ -8003,7 +8003,7 @@
           "declarations": [
             {
               "source": "app/composables/plugins/trusted-host-context.ts",
-              "line": 278,
+              "line": 283,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function createTrustedHostContext(\n    input: CreateTrustedHostContextInput\n): TrustedHostContext;"
             }
@@ -8017,9 +8017,9 @@
           "declarations": [
             {
               "source": "app/composables/plugins/trusted-host-context.ts",
-              "line": 154,
+              "line": 157,
               "syntaxKind": "InterfaceDeclaration",
-              "text": "export interface CreateTrustedHostContextInput {\n    readonly pluginId: string;\n    readonly signal?: AbortSignal;\n    readonly version: string;\n    readonly workspaceId?: string;\n    readonly generation?: number;\n    readonly grants?: readonly PluginGrant[];\n    readonly features?: readonly string[];\n    readonly subscribeWorkspaceChanges?: (\n        listener: (change: PluginWorkspaceChange) => void | Promise<void>\n    ) => PluginRegistrationHandle;\n    readonly subscribeHook?: (\n        name: string,\n        kind: 'action' | 'filter',\n        callback: (...args: unknown[]) => unknown,\n        options?: { readonly priority?: number; readonly signal?: AbortSignal }\n    ) => () => void;\n    readonly settingDefaults?: Readonly<Record<string, PluginJsonValue>>;\n    readonly requestedFeatures?: readonly string[];\n    readonly activationId?: string;\n    readonly runtimeServices?: (authority: { activationId?: string; pluginId: string; db: ReturnType<typeof getDb>; messageTypes?: ReadonlySet<string>; allow(grant: PluginGrant): void; current(): boolean; cleanup(callback: () => void): void }) => ReturnType<typeof createTrustedRuntimeServices>;\n    readonly emitHook?: (name: string, payload: unknown) => Promise<void>;\n    readonly mediation?: Pick<\n        TrustedMediationOptions,\n        'fetch' | 'approvedDestinations' | 'authorizeDestination' | 'secrets' | 'files' | 'posts' | 'limits'\n    >;\n}"
+              "text": "export interface CreateTrustedHostContextInput {\n    readonly pluginId: string;\n    /** Display name, used to group the plugin's start screen widgets. */\n    readonly name?: string;\n    readonly signal?: AbortSignal;\n    readonly version: string;\n    readonly workspaceId?: string;\n    readonly generation?: number;\n    readonly grants?: readonly PluginGrant[];\n    readonly features?: readonly string[];\n    readonly subscribeWorkspaceChanges?: (\n        listener: (change: PluginWorkspaceChange) => void | Promise<void>\n    ) => PluginRegistrationHandle;\n    readonly subscribeHook?: (\n        name: string,\n        kind: 'action' | 'filter',\n        callback: (...args: unknown[]) => unknown,\n        options?: { readonly priority?: number; readonly signal?: AbortSignal }\n    ) => () => void;\n    readonly settingDefaults?: Readonly<Record<string, PluginJsonValue>>;\n    readonly requestedFeatures?: readonly string[];\n    readonly activationId?: string;\n    readonly runtimeServices?: (authority: { activationId?: string; pluginId: string; db: ReturnType<typeof getDb>; messageTypes?: ReadonlySet<string>; allow(grant: PluginGrant): void; current(): boolean; cleanup(callback: () => void): void }) => ReturnType<typeof createTrustedRuntimeServices>;\n    readonly emitHook?: (name: string, payload: unknown) => Promise<void>;\n    readonly mediation?: Pick<\n        TrustedMediationOptions,\n        'fetch' | 'approvedDestinations' | 'authorizeDestination' | 'secrets' | 'files' | 'posts' | 'limits'\n    >;\n}"
             }
           ]
         },
@@ -8031,7 +8031,7 @@
           "declarations": [
             {
               "source": "app/composables/plugins/trusted-host-context.ts",
-              "line": 63,
+              "line": 66,
               "syntaxKind": "VariableDeclaration",
               "text": "TRUSTED_HOST_GRANTS = [\n    'ui.workspace-profile.register', 'ai.provider', 'tools.use', 'jobs.background', 'hooks.emit',\n    'ui.dashboard.register',\n    'ui.sidebar.register',\n    'ui.pane.register',\n    'ui.card.register',\n    'ui.action.register',\n    'ui.command-palette.register',\n    'ui.toast',\n    'ui.confirm',\n    'ui.progress',\n    'panes.open',\n    'commands.register',\n    'commands.run.public',\n    'chat.create',\n    'chat.read',\n    'chat.message.write',\n    'chat.message.renderer',\n    'chat.tool.card',\n    'chat.tool.card.embed',\n    'chat.editor.extension',\n    'workspace.read',\n    'workspace.switch',\n    'workspace.connections.read',\n    'workspace.connections.manage',\n    'events.register',\n    'ai.models',\n    'ai.complete',\n    'secrets.read',\n    'secrets.write',\n    'secrets.use',\n    'files.pick',\n    'files.read',\n    'files.write',\n    'files.catalog.read',\n    'files.catalog.write',\n    'files.actions.register',\n    'network.stream',\n    'activity.register',\n    'documents.read',\n    'documents.write',\n    'tools.register.client',\n    'tools.register.server',\n    'tools.model.register',\n    'posts.read',\n    'posts.write',\n    'hooks.register',\n    'network.http',\n    'storage.read',\n    'storage.write',\n    'settings.read',\n    'settings.write',\n] as const satisfies readonly PluginGrant[]"
             }
@@ -8045,7 +8045,7 @@
           "declarations": [
             {
               "source": "app/composables/plugins/trusted-host-context.ts",
-              "line": 182,
+              "line": 187,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface TrustedHostContext {\n    readonly context: PluginContext;\n    /** Trusted execution-model registrations; SDK tools expose list/execute. */\n    readonly tools: TrustedPluginToolsClient;\n    readonly editor: TrustedPluginEditorClient;\n    readonly posts: ReturnType<typeof createTrustedMediation>['posts'];\n    readonly renderers: {\n        register(definition: MessageRendererDefinition): PluginRegistrationHandle;\n    };\n    /**\n     * V1 `{ id, register(api) }` view. Tactics-style and bundled V1 modules\n     * register through this object; it is the same runtime as `context`.\n     */\n    readonly workspaceApi: Or3WorkspacePluginApi;\n    /** Live hook listeners owned by this context. Host leak diagnostic, not a plugin API. */\n    readonly liveListenerCount: number;\n    dispose(reason?: unknown): Promise<LegacyCleanupReport>;\n}"
             }
@@ -8059,7 +8059,7 @@
           "declarations": [
             {
               "source": "app/composables/plugins/trusted-host-context.ts",
-              "line": 148,
+              "line": 151,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface TrustedPluginEditorClient {\n    register(input: TrustedEditorExtensionInput): PluginRegistrationHandle;\n    applyExtensions(existing: readonly object[]): object[];\n    handleBeforeSend(text: string): Promise<boolean>;\n}"
             }
@@ -8073,7 +8073,7 @@
           "declarations": [
             {
               "source": "app/composables/plugins/trusted-host-context.ts",
-              "line": 140,
+              "line": 143,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface TrustedPluginToolsClient {\n    register(\n        definition: ExtendedToolDefinition,\n        handler: ToolHandler\n    ): PluginRegistrationHandle;\n    registerModel(input: TrustedModelContribution): PluginRegistrationHandle;\n}"
             }

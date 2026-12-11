@@ -61,6 +61,8 @@ export type {
     PluginModelCatalog,
     PluginModelInfo,
     PluginNetworkClient,
+    PluginChatHomeWidgetDefinition,
+    PluginChatHomeWidgetProps,
     PluginPaneDefinition,
     PluginPaneOpenInput,
     PluginPaneRef,

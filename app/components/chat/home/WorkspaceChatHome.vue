@@ -10,7 +10,7 @@ import {
     type EmptyChatActionId,
     type ResolvedChatEmptyState,
 } from '~/theme/_shared/chat-empty-state';
-import { useChatHomeWidgets, useChatHomeWidgetSourcesReady } from '~/composables/plugins/useChatHomeWidgets';
+import { chatHomeWidgetSettings, useChatHomeWidgets, useChatHomeWidgetSourcesReady } from '~/composables/plugins/useChatHomeWidgets';
 import { packWorkspaceHomeRow, workspaceHomeTrackCapacity } from '~~/shared/workspace-chat-home/packing';
 import { workspaceHomeAssetPath, type WorkspaceHomeBlock, type WorkspaceHomeLayout } from '~~/shared/workspace-chat-home/schema';
 import ChatEmptyStateColorMedia from '../ChatEmptyStateColorMedia.vue';
@@ -43,8 +43,11 @@ const catalog = useChatHomeWidgets();
 const widgetSourcesReady = useChatHomeWidgetSourcesReady();
 const capacity = computed(() => workspaceHomeTrackCapacity(width.value || 780));
 
+function widgetEntry(block: Extract<WorkspaceHomeBlock, { kind: 'widget' }>) {
+    return catalog.value.find(item => item.pluginId === block.pluginId && item.id === block.widgetId);
+}
 function widgetAvailable(block: Extract<WorkspaceHomeBlock, { kind: 'widget' }>) {
-    return catalog.value.some(item => item.pluginId === block.pluginId && item.id === block.widgetId);
+    return !!widgetEntry(block);
 }
 
 function isVisible(block: WorkspaceHomeBlock) {
@@ -206,7 +209,15 @@ function tileWidth(span: number, columns: number) {
                             </UButton>
                             <div v-else-if="block.kind === 'widget'" class="workspace-chat-home-widget">
                                 <NuxtErrorBoundary v-if="widgetAvailable(block)">
+                                    <!-- Trusted plugins draw their own Vue widget; portable ones send UI data. -->
+                                    <component
+                                        :is="widgetEntry(block)!.component" v-if="widgetEntry(block)?.component"
+                                        :placement-id="block.id" :settings="chatHomeWidgetSettings(widgetEntry(block)!.settings, block.settings)"
+                                        :width="tileWidth(cell.span, row.columns) < 360 ? 'compact' : 'regular'"
+                                        :preview="preview || editing"
+                                    />
                                     <PortableChatHomeWidget
+                                        v-else
                                         :plugin-id="block.pluginId" :widget-id="block.widgetId"
                                         :placement-id="block.id" :settings="block.settings"
                                         :width="tileWidth(cell.span, row.columns) < 360 ? 'compact' : 'regular'"

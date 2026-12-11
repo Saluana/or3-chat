@@ -1,3 +1,4 @@
+import { realpath } from 'node:fs/promises';
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { registerAccount } from './fixtures/workspace-chat-home-account';
 
@@ -365,6 +366,67 @@ test.describe('Workspace chat home', () => {
         await expect.poll(dark).toBe(!before);
         await home.getByRole('button', { name: 'Dashboard', exact: true }).click();
         await expect(page.getByRole('button', { name: 'Close dashboard', exact: true })).toBeVisible();
+    });
+
+    test('a trusted plugin widget renders its own Vue component in the editor and on the published screen', async ({ page }, info) => {
+        await openFreshWorkspace(page, info);
+        // Registers through the real trusted host context, as a reviewed trusted-host package's setup() would.
+        // The real path, so Vite gives the component and its scoped style one identity.
+        const rejected = await page.evaluate(async fixture => {
+            const { workspace } = (await (await fetch('/api/auth/session')).json()).session;
+            const { createTrustedHostContext } = await import(/* @vite-ignore */ '/_nuxt/composables/plugins/trusted-host-context.ts');
+            const { default: component } = await import(/* @vite-ignore */ `/_nuxt/@fs${fixture}`);
+            const widget = {
+                id: 'pulse', label: 'Team pulse', icon: 'lucide:activity', preferredColumns: 2 as const, component,
+                settings: [{ id: 'goal', label: 'Daily goal', choices: [{ value: 'normal', label: '10 check-ins' }, { value: 'high', label: '20 check-ins' }] }],
+            };
+            const errors: string[] = [];
+            const attempt = (register: () => unknown) => { try { register(); } catch (error) { errors.push((error as Error).message); } };
+            const ungranted = createTrustedHostContext({ pluginId: 'or3.no-grant', version: '1.0.0', workspaceId: workspace.id, grants: [] });
+            attempt(() => ungranted.context.ui.registerChatHomeWidget(widget));
+            await ungranted.dispose();
+            const host = createTrustedHostContext({ pluginId: 'or3.team-pulse', name: 'Team Pulse', version: '1.0.0', workspaceId: workspace.id, grants: ['ui.pane.register'] });
+            attempt(() => host.context.ui.registerChatHomeWidget({ ...widget, component: undefined as never }));
+            host.context.ui.registerChatHomeWidget(widget);
+            window.addEventListener('team-pulse-dispose', () => { void host.dispose(); }, { once: true });
+            return errors;
+        }, await realpath('tests/e2e/fixtures/TrustedHomeWidget.vue'));
+        expect(rejected).toHaveLength(2);
+
+        await page.getByRole('button', { name: configureButton, exact: true }).click();
+        const editor = page.getByRole('region', { name: configureButton, exact: true });
+        await editor.getByRole('button', { name: 'Add row', exact: true }).click();
+        await editor.getByRole('button', { name: '1 column', exact: true }).click();
+        await editor.getByRole('button', { name: /^Add widget to row 3/ }).click();
+        const picker = page.getByRole('dialog', { name: 'Add widget', exact: true });
+        await expect(picker.getByText('Team Pulse', { exact: true })).toBeVisible();
+        await picker.getByRole('option', { name: /^Team pulse/ }).click();
+        const pulse = (scope: typeof page | typeof editor) => scope.getByRole('region', { name: 'Team pulse', exact: true });
+        // The editor shows sample content, without live controls.
+        await expect(pulse(editor).getByRole('heading', { name: 'Team pulse (sample)' })).toBeVisible();
+        await expect(pulse(editor).getByRole('button', { name: 'Check in' })).toHaveCount(0);
+        await page.getByRole('toolbar', { name: 'Block tools' }).getByRole('button', { name: 'Settings' }).click();
+        await page.getByRole('dialog', { name: 'Settings', exact: true }).getByLabel('Daily goal').selectOption('high');
+        await expect(pulse(editor)).toContainText('of 20 check-ins');
+        await page.keyboard.press('Escape');
+        await screenshot(page, info, '20-trusted-widget-editor');
+        await editor.getByRole('button', { name: 'Publish', exact: true }).click();
+        await page.getByRole('dialog', { name: 'Publish start screen?' }).getByRole('button', { name: 'Publish to workspace' }).click();
+        await expect(editor).toBeHidden();
+
+        // Live, the component owns its state and interactions.
+        const live = pulse(page);
+        await expect(live.getByRole('heading', { name: 'Team pulse', exact: true })).toBeVisible();
+        await expect(live).toContainText('3 of 20 check-ins');
+        await live.getByRole('button', { name: 'Check in' }).click();
+        await expect(live).toContainText('4 of 20 check-ins');
+        expect(await live.evaluate(element => getComputedStyle(element).backgroundImage)).toContain('linear-gradient');
+        await screenshot(page, info, '21-trusted-widget-published');
+
+        // Disabling the plugin removes the widget; the owner can replace or remove the placement.
+        await page.evaluate(() => window.dispatchEvent(new Event('team-pulse-dispose')));
+        await expect(live).toHaveCount(0);
+        await expect(page.getByText('This app is no longer available.')).toBeVisible();
     });
 
     test('an owner resizes a block by dragging its edge and moves it with the keyboard', async ({ page }, info) => {

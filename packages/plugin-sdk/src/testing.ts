@@ -32,6 +32,7 @@ import {
     type PluginProgressHandle,
     type PluginPaneRef,
     type PluginUiSurface,
+    type PluginChatHomeWidgetDefinition,
     type PluginSecretRef,
     type PluginSecretState,
     type PluginChatRef,
@@ -57,6 +58,7 @@ import {
 } from './secret-schema';
 import { validatePluginChatMessage } from './chat-schema';
 import { validatePluginFileRef } from './file-schema';
+import { validTrustedChatHomeWidget } from './chat-home-widget-manifest';
 
 export type PluginTestCapability = 'settings' | 'storage' | 'workspace';
 
@@ -916,6 +918,11 @@ export class PluginTestHost {
                 const validated = validatePluginPaneDefinition(definition);
                 if (!validated.ok) throw new Error(validated.message);
                 return this.#registerUiDefinition(scope, 'pane', validated.value, handle);
+            },
+            registerChatHomeWidget: (definition: PluginChatHomeWidgetDefinition) => {
+                guard('ui.pane.register');
+                if (!validTrustedChatHomeWidget(definition)) throw new Error('Invalid chat home widget definition');
+                return this.#registerUiDefinition(scope, 'chat-home-widget', definition, handle);
             },
             registerCard: (definition: { id: string; title: string; order?: number }) => {
                 guard('ui.card.register');

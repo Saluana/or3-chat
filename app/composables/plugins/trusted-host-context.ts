@@ -5,6 +5,7 @@ import {
     pluginOk,
     validatePluginPaneOpenInput,
     type PluginCommandDefinition,
+    type PluginChatHomeWidgetDefinition,
     type PluginContributionKind,
     type PluginGrant,
     type PluginJsonValue,
@@ -52,6 +53,8 @@ import {
     type TrustedModelContribution,
 } from './trusted-models';
 import { registerMessageRenderer, type MessageRendererDefinition } from '~/composables/chat/message-renderers';
+import { registerTrustedChatHomeWidget } from './useChatHomeWidgets';
+import { validTrustedChatHomeWidget } from '../../../packages/plugin-sdk/src/chat-home-widget-manifest';
 import type { LegacyCleanupReport } from '~~/shared/plugins/legacy-plugin-scope';
 import type { RegistrationHandle } from '~~/shared/plugins/registration-handle';
 
@@ -153,6 +156,8 @@ export interface TrustedPluginEditorClient {
 
 export interface CreateTrustedHostContextInput {
     readonly pluginId: string;
+    /** Display name, used to group the plugin's start screen widgets. */
+    readonly name?: string;
     readonly signal?: AbortSignal;
     readonly version: string;
     readonly workspaceId?: string;
@@ -387,6 +392,19 @@ export function createTrustedHostContext(
             })
         );
         return { dispose() { handle.dispose(); if (definition.postType) postTypes.delete(definition.postType); } };
+    }
+
+    function registerChatHomeWidget(definition: PluginChatHomeWidgetDefinition): PluginRegistrationHandle {
+        allow('ui.pane.register');
+        if (!validTrustedChatHomeWidget(definition)) {
+            invalid('A chat home widget needs an id, label, Lucide icon and Vue component, and valid settings');
+        }
+        return bindDispose(registerTrustedChatHomeWidget({
+            definition,
+            pluginId: input.pluginId,
+            pluginName: input.name ?? input.pluginId,
+            workspaceId: input.workspaceId ?? 'local',
+        }));
     }
 
     function registerCard(definition: {
@@ -868,6 +886,7 @@ export function createTrustedHostContext(
                         registerWorkspaceProfile: services?.registerProfile ?? fallback.ui.registerWorkspaceProfile,
                         registerSidebar,
                         registerPane,
+                        registerChatHomeWidget,
                         registerCard: (definition) => registerCard(definition),
                         registerAction: (definition) => {
                             if (definition.surface === 'message' || definition.surface === 'chat') {
