@@ -15,6 +15,8 @@
             <p class="text-sm opacity-70">The list is fixed when you confirm, so the final number can differ if people join or leave before then.</p>
         </div>
 
+        <p v-else-if="checkingImpact" role="status" class="or3-loading-delay text-sm opacity-70">Checking who keeps this plugin…</p>
+
         <div v-else class="or3-new-content space-y-6">
             <div class="space-y-2">
                 <URadioGroup v-model="terms" legend="Who can use it" :items="termItems" :disabled="saving" color="neutral" variant="card" />
@@ -54,7 +56,7 @@
         <template #footer>
             <UButton v-if="preview === null" color="neutral" variant="ghost" size="modal" :disabled="saving" @click="emit('update:open', false)">Cancel</UButton>
             <UButton v-else color="neutral" variant="ghost" size="modal" :disabled="saving" @click="back">Back</UButton>
-            <UButton size="modal" :loading="saving" :disabled="saving || !license || failure?.stale" @click="submit">{{ submitLabel }}</UButton>
+            <UButton size="modal" :loading="saving || checkingImpact" :disabled="saving || checkingImpact || !license || failure?.stale" @click="submit">{{ submitLabel }}</UButton>
         </template>
     </AppModal>
 </template>
@@ -110,6 +112,8 @@ const termItems = computed(() => [
 ]);
 /** The server makes the same decision. This only adds the step that explains it. */
 const restricts = computed(() => terms.value === 'plan' && props.plugin.offer?.terms.kind !== 'plan');
+const shouldCheckImpact = () => Boolean(props.initialTerms && restricts.value && rule.value === 'allowed' && !props.plugin.offer?.review);
+const checkingImpact = ref(shouldCheckImpact());
 const submitLabel = computed(() => preview.value !== null ? props.show ? 'Confirm and list' : 'Confirm'
     : restricts.value ? 'See who keeps it' : props.plugin.offer?.listed || !props.show ? 'Save listing' : 'Approve and list');
 const keeps = (count: number, about = '') =>
@@ -134,9 +138,13 @@ async function loadLicense() {
     }
 }
 onMounted(async () => {
-    await loadLicense();
-    // Nothing to decide about the license, so go straight to who keeps it.
-    if (props.initialTerms && restricts.value && rule.value === 'allowed' && !props.plugin.offer?.review) await submit();
+    try {
+        await loadLicense();
+        // Nothing to decide about the license, so go straight to who keeps it.
+        if (shouldCheckImpact()) await submit();
+    } finally {
+        checkingImpact.value = false;
+    }
 });
 
 function back() {
@@ -177,6 +185,7 @@ async function submit() {
         }
     } catch (error) {
         failure.value = shopOfferError(error);
+        checkingImpact.value = false;
         await nextTick();
         failureAlert.value?.$el.scrollIntoView({ block: 'nearest' });
     } finally {

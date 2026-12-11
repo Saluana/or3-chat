@@ -3,7 +3,7 @@
  * The one next step for a Shop plugin, shared by every screen that shows one.
  * Callers show the terms, outside costs and permissions beside it.
  */
-import { computed, inject, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue';
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue';
 import { CLOUD_MUTATION_INTENT } from '~~/shared/sync/types';
 import { browserEngineQualified, detectBrowserEngine } from '~~/shared/plugins/isolation/portable-bootstrap';
 import type { ShopAction, ShopPlugin, ShopSetupResult } from '~~/shared/shop/view';
@@ -20,7 +20,8 @@ const props = withDefaults(defineProps<{
     plugin: ShopPlugin;
     size?: 'sm' | 'md' | 'lg';
     block?: boolean;
-}>(), { size: 'md' });
+    checking?: boolean;
+}>(), { size: 'md', checking: undefined });
 const emit = defineEmits<{
     updated: [plugin: ShopPlugin];
     /** Something outside this button changed, so the caller should load the plugin again. */
@@ -32,10 +33,19 @@ const session = useSessionContext();
 const workspaceId = computed(() => session.data.value?.session?.workspace?.id ?? null);
 const { listPaneApps } = usePaneApps();
 const closeDashboard = inject<() => void>('or3:dashboard:close', () => {});
-const browserSupported = computed(() => !props.plugin.portableClient || browserEngineQualified(detectBrowserEngine()));
+const qualifiedBrowser = ref(true);
+onMounted(() => { qualifiedBrowser.value = browserEngineQualified(detectBrowserEngine()); });
+const browserSupported = computed(() => !props.plugin.portableClient || qualifiedBrowser.value);
 
 const root = useTemplateRef<HTMLElement>('root');
 const busy = ref(false);
+const refreshing = ref(false);
+let refreshTimeout: ReturnType<typeof setTimeout> | undefined;
+function finishRefresh(): void {
+    clearTimeout(refreshTimeout);
+    refreshing.value = false;
+}
+watch([() => props.plugin, () => props.checking, workspaceId], finishRefresh);
 const message = ref('');
 const interrupted = ref(false);
 const setupOpen = ref(false);
@@ -135,19 +145,22 @@ const isRunning = (pluginId: string) =>
 
 async function open(): Promise<void> {
     const { pluginId, name } = props.plugin;
+    const workspace = workspaceId.value;
+    if (!browserSupported.value) {
+        message.value = `This browser can’t run ${name}. Open this site in Chrome, Edge or another Chromium browser.`;
+        return;
+    }
     // A plugin that was just turned on starts a moment after the server's answer.
     if (!isRunning(pluginId)) {
         requestWorkspacePluginReconcile();
         const deadline = Date.now() + OPEN_WAIT_MS;
         while (!isRunning(pluginId) && Date.now() < deadline) {
             await new Promise((done) => setTimeout(done, 200));
-            if (disposed || props.plugin.pluginId !== pluginId) return;
+            if (disposed || props.plugin.pluginId !== pluginId || workspaceId.value !== workspace) return;
         }
     }
     if (!isRunning(pluginId)) {
-        message.value = browserSupported.value
-            ? `${name} hasn’t started in this workspace. Try again in a moment.`
-            : `This browser can’t run ${name}. Open this site in Chrome, Edge or another Chromium browser.`;
+        message.value = `${name} hasn’t started in this workspace. Try again in a moment.`;
         return;
     }
     try {
@@ -166,6 +179,10 @@ async function run(): Promise<void> {
         return;
     }
     if (action === 'cannot-check') {
+        if (refreshing.value || props.checking) return;
+        refreshing.value = true;
+        // Callers without a loading prop may fail without replacing the plugin.
+        if (props.checking === undefined) refreshTimeout = setTimeout(finishRefresh, 5_000);
         emit('refresh');
         return;
     }
@@ -209,6 +226,7 @@ function onReturn(): void {
 const watchReturn = () => document.addEventListener('visibilitychange', onReturn);
 onBeforeUnmount(() => {
     disposed = true;
+    clearTimeout(refreshTimeout);
     document.removeEventListener('visibilitychange', onReturn);
 });
 </script>
@@ -218,7 +236,7 @@ onBeforeUnmount(() => {
         <UButton v-if="plugin.action === 'upgrade'" to="/billing" target="_blank" :size="size" :block="block" :aria-label="`Upgrade to use ${plugin.name} (opens in a new tab)`" @click="watchReturn">
             Upgrade
         </UButton>
-        <UButton v-else-if="label" :size="size" :block="block" :loading="busy" :color="plugin.action === 'cannot-check' ? 'neutral' : 'primary'" :aria-label="`${label}: ${plugin.name}`" @click="run">
+        <UButton v-else-if="label" :size="size" :block="block" :loading="busy || (plugin.action === 'cannot-check' && (checking || refreshing))" :color="plugin.action === 'cannot-check' ? 'neutral' : 'primary'" :aria-label="`${label}: ${plugin.name}`" @click="run">
             {{ label }}
         </UButton>
         <p role="status" class="text-sm text-(--ui-text-muted) empty:hidden" data-testid="shop-action-message">{{ explanation }}</p>
@@ -230,6 +248,7 @@ onBeforeUnmount(() => {
                     <p class="text-sm text-(--ui-text-muted)" role="status">Loading setup…</p>
                 </template>
             </Suspense>
+            <p class="text-sm text-(--ui-text-muted)">Save any settings you change above, then choose Turn on here.</p>
             <p v-if="message" role="alert" class="text-sm">{{ message }}</p>
             <template #footer>
                 <UButton color="neutral" variant="ghost" @click="closeSetup">Finish later</UButton>

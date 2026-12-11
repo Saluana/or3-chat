@@ -16,9 +16,11 @@ const props = defineProps<{
     item: ShopListing;
     /** Undefined while the page is loading. */
     promptText?: string;
+    detailFailed?: boolean;
     /** On a page of its own, opening something goes to the workspace first. */
     standalone?: boolean;
 }>();
+const emit = defineEmits<{ refresh: [] }>();
 
 const route = useRoute();
 const router = useRouter();
@@ -49,6 +51,8 @@ const step = computed((): Step => {
         if (copyId.value) return { label: 'Open prompt', quiet: true, note: 'Added to System prompts in this workspace. Choose it in any chat.', run: openPrompt };
         if (!item.listed) return { note: 'This prompt is no longer in the Shop.' };
         if (viewOnly.value) return { note: VIEW_ONLY_NOTICE };
+        if (promptText === undefined && props.detailFailed)
+            return { label: 'Try again', quiet: true, note: 'Couldn’t load this prompt.', run: () => emit('refresh') };
         return { label: 'Add prompt', loading: promptText === undefined, run: addPrompt };
     }
     if (!ready.value) return { loading: true };
@@ -79,7 +83,10 @@ async function addPrompt(): Promise<void> {
 
 async function openPrompt(): Promise<void> {
     const promptId = copyId.value;
-    if (props.standalone) await navigateTo('/chat');
+    if (props.standalone) {
+        const failure = await router.push('/chat');
+        if (failure) throw failure;
+    }
     promptsModal.open({ mode: 'edit', promptId });
 }
 
@@ -105,10 +112,12 @@ async function run(): Promise<void> {
     if (busy.value) return;
     busy.value = true;
     message.value = '';
+    const { run } = step.value;
     try {
-        await step.value.run?.();
+        await run?.();
     } catch {
-        message.value = props.item.kind === 'prompt' ? 'The prompt wasn’t added. Try again.' : 'That didn’t open. Try again.';
+        message.value = run === openPrompt ? 'Couldn’t open this prompt. Try again.'
+            : run === addPrompt ? 'The prompt wasn’t added. Try again.' : 'That didn’t open. Try again.';
     } finally {
         busy.value = false;
     }

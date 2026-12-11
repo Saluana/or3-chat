@@ -1,30 +1,31 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, watch } from 'vue';
 import { SHOP_KIND_LABELS } from '~~/shared/shop/listings';
 import type { ShopItem, ShopPluginDetails } from '~~/shared/shop/view';
 import ShopArtwork from './ShopArtwork.vue';
 import { shopCardLabel, shopCostNote } from './shop-ui';
 
-const props = defineProps<{ plugins: readonly ShopItem[] }>();
+const props = defineProps<{
+    plugins: readonly ShopItem[];
+    fallback?: boolean;
+    detailsCache: ReadonlyMap<string, ShopPluginDetails>;
+    loadDetails: (id: string) => void;
+}>();
 defineEmits<{ open: [plugin: ShopItem] }>();
-const selectedId = ref('');
+const selectedId = defineModel<string>('selectedId', { required: true });
 const selected = computed(() => props.plugins.find((plugin) => plugin.pluginId === selectedId.value) ?? props.plugins[0]!);
 const cost = computed(() => shopCostNote(selected.value));
 
-/** Listing artwork is optional. The icon panel stays when there is none. */
-const artwork = ref<Record<string, string | undefined>>({});
-watch(() => selected.value.pluginId, async (id) => {
-    // Prompts and connectors have no screenshots.
-    if (id in artwork.value || selected.value.kind !== 'plugin') return;
-    const details = await $fetch<ShopPluginDetails, `/api/shop/plugins/${string}`>(`/api/shop/plugins/${encodeURIComponent(id)}`).catch(() => null);
-    artwork.value[id] = details?.screenshots[0]?.url;
+const image = computed(() => props.detailsCache.get(selected.value.pluginId)?.screenshots[0]?.url);
+watch(selected, (plugin, previous) => {
+    if (plugin.kind === 'plugin' && plugin.pluginId !== previous?.pluginId) props.loadDetails(plugin.pluginId);
 }, { immediate: true });
 </script>
 
 <template>
-    <section aria-label="Featured" data-testid="shop-featured">
+    <section :aria-label="fallback ? 'Highlighted' : 'Featured'" data-testid="shop-featured" data-shop-section="featured">
         <article class="shop-hero">
-            <ShopArtwork :key="`${selected.pluginId}:${artwork[selected.pluginId]}`" :plugin="selected" :image="artwork[selected.pluginId]" class="or3-new-content shop-hero-art" />
+            <ShopArtwork :key="selected.pluginId" :plugin="selected" :image="image" class="or3-new-content shop-hero-art" />
             <div :key="selected.pluginId" class="or3-new-content shop-hero-copy">
                 <h3 class="text-2xl font-semibold leading-tight wrap-anywhere">{{ selected.name }}</h3>
                 <p class="text-sm text-(--ui-text-muted)">{{ selected.publisherName }}</p>
@@ -86,6 +87,11 @@ watch(() => selected.value.pluginId, async (id) => {
     border-radius: var(--md-border-radius);
     cursor: pointer;
     transition: border-color var(--app-motion-duration-fast, 100ms), box-shadow var(--app-motion-duration-fast, 100ms);
+}
+
+.shop-hero-pick:hover {
+    border-color: var(--ui-primary);
+    background: var(--ui-bg-elevated);
 }
 
 .shop-hero-pick[aria-pressed='true'] {

@@ -43,6 +43,7 @@ export function useAddToShop() {
     const install = useMarketplaceInstall();
     const step = ref<'approve' | 'install' | 'list' | null>(null);
     const stopping = ref(false);
+    let cancellation: Promise<void> | undefined;
     /** Listing is one short request, so only the steps before it can be stopped. */
     const canStop = computed(() => step.value === 'install' && install.canCancel.value && !stopping.value);
 
@@ -62,7 +63,16 @@ export function useAddToShop() {
         });
         const view = resumed ? await install.adopt(pluginId, resumed.operationId)
             : await install.start({ pluginId, version, workspaceId, installOnly: true, expectedRelease: { releaseId, packageTreeSha256 } });
-        if (stopping.value || view?.status === 'canceled') return { status: 'stopped' };
+        // Cancel supersedes install polling, which can return before the cancel request finishes.
+        if (cancellation) {
+            await cancellation;
+            const canceled = install.status.value;
+            if (!install.error.value && (canceled?.canceled || canceled?.status === 'canceled')) return { status: 'stopped' };
+            return { status: 'failed', message: install.error.value
+                ? `Could not stop the installation. ${install.error.value}`
+                : 'Could not confirm that the installation stopped. Check its status in Plugins before continuing.' };
+        }
+        if (view?.status === 'canceled') return { status: 'stopped' };
         if (view?.status === 'completed') return null;
         if (view?.needsSetup) return { status: 'setup', workspaceId: view.workspaceId };
         if (!view) return { status: 'failed', message: install.error.value ?? 'The installation could not be followed. Try again to continue it.' };
@@ -87,7 +97,6 @@ export function useAddToShop() {
     }
 
     async function run(reviewed: AdminShopReview, choice: AddChoice): Promise<AddOutcome> {
-        stopping.value = false;
         install.reset();
         step.value = 'approve';
         try {
@@ -124,6 +133,8 @@ export function useAddToShop() {
         } catch (error) {
             return { status: 'failed', message: shopAdminError(error, 'The marketplace or this site could not be reached. Try again to continue.').message };
         } finally {
+            cancellation = undefined;
+            stopping.value = false;
             step.value = null;
         }
     }
@@ -131,7 +142,8 @@ export function useAddToShop() {
     async function stop(): Promise<void> {
         if (!canStop.value) return;
         stopping.value = true;
-        await install.cancel();
+        cancellation = install.cancel();
+        await cancellation;
     }
 
     return { step, stopping, canStop, checking: install.canaryStatus, run, stop };

@@ -80,7 +80,11 @@
                             </UButton>
                         </div>
                     </template>
-                    <ShopStorefront v-if="!filtering" :front="front" :highlighted-id="highlightedId" preview class="or3-new-content" />
+                    <div v-if="filtering && front.sections.length" class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-(--ui-text-muted)">
+                        <p>Storefront layout is hidden while preview filters are active.</p>
+                        <UButton size="sm" color="neutral" variant="soft" @click="clearFilters">Show storefront</UButton>
+                    </div>
+                    <ShopStorefront v-else-if="front.sections.length" :front="front" :highlighted-id="highlightedId" preview class="or3-new-content" />
                     <section v-if="matches.length" :key="`${kind}:${category}:${filtering}`" class="or3-new-content" :aria-label="filtering ? 'Results' : `All ${noun}`" :class="{ 'mt-3': !filtering }">
                         <h3 class="mb-3 text-lg font-semibold">{{ category ? categories.find(({ id }) => id === category)?.name : filtering ? kind && !search.trim() ? SHOP_KIND_LABELS[kind].many : 'Results' : `All ${noun}` }}</h3>
                         <ul class="preview-grid">
@@ -90,7 +94,7 @@
                         </ul>
                         <UButton v-if="matches.length > limit" class="mt-6" color="neutral" variant="soft" @click="limit += PAGE_SIZE">Show more</UButton>
                     </section>
-                    <div v-else>
+                    <div v-else-if="filtering || !front.sections.length">
                         <h3 class="text-lg font-semibold">{{ filtering ? `No ${noun} match` : 'Nothing in the Shop yet' }}</h3>
                         <p class="text-(--ui-text-muted)">{{ filtering ? 'Try another word or category.' : 'Add plugins, connectors or prompts, and they appear here.' }}</p>
                     </div>
@@ -129,6 +133,7 @@ const openSection = ref<string | null>(null);
 const highlightedId = ref('');
 let highlightTimer: ReturnType<typeof setTimeout>;
 function highlightSection(id: string) {
+    clearFilters();
     highlightedId.value = id;
     clearTimeout(highlightTimer);
     highlightTimer = setTimeout(() => { highlightedId.value = ''; }, 1100);
@@ -151,6 +156,10 @@ const searchLabel = computed(() => `Search ${kinds.value.length > 1 ? 'the Shop'
 function chooseKind(id: ShopItemKind | '') {
     kind.value = id;
     category.value = '';
+}
+function clearFilters() {
+    search.value = '';
+    chooseKind('');
 }
 const matches = computed(() => {
     const words = search.value.trim().toLocaleLowerCase();

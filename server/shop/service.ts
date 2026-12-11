@@ -14,7 +14,7 @@ import { enableApprovedPlugin } from '../admin/plugins/enable-approved-plugin';
 import { ImmutablePluginPackageStore } from '../admin/plugins/package-store';
 import { rolloutCoordinatorFor } from '../admin/plugins/rollout-route-support';
 import { getEnabledPlugins } from '../admin/plugins/workspace-plugin-store';
-import { getWorkspaceSettingsStore } from '../admin/stores/registry';
+import { getWorkspaceAccessStore, getWorkspaceSettingsStore } from '../admin/stores/registry';
 import { can } from '../auth/can';
 import { resolveEntitlements } from '../auth/entitlements/registry';
 import { requireWorkspaceSession } from '../api/workspaces/_helpers';
@@ -70,6 +70,15 @@ function workspaceRuntime(event: H3Event, { userId, workspaceId }: ShopVisitor, 
     )) as ReturnType<typeof evaluateSelectedPackageRuntimeEligibility>;
 }
 
+async function checkSetup(event: H3Event, workspaceId: string, pluginId: string, packageDigest: string) {
+    const key = `__or3_shop_setup_workspace_${workspaceId}`;
+    const access = getWorkspaceAccessStore(event);
+    const workspace = await ((event.context[key] ??= access.getWorkspace({ workspaceId })) as ReturnType<typeof access.getWorkspace>);
+    if (!workspace?.ownerUserId) return 'blocked';
+    // Give the coordinator the workspace already resolved for this request.
+    return rolloutCoordinatorFor(event, workspace).deps.checkSetup(workspaceId, pluginId, packageDigest);
+}
+
 /** Any plugin with an offer or a library entry, as this person sees it in this workspace. */
 export async function shopPlugin(event: H3Event, visitor: ShopVisitor, pluginId: string, visibility?: 'listing' | 'details'): Promise<ShopPlugin> {
     const { userId, workspaceId, canManage } = visitor;
@@ -120,8 +129,7 @@ export async function shopPlugin(event: H3Event, visitor: ShopVisitor, pluginId:
         // A license review pauses new claims only. Owners need a current permission approval.
         if (!release || !offer || reviewProblem(offer, release) === 'permissions') return 'needs-approval';
         if (!canManage) return 'ask-owner';
-        const setup = await rolloutCoordinatorFor(event).deps
-            .checkSetup(workspaceId, pluginId, release.approved.packageTreeSha256)
+        const setup = await checkSetup(event, workspaceId, pluginId, release.approved.packageTreeSha256)
             .catch(() => null);
         if (!setup) return 'cannot-check';
         if (setup === 'blocked') return 'unavailable';

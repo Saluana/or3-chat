@@ -6,76 +6,91 @@ import type { ShopItem, ShopShelfPage } from '~~/shared/shop/view';
 import ShopCard from '~/components/shop/ShopCard.vue';
 import { shopError, shopNoun } from '~/components/shop/shop-ui';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
+import { useShopMutationVersion, useShopShelfReturn } from '~/composables/shop/useShopNavigation';
 
 definePageMeta({ layout: false, lockPageProtected: true, lockPageSignInRequired: true, key: (route) => route.path });
 
 const shelfId = String(useRoute().params.id);
 const session = useSessionContext();
+const shelfReturn = useShopShelfReturn();
+const mutationVersion = useShopMutationVersion();
 const workspaceId = computed(() => session.data.value?.session?.workspace?.id ?? null);
 const { promptSignIn } = useSignInGate();
 const root = useTemplateRef<HTMLElement>('root');
 
-type Failure = { title: string; message: string; action: 'retry' | 'sign-in' | null };
+type Failure = { title: string; message: string; action: 'retry' | 'sign-in' | 'my-plugins' | null };
 const shelf = shallowRef<ShopShelfPage | null>(null);
 const failure = shallowRef<Failure | null>(null);
 const loading = ref(true);
 const moreFailure = ref('');
 const loadingMore = ref(false);
-let generation = 0;
+let request: AbortController | undefined;
+let loadedMutationVersion = mutationVersion.value;
 
 // Pages that are not loaded yet may hold another type.
 const noun = computed(() => shopNoun(shelf.value && shelf.value.items.length === shelf.value.total ? shelf.value.items.map(({ kind }) => kind) : [], shelf.value?.total));
 useHead({ title: () => shelf.value ? `${shelf.value.title} · Shop` : 'Shop' });
 
-const fetchPage = (page: number) =>
-    $fetch<ShopShelfPage, `/api/shop/shelves/${string}`>(`/api/shop/shelves/${encodeURIComponent(shelfId)}`, { query: { page } });
+const fetchPage = (page: number, signal: AbortSignal) =>
+    $fetch<ShopShelfPage, `/api/shop/shelves/${string}`>(`/api/shop/shelves/${encodeURIComponent(shelfId)}`, { query: { page }, signal });
 
 function explain(error: unknown): Failure {
     const { code, message } = shopError(error);
     const status = (error as { statusCode?: number } | null)?.statusCode;
-    if (code === 'shop_closed') return { title: 'The Shop is closed', message: 'Plugins you already have are still in My plugins.', action: null };
+    if (code === 'shop_closed') return { title: 'The Shop is closed', message: 'Your plugins are still available under My plugins in the chat sidebar.', action: 'my-plugins' };
     if (status === 401) return { title: 'Sign in to see this shelf', message: 'The Shop is for people with an account on this site.', action: 'sign-in' };
     if (status === 404) return { title: 'This shelf isn’t in the Shop', message: 'It may have been removed or be empty right now.', action: null };
     return { title: 'Couldn’t load this shelf', message, action: 'retry' };
 }
 
 async function load(): Promise<void> {
-    const current = ++generation;
+    request?.abort();
+    const current = request = new AbortController();
+    const { signal } = current;
     loading.value = true;
     loadingMore.value = false;
     moreFailure.value = '';
     try {
-        const page = await fetchPage(1);
-        if (current !== generation) return;
+        const page = await fetchPage(1, signal);
+        if (signal.aborted) return;
+        loadedMutationVersion = mutationVersion.value;
         shelf.value = page;
         failure.value = null;
     } catch (error) {
-        if (current !== generation) return;
+        if (signal.aborted) return;
         shelf.value = null;
         failure.value = explain(error);
     } finally {
-        if (current === generation) loading.value = false;
+        if (request === current) {
+            request = undefined;
+            loading.value = false;
+        }
     }
 }
 
 async function loadMore(): Promise<void> {
     const before = shelf.value;
-    if (!before || loadingMore.value) return;
-    const current = generation;
+    if (!before || loading.value || loadingMore.value) return;
+    request?.abort();
+    const current = request = new AbortController();
+    const { signal } = current;
     loadingMore.value = true;
     moreFailure.value = '';
     try {
-        const next = await fetchPage(before.page + 1);
-        if (current !== generation) return;
+        const next = await fetchPage(before.page + 1, signal);
+        if (signal.aborted) return;
         const known = new Set(before.items.map(({ pluginId }) => pluginId));
         const added = next.items.filter(({ pluginId }) => !known.has(pluginId));
         shelf.value = { ...next, items: [...before.items, ...added] };
         await nextTick();
-        if (added[0]) focusPlugin(added[0].pluginId);
+        if (!signal.aborted && added[0]) focusPlugin(added[0].pluginId);
     } catch (error) {
-        if (current === generation) moreFailure.value = shopError(error).message;
+        if (!signal.aborted) moreFailure.value = shopError(error).message;
     } finally {
-        if (current === generation) loadingMore.value = false;
+        if (request === current) {
+            request = undefined;
+            loadingMore.value = false;
+        }
     }
 }
 
@@ -86,6 +101,7 @@ function focusPlugin(pluginId: string, preventScroll = false): void {
 let returnTo: { pluginId: string; top: number } | null = null;
 function rememberPosition({ pluginId }: ShopItem) {
     returnTo = { pluginId, top: root.value?.scrollTop ?? 0 };
+    shelfReturn.value = { shelfId, pluginId };
 }
 
 watch(workspaceId, (next, previous) => {
@@ -105,8 +121,7 @@ onActivated(async () => {
         mounted = true;
         return;
     }
-    // Labels may have changed on a plugin's page. Keep the place in a list that was extended.
-    if ((shelf.value?.page ?? 1) === 1) void load();
+    if ((!shelf.value && !request) || loadedMutationVersion !== mutationVersion.value) void load();
     const place = returnTo;
     returnTo = null;
     await nextTick();
@@ -114,13 +129,13 @@ onActivated(async () => {
     root.value.scrollTop = place.top;
     focusPlugin(place.pluginId, true);
 });
-onBeforeUnmount(() => { generation++; });
+onBeforeUnmount(() => request?.abort());
 </script>
 
 <template>
     <main ref="root" class="shelf-page scrollbars" data-testid="shop-shelf-page">
         <div class="shelf-content">
-            <UButton to="/chat?dashboard=shop" class="self-start" color="neutral" variant="ghost" icon="i-lucide-arrow-left">Shop</UButton>
+            <UButton :to="failure?.action === 'my-plugins' ? '/chat' : '/chat?dashboard=shop'" class="self-start" color="neutral" variant="ghost" icon="i-lucide-arrow-left">{{ failure?.action === 'my-plugins' ? 'Back to chat' : 'Shop' }}</UButton>
 
             <div v-if="failure" class="flex flex-col items-start gap-3 py-6" role="alert" data-testid="shop-shelf-error">
                 <h1 class="text-2xl font-semibold">{{ failure.title }}</h1>

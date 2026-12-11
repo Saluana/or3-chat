@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, useTemplateRef } from 'vue';
+import { computed, nextTick, ref, useTemplateRef, watch } from 'vue';
+import { useConnectors } from '~/composables/connectors/useConnectors';
 import { shopPluginPath } from '~~/shared/shop/storefront';
 import { SHOP_KIND_LABELS } from '~~/shared/shop/listings';
 import type { ShopItem, ShopPlugin, ShopPluginDetails } from '~~/shared/shop/view';
@@ -9,11 +10,33 @@ import ShopListingAction from './ShopListingAction.vue';
 import ShopPermissions from './ShopPermissions.vue';
 import { shopCostNote, shopTerms } from './shop-ui';
 
-const props = defineProps<{ plugin: ShopItem; details: ShopPluginDetails | null; failed: boolean; shareable?: boolean; standalone?: boolean }>();
+const props = defineProps<{
+    plugin: ShopItem;
+    details: ShopPluginDetails | null;
+    failed: boolean;
+    shareable?: boolean;
+    standalone?: boolean;
+    unavailable?: boolean;
+    checking?: boolean;
+}>();
 defineEmits<{ updated: [plugin: ShopPlugin]; refresh: [] }>();
 const linkFeedback = ref('');
 const manualLink = ref('');
 const copyControl = useTemplateRef<HTMLInputElement>('copy-control');
+const strip = useTemplateRef<HTMLUListElement>('screenshot-strip');
+const screenshots = computed(() => props.details?.screenshots ?? []);
+const failedScreenshots = ref(new Set<string>());
+watch(() => props.plugin.pluginId, () => { failedScreenshots.value.clear(); });
+
+function scrollScreenshots(direction: -1 | 1): void {
+    const list = strip.value;
+    const first = list?.children[0] as HTMLElement | undefined;
+    const second = list?.children[1] as HTMLElement | undefined;
+    if (!list || !first || !second) return;
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    list.scrollBy({ left: direction * (second.offsetLeft - first.offsetLeft), behavior: reducedMotion ? 'instant' : 'smooth' });
+}
+
 const workspaceLink = computed(() => ({ path: '/chat', query: { dashboard: 'shop', plugin: props.plugin.pluginId } }));
 
 async function copyLink(): Promise<void> {
@@ -31,6 +54,8 @@ async function copyLink(): Promise<void> {
 }
 
 const cost = computed(() => shopCostNote(props.plugin));
+const { canManage, cloudPlanRequired } = useConnectors();
+const terms = computed(() => shopTerms(props.plugin, cloudPlanRequired.value));
 const facts = computed(() => {
     const { plugin } = props;
     const rows: [string, string | null][] = plugin.kind === 'plugin' ? [
@@ -58,7 +83,7 @@ const expectations = computed(() => {
     return [
         'The assistant can use it in this workspace’s chats.',
         ...(plugin.connector.signIn === 'members' ? ['Each person signs in with their own account.'] : []),
-        'You choose which actions it can take.',
+        canManage.value ? 'You choose which actions it can take.' : 'Workspace owners choose which actions it can take.',
     ];
 });
 </script>
@@ -73,19 +98,27 @@ const expectations = computed(() => {
             </div>
         </header>
 
-        <aside class="shop-buy" :aria-label="`Get ${plugin.name}`">
-            <p class="text-lg font-semibold">{{ shopTerms(plugin) }}</p>
-            <p v-if="cost" class="text-sm" data-testid="shop-cost-note">{{ cost }}</p>
-            <ShopListingAction v-if="plugin.kind !== 'plugin'" :item="plugin" :prompt-text="details?.promptText" :standalone="standalone" />
-            <UButton v-else-if="standalone && plugin.action === 'open'" :to="workspaceLink" size="lg" block>Continue in workspace</UButton>
-            <ShopActionButton v-else :plugin="plugin" size="lg" block @updated="$emit('updated', $event)" @refresh="$emit('refresh')" />
-            <div v-if="shareable && plugin.listed" class="space-y-2">
-                <UButton color="neutral" variant="outline" icon="i-lucide-link" size="sm" block @click="copyLink">Copy link</UButton>
-                <p role="status" class="text-sm text-(--ui-text-muted) empty:hidden">{{ linkFeedback }}</p>
-                <input v-if="manualLink" ref="copy-control" :value="manualLink" :aria-label="`${SHOP_KIND_LABELS[plugin.kind].one} link`" readonly class="w-full rounded-(--md-border-radius) border border-(--ui-border) px-2 py-1 text-sm" @focus="copyControl?.select()">
-            </div>
-            <ShopPermissions v-if="plugin.kind === 'plugin'" :permissions="plugin.permissions" class="border-t border-(--ui-border) pt-4" />
-            <div v-else class="border-t border-(--ui-border) pt-4">
+        <aside v-if="!unavailable || plugin.kind === 'plugin'" class="shop-buy" :aria-label="unavailable ? 'Permissions' : `Get ${plugin.name}`">
+            <template v-if="!unavailable">
+                <p class="text-lg font-semibold">{{ terms }}</p>
+                <p v-if="cost" class="text-sm" data-testid="shop-cost-note">{{ cost }}</p>
+                <ShopListingAction v-if="plugin.kind !== 'plugin'" :item="plugin" :prompt-text="details?.promptText" :detail-failed="failed || details?.detailsAvailable === false" :standalone="standalone" @refresh="$emit('refresh')" />
+                <UButton v-else-if="standalone && plugin.action === 'open'" :to="workspaceLink" size="lg" block>Continue in workspace</UButton>
+                <ShopActionButton v-else :plugin="plugin" :checking="checking" size="lg" block @updated="$emit('updated', $event)" @refresh="$emit('refresh')" />
+                <div v-if="shareable && plugin.listed" class="space-y-2">
+                    <UButton color="neutral" variant="outline" icon="i-lucide-link" size="sm" block @click="copyLink">Copy link</UButton>
+                    <p role="status" class="text-sm text-(--ui-text-muted) empty:hidden">{{ linkFeedback }}</p>
+                    <input v-if="manualLink" ref="copy-control" :value="manualLink" :aria-label="`${SHOP_KIND_LABELS[plugin.kind].one} link`" readonly class="w-full rounded-(--md-border-radius) border border-(--ui-border) px-2 py-1 text-sm" @focus="copyControl?.select()">
+                </div>
+            </template>
+            <ShopPermissions
+                v-if="plugin.kind === 'plugin'"
+                :permissions="plugin.permissions"
+                :pending-approval="plugin.action === 'needs-approval'"
+                :unavailable="unavailable || (!plugin.version && !plugin.permissions.length) || (plugin.action === 'unavailable' && !plugin.permissions.length)"
+                :class="{ 'border-t border-(--ui-border) pt-4': !unavailable }"
+            />
+            <div v-else-if="!unavailable" class="border-t border-(--ui-border) pt-4">
                 <p class="text-sm font-medium">What to expect</p>
                 <ul class="mt-2 flex flex-col gap-2">
                     <li v-for="line in expectations" :key="line" class="flex items-start gap-2 text-sm text-(--ui-text-muted)">
@@ -100,30 +133,42 @@ const expectations = computed(() => {
             <p class="max-w-[65ch] text-base">{{ plugin.summary }}</p>
 
             <!-- Shown together, so nothing moves once it can be read. -->
-            <div v-if="details || failed" class="or3-new-content flex min-w-0 flex-col gap-6">
+            <p v-if="unavailable" class="text-sm text-(--ui-text-muted)" role="status" data-testid="shop-details-unavailable">This {{ SHOP_KIND_LABELS[plugin.kind].one.toLowerCase() }} is no longer available in the Shop.</p>
+            <div v-else-if="details || failed" class="or3-new-content flex min-w-0 flex-col gap-6">
                 <section v-if="details?.promptText">
                     <h3 class="text-base font-semibold">The prompt</h3>
                     <p class="shop-prompt" data-testid="shop-prompt-text">{{ details.promptText }}</p>
                 </section>
-                <ul v-else-if="details?.screenshots.length" class="shop-shots" aria-label="Screenshots">
-                    <li v-for="({ url, alt }, index) in details.screenshots" :key="url">
-                        <a :href="url" target="_blank" rel="noopener noreferrer" class="block rounded-(--md-border-radius)">
-                            <img
-                                :src="url"
-                                :alt="alt || `${plugin.name} screenshot ${index + 1}`"
-                                class="aspect-video w-full rounded-(--md-border-radius) border border-(--ui-border) bg-(--ui-bg-elevated) object-contain"
-                                loading="lazy"
-                                decoding="async"
-                                referrerpolicy="no-referrer"
-                            >
-                            <span class="sr-only">(opens in a new tab)</span>
-                        </a>
-                    </li>
-                </ul>
+                <section v-else-if="screenshots.length">
+                    <div v-if="screenshots.length > 1" class="mb-2 flex items-center justify-between gap-2">
+                        <span class="rounded-full bg-(--ui-bg-elevated) px-2 py-1 text-xs text-(--ui-text-muted)">{{ screenshots.length }} screenshots</span>
+                        <div class="flex gap-1">
+                            <UButton size="sm" color="neutral" variant="ghost" square icon="i-lucide-chevron-left" aria-label="Previous screenshot" @click="scrollScreenshots(-1)" />
+                            <UButton size="sm" color="neutral" variant="ghost" square icon="i-lucide-chevron-right" aria-label="Next screenshot" @click="scrollScreenshots(1)" />
+                        </div>
+                    </div>
+                    <ul ref="screenshot-strip" class="shop-shots" aria-label="Screenshots">
+                        <li v-for="({ url, alt }, index) in screenshots" :key="`${url}:${index}`">
+                            <p v-if="failedScreenshots.has(url)" class="shop-shot flex items-center justify-center px-3 text-sm text-(--ui-text-muted)">Screenshot unavailable</p>
+                            <a v-else :href="url" target="_blank" rel="noopener noreferrer" class="block rounded-(--md-border-radius)">
+                                <img
+                                    :src="url"
+                                    :alt="alt || `${plugin.name} screenshot ${index + 1}`"
+                                    class="shop-shot object-contain"
+                                    loading="lazy"
+                                    decoding="async"
+                                    referrerpolicy="no-referrer"
+                                    @error="failedScreenshots.add(url)"
+                                >
+                                <span class="sr-only">(opens in a new tab)</span>
+                            </a>
+                        </li>
+                    </ul>
+                </section>
 
-                <div v-if="(failed && (plugin.kind === 'plugin' || plugin.listed)) || details?.detailsAvailable === false" class="flex flex-wrap items-center gap-3 text-sm text-(--ui-text-muted)" role="status" data-testid="shop-details-unavailable">
+                <div v-if="(plugin.kind !== 'prompt' || details?.promptText) && ((failed && (plugin.kind === 'plugin' || plugin.listed)) || details?.detailsAvailable === false)" class="flex flex-wrap items-center gap-3 text-sm text-(--ui-text-muted)" role="status" data-testid="shop-details-unavailable">
                     <span>{{ plugin.kind === 'plugin' ? 'Screenshots and the full description are' : 'The full details are' }} temporarily unavailable.</span>
-                    <UButton size="sm" color="neutral" variant="soft" @click="$emit('refresh')">Try again</UButton>
+                    <UButton size="sm" color="neutral" variant="soft" :loading="checking" @click="$emit('refresh')">Try again</UButton>
                 </div>
                 <section v-if="details?.description">
                     <h3 class="text-base font-semibold">About</h3>
@@ -203,6 +248,14 @@ const expectations = computed(() => {
 
 .shop-shots > * {
     scroll-snap-align: start;
+}
+
+.shop-shot {
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    border: 1px solid var(--ui-border);
+    border-radius: var(--md-border-radius);
+    background: var(--ui-bg-elevated);
 }
 
 @container shop (min-width: 800px) {

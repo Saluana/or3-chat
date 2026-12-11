@@ -1,5 +1,8 @@
+import { computed } from 'vue';
+import { useState } from '#imports';
 import { SHOP_KIND_LABELS, type ShopItemKind } from '~~/shared/shop/listings';
-import type { ShopItem, ShopListing, ShopPlugin } from '~~/shared/shop/view';
+import type { RecommendedPlugin, ShopItem, ShopListing, ShopPlugin } from '~~/shared/shop/view';
+import { useSessionContext } from '~/composables/auth/useSessionContext';
 import { formatDate } from '~/utils/date';
 
 /** What a card shows. The admin preview has no visitor, so it fills in only these. */
@@ -24,7 +27,8 @@ export function shopCardLabel(plugin: ShopCardItem): string {
     return plugin.terms?.kind === 'free' ? 'Free' : 'Included in plan';
 }
 
-export function shopTerms(plugin: ShopItem): string {
+export function shopTerms(plugin: ShopItem, connectorPlanRequired = false): string {
+    if (plugin.kind === 'connector' && plugin.listed && connectorPlanRequired) return 'Cloud access required';
     if (plugin.kind !== 'plugin') return plugin.listed ? 'Free' : 'No longer in the Shop';
     if (plugin.owned) return 'Yours to keep';
     if (plugin.planEndsAt) return `Included in your plan until ${formatDate(plugin.planEndsAt)}`;
@@ -45,4 +49,35 @@ export function shopError(error: unknown): { code?: string; message: string } {
         // Only Shop refusals and limits carry copy written for people.
         message: ((body?.data?.code || body?.statusCode === 429) && body.statusMessage) || 'Something went wrong. Check your connection and try again.',
     };
+}
+
+type Recommendations = { items: RecommendedPlugin[]; canManage: boolean };
+
+/** Discovery and the dashboard share the response for the active account and workspace. */
+export function useShopRecommendations() {
+    const session = useSessionContext({ autoLoad: false });
+    const userId = computed(() => session.data.value?.session?.user?.id);
+    const workspaceId = computed(() => session.data.value?.session?.workspace?.id);
+    const key = computed(() => userId.value && workspaceId.value ? JSON.stringify([userId.value, workspaceId.value]) : null);
+    const cache = useState<{ key: string; result?: Recommendations; loading: boolean; failed: boolean } | null>(
+        'shop-recommendations', () => null,
+    );
+    const current = computed(() => cache.value?.key === key.value ? cache.value : null);
+
+    async function load(force = false) {
+        if (!key.value || (!force && current.value?.loading)) return;
+        cache.value = { key: key.value, result: current.value?.result, loading: true, failed: false };
+        const request = cache.value;
+        const previous = request.result;
+        try {
+            const result = await $fetch<Recommendations, '/api/shop/recommended'>('/api/shop/recommended', { cache: 'no-store' });
+            if (current.value === request && request.result === previous) request.result = result;
+        } catch {
+            if (current.value === request) request.failed = true;
+        } finally {
+            request.loading = false;
+        }
+    }
+
+    return { userId, workspaceId, current, load };
 }

@@ -109,8 +109,14 @@ const available = computed(() => {
         : [];
 });
 
+let manualPicks: string[] = [];
+watch(shelf, () => { manualPicks = []; });
+
 function changeSource(kind: ShopShelf['source']['kind']) {
-    shelf.value.source = kind === 'manual' ? { kind, pluginIds: [] }
+    const { source } = shelf.value;
+    if (kind === source.kind) return;
+    if (source.kind === 'manual') manualPicks = [...source.pluginIds];
+    shelf.value.source = kind === 'manual' ? { kind, pluginIds: [...manualPicks] }
         : kind === 'newest' ? { kind }
         : kind === 'type' ? { kind, type: 'connector' }
         : { kind, id: props.taxonomy[kind === 'tag' ? 'tags' : 'categories'][0]!.id };

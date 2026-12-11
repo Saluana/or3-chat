@@ -1,14 +1,19 @@
 <script setup lang="ts">
+import { computed, ref, watch } from 'vue';
 import { shopBannerImageSrc, type ShopBannerArtwork } from '~~/shared/shop/storefront';
 
 /** An uploaded image, or bundled artwork. Its colors are part of the picture, so they stay the same in every theme. */
-defineProps<{ artwork: ShopBannerArtwork; image?: string; headline?: string; adminPreview?: boolean }>();
+const props = defineProps<{ artwork: ShopBannerArtwork; image?: string; headline?: string; adminPreview?: boolean; eager?: boolean }>();
+const imageFailed = ref(false);
+const imageSrc = computed(() => shopBannerImageSrc(props.image, props.adminPreview));
+watch(imageSrc, () => { imageFailed.value = false; });
+const showImage = computed(() => Boolean(imageSrc.value) && !imageFailed.value);
 const BACKGROUNDS: Record<ShopBannerArtwork, string> = { shapes: '#f7f0eb', sunrise: '#fbe9d0', blocks: '#e6efe6', orbit: '#ebe8f7' };
 </script>
 
 <template>
-    <div class="shop-banner" :class="{ 'has-image': image }" :style="image ? undefined : { background: BACKGROUNDS[artwork] }">
-        <img v-if="image" :src="shopBannerImageSrc(image, adminPreview)" alt="" class="shop-banner-image">
+    <div class="shop-banner" :class="{ 'has-image': showImage }" :style="showImage ? undefined : { background: BACKGROUNDS[artwork] }">
+        <img v-if="showImage" :key="imageSrc" :src="imageSrc" alt="" class="shop-banner-image" :loading="eager ? 'eager' : 'lazy'" decoding="async" @error="imageFailed = true">
         <svg v-else viewBox="0 0 400 200" preserveAspectRatio="xMaxYMid slice" aria-hidden="true" focusable="false">
             <template v-if="artwork === 'shapes'">
                 <path d="M96 0h304v196c-60-4-92-46-158-76C176 92 100 78 96 0Z" fill="#1247d3" />
@@ -63,14 +68,14 @@ const BACKGROUNDS: Record<ShopBannerArtwork, string> = { shapes: '#f7f0eb', sunr
 
 .shop-banner-headline {
     position: relative;
-    width: 54%;
+    width: 62%;
     padding: 1.25rem 0 1.25rem 1.25rem;
     color: #0b0b0c;
     font-size: clamp(1.25rem, 4.6cqw, 2.5rem);
     font-weight: 700;
     line-height: 1.15;
     letter-spacing: -0.01em;
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
     text-wrap: balance;
 }
 
@@ -106,6 +111,7 @@ const BACKGROUNDS: Record<ShopBannerArtwork, string> = { shapes: '#f7f0eb', sunr
     }
 
     .shop-banner-headline {
+        width: 54%;
         padding-left: 2.25rem;
     }
 }

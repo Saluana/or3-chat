@@ -23,7 +23,11 @@
                         <p class="text-sm text-[var(--md-on-surface-variant)] wrap-anywhere">{{ item.publisher?.displayName }}</p>
                         <p class="line-clamp-2 text-sm text-[var(--md-on-surface-variant)]">{{ item.summary }}</p>
                     </div>
-                    <UBadge v-if="inShop(item.pluginId)" color="neutral" variant="soft">In the Shop</UBadge>
+                    <div v-if="offerOf(item.pluginId)?.listed === false" class="text-end">
+                        <UBadge color="neutral" variant="soft">Hidden in Shop</UBadge>
+                        <p class="mt-1 text-xs text-(--ui-text-muted)">Unhide from the Shop offers list</p>
+                    </div>
+                    <UBadge v-else-if="offerOf(item.pluginId)?.listed" color="neutral" variant="soft">In the Shop</UBadge>
                     <UButton v-else color="neutral" variant="soft" :aria-label="`Choose ${item.name ?? item.pluginId}`" @click="choose(item.pluginId)">Choose</UButton>
                 </li>
             </ul>
@@ -154,7 +158,7 @@ const total = ref(0);
 const page = ref(1);
 const searching = ref(false);
 const searchError = ref('');
-const inShop = (pluginId: string) => props.plugins.some((plugin) => plugin.pluginId === pluginId && plugin.offer);
+const offerOf = (pluginId: string) => props.plugins.find((plugin) => plugin.pluginId === pluginId)?.offer;
 
 let searchGeneration = 0;
 let searchTimer: ReturnType<typeof setTimeout> | undefined;

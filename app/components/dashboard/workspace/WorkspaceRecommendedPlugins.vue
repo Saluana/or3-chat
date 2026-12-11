@@ -1,53 +1,45 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
-import { useSessionContext } from '~/composables/auth/useSessionContext';
+import { computed, ref } from 'vue';
 import AppIcon from '~/components/ui/AppIcon.vue';
 import ShopActionButton from '~/components/shop/ShopActionButton.vue';
 import ShopPermissions from '~/components/shop/ShopPermissions.vue';
-import { shopCostNote } from '~/components/shop/shop-ui';
+import { shopCostNote, useShopRecommendations } from '~/components/shop/shop-ui';
 import { CLOUD_MUTATION_INTENT } from '~~/shared/sync/types';
 import type { RecommendedPlugin, ShopPlugin } from '~~/shared/shop/view';
 
-const session = useSessionContext().data;
-const workspaceId = computed(() => session.value?.session?.workspace?.id);
+const { workspaceId, current, load } = useShopRecommendations();
 const toast = useToast();
-const items = ref<RecommendedPlugin[]>();
-const canManage = ref(false);
-const failed = ref(false);
+const items = computed(() => current.value?.result?.items);
+const canManage = computed(() => current.value?.result?.canManage === true);
+const failed = computed(() => current.value?.failed === true);
+const checking = computed(() => current.value?.loading === true);
+const requiredLeft = computed(() => items.value?.some(({ optional, plugin }) => !optional && plugin.action !== 'open'));
 const dismissing = ref('');
-let revision = 0;
-
-async function load() {
-    const current = ++revision;
-    failed.value = false;
-    if (!workspaceId.value) return;
-    try {
-        const result = await $fetch<{ items: RecommendedPlugin[]; canManage: boolean }, '/api/shop/recommended'>('/api/shop/recommended', { cache: 'no-store' });
-        if (current !== revision) return;
-        items.value = result.items;
-        canManage.value = result.canManage;
-    } catch {
-        if (current === revision) failed.value = true;
-    }
-}
-watch(workspaceId, () => {
-    items.value = undefined;
-    void load();
-}, { immediate: true });
 
 function update(plugin: ShopPlugin) {
-    items.value = items.value?.map((item) => (item.plugin.pluginId === plugin.pluginId ? { ...item, plugin } : item));
+    const state = current.value;
+    if (state?.result) state.result = {
+        ...state.result,
+        items: state.result.items.map((item) => item.plugin.pluginId === plugin.pluginId ? { ...item, plugin } : item),
+    };
 }
-async function dismiss({ plugin }: RecommendedPlugin) {
-    if (dismissing.value) return;
+const canDismiss = ({ plugin, optional }: RecommendedPlugin) =>
+    plugin.action !== 'open' && (optional || plugin.action === 'upgrade' || plugin.action === 'unavailable' || plugin.action === 'needs-approval');
+async function dismiss(item: RecommendedPlugin) {
+    const { plugin } = item;
+    if (dismissing.value || !canDismiss(item)) return;
     const workspace = workspaceId.value;
+    const key = current.value?.key;
     dismissing.value = plugin.pluginId;
     try {
         await $fetch<void, `/api/shop/recommended/${string}/dismiss`>(`/api/shop/recommended/${encodeURIComponent(plugin.pluginId)}/dismiss`, {
             method: 'POST', headers: { 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT }, body: { workspaceId: workspace },
         });
-        if (workspace === workspaceId.value)
-            items.value = items.value?.filter((item) => item.plugin.pluginId !== plugin.pluginId);
+        const state = current.value;
+        if (state?.key === key && state?.result) state.result = {
+            ...state.result,
+            items: state.result.items.filter((item) => item.plugin.pluginId !== plugin.pluginId),
+        };
     } catch {
         toast.add({ title: `Couldn’t remove ${plugin.name} from the list`, description: 'Try again.', color: 'error' });
     } finally {
@@ -61,18 +53,19 @@ function status({ plugin, optional }: RecommendedPlugin) {
         : plugin.owned ? 'In My plugins'
         : plugin.terms?.kind === 'free' ? 'Free'
         : plugin.terms?.kind === 'plan' ? 'Included in the paid plan' : '';
-    return [optional ? 'Optional' : 'Required', terms].filter(Boolean).join(' · ');
+    return [optional ? 'Optional' : plugin.action === 'open' ? 'Required' : 'Required · Needs attention', terms].filter(Boolean).join(' · ');
 }
 </script>
 
 <template>
     <div class="dashboard-page-frame flex flex-col gap-4">
         <p v-if="items?.length" class="text-sm text-muted">
-            These come from the template this workspace was made with. Add the ones you want, whenever you like.
+            {{ requiredLeft ? 'Finish setting up the required plugins for this workspace. Add optional plugins whenever you like.'
+                : 'These plugins came with your workspace template. Add optional plugins whenever you like.' }}
         </p>
         <div v-if="failed" role="alert" class="flex flex-wrap items-center gap-3 text-sm">
             <span>Recommended plugins didn’t load.</span>
-            <UButton size="sm" color="neutral" variant="soft" @click="load">Try again</UButton>
+            <UButton size="sm" color="neutral" variant="soft" @click="load()">Try again</UButton>
         </div>
         <p v-else-if="!items" class="dashboard-list-footnote" role="status">Loading plugins…</p>
         <div v-else-if="!items.length" class="flex flex-col items-center gap-2 px-6 py-12 text-center">
@@ -97,9 +90,9 @@ function status({ plugin, optional }: RecommendedPlugin) {
                     <ShopPermissions v-if="adding(item.plugin)" class="mt-2" :permissions="item.plugin.permissions" />
                 </div>
                 <div class="recommended-actions">
-                    <ShopActionButton :plugin="item.plugin" size="sm" @updated="update" @refresh="load" />
+                    <ShopActionButton :plugin="item.plugin" :checking="checking" size="sm" @updated="update" @refresh="load()" />
                     <UButton
-                        v-if="canManage && item.plugin.action !== 'open'"
+                        v-if="canManage && canDismiss(item)"
                         size="sm"
                         color="neutral"
                         variant="ghost"

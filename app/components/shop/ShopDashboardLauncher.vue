@@ -23,4 +23,8 @@ onMounted(openStore);
         <p role="status">The Shop pane could not open.</p>
         <UButton @click="openStore">Try again</UButton>
     </div>
+    <div v-else class="grid min-h-32 place-items-center" role="status">
+        <UIcon name="i-lucide-loader-circle" class="size-6 text-(--ui-text-muted) motion-safe:animate-spin" aria-hidden="true" />
+        <span class="sr-only">Opening Shop…</span>
+    </div>
 </template>

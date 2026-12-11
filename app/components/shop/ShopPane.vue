@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** The Shop and My plugins. My plugins also works while the Shop is closed. Prompts and connectors live in their own places. */
-import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowReactive, shallowRef, useTemplateRef, watch } from 'vue';
 import type { PanePluginApi } from '~/plugins/pane-plugin-api.client';
 import { SHOP_SHELF_PREVIEW_SIZE } from '~~/shared/shop/storefront';
 import { SHOP_KIND_LABELS, type ShopItemKind } from '~~/shared/shop/listings';
@@ -42,14 +42,25 @@ const kind = ref<ShopItemKind | ''>('');
 const loading = ref(true);
 const loadingMore = ref(false);
 const failure = ref('');
+const loadMoreFailure = ref('');
+const libraryDirty = ref(false);
+let libraryRevision = 0;
 
 const selected = shallowRef<ShopItem | null>(null);
 const details = shallowRef<ShopPluginDetails | null>(null);
 const detailsFailed = ref(false);
+const detailsUnavailable = ref(false);
+const loadingDetails = ref(false);
+const loadingLinked = ref(false);
+const failedLinkedId = ref<string | null>(null);
+let selectedMutated = false;
+const detailsCache = shallowReactive(new Map<string, ShopPluginDetails>());
+const pendingDetails = new Map<string, { controller: AbortController; answer: Promise<ShopPluginDetails> }>();
 
 // Commit filters with their results so pending requests cannot relabel the previous grid.
 const displayedFilters = shallowRef<{ search: string; category: string; kind: ShopItemKind | '' }>({ search: '', category: '', kind: '' });
 const filtering = computed(() => Object.values(displayedFilters.value).some(Boolean));
+const featuredId = ref('');
 const featured = computed(() => {
     const page = catalog.value;
     return page?.featured.length ? page.featured : page?.items.slice(0, 1) ?? [];
@@ -67,109 +78,230 @@ const kindFilters = computed<{ id: ShopItemKind | ''; name: string }[]>(() => (c
     ? [{ id: '', name: 'Everything' }, ...catalog.value!.kinds.map((id) => ({ id, name: SHOP_KIND_LABELS[id].many }))]
     : []);
 
-let generation = 0;
-let detailGeneration = 0;
+let listRequest: AbortController | undefined;
+let detailRequest: AbortController | undefined;
 let searchTimer: ReturnType<typeof setTimeout> | undefined;
 
-const filters = () => ({ search: search.value.trim() || undefined, category: category.value || undefined, kind: kind.value || undefined });
-const fetchCatalog = (query: Partial<ReturnType<typeof filters>> & { page?: number }) =>
-    $fetch<ShopCatalogPage, '/api/shop/catalog'>('/api/shop/catalog', { query });
+const filters = () => ({ search: search.value.trim(), category: category.value, kind: kind.value });
+const draftPending = computed(() => {
+    const displayed = displayedFilters.value;
+    const draft = filters();
+    return draft.search !== displayed.search || draft.category !== displayed.category || draft.kind !== displayed.kind;
+});
+const fetchCatalog = (query: ReturnType<typeof filters> & { page?: number }, signal: AbortSignal) =>
+    $fetch<ShopCatalogPage, '/api/shop/catalog'>('/api/shop/catalog', { query: {
+        search: query.search || undefined, category: query.category || undefined, kind: query.kind || undefined, page: query.page,
+    }, signal });
 
 async function load(): Promise<void> {
-    const current = ++generation;
+    listRequest?.abort();
+    const request = listRequest = new AbortController();
+    const { signal } = request;
+    const loadingLibrary = view.value === 'library';
+    const revision = libraryRevision;
     loadingMore.value = false;
+    loadMoreFailure.value = '';
     loading.value = true;
     failure.value = '';
+
     try {
-        if (view.value === 'library') {
-            const answer = await $fetch<{ items: ShopPlugin[]; complete: boolean }, '/api/shop/library'>('/api/shop/library');
-            if (current === generation) library.value = answer;
+        if (loadingLibrary) {
+            const answer = await $fetch<{ items: ShopPlugin[]; complete: boolean }, '/api/shop/library'>('/api/shop/library', { signal });
+            if (!signal.aborted && revision === libraryRevision) {
+                library.value = answer;
+                libraryDirty.value = false;
+            }
         } else {
             const query = filters();
-            const page = await fetchCatalog(query);
-            if (current !== generation) return;
-            displayedFilters.value = { search: query.search ?? '', category: query.category ?? '', kind: query.kind ?? '' };
+            const page = await fetchCatalog(query, signal);
+            if (signal.aborted) return;
+            displayedFilters.value = query;
             catalog.value = page;
             rows.value = page.categoryPreviews;
+            clearDetailsCache();
             shopOpen.value = true;
         }
     } catch (error) {
-        if (current !== generation) return;
+        if (signal.aborted) return;
+        if (loadingLibrary) libraryDirty.value = true;
         const { code, message } = shopError(error);
         if (code === 'shop_closed') {
             shopOpen.value = false;
             catalog.value = null;
         } else failure.value = message;
     } finally {
-        if (current === generation) loading.value = false;
+        if (listRequest === request) {
+            listRequest = undefined;
+            loading.value = false;
+        }
     }
 }
 
 async function loadMore(): Promise<void> {
     const before = catalog.value;
-    if (!before || loadingMore.value) return;
-    const current = generation;
+    if (!before || loading.value || loadingMore.value || draftPending.value) return;
+    listRequest?.abort();
+    const request = listRequest = new AbortController();
+    const { signal } = request;
     loadingMore.value = true;
-    failure.value = '';
     try {
-        const next = await fetchCatalog({ ...filters(), page: before.page + 1 });
-        if (current !== generation) return;
+        const next = await fetchCatalog({ ...displayedFilters.value, page: before.page + 1 }, signal);
+        if (signal.aborted) return;
         const known = new Set(before.items.map((plugin) => plugin.pluginId));
         const added = next.items.filter((plugin) => !known.has(plugin.pluginId));
-        catalog.value = { ...next, featured: before.featured, storefront: before.storefront, items: [...before.items, ...added] };
+        const latest = catalog.value ?? before;
+        loadMoreFailure.value = '';
+        catalog.value = { ...next, featured: latest.featured, storefront: latest.storefront, items: [...latest.items, ...added] };
         await nextTick();
-        if (added[0]) focusPlugin(added[0].pluginId, '[data-shop-results] ');
+        if (!signal.aborted && added[0]) focusPlugin(added[0].pluginId, '[data-shop-results] ', false);
     } catch (error) {
-        if (current === generation) failure.value = shopError(error).message;
+        if (!signal.aborted) loadMoreFailure.value = shopError(error).message;
     } finally {
-        if (current === generation) loadingMore.value = false;
+        if (listRequest === request) {
+            listRequest = undefined;
+            loadingMore.value = false;
+        }
     }
 }
 
 function onSearch(): void {
     clearTimeout(searchTimer);
-    // An answer for the previous words must not replace the new ones.
-    generation++;
+    listRequest?.abort();
+    listRequest = undefined;
+    loadingMore.value = false;
+    loadMoreFailure.value = '';
     loading.value = true;
     searchTimer = setTimeout(load, 250);
 }
-function chooseCategory(id: string): void {
+function chooseCategory(id: string): Promise<void> {
     clearTimeout(searchTimer);
     category.value = id;
-    void load();
+    return load();
 }
 function chooseKind(id: ShopItemKind | ''): void {
+    if (kind.value === id) return;
+    clearTimeout(searchTimer);
     kind.value = id;
-    // The chosen category may hold nothing of this type.
-    chooseCategory('');
+    void load();
+}
+async function seeAllCategory(id: string): Promise<void> {
+    if (root.value) root.value.scrollTop = 0;
+    await chooseCategory(id);
+    if (displayedFilters.value.category !== id) return;
+    await nextTick();
+    currentView.value?.querySelector<HTMLElement>('[data-shop-results] h3')?.focus({ preventScroll: true });
 }
 function clearFilters(): void {
     search.value = '';
-    chooseKind('');
+    kind.value = '';
+    void chooseCategory('');
     currentView.value?.querySelector<HTMLElement>('[data-testid="shop-search"] input, input[data-testid="shop-search"]')?.focus();
 }
 
-async function loadDetails(): Promise<void> {
-    const plugin = selected.value;
-    if (!plugin) return;
-    const current = ++detailGeneration;
-    detailsFailed.value = false;
-    try {
-        const answer = await $fetch<ShopPluginDetails, `/api/shop/plugins/${string}`>(`/api/shop/plugins/${encodeURIComponent(plugin.pluginId)}`);
-        if (current !== detailGeneration) return;
+function fetchDetails(id: string, signal: AbortSignal, listing = false) {
+    return $fetch<ShopPluginDetails, `/api/shop/plugins/${string}`>(`/api/shop/plugins/${encodeURIComponent(id)}`, {
+        signal, query: listing ? { listing: '1' } : undefined,
+    });
+}
+
+function requestDetails(id: string) {
+    const pending = pendingDetails.get(id);
+    if (pending && !pending.controller.signal.aborted) return pending;
+
+    const controller = new AbortController();
+    const request = { controller, answer: fetchDetails(id, controller.signal).then((answer) => {
+        if (!controller.signal.aborted && pendingDetails.get(id) === request) detailsCache.set(id, answer);
+        return answer;
+    }).finally(() => {
+        if (pendingDetails.get(id) === request) pendingDetails.delete(id);
+    }) };
+    pendingDetails.set(id, request);
+    return request;
+}
+
+function loadFeaturedDetails(id: string): void {
+    if (!detailsCache.has(id)) void requestDetails(id).answer.catch(() => {});
+}
+
+function applyDetails(answer: ShopPluginDetails): void {
+    if (selectedMutated && selected.value?.pluginId === answer.plugin.pluginId) {
+        details.value = { ...answer, plugin: selected.value };
+    } else {
         details.value = answer;
         replace(answer.plugin);
+    }
+}
+
+async function loadDetails(force = false): Promise<void> {
+    const plugin = selected.value;
+    if (!plugin) return;
+    detailRequest?.abort();
+    detailsFailed.value = false;
+    detailsUnavailable.value = false;
+    const cached = !force ? detailsCache.get(plugin.pluginId) : undefined;
+    if (cached) details.value = { ...cached, plugin };
+
+    const controller = new AbortController();
+    detailRequest = controller;
+    loadingDetails.value = !cached || force;
+    try {
+        const data = force
+            ? await fetchDetails(plugin.pluginId, controller.signal)
+            : await (pendingDetails.get(plugin.pluginId)?.answer ?? fetchDetails(plugin.pluginId, controller.signal));
+        if (controller.signal.aborted) return;
+        detailsCache.set(plugin.pluginId, data);
+        applyDetails(data);
     } catch (error) {
-        if (current !== detailGeneration) return;
+        if (controller.signal.aborted) return;
         detailsFailed.value = true;
-        // Unlisted since the list was loaded, so its action no longer applies.
-        if ((error as { statusCode?: number }).statusCode !== 404) return;
-        if (plugin.kind === 'plugin') selected.value = { ...plugin, action: 'unavailable' };
-        else {
-            selected.value = { ...plugin, listed: false };
+        detailsUnavailable.value = (error as { statusCode?: number } | null)?.statusCode === 404;
+        if (detailsUnavailable.value) {
+            detailsCache.delete(plugin.pluginId);
             details.value = null;
+            if (!selectedMutated) {
+                selected.value = plugin.kind === 'plugin'
+                    ? { ...plugin, action: 'unavailable' }
+                    : { ...plugin, listed: false };
+            }
+        }
+    } finally {
+        if (detailRequest === controller) {
+            detailRequest = undefined;
+            loadingDetails.value = false;
         }
     }
+}
+
+function refreshDetails(): void {
+    if (!selected.value) return;
+    selectedMutated = false;
+    detailsCache.delete(selected.value.pluginId);
+    void loadDetails(true);
+}
+
+function markLibraryDirty(): void {
+    libraryRevision++;
+    libraryDirty.value = true;
+}
+
+function onPluginUpdated(plugin: ShopItem): void {
+    markLibraryDirty();
+    detailsCache.delete(plugin.pluginId);
+    // Let an open detail request supply the media, without caching its older action.
+    const pending = pendingDetails.get(plugin.pluginId);
+    if (pending && pending.controller !== detailRequest) pending.controller.abort();
+    pendingDetails.delete(plugin.pluginId);
+    if (selected.value?.pluginId === plugin.pluginId) {
+        selectedMutated = true;
+        if (details.value) details.value = { ...details.value, plugin };
+    }
+    replace(plugin);
+}
+
+function refreshLibrary(): void {
+    markLibraryDirty();
+    clearDetailsCache();
+    void load();
 }
 
 /** One answer updates every place this plugin is shown. */
@@ -192,10 +324,15 @@ function replace(plugin: ShopItem): void {
     rows.value = rows.value.map((row) => ({ ...row, items: swap(row.items) }));
 }
 
-let returnTo: { pluginId: string; top: number } | null = null;
-function focusPlugin(pluginId: string, within = ''): boolean {
+let returnTo: { pluginId: string; top: number; section?: string } | null = null;
+let clickedTrigger: HTMLElement | null = null;
+
+function rememberTrigger(event: MouseEvent): void {
+    clickedTrigger = (event.target as Element | null)?.closest<HTMLElement>('[data-shop-plugin]') ?? null;
+}
+function focusPlugin(pluginId: string, within = '', preventScroll = true): boolean {
     const target = currentView.value?.querySelector<HTMLElement>(`${within}[data-shop-plugin="${CSS.escape(pluginId)}"]`);
-    target?.focus({ preventScroll: !within });
+    target?.focus({ preventScroll });
     return Boolean(target);
 }
 async function focusHeading(): Promise<void> {
@@ -203,92 +340,148 @@ async function focusHeading(): Promise<void> {
     currentView.value?.querySelector<HTMLElement>('[data-shop-heading], input[type="search"], [data-testid="shop-open-library"]')?.focus({ preventScroll: true });
 }
 async function openPlugin(plugin: ShopItem): Promise<void> {
-    returnTo = { pluginId: plugin.pluginId, top: root.value?.scrollTop ?? 0 };
+    const section = clickedTrigger?.dataset.shopPlugin === plugin.pluginId
+        ? clickedTrigger?.closest<HTMLElement>('[data-shop-section]')?.dataset.shopSection
+        : undefined;
+    clickedTrigger = null;
+    returnTo = { pluginId: plugin.pluginId, section, top: root.value?.scrollTop ?? 0 };
+    selectedMutated = false;
     selected.value = plugin;
     details.value = null;
     void loadDetails();
     await focusHeading();
     if (root.value) root.value.scrollTop = 0;
 }
-async function closePlugin(): Promise<void> {
-    detailGeneration++;
+function cancelDetails(): void {
+    detailRequest?.abort();
+    detailRequest = undefined;
+    loadingDetails.value = false;
+    loadingLinked.value = false;
+    failedLinkedId.value = null;
     selected.value = null;
-    // A plugin added on its page belongs in My plugins now.
-    if (view.value === 'library') void load();
+    details.value = null;
+}
+async function closePlugin(): Promise<void> {
+    if (failedLinkedId.value) failure.value = '';
+    cancelDetails();
+    if ((view.value === 'library' && libraryDirty.value) || (view.value === 'home' && !catalog.value)) void load();
+    const place = returnTo;
+    returnTo = null;
     await nextTick();
-    if (!root.value || !returnTo) return;
-    root.value.scrollTop = returnTo.top;
-    if (!focusPlugin(returnTo.pluginId)) await focusHeading();
+    if (root.value && place) {
+        root.value.scrollTop = place.top;
+        if (place.section && focusPlugin(place.pluginId, `[data-shop-section="${CSS.escape(place.section)}"] `)) return;
+        if (focusPlugin(place.pluginId)) return;
+    }
+    await focusHeading();
 }
 async function show(next: 'home' | 'library'): Promise<void> {
     clearTimeout(searchTimer);
-    detailGeneration++;
-    selected.value = null;
+    listRequest?.abort();
+    listRequest = undefined;
+    loading.value = false;
+    loadingMore.value = false;
+    cancelDetails();
     view.value = next;
-    void load();
+    if (failure.value || (next === 'home' ? !catalog.value || draftPending.value : !library.value || libraryDirty.value)) void load();
     await focusHeading();
     if (root.value) root.value.scrollTop = 0;
 }
 
 async function openLinkedPlugin(id: string): Promise<void> {
-    const current = ++detailGeneration;
+    clearTimeout(searchTimer);
+    listRequest?.abort();
+    listRequest = undefined;
+    loading.value = false;
+    loadingMore.value = false;
+    cancelDetails();
+    const request = detailRequest = new AbortController();
+    view.value = 'home';
+    returnTo = { pluginId: id, top: root.value?.scrollTop ?? 0 };
+    loadingLinked.value = true;
+    failure.value = '';
     try {
-        const answer = await $fetch<ShopPluginDetails, `/api/shop/plugins/${string}`>(`/api/shop/plugins/${encodeURIComponent(id)}`, { query: { listing: '1' } });
-        if (current !== detailGeneration) return;
-        returnTo = { pluginId: id, top: root.value?.scrollTop ?? 0 };
+        const answer = await fetchDetails(id, request.signal, true);
+        if (request.signal.aborted) return;
+        selectedMutated = false;
         detailsFailed.value = false;
+        detailsUnavailable.value = false;
+        detailsCache.set(id, answer);
         details.value = answer;
         selected.value = answer.plugin;
         await focusHeading();
-        if (root.value) root.value.scrollTop = 0;
+        if (!request.signal.aborted && root.value) root.value.scrollTop = 0;
     } catch (error) {
-        if (current === detailGeneration) failure.value = shopError(error).message;
+        if (request.signal.aborted) return;
+        failedLinkedId.value = id;
+        failure.value = shopError(error).message;
+        await focusHeading();
+    } finally {
+        if (detailRequest === request) {
+            detailRequest = undefined;
+            loadingLinked.value = false;
+        }
     }
 }
 
-function refresh(): void {
-    if (selected.value) void loadDetails();
+function retry(): void {
+    if (failedLinkedId.value) void openLinkedPlugin(failedLinkedId.value);
     else void load();
+}
+
+let mounted = false;
+function consumeListingIntent(): boolean {
+    const id = listingIntent.value;
+    if (!mounted || !id || !shopOpen.value || props.initialView === 'library') return false;
+    listingIntent.value = null;
+    void openLinkedPlugin(id);
+    return true;
 }
 
 watch(() => props.initialView, (next) => void show(next));
 watch(() => session.data.value?.shopEnabled, (enabled) => {
     shopOpen.value = enabled === true;
-    if (enabled && view.value === 'home' && !catalog.value) void load();
+    if (enabled && mounted && !consumeListingIntent() && view.value === 'home' && !catalog.value
+        && !listRequest && !loadingLinked.value && !selected.value && !failedLinkedId.value) void load();
 });
+function clearDetailsCache(): void {
+    for (const { controller } of pendingDetails.values()) controller.abort();
+    pendingDetails.clear();
+    detailsCache.clear();
+}
 watch(workspaceId, (next, previous) => {
-    if (!previous || next === previous) return;
-    // Every action depends on the workspace, so nothing from the last one may stay.
+    clearTimeout(searchTimer);
+    // Keep the initial load while the session hydrates, unless a search was queued.
+    if (!previous) {
+        if (draftPending.value) void load();
+        return;
+    }
     catalog.value = null;
     library.value = null;
+    markLibraryDirty();
+    featuredId.value = '';
     rows.value = [];
-    detailGeneration++;
-    selected.value = null;
-    details.value = null;
+    returnTo = null;
+    cancelDetails();
+    clearDetailsCache();
     void load();
 });
-let mounted = false;
-onMounted(load);
-watch([listingIntent, shopOpen], ([id, enabled]) => {
-    if (!id || !enabled || props.initialView === 'library') return;
-    listingIntent.value = null;
-    if (view.value !== 'home') void show('home');
-    void openLinkedPlugin(id);
-}, { immediate: true });
-// The first activation is the mount itself. Keep the place in a list that was extended.
-onActivated(() => {
-    if (mounted && (selected.value || view.value === 'library' || (catalog.value?.page ?? 1) === 1)) refresh();
+onMounted(() => {
     mounted = true;
+    if (!consumeListingIntent()) void load();
 });
+watch([listingIntent, shopOpen], consumeListingIntent);
 onBeforeUnmount(() => {
-    generation++;
-    detailGeneration++;
     clearTimeout(searchTimer);
+    listRequest?.abort();
+    listRequest = undefined;
+    cancelDetails();
+    clearDetailsCache();
 });
 </script>
 
 <template>
-    <section ref="root" class="shop-pane scrollbars" aria-label="Shop" data-testid="shop-pane">
+    <section ref="root" class="shop-pane scrollbars" aria-label="Shop" data-testid="shop-pane" @click.capture="rememberTrigger">
         <div class="shop-content">
             <div class="or3-view-stack flex-1">
                 <Transition name="or3-reveal" @before-leave="holdLeavingView">
@@ -297,7 +490,17 @@ onBeforeUnmount(() => {
                         <UButton class="self-start" color="neutral" variant="ghost" icon="i-lucide-arrow-left" @click="closePlugin">
                             {{ view === 'library' ? 'My plugins' : 'Shop' }}
                         </UButton>
-                        <ShopPluginPage :plugin="selected" :details="details" :failed="detailsFailed" :shareable="view === 'home' && shopOpen && !detailsFailed" @updated="replace" @refresh="loadDetails" />
+                        <ShopPluginPage :plugin="selected" :details="details" :failed="detailsFailed" :unavailable="detailsUnavailable" :checking="loadingDetails" :shareable="view === 'home' && shopOpen && !detailsFailed" @updated="onPluginUpdated" @refresh="refreshDetails" />
+                        </template>
+
+                        <template v-else-if="loadingLinked || failedLinkedId">
+                            <UButton class="self-start" color="neutral" variant="ghost" icon="i-lucide-arrow-left" @click="closePlugin">Shop</UButton>
+                            <div v-if="failedLinkedId" class="shop-message" role="alert" data-testid="shop-error">
+                                <h3 class="text-lg font-semibold" tabindex="-1" data-shop-heading>Couldn’t load the listing</h3>
+                                <p class="text-(--ui-text-muted)">{{ failure }}</p>
+                                <UButton @click="retry">Try again</UButton>
+                            </div>
+                            <p v-else role="status" class="or3-loading-delay text-(--ui-text-muted)">Loading listing…</p>
                         </template>
 
                         <template v-else>
@@ -307,7 +510,7 @@ onBeforeUnmount(() => {
                             <UButton v-else-if="shopOpen" color="neutral" variant="soft" icon="i-lucide-store" data-testid="shop-open-home" @click="show('home')">Shop</UButton>
                         </header>
 
-                        <div v-if="view === 'home' && shopOpen && (catalog?.categories.length || filtering)" class="or3-new-content flex flex-col gap-5">
+                        <div v-if="view === 'home' && shopOpen && (catalog?.categories.length || catalog?.total || catalog?.items.length || filtering)" class="or3-new-content flex flex-col gap-5">
                             <UInput
                                 v-model="search"
                                 type="search"
@@ -341,7 +544,7 @@ onBeforeUnmount(() => {
                         <div v-if="failure" class="shop-message" role="alert" data-testid="shop-error">
                             <h3 class="text-lg font-semibold">{{ view === 'library' ? 'Couldn’t load your plugins' : 'Couldn’t load the Shop' }}</h3>
                             <p class="text-(--ui-text-muted)">{{ failure }}</p>
-                            <UButton :loading="loading" @click="load">Try again</UButton>
+                            <UButton :loading="loading" @click="retry">Try again</UButton>
                         </div>
 
                         <ShopLibrary
@@ -349,9 +552,11 @@ onBeforeUnmount(() => {
                             :items="library.items"
                             :complete="library.complete"
                             :shop-open="shopOpen"
+                            data-shop-section="library"
                             @open="openPlugin"
-                            @updated="replace"
-                            @refresh="load"
+                            @updated="onPluginUpdated"
+                            @dirty="markLibraryDirty"
+                            @refresh="refreshLibrary"
                             @browse="show('home')"
                         />
 
@@ -360,39 +565,47 @@ onBeforeUnmount(() => {
                             <p class="text-(--ui-text-muted)">Plugins you already have are still in My plugins.</p>
                         </div>
 
-                        <div v-else-if="view === 'home' && catalog" :key="resultsKey" class="or3-new-content flex flex-col gap-8" :aria-busy="loading">
-                            <template v-if="filtering">
-                                <div v-if="!catalog.total && !loading && !failure" class="shop-message" data-testid="shop-no-results">
-                                    <h3 class="text-lg font-semibold">No {{ noun() }} match</h3>
-                                    <p class="text-(--ui-text-muted)">Try another word or category.</p>
-                                    <UButton color="neutral" variant="soft" @click="clearFilters">Show everything</UButton>
-                                </div>
-                            </template>
-                            <ShopStorefront v-else-if="catalog.storefront?.sections.length" :front="catalog.storefront" @open="openPlugin" />
-                            <div v-else-if="!catalog.categories.length" class="shop-message" data-testid="shop-empty">
-                                <h3 class="text-lg font-semibold">Nothing in the Shop yet</h3>
-                                <p class="text-(--ui-text-muted)">Things appear here when an administrator adds them.</p>
-                            </div>
-                            <ShopFeatured v-else-if="!catalog.storefront && featured.length" :plugins="featured" @open="openPlugin" />
-
-                            <template v-if="!filtering && rows.length">
-                                <section v-for="row in rows" :key="row.id" :aria-label="row.name" data-testid="shop-row">
-                                    <div class="mb-3 flex items-center justify-between gap-3">
-                                        <h3 class="text-lg font-semibold">{{ row.name }}</h3>
-                                        <UButton v-if="row.total > SHOP_SHELF_PREVIEW_SIZE" size="sm" color="neutral" variant="ghost" :aria-label="`See all ${row.name}`" @click="chooseCategory(row.id)">See all</UButton>
+                        <div v-else-if="view === 'home' && catalog" class="transition-opacity duration-150 motion-reduce:transition-none" :class="{ 'opacity-60': loading }" :aria-busy="loading || loadingMore">
+                            <div :key="resultsKey" class="or3-new-content flex flex-col gap-8">
+                                <template v-if="filtering">
+                                    <div v-if="!catalog.total && !loading && !failure" class="shop-message" data-testid="shop-no-results" data-shop-results>
+                                        <h3 class="text-lg font-semibold" tabindex="-1">No {{ noun() }} match</h3>
+                                        <p class="text-(--ui-text-muted)">Try another word, type, or category.</p>
+                                        <UButton color="neutral" variant="soft" @click="clearFilters">Show everything</UButton>
                                     </div>
-                                    <ul class="shop-row">
-                                        <li v-for="plugin in row.items.slice(0, SHOP_SHELF_PREVIEW_SIZE)" :key="plugin.pluginId"><ShopCard :plugin="plugin" @open="openPlugin(plugin)" /></li>
+                                </template>
+                                <ShopStorefront v-else-if="catalog.storefront?.sections.length" :front="catalog.storefront" @open="openPlugin" />
+                                <div v-else-if="!catalog.total && !catalog.items.length" class="shop-message" data-testid="shop-empty">
+                                    <h3 class="text-lg font-semibold">Nothing in the Shop yet</h3>
+                                    <p class="text-(--ui-text-muted)">Things appear here when an administrator adds them.</p>
+                                </div>
+                                <ShopFeatured v-else-if="!catalog.storefront && featured.length" v-model:selected-id="featuredId" :plugins="featured" :fallback="!catalog.featured.length" :details-cache="detailsCache" :load-details="loadFeaturedDetails" @open="openPlugin" />
+
+                                <template v-if="!filtering && rows.length">
+                                    <section v-for="row in rows" :key="row.id" :aria-label="row.name" data-testid="shop-row" :data-shop-section="'category:' + row.id">
+                                        <div class="mb-3 flex items-center justify-between gap-3">
+                                            <h3 class="text-lg font-semibold">{{ row.name }}</h3>
+                                            <UButton v-if="row.total > SHOP_SHELF_PREVIEW_SIZE" size="sm" color="neutral" variant="ghost" :aria-label="`See all ${row.name}`" @click="seeAllCategory(row.id)">See all</UButton>
+                                        </div>
+                                        <ul class="shop-row">
+                                            <li v-for="plugin in row.items.slice(0, SHOP_SHELF_PREVIEW_SIZE)" :key="plugin.pluginId"><ShopCard :plugin="plugin" @open="openPlugin(plugin)" /></li>
+                                        </ul>
+                                    </section>
+                                </template>
+                                <section v-else-if="catalog.items.length && (filtering || catalog.storefront || catalog.total > 1)" :aria-label="filtering ? 'Results' : `All ${noun()}`" data-shop-results data-shop-section="results">
+                                    <h3 class="mb-3 text-lg font-semibold" tabindex="-1">{{ displayedFilters.category ? catalog.categories.find(({ id }) => id === displayedFilters.category)?.name : filtering ? displayedFilters.kind && !displayedFilters.search ? SHOP_KIND_LABELS[displayedFilters.kind].many : 'Results' : `All ${noun()}` }} <span v-if="filtering" aria-hidden="true" class="ms-1 font-normal text-(--ui-text-muted)">{{ catalog.total }}</span></h3>
+                                    <ul class="shop-grid">
+                                        <li v-for="plugin in catalog.items" :key="plugin.pluginId"><ShopCard :plugin="plugin" @open="openPlugin(plugin)" /></li>
                                     </ul>
+                                    <div v-if="catalog.page * catalog.pageSize < catalog.total" class="mt-6">
+                                        <div v-if="loadMoreFailure" class="flex flex-wrap items-center gap-3">
+                                            <p role="alert" class="text-sm">{{ loadMoreFailure }}</p>
+                                            <UButton color="neutral" variant="soft" :loading="loadingMore" :disabled="loading || draftPending" @click="loadMore">Try again</UButton>
+                                        </div>
+                                        <UButton v-else color="neutral" variant="soft" :loading="loadingMore" :disabled="loading || draftPending" @click="loadMore">Show more</UButton>
+                                    </div>
                                 </section>
-                            </template>
-                            <section v-else-if="catalog.items.length && (filtering || catalog.storefront || catalog.total > 1)" :aria-label="filtering ? 'Results' : `All ${noun()}`" data-shop-results>
-                                <h3 class="mb-3 text-lg font-semibold">{{ displayedFilters.category ? catalog.categories.find(({ id }) => id === displayedFilters.category)?.name : filtering ? displayedFilters.kind && !displayedFilters.search ? SHOP_KIND_LABELS[displayedFilters.kind].many : 'Results' : `All ${noun()}` }} <span v-if="filtering" aria-hidden="true" class="ms-1 font-normal text-(--ui-text-muted)">{{ catalog.total }}</span></h3>
-                                <ul class="shop-grid">
-                                    <li v-for="plugin in catalog.items" :key="plugin.pluginId"><ShopCard :plugin="plugin" @open="openPlugin(plugin)" /></li>
-                                </ul>
-                                <UButton v-if="catalog.page * catalog.pageSize < catalog.total" class="mt-6" color="neutral" variant="soft" :loading="loadingMore" :disabled="loading" @click="loadMore">Show more</UButton>
-                            </section>
+                            </div>
                         </div>
 
                         <div v-else-if="!failure" class="or3-loading-delay flex flex-col gap-6" role="status" data-testid="shop-loading">

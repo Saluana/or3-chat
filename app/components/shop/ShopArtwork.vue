@@ -6,7 +6,11 @@ import MarketplaceCatalogIcon from '~/components/marketplace/MarketplaceCatalogI
 /** A screenshot, or the plugin's icon on a theme-colored panel. The caller sets the size. */
 const props = defineProps<{ plugin: Pick<ShopItem, 'pluginId' | 'category' | 'icon'>; image?: string; tile?: boolean }>();
 const failed = ref(false);
-watch(() => props.image, () => { failed.value = false; });
+const loaded = ref(false);
+watch(() => props.image, () => {
+    failed.value = false;
+    loaded.value = false;
+});
 
 const listing = computed(() => ({
     iconName: props.plugin.icon.name,
@@ -27,13 +31,14 @@ const tone = computed(() => {
 
 <template>
     <div class="shop-artwork" :style="tone" :class="{ 'shop-icon-tile': tile }" aria-hidden="true">
-        <img v-if="image && !failed" :src="image" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" @error="failed = true">
-        <MarketplaceCatalogIcon v-else :listing="listing" class="shop-artwork-icon" :class="{ 'shop-artwork-logo': plugin.icon.image }" />
+        <MarketplaceCatalogIcon :listing="listing" class="shop-artwork-icon" :class="{ 'shop-artwork-logo': plugin.icon.image }" />
+        <img v-if="image && !failed" :key="image" :src="image" :class="{ 'is-loaded': loaded }" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" @load="loaded = true" @error="failed = true">
     </div>
 </template>
 
 <style scoped>
 .shop-artwork {
+    position: relative;
     display: grid;
     place-items: center;
     overflow: hidden;
@@ -47,9 +52,23 @@ const tone = computed(() => {
 }
 
 .shop-artwork img {
+    position: absolute;
+    inset: 0;
     width: 100%;
     height: 100%;
     object-fit: cover;
+    opacity: 0;
+    transition: opacity 150ms ease;
+}
+
+.shop-artwork img.is-loaded {
+    opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .shop-artwork img {
+        transition: none;
+    }
 }
 
 .shop-artwork-icon {

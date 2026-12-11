@@ -4,7 +4,7 @@ import type { ShopPluginDetails } from '~~/shared/shop/view';
 import { taxonomyFor } from '../../../shop/access';
 import { findListing, publicListing } from '../../../shop/listings';
 import { shopPluginId, shopRead } from '../../../shop/route';
-import { requireShopOpen, shopOpen, shopPlugin } from '../../../shop/service';
+import { requireShopOpen, shopPlugin } from '../../../shop/service';
 import { acquisitionConfig } from '../../../utils/plugins/acquisition/config';
 import { readCatalogEntry } from '../../../utils/plugins/marketplace/service';
 
@@ -15,7 +15,8 @@ export default defineEventHandler(async (event): Promise<ShopPluginDetails> => {
     const id = shopPluginId(event);
     const listing = await findListing(id);
     if (listing) {
-        if (!shopOpen(event) || !listing.listed) throw createError({ statusCode: 404, statusMessage: 'This plugin is not in the Shop.' });
+        requireShopOpen(event);
+        if (!listing.listed) throw createError({ statusCode: 404, statusMessage: 'This plugin is not in the Shop.' });
         return {
             plugin: publicListing(listing, await taxonomyFor(event)),
             detailsAvailable: true,
@@ -24,7 +25,11 @@ export default defineEventHandler(async (event): Promise<ShopPluginDetails> => {
             ...(listing.content.kind === 'prompt' ? { promptText: listing.content.text } : {}),
         };
     }
-    const plugin = await shopPlugin(event, visitor, id, listingOnly ? 'listing' : 'details');
+    const plugin = await shopPlugin(event, visitor, id, listingOnly ? 'listing' : 'details').catch((error: unknown) => {
+        // Private details stay available for owned plugins when the storefront is closed.
+        if ((error as { statusCode?: number } | null)?.statusCode === 404) requireShopOpen(event);
+        throw error;
+    });
     const entry = (await readCatalogEntry(plugin.pluginId).catch(() => null)) as Record<string, unknown> | null;
     const media = marketplaceListing(entry?.listing as Record<string, unknown> | undefined, acquisitionConfig().registryOrigin);
     return {
