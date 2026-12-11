@@ -37,7 +37,7 @@ const fetchPage = (page: number, signal: AbortSignal) =>
 function explain(error: unknown): Failure {
     const { code, message } = shopError(error);
     const status = (error as { statusCode?: number } | null)?.statusCode;
-    if (code === 'shop_closed') return { title: 'The Shop is closed', message: 'Your plugins are still available under My plugins in the chat sidebar.', action: 'my-plugins' };
+    if (code === 'shop_closed') return { title: 'The Shop is closed', message: 'Your plugins are still available.', action: 'my-plugins' };
     if (status === 401) return { title: 'Sign in to see this shelf', message: 'The Shop is for people with an account on this site.', action: 'sign-in' };
     if (status === 404) return { title: 'This shelf isn’t in the Shop', message: 'It may have been removed or be empty right now.', action: null };
     return { title: 'Couldn’t load this shelf', message, action: 'retry' };
@@ -135,7 +135,7 @@ onBeforeUnmount(() => request?.abort());
 <template>
     <main ref="root" class="shelf-page scrollbars" data-testid="shop-shelf-page">
         <div class="shelf-content">
-            <UButton :to="failure?.action === 'my-plugins' ? '/chat' : '/chat?dashboard=shop'" class="self-start" color="neutral" variant="ghost" icon="i-lucide-arrow-left">{{ failure?.action === 'my-plugins' ? 'Back to chat' : 'Shop' }}</UButton>
+            <UButton :to="failure?.action === 'my-plugins' ? '/chat?dashboard=my-plugins' : '/chat?dashboard=shop'" class="self-start" color="neutral" variant="ghost" icon="i-lucide-arrow-left">{{ failure?.action === 'my-plugins' ? 'My plugins' : 'Shop' }}</UButton>
 
             <div v-if="failure" class="flex flex-col items-start gap-3 py-6" role="alert" data-testid="shop-shelf-error">
                 <h1 class="text-2xl font-semibold">{{ failure.title }}</h1>

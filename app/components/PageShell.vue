@@ -374,32 +374,30 @@
                         </UTooltip>
                     </div>
 
-                    <!-- Each pane keeps a mounted view per recent chat tab plus one
-                         document view, so switching back shows the same DOM at the
-                         same scroll position instead of rebuilding it. -->
                     <div v-if="pane.mode === 'doc' && !pane.documentId" class="flex flex-1 items-center justify-center p-8 text-center text-[var(--md-on-surface-variant)]" role="status">
                         Select a document or create one from the sidebar.
                     </div>
-                    <KeepAlive v-else :include="CACHED_PANE_VIEWS" :max="PANE_VIEW_CACHE_SIZE">
-                    <component
-                        :key="paneViewKey(pane)"
-                        :ref="(instance: any) => setPaneComponentRef(pane.id, instance)"
-                        :is="resolvePaneComponent(pane)"
-                        v-bind="buildPaneProps(pane, i)"
-                        class="flex-1 min-h-0"
-                        @thread-selected="(id: string, originTabId?: string) => {
-                            if (pane.mode === 'chat') onInternalThreadCreated(id, i, originTabId);
-                        }"
-                        @compaction-committed="onCompactionCommitted($event, i)"
-                        @view-compaction-source="onCompactionSourceSelected($event, i)"
-                        @view-related-thread="onCompactionSourceSelected({ ...$event, messageId: '' }, i)"
-                        @tab-status="
-                            (status: WorkspaceTabStatus, tabId?: string) => onPaneTabStatus(pane.id, status, tabId)
-                        "
-                        @tab-title="
-                            (title: string) => onPaneTabTitle(pane.id, title)
-                        "
-                    />
+                    <KeepAlive :include="CACHED_PANE_VIEWS" :max="PANE_VIEW_CACHE_SIZE">
+                        <component
+                            v-if="pane.mode !== 'doc' || pane.documentId"
+                            :key="paneViewKey(pane)"
+                            :ref="(instance: any) => setPaneComponentRef(pane.id, instance)"
+                            :is="resolvePaneComponent(pane)"
+                            v-bind="buildPaneProps(pane, i)"
+                            class="flex-1 min-h-0"
+                            @thread-selected="(id: string, originTabId?: string) => {
+                                if (pane.mode === 'chat') onInternalThreadCreated(id, i, originTabId);
+                            }"
+                            @compaction-committed="onCompactionCommitted($event, i)"
+                            @view-compaction-source="onCompactionSourceSelected($event, i)"
+                            @view-related-thread="onCompactionSourceSelected({ ...$event, messageId: '' }, i)"
+                            @tab-status="
+                                (status: WorkspaceTabStatus, tabId?: string) => onPaneTabStatus(pane.id, status, tabId)
+                            "
+                            @tab-title="
+                                (title: string, tabId?: string) => onPaneTabTitle(pane.id, title, tabId)
+                            "
+                        />
                     </KeepAlive>
 
                     <!-- Resize handle (only between panes, not after the last one) -->
@@ -446,7 +444,9 @@ const hoistedUiMenuIcon = useIcon('ui.menu');
 const hoistedShellPaneAddIcon = useIcon('shell.pane.add');
 const hoistedShellPaneCloseIcon = useIcon('shell.pane.close');
 
-import { openShopPane, SHOP_PANE_ID, useShopListingIntent } from '~/composables/shop/useShopNavigation';
+import {
+    MY_PLUGINS_PANE_ID, openShopPane, SHOP_PANE_ID, useShopListingIntent, useShopSessionVersion, useShopTabViews, useShopViewIntent,
+} from '~/composables/shop/useShopNavigation';
 import { presentError } from '~~/shared/errors';
 import { isVisibleWorkspaceItem } from '~~/shared/posts/workspace-item';
 // Generic PageShell merging chat + docs functionality.
@@ -606,9 +606,9 @@ watch(showDashboardModal, (open) => {
         const query = { ...route.query };
         const keys = query.dashboard === 'marketplace'
             ? ['dashboard', 'page', 'plugin', 'workspace', 'version', 'installRequest', 'setup', 'from', 'acquisition', 'rollout']
-            : query.dashboard === 'shop' ? ['dashboard', 'page', 'plugin'] : ['dashboard', 'page'];
+            : query.dashboard === 'shop' || query.dashboard === 'my-plugins' ? ['dashboard', 'page', 'plugin'] : ['dashboard', 'page'];
         for (const key of keys) delete query[key];
-        void router.replace({ query });
+        void router.replace({ query, hash: route.hash });
     }
 });
 const hasSyncedInitial = ref(false);
@@ -1101,11 +1101,10 @@ whenever(shiftRight, () => {
  * Resolve the component to render for a pane based on its mode.
  * Returns the appropriate component for built-in modes or registered custom apps.
  */
-// Only the core views, which release pane-keyed registrations while hidden.
-// Theme and plugin pane components are not written for deactivation.
+// Cache the core views that support deactivation.
 // Nuxt names components by folder: documents/DocumentEditor.vue is
 // DocumentsDocumentEditor.
-const CACHED_PANE_VIEWS = ['ChatContainer', 'DocumentsDocumentEditor'];
+const CACHED_PANE_VIEWS = ['ChatContainer', 'DocumentsDocumentEditor', 'ShopPane', 'ShopMyPluginsPane'];
 
 function resolvePaneComponent(pane: PaneState): Component {
     // Built-in: chat
@@ -1213,12 +1212,14 @@ function buildPaneProps(
             hasPostApi: !!panePluginApi?.posts,
         });
     }
+    const shopTab = isShopPane(pane.mode) ? shopPaneTab(pane) : undefined;
     return {
         paneId: pane.id,
-        tabId: tabIdForPane(pane.id),
+        tabId: shopTab?.id ?? tabIdForPane(pane.id),
         recordId: pane.documentId ?? null,
         postType: app?.postType ?? pane.mode,
         postApi: panePluginApi?.posts ?? null,
+        ...(shopTab && { focused: paneIndex === activePaneIndex.value && shopTab.id === tabIdForPane(pane.id) }),
     };
 }
 
@@ -1230,7 +1231,7 @@ function tabIdForPane(paneId: string): string {
 // loaded. The chat view (and the tab id it saves drafts and status under)
 // follows only once the pane shows the bound tab's thread, so the outgoing
 // view never adopts the incoming tab. Reconciled bindings settle the same way.
-const PANE_VIEW_CACHE_SIZE = 6;
+const PANE_VIEW_CACHE_SIZE = 8;
 const settledChatViewTabs = new Map<string, string>();
 function chatViewTabId(pane: PaneState): string {
     const tabId = tabIdForPane(pane.id);
@@ -1243,9 +1244,56 @@ function chatViewTabId(pane: PaneState): string {
     }
     return settledChatViewTabs.get(pane.id) ?? tabId;
 }
+
+function isShopPane(mode: string): boolean {
+    return mode === SHOP_PANE_ID || mode === MY_PLUGINS_PANE_ID;
+}
+
+const shopSessionVersion = useShopSessionVersion();
+const shopListingIntent = useShopListingIntent();
+const shopViewIntent = useShopViewIntent();
+const shopTabViews = useShopTabViews();
+const shopTabKeys = new Map<string, { paneId: string; version: number }>();
+let nextShopTabVersion = 0;
+watch(workspaceTabs.tabs, (tabs) => {
+    for (const tabId of shopTabKeys.keys()) {
+        if (tabs.some((tab) => tab.id === tabId && tab.resource.kind === 'app' && isShopPane(tab.resource.appId))) continue;
+        shopTabKeys.delete(tabId);
+        shopTabViews.value.delete(tabId);
+        if (shopViewIntent.value?.tabId === tabId) shopViewIntent.value = null;
+        const listing = shopListingIntent.value;
+        if (typeof listing === 'object' && listing?.targetTabId === tabId) shopListingIntent.value = null;
+    }
+}, { flush: 'sync' });
+
+const settledShopViewTabs = new WeakMap<PaneState, { id: string; mode: string; version: number }>();
+function shopPaneTab(pane: PaneState) {
+    const id = tabIdForPane(pane.id);
+    if (!workspaceTabsEnabled.value) return { id, version: 0 };
+    const tab = workspaceTabs.state.value.tabs.find((tab) => tab.id === id);
+    if (tab?.resource.kind === 'app' && tab.resource.appId === pane.mode) {
+        let key = shopTabKeys.get(id);
+        // The tab may reopen with the same ID or move to another split.
+        if (key?.paneId !== pane.id) {
+            key = { paneId: pane.id, version: ++nextShopTabVersion };
+            shopTabKeys.set(id, key);
+        }
+        const settled = { id, mode: pane.mode, version: key.version };
+        settledShopViewTabs.set(pane, settled);
+        return settled;
+    }
+    // Keep the outgoing tab's identity until the incoming view is bound.
+    const settled = settledShopViewTabs.get(pane);
+    return settled?.mode === pane.mode ? settled : { id: pane.id, version: 0 };
+}
+
 function paneViewKey(pane: PaneState): string {
     // Theme chat components are not cached: keep one instance that rebinds.
     if (pane.mode === 'chat') return resolvePaneComponent(pane) === ChatContainer ? `chat:${chatViewTabId(pane)}` : 'chat';
+    if (isShopPane(pane.mode)) {
+        const tab = shopPaneTab(pane);
+        return `app:${pane.mode}:${tab.id}:${tab.version}:${shopSessionVersion.value}`;
+    }
     return pane.mode === 'doc' ? 'doc' : `app:${pane.mode}`;
 }
 
@@ -1444,9 +1492,9 @@ function onPaneTabStatus(paneId: string, status: WorkspaceTabStatus, originTabId
     if (tabId) workspaceTabs.updateRuntime(tabId, { status });
 }
 
-function onPaneTabTitle(paneId: string, title: string): void {
+function onPaneTabTitle(paneId: string, title: string, originTabId?: string): void {
     if (!workspaceTabsEnabled.value) return;
-    const tabId = workspaceTabs.state.value.paneBindings.get(paneId);
+    const tabId = originTabId ?? workspaceTabs.state.value.paneBindings.get(paneId);
     if (tabId) workspaceTabs.updateCachedTitle(tabId, title);
 }
 
@@ -1901,7 +1949,13 @@ function updateUrl(force = false, replace = false) {
     // adds an entry, so Back/Forward stay in the app (see onRouteTarget).
     const binding = currentPath === '/' || (currentPath === newPath && (!entryTabId || entryTabId === tabId)) ||
         (entryTabId === tabId && currentPath === base && newPath.startsWith(`${base}/`));
-    const location = { path: newPath, query, state: { or3TabId: tabId, or3ReloadTab: null }, force: true };
+    const location = {
+        path: newPath,
+        query,
+        ...(dashboardQuery && { hash: window.location.hash }),
+        state: { or3TabId: tabId, or3ReloadTab: null },
+        force: true,
+    };
     void (force || replace || binding ? router.replace(location) : router.push(location));
 }
 
@@ -2413,7 +2467,6 @@ let disposeSidebarLayout: (() => void) | null = null;
 let disposeCorePaletteCommands: (() => void) | null = null;
 let paletteHostActive = false;
 let openingShopLink = false;
-const shopListingIntent = useShopListingIntent();
 
 watch(sidebarPluginPages, () => {
     if (paletteHostActive) {
@@ -2459,31 +2512,40 @@ function setDashboardOpen(open: boolean) {
  * and any other app can: this is the one place the modal is opened from a URL.
  */
 async function consumeDashboardDeepLink(): Promise<void> {
-    if (!dashboardEnabled.value) return;
     const link = parseDashboardDeepLink(route.query);
     if (!link) return;
-    // Restoring the saved layout can select its previous tab. Launch the Shop
-    // pane only once that restore and its signed-in registration have finished.
-    if (link.pluginId === 'shop') {
-        if (!paletteHostActive || !shopPaneReady.value || openingShopLink) return;
+    const paneId = dashboardShopPaneId.value;
+    if (paneId) {
+        // Restoring the saved layout can select its previous tab.
+        if (!shellActive.value || !paletteHostActive || !shopPaneReady.value || openingShopLink) return;
         openingShopLink = true;
+        const version = shopSessionVersion.value;
         try {
-            const result = await openShopPane(SHOP_PANE_ID);
-            if (!paletteHostActive || route.query.dashboard !== 'shop') return;
+            const result = await openShopPane(paneId);
+            if (!paletteHostActive || dashboardShopPaneId.value !== paneId || shopSessionVersion.value !== version) return;
             if (!result?.ok) {
-                toast.add({ title: 'The Shop pane could not open.', color: 'error' });
+                toast.add({ title: paneId === SHOP_PANE_ID ? 'The Shop pane could not open.' : 'My plugins could not open.', color: 'error' });
                 return;
             }
-            shopListingIntent.value = typeof route.query.plugin === 'string' ? route.query.plugin : null;
+            if (result.superseded) return;
+            if (paneId === SHOP_PANE_ID && typeof route.query.plugin === 'string') {
+                const targetTabId = workspaceTabsEnabled.value ? workspaceTabs.activeTabId.value
+                    : panes.value[activePaneIndex.value]?.id;
+                if (targetTabId) shopListingIntent.value = { id: route.query.plugin, targetTabId };
+            }
             const query = { ...route.query };
             for (const key of ['dashboard', 'page', 'plugin']) delete query[key];
             await router.replace({ path: route.path, query, hash: route.hash });
             setDashboardOpen(false);
         } finally {
             openingShopLink = false;
+            if (shopPaneReady.value && (dashboardShopPaneId.value !== paneId || shopSessionVersion.value !== version)) {
+                void consumeDashboardDeepLink();
+            }
         }
         return;
     }
+    if (!dashboardEnabled.value) return;
     const pageId = dashboardDeepLinkPageId(
         link,
         listDashboardPluginPages(link.pluginId).map((page) => page.id)
@@ -2553,8 +2615,13 @@ function activatePaletteHost(consumeDeepLink = true) {
                               // returning with a reference or attachment.
                               ...(resource.kind === 'app' ? { reuseActiveBlank: false } : {}),
                           }),
-                      activateWorkspaceTab: (tabId: string) =>
-                          workspaceTabs.activateTab(tabId, 'command'),
+                      activateWorkspaceTab: (tabId: string) => {
+                          const resource = workspaceTabs.tabs.value.find((tab) => tab.id === tabId)?.resource;
+                          const pane = panes.value.find((pane) => tabIdForPane(pane.id) === tabId);
+                          const restoreShopPane = resource?.kind === 'app' && isShopPane(resource.appId) &&
+                              pane?.mode === 'doc' && !pane.documentId;
+                          return workspaceTabs.activateTab(tabId, 'command', restoreShopPane);
+                      },
                   }
                 : {}),
             getDashboardNavigation: () => dashboardNavigation,
@@ -2621,8 +2688,10 @@ function deactivatePaletteHost() {
     disposeWorkspaceTabPaletteProvider = null;
 }
 
-const shopPaneReady = computed(() => workspaceTabsHydrated.value &&
-    listPaneApps.value.some(app => app.id === SHOP_PANE_ID));
+const dashboardShopPaneId = computed(() => route.query.dashboard === 'shop' ? SHOP_PANE_ID
+    : route.query.dashboard === 'my-plugins' ? MY_PLUGINS_PANE_ID : null);
+const shopPaneReady = computed(() => workspaceTabsHydrated.value && !workspaceTabsTransitioning.value &&
+    listPaneApps.value.some(app => app.id === dashboardShopPaneId.value));
 
 onMounted(activatePaletteHost);
 onActivated(activatePaletteHost);
@@ -2644,7 +2713,7 @@ watch(() => emptySession.value?.session?.role, () => {
 watch(
     [
         () => route.query.dashboard,
-        () => route.query.dashboard === 'shop' && shopPaneReady.value,
+        shopPaneReady,
         () => route.query.page,
         () => route.query.plugin,
         () => route.query.version,

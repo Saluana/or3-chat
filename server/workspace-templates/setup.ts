@@ -3,11 +3,26 @@ import { createError, isError, type H3Event } from 'h3';
 import { freezeSetup, parseRecord, published, templateStore, unavailable, type Snapshot, type TemplateUse } from './store';
 
 export interface PendingSetup { id: string; slug: string; source: string }
-export type SetupRecord = Omit<TemplateUse, 'snapshot'> & { slug: string; source: string; prepared?: boolean };
+export type SetupRecord = Omit<TemplateUse, 'snapshot'> & { slug: string; source: string; prepared?: boolean; contentApplied?: boolean };
 export const useKey = (user: string, id: string) => 'use:' + user + ':' + id;
 export async function pendingSetups(event: H3Event, user: string) {
     const [raw] = await templateStore(event).read(['pending:' + user]);
     return parseRecord<PendingSetup[]>(raw) ?? [];
+}
+export function requiredTemplatePluginIds(setup: Snapshot['setup']) {
+    return setup.plugins.filter(id => !setup.optionalPlugins?.includes(id));
+}
+export async function pendingTemplatePluginsForWorkspace(event: H3Event, user: string, workspaceId: string) {
+    const pending = await pendingSetups(event, user);
+    if (!pending.length) return [];
+    const db = templateStore(event);
+    const records = await db.read(pending.map(({ id }) => useKey(user, id)));
+    const record = records.map(raw => parseRecord<SetupRecord>(raw)).find(candidate =>
+        candidate?.target === workspaceId && !candidate.complete && candidate.contentApplied === true);
+    if (!record) return [];
+    const [seed] = await db.read(['seed:' + useKey(user, record.id)]);
+    const snapshot = parseRecord<Snapshot>(seed);
+    return snapshot ? requiredTemplatePluginIds(snapshot.setup) : [];
 }
 export function setupBusy(): never {
     throw createError({ statusCode: 409, statusMessage: 'Wait a moment, then select Create workspace again to resume setup.', data: { code: 'TEMPLATE_SETUP_BUSY' } });
@@ -50,7 +65,7 @@ export async function claimSetup(event: H3Event, user: string, id: string) {
         || !await db.commit({ checks: { [lock]: previous ?? null, [key]: raw! }, set: { [lock]: lease } })) setupBusy();
     return {
         record, snapshot: parseRecord<Snapshot>(seed),
-        async save(next: Partial<Pick<SetupRecord, 'target' | 'prepared'>>) {
+        async save(next: Partial<Pick<SetupRecord, 'target' | 'prepared' | 'contentApplied'>>) {
             Object.assign(record, next);
             if (!await db.commit({ checks: { [lock]: lease }, set: { [key]: JSON.stringify(record) } })) setupBusy();
         },
@@ -62,7 +77,7 @@ export async function claimSetup(event: H3Event, user: string, id: string) {
                 const publication = await published(event, record.slug, 'setup');
                 const snapshot = parseRecord<Snapshot>(publication.value);
                 if (publication.source !== record.source || !snapshot) unavailable();
-                const next = { ...record, target: null, prepared: false };
+                const next = { ...record, target: null, prepared: false, contentApplied: false };
                 const frozen = freezeSetup(snapshot);
                 if (!await db.commit({
                     checks: { [lock]: lease, ['pub:' + record.source]: publication.raw, ['block:' + record.source]: null },

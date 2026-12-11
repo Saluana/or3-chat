@@ -1,19 +1,25 @@
 <script setup lang="ts">
 import { inject, onMounted, ref } from 'vue';
-import { openShopPane, SHOP_PANE_ID, useShopListingIntent } from '~/composables/shop/useShopNavigation';
+import { findOpenShopTab, openShopPane, SHOP_PANE_ID, useShopListingIntent, useShopSessionVersion } from '~/composables/shop/useShopNavigation';
 
 const close = inject<() => void>('or3:dashboard:close');
 const failed = ref(false);
 const route = useRoute();
 const listingIntent = useShopListingIntent();
+const sessionVersion = useShopSessionVersion();
+let attempt = 0;
 
 async function openStore() {
+    const current = ++attempt;
+    const version = sessionVersion.value;
     failed.value = false;
     const id = typeof route.query.plugin === 'string' ? route.query.plugin : null;
     if ((await openShopPane(SHOP_PANE_ID))?.ok) {
-        listingIntent.value = id;
+        if (current !== attempt || sessionVersion.value !== version) return;
+        const tab = findOpenShopTab(SHOP_PANE_ID);
+        listingIntent.value = id ? (tab ? { id, targetTabId: tab.id } : id) : null;
         close?.();
-    } else failed.value = true;
+    } else if (current === attempt) failed.value = true;
 }
 onMounted(openStore);
 </script>

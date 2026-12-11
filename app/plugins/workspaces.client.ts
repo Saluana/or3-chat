@@ -85,20 +85,19 @@ export default defineNuxtPlugin(() => {
 /** Workspaces made from a template list its plugins, and say once what is left to choose. */
 function registerRecommendedPlugins() {
     const app = useNuxtApp();
-    const { userId, workspaceId, current, load } = useShopRecommendations();
+    const { userId, workspaceId, current, settingUp, load } = useShopRecommendations();
     const route = useRoute();
     const router = useRouter();
     const toast = useToast();
     const navigation = useDashboardNavigation();
-    // Moves when template setup finishes in a workspace that is already open.
-    const setupRevision = useState('workspace-template-appearance-revision', () => 0);
+    const templateReadyRevision = useState('workspace-template-ready-revision', () => 0);
     const pageId = 'recommended-plugins';
     const open = () => router.push({ path: route.path, query: { ...route.query, dashboard: 'workspaces', page: pageId } });
 
     app.hook('app:mounted', () => {
         const onTemplatePage = computed(() => route.path.startsWith('/s/'));
         let registered = false;
-        const stopDiscovery = watch([userId, workspaceId, setupRevision, onTemplatePage], ([user, workspace, , onTemplate], previous) => {
+        const stopDiscovery = watch([userId, workspaceId, onTemplatePage], ([user, workspace, onTemplate], previous) => {
             if (user !== previous[0] || workspace !== previous[1]) {
                 unregisterDashboardPluginPage('workspaces', pageId);
                 registered = false;
@@ -111,13 +110,11 @@ function registerRecommendedPlugins() {
         };
         window.addEventListener('focus', retryOnFocus);
 
-        const stopRegistration = watch(() => !current.value?.loading && !current.value?.failed ? current.value?.result : undefined, (result) => {
+        const recommendations = computed(() => !current.value?.loading && !current.value?.failed ? current.value?.result : undefined);
+        const stopRegistration = watch([recommendations, settingUp, templateReadyRevision], ([result, pending]) => {
             const workspace = workspaceId.value;
             if (!workspace || !result || onTemplatePage.value) return;
-            const ready = sessionStorage.getItem(TEMPLATE_READY_KEY) === workspace;
-            if (ready) sessionStorage.removeItem(TEMPLATE_READY_KEY);
-            if (!result.items.length) return;
-            if (!registered) {
+            if (result.items.length && !registered) {
                 registerDashboardPluginPage('workspaces', {
                     id: pageId, order: 198.2, title: 'Recommended plugins', icon: 'i-lucide-blocks',
                     description: 'Plugins that go with this workspace’s template.',
@@ -126,19 +123,22 @@ function registerRecommendedPlugins() {
                 registered = true;
             }
             // A link to the page may have been followed before the page existed.
-            if (route.query.dashboard === 'workspaces' && route.query.page === pageId && navigation.state.error)
+            if (registered && route.query.dashboard === 'workspaces' && route.query.page === pageId && navigation.state.error)
                 void navigation.openPage('workspaces', pageId);
+            if (pending || sessionStorage.getItem(TEMPLATE_READY_KEY) !== workspace) return;
+            sessionStorage.removeItem(TEMPLATE_READY_KEY);
             const required = result.items.some(({ optional, plugin }) => !optional && plugin.action !== 'open');
             const left = result.items.filter(({ plugin }) =>
                 plugin.action === 'get-free' || plugin.action === 'add-to-library' || plugin.action === 'turn-on' || plugin.action === 'finish-setup',
             ).length;
-            if (ready && (required || left)) toast.add({
+            toast.add({
                 title: 'Your workspace is ready',
                 description: required ? 'Some required plugins still need attention.'
-                    : left === 1 ? 'There is one more plugin you can add or set up.' : `There are ${left} more plugins you can add or set up.`,
+                    : left === 1 ? 'There is one more plugin you can add or set up.'
+                    : left > 1 ? `There are ${left} more plugins you can add or set up.` : undefined,
                 icon: 'i-lucide-circle-check',
                 duration: 15_000,
-                actions: [{ label: 'See recommended plugins', color: 'neutral', variant: 'outline', onClick: () => { void open(); } }],
+                actions: required || left ? [{ label: 'See recommended plugins', color: 'neutral', variant: 'outline', onClick: () => { void open(); } }] : undefined,
             });
         }, { immediate: true });
 

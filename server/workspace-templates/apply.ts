@@ -7,6 +7,7 @@ import { checkHistory, assertHistoryResponse } from '../utils/sync/history-incar
 import { getActiveSyncGatewayAdapter } from '../sync/gateway/registry';
 import { eligibleTemplatePlugins } from './inventory';
 import type { TemplateUse } from './store';
+import { requiredTemplatePluginIds, type SetupRecord } from './setup';
 import { getWorkspaceSettingsStore } from '../admin/stores/registry';
 import { setPluginEnabled } from '../admin/plugins/workspace-plugin-store';
 import { saveRecommended, setUpTemplatePlugin, templateTerms } from '../shop/templates';
@@ -24,10 +25,30 @@ function stableId(seed: string) {
         hex.slice(20, 32),
     ].join('-');
 }
-export async function applyTemplate(event: H3Event, session: SessionContext, use: TemplateUse) {
+function templateTarget(session: SessionContext, use: TemplateUse) {
+    const workspace = session.workspace?.id;
+    if (!workspace || use.target !== workspace || session.role !== 'owner') throw createError({ statusCode: 403 });
+    return workspace;
+}
+
+export async function applyTemplate(
+    event: H3Event,
+    session: SessionContext,
+    use: TemplateUse & Pick<SetupRecord, 'contentApplied'>,
+    options?: { phase?: 'all' | 'content' | 'plugins' },
+) {
     if (use.complete) return [];
-    const workspace = session.workspace!.id;
-    if (use.target !== workspace || session.role !== 'owner') throw createError({ statusCode: 403 });
+    const phase = options?.phase ?? 'all';
+    if (phase === 'content') {
+        if (!use.contentApplied) await applyTemplateContent(event, session, use);
+        return [];
+    }
+    if (phase === 'all' && !use.contentApplied) await applyTemplateContent(event, session, use);
+    return applyTemplatePlugins(event, session, use);
+}
+
+export async function applyTemplateContent(event: H3Event, session: SessionContext, use: TemplateUse) {
+    const workspace = templateTarget(session, use);
     const { snapshot } = use;
     const setup = snapshot.setup,
         now = Math.floor(use.created / 1000);
@@ -110,18 +131,42 @@ export async function applyTemplate(event: H3Event, session: SessionContext, use
     const settings = getWorkspaceSettingsStore(event);
     if (setup.models) await settings.set(workspace, WORKSPACE_MODEL_CHOICES_KEY, JSON.stringify(setup.models));
     await settings.set(workspace, 'template.appearance', JSON.stringify(setup.appearance));
-    const warnings: string[] = [];
-    const failed: string[] = [];
-    const optional = new Set(setup.optionalPlugins);
+    const connectorUrls = new Set<string>();
+    for (const [i, service] of snapshot.services.entries()) {
+        if (connectorUrls.has(service.url)) continue;
+        connectorUrls.add(service.url);
+        await createService(event, connectorAccess(session, 'owned-template-target'), {
+            ...service,
+            requestId: stableId(use.id + '/connector/' + i),
+        });
+    }
     const eligible = await eligibleTemplatePlugins(setup.plugins);
-    const nameOf = (id: string) => snapshot.pluginNames?.[id] ?? eligible.find((plugin) => plugin.id === id)?.label ?? 'Unnamed plugin';
     // Plugins built into the site need no decision from the person, so they are not recommendations.
     await saveRecommended(event, workspace, setup.plugins.filter((id) => !eligible.some((plugin) => plugin.id === id && plugin.source))
-        .map((pluginId) => ({ pluginId, name: nameOf(pluginId), description: setup.pluginDescriptions?.[pluginId] ?? '', optional: optional.has(pluginId) })));
+        .map((pluginId) => ({
+            pluginId,
+            name: snapshot.pluginNames?.[pluginId] ?? eligible.find((plugin) => plugin.id === pluginId)?.label ?? 'Unnamed plugin',
+            description: setup.pluginDescriptions?.[pluginId] ?? '',
+            optional: setup.optionalPlugins?.includes(pluginId) ?? false,
+        })));
+    return { hasRequiredPlugins: requiredTemplatePluginIds(setup).length > 0 };
+}
+
+export async function applyTemplatePlugins(event: H3Event, session: SessionContext, use: TemplateUse) {
+    const workspace = templateTarget(session, use);
+    const { snapshot } = use;
+    const { setup } = snapshot;
+    const required = requiredTemplatePluginIds(setup);
+    if (!required.length) return [];
+    requireCan(session, 'plugins.manage', { kind: 'workspace', id: workspace });
+    const settings = getWorkspaceSettingsStore(event);
+    const warnings: string[] = [];
+    const failed: string[] = [];
+    const eligible = await eligibleTemplatePlugins(setup.plugins);
+    const nameOf = (id: string) => snapshot.pluginNames?.[id] ?? eligible.find((plugin) => plugin.id === id)?.label ?? 'Unnamed plugin';
     const { terms, offers } = await templateTerms(event, setup.plugins, new Set(eligible.map(({ id }) => id)));
     const accepted = use.terms === terms ? offers : null;
-    for (const id of setup.plugins) {
-        if (optional.has(id)) continue;
+    for (const id of required) {
         try {
             const plugin = eligible.find((entry) => entry.id === id);
             if (!plugin) {
@@ -148,15 +193,6 @@ export async function applyTemplate(event: H3Event, session: SessionContext, use
             warnings.push(id);
             failed.push(id);
         }
-    }
-    const connectorUrls = new Set<string>();
-    for (const [i, service] of snapshot.services.entries()) {
-        if (connectorUrls.has(service.url)) continue;
-        connectorUrls.add(service.url);
-        await createService(event, connectorAccess(session, 'owned-template-target'), {
-            ...service,
-            requestId: stableId(use.id + '/connector/' + i),
-        });
     }
     if (failed.length)
         await settings.set(

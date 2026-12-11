@@ -55,7 +55,7 @@ watch(() => session.data.value?.session?.workspace?.id, (next, previous) => {
 <template>
     <main class="shop-listing scrollbars" aria-label="Shop listing">
         <div class="mx-auto flex w-full max-w-6xl flex-col gap-5 px-4 py-6 sm:px-8 sm:py-10">
-            <UButton :to="closed ? '/chat' : fromShelf ?? '/chat?dashboard=shop'" class="self-start" color="neutral" variant="ghost" icon="i-lucide-arrow-left">{{ closed ? 'Back to chat' : fromShelf ? 'Back to shelf' : 'Shop' }}</UButton>
+            <UButton :to="closed ? '/chat?dashboard=my-plugins' : fromShelf ?? '/chat?dashboard=shop'" class="self-start" color="neutral" variant="ghost" icon="i-lucide-arrow-left">{{ closed ? 'My plugins' : fromShelf ? 'Back to shelf' : 'Shop' }}</UButton>
             <ShopPluginPage
                 v-if="plugin"
                 :plugin="plugin"
@@ -69,7 +69,7 @@ watch(() => session.data.value?.session?.workspace?.id, (next, previous) => {
             <p v-else-if="status === 'pending'" role="status" class="or3-loading-delay text-(--ui-text-muted)">Loading…</p>
             <div v-else-if="closed" class="space-y-3" role="status">
                 <h1 class="text-2xl font-semibold">The Shop is closed</h1>
-                <p>Your plugins are still available under My plugins in the <NuxtLink to="/chat" class="underline">chat sidebar</NuxtLink>.</p>
+                <p>Your plugins are still available. <NuxtLink to="/chat?dashboard=my-plugins" class="underline">Open My plugins</NuxtLink>.</p>
             </div>
             <div v-else class="space-y-3" role="status">
                 <h1 class="text-2xl font-semibold">{{ missing ? `${kindName} unavailable` : 'Could not load the listing' }}</h1>

@@ -577,13 +577,13 @@ test('template screens show what is needed, open the workspace and keep the choi
         await form.getByLabel('Confirm password', { exact: true }).fill('DisposableShop!123');
         await form.getByRole('button', { name: 'Create account', exact: true }).click();
         await expect(page).toHaveURL(/\/chat$/, { timeout: 60_000 });
+        await expect(page.getByText('Your workspace is ready', { exact: true })).toBeVisible({ timeout: 60_000 });
         const { session } = await json(await context.request.get('/api/auth/session'));
         const person: Person = { context, api: context.request, id: session.user.id, email: '', workspaceId: session.workspace.id, homeWorkspaceId: session.workspace.id };
         expect((await runtime(person)).enabledPluginIds).toContain(COLORS);
         expect(existsSync(libraryFile(person.id))).toBe(true);
 
         // The message leads to the choices that are left.
-        await expect(page.getByText('Your workspace is ready', { exact: true })).toBeVisible({ timeout: 60_000 });
         await page.screenshot({ path: info.outputPath('workspace-ready.png') });
         await page.getByRole('button', { name: 'See recommended plugins' }).click();
         const row = (id: string) => page.locator(`[data-plugin-id="${id}"]`);

@@ -6,7 +6,7 @@ import { requireWorkspaceSession, resolveTargetWorkspaceSession, resolveWorkspac
 import { requireCan } from '../../auth/can';
 import { eventForWorkspace, invalidateSharedSessionCacheForIdentity } from '../../auth/session';
 import { parseRecord, published, templateStore } from '../../workspace-templates/store';
-import { beginSetup, claimSetup, pendingSetups, useKey, type SetupRecord } from '../../workspace-templates/setup';
+import { beginSetup, claimSetup, pendingSetups, requiredTemplatePluginIds, useKey, type SetupRecord } from '../../workspace-templates/setup';
 import { requireCloudMutation } from '../../utils/security/cloud-mutation';
 import { readLimitedJsonBody } from '../../utils/security/limited-json-body';
 import { applyTemplate } from '../../workspace-templates/apply';
@@ -17,6 +17,7 @@ const inputSchema = z.object({
     account: z.string().min(1).max(160),
     action: z.enum(['inspect', 'create']),
     terms: templateTermsSchema.optional(),
+    deferPlugins: z.boolean().optional(),
 });
 
 export default defineEventHandler(async (event) => {
@@ -63,7 +64,7 @@ export default defineEventHandler(async (event) => {
         }
         const targetSession = await resolveTargetWorkspaceSession(session, store, target);
         if (targetSession.role !== 'owner') throw createError({ statusCode: 403 });
-        if (record.complete) return { target, requestId: id, warnings: record.warnings ?? [] };
+        if (record.complete) return { target, requestId: id, warnings: record.warnings ?? [], pluginsPending: false };
         if (!snapshot) throw createError({ statusCode: 500 });
         if (!record.prepared) {
             requireCan(targetSession, 'workspace.write', { kind: 'workspace', id: target });
@@ -77,8 +78,19 @@ export default defineEventHandler(async (event) => {
                 });
             }
         }
-        const warnings = await applyTemplate(eventForWorkspace(event, targetSession), targetSession, { ...record, snapshot });
+        const targetEvent = eventForWorkspace(event, targetSession);
+        const hasRequiredPlugins = requiredTemplatePluginIds(snapshot.setup).length > 0;
+        if (!record.contentApplied) {
+            await applyTemplate(targetEvent, targetSession, { ...record, snapshot }, { phase: 'content' });
+            await claim.save({ contentApplied: true });
+        }
+        if (input.data.deferPlugins && hasRequiredPlugins)
+            return { target, requestId: id, warnings: [], pluginsPending: true };
+
+        const warnings = hasRequiredPlugins
+            ? await applyTemplate(targetEvent, targetSession, { ...record, snapshot }, { phase: 'plugins' })
+            : [];
         await claim.finish(warnings);
-        return { target, requestId: id, warnings };
+        return { target, requestId: id, warnings, pluginsPending: false };
     } finally { await claim.release(); }
 });

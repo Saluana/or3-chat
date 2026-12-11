@@ -51,7 +51,7 @@ export function shopError(error: unknown): { code?: string; message: string } {
     };
 }
 
-type Recommendations = { items: RecommendedPlugin[]; canManage: boolean };
+type Recommendations = { items: RecommendedPlugin[]; canManage: boolean; pendingPluginIds: string[] };
 
 /** Discovery and the dashboard share the response for the active account and workspace. */
 export function useShopRecommendations() {
@@ -63,15 +63,39 @@ export function useShopRecommendations() {
         'shop-recommendations', () => null,
     );
     const current = computed(() => cache.value?.key === key.value ? cache.value : null);
+    const setupTarget = useState<{ account: string; workspace: string } | null>('shop-template-setup-target', () => null);
+    const setupFailed = useState<{ account: string; workspace: string } | null>('shop-template-setup-failed', () => null);
+    const setupRetryRevision = useState<number>('shop-template-setup-retry', () => 0);
+    const pendingPluginIds = computed(() => current.value?.result?.pendingPluginIds ?? []);
+    const setupFailedHere = computed(() => {
+        const failed = setupFailed.value;
+        return failed !== null && failed.account === userId.value && failed.workspace === workspaceId.value;
+    });
+    const settingUp = computed(() => {
+        if (setupFailedHere.value) return false;
+        const target = setupTarget.value;
+        return pendingPluginIds.value.length > 0 ||
+            (target !== null && target.account === userId.value && target.workspace === workspaceId.value);
+    });
+    function retrySetup() {
+        setupFailed.value = null;
+        setupRetryRevision.value++;
+    }
 
     async function load(force = false) {
         if (!key.value || (!force && current.value?.loading)) return;
         cache.value = { key: key.value, result: current.value?.result, loading: true, failed: false };
         const request = cache.value;
-        const previous = request.result;
         try {
-            const result = await $fetch<Recommendations, '/api/shop/recommended'>('/api/shop/recommended', { cache: 'no-store' });
-            if (current.value === request && request.result === previous) request.result = result;
+            while (current.value === request) {
+                const previous = request.result;
+                const result = await $fetch<Recommendations, '/api/shop/recommended'>('/api/shop/recommended', { cache: 'no-store' });
+                if (current.value !== request) return;
+                // An optional plugin action can finish while this request is in flight.
+                if (request.result !== previous) continue;
+                request.result = result;
+                return;
+            }
         } catch {
             if (current.value === request) request.failed = true;
         } finally {
@@ -79,5 +103,8 @@ export function useShopRecommendations() {
         }
     }
 
-    return { userId, workspaceId, current, load };
+    return {
+        userId, workspaceId, current, pendingPluginIds, settingUp,
+        setupTarget, setupFailed, setupFailedHere, setupRetryRevision, retrySetup, load,
+    };
 }

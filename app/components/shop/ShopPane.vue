@@ -1,12 +1,15 @@
 <script setup lang="ts">
 /** The Shop and My plugins. My plugins also works while the Shop is closed. Prompts and connectors live in their own places. */
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowReactive, shallowRef, useTemplateRef, watch } from 'vue';
+import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, shallowReactive, shallowRef, useTemplateRef, watch } from 'vue';
 import type { PanePluginApi } from '~/plugins/pane-plugin-api.client';
 import { SHOP_SHELF_PREVIEW_SIZE } from '~~/shared/shop/storefront';
 import { SHOP_KIND_LABELS, type ShopItemKind } from '~~/shared/shop/listings';
 import type { ShopCatalogPage, ShopItem, ShopPlugin, ShopPluginDetails } from '~~/shared/shop/view';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
-import { useShopListingIntent } from '~/composables/shop/useShopNavigation';
+import {
+    findOpenShopTab, MY_PLUGINS_PANE_ID, openShopPane, SHOP_PANE_ID, useShopListingIntent,
+    useShopSessionVersion, useShopTabViews, useShopViewIntent, type ShopView,
+} from '~/composables/shop/useShopNavigation';
 import { holdLeavingView } from '~/utils/motion';
 import ShopCard from './ShopCard.vue';
 import ShopFeatured from './ShopFeatured.vue';
@@ -15,23 +18,34 @@ import ShopPluginPage from './ShopPluginPage.vue';
 import ShopStorefront from './ShopStorefront.vue';
 import { shopError, shopNoun } from './shop-ui';
 
+defineOptions({ name: 'ShopPane' });
+
 const props = withDefaults(defineProps<{
-    initialView?: 'home' | 'library';
+    initialView?: ShopView;
     paneId?: string;
     tabId?: string;
+    focused?: boolean;
     recordId?: string | null;
     postType?: string;
     postApi?: PanePluginApi['posts'] | null;
-}>(), { initialView: 'home' });
+}>(), { initialView: 'home', focused: true });
+const emit = defineEmits<{ 'tab-title': [title: string, tabId?: string] }>();
 
 const session = useSessionContext();
 const listingIntent = useShopListingIntent();
+const viewIntent = useShopViewIntent();
+const tabViews = useShopTabViews();
+const sessionVersion = useShopSessionVersion();
+const paneSessionVersion = sessionVersion.value;
 const workspaceId = computed(() => session.data.value?.session?.workspace?.id ?? null);
 const root = useTemplateRef<HTMLElement>('root');
 /** The open view. The one it replaces stays in the page while it fades out. */
 const currentView = useTemplateRef<HTMLElement>('current-view');
 
-const view = ref<'home' | 'library'>(props.initialView);
+const isActive = ref(true);
+let savedScrollTop = 0;
+const view = ref<ShopView>(props.initialView);
+const tabView = reactive({ view: view.value });
 const shopOpen = ref(session.data.value?.shopEnabled === true);
 const catalog = shallowRef<ShopCatalogPage | null>(null);
 const rows = shallowRef<ShopCatalogPage['categoryPreviews']>([]);
@@ -94,6 +108,7 @@ const fetchCatalog = (query: ReturnType<typeof filters> & { page?: number }, sig
     }, signal });
 
 async function load(): Promise<void> {
+    if (paneSessionVersion !== sessionVersion.value) return;
     listRequest?.abort();
     const request = listRequest = new AbortController();
     const { signal } = request;
@@ -185,7 +200,7 @@ function chooseKind(id: ShopItemKind | ''): void {
     void load();
 }
 async function seeAllCategory(id: string): Promise<void> {
-    if (root.value) root.value.scrollTop = 0;
+    scrollTo(0);
     await chooseCategory(id);
     if (displayedFilters.value.category !== id) return;
     await nextTick();
@@ -331,26 +346,38 @@ function rememberTrigger(event: MouseEvent): void {
     clickedTrigger = (event.target as Element | null)?.closest<HTMLElement>('[data-shop-plugin]') ?? null;
 }
 function focusPlugin(pluginId: string, within = '', preventScroll = true): boolean {
+    if (!isActive.value || !props.focused) return false;
     const target = currentView.value?.querySelector<HTMLElement>(`${within}[data-shop-plugin="${CSS.escape(pluginId)}"]`);
     target?.focus({ preventScroll });
     return Boolean(target);
 }
 async function focusHeading(): Promise<void> {
     await nextTick();
+    if (!isActive.value || !props.focused) return;
     currentView.value?.querySelector<HTMLElement>('[data-shop-heading], input[type="search"], [data-testid="shop-open-library"]')?.focus({ preventScroll: true });
+}
+
+function rememberScroll(): void {
+    if (root.value?.isConnected) savedScrollTop = root.value.scrollTop;
+}
+
+function scrollTo(top: number): void {
+    savedScrollTop = top;
+    if (root.value?.isConnected) root.value.scrollTop = top;
 }
 async function openPlugin(plugin: ShopItem): Promise<void> {
     const section = clickedTrigger?.dataset.shopPlugin === plugin.pluginId
         ? clickedTrigger?.closest<HTMLElement>('[data-shop-section]')?.dataset.shopSection
         : undefined;
     clickedTrigger = null;
-    returnTo = { pluginId: plugin.pluginId, section, top: root.value?.scrollTop ?? 0 };
+    rememberScroll();
+    returnTo = { pluginId: plugin.pluginId, section, top: savedScrollTop };
     selectedMutated = false;
     selected.value = plugin;
     details.value = null;
     void loadDetails();
     await focusHeading();
-    if (root.value) root.value.scrollTop = 0;
+    scrollTo(0);
 }
 function cancelDetails(): void {
     detailRequest?.abort();
@@ -368,24 +395,37 @@ async function closePlugin(): Promise<void> {
     const place = returnTo;
     returnTo = null;
     await nextTick();
-    if (root.value && place) {
-        root.value.scrollTop = place.top;
+    if (place) {
+        scrollTo(place.top);
         if (place.section && focusPlugin(place.pluginId, `[data-shop-section="${CSS.escape(place.section)}"] `)) return;
         if (focusPlugin(place.pluginId)) return;
     }
     await focusHeading();
 }
-async function show(next: 'home' | 'library'): Promise<void> {
+async function show(next: ShopView): Promise<void> {
     clearTimeout(searchTimer);
     listRequest?.abort();
     listRequest = undefined;
     loading.value = false;
     loadingMore.value = false;
     cancelDetails();
+    returnTo = null;
     view.value = next;
     if (failure.value || (next === 'home' ? !catalog.value || draftPending.value : !library.value || libraryDirty.value)) void load();
     await focusHeading();
-    if (root.value) root.value.scrollTop = 0;
+    scrollTo(0);
+}
+
+async function navigateView(next: ShopView): Promise<void> {
+    // Let the click's pane focus settle before activating a different split.
+    await nextTick();
+    const appId = next === 'library' ? MY_PLUGINS_PANE_ID : SHOP_PANE_ID;
+    const otherTab = findOpenShopTab(appId);
+    if (otherTab && otherTab.id !== props.tabId) {
+        await openShopPane(appId, true);
+        return;
+    }
+    await show(next);
 }
 
 async function openLinkedPlugin(id: string): Promise<void> {
@@ -397,7 +437,9 @@ async function openLinkedPlugin(id: string): Promise<void> {
     cancelDetails();
     const request = detailRequest = new AbortController();
     view.value = 'home';
-    returnTo = { pluginId: id, top: root.value?.scrollTop ?? 0 };
+    const previousTop = returnTo?.top;
+    rememberScroll();
+    returnTo = { pluginId: id, top: previousTop ?? savedScrollTop };
     loadingLinked.value = true;
     failure.value = '';
     try {
@@ -410,7 +452,7 @@ async function openLinkedPlugin(id: string): Promise<void> {
         details.value = answer;
         selected.value = answer.plugin;
         await focusHeading();
-        if (!request.signal.aborted && root.value) root.value.scrollTop = 0;
+        if (!request.signal.aborted) scrollTo(0);
     } catch (error) {
         if (request.signal.aborted) return;
         failedLinkedId.value = id;
@@ -430,18 +472,40 @@ function retry(): void {
 }
 
 let mounted = false;
-function consumeListingIntent(): boolean {
-    const id = listingIntent.value;
-    if (!mounted || !id || !shopOpen.value || props.initialView === 'library') return false;
-    listingIntent.value = null;
-    void openLinkedPlugin(id);
-    return true;
+function syncTabView(): void {
+    if (!props.tabId || paneSessionVersion !== sessionVersion.value) return;
+    tabView.view = view.value;
+    tabViews.value.set(props.tabId, tabView);
+    emit('tab-title', view.value === 'home' ? 'Shop' : 'My plugins', props.tabId);
 }
 
-watch(() => props.initialView, (next) => void show(next));
+function consumeIntents(): boolean {
+    if (!mounted || !isActive.value || !props.focused || paneSessionVersion !== sessionVersion.value) return false;
+    const listing = listingIntent.value;
+    const command = viewIntent.value;
+    const targetsThisTab = command && command.tabId === props.tabId;
+    if (listing && shopOpen.value && props.initialView !== 'library' &&
+        (typeof listing === 'string' || listing.targetTabId === props.tabId)) {
+        listingIntent.value = null;
+        if (targetsThisTab) viewIntent.value = null;
+        void openLinkedPlugin(typeof listing === 'string' ? listing : listing.id);
+        return true;
+    }
+    if (targetsThisTab) {
+        viewIntent.value = null;
+        if (view.value !== command.view) {
+            void show(command.view);
+            return true;
+        }
+        if (command.focus) void focusHeading();
+    }
+    return false;
+}
+
+watch(view, syncTabView);
 watch(() => session.data.value?.shopEnabled, (enabled) => {
     shopOpen.value = enabled === true;
-    if (enabled && mounted && !consumeListingIntent() && view.value === 'home' && !catalog.value
+    if (enabled && mounted && !consumeIntents() && view.value === 'home' && !catalog.value
         && !listRequest && !loadingLinked.value && !selected.value && !failedLinkedId.value) void load();
 });
 function clearDetailsCache(): void {
@@ -449,29 +513,61 @@ function clearDetailsCache(): void {
     pendingDetails.clear();
     detailsCache.clear();
 }
-watch(workspaceId, (next, previous) => {
+function resetPaneData(): void {
     clearTimeout(searchTimer);
-    // Keep the initial load while the session hydrates, unless a search was queued.
-    if (!previous) {
-        if (draftPending.value) void load();
-        return;
-    }
+    listRequest?.abort();
+    listRequest = undefined;
+    loading.value = false;
+    loadingMore.value = false;
+    failure.value = '';
+    loadMoreFailure.value = '';
     catalog.value = null;
     library.value = null;
     markLibraryDirty();
     featuredId.value = '';
     rows.value = [];
     returnTo = null;
+    clickedTrigger = null;
     cancelDetails();
     clearDetailsCache();
+}
+watch([() => session.data.value?.session?.user?.id, sessionVersion], () => {
+    resetPaneData();
+    scrollTo(0);
+}, { flush: 'sync' });
+watch(workspaceId, (next, previous) => {
+    clearTimeout(searchTimer);
+    if (paneSessionVersion !== sessionVersion.value) return;
+    // Keep the initial load while the session hydrates, unless a search was queued.
+    if (!previous) {
+        if (draftPending.value) void load();
+        return;
+    }
+    resetPaneData();
     void load();
 });
 onMounted(() => {
     mounted = true;
-    if (!consumeListingIntent()) void load();
+    syncTabView();
+    if (!consumeIntents()) void load();
 });
-watch([listingIntent, shopOpen], consumeListingIntent);
+onDeactivated(() => {
+    isActive.value = false;
+    // KeepAlive can detach the scroll container before this hook runs.
+    rememberScroll();
+});
+onActivated(async () => {
+    isActive.value = true;
+    await nextTick();
+    if (!isActive.value) return;
+    scrollTo(savedScrollTop);
+    consumeIntents();
+});
+watch([listingIntent, viewIntent, () => props.focused], consumeIntents, { flush: 'post' });
 onBeforeUnmount(() => {
+    mounted = false;
+    isActive.value = false;
+    if (props.tabId && tabViews.value.get(props.tabId) === tabView) tabViews.value.delete(props.tabId);
     clearTimeout(searchTimer);
     listRequest?.abort();
     listRequest = undefined;
@@ -481,7 +577,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-    <section ref="root" class="shop-pane scrollbars" aria-label="Shop" data-testid="shop-pane" @click.capture="rememberTrigger">
+    <section ref="root" class="shop-pane scrollbars" aria-label="Shop" data-testid="shop-pane" @click.capture="rememberTrigger" @scroll.passive="rememberScroll">
         <div class="shop-content">
             <div class="or3-view-stack flex-1">
                 <Transition name="or3-reveal" @before-leave="holdLeavingView">
@@ -506,8 +602,8 @@ onBeforeUnmount(() => {
                         <template v-else>
                         <header class="flex flex-wrap items-center justify-between gap-3">
                             <h2 class="text-2xl font-semibold outline-none" tabindex="-1" data-shop-heading>{{ view === 'library' ? 'My plugins' : 'Shop' }}</h2>
-                            <UButton v-if="view === 'home'" color="neutral" variant="soft" icon="i-lucide-library" data-testid="shop-open-library" @click="show('library')">My plugins</UButton>
-                            <UButton v-else-if="shopOpen" color="neutral" variant="soft" icon="i-lucide-store" data-testid="shop-open-home" @click="show('home')">Shop</UButton>
+                            <UButton v-if="view === 'home'" color="neutral" variant="soft" icon="i-lucide-library" data-testid="shop-open-library" @click="navigateView('library')">My plugins</UButton>
+                            <UButton v-else-if="shopOpen" color="neutral" variant="soft" icon="i-lucide-store" data-testid="shop-open-home" @click="navigateView('home')">Shop</UButton>
                         </header>
 
                         <div v-if="view === 'home' && shopOpen && (catalog?.categories.length || catalog?.total || catalog?.items.length || filtering)" class="or3-new-content flex flex-col gap-5">
@@ -557,7 +653,7 @@ onBeforeUnmount(() => {
                             @updated="onPluginUpdated"
                             @dirty="markLibraryDirty"
                             @refresh="refreshLibrary"
-                            @browse="show('home')"
+                            @browse="navigateView('home')"
                         />
 
                         <div v-else-if="view === 'home' && !shopOpen && !loading && !failure" class="shop-message" data-testid="shop-closed">

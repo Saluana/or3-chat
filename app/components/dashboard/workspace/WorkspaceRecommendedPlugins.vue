@@ -7,7 +7,8 @@ import { shopCostNote, useShopRecommendations } from '~/components/shop/shop-ui'
 import { CLOUD_MUTATION_INTENT } from '~~/shared/sync/types';
 import type { RecommendedPlugin, ShopPlugin } from '~~/shared/shop/view';
 
-const { workspaceId, current, load } = useShopRecommendations();
+const { workspaceId, current, pendingPluginIds, settingUp, setupFailedHere, retrySetup, load } = useShopRecommendations();
+const isSettingUp = (pluginId: string) => !setupFailedHere.value && pendingPluginIds.value.includes(pluginId);
 const toast = useToast();
 const items = computed(() => current.value?.result?.items);
 const canManage = computed(() => current.value?.result?.canManage === true);
@@ -27,7 +28,7 @@ const canDismiss = ({ plugin, optional }: RecommendedPlugin) =>
     plugin.action !== 'open' && (optional || plugin.action === 'upgrade' || plugin.action === 'unavailable' || plugin.action === 'needs-approval');
 async function dismiss(item: RecommendedPlugin) {
     const { plugin } = item;
-    if (dismissing.value || !canDismiss(item)) return;
+    if (dismissing.value || isSettingUp(plugin.pluginId) || !canDismiss(item)) return;
     const workspace = workspaceId.value;
     const key = current.value?.key;
     dismissing.value = plugin.pluginId;
@@ -60,9 +61,14 @@ function status({ plugin, optional }: RecommendedPlugin) {
 <template>
     <div class="dashboard-page-frame flex flex-col gap-4">
         <p v-if="items?.length" class="text-sm text-muted">
-            {{ requiredLeft ? 'Finish setting up the required plugins for this workspace. Add optional plugins whenever you like.'
+            {{ settingUp ? 'Required plugins are being set up. Add optional plugins whenever you like.'
+                : requiredLeft ? 'Finish setting up the required plugins for this workspace. Add optional plugins whenever you like.'
                 : 'These plugins came with your workspace template. Add optional plugins whenever you like.' }}
         </p>
+        <div v-if="setupFailedHere && pendingPluginIds.length" role="alert" class="flex flex-wrap items-center gap-3 text-sm">
+            <span>Some required plugins couldn’t finish setting up automatically.</span>
+            <UButton size="sm" color="neutral" variant="soft" @click="retrySetup()">Retry setup</UButton>
+        </div>
         <div v-if="failed" role="alert" class="flex flex-wrap items-center gap-3 text-sm">
             <span>Recommended plugins didn’t load.</span>
             <UButton size="sm" color="neutral" variant="soft" @click="load()">Try again</UButton>
@@ -85,11 +91,15 @@ function status({ plugin, optional }: RecommendedPlugin) {
                 <div class="min-w-0 flex-1 basis-48">
                     <h3 class="text-sm font-medium wrap-anywhere text-highlighted">{{ item.plugin.name }}</h3>
                     <p v-if="item.description" class="text-sm wrap-anywhere text-muted">{{ item.description }}</p>
-                    <p class="mt-1 text-xs text-muted">{{ status(item) }}</p>
+                    <p v-if="isSettingUp(item.plugin.pluginId)" class="mt-1 flex items-center gap-1.5 text-xs text-muted" role="status">
+                        <UIcon name="i-lucide-loader-circle" class="size-3 motion-safe:animate-spin" aria-hidden="true" />
+                        Setting up…
+                    </p>
+                    <p v-else class="mt-1 text-xs text-muted">{{ status(item) }}</p>
                     <p v-if="shopCostNote(item.plugin)" class="mt-1 text-xs wrap-anywhere text-toned">{{ shopCostNote(item.plugin) }}</p>
                     <ShopPermissions v-if="adding(item.plugin)" class="mt-2" :permissions="item.plugin.permissions" />
                 </div>
-                <div class="recommended-actions">
+                <div v-if="!isSettingUp(item.plugin.pluginId)" class="recommended-actions">
                     <ShopActionButton :plugin="item.plugin" :checking="checking" size="sm" @updated="update" @refresh="load()" />
                     <UButton
                         v-if="canManage && canDismiss(item)"

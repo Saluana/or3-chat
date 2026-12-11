@@ -4,18 +4,19 @@ import TemplateLanding from '~/components/dashboard/templates/TemplateLanding.vu
 import { resolveLockPageAdapter } from '~/core/lock-page/registry';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
 import type { TemplatePluginList } from '~~/shared/shop/view';
-import { TEMPLATE_READY_KEY } from '~/utils/template-ready';
+import { TEMPLATE_ENTERED_KEY, TEMPLATE_READY_KEY } from '~/utils/template-ready';
 import type { PublicTemplatePage } from '~~/shared/workspace-templates/schema';
 definePageMeta({ layout: false, key: (route) => route.path });
 const route = useRoute(),
     slug = String(route.params.slug);
 const siteName = useRuntimeConfig().public.branding?.appName ?? 'OR3';
 const publicUrl = `/api/workspace-templates/public/${encodeURIComponent(slug)}` as const;
-// Terms are read on every visit. Without them the page still works and nothing is accepted.
-const [{ data: page, error: missing }, { data: needs, error: needsError, refresh: refreshNeeds }] = await Promise.all([
-    useFetch<PublicTemplatePage>(publicUrl),
-    useFetch<TemplatePluginList>(publicUrl + '/plugins'),
-]);
+const { data: page, error: missing } = await useFetch<PublicTemplatePage>(publicUrl);
+const { data: needs, error: needsError, status: needsStatus, refresh: refreshNeeds } = useFetch<TemplatePluginList>(
+    `${publicUrl}/plugins`, { server: false, lazy: true, immediate: !!page.value },
+);
+const needsPending = computed(() => needsStatus.value === 'idle' || needsStatus.value === 'pending');
+const visibleNeeds = computed(() => needsStatus.value === 'success' ? needs.value : undefined);
 // Shared links preview with the title, headline and cover.
 const url = useRequestURL({ xForwardedProto: true });
 const cover = computed(() => page.value?.cover ? new URL(page.value.cover, url.origin).href : undefined);
@@ -58,12 +59,13 @@ const storageKey = computed(() => 'template-use:' + session.data.value?.session?
 const appearanceRevision = useState('workspace-template-appearance-revision', () => 0);
 const headers = { 'x-or3-cloud-intent': 'mutation' };
 const setupRequest = new AbortController();
-async function useAction(action: 'inspect' | 'create') {
-    const body = { action, slug, account: account.value, requestId: id.value, terms: needs.value?.terms };
+type TemplateUseResult = { requestId: string } & ({ resume: boolean } | { target: string; pluginsPending: boolean });
+async function useAction(action: 'inspect' | 'create', displayedTerms?: string) {
+    const body = { action, slug, account: account.value, requestId: id.value, terms: displayedTerms, deferPlugins: action === 'create' };
     const delays = [400, 800, 1600];
     for (let attempt = 0; ; attempt++) {
         try {
-            return await $fetch<{ requestId: string; target?: string; resume?: boolean }, '/api/workspace-templates/use'>('/api/workspace-templates/use', {
+            return await $fetch<TemplateUseResult, '/api/workspace-templates/use'>('/api/workspace-templates/use', {
                 method: 'POST',
                 headers,
                 body,
@@ -84,14 +86,14 @@ function failed(e: unknown) {
         (e as { data?: { statusMessage?: string } })?.data?.statusMessage ||
         'Select Use this workspace or Create workspace again to resume setup.';
 }
-async function create() {
+async function create(displayedTerms: string | undefined) {
     if (busy.value) return;
     busy.value = true;
     error.value = '';
     try {
-        const result = await useAction('create');
+        const result = await useAction('create', displayedTerms);
         if (!('target' in result) || !result.target) throw new Error();
-        id.value = result.requestId!;
+        id.value = result.requestId;
         sessionStorage.setItem(storageKey.value, id.value);
         if (session.data.value?.session?.workspace?.id !== result.target) {
             const change = await changeActiveWorkspace(result.target, async (id) => {
@@ -101,8 +103,8 @@ async function create() {
         }
         appearanceRevision.value++;
         sessionStorage.removeItem(storageKey.value);
-        // The workspace itself says what is left to choose.
-        sessionStorage.setItem(TEMPLATE_READY_KEY, result.target);
+        if (result.pluginsPending) sessionStorage.setItem(TEMPLATE_ENTERED_KEY, result.target);
+        else sessionStorage.setItem(TEMPLATE_READY_KEY, result.target);
         window.location.assign('/chat');
     } catch (e) {
         failed(e);
@@ -111,24 +113,25 @@ async function create() {
     }
 }
 // Counts one "Use this workspace" click per visit for the publisher's stats.
-async function recordStart(signup: boolean) {
+async function recordStart(signup: boolean, displayedTerms: string | undefined) {
     const key = 'template-start:' + slug;
     const counted = !!sessionStorage.getItem(key);
     if (counted && !signup) return;
     await $fetch<void, `${typeof publicUrl}/start`>(`${publicUrl}/start`, {
-        method: 'POST', headers, body: { signup, counted, terms: needs.value?.terms },
+        method: 'POST', headers, body: { signup, counted, terms: displayedTerms },
     });
     sessionStorage.setItem(key, '1');
 }
-async function choose(auto = false) {
+async function choose(source: 'click' | 'mount' | 'auth' = 'click') {
     if (choosing.value || busy.value) return;
+    const displayedTerms = source === 'click' ? visibleNeeds.value?.terms : undefined;
     choosing.value = true;
     error.value = '';
     try {
         await session.refresh();
-        if (!auto) await recordStart(!session.data.value?.session?.authenticated);
+        if (source === 'click') await recordStart(!session.data.value?.session?.authenticated, displayedTerms);
         if (!session.data.value?.session?.authenticated) {
-            if (!auto) {
+            if (source === 'click') {
                 auth.value = true;
                 await focusAction();
             }
@@ -142,10 +145,10 @@ async function choose(auto = false) {
         if ('resume' in result && result.resume) {
             id.value = result.requestId;
             sessionStorage.setItem(storageKey.value, id.value);
-            await create();
+            await create(displayedTerms);
             return;
         }
-        if (!auto) {
+        if (source !== 'mount') {
             confirm.value = true;
             await focusAction();
         }
@@ -156,11 +159,11 @@ async function choose(auto = false) {
     }
 }
 function afterAuth() {
-    void choose();
+    void choose('auth');
 }
 onMounted(async () => {
     window.addEventListener('or3:auth-session-changed', afterAuth);
-    if (page.value) await choose(true);
+    if (page.value) await choose('mount');
     hydrated.value = true;
 });
 onUnmounted(() => {
@@ -187,7 +190,7 @@ onUnmounted(() => {
             <p class="mt-1 text-sm text-muted">Check the address or ask the person who shared it for a current link.</p>
             <UButton class="mt-6" to="/chat" color="neutral" variant="outline">Open {{ siteName }}</UButton>
         </div>
-        <TemplateLanding v-else v-slot="{ buttonStyle }" :page="page" :plugins="needs?.items" :action-disabled="!hydrated || busy || choosing" @use="choose()" @sign-in="promptSignIn">
+        <TemplateLanding v-else v-slot="{ buttonStyle }" :page="page" :plugins="visibleNeeds?.items" :plugins-pending="needsPending" :action-disabled="!hydrated || busy || choosing" @use="choose()" @sign-in="promptSignIn">
             <UAlert v-if="error" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="error" />
             <p v-if="needsError" class="text-sm text-muted" role="status">
                 The plugin details didn’t load. You can still create the workspace.
@@ -208,7 +211,7 @@ onUnmounted(() => {
                     <UButton color="neutral" variant="outline" :disabled="busy" @click="cancelCreate"
                         >Cancel</UButton
                     >
-                    <UButton :style="buttonStyle" :loading="busy" @click="create">Create workspace</UButton>
+                    <UButton :style="buttonStyle" :loading="busy" @click="create(visibleNeeds?.terms)">Create workspace</UButton>
                 </div>
             </div>
             <template v-else>
