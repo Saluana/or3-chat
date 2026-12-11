@@ -11,9 +11,10 @@
                 'bg-[color:var(--md-primary)]/12 text-[color:var(--md-primary)]': active,
                 'hover:bg-[var(--md-surface-hover)] text-[color:var(--md-on-surface-variant)] hover:text-[color:var(--md-on-surface)]': !active
             }"
-            @click="emit('select')"
-            @keydown.enter="emit('select')"
-            @keydown.space="emit('select')"
+            @auxclick.middle="openModified" :aria-description="description || undefined"
+            @click="openModified($event) || emit('select')"
+            @keydown.enter.self.prevent="openModified($event) || emit('select')"
+            @keydown.space.self.prevent="emit('select')"
         >
             <UIcon
                 :name="child.kind === 'doc' ? iconNote : iconChat"
@@ -28,7 +29,10 @@
                 class="project-child-label truncate text-start flex-1 min-w-0 text-sm font-normal"
                 >{{ child.name || 'Untitled' }}</span
             >
+            <SidebarActivityMark v-if="status !== 'idle' && !(active && status === 'open')"
+                :status="status" :description="description" />
             <span
+                @auxclick.stop
                 class="project-child-actions-container ms-auto inline-flex gap-1 items-center sm:hidden sm:group-hover:inline-flex sm:group-focus-within:inline-flex"
             >
                 <UPopover
@@ -100,6 +104,7 @@ import type { ProjectEntry } from '~/utils/projects/normalizeProjectData';
 import { useIcon } from '~/composables/useIcon';
 import { usePopoverKeyboard } from '~/composables/usePopoverKeyboard';
 import { useSidebarProjectActionButtonProps } from '~/composables/sidebar/useSidebarProjectActionButtonProps';
+import SidebarActivityMark from './SidebarActivityMark.vue';
 import { useWorkspaceResourceActions } from '~/composables/core/useWorkspaceResourceActions';
 import { isMobile } from '~/state/global';
 import { vTitleMarquee } from '~/utils/title-marquee';
@@ -150,6 +155,7 @@ const workspaceResource = computed(() =>
         : { kind: 'document' as const, documentId: props.child.id }
 );
 const {
+    status, description, openModified,
     canOpenInNewTab,
     canOpenInNewPane,
     openInNewTab,

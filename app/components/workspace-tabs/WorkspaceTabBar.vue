@@ -71,6 +71,7 @@
                     <span
                         v-if="statusFor(tab.id) !== 'idle'"
                         class="workspace-tab-status"
+                        :title="statusDescription(tab.id)"
                         :class="`is-${statusFor(tab.id)}`"
                         aria-hidden="true"
                     />
@@ -1148,6 +1149,11 @@ watch(
         or3-loading-reveal var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, var(--ease-out)) 180ms backwards,
         workspace-tab-pulse 1s
             ease-in-out 180ms infinite alternate;
+}
+.workspace-tab-status.is-attention {
+    background: var(--md-warning, #d97706);
+    border-radius: 1px;
+    transform: rotate(45deg);
 }
 .workspace-tab-status.is-error {
     background: var(--md-error, #ba1a1a);

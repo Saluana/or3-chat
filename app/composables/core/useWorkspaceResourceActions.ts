@@ -1,4 +1,6 @@
-import { computed, type MaybeRef, toValue } from 'vue';
+import { resourceStatusKey } from './useWorkspaceActivity';
+import { workspaceTabStatusDescription } from '~/core/workspace-tabs/display';
+import { computed, hasInjectionContext, inject, type MaybeRef, toValue } from 'vue';
 import type { WorkspaceResource } from '~/core/workspace-tabs/types';
 import {
     useWorkspaceResourceNavigationApi,
@@ -37,7 +39,24 @@ export function useWorkspaceResourceActions(
         return api.openResource(target, destination);
     }
 
+    const lookup = hasInjectionContext() ? inject(resourceStatusKey, null) : null;
+    const status = computed(() => {
+        const target = toValue(resource);
+        return target && lookup ? lookup(target) : 'idle';
+    });
+    const description = computed(() => status.value === 'open'
+        ? 'Open in workspace' : workspaceTabStatusDescription(status.value));
+
+    function openModified(event: MouseEvent | KeyboardEvent) {
+        const newTab = event.metaKey || event.ctrlKey || ('button' in event && event.button === 1);
+        if (!newTab || !canOpenInNewTab.value) return false;
+        event.preventDefault();
+        void open('new-tab');
+        return true;
+    }
+
     return {
+        status, description, openModified,
         canOpenInNewTab,
         canOpenInNewPane,
         openInNewTab: () => open('new-tab'),

@@ -56,7 +56,8 @@ export function workspaceTabStatusDescription(
     status: WorkspaceTabStatus
 ): string {
     if (status === 'idle') return '';
-    if (status === 'attention') return 'Needs attention';
+    if (status === 'unread') return 'New response';
+    if (status === 'attention') return 'Awaiting approval';
     if (status === 'streaming') return 'Generating response';
     if (status === 'saving') return 'Saving';
     if (status === 'loading') return 'Loading';
