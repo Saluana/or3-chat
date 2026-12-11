@@ -4,7 +4,7 @@
   "type": "module",
   "version": "0.1.0",
   "dependencies": {
-    "@or3/plugin-sdk": "^2.2.0"
+    "@or3/plugin-sdk": "^2.3.0"
   },
   "scripts": {
     "build": "or3-plugin build .",

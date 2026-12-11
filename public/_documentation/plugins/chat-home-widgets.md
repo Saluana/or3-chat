@@ -15,7 +15,7 @@ There are two kinds of widget:
 
 Start with a portable widget. Choose a trusted Vue widget only when the portable building blocks cannot express the design, such as charts, custom drawing, or animation, and the package can go through trusted-host review.
 
-Both kinds require the `ui.pane.register` permission. Keep widget IDs stable: published layouts store the plugin ID and widget ID, and a removed ID leaves an unavailable tile.
+Trusted Vue widget registration requires SDK 2.3.0 or later and an OR3 host that supports it. Both kinds require the `ui.pane.register` permission. Keep widget IDs stable: published layouts store the plugin ID and widget ID, and a removed ID leaves an unavailable tile.
 
 ## Portable widgets
 
