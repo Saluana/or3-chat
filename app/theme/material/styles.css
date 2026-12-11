@@ -3190,6 +3190,16 @@ html[data-theme='material'] :is(
     border-radius: inherit;
     pointer-events: none;
     background-color: transparent;
+    transition: background-color var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard);
+}
+
+html[data-theme='material'] :is(
+    [data-slot='base']:is(button, a),
+    .page-link-btn,
+    .unified-sb-item > button:first-child,
+    .workspace-tab,
+    .chat-empty-action
+):is(:active, [data-m3-pressed], [data-m3-rippling]):not(:disabled, [aria-disabled='true'])::after {
     background-image: radial-gradient(
         circle farthest-corner at var(--m3-ripple-x, 50%) var(--m3-ripple-y, 50%),
         color-mix(in srgb, currentColor var(--m3-ripple-alpha), transparent) var(--m3-ripple-extent),
@@ -3223,7 +3233,7 @@ html[data-theme='material'] :is(
     .unified-sb-item > button:first-child,
     .workspace-tab,
     .chat-empty-action
-):is(:active, [data-m3-pressed]):not(:disabled, [aria-disabled='true'])::after {
+):is(:active:not([data-m3-rippling]), [data-m3-pressed]):not(:disabled, [aria-disabled='true'])::after {
     --m3-ripple-alpha: var(--md-sys-state-pressed-state-layer-opacity);
     --m3-ripple-extent: 100%;
     transition:

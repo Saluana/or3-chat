@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { reactive } from 'vue';
-import { createHighlightWorkerPool, type HighlightRequest, type HighlightResponse } from '../highlight-worker-pool';
+import { mount } from '@vue/test-utils';
+import { MermaidBlock } from 'streamdown-vue';
+import { defineComponent, h, nextTick, reactive } from 'vue';
+import { prefetchMarkdownAndCode, StreamMarkdown, streamMarkdownComponents } from '../../stream-markdown';
+import { cacheHighlightHtml, createHighlightWorkerPool, type HighlightRequest, type HighlightResponse } from '../highlight-worker-pool';
+import { WorkerCodeBlock } from '../worker-code-block';
+
+vi.mock('@nuxt/ui/components/Icon.vue', () => ({ default: { template: '<span />' } }));
 
 function fixture() {
     const workers: Array<{
@@ -24,6 +30,102 @@ function fixture() {
 }
 const input = (code: string) => ({ code, language: 'ts', theme: 'github-light' });
 afterEach(() => vi.useRealTimers());
+
+describe('completed markdown fragment cache', () => {
+    const source = '```ts\nconst cached = 42;\n```';
+    const code = 'const cached = 42;';
+    const theme = { light: 'github-light', dark: 'github-dark' };
+    const image = defineComponent({
+        props: ['src'],
+        setup: props => () => h('img', { src: props.src }),
+    });
+    const props = {
+        content: source, parseIncompleteMarkdown: false, shikiTheme: theme,
+        components: { ...streamMarkdownComponents, img: image },
+    };
+
+    function cacheCode() {
+        cacheHighlightHtml({ code, language: 'ts', theme }, {},
+            `<pre class="shiki shiki-themes"><code>${code}</code></pre>`);
+    }
+
+    it('prepares a template once, clones it on mount, and delegates copy and download', async () => {
+        cacheCode();
+        vi.useFakeTimers();
+        const writeText = vi.fn().mockResolvedValue(undefined);
+        vi.stubGlobal('navigator', { userAgent: navigator.userAgent, clipboard: { writeText } });
+        const createElement = vi.spyOn(document, 'createElement');
+        const createUrl = vi.fn().mockReturnValue('blob:code');
+        const revokeUrl = vi.fn();
+        vi.stubGlobal('URL', class extends URL {
+            static override createObjectURL = createUrl;
+            static override revokeObjectURL = revokeUrl;
+        });
+        const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+            expect(this.download).toBe('file.ts');
+            expect(this.href).toBe('blob:code');
+        });
+        const wrappers: Array<{ unmount: () => void }> = [];
+        try {
+            await prefetchMarkdownAndCode(source, theme, { components: props.components });
+            expect(createElement.mock.calls.filter(([tag]) => tag === 'template')).toHaveLength(1);
+            const first = mount(StreamMarkdown, { props });
+            wrappers.push(first);
+            const second = mount(StreamMarkdown, { props });
+            wrappers.push(second);
+            expect(createElement.mock.calls.filter(([tag]) => tag === 'template')).toHaveLength(1);
+            expect(first.findComponent(WorkerCodeBlock).exists()).toBe(false);
+            expect(second.findComponent(WorkerCodeBlock).exists()).toBe(false);
+            expect(first.get('pre.shiki code').text()).toBe(code);
+            expect(first.get('pre').element).not.toBe(second.get('pre').element);
+            expect(document.getElementById('streamdown-dual-theme-styles')).toBeTruthy();
+
+            const copy = first.get('[data-streamdown="copy-button"]');
+            const originalIcon = copy.get('svg').html();
+            await copy.get('path').trigger('click');
+            await nextTick();
+            expect(writeText).toHaveBeenCalledExactlyOnceWith(code);
+            expect(copy.text()).toBe('Copied');
+            expect(copy.get('svg').html()).not.toBe(originalIcon);
+            expect(second.get('[data-streamdown="copy-button"]').text()).toBe('Copy');
+            vi.advanceTimersByTime(2000);
+            expect(copy.text()).toBe('Copy');
+            expect(copy.get('svg').html()).toBe(originalIcon);
+
+            await first.get('[data-streamdown="download-button"]').trigger('click');
+            expect(createUrl).toHaveBeenCalledWith(expect.any(Blob));
+            expect(download).toHaveBeenCalledOnce();
+            expect(revokeUrl).toHaveBeenCalledWith('blob:code');
+
+            await first.setProps({ codeBlockHideCopy: true });
+            expect(first.find('[data-streamdown="copy-button"]').exists()).toBe(false);
+            expect(first.findComponent(WorkerCodeBlock).exists()).toBe(false);
+        } finally {
+            wrappers.forEach(wrapper => wrapper.unmount());
+            vi.unstubAllGlobals();
+            createElement.mockRestore();
+            download.mockRestore();
+        }
+    });
+
+    it('uses live components for cold fences, custom images, and Mermaid', async () => {
+        cacheCode();
+        const wrapper = mount(StreamMarkdown, { props });
+        try {
+            expect(wrapper.findComponent(WorkerCodeBlock).exists()).toBe(false);
+            await wrapper.setProps({ content: source + '\n\n```ts\nconst cold = 1;\n```' });
+            expect(wrapper.findAllComponents(WorkerCodeBlock)).toHaveLength(2);
+            await wrapper.setProps({ content: source + '\n\n![custom](https://example.com/image.png)' });
+            expect(wrapper.findComponent(WorkerCodeBlock).exists()).toBe(true);
+            expect(wrapper.findComponent(image).exists()).toBe(true);
+            await wrapper.setProps({ content: source + '\n\n```mermaid\ngraph TD\n```' });
+            expect(wrapper.findComponent(WorkerCodeBlock).exists()).toBe(true);
+            expect(wrapper.findComponent(MermaidBlock).exists()).toBe(true);
+        } finally {
+            wrapper.unmount();
+        }
+    });
+});
 
 describe('syntax highlighting worker ownership', () => {
     it('shares one worker, coalesces queued snapshots, and releases it after its last owner idles', async () => {

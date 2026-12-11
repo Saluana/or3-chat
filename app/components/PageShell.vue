@@ -336,17 +336,18 @@
                         : showTopOffset
                           ? 'pt-[46px] h-full'
                           : 'pt-0 h-full',
-                    'flex flex-row gap-0 items-stretch w-full pane-container',
+                    'relative flex flex-row gap-0 items-stretch w-full pane-container',
                     { 'pane-container--multiple': panes.length > 1 && !isMobile },
                 ]"
             >
                 <div
                     v-for="(pane, i) in panes"
                     :key="pane.id"
-                    v-show="!isMobile || i === activePaneIndex"
                     class="workspace-pane relative flex flex-col border-l-[var(--md-border-width)] first:border-l-0 outline-none focus-visible:ring-0 overflow-visible"
                     :style="{ width: isMobile ? '100%' : getPaneWidth(i) }"
+                    :inert="isMobile && i !== activePaneIndex"
                     :class="[
+                        { 'workspace-pane-cached-hidden': isMobile && i !== activePaneIndex },
                         ...(i === activePaneIndex && panes.length > 1
                             ? [
                                   'pane-active border-(--md-primary) bg-(--md-surface-variant)/10',
@@ -383,14 +384,30 @@
                         </UTooltip>
                     </div>
 
-                    <!-- Each pane keeps a mounted view per recent chat tab plus one
-                         document view, so switching back shows the same DOM at the
-                         same scroll position instead of rebuilding it. -->
+                    <CachedChatPane
+                        v-for="entry in chatPanePools.get(pane.id)?.entries"
+                        :key="entry.key"
+                        :active="chatPanePools.get(pane.id)?.active === entry && (!isMobile || i === activePaneIndex)"
+                        :covered="Boolean(deepLinkProgress) && i === activePaneIndex"
+                    >
+                        <ChatContainer
+                            :ref="instance => { entry.instance = (instance as MountedPaneView | null) ?? undefined; }"
+                            v-bind="entry.props"
+                            class="flex-1 min-h-0"
+                            @thread-selected="(id, originTabId) => onInternalThreadCreated(id, i, originTabId)"
+                            @compaction-committed="onCompactionCommitted($event, i)"
+                            @view-compaction-source="onCompactionSourceSelected($event, i)"
+                            @view-related-thread="onCompactionSourceSelected({ ...$event, messageId: '' }, i)"
+                            @tab-status="status => onPaneTabStatus(pane.id, status, entry.tabId)"
+                        />
+                    </CachedChatPane>
+
                     <div v-if="pane.mode === 'doc' && !pane.documentId" class="flex flex-1 items-center justify-center p-8 text-center text-[var(--md-on-surface-variant)]" role="status">
                         Select a document or create one from the sidebar.
                     </div>
-                    <KeepAlive v-else :include="CACHED_PANE_VIEWS" :max="PANE_VIEW_CACHE_SIZE">
+                    <KeepAlive :key="`${chatPoolWorkspaceGeneration}:${resolvedProfile.id}`" :include="CACHED_PANE_VIEWS">
                     <component
+                        v-if="!isCoreChatPane(pane) && (pane.mode !== 'doc' || pane.documentId)"
                         :key="paneViewKey(pane)"
                         :ref="(instance: any) => setPaneComponentRef(pane.id, instance)"
                         :is="resolvePaneComponent(pane)"
@@ -488,6 +505,7 @@ import ResizableSidebarLayout from '~/components/ResizableSidebarLayout.vue';
 import { useThemeLayout } from '~/composables/useThemeLayout';
 import ChatContainer from '~/components/chat/ChatContainer.vue';
 import { useMultiPane, type PaneState } from '~/composables/core/useMultiPane';
+import { provideCachedViewActivity } from '~/composables/core/useCachedViewActivity';
 import { useWorkspaceTabHost } from '~/composables/core/useWorkspaceTabHost';
 import { useDocumentSaveHooks } from '~/composables/core/useDocumentSaveHooks';
 import type { WorkspaceTabScrollState } from '~/core/workspace-tabs/types';
@@ -545,6 +563,8 @@ import { useMagicKeys, whenever, useEventListener } from '@vueuse/core';
 import {
     type Component,
     computed,
+    defineComponent,
+    h,
     shallowReactive,
     shallowRef,
     markRaw,
@@ -552,6 +572,7 @@ import {
     onActivated,
     onDeactivated,
     provide,
+    toRef,
     watch,
     watchEffect,
 } from 'vue';
@@ -738,6 +759,7 @@ interface MountedPaneView {
     compactThread?: () => Promise<void>;
 }
 const paneComponentRefs = shallowReactive(new Map<string, MountedPaneView>());
+const chatPoolWorkspaceGeneration = ref(getWorkspaceGeneration());
 useDocumentSaveHooks(multiPane);
 const workspaceTabDrafts = useWorkspaceTabDrafts();
 const workspaceTabHost = useWorkspaceTabHost(multiPane);
@@ -751,7 +773,7 @@ const workspaceTabs = useWorkspaceTabs({
         const paneId = [...workspaceTabs.state.value.paneBindings.entries()]
             .find(([, boundTabId]) => boundTabId === tabId)?.[0];
         // Capture before checking: typing may still be inside the draft debounce.
-        if (paneId) paneComponentRefs.get(paneId)?.captureDraft?.();
+        if (paneId) getPaneComponentRef(paneId)?.captureDraft?.();
         if (typeof getPanePendingPrompt(tabId) === 'string') return false;
         if (!workspaceTabDrafts.isLoaded(tabId)) return false;
         const draft = workspaceTabDrafts.read(tabId);
@@ -786,7 +808,7 @@ const workspaceTabs = useWorkspaceTabs({
             }
             return;
         }
-        const view = paneComponentRefs.get(paneId)?.captureViewState?.();
+        const view = getPaneComponentRef(paneId)?.captureViewState?.();
         if (view) {
             workspaceTabs.updateRuntime(tabId, {
                 viewState: {
@@ -805,7 +827,7 @@ const workspaceTabs = useWorkspaceTabs({
             await session?.restoreViewState(viewState.document);
             return;
         }
-        await paneComponentRefs.get(paneId)?.restoreViewState?.({
+        await getPaneComponentRef(paneId)?.restoreViewState?.({
             scroll: viewState.chatScroll,
         });
     },
@@ -994,7 +1016,9 @@ async function waitForLinkedRecord(kind: 'doc' | 'chat', id: string) {
 let activeWorkspaceTabsScope = '';
 const workspaceTabsTransitioning = ref(false);
 const disposeWorkspaceScopeSubscription = process.client
-    ? subscribeActiveWorkspaceDb(({ newWorkspaceId }) => {
+    ? subscribeActiveWorkspaceDb(({ newWorkspaceId, generation }) => {
+          settledChatViewTabs.clear();
+          chatPoolWorkspaceGeneration.value = generation;
           bootstrapDatabase.value = getDb();
           workspaceScopeId.value = newWorkspaceId;
           if (workspaceTabsReady.value && workspaceTabsEnabled.value) {
@@ -1193,7 +1217,7 @@ whenever(shiftRight, () => {
 // Theme and plugin pane components are not written for deactivation.
 // Nuxt names components by folder: documents/DocumentEditor.vue is
 // DocumentsDocumentEditor.
-const CACHED_PANE_VIEWS = ['ChatContainer', 'DocumentsDocumentEditor'];
+const CACHED_PANE_VIEWS = ['DocumentsDocumentEditor'];
 
 function resolvePaneComponent(pane: PaneState): Component {
     // Built-in: chat
@@ -1319,6 +1343,38 @@ function tabIdForPane(paneId: string): string {
 // follows only once the pane shows the bound tab's thread, so the outgoing
 // view never adopts the incoming tab. Reconciled bindings settle the same way.
 const PANE_VIEW_CACHE_SIZE = 6;
+const MOBILE_PANE_VIEW_CACHE_SIZE = 4;
+const CachedChatPane = defineComponent({
+    props: { active: Boolean, covered: Boolean },
+    setup(props, { slots }) {
+        provideCachedViewActivity(toRef(props, 'active'));
+        return () => {
+            const hidden = !props.active || props.covered;
+            return h('div', {
+                class: ['workspace-pane-cached-view', { 'workspace-pane-cached-hidden': hidden }],
+                inert: hidden,
+            }, slots.default?.());
+        };
+    },
+});
+function isCoreChatPane(pane: PaneState): boolean {
+    return pane.mode === 'chat' && resolvePaneComponent(pane) === ChatContainer;
+}
+
+interface ChatPaneEntry {
+    key: number;
+    tabId: string;
+    lastUsed: number;
+    props: { paneId: string; tabId: string; threadId: string; messageHistory: PaneState['messages'] };
+    instance?: MountedPaneView;
+}
+interface ChatPanePool {
+    entries: ChatPaneEntry[];
+    active?: ChatPaneEntry;
+}
+const chatPanePools = shallowRef(new Map<string, ChatPanePool>());
+let chatViewKey = 0;
+let chatViewUse = 0;
 const settledChatViewTabs = new Map<string, string>();
 function chatViewTabId(pane: PaneState): string {
     const tabId = tabIdForPane(pane.id);
@@ -1331,15 +1387,65 @@ function chatViewTabId(pane: PaneState): string {
     }
     return settledChatViewTabs.get(pane.id) ?? tabId;
 }
+
+watch(() => ({
+    scope: `${chatPoolWorkspaceGeneration.value}:${resolvedProfile.value.id}`,
+    size: isMobile.value ? MOBILE_PANE_VIEW_CACHE_SIZE : PANE_VIEW_CACHE_SIZE,
+    tabs: workspaceTabsEnabled.value ? workspaceTabs.tabs.value : undefined,
+    panes: panes.value.map(pane => ({
+        id: pane.id,
+        chat: isCoreChatPane(pane) ? {
+            paneId: pane.id,
+            tabId: chatViewTabId(pane),
+            threadId: pane.threadId,
+            messageHistory: pane.messages,
+        } : undefined,
+    })),
+}), ({ scope, size, tabs, panes: views }, previous) => {
+    const openChats = tabs && new Set(tabs.filter(tab => tab.resource.kind === 'chat').map(tab => tab.id));
+    const next = new Map<string, ChatPanePool>();
+    for (const { id, chat } of views) {
+        const old = scope === previous?.scope ? chatPanePools.value.get(id) : undefined;
+        const isOpen = (tabId: string) => openChats?.has(tabId) || tabId === id && chat?.tabId === id;
+        const entries = old?.entries.filter(entry => isOpen(entry.tabId)) ?? [];
+        let active: ChatPaneEntry | undefined;
+        if (chat && isOpen(chat.tabId)) {
+            active = entries.find(entry => entry.tabId === chat.tabId);
+            if (!active) {
+                active = shallowReactive<ChatPaneEntry>({ key: ++chatViewKey, tabId: chat.tabId, lastUsed: 0, props: chat });
+                entries.push(active);
+            }
+            if (active !== old?.active) active.lastUsed = ++chatViewUse;
+            active.props = chat;
+        }
+        while (entries.length > size) {
+            const oldest = entries.reduce((left, right) => left.lastUsed < right.lastUsed ? left : right);
+            entries.splice(entries.indexOf(oldest), 1);
+        }
+        // Render order stays fixed even when recency changes. Moving a cached
+        // node in the DOM would disturb the virtual scroller's live position.
+        if (entries.length) next.set(id, { entries, active });
+    }
+    for (const id of settledChatViewTabs.keys()) {
+        if (!views.some(view => view.id === id)) settledChatViewTabs.delete(id);
+    }
+    chatPanePools.value = next;
+}, { immediate: true });
+
 function paneViewKey(pane: PaneState): string {
     // Theme chat components are not cached: keep one instance that rebinds.
-    if (pane.mode === 'chat') return resolvePaneComponent(pane) === ChatContainer ? `chat:${chatViewTabId(pane)}` : 'chat';
+    if (pane.mode === 'chat') return 'chat';
     return pane.mode === 'doc' ? 'doc' : `app:${pane.mode}`;
 }
 
 function setPaneComponentRef(paneId: string, instance: unknown): void {
     if (instance) paneComponentRefs.set(paneId, instance as MountedPaneView);
     else paneComponentRefs.delete(paneId);
+}
+
+function getPaneComponentRef(paneId: string): MountedPaneView | undefined {
+    const activeChat = chatPanePools.value.get(paneId)?.active;
+    return activeChat ? activeChat.instance : paneComponentRefs.get(paneId);
 }
 
 function onPaneFocused(index: number): void {
@@ -2275,7 +2381,7 @@ watchEffect(() => {
     // Wait for the core renderer and any cached scroll restoration. Theme
     // panes keep their existing contract and close after Vue patches the pane.
     if (resolvePaneComponent(pane) === ChatContainer
-        && paneComponentRefs.get(pane.id)?.visibleThreadId !== target.threadId) return;
+        && getPaneComponentRef(pane.id)?.visibleThreadId !== target.threadId) return;
     sidebarChatToReveal.value = undefined;
     closeSidebarIfMobile();
 }, { flush: 'post' });
@@ -2333,7 +2439,7 @@ async function onCompactionSourceSelected(target: { threadId: string; messageId:
     const destination = panes.value[activePaneIndex.value];
     if (getWorkspaceGeneration() !== target.generation || destination?.mode !== 'chat' || destination.threadId !== target.threadId
         || destinationTabId && workspaceTabs.state.value.paneBindings.get(destination.id) !== destinationTabId) return;
-    if (target.messageId) paneComponentRefs.get(destination.id)?.scrollToMessage?.({ threadId: target.threadId,
+    if (target.messageId) getPaneComponentRef(destination.id)?.scrollToMessage?.({ threadId: target.threadId,
         messageId: target.scrollMessageId ?? target.messageId, generation: target.generation });
     closeSidebarIfMobile();
 }
@@ -3139,7 +3245,7 @@ useEventListener(window, 'or3:compact-thread', async (event: Event) => {
         const destination = panes.value[activePaneIndex.value];
         if (request !== compactionRequestRevision || getWorkspaceGeneration() !== target.generation
             || destination?.mode !== 'chat' || destination.threadId !== target.threadId) return;
-        const instance = paneComponentRefs.get(destination.id);
+        const instance = getPaneComponentRef(destination.id);
         if (!instance?.compactThread) throw new Error('Conversation is still opening. Use Compact when it is ready.');
         await instance.compactThread();
         closeSidebarIfMobile();
@@ -3151,3 +3257,23 @@ useEventListener(window, 'or3:compact-thread', async (event: Event) => {
 });
 </script>
 <style scoped src="./PageShell.css"></style>
+<style scoped>
+.workspace-pane-cached-view {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    min-width: 0;
+}
+
+.workspace-pane-cached-hidden {
+    position: absolute;
+    inset: 0;
+    visibility: hidden;
+    pointer-events: none;
+    z-index: -1;
+    contain: strict;
+    overflow: hidden;
+}
+</style>

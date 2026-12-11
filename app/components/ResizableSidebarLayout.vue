@@ -433,11 +433,11 @@ if (import.meta.server && props.storageKey === 'sidebar:width') {
 const mobileDrawerOpen = computed(() => hydrated.value && !isDesktop.value && open.value);
 const mobileDrawerTransitioning = ref(false);
 let mobileDrawerTransitionTimer: ReturnType<typeof setTimeout> | undefined;
-let drawerOpenFocusFrame: number | undefined;
+let drawerFocusMoveFrame: number | undefined;
 let drawerTrigger: HTMLElement | null = null;
 
 function onSidebarTransitionEnd(event: TransitionEvent): void {
-    if (event.propertyName === 'transform') {
+    if (event.propertyName === 'translate' || event.propertyName === 'transform') {
         clearTimeout(mobileDrawerTransitionTimer);
         mobileDrawerTransitioning.value = false;
     }
@@ -498,7 +498,7 @@ function revealDrawerFocusAfterLayout(): void {
 useResizeObserver(sidebarElement, revealDrawerFocusAfterLayout);
 onBeforeUnmount(() => {
     if (drawerFocusFrame !== undefined) cancelAnimationFrame(drawerFocusFrame);
-    if (drawerOpenFocusFrame !== undefined) cancelAnimationFrame(drawerOpenFocusFrame);
+    if (drawerFocusMoveFrame !== undefined) cancelAnimationFrame(drawerFocusMoveFrame);
     clearTimeout(mobileDrawerTransitionTimer);
 });
 
@@ -526,9 +526,9 @@ function onSidebarKeydown(event: KeyboardEvent): void {
 
 watch(mobileDrawerOpen, async (isOpen) => {
     clearTimeout(mobileDrawerTransitionTimer);
-    if (drawerOpenFocusFrame !== undefined) {
-        cancelAnimationFrame(drawerOpenFocusFrame);
-        drawerOpenFocusFrame = undefined;
+    if (drawerFocusMoveFrame !== undefined) {
+        cancelAnimationFrame(drawerFocusMoveFrame);
+        drawerFocusMoveFrame = undefined;
     }
     const duration = initialized.value ? disclosureMotionDuration() : 0;
     mobileDrawerTransitioning.value = duration > 0;
@@ -545,21 +545,20 @@ watch(mobileDrawerOpen, async (isOpen) => {
         ) ?? document.activeElement as HTMLElement | null;
     }
     await nextTick();
-    if (isOpen && mobileDrawerOpen.value) {
-        // Yield one frame so the compositor transform starts immediately without
-        // forcing a synchronous layout via getClientRects() on frame 0.
-        drawerOpenFocusFrame = requestAnimationFrame(() => {
-            drawerOpenFocusFrame = undefined;
-            if (mobileDrawerOpen.value) {
-                moveDrawerFocus(findFirstDrawerFocusable());
+    if (isOpen !== mobileDrawerOpen.value) return;
+    // Move focus after the drawer and main content have updated their inert
+    // state. Keep the visibility reads out of the open and close updates.
+    drawerFocusMoveFrame = requestAnimationFrame(() => {
+        drawerFocusMoveFrame = undefined;
+        if (isOpen) {
+            moveDrawerFocus(findFirstDrawerFocusable());
+        } else {
+            if (drawerTrigger?.isConnected && drawerTrigger.getClientRects().length) {
+                moveDrawerFocus(drawerTrigger);
             }
-        });
-    } else if (!isOpen && !mobileDrawerOpen.value) {
-        if (drawerTrigger?.isConnected && drawerTrigger.getClientRects().length) {
-            moveDrawerFocus(drawerTrigger);
+            drawerTrigger = null;
         }
-        drawerTrigger = null;
-    }
+    });
 });
 
 watch(isDesktop, async (desktop, wasDesktop) => {
@@ -829,6 +828,16 @@ const toggleAria = computed(() =>
 .resizable-sidebar {
     width: 100%;
     max-width: calc(100dvw / var(--app-ui-zoom, 1));
+}
+
+@media (width < 768px) {
+    #sidebar {
+        contain: layout style;
+    }
+
+    #sidebar :deep(:is(button, a[href], input, textarea, select, [role='button'])) {
+        touch-action: manipulation;
+    }
 }
 
 @media (min-width: 768px) {

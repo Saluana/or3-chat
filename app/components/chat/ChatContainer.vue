@@ -25,12 +25,15 @@
             :media-variants="emptyMediaVariants"
             :mode="emptyMode"
         />
+        <div v-if="actionIconClasses.size" hidden aria-hidden="true">
+            <UIcon v-for="[name] in actionIconClasses" :key="name" :name="name" />
+        </div>
         <Or3Scroll
             v-if="!emptyScreen && mounted && (!messageRendererLoad || readyMessageRenderer || visibleSubmission)"
             ref="scroller"
             :items="scrollItems"
             :item-key="messageKey"
-            :estimate-height="80"
+            :estimate-height="160"
             :overscan="chatOverscan"
             :prefetch-overscan="2400"
             :content-key="scrollContentKey"
@@ -54,6 +57,7 @@
             <template #default="{ item, index }">
                 <div
                     :key="messageKey(item) || index"
+                    class="chat-message-row"
                     :class="[CHAT_MESSAGE_ROW_CLASS, { 'or3-new-content': enteringMessageKeys.has(messageKey(item)) }]"
                     :data-msg-id="item.id"
                     :ref="index === scrollItems.length - 1 ? setLastRowElement : undefined"
@@ -277,6 +281,7 @@ import {
     onMounted,
     nextTick,
     inject,
+    provide,
 } from 'vue';
 
 import {
@@ -292,7 +297,7 @@ import type {
     RegisterSendResult,
     SendResult,
 } from '~/utils/chat/types';
-import { Or3Scroll } from 'or3-scroll';
+import { Or3Scroll, type Or3ScrollPrefetchRange } from 'or3-scroll';
 import ChatInputDropper from '~/components/chat/ChatInputDropper.vue';
 import { useCachedViewActivity } from '~/composables/core/useCachedViewActivity';
 import ChatMessageHost from '~/components/chat/ChatMessageHost.vue';
@@ -300,6 +305,7 @@ import WorkspaceChatHome from './home/WorkspaceChatHome.vue';
 import WorkspaceChatHomeBackdrop from './home/WorkspaceChatHomeBackdrop.vue';
 import { useWorkspaceChatHomeTheme } from '~/composables/chat/useWorkspaceChatHomeTheme';
 import type { EmptyChatActionId } from '~/theme/_shared/chat-empty-state';
+import { chatMessageViewKey, useChatMessageSharedTheme } from '~/composables/chat/useChatMessageSharedTheme';
 import { useEmptyChatActionHost } from '~/composables/chat/useEmptyChatActions';
 import { useSignInGate } from '~/composables/auth/useSignInGate';
 import { focusPaneInput } from '~/composables/chat/useChatInputBridge';
@@ -750,6 +756,7 @@ const backgroundStreaming = computed(
     () => Boolean(backgroundJobId.value) && backgroundJobMode.value !== 'none'
 );
 const workflowRunning = computed(() => {
+    if (workflowStates.size === 0) return false;
     for (const msg of messages.value) {
         if (!msg.id) continue;
         const wf = workflowStates.get(msg.id);
@@ -1117,13 +1124,17 @@ watch(
 // Keep enough rows mounted for smooth touch flings without synchronously
 // mounting dozens of markdown messages on every mobile thread switch.
 const finePointer = useMediaQuery('(hover: hover) and (pointer: fine)');
-const chatOverscan = computed(() => finePointer.value ? 800 : 700);
+const chatOverscan = computed(() => finePointer.value ? 700 : 450);
 
 // Media prefetch looks farther ahead than the mounted row buffer.
 const mediaPrefetch = createMessageMediaPrefetchController({ concurrency: 4 });
 
-function onPrefetchRange(range: { startIndex: number; endIndex: number }) {
+function onPrefetchRange(range: Or3ScrollPrefetchRange) {
+    if (!viewActive.value) return;
     mediaPrefetch.updateRange(allMessages.value, range);
+    if (paneRebinding.value) return;
+    markdownPrefetchRange = range;
+    scheduleMarkdownPrefetch();
 }
 
 watch(
@@ -1228,7 +1239,8 @@ const atBottom = ref(true);
 const historyNavigation = ref(false);
 const distanceFromBottom = ref(0);
 const isScrollable = ref(false);
-const lastScrollTop = ref(0);
+let lastScrollTop = 0;
+let lastScrollActivityAt = 0;
 const iconScrollToBottom = useIcon('chat.scrollToBottom');
 
 const scrollToBottomOverrides = useThemeOverrides({
@@ -1273,10 +1285,13 @@ function onScroll(payload: {
     // Once the cached view's DOM is detached the scroller reports zeros;
     // keep the last real position for reactivation.
     if (!(scroller.value as { $el?: HTMLElement } | null)?.$el?.isConnected) return;
-    lastScrollTop.value = payload.scrollTop;
+    lastScrollActivityAt = Date.now();
+    lastScrollTop = payload.scrollTop;
     atBottom.value = payload.isAtBottom;
-    distanceFromBottom.value =
-        payload.scrollHeight - payload.scrollTop - payload.clientHeight;
+    const nextDistance = payload.scrollHeight - payload.scrollTop - payload.clientHeight;
+    if (atBottom.value || distanceFromBottom.value <= 200 || nextDistance <= 200) {
+        distanceFromBottom.value = nextDistance;
+    }
     isScrollable.value = payload.scrollHeight > payload.clientHeight;
 }
 
@@ -1297,7 +1312,7 @@ function captureViewState() {
                 withinItem: anchor.withinItem,
                 fallbackIndex: anchor.index,
             })),
-            scrollTop: scrollState?.scrollTop ?? lastScrollTop.value,
+            scrollTop: scrollState?.scrollTop ?? lastScrollTop,
         } satisfies WorkspaceTabScrollState,
     };
 }
@@ -1869,7 +1884,135 @@ const emptyTheme = useNuxtApp().$theme;
 const messageRenderer = computed(() => resolveCoreChatComponent(
     emptyTheme.activeComponents.value['chat-message'], 'chat-message'
 ));
+let markdownPrefetchRange: Or3ScrollPrefetchRange | undefined;
+let markdownPrefetchRunning = false;
+let cancelScheduledMarkdownPrefetch: (() => void) | undefined;
+let markdownPrefetchGeneration = 0;
+let prefetchMarkdown: typeof import('./ChatMessage.vue')['prefetchChatMessageMarkdown'] | undefined;
+const prefetchedMarkdown = new Set<UiChatMessage>();
+const MAX_MARKDOWN_PREFETCH_LENGTH = 20_000;
+const MARKDOWN_PREFETCH_ROWS = 24;
+const MARKDOWN_PREFETCH_SCROLL_COOLDOWN = 400;
+const MARKDOWN_PREFETCH_RETRY_DELAY = 150;
+
+function canPrefetchMarkdown() {
+    return !import.meta.server && viewActive.value && !paneRebinding.value &&
+        !streamingActive.value && !loading.value &&
+        messageRenderer.value === CORE_APP_COMPONENT_DEFAULTS['chat-message'];
+}
+
+function markdownPrefetchDelay() {
+    const cooldown = MARKDOWN_PREFETCH_SCROLL_COOLDOWN - (Date.now() - lastScrollActivityAt);
+    if (cooldown > 0) return cooldown;
+    return document.querySelector('[role="dialog"]') ? MARKDOWN_PREFETCH_RETRY_DELAY : 0;
+}
+
+function scheduleMarkdownPrefetch() {
+    if (cancelScheduledMarkdownPrefetch || markdownPrefetchRunning || !canPrefetchMarkdown() || !allMessages.value.length) return;
+    const generation = markdownPrefetchGeneration;
+    const delay = markdownPrefetchDelay();
+    if (delay) {
+        const timer = setTimeout(() => {
+            cancelScheduledMarkdownPrefetch = undefined;
+            scheduleMarkdownPrefetch();
+        }, delay);
+        cancelScheduledMarkdownPrefetch = () => clearTimeout(timer);
+        return;
+    }
+
+    const run = async (deadline?: IdleDeadline) => {
+        if (generation !== markdownPrefetchGeneration) return;
+        cancelScheduledMarkdownPrefetch = undefined;
+        if (!canPrefetchMarkdown()) return;
+        if (markdownPrefetchDelay()) {
+            scheduleMarkdownPrefetch();
+            return;
+        }
+
+        const range = atBottom.value ? undefined : markdownPrefetchRange;
+        const messages = allMessages.value;
+        const end = Math.min(range?.endIndex ?? messages.length - 1, messages.length - 1);
+        const start = Math.min(range?.startIndex ?? 0, end);
+        // History opens at the bottom. Once the virtualizer reports a range,
+        // warm the area around its center (or the newest rows at the bottom).
+        const center = end === messages.length - 1 ? end : Math.floor((start + end) / 2);
+        const windowStart = Math.max(start, Math.min(center - MARKDOWN_PREFETCH_ROWS / 2, end + 1 - MARKDOWN_PREFETCH_ROWS));
+        const rows = messages.slice(windowStart, Math.min(end + 1, windowStart + MARKDOWN_PREFETCH_ROWS));
+
+        // Keep only the current neighborhood so a return visit can warm rows
+        // whose completed Markdown has since been evicted.
+        for (const row of prefetchedMarkdown) {
+            if (!rows.includes(row)) prefetchedMarkdown.delete(row);
+        }
+        const [candidate] = rows.map((row, index) => ({ row, distance: Math.abs(windowStart + index - center) }))
+            .filter(({ row }) => row.role === 'assistant' && !row.pending && !row.isWorkflow &&
+                row.text && row.text.length <= MAX_MARKDOWN_PREFETCH_LENGTH && !prefetchedMarkdown.has(row))
+            .sort((a, b) => a.distance - b.distance);
+        if (!candidate) return;
+        if (deadline && !deadline.didTimeout && deadline.timeRemaining() <= 8) {
+            scheduleMarkdownPrefetch();
+            return;
+        }
+
+        markdownPrefetchRunning = true;
+        try {
+            if (prefetchMarkdown) {
+                const theme = emptyTheme.current.value.startsWith('dark') ? 'github-dark' : 'github-light';
+                prefetchedMarkdown.add(candidate.row);
+                try {
+                    await prefetchMarkdown(candidate.row, theme);
+                } catch {
+                    // Markdown and syntax highlighting still load when the row mounts.
+                }
+            } else {
+                // Start the first message in a fresh idle callback after the import settles.
+                prefetchMarkdown = (await import('./ChatMessage.vue')).prefetchChatMessageMarkdown;
+            }
+        } catch {
+            // The renderer handles its own loading errors. Avoid repeated import retries.
+            return;
+        } finally {
+            if (generation === markdownPrefetchGeneration) markdownPrefetchRunning = false;
+        }
+        if (generation === markdownPrefetchGeneration) scheduleMarkdownPrefetch();
+    };
+    if (typeof window.requestIdleCallback === 'function') {
+        const idle = window.requestIdleCallback(run, { timeout: 1200 });
+        cancelScheduledMarkdownPrefetch = () => window.cancelIdleCallback(idle);
+    } else {
+        const timer = setTimeout(run, MARKDOWN_PREFETCH_RETRY_DELAY);
+        cancelScheduledMarkdownPrefetch = () => clearTimeout(timer);
+    }
+}
+
+function resetMarkdownPrefetch() {
+    markdownPrefetchGeneration++;
+    prefetchedMarkdown.clear();
+    cancelScheduledMarkdownPrefetch?.();
+    cancelScheduledMarkdownPrefetch = undefined;
+    markdownPrefetchRunning = false;
+}
+watch(scrollContentKey, () => {
+    markdownPrefetchRange = undefined;
+    resetMarkdownPrefetch();
+}, { flush: 'sync' });
+watch(viewActive, (active) => {
+    if (!active) resetMarkdownPrefetch();
+}, { flush: 'sync' });
+watch([messageRenderer, emptyTheme.current], () => {
+    resetMarkdownPrefetch();
+    scheduleMarkdownPrefetch();
+});
+watch([allMessages, viewActive, paneRebinding, atBottom, streamingActive], scheduleMarkdownPrefetch, { immediate: true, flush: 'post' });
+onBeforeUnmount(resetMarkdownPrefetch);
+
 const readyMessageRenderer = shallowRef<Component>();
+const sharedMessageTheme = useChatMessageSharedTheme();
+const noActionIconClasses: ReadonlyMap<string, string> = new Map();
+const actionIconClasses = computed(() => readyMessageRenderer.value === CORE_APP_COMPONENT_DEFAULTS['chat-message'] && allMessages.value.length
+    ? sharedMessageTheme.actionIconClasses.value
+    : noActionIconClasses);
+provide(chatMessageViewKey, { actionIconClasses, toast });
 const messageRendererLoad = shallowRef<Promise<void> | null>(null);
 if (!import.meta.server) {
     watch(
@@ -2022,9 +2165,11 @@ let attachedAtBottom = true;
 // Set while a reactivated view shows its own retained position, so the tab's
 // anchor memento (which cannot re-anchor reattached rows) does not move it.
 let keptViewRestored = false;
+let retainedScroller: ScrollApi | null = null;
 useEventListener(() => (scroller.value as { $el?: HTMLElement } | null)?.$el, 'scroll', (event: Event) => {
     const root = event.currentTarget as HTMLElement;
     if (!root.isConnected) return;
+    lastScrollActivityAt = Date.now();
     attachedScrollTop = root.scrollTop;
     attachedAtBottom = root.scrollHeight - root.scrollTop - root.clientHeight <= 2;
 }, { passive: true });
@@ -2040,7 +2185,18 @@ function cancelScrollRestore() {
 watch([() => props.threadId, () => props.tabId, scrollContentKey], () => {
     historyNavigation.value = false;
     keptViewRestored = false;
+    retainedScroller = null;
     cancelScrollRestore();
+}, { flush: 'sync' });
+watch(viewActive, (active) => {
+    if (!active) {
+        cancelScrollRestore();
+        retainedScroller = scroller.value;
+    } else {
+        // The tab pool leaves the virtualizer and its scroll position intact.
+        keptViewRestored = retainedScroller !== null && retainedScroller === scroller.value;
+        retainedScroller = null;
+    }
 }, { flush: 'sync' });
 onBeforeUnmount(cancelScrollRestore);
 onDeactivated(() => {
@@ -2122,11 +2278,6 @@ html[data-or3-tab-restore] .chat-container--empty > * { visibility: hidden; }
         black calc(100% - var(--composer-height, 0px) - 12px),
         transparent calc(100% - var(--composer-height, 0px)));
     mask-image: var(--app-chat-list-mask, none);
-}
-@media (width < 768px) {
-    .chat-message-list {
-        mask-image: var(--app-chat-list-mask, var(--or3-composer-fade));
-    }
 }
 /* A soft, blurred surface ring keeps the control readable over message text,
    including translucent theme buttons. */

@@ -1106,7 +1106,8 @@ html[data-or3-shell] body {
 	contain: layout style;
 }
 
-.chat-message-container {
+.chat-message-container,
+.chat-message-row {
 	contain: layout style;
 }
 
@@ -1114,8 +1115,7 @@ html[data-or3-shell] body {
 	height: calc(100dvh / var(--app-ui-zoom));
 }
 
-.or3-prose,
-.cm-text-user {
+html[data-or3-shell] :is(.or3-prose, .cm-text-user) {
 	zoom: calc(1 / var(--app-ui-zoom));
 }
 

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from 'vitest';
 import { flushPromises, mount as mountComponent } from '@vue/test-utils';
 import * as nuxtImports from '#imports';
 import * as nuxtApp from '#app';
@@ -63,6 +63,11 @@ vi.mock('~/state/global', () => ({
 
 vi.mock('~/utils/chat/uiMessages', () => ({
     ensureUiMessage: (m: any) => m,
+}));
+
+vi.mock('../ChatMessage.vue', () => ({
+    default: { name: 'ChatMessage', template: '<div />' },
+    prefetchChatMessageMarkdown: vi.fn().mockResolvedValue(undefined),
 }));
 
 const chatInstances: Array<ReturnType<typeof makeChatInstance>> = [];
@@ -880,6 +885,98 @@ describe('ChatContainer', () => {
     });
 
     describe('streaming rows through the real scroller', () => {
+        beforeEach(() => {
+            // The real virtualizer reads its viewport from the DOM. jsdom's
+            // default zero height would leave only the bottom overscan mounted.
+            const clientHeight = Object.getOwnPropertyDescriptor(Element.prototype, 'clientHeight')!.get!;
+            const viewport = vi.spyOn(Element.prototype, 'clientHeight', 'get').mockImplementation(function (this: Element) {
+                return this.classList.contains('or3-scroll') ? 800 : clientHeight.call(this);
+            });
+            onTestFinished(() => { viewport.mockRestore(); });
+        });
+
+        it('warms the current history during idle slices and waits for scrolling, dialogs, and loading', async () => {
+            const { prefetchChatMessageMarkdown } = await import('../ChatMessage.vue');
+            const prefetch = vi.mocked(prefetchChatMessageMarkdown);
+            prefetch.mockClear();
+            vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'] });
+            let idle: IdleRequestCallback | undefined;
+            const requestIdle = vi.fn((callback: IdleRequestCallback) => { idle = callback; return 1; });
+            const cancelIdle = vi.fn(() => { idle = undefined; });
+            vi.stubGlobal('requestIdleCallback', requestIdle);
+            vi.stubGlobal('cancelIdleCallback', cancelIdle);
+            const dialog = document.createElement('div');
+            dialog.setAttribute('role', 'dialog');
+            onTestFinished(() => {
+                dialog.remove();
+                vi.unstubAllGlobals();
+                vi.useRealTimers();
+            });
+            const runIdle = async (budget: number, didTimeout = false) => {
+                const callback = idle;
+                expect(callback).toBeDefined();
+                idle = undefined;
+                callback?.({ didTimeout, timeRemaining: () => budget });
+                await vi.dynamicImportSettled();
+                await flushPromises();
+            };
+
+            const instance = makeChatInstance();
+            const reply = { id: 'offscreen-reply', role: 'assistant', text: '```js\nlet x = 1\n```' };
+            instance.messages.value = Array.from({ length: 60 }, (_, index) => index === 25
+                ? reply
+                : index >= 52
+                    ? { id: `reply-${index}`, role: 'assistant', text: `Reply ${index}` }
+                    : { id: `user-${index}`, role: 'user', text: 'Question' });
+            useChatMock.mockImplementationOnce(() => instance);
+            const wrapper = mount(ChatContainer, {
+                ...chatMountOptions({}, CORE_APP_COMPONENT_DEFAULTS['chat-message']),
+                attachTo: document.body,
+            });
+            await vi.dynamicImportSettled();
+            await flushPromises();
+            await vi.advanceTimersByTimeAsync(500);
+
+            const scroller = wrapper.findComponent({ name: 'Or3Scroll' });
+            const mountedRows = wrapper.findAll('[data-msg-id]').map(row => row.attributes('data-msg-id'));
+            expect(mountedRows.length).toBeGreaterThan(0);
+            expect(mountedRows).not.toContain(reply.id);
+            expect(requestIdle).toHaveBeenCalledWith(expect.any(Function), { timeout: 1200 });
+            await runIdle(8);
+            expect(prefetch).not.toHaveBeenCalled();
+            await runIdle(12); // Load the renderer before starting a prefetch slice.
+            await runIdle(12);
+            expect(prefetch).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'reply-59' }), expect.any(String));
+            prefetch.mockClear();
+
+            scroller.vm.$emit('scroll', { scrollTop: 4000, scrollHeight: 9600, clientHeight: 800, isAtBottom: false });
+            scroller.vm.$emit('prefetchRange', { startIndex: 25, endIndex: 25 });
+            await runIdle(12);
+            await vi.advanceTimersByTimeAsync(399);
+            expect(idle).toBeUndefined();
+            expect(prefetch).not.toHaveBeenCalled();
+            document.body.append(dialog);
+            await vi.advanceTimersByTimeAsync(1);
+            expect(idle).toBeUndefined();
+            expect(prefetch).not.toHaveBeenCalled();
+
+            dialog.remove();
+            await vi.advanceTimersByTimeAsync(150);
+            instance.loading.value = true;
+            await runIdle(12);
+            expect(idle).toBeUndefined();
+            expect(prefetch).not.toHaveBeenCalled();
+
+            instance.loading.value = false;
+            await nextTick();
+            await runIdle(0, true);
+
+            expect(prefetch).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(reply), expect.stringMatching(/^github-(dark|light)$/));
+            expect(wrapper.findAll('[data-msg-id]').map(row => row.attributes('data-msg-id'))).toEqual(mountedRows);
+            wrapper.unmount();
+            expect(cancelIdle).toHaveBeenCalledExactlyOnceWith(1);
+        });
+
         it('renders repeated text updates through the same array and row', async () => {
             const instance = makeStreamingInstance();
             const wrapper = mountChatInstance(instance, {}, AsyncThemeMessage);

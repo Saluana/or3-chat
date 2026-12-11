@@ -54,28 +54,22 @@
                         ></div>
                     </div>
                 </div>
-
-                <!-- Error & Retry (shown after timeout) -->
-                <div
-                    v-if="showErrorMessage"
-                    class="document-editor-error-overlay absolute inset-0 flex items-center justify-center bg-black/50 backdrop-blur-sm"
-                >
-                    <div
-                        class="document-editor-error-card retro-document-error-card bg-white dark:bg-neutral-900 p-6 max-w-md text-center"
-                    >
-                        <p
-                            class="document-editor-error-text text-red-600 dark:text-red-400 mb-4"
-                        >
-                            Failed to load editor. Please try again.
-                        </p>
-                        <UButton
-                            v-bind="retryButtonProps"
-                            @click="retryLoad"
-                        >
-                            Retry
-                        </UButton>
-                    </div>
-                </div>
+            </div>
+        </div>
+        <div
+            v-if="showErrorMessage"
+            class="document-editor-error-overlay absolute inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm"
+            role="alert"
+        >
+            <div
+                class="document-editor-error-card retro-document-error-card bg-white dark:bg-neutral-900 p-6 max-w-md text-center"
+            >
+                <p class="document-editor-error-text text-red-600 dark:text-red-400 mb-4">
+                    Failed to load editor. Please try again.
+                </p>
+                <UButton v-bind="retryButtonProps" @click="retryLoad">
+                    Retry
+                </UButton>
             </div>
         </div>
     </div>
@@ -102,6 +96,7 @@ const emit = defineEmits<{ error: [error: Error] }>();
 
 const showErrorMessage = ref(false);
 const editorReady = ref(false);
+let hasInitialized = false;
 let timeoutId: ReturnType<typeof setTimeout> | null = null;
 let isMounted = false;
 const renderKey = ref(0);
@@ -146,13 +141,14 @@ function clearErrorTimeout() {
 function retryLoad() {
     showErrorMessage.value = false;
     editorReady.value = false;
-    clearErrorTimeout();
+    hasInitialized = false;
     startErrorTimeout();
     renderKey.value += 1;
 }
 
 function handleEditorReady(documentId: string) {
     if (documentId !== props.documentId) return;
+    hasInitialized = true;
     editorReady.value = true;
     clearErrorTimeout();
     showErrorMessage.value = false;
@@ -175,9 +171,8 @@ onBeforeUnmount(() => {
 watch(
     () => props.documentId,
     () => {
-        editorReady.value = false;
+        if (!hasInitialized) editorReady.value = false;
         showErrorMessage.value = false;
-        clearErrorTimeout();
         startErrorTimeout();
     }
 );

@@ -4,7 +4,8 @@
             `cm-${roleVariant}`,
             'chat-message-container',
             'group',
-            outerClass,
+            props.message.role === 'user' && 'bg-primary text-white dark:text-white/95 retro-message-user px-4 w-fit max-w-full self-end ml-auto pb-5 min-w-0',
+            props.message.role === 'assistant' && 'bg-white/5 chat-assistant-surface retro-message-assistant w-full min-w-0',
             messageContainerProps?.class || '',
         ]"
         :data-theme-matches="messageContainerProps?.['data-theme-matches']"
@@ -191,12 +192,11 @@
                 :class="[
                     'loading-wrapper',
                     `cm-content-${roleVariant}`,
-                    innerClass,
+                    props.message.role === 'assistant' && assistantContentClass,
                     animatingVersion && 'or3-new-content',
                 ]"
                 ref="contentEl"
             >
-                <Transition name="or3-reveal">
                 <div
                     v-if="responseError"
                     role="alert"
@@ -212,7 +212,6 @@
                         {{ responseError }}
                     </p>
                 </div>
-                </Transition>
                 <p
                     v-if="!responseError && responseNotice && completionNotice !== 'output_limit'"
                     role="status"
@@ -221,18 +220,16 @@
                     {{ responseNotice }}
                 </p>
                 <span v-if="props.message.edited" class="block text-xs opacity-60">Edited</span>
-                <Transition name="or3-fade" appear>
                 <LoadingGenerating
                     v-if="
-                        props.message.role === 'assistant' &&
                         props.message.pending &&
+                        props.message.role === 'assistant' &&
                         !hasContent &&
                         !hasOrderedAssistantParts &&
                         !props.message.reasoning_text
                     "
                     class="loading-generating"
                 />
-                </Transition>
                 <div
                     class="reasoning-accordion-wrapper"
                     v-if="
@@ -310,17 +307,14 @@
                         >
                             <StreamMarkdown
                                 v-if="part.type === 'text'"
-                                :components="chatMarkdownComponents"
+                                :components="CHAT_MARKDOWN_COMPONENTS"
                                 :content="processAssistantMarkdown(part.text)"
                                 :shiki-theme="currentShikiTheme"
                                 :class="[
                                     streamMdClasses,
                                     'cm-markdown-assistant',
                                 ]"
-                                :allowed-image-prefixes="[
-                                    'data:image/',
-                                    'blob:',
-                                ]"
+                                :allowed-image-prefixes="ALLOWED_IMAGE_PREFIXES"
                                 :parse-incomplete-markdown="
                                     props.message.pending === true &&
                                     part.id === lastOrderedTextPartId
@@ -339,11 +333,11 @@
                     <StreamMarkdown
                         :key="props.message.id"
                         v-else
-                        :components="chatMarkdownComponents"
+                        :components="CHAT_MARKDOWN_COMPONENTS"
                         :content="processedAssistantMarkdown"
                         :shiki-theme="currentShikiTheme"
                         :class="[streamMdClasses, 'cm-markdown-assistant']"
-                        :allowed-image-prefixes="['data:image/', 'blob:']"
+                        :allowed-image-prefixes="ALLOWED_IMAGE_PREFIXES"
                         :parse-incomplete-markdown="
                             props.message.pending === true
                         "
@@ -367,7 +361,7 @@
                 </p>
             </div>
             <!-- Editing surface -->
-            <Transition name="or3-fade" @before-leave="makeLeavingInert">
+            <Transition v-if="editor" name="or3-fade" appear @before-leave="makeLeavingInert">
             <div
                 v-if="editing"
                 :class="['w-full', `cm-editor-${roleVariant}`]"
@@ -375,7 +369,7 @@
             >
                 <LazyChatMessageEditor
                     hydrate-on-interaction="focus"
-                    v-model="draft"
+                    v-model="editor.draft.value"
                     :plain-text="props.message.role === 'user'"
                     :autofocus="true"
                     :focus-delay="120"
@@ -387,14 +381,14 @@
                 >
                     <UButton
                         v-bind="cancelEditButtonProps"
-                        :disabled="saving"
+                        :disabled="editor.saving.value"
                         @click="wrappedCancelEdit"
                         >Cancel</UButton
                     >
                     <UButton
                         v-bind="saveEditButtonProps"
                         @click="saveEdit"
-                        :loading="saving"
+                        :loading="editor.saving.value"
                         >Save</UButton
                     >
                 </div>
@@ -426,61 +420,75 @@
                     props.message.answerVersions && 'cm-actions-versioned',
                 ]"
             >
-                <UFieldGroup
-                    class="bg-(--md-surface) rounded-[var(--md-border-radius-small,var(--md-border-radius))] cm-action-group"
+                <div
+                    class="relative inline-flex bg-(--md-surface) rounded-[var(--md-border-radius-small,var(--md-border-radius))] cm-action-group"
                 >
-                    <UButton
-                        v-bind="copyButtonProps"
+                    <button
+                        v-bind="copyButtonProps.attrs"
                         title="Copy"
                         aria-label="Copy message"
                         @click="copyMessage"
-                    />
-                    <UButton
+                    >
+                        <span v-if="actionIconClasses?.has(copyButtonProps.icon)" :class="[actionIconClasses.get(copyButtonProps.icon), copyButtonProps.iconClass]" aria-hidden="true" />
+                        <UIcon v-else :name="copyButtonProps.icon" :class="copyButtonProps.iconClass" aria-hidden="true" />
+                    </button>
+                    <button
                         v-if="props.canRetry"
-                        v-bind="retryButtonProps"
+                        v-bind="retryButtonProps.attrs"
                         title="Retry"
                         aria-label="Retry message"
-                        :disabled="props.retryDisabled"
+                        :disabled="props.retryDisabled || retryButtonProps.attrs.disabled"
                         @click="onRetry"
-                    />
-                    <UButton
+                    >
+                        <span v-if="actionIconClasses?.has(retryButtonProps.icon)" :class="[actionIconClasses.get(retryButtonProps.icon), retryButtonProps.iconClass]" aria-hidden="true" />
+                        <UIcon v-else :name="retryButtonProps.icon" :class="retryButtonProps.iconClass" aria-hidden="true" />
+                    </button>
+                    <button
                         v-if="showContinueButton"
-                        v-bind="continueButtonProps"
+                        v-bind="continueButtonProps.attrs"
                         title="Continue"
                         aria-label="Continue generation"
                         @click="onContinue"
-                    />
-                    <UButton
-                        v-bind="branchButtonProps"
+                    >
+                        <span v-if="actionIconClasses?.has(continueButtonProps.icon)" :class="[actionIconClasses.get(continueButtonProps.icon), continueButtonProps.iconClass]" aria-hidden="true" />
+                        <UIcon v-else :name="continueButtonProps.icon" :class="continueButtonProps.iconClass" aria-hidden="true" />
+                    </button>
+                    <button
+                        v-bind="branchButtonProps.attrs"
                         title="Branch"
                         aria-label="Branch conversation"
-                        :disabled="
-                            props.message.pending === true || branching
-                        "
+                        :disabled="props.message.pending === true || branching || branchButtonProps.attrs.disabled"
                         @click="onBranch"
-                    />
-                    <UButton
+                    >
+                        <span v-if="actionIconClasses?.has(branchButtonProps.icon)" :class="[actionIconClasses.get(branchButtonProps.icon), branchButtonProps.iconClass]" aria-hidden="true" />
+                        <UIcon v-else :name="branchButtonProps.icon" :class="branchButtonProps.iconClass" aria-hidden="true" />
+                    </button>
+                    <button
                         ref="editButton"
-                        v-bind="editButtonProps"
+                        v-bind="editButtonProps.attrs"
                         title="Edit"
                         aria-label="Edit message"
-                        :disabled="props.message.pending === true"
+                        :disabled="props.message.pending === true || editButtonProps.attrs.disabled"
                         @click="wrappedBeginEdit"
-                    />
-                    <UButton
+                    >
+                        <span v-if="actionIconClasses?.has(editButtonProps.icon)" :class="[actionIconClasses.get(editButtonProps.icon), editButtonProps.iconClass]" aria-hidden="true" />
+                        <UIcon v-else :name="editButtonProps.icon" :class="editButtonProps.iconClass" aria-hidden="true" />
+                    </button>
+                    <button
                         v-if="canRememberProjectMemory"
-                        v-bind="pluginActionButtonProps"
-                        :icon="saveMemoryIcon"
+                        v-bind="pluginActionButtonProps.attrs"
                         title="Remember for this project"
                         aria-label="Remember for this project"
                         @click="projectMessageContext?.startRemember()"
-                    />
+                    >
+                        <span v-if="actionIconClasses?.has(saveMemoryIcon)" :class="[actionIconClasses.get(saveMemoryIcon), pluginActionButtonProps.iconClass]" aria-hidden="true" />
+                        <UIcon v-else :name="saveMemoryIcon" :class="pluginActionButtonProps.iconClass" aria-hidden="true" />
+                    </button>
                     <!-- Dynamically registered plugin actions -->
-                    <UButton
+                    <button
                         v-for="action in extraActions"
                         :key="action.id"
-                        v-bind="pluginActionButtonProps"
-                        :icon="action.icon"
+                        v-bind="pluginActionButtonProps.attrs"
                         :title="
                             action.disabledReason?.(
                                 messageActionContext()
@@ -488,28 +496,43 @@
                         "
                         :aria-label="action.tooltip || action.id"
                         :disabled="
-                            action.disabled?.(messageActionContext())
+                            action.disabled?.(messageActionContext()) || pluginActionButtonProps.attrs.disabled
                         "
                         @click="() => runExtraAction(action)"
-                    />
-                </UFieldGroup>
+                    >
+                        <span v-if="action.icon && actionIconClasses?.has(action.icon)" :class="[actionIconClasses.get(action.icon), pluginActionButtonProps.iconClass]" aria-hidden="true" />
+                        <UIcon v-else-if="action.icon" :name="action.icon" :class="pluginActionButtonProps.iconClass" aria-hidden="true" />
+                    </button>
+                </div>
                 <UTooltip
-                    v-if="usageLabel"
+                    v-if="usageLabel && usageActivated"
                     v-model:open="usageOpen"
-                    :delay-duration="300"
+                    :delay-duration="USAGE_HOVER_DELAY"
                     :disable-closing-trigger="true"
-                    :teleport="true"
+                    portal
                     :ui="{ content: USAGE_TOOLTIP_CONTENT }"
                 >
                     <span
+                        ref="usageTrigger"
                         class="cm-usage"
                         role="note"
+                        tabindex="0"
                         data-testid="message-usage"
                         :aria-label="usageLabel.description"
                         @pointerdown="onUsagePointerDown"
+                        @pointercancel="usageOpenAtTouch = undefined"
+                        @pointerleave="cancelUsageHover"
                         @click="onUsageClick"
+                        @keydown.enter.space.prevent="toggleUsage"
                     >
+                        <span
+                            v-if="actionIconClasses?.has(usageIcon)"
+                            :class="actionIconClasses.get(usageIcon)"
+                            class="cm-usage-icon"
+                            aria-hidden="true"
+                        />
                         <UIcon
+                            v-else
                             :name="usageIcon"
                             class="cm-usage-icon"
                             aria-hidden="true"
@@ -563,26 +586,53 @@
                         </div>
                     </template>
                 </UTooltip>
-                <div v-if="props.message.answerVersions" class="cm-answer-versions" role="group" aria-label="Answer versions">
-                    <UButton
-                        v-bind="pluginActionButtonProps"
-                        class="cm-version-arrow"
-                        :icon="previousIcon"
-                        aria-label="Previous answer version"
-                        :disabled="props.revisionDisabled || !props.message.answerVersions.previousId"
-                        @click="selectAnswerVersion(props.message.answerVersions.previousId)"
+                <span
+                    v-else-if="usageLabel"
+                    class="cm-usage"
+                    role="note"
+                    tabindex="0"
+                    data-testid="message-usage"
+                    :aria-label="usageLabel.description"
+                    @pointerenter="onUsagePointerEnter"
+                    @pointerleave="cancelUsageHover"
+                    @focusin="onUsageFocus"
+                    @pointerdown="onUsagePointerDown"
+                    @pointercancel="usageOpenAtTouch = undefined"
+                    @click="onUsageClick"
+                    @keydown.enter.space.prevent="toggleUsage"
+                >
+                    <span
+                        v-if="actionIconClasses?.has(usageIcon)"
+                        :class="actionIconClasses.get(usageIcon)"
+                        class="cm-usage-icon"
+                        aria-hidden="true"
                     />
+                    <UIcon v-else :name="usageIcon" class="cm-usage-icon" aria-hidden="true" />{{ usageLabel.text }}</span
+                >
+                <div v-if="props.message.answerVersions" :ref="bindAnswerVersions" class="cm-answer-versions" role="group" aria-label="Answer versions">
+                    <button
+                        v-bind="versionButtonProps.attrs"
+                        class="cm-version-arrow"
+                        aria-label="Previous answer version"
+                        :disabled="props.revisionDisabled || !props.message.answerVersions.previousId || versionButtonProps.attrs.disabled"
+                        @click="selectAnswerVersion(props.message.answerVersions.previousId)"
+                    >
+                        <span v-if="actionIconClasses?.has(previousIcon)" :class="[actionIconClasses.get(previousIcon), versionButtonProps.iconClass]" aria-hidden="true" />
+                        <UIcon v-else :name="previousIcon" :class="versionButtonProps.iconClass" aria-hidden="true" />
+                    </button>
                     <span class="cm-version-count" aria-live="polite">
                         {{ props.message.answerVersions.position }} / {{ props.message.answerVersions.total }}
                     </span>
-                    <UButton
-                        v-bind="pluginActionButtonProps"
+                    <button
+                        v-bind="versionButtonProps.attrs"
                         class="cm-version-arrow"
-                        :icon="nextIcon"
                         aria-label="Next answer version"
-                        :disabled="props.revisionDisabled || !props.message.answerVersions.nextId"
+                        :disabled="props.revisionDisabled || !props.message.answerVersions.nextId || versionButtonProps.attrs.disabled"
                         @click="selectAnswerVersion(props.message.answerVersions.nextId)"
-                    />
+                    >
+                        <span v-if="actionIconClasses?.has(nextIcon)" :class="[actionIconClasses.get(nextIcon), versionButtonProps.iconClass]" aria-hidden="true" />
+                        <UIcon v-else :name="nextIcon" :class="versionButtonProps.iconClass" aria-hidden="true" />
+                    </button>
                 </div>
             </div>
         </template>
@@ -603,51 +653,120 @@
     </div>
 </template>
 
-<script setup lang="ts">
-import { policyString } from '~~/shared/config/operator-policy';
+<script lang="ts">
+import { prefetchMarkdownAndCode, StreamMarkdown, streamMarkdownComponents } from '~/utils/stream-markdown';
+import { processAssistantMarkdown } from '~/composables/chat/useMessageMarkdown';
 import { assistantMessageParts } from '~/utils/chat/assistant-message-parts';
 import { toolCallForDisplay } from '~/utils/chat/tool-routing';
 import { resolveToolCard } from '~/composables/chat/tool-cards';
+import type { ToolCallInfo, UiChatMessage } from '~/utils/chat/uiMessages';
+import ChatMessageImage from './ChatMessageImage.vue';
+
+const ALLOWED_IMAGE_PREFIXES = ['data:image/', 'blob:'];
+const CHAT_MARKDOWN_COMPONENTS = { ...streamMarkdownComponents, img: ChatMessageImage };
+const CHAT_MARKDOWN_PREFETCH_OPTIONS = {
+    allowedImagePrefixes: ALLOWED_IMAGE_PREFIXES,
+    components: CHAT_MARKDOWN_COMPONENTS,
+    codeBlockShowLineNumbers: true,
+    codeBlockSelectable: true,
+};
+const EMPTY_ARRAY = [] as const;
+
+function endedToolCall(call: ToolCallInfo): ToolCallInfo {
+    if (call.status !== 'loading' && call.status !== 'pending') return call;
+    return { ...call, status: 'error', error: call.error ?? 'The response ended before this tool finished.' };
+}
+
+function orderedParts(message: UiChatMessage, calls: ToolCallInfo[] | undefined) {
+    if (message.role !== 'assistant') return EMPTY_ARRAY;
+    if (Array.isArray(message.parts) && message.parts.length) return message.parts;
+    if (!calls?.length) return EMPTY_ARRAY;
+
+    // Internal discovery and deferred cards must not split the reply's Markdown.
+    const inlineCalls = calls.filter(raw => {
+        const call = toolCallForDisplay(raw);
+        if (!call) return false;
+        const binding = resolveToolCard(call.name);
+        return binding?.placement !== 'end' ||
+            (binding.renderWhile !== 'always' && call.status !== 'complete');
+    });
+    return assistantMessageParts(message.text, inlineCalls, message.pending);
+}
+
+export async function prefetchChatMessageMarkdown(message: UiChatMessage, shikiTheme: string) {
+    const prefetch = (text: string) => prefetchMarkdownAndCode(
+        processAssistantMarkdown(text), shikiTheme, CHAT_MARKDOWN_PREFETCH_OPTIONS,
+    );
+    const calls = message.error ? message.toolCalls?.map(endedToolCall) : message.toolCalls;
+    const parts = orderedParts(message, calls);
+    if (parts.length) {
+        for (const part of parts) {
+            if (part.type === 'text' && part.text) await prefetch(part.text);
+        }
+    } else if (message.text) {
+        await prefetch(message.text);
+    }
+}
+
+async function copyToClipboard(text: string): Promise<void> {
+    try {
+        if (navigator.clipboard?.writeText) {
+            await navigator.clipboard.writeText(text);
+            return;
+        }
+    } catch {
+        // WebViews and insecure contexts may require the selection-based API.
+    }
+    const focused = document.activeElement;
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.readOnly = true;
+    textarea.style.cssText = 'position:fixed;inset:0;opacity:0;pointer-events:none;';
+    document.body.append(textarea);
+    try {
+        textarea.focus({ preventScroll: true });
+        textarea.select();
+        if (!document.execCommand('copy')) throw new Error('Clipboard unavailable');
+    } finally {
+        textarea.remove();
+        if (focused instanceof HTMLElement) focused.focus({ preventScroll: true });
+    }
+}
+</script>
+
+<script setup lang="ts">
+import { policyString } from '~~/shared/config/operator-policy';
 import ChatToolBlock from './tool-cards/ChatToolBlock.vue';
 import ChatToolCardsEnd from './tool-cards/ChatToolCardsEnd.vue';
 import ThreadChildLinks from './ThreadChildLinks.vue';
 import {
     computed,
+    getCurrentScope,
+    inject,
     ref,
+    shallowRef,
+    toRef,
     watch,
     nextTick,
-    onMounted,
     onBeforeUnmount,
-    type ComponentPublicInstance,
 } from 'vue';
 import LoadingGenerating from './LoadingGenerating.vue';
 import { disclosureMotionDuration, makeLeavingInert } from '~/utils/motion';
 import MessageAttachmentsGallery from './MessageAttachmentsGallery.vue';
-import { shallowRef } from 'vue';
 import { useToast } from '#imports';
 import { presentError } from '~~/shared/errors';
+import { forkThread } from '~/db/branching';
 import { getWorkspaceGeneration } from '~/db/client';
-import type {
-    ToolCallInfo,
-    UiChatMessage,
-    UiChatMessagePart,
-} from '~/utils/chat/uiMessages';
+import type { UiChatMessagePart } from '~/utils/chat/uiMessages';
 import type { ChatMessageAction } from '~/composables/chat/useMessageActions';
-import { StreamMarkdown, streamMarkdownComponents } from '~/utils/stream-markdown';
-import ChatMessageImage from './ChatMessageImage.vue';
 import ReasoningAccordion from './ReasoningAccordion.vue';
-import { useRafFn, useClipboard } from '@vueuse/core';
-import { useChatMessageSharedTheme } from '~/composables/chat/useChatMessageSharedTheme';
+import { chatMessageViewKey, useChatMessageSharedTheme } from '~/composables/chat/useChatMessageSharedTheme';
 import { useChatProjectOwner } from '~/composables/projects/useChatProjectOwner';
 import { useChatBranchAnchors } from '~/composables/projects/useChatBranchAnchors';
 import { useMessageThumbnails } from '~/composables/chat/useMessageThumbnails';
-import {
-    processAssistantMarkdown,
-    useMessageMarkdown,
-} from '~/composables/chat/useMessageMarkdown';
+import { useMessageMarkdown } from '~/composables/chat/useMessageMarkdown';
 import { useMessageEditing } from '~/composables/chat/useMessageEditing';
 import ProjectMessageContext from '~/components/projects/ProjectMessageContext.vue';
-import { useMessageActions } from '~/composables/chat/useMessageActions';
 import { resolveMessageRenderer } from '~/composables/chat/message-renderers';
 import { readAiCompletionNotice } from '~~/shared/ai/events';
 import { buildUsageLabel } from '~/utils/chat/usage-label';
@@ -669,10 +788,13 @@ const props = withDefaults(
     }>(),
     { interactive: true },
 );
-const toast = useToast();
+const rowScope = getCurrentScope()!;
+const messageView = inject(chatMessageViewKey, undefined);
+const actionIconClasses = messageView?.actionIconClasses;
+const toast = messageView?.toast ?? useToast();
 const completionNotice = computed(() => readAiCompletionNotice(props.message.error));
 const responseNotice = computed(() => {
-    if (props.message.role !== 'assistant' || props.message.pending) return null;
+    if (!props.message.error || props.message.pending || props.message.role !== 'assistant') return null;
     switch (completionNotice.value) {
         case 'output_limit': return 'Output limit reached.';
         case 'provider_refused': return 'The provider refused or filtered this response.';
@@ -683,26 +805,31 @@ const responseNotice = computed(() => {
 });
 const animatingVersion = ref(false);
 let versionTimer: ReturnType<typeof setTimeout> | undefined;
-watch(() => props.message.answerVersions?.versionId, (next, previous) => {
-    if (!next || !previous || next === previous) return;
-    const duration = disclosureMotionDuration();
-    if (!duration) return;
-    clearTimeout(versionTimer);
-    animatingVersion.value = true;
-    versionTimer = setTimeout(() => { animatingVersion.value = false; }, duration + 34);
-});
-onBeforeUnmount(() => clearTimeout(versionTimer));
+let observingVersions = false;
+function bindAnswerVersions(element: unknown) {
+    if (!element || observingVersions) return;
+    observingVersions = true;
+    rowScope.run(() => watch(() => props.message.answerVersions?.versionId, (next, previous) => {
+        if (!next || !previous) return;
+        const duration = disclosureMotionDuration();
+        if (!duration) return;
+        clearTimeout(versionTimer);
+        animatingVersion.value = true;
+        versionTimer = setTimeout(() => { animatingVersion.value = false; }, duration + 34);
+    }));
+}
 
-const responseError = computed(() => props.message.role === 'assistant' && !props.message.pending &&
-    props.message.error && !responseNotice.value
+const responseError = computed(() => props.message.error && !props.message.pending &&
+    props.message.role === 'assistant' && !responseNotice.value
     ? presentError(props.message.errorEnvelope ?? props.message.error, { code: 'ERR_STREAM_FAILURE' }).message : null);
 const projectMessageContext = ref<InstanceType<typeof ProjectMessageContext>>();
 const customMessageRenderer = computed(
     () => resolveMessageRenderer(props.message)?.component ?? null
 );
 const workflowFallbackError = computed(() =>
-    Object.values(props.message.workflowState?.nodeStates ?? {})
-        .find((node) => node.status === 'error' && node.error)?.error ?? null
+    props.message.workflowState?.nodeStates
+        ? Object.values(props.message.workflowState.nodeStates).find((node) => node.status === 'error' && node.error)?.error ?? null
+        : null
 );
 const emit = defineEmits<{
     (e: 'retry', id: string): void;
@@ -720,7 +847,7 @@ const emit = defineEmits<{
 
 const chatProjectId = useChatProjectOwner(() => props.threadId);
 const canRememberProjectMemory = computed(
-    () => Boolean(chatProjectId.value && props.message.id && props.message.text && !props.message.pending)
+    () => Boolean(!props.message.pending && props.message.id && props.message.text && chatProjectId.value)
 );
 const branchAnchors = useChatBranchAnchors();
 const showThreadChildLinks = computed(() => {
@@ -728,12 +855,8 @@ const showThreadChildLinks = computed(() => {
     if (!branchAnchors) return true;
     if (branchAnchors.threadId() !== props.threadId) return false;
     const anchors = branchAnchors.anchors.value;
-    return (
-        anchors === null ||
-        [props.message.id, ...(props.message.toolResultMessageIds ?? [])].some((id) =>
-            anchors.has(id)
-        )
-    );
+    return anchors === null || anchors.has(props.message.id) ||
+        props.message.toolResultMessageIds?.some((id) => anchors.has(id));
 });
 
 const {
@@ -749,10 +872,13 @@ const {
     branchButtonProps,
     editButtonProps,
     pluginActionButtonProps,
+    versionButtonProps,
     saveEditButtonProps,
     cancelEditButtonProps,
     userContainerOverrides,
     assistantContainerOverrides,
+    userActions,
+    assistantActions,
 } = useChatMessageSharedTheme();
 
 const copied = ref(false);
@@ -774,10 +900,11 @@ const roleVariant = computed<'user' | 'assistant'>(() =>
 
 const showContinueButton = computed(
     () =>
-        props.message.role === 'assistant' &&
+        Boolean(props.message.error) &&
         !props.message.pending &&
-        Boolean(props.message.text?.trim()) &&
-        (completionNotice.value ? completionNotice.value === 'output_limit' : Boolean(props.message.error))
+        props.message.role === 'assistant' &&
+        (!completionNotice.value || completionNotice.value === 'output_limit') &&
+        hasContent.value
 );
 
 // The usage tooltip is a themed card (surface, border, elevation) rather than the
@@ -788,19 +915,52 @@ const USAGE_TOOLTIP_CONTENT =
 
 // Tooltips never open for touch, so a tap toggles the usage card instead. The
 // state is read at pointerdown: a tap outside the open card dismisses it first.
+const usageActivated = ref(false);
 const usageOpen = ref(false);
+const usageTrigger = shallowRef<HTMLElement | null>(null);
+const USAGE_HOVER_DELAY = 300;
+let usageHoverTimer: ReturnType<typeof setTimeout> | undefined;
 let usageOpenAtTouch: boolean | undefined;
+function onUsagePointerEnter(event: PointerEvent) {
+    if (event.pointerType !== 'mouse') return;
+    usageActivated.value = true;
+    // The first pointer move can happen before Reka attaches its listeners.
+    usageHoverTimer = setTimeout(() => {
+        if (usageTrigger.value?.matches(':hover')) usageOpen.value = true;
+    }, USAGE_HOVER_DELAY);
+}
+async function onUsageFocus(event: FocusEvent) {
+    if (usageActivated.value || usageOpenAtTouch !== undefined ||
+        !(event.target as HTMLElement | null)?.matches?.(':focus-visible')) return;
+    usageActivated.value = true;
+    await nextTick();
+    usageTrigger.value?.focus({ preventScroll: true });
+    usageOpen.value = true;
+}
 function onUsagePointerDown(event: PointerEvent) {
+    cancelUsageHover();
     usageOpenAtTouch = event.pointerType === 'mouse' ? undefined : usageOpen.value;
 }
-function onUsageClick() {
-    if (usageOpenAtTouch !== undefined) usageOpen.value = !usageOpenAtTouch;
+function cancelUsageHover() {
+    clearTimeout(usageHoverTimer);
+}
+function toggleUsage() {
+    usageActivated.value = true;
+    usageOpen.value = !usageOpen.value;
+}
+function onUsageClick(event: MouseEvent) {
+    if (usageOpenAtTouch !== undefined) {
+        usageActivated.value = true;
+        usageOpen.value = !usageOpenAtTouch;
+    } else if (event.detail === 0) {
+        toggleUsage();
+    }
     usageOpenAtTouch = undefined;
 }
 
 // Per-reply tokens and cost; themes opt in by displaying `.cm-usage`.
 const usageLabel = computed(() =>
-    props.message.role === 'assistant' && !props.message.pending
+    props.message.usage && !props.message.pending && props.message.role === 'assistant'
         ? buildUsageLabel(props.message.usage)
         : undefined
 );
@@ -826,29 +986,17 @@ function toggleUserMessage() {
     isUserMessageCollapsed.value = !isUserMessageCollapsed.value;
 }
 
-const outerClass = computed(() => ({
-    'bg-primary text-white dark:text-white/95 retro-message-user px-4 w-fit max-w-full self-end ml-auto pb-5 min-w-0':
-        props.message.role === 'user',
-    'bg-white/5 chat-assistant-surface retro-message-assistant w-full min-w-0':
-        props.message.role === 'assistant',
-}));
-
-const innerClass = computed(() => ({
-    // Added Tailwind Typography per-element utilities for tables (no custom CSS)
-    'prose max-w-none dark:text-white/95 dark:prose-headings:text-white/95! w-full leading-[1.5] prose-p:leading-normal prose-li:leading-normal prose-li:my-1 prose-ol:pl-5 prose-ul:pl-5 prose-headings:leading-tight prose-strong:font-semibold prose-h1:text-[28px] prose-pre:bg-[var(--md-surface-container)]/80 prose-pre:border-[length:var(--md-border-width-subtle,var(--md-border-width))] prose-pre:border-[color:var(--md-border-color)] prose-pre:text-[var(--md-on-surface)] prose-code:text-[var(--md-on-surface)] prose-code:font-[inherit] prose-pre:font-[inherit] prose-h2:text-[24px] prose-h3:text-[20px] p-1 sm:px-5 sm:pb-5 sm:pt-2':
-        props.message.role === 'assistant',
-}));
+const assistantContentClass = 'prose max-w-none dark:text-white/95 dark:prose-headings:text-white/95! w-full leading-[1.5] prose-p:leading-normal prose-li:leading-normal prose-li:my-1 prose-ol:pl-5 prose-ul:pl-5 prose-headings:leading-tight prose-strong:font-semibold prose-h1:text-[28px] prose-pre:bg-[var(--md-surface-container)]/80 prose-pre:border-[length:var(--md-border-width-subtle,var(--md-border-width))] prose-pre:border-[color:var(--md-border-color)] prose-pre:text-[var(--md-on-surface)] prose-code:text-[var(--md-on-surface)] prose-code:font-[inherit] prose-pre:font-[inherit] prose-h2:text-[24px] prose-h3:text-[20px] p-1 sm:px-5 sm:pb-5 sm:pt-2';
 
 // Detect if assistant message currently has any textual content yet
 const hasContent = computed(() => (props.message.text || '').trim().length > 0);
 const terminalToolIndicators = computed(() => props.message.role === 'assistant' &&
     !props.message.pending && !!props.message.error);
 function presentToolCall(call: ToolCallInfo): ToolCallInfo {
-    if (!terminalToolIndicators.value || (call.status !== 'loading' && call.status !== 'pending')) return call;
-    return { ...call, status: 'error', error: call.error ?? 'The response ended before this tool finished.' };
+    return terminalToolIndicators.value ? endedToolCall(call) : call;
 }
 const messageToolCalls = computed(() => terminalToolIndicators.value
-    ? props.message.toolCalls?.map(presentToolCall)
+    ? props.message.toolCalls?.map(endedToolCall)
     : props.message.toolCalls);
 const toolCardMessage = computed<ToolCardMessage>((previous) => {
     const { id, sourceThreadId, toolCards } = props.message;
@@ -860,21 +1008,7 @@ const toolCardMessage = computed<ToolCardMessage>((previous) => {
         return previous;
     return { id, sourceThreadId, toolCards };
 });
-const inlineTimelineCalls = computed(() => (messageToolCalls.value ?? []).filter(raw => {
-    // Internal discovery calls and explicitly deferred plugin cards do
-    // not split the surrounding reply's Markdown into invisible blocks.
-    const call = toolCallForDisplay(raw);
-    if (!call) return false;
-    const binding = resolveToolCard(call.name);
-    return binding?.placement !== 'end' ||
-        (binding.renderWhile !== 'always' && call.status !== 'complete');
-}));
-const orderedAssistantParts = computed(() => {
-    const message = props.message;
-    if (message.role !== 'assistant') return [];
-    return Array.isArray(message.parts) && message.parts.length ? message.parts
-        : assistantMessageParts(message.text, inlineTimelineCalls.value, message.pending);
-});
+const orderedAssistantParts = computed(() => orderedParts(props.message, messageToolCalls.value));
 type OrderedAssistantBlock =
     | Extract<UiChatMessagePart, { type: 'text' }>
     | {
@@ -915,7 +1049,7 @@ const lastOrderedTextPartId = computed(
             .find((part) => part.type === 'text')?.id
 );
 
-const messageThumbRef = computed(() => props.message);
+const messageRef = toRef(() => props.message);
 const {
     hashList,
     thumbnails,
@@ -927,34 +1061,13 @@ const {
     getImageName,
     expanded,
     toggleExpanded,
-} = useMessageThumbnails(messageThumbRef);
+} = useMessageThumbnails(messageRef);
 
 const { assistantMarkdown, processedAssistantMarkdown, currentShikiTheme } =
-    useMessageMarkdown(computed(() => props.message));
-// Debug watchers removed (can reintroduce with import.meta.dev guards if needed)
-// Patch ensureThumb with logs if not already
-// NOTE: ensureThumb already defined above; add debug via wrapper pattern not reassignment.
-// (Could also inline logs inside original definition; keeping wrapper commented for reference.)
-// console.debug('[ChatMessage] debug hook installed for ensureThumb');
+    useMessageMarkdown(messageRef);
 
-// Editing (extracted)
-// Wrap message in a shallowRef so if parent swaps the object (stream tail -> finalized),
-// editing composable always sees latest.
-const messageRef = shallowRef<MessageWithUiState>(props.message);
-watch(
-    () => props.message,
-    (m) => {
-        messageRef.value = m;
-    }
-);
-const {
-    editing,
-    draft,
-    saving,
-    beginEdit,
-    cancelEdit,
-    saveEdit: internalSaveEdit,
-} = useMessageEditing(messageRef);
+const editor = shallowRef<ReturnType<typeof useMessageEditing>>();
+const editing = computed(() => editor.value?.editing.value ?? false);
 // Ensure focus cursor moves to end when entering edit mode (including for tail assistant post-stream)
 const editorRoot = ref<HTMLElement | null>(null);
 const IS_IOS =
@@ -964,6 +1077,7 @@ function focusEditorAtEnd() {
     let tries = 0;
     const maxTries = 25; // allow up to ~1.5s (25 * 60ms) for lazy editor mount on iOS
     const attempt = () => {
+        if (!rowScope.active || !editing.value) return;
         const rootEl = editorRoot.value;
         const textarea = rootEl?.querySelector('textarea') || null;
         if (textarea) {
@@ -987,36 +1101,31 @@ function focusEditorAtEnd() {
     };
     attempt();
 }
-watch(
-    () => editing.value,
-    (v) => {
-        if (v) {
-            // nextTick not strictly needed due to retry loop, but helps initial timing
-            nextTick(() => focusEditorAtEnd());
-        }
-    }
-);
 // Wrap begin/cancel/save to emit lifecycle events for container scroll suppression
 function wrappedBeginEdit() {
     const id = props.message.id;
-    beginEdit();
-    if (editing.value && id) emit('begin-edit', id);
+    const instance = editor.value ??= rowScope.run(() => useMessageEditing(messageRef))!;
+    instance.beginEdit();
+    if (!instance.editing.value) return;
+    if (id) emit('begin-edit', id);
+    void nextTick(focusEditorAtEnd);
 }
-const editButton = ref<ComponentPublicInstance | null>(null);
+const editButton = ref<HTMLButtonElement | null>(null);
 
 async function wrappedCancelEdit() {
     const id = props.message.id;
-    cancelEdit();
+    editor.value?.cancelEdit();
     if (id) emit('cancel-edit', id);
     await nextTick();
-    const button = editButton.value?.$el;
-    if (button instanceof HTMLButtonElement) button.focus();
+    editButton.value?.focus();
 }
 async function saveEdit() {
+    const instance = editor.value;
+    if (!instance) return;
     const id = props.message.id;
-    let outcome: Awaited<ReturnType<typeof internalSaveEdit>>;
+    let outcome: Awaited<ReturnType<typeof instance.saveEdit>>;
     try {
-        outcome = await internalSaveEdit();
+        outcome = await instance.saveEdit();
     } catch (error) {
         // Stay in edit mode so the draft isn't lost; tell the user why.
         toast.add({
@@ -1029,7 +1138,7 @@ async function saveEdit() {
     }
     if (!id || props.message.id !== id || outcome === 'ignored') return;
     // Only a persisted change counts as an edit; empty and unchanged drafts just leave edit mode.
-    if (outcome === 'saved') emit('edited', { id, content: draft.value });
+    if (outcome === 'saved') emit('edited', { id, content: instance.draft.value });
     if (outcome === 'cancelled') emit('cancel-edit', id);
     else emit('save-edit', id);
 }
@@ -1038,10 +1147,10 @@ async function saveEdit() {
 
 // Inline image hydration: replace placeholder <img> src once ready
 const contentEl = ref<HTMLElement | null>(null);
-async function hydrateInlineImages() {
-    // Only hydrate assistant messages (users have inline images stripped).
-    if (props.message.role !== 'assistant') return;
-    await nextTick();
+const needsInlineHydration = computed(() => props.message.role === 'assistant' &&
+    (props.message.text?.includes('file-hash:') || hashList.value.length > 0));
+function hydrateInlineImages() {
+    if (!needsInlineHydration.value) return;
     const root = contentEl.value;
     if (!root) return;
 
@@ -1111,37 +1220,38 @@ const thumbnailSignature = computed(() =>
         .join('|')
 );
 
-// Consolidated hydration + thumbnail readiness effect with throttling
-const rafHydrate = useRafFn(
-    async () => {
-        // run once per frame, then pause until explicitly resumed
-        rafHydrate.pause();
-        await hydrateInlineImages();
-    },
-    { immediate: false }
-);
-
 // Throttle hydration checks to avoid excessive re-renders during streaming
 let lastHydrateCheck = 0;
 const HYDRATE_THROTTLE_MS = 200; // Only check every 200ms during streaming
 let hydrateTimer: ReturnType<typeof setTimeout> | undefined;
+let hydrateFrame: number | undefined;
 function resumeInlineHydration() {
     clearTimeout(hydrateTimer);
     hydrateTimer = undefined;
+    if (!needsInlineHydration.value || hydrateFrame !== undefined || typeof requestAnimationFrame !== 'function') return;
     lastHydrateCheck = Date.now();
-    rafHydrate.resume();
+    hydrateFrame = requestAnimationFrame(() => {
+        hydrateFrame = undefined;
+        hydrateInlineImages();
+    });
 }
-onBeforeUnmount(() => { clearTimeout(hydrateTimer); clearTimeout(copiedTimer); });
+onBeforeUnmount(() => {
+    if (hydrateFrame !== undefined) cancelAnimationFrame(hydrateFrame);
+    clearTimeout(hydrateTimer);
+    clearTimeout(copiedTimer);
+    clearTimeout(versionTimer);
+    cancelUsageHover();
+});
 
 watch(
     [
-        assistantMarkdown,
-        () => props.message.role,
-        () => props.message.pending,
-        thumbnailSignature,
+        () => needsInlineHydration.value ? assistantMarkdown.value : undefined,
+        () => needsInlineHydration.value ? props.message.pending : undefined,
+        () => needsInlineHydration.value ? thumbnailSignature.value : undefined,
+        contentEl,
     ],
     () => {
-        if (props.message.role !== 'assistant') return;
+        if (!needsInlineHydration.value || !contentEl.value) return;
 
         const now = Date.now();
         const isPending = props.message.pending === true;
@@ -1154,14 +1264,8 @@ watch(
         }
         resumeInlineHydration();
     },
-    { immediate: true }
+    { flush: 'post' }
 );
-
-onMounted(() => {
-    rafHydrate.resume();
-});
-
-const { copy: copyToClipboard } = useClipboard({ legacy: true });
 
 function copyMessage() {
     copyToClipboard(props.message.text || '')
@@ -1198,8 +1302,6 @@ function onContinue() {
     if (!id) return;
     emit('continue', id);
 }
-
-import { forkThread } from '~/db/branching';
 
 // Branch popover state
 const branchMode = ref<'reference' | 'copy'>(policyString('workspaceDefaults.composer.branchMode', 'copy') === 'reference' ? 'reference' : 'copy');
@@ -1243,15 +1345,13 @@ async function onBranch() {
     }
 }
 
-// Extensible message actions (plugin registered)
-// Narrow to expected role subset (exclude potential 'system' etc.)
-const actionRole: 'user' | 'assistant' =
-    props.message.role === 'assistant' ? 'assistant' : 'user';
-const registeredActions = useMessageActions({
-    role: actionRole,
-});
 const messageActionContext = () => ({ message: props.message, threadId: props.threadId, compaction: props.compactionAction });
-const extraActions = computed(() => registeredActions.value.filter((action) => !action.visible || action.visible(messageActionContext())));
+const extraActions = computed(() => {
+    const actions = props.message.role === 'assistant' ? assistantActions.value : userActions.value;
+    if (!actions.length) return actions;
+    const context = messageActionContext();
+    return actions.filter((action) => !action.visible || action.visible(context));
+});
 
 async function runExtraAction(action: ChatMessageAction) {
     try {
@@ -1272,8 +1372,6 @@ async function runExtraAction(action: ChatMessageAction) {
         console.error('Message action error', action.id, e);
     }
 }
-
-const chatMarkdownComponents = { ...streamMarkdownComponents, img: ChatMessageImage };
 
 // Classes applied to <StreamMarkdown> (joined string for TS friendliness)
 const streamMdClasses = [

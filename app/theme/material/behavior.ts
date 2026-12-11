@@ -24,8 +24,8 @@ export const RIPPLE_TARGETS = [
 ].join(', ');
 
 /** Reads a duration token (`225ms`, `0.3s`) from the root, so timers follow styles.css. */
-function durationToken(root: HTMLElement, name: string, fallbackMs: number): number {
-    const value = getComputedStyle(root).getPropertyValue(name).trim();
+function durationToken(style: CSSStyleDeclaration, name: string, fallbackMs: number): number {
+    const value = style.getPropertyValue(name).trim();
     const match = /^(\d*\.?\d+)(ms|s)$/.exec(value);
     if (!match) return fallbackMs;
     return Number(match[1]) * (match[2] === 's' ? 1000 : 1);
@@ -33,10 +33,15 @@ function durationToken(root: HTMLElement, name: string, fallbackMs: number): num
 
 export default defineThemeBehavior({
     setup({ root, signal, onCleanup, prefersReducedMotion }) {
-        const pending = new Map<HTMLElement, number>();
+        const style = getComputedStyle(root);
+        const minPress = durationToken(style, '--md-sys-motion-duration-short4', 200);
+        const releaseFade = durationToken(style, '--md-sys-motion-duration-medium2', 300);
+        const pending = new Map<HTMLElement, number | undefined>();
+        const activePresses = new Set<HTMLElement>();
 
         const clearOrigin = (element: HTMLElement) => {
             element.removeAttribute('data-m3-pressed');
+            element.removeAttribute('data-m3-rippling');
             element.style.removeProperty('--m3-ripple-x');
             element.style.removeProperty('--m3-ripple-y');
         };
@@ -44,8 +49,6 @@ export default defineThemeBehavior({
         const release = (element: HTMLElement, pressedAt: number) => {
             // md.sys.motion.duration.short4 is the shortest press the ripple
             // shows for; medium2 is the release fade, after which the origin resets.
-            const minPress = durationToken(root, '--md-sys-motion-duration-short4', 200);
-            const releaseFade = durationToken(root, '--md-sys-motion-duration-medium2', 300);
             const hold = Math.max(0, minPress - (performance.now() - pressedAt));
             window.clearTimeout(pending.get(element));
             pending.set(
@@ -56,7 +59,7 @@ export default defineThemeBehavior({
                         element,
                         window.setTimeout(() => {
                             pending.delete(element);
-                            if (!element.hasAttribute('data-m3-pressed')) clearOrigin(element);
+                            clearOrigin(element);
                         }, releaseFade)
                     );
                 }, hold)
@@ -72,19 +75,28 @@ export default defineThemeBehavior({
                 if (target.matches(':disabled, [aria-disabled="true"]')) return;
 
                 const rect = target.getBoundingClientRect();
+                const wasPressed = target.hasAttribute('data-m3-pressed');
                 window.clearTimeout(pending.get(target));
-                pending.delete(target);
+                pending.set(target, undefined);
+                activePresses.add(target);
                 target.style.setProperty('--m3-ripple-x', `${event.clientX - rect.left}px`);
                 target.style.setProperty('--m3-ripple-y', `${event.clientY - rect.top}px`);
-                // Restart the expansion even if the previous press is still fading.
-                target.removeAttribute('data-m3-pressed');
-                void target.offsetWidth;
-                target.setAttribute('data-m3-pressed', '');
+                target.setAttribute('data-m3-rippling', '');
+                if (wasPressed) {
+                    target.removeAttribute('data-m3-pressed');
+                    requestAnimationFrame(() => {
+                        if (activePresses.has(target)) target.setAttribute('data-m3-pressed', '');
+                    });
+                } else {
+                    target.setAttribute('data-m3-pressed', '');
+                }
 
                 const pressedAt = performance.now();
-                const end = () => {
+                const end = (endEvent: PointerEvent) => {
+                    if (endEvent.pointerId !== event.pointerId) return;
                     window.removeEventListener('pointerup', end);
                     window.removeEventListener('pointercancel', end);
+                    activePresses.delete(target);
                     release(target, pressedAt);
                 };
                 window.addEventListener('pointerup', end, { signal });
@@ -99,9 +111,7 @@ export default defineThemeBehavior({
                 clearOrigin(element);
             }
             pending.clear();
-            for (const element of root.querySelectorAll<HTMLElement>('[data-m3-pressed]')) {
-                clearOrigin(element);
-            }
+            activePresses.clear();
         });
     },
 });

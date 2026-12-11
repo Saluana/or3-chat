@@ -39,18 +39,18 @@ export function useContextPreview(options: {
         revision: unknown[]; promptSelection: string | null | undefined; masterPrompt: string | undefined;
         createdAt: number; messages: CountableChatMessage[]; usage: unknown } | undefined;
     const unsubscribe = subscribeActiveWorkspaceDb(() => { historyBase = undefined; memo.clear(); workspaceRevision.value = getWorkspaceGeneration(); });
-    const stop = watch(() => [toValue(options.threadId), toValue(options.draftId), toValue(options.model), toValue(options.text),
+    const stop = watch(() => toValue(options.enabled) === false ? false : [toValue(options.threadId), toValue(options.draftId), toValue(options.model), toValue(options.text),
         toValue(options.extraText), toValue(options.attachments)?.map((file) => [file.kind, file.hash, file.meta?.width, file.meta?.height]), toValue(options.promptSelection),
         toValue(options.revision), toValue(options.reasoning), tools.listTools.value.map((tool) => [tool.definition, tool.enabled.value]),
-        preferences.settings.value, chatTools.preferences.value, workspaceRevision.value, toValue(options.enabled)], () => {
+        preferences.settings.value, chatTools.preferences.value, workspaceRevision.value], (inputs) => {
         if (import.meta.server) return;
         const token = ++sequence; controller?.abort(); if (timer) clearTimeout(timer);
-        if (toValue(options.enabled) === false) {
+        if (inputs === false) {
             state.value = { pending: false };
             return;
         }
         state.value = { ...state.value, pending: true };
-        timer = setTimeout(() => { timer = undefined; void refresh(token); }, 120);
+        timer = setTimeout(() => { timer = undefined; void refresh(token); }, 350);
     }, { immediate: true });
     async function refresh(token: number, bypassCache = false) {
         if (disposed || token !== sequence || toValue(options.enabled) === false) return;

@@ -102,7 +102,7 @@
                         </span>
                         <span class="workspace-tab-switcher-option-text">
                             <span class="workspace-tab-switcher-option-title">
-                                {{ workspaceTabTitle(tab, props.tabs) }}
+                                {{ tabTitlesById.get(tab.id) }}
                             </span>
                             <span class="workspace-tab-switcher-option-kind">
                                 {{ workspaceTabKindLabel(tab) }}
@@ -121,8 +121,8 @@
                         v-bind="closeRowButtonProps"
                         square
                         :icon="closeIcon"
-                        :aria-label="`Close ${workspaceTabTitle(tab, props.tabs)}`"
-                        :title="`Close ${workspaceTabTitle(tab, props.tabs)}`"
+                        :aria-label="`Close ${tabTitlesById.get(tab.id)}`"
+                        :title="`Close ${tabTitlesById.get(tab.id)}`"
                         @click.stop="emit('close', tab.id)"
                     />
                 </div>
@@ -174,7 +174,7 @@ import {
     workspaceTabKindLabel,
     workspaceTabOpenedLabel,
     workspaceTabStatusDescription,
-    workspaceTabTitle,
+    workspaceTabTitles,
     type WorkspaceTabSortId,
 } from '~/core/workspace-tabs/display';
 import { useIcon } from '~/composables/useIcon';
@@ -211,6 +211,7 @@ const query = ref('');
 const sortId = ref<WorkspaceTabSortId>('recent');
 const sortOptions = [...WORKSPACE_TAB_SORT_OPTIONS];
 
+const tabTitlesById = computed(() => workspaceTabTitles(props.tabs));
 const tabIcon = useWorkspaceTabIcon();
 const closeIcon = useIcon('shell.pane.close');
 const newTabIcon = useIcon('shell.tab.new');
@@ -381,7 +382,7 @@ const filteredTabs = computed(() => {
     if (!needle) return sortedTabs.value;
     return sortedTabs.value.filter((tab) => {
         const haystack = [
-            workspaceTabTitle(tab, props.tabs),
+            tabTitlesById.value.get(tab.id),
             workspaceTabKindLabel(tab),
             tab.resource.kind,
         ]
