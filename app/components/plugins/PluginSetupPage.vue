@@ -47,9 +47,12 @@ const props = defineProps<{
     readonly pluginId: string;
     /** Dashboard wrappers provide their own plugin heading. */
     readonly embedded?: boolean;
+    /** Configure the installed release inside the Shop before it is turned on. */
+    readonly shopSetup?: boolean;
 }>();
 const route = useRoute();
 const setupQuery = computed(() => {
+    if (props.shopSetup) return '?slot=current';
     const params = new URLSearchParams();
     if (typeof route.query.version === 'string') params.set('version', route.query.version);
     if (typeof route.query.acquisition === 'string') params.set('operationId', route.query.acquisition);
@@ -58,7 +61,7 @@ const setupQuery = computed(() => {
     const query = params.toString();
     return query ? `?${query}` : '';
 });
-const currentSlotQuery = computed(() => route.query.from === 'installed' && !route.query.acquisition
+const currentSlotQuery = computed(() => props.shopSetup || (route.query.from === 'installed' && !route.query.acquisition)
     ? '?slot=current' : '');
 
 const selectedContext = computed(() => {
@@ -113,7 +116,7 @@ function captureFieldErrors(payload: unknown): void {
 
 async function refreshConnections(): Promise<void> {
     try {
-        const result = await $fetch<{ connections: readonly unknown[] }>(
+        const result = await $fetch<{ connections: readonly unknown[] }, '/api/plugins/connections'>(
             '/api/plugins/connections'
         );
         storedConnections.value = result.connections.length;
@@ -128,7 +131,7 @@ async function saveSettings(
     saveState.value = 'saving';
     fieldErrors.value = {};
     try {
-        await $fetch(`/api/plugins/${encodeURIComponent(props.pluginId)}/setup-values${currentSlotQuery.value}`, {
+        await $fetch<void, `/api/plugins/${string}/setup-values${string}`>(`/api/plugins/${encodeURIComponent(props.pluginId)}/setup-values${currentSlotQuery.value}`, {
             method: 'POST',
             headers: mutationHeaders(),
             body: {
@@ -159,7 +162,7 @@ async function testConnection(connection: {
             status?: string;
             code?: string;
             message?: string;
-        }>('/api/plugins/connections/test', {
+        }, '/api/plugins/connections/test'>('/api/plugins/connections/test', {
             method: 'POST',
             headers: mutationHeaders(),
             body: {
@@ -190,7 +193,7 @@ async function connectConnection(input: {
 }): Promise<void> {
     busy.value = true;
     try {
-        await $fetch('/api/plugins/connections', {
+        await $fetch<void, '/api/plugins/connections'>('/api/plugins/connections', {
             method: 'POST',
             headers: mutationHeaders(),
             body: {
@@ -226,7 +229,7 @@ async function runFirstAction(): Promise<void> {
             status: string;
             handoff?: { label: string; contextKind: string };
             reason?: string;
-        }>(`/api/plugins/${encodeURIComponent(props.pluginId)}/first-action`, {
+        }, `/api/plugins/${string}/first-action`>(`/api/plugins/${encodeURIComponent(props.pluginId)}/first-action`, {
             method: 'POST',
             headers: mutationHeaders(),
             body: {
@@ -281,7 +284,9 @@ onMounted(() => {
             role="alert"
         >
             {{ error.statusCode === 409
-                ? 'This setup link is stale. Return to Marketplace and reopen Configure for the current release.'
+                ? (shopSetup
+                    ? 'This plugin was updated. Close and reopen setup to try again.'
+                    : 'This setup link is stale. Return to Marketplace and reopen Configure for the current release.')
                 : "This plugin's setup information is unavailable." }}
         </div>
 
@@ -290,7 +295,7 @@ onMounted(() => {
             :plugin-id="props.pluginId"
             :plan="data.plan"
             :status="data.status"
-            :first-action="firstAction!"
+            :first-action="shopSetup ? undefined : firstAction"
             :busy="busy"
             :durable-connections="data.durableConnections"
             :credentials-available="data.credentialsAvailable"
@@ -309,7 +314,7 @@ onMounted(() => {
         </p>
 
         <div
-            v-if="data && !opensWorkspaceApp && !data.firstAction.ready && data.firstAction.reasonCode === 'selection-required'"
+            v-if="!shopSetup && data && !opensWorkspaceApp && !data.firstAction.ready && data.firstAction.reasonCode === 'selection-required'"
             class="text-xs opacity-70"
             role="note"
         >

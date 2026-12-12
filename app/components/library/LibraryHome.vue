@@ -96,7 +96,7 @@ async function loadPurchases(): Promise<void> {
     }
     purchasesLoading.value = true;
     try {
-        const result = await $fetch<EntitlementsView>('/api/plugins/library/entitlements');
+        const result = await $fetch<EntitlementsView, '/api/plugins/library/entitlements'>('/api/plugins/library/entitlements');
         if (request !== purchasesGeneration) return;
         if (!result.linked || (accountId && result.accountId !== accountId)) {
             purchasesFailure.value = 'The Library link changed. Refresh the account link and try again.';
@@ -127,7 +127,7 @@ async function loadMorePurchases(): Promise<void> {
     pageLoading.value = true;
     pageFailure.value = null;
     try {
-        const result = await $fetch<EntitlementsView>('/api/plugins/library/entitlements', {
+        const result = await $fetch<EntitlementsView, '/api/plugins/library/entitlements'>('/api/plugins/library/entitlements', {
             query,
         });
         if (generation !== purchasesGeneration || identity !== purchaseIdentity.value) return;
@@ -189,7 +189,7 @@ async function requestInstall(release: PurchasedRelease): Promise<void> {
     const request = ++requestInstallGeneration;
     requestBusy.value = release.releaseId;
     try {
-        const result = await $fetch<{ request: { id: string } }>('/api/plugins/library/install-requests', {
+        const result = await $fetch<{ request: { id: string } }, '/api/plugins/library/install-requests'>('/api/plugins/library/install-requests', {
             method: 'POST',
             headers: { 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT, 'Content-Type': 'application/json' },
             body: { releaseId: release.releaseId, pluginId: release.pluginId, version: release.version },
@@ -210,7 +210,7 @@ async function loadAdminRequests(): Promise<void> {
     adminRequestsLoading.value = true;
     adminRequestsFailure.value = null;
     try {
-        const result = await $fetch<{ requests: readonly AdminInstallRequest[] }>('/api/admin/plugins/library-install-requests');
+        const result = await $fetch<{ requests: readonly AdminInstallRequest[] }, '/api/admin/plugins/library-install-requests'>('/api/admin/plugins/library-install-requests');
         if (request === adminRequestsGeneration && installer.canInstall.value) adminRequests.value = result.requests;
     } catch {
         if (request === adminRequestsGeneration && installer.canInstall.value) adminRequestsFailure.value = 'Install requests could not be loaded.';

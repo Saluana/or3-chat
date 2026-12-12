@@ -172,3 +172,7 @@ sessions, reopen the submission and start the action again.
 Use `bun run marketplace:submit -- --help` for all options and
 `bun run marketplace:submit -- logout` to revoke and remove the saved CLI login.
 See the [CLI reference](/documentation/plugins/plugin-sdk-cli) for packaging commands.
+
+## License and separate service costs
+
+For [OR3 Shop](/documentation/plugins/shop) review, include the license expression and exact LICENSE text in the release. A mandatory `LicenseRef-OR3-Free-To-Users-1.0` term requires a Free offer. With `MIT OR LicenseRef-OR3-Free-To-Users-1.0`, the admin may select MIT as the basis for a plan offer. With `MIT AND LicenseRef-OR3-Free-To-Users-1.0`, both terms apply. Disclose any separate service charges in the marketplace listing’s external cost note.

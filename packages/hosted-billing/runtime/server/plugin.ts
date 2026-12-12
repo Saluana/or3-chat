@@ -51,6 +51,15 @@ export default defineNitroPlugin(app => {
         };
     }, {
         requirePersonalAiCredentials: true,
+        personalPlan: userId => {
+            const account = store.findAccount(userId);
+            const status = account && store.describe(account);
+            return {
+                current: status?.allowed === true,
+                endsAt: status?.allowed ? status.accessExpiresAt ?? null : null,
+                entitlements: [...(status?.allowed ? ['hosted-access'] : []), ...(status?.state === 'active' ? ['paid'] : [])],
+            };
+        },
         deviceConnectors: (event, session) => {
             if (!session.user?.id || !session.workspace?.id ||
                 !can(session, 'workspace.write', { kind: 'workspace', id: session.workspace.id }).allowed ||

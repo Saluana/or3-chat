@@ -41,7 +41,7 @@ export class GatewayWorkspaceApi implements WorkspaceApi {
     id = 'gateway';
 
     async list(): Promise<WorkspaceSummary[]> {
-        const response = await $fetch<{ workspaces: WorkspaceSummary[] }>(
+        const response = await $fetch<{ workspaces: WorkspaceSummary[] }, '/api/workspaces'>(
             '/api/workspaces'
         );
         return response.workspaces;
@@ -50,7 +50,7 @@ export class GatewayWorkspaceApi implements WorkspaceApi {
     async create(
         input: CreateWorkspaceRequest
     ): Promise<CreateWorkspaceResponse> {
-        return await $fetch<CreateWorkspaceResponse>('/api/workspaces', {
+        return await $fetch<CreateWorkspaceResponse, '/api/workspaces'>('/api/workspaces', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT },
             body: input,
@@ -58,7 +58,7 @@ export class GatewayWorkspaceApi implements WorkspaceApi {
     }
 
     async update(input: UpdateWorkspaceRequest): Promise<void> {
-        await $fetch(`/api/workspaces/${input.id}`, {
+        await $fetch<void, `/api/workspaces/${string}`>(`/api/workspaces/${input.id}`, {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json', 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT },
             body: {
@@ -69,14 +69,14 @@ export class GatewayWorkspaceApi implements WorkspaceApi {
     }
 
     async remove(input: RemoveWorkspaceRequest): Promise<void> {
-        await $fetch(`/api/workspaces/${input.id}`, {
+        await $fetch<void, `/api/workspaces/${string}`>(`/api/workspaces/${input.id}`, {
             method: 'DELETE',
             headers: { 'Content-Type': 'application/json', 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT },
         });
     }
 
     async setActive(input: SetActiveWorkspaceRequest): Promise<void> {
-        await $fetch('/api/workspaces/active', {
+        await $fetch<void, '/api/workspaces/active'>('/api/workspaces/active', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT },
             body: { id: input.id },

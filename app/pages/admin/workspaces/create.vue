@@ -198,7 +198,7 @@ async function handleSubmit() {
 
     isSubmitting.value = true;
     try {
-        const result = await $fetch<{ workspaceId: string; provisioningWarning?: string }>('/api/admin/workspaces', {
+        const result = await $fetch<{ workspaceId: string; provisioningWarning?: string }, '/api/admin/workspaces'>('/api/admin/workspaces', {
             method: 'POST',
             credentials: 'include',
             headers: ADMIN_HEADERS,

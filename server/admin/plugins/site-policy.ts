@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { PLUGIN_ICON_NAME_PATTERN } from '../../../packages/plugin-sdk/src/manifest';
 import { RELEASE_RUNTIME_KINDS } from '~~/shared/plugins/acquisition/release-metadata';
+import { fileSnapshot } from '../../utils/file-snapshot';
 import { EXTENSIONS_BASE_DIR } from '../extensions/paths';
 import { ImmutablePluginPackageStore } from './package-store';
 
@@ -54,6 +55,8 @@ export class SitePolicyError extends Error {
         this.name = 'SitePolicyError';
     }
 }
+
+const visiblePolicies = fileSnapshot<readonly SitePluginPolicy[]>(30_000);
 
 /** Site discovery decisions share the package operation lease with promotion. */
 export class SitePluginPolicyStore {
@@ -109,6 +112,13 @@ export class SitePluginPolicyStore {
             if (record) records.push(record);
         }
         return records;
+    }
+
+    /** Shared browse snapshot only; installs and approvals use fresh reads. */
+    listVisibleForCatalog(): Promise<readonly SitePluginPolicy[]> {
+        return visiblePolicies([this.#dir], async () => (await this.list())
+            .filter((record) => record.catalogVisible)
+            .sort((a, b) => b.updatedAt - a.updatedAt || a.pluginId.localeCompare(b.pluginId)));
     }
 
     async save(pluginId: string, expectedRevision: number, decision: Pick<SitePluginPolicy, 'catalogVisible' | 'approvedRelease' | 'futureDefault'>, actor: string): Promise<SitePluginPolicy> {

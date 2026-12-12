@@ -68,7 +68,7 @@ blocks downloads; over-limit accounts only stop admitting new uploads.
 
 ## Service pauses
 
-**Advanced Settings → Service pauses** stops one kind of new work deployment-wide,
+**Advanced settings → Service pauses** stops one kind of new work deployment-wide,
 with an optional expiry:
 
 - **New uploads**: presign requests return 503 with `Retry-After` and
@@ -102,7 +102,7 @@ payment failure, not a processing failure. No payloads are stored.
 
 ## Configuration sources
 
-In **Advanced Settings** each entry shows how it applies (immediately, restart,
+In **Advanced settings** each entry shows how it applies (immediately, restart,
 new build, data migration, view only) and where its value comes from: a saved
 site setting, the environment, the built-in default (an unset variable is not an
 override), or **Enforced by hosted billing** (personal AI keys required and guest
@@ -175,7 +175,7 @@ write failure never turns a successful sync operation into a failure.
 
 ## Capacity and resource controls
 
-**Storage → Upload policy & capacity** selects the existing workspace file policy
+**Storage → Upload limits** selects the existing workspace file policy
 form. Maximum upload size is enforced at presign admission; device cache settings
 control the client cache, not server storage. Deployment MIME and workspace quota
 controls retain their existing supported configuration path.
@@ -187,19 +187,19 @@ they never change upload quotas. Other applications can consume that volume.
 Missing capacity, including object-store capacity, is unknown. Usage scans remain
 an explicit bounded action in System.
 
-**Advanced Settings → Resource & feature policy** groups resolved background job
+**Advanced settings → Resource & feature policy** groups resolved background job
 concurrency/timeouts, personal-key funding policy, rate-limit groups, models,
 features, plugins and registration. It links to existing owning forms. Background
 limits apply to new admissions after the supported deployment restart; already
 admitted work retains its completion path. Unsupported deployment writers remain
 read-only. Requiring personal AI keys differs from merely allowing overrides.
 
-## Provider checks and recovery coverage
+## Health checks and recovery coverage
 
-System separates enabled configuration from an observed check. **Refresh checks**
+**Operations → Health checks** separates enabled configuration from an observed check. **Check now**
 runs optional provider probes, each bounded to 1.5 seconds. SQLite probes a
-canonical database read. Providers without a probe report unknown. Checks older
-than five minutes show stale. This does not test every provider operation.
+canonical database read. Providers without a probe show **Not checked**. Checks older
+than five minutes show **Check again**. This does not test every provider operation.
 Background recovery reports observations from this process only and resets at
 restart; absence of an observation is unknown.
 

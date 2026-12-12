@@ -38,6 +38,10 @@ export default defineEventHandler(async (event) => {
             });
         pluginNames[id] = available.label;
     }
+    const managed = plugins.filter((plugin) => !plugin.source && input.setup.plugins.includes(plugin.id)).map((plugin) => plugin.id);
+    if ((input.setup.optionalPlugins ?? []).some((id) => !managed.includes(id)) ||
+        Object.keys(input.setup.pluginDescriptions ?? {}).some((id) => !input.setup.plugins.includes(id)))
+        throw createError({ statusCode: 400, statusMessage: 'Reload the template editor and choose its plugins again.' });
     const services = input.setup.connectors.map((id) => {
         const service = connectors.find((c) => c.id === id);
         if (!service)

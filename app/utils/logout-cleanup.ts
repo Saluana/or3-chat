@@ -31,7 +31,8 @@ import { stopAllPortableClientsAndAwait } from '~/composables/plugins/portable-c
 
 type SyncEngine = { stop?: () => Promise<void> | void };
 
-interface NuxtAppWithSync extends NuxtApp {
+interface LogoutApp {
+    $config?: NuxtApp['$config'];
     $syncEngine?: SyncEngine;
 }
 
@@ -53,12 +54,12 @@ interface LogoutCleanupOptions {
 }
 
 const confirmedLogouts = new WeakMap<SessionPayload, Promise<void>>();
-const pendingConfirmedLogouts = new WeakMap<NuxtApp, Promise<void>>();
+const pendingConfirmedLogouts = new WeakMap<LogoutApp, Promise<void>>();
 
 /** Both the workspace watcher and a reload-bound auth event can observe this logout. */
 export function cleanupConfirmedLogout(
     payload: SessionPayload,
-    nuxtApp: NuxtApp,
+    nuxtApp: LogoutApp,
     workspaceAccountId: string | undefined,
     confirm?: () => Promise<boolean>,
 ): Promise<void> {
@@ -106,7 +107,7 @@ export function clearDevicePluginSecrets(): void {
  * - Clears OpenRouter API keys and transient flags
  */
 export async function logoutCleanup(
-    nuxtApp?: NuxtAppWithSync,
+    nuxtApp?: LogoutApp,
     options?: LogoutCleanupOptions,
 ) {
     // The Clerk provider's sign-out bridge also calls this entry point.

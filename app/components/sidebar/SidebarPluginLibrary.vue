@@ -21,6 +21,26 @@
                     @escape="blurSearch"
                 />
             </div>
+            <UButton
+                v-if="session?.session?.authenticated && session.shopEnabled"
+                class="mx-2 mt-2"
+                color="neutral"
+                variant="ghost"
+                icon="i-lucide-shopping-bag"
+                @click="openShopPane(SHOP_PANE_ID)"
+            >
+                Shop
+            </UButton>
+            <UButton
+                v-if="session?.session?.authenticated"
+                class="mx-2 mt-2"
+                color="neutral"
+                variant="ghost"
+                icon="i-lucide-blocks"
+                @click="openShopPane(MY_PLUGINS_PANE_ID)"
+            >
+                My plugins
+            </UButton>
         </template>
         <template #row="{ item: page, category: pageCategory }">
             <li
@@ -75,6 +95,12 @@ import { railPageKey, useRailLayout } from '~/composables/sidebar/useRailLayout'
 import { startLibraryRailDrag } from '~/composables/sidebar/useRailDrag';
 import { useSidebarThemeProps } from '~/composables/sidebar/useSidebarThemeProps';
 import { isMobile } from '~/state/global';
+import { useSessionContext } from '~/composables/auth/useSessionContext';
+import { MY_PLUGINS_PANE_ID, openShopPane, SHOP_PANE_ID } from '~/composables/shop/useShopNavigation';
+
+const session = useRuntimeConfig().public.ssrAuthEnabled
+    ? useSessionContext({ autoLoad: false }).data
+    : null;
 
 const { activePageId } = useActiveSidebarPage();
 const rail = useRailLayout();

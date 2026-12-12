@@ -67,6 +67,8 @@ export interface PromptRow {
 export interface PromptMeta {
     tags: string[];
     favorite: boolean;
+    /** The Shop listing this prompt was copied from. */
+    shopListing?: string;
 }
 
 /** Public facing record with content already parsed. */
@@ -89,6 +91,7 @@ export interface PromptRecord {
     content: TipTapDocument | null; // TipTap JSON object
     tags: string[];
     favorite: boolean;
+    shopListing?: string;
     created_at: number;
     updated_at: number;
     deleted: boolean;
@@ -145,6 +148,7 @@ function promptEntityToRow(entity: PromptEntity, base?: PromptRow): PromptRow {
         postType: 'prompt',
         deleted: fallback.deleted,
         meta: serializePromptMeta({
+            ...fallbackMeta,
             tags: entity.tags ?? fallbackMeta.tags,
             favorite: entity.favorite ?? fallbackMeta.favorite,
         }),
@@ -223,6 +227,7 @@ export function parsePromptMeta(raw: unknown): PromptMeta {
     return {
         tags: normalizePromptTags(record.tags),
         favorite: record.favorite === true,
+        ...(typeof record.shopListing === 'string' ? { shopListing: record.shopListing } : {}),
     };
 }
 
@@ -232,6 +237,7 @@ function serializePromptMeta(
     return JSON.stringify({
         tags: normalizePromptTags(meta.tags),
         favorite: meta.favorite === true,
+        shopListing: meta.shopListing,
     } satisfies PromptMeta);
 }
 
@@ -275,6 +281,7 @@ function rowToRecord(row: PromptRow): PromptRecord {
         content: parseContent(row.content),
         tags: meta.tags,
         favorite: meta.favorite,
+        shopListing: meta.shopListing,
         created_at: row.created_at,
         updated_at: row.updated_at,
         deleted: row.deleted,
@@ -299,6 +306,8 @@ export interface CreatePromptInput {
     content?: TipTapDocument | null; // TipTap JSON object
     tags?: string[];
     favorite?: boolean;
+    /** Creating from a listing that already has a copy returns that copy. */
+    shopListing?: string;
 }
 
 /**
@@ -319,6 +328,7 @@ export async function createPrompt(
     input: CreatePromptInput = {}
 ): Promise<PromptRecord> {
     const hooks = useHooks();
+    const db = getDb();
     const baseRow: PromptRow = {
         id: newId(),
         title: normalizeTitle(input.title, { allowEmpty: false }),
@@ -330,6 +340,7 @@ export async function createPrompt(
         meta: serializePromptMeta({
             tags: input.tags,
             favorite: input.favorite,
+            shopListing: input.shopListing,
         }),
         clock: nextClock(),
     };
@@ -344,7 +355,16 @@ export async function createPrompt(
     };
     await hooks.doAction('db.prompts.create:action:before', actionPayload);
     const persistedRow = promptEntityToRow(actionPayload.entity, filteredRow);
-    await putPromptPostRow({ ...persistedRow, clock: persistedRow.clock ?? 0 });
+    // Hooks can outlast a workspace switch.
+    if (getDb() !== db) throw new Error('The workspace changed before the prompt was saved.');
+    const copy = await withPostWrite(db, false, async () => {
+        // Checked with the write, so two tabs cannot both add the same Shop prompt.
+        const existing = input.shopListing && await db.posts.where('postType').equals('prompt')
+            .and((post) => !post.deleted && parsePromptMeta(post.meta).shopListing === input.shopListing).first();
+        if (existing) return existing;
+        await db.posts.put({ ...persistedRow, clock: persistedRow.clock ?? 0 });
+    });
+    if (copy) return rowToRecord(toPromptRow(copy));
     actionPayload = {
         ...actionPayload,
         entity: toPromptEntity(persistedRow),
@@ -472,6 +492,7 @@ export async function updatePrompt(
         updated_at: nowSec(),
         deleted: existingRow.deleted,
         meta: serializePromptMeta({
+            ...existingMeta,
             tags:
                 patch.tags !== undefined
                     ? patch.tags

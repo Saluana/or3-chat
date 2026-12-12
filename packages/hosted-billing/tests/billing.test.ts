@@ -533,6 +533,10 @@ describe('optional hosted billing', () => {
         for (const path of ['/api/openrouter/stream', '/api/openrouter/title', '/api/openrouter/classify-memory', '/api/storage/presign-download', '/api/storage/commit', '/api/plugins/isolation/activation', '/api/plugins/isolation/capability', '/api/plugins/example/setup-values', '/api/billing/checkout', '/api/basic-auth/change-password', '/api/workspaces/active', '/api/jobs/job-1/abort']) {
             expect(requiresHostedAccess('POST', path)).toBe(false);
         }
+        // Free plugins and earlier purchases belong to people without a plan too. The Shop checks plan plugins itself.
+        for (const action of ['get', 'enable', 'hide']) expect(requiresHostedAccess('POST', `/api/shop/plugins/acme.notes/${action}`)).toBe(false);
+        expect(requiresHostedAccess('POST', '/api/shop/recommended/acme.notes/dismiss')).toBe(false);
+        expect(requiresHostedAccess('POST', '/api/shop/plugins/acme.notes/other')).toBe(true);
         expect(requiresHostedAccess('GET', '/api/workspaces/backup')).toBe(false);
         expect(requiresHostedAccess('PUT', '/api/storage/fs/upload')).toBe(false);
         expect(requiresHostedAccess('DELETE', '/api/workspaces/ws-1')).toBe(false);

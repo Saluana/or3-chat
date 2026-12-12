@@ -103,6 +103,53 @@ it('lists portable apps in the dashboard only while their workspace grants dashb
     }
 });
 
+it('keeps an open plugin in place when its plan ends and access cannot be checked, then resumes it', async () => {
+    vi.stubGlobal('process', { ...process, client: true });
+    const open = { ...descriptor(), effectiveGrants: ['ui.dashboard.register'] };
+    const closed = { ...open, id: 'closed.plugin' };
+    let planEndsAt = Date.now() - 1;
+    let reachable = true;
+    const coordinator = new WorkspacePluginCoordinator({
+        fetchManifest: async () => {
+            if (!reachable) throw new Error('unavailable');
+            return {
+                workspaceId: open.workspaceId, enabledPluginIds: [open.id, closed.id], installedPluginIds: [open.id, closed.id], revision: '1',
+                runtime: Object.fromEntries([open, closed].map(plugin => [plugin.id, { descriptorStatus: 'ready', loadAllowed: true, planEndsAt, descriptor: plugin }])),
+            };
+        },
+        onError: () => {},
+    });
+    const refresh = () => coordinator.refresh({ workspaceId: open.workspaceId, sessionKey: 'user' });
+    const dashboardIds = () => useDashboardPlugins().value.map(item => item.id);
+    installWorkspacePluginCoordinator(coordinator);
+    vi.spyOn(portableRuntime, 'getPortableActivation').mockImplementation(id => id === open.id ? { view: { title: null, nodes: [] } } as never : null);
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 503 })));
+    try {
+        await ((await import('../portable-clients.client')).default as unknown as () => Promise<void>)();
+        await refresh();
+        const draft = portableRuntime.getPortableClientDraft(open.id, open.workspaceId, 'pane');
+        draft.values.body = 'Still typing';
+
+        reachable = false;
+        await refresh();
+        expect(portableRuntime.getPortableClientPause(open.id)).toBe('shop-unavailable');
+        expect(dashboardIds()).toContain('portable:' + open.id);
+        expect(dashboardIds()).not.toContain('portable:' + closed.id);
+
+        reachable = true;
+        planEndsAt = Date.now() + 86_400_000;
+        await refresh();
+        expect(portableRuntime.getPortableClientPause(open.id)).toBeNull();
+        expect(portableRuntime.getPortableClientDraft(open.id, open.workspaceId, 'pane').values.body).toBe('Still typing');
+        expect(dashboardIds()).toContain('portable:' + closed.id);
+    } finally {
+        await coordinator.dispose();
+        installWorkspacePluginCoordinator(null);
+        vi.restoreAllMocks();
+        vi.unstubAllGlobals();
+    }
+});
+
 it('honors a newer sidebar selection while a portable plugin is starting', async () => {
     vi.useFakeTimers();
     vi.stubGlobal('process', { ...process, client: true });

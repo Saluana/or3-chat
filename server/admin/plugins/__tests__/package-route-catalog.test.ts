@@ -1,9 +1,10 @@
 import { chmodSync, cpSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ImmutablePluginPackageStore } from '../package-store';
 import { PluginPackageRouteCatalog } from '../package-route-catalog';
+import { PluginPackagePointerStore } from '../package-pointer-store';
 
 /**
  * Pointer slots hold digests, never versions, so the plugins-page display DTO
@@ -76,4 +77,20 @@ describe('package route catalog manifest reads', () => {
             blockCode: 'package-manifest-invalid',
         });
     });
+});
+
+it('opens only enabled pointers in a 500-plugin inventory and does not invent legacy shadows', async () => {
+    const root = mkdtempSync(resolve(tmpdir(), 'or3-catalog-scope-'));
+    const store = new ImmutablePluginPackageStore(root);
+    const pointers = new PluginPackagePointerStore(root, store);
+    const enumerate = vi.spyOn(pointers, 'listPluginIds').mockResolvedValue(
+        Array.from({ length: 500 }, (_, index) => `plugin-${index}`)
+    );
+    const catalog = new PluginPackageRouteCatalog(store, pointers);
+    const open = vi.spyOn(catalog, 'readSelected').mockImplementation(async (pluginId) => ({ pluginId, status: 'inactive' }));
+    expect(await catalog.listSelected([])).toEqual([]);
+    expect(enumerate).not.toHaveBeenCalled();
+    expect((await catalog.listSelected(['plugin-1', 'plugin-2', 'plugin-3', 'legacy-only'])).map(({ pluginId }) => pluginId))
+        .toEqual(['plugin-1', 'plugin-2', 'plugin-3']);
+    expect(open.mock.calls).toEqual([['plugin-1'], ['plugin-2'], ['plugin-3']]);
 });

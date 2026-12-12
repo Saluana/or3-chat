@@ -6,6 +6,7 @@ import type { PaneMediaEvent, PortablePane } from "@or3/plugin-sdk/ui";
 import { getActiveWorkspaceId } from "~/db/client";
 import {
   getPortableActivation,
+  getPortableClientPause,
   getPortableClientSource,
   invokePortablePaneEvent,
   type PortableUiEventTarget,
@@ -100,6 +101,7 @@ const prompts: Record<string, string> = {
 };
 async function runMedia(spec: PaneMediaEvent, trusted: boolean) {
   assertCurrent();
+  if (getPortableClientPause(props.pluginId)) return;
   const { fields, selections } = values();
   const payload = { ...spec.payload };
   for (const [key, name] of Object.entries(spec.fields ?? {}))
@@ -267,6 +269,10 @@ function load() {
   render();
 }
 watch(() => props.node, render);
+watch(
+  () => getPortableClientPause(props.pluginId),
+  (paused) => paused && media.finish(),
+);
 onBeforeUnmount(() => {
   disposed = true;
   for (const entry of timers.values()) clearInterval(entry.timer);

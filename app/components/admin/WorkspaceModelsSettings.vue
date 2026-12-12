@@ -49,7 +49,7 @@ async function loadCatalog() {
     const owner = revision;
     catalogLoading.value = true; catalogError.value = '';
     try {
-        const result = await $fetch<{ data: OpenRouterModel[]; unavailable: string[] }>('/api/admin/workspace/model-catalog', { query: { workspaceId: target.value } });
+        const result = await $fetch<{ data: OpenRouterModel[]; unavailable: string[] }, '/api/admin/workspace/model-catalog'>('/api/admin/workspace/model-catalog', { query: { workspaceId: target.value } });
         if (owner !== revision) return;
         catalog.value = result.data;
         if (result.unavailable.length) catalogError.value = `Could not load ${result.unavailable.join(' and ')} models. Try again.`;
@@ -62,7 +62,7 @@ async function load() {
     loaded.value = false; saved.value = false; error.value = '';
     catalog.value = []; catalogError.value = ''; catalogLoading.value = false;
     try {
-        const result = await $fetch<{ workspaceId: string; policy: unknown }>('/api/admin/workspace/models', { query: { workspaceId: id } });
+        const result = await $fetch<{ workspaceId: string; policy: unknown }, '/api/admin/workspace/models'>('/api/admin/workspace/models', { query: { workspaceId: id } });
         if (owner !== revision) return;
         policy.value = WorkspaceModelsSchema.parse(result.policy); target.value = result.workspaceId; loaded.value = true;
         void loadCatalog();
@@ -76,7 +76,7 @@ async function save() {
     if (!parsed.success) { error.value = 'Remove hidden models from your picks and default before saving.'; return; }
     saving.value = true; error.value = ''; saved.value = false;
     try {
-        await $fetch('/api/admin/workspace/models', { method: 'POST', headers: ADMIN_HEADERS, body: { workspaceId: target.value, policy: parsed.data } });
+        await $fetch<void, '/api/admin/workspace/models'>('/api/admin/workspace/models', { method: 'POST', headers: ADMIN_HEADERS, body: { workspaceId: target.value, policy: parsed.data } });
         if (owner === revision) saved.value = true;
     } catch { if (owner === revision) error.value = 'Could not save workspace models. Try again.'; }
     finally { saving.value = false; }

@@ -78,6 +78,8 @@ export const CAPABILITY_LIFECYCLE_CODES: ReadonlySet<string> = new Set([
     'grant-review-unresolved',
     'plugin-disabled',
     'plugin-access-denied',
+    'plan-required',
+    'shop-unavailable',
     'plugin-uninstalled',
 ]);
 

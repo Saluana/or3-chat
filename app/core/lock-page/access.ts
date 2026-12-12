@@ -123,8 +123,9 @@ export function evaluateLockPageAccess(input: {
     };
 }
 
-export async function resolveLockPageAccess(): Promise<LockPageAccessResult> {
-    const config = useLockPageRuntimeConfig();
+export async function resolveLockPageAccess(requireSignIn = false): Promise<LockPageAccessResult> {
+    const runtime = useLockPageRuntimeConfig();
+    const config = requireSignIn ? { ...runtime, enabled: true, guestAccessEnabled: false } : runtime;
     // Refreshes explicitly below when it needs to, so skip the automatic load.
     const sessionState = useSessionContext({ autoLoad: false });
     const { validatedAt } = getSessionValidationState();

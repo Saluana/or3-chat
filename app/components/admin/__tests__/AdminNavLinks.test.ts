@@ -3,6 +3,9 @@ import { describe, expect, it } from 'vitest';
 import { defineComponent, h } from 'vue';
 import AdminNavLinks from '../AdminNavLinks.vue';
 
+// The test DOM has no layout to scroll.
+Element.prototype.scrollIntoView = () => undefined;
+
 describe('admin navigation headings', () => {
     it('labels the desktop and mobile groups with their own headings', () => {
         const props = {

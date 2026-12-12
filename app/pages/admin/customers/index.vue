@@ -1,9 +1,9 @@
 <template>
     <div class="space-y-6">
-        <div>
+        <header>
             <h1 class="text-2xl font-semibold">Customers</h1>
-            <p class="text-sm opacity-70">Find an account and see its access, payment and storage situation.</p>
-        </div>
+            <p class="mt-1 text-sm opacity-70">Find an account and see its access, payments and storage.</p>
+        </header>
 
         <div v-if="billingEnabled" class="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <div v-for="card in cards" :key="card.label" class="rounded-[var(--md-border-radius)] border border-[var(--md-outline-variant)] bg-[var(--md-surface)] p-4">
@@ -170,13 +170,13 @@ async function load() {
     error.value = '';
     try {
         if (filter.value === 'all') {
-            const page = await $fetch<{ available: boolean; items: Row[]; nextCursor: string | null }>('/api/admin/customers', {
+            const page = await $fetch<{ available: boolean; items: Row[]; nextCursor: string | null }, '/api/admin/customers'>('/api/admin/customers', {
                 credentials: 'include', query: { q: debounced.value.trim() || undefined, cursor: cursor.value ?? undefined },
             });
             let items = page.items;
             if (billingEnabled && items.length) {
                 try {
-                    const billing = await $fetch<{ items: Array<BillingSummary & { userId: string }> }>('/api/admin/hosted-billing/accounts', {
+                    const billing = await $fetch<{ items: Array<BillingSummary & { userId: string }> }, '/api/admin/hosted-billing/accounts'>('/api/admin/hosted-billing/accounts', {
                         credentials: 'include', query: { ids: items.map(item => item.userId).join(',') },
                     });
                     const byId = new Map(billing.items.map(item => [item.userId, item]));
@@ -189,7 +189,7 @@ async function load() {
             rows.value = items;
             nextCursor.value = page.nextCursor;
         } else {
-            const page = await $fetch<{ available: boolean; items: Row[]; nextCursor: string | null; missingCanonical: number; counts: Record<string, number> }>('/api/admin/hosted-billing/accounts', {
+            const page = await $fetch<{ available: boolean; items: Row[]; nextCursor: string | null; missingCanonical: number; counts: Record<string, number> }, '/api/admin/hosted-billing/accounts'>('/api/admin/hosted-billing/accounts', {
                 credentials: 'include', query: { filter: filter.value, cursor: cursor.value ?? undefined },
             });
             if (id !== request) return;
@@ -210,7 +210,7 @@ async function load() {
 
 async function loadCounts() {
     if (!billingEnabled) return;
-    try { counts.value = (await $fetch<{ counts: Record<string, number> }>('/api/admin/hosted-billing/accounts', { credentials: 'include', query: { counts: '1' } })).counts; }
+    try { counts.value = (await $fetch<{ counts: Record<string, number> }, '/api/admin/hosted-billing/accounts'>('/api/admin/hosted-billing/accounts', { credentials: 'include', query: { counts: '1' } })).counts; }
     catch { counts.value = null; }
 }
 

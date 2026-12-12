@@ -41,7 +41,7 @@ const saved = ref(false);
 watch(() => props.workspaceId, async id => {
     policy.value = null; targetWorkspaceId.value = ''; error.value = ''; saved.value = false;
     try {
-        const result = await $fetch<{ workspaceId: string; policy: FilePolicy }>('/api/admin/workspace/file-policy', { query: { workspaceId: id } });
+        const result = await $fetch<{ workspaceId: string; policy: FilePolicy }, '/api/admin/workspace/file-policy'>('/api/admin/workspace/file-policy', { query: { workspaceId: id } });
         if (props.workspaceId !== id) return;
         targetWorkspaceId.value = result.workspaceId;
         policy.value = result.policy;
@@ -55,7 +55,7 @@ async function save() {
     error.value = ''; saved.value = false; saving.value = true;
     try {
         const next = FilePolicySchema.parse(Object.fromEntries(fields.map(field => [field.key, Number(values[field.key]) * (field.key === 'retentionDays' ? 1 : MIB)])));
-        await $fetch('/api/admin/workspace/file-policy', { method: 'POST', headers: ADMIN_HEADERS, body: { workspaceId, policy: next } });
+        await $fetch<void, '/api/admin/workspace/file-policy'>('/api/admin/workspace/file-policy', { method: 'POST', headers: ADMIN_HEADERS, body: { workspaceId, policy: next } });
         if (props.workspaceId === id && targetWorkspaceId.value === workspaceId) { policy.value = next; saved.value = true; }
     } catch { if (props.workspaceId === id) error.value = 'Could not save. Check the limits, or refresh if your account or workspace changed.'; }
     finally { saving.value = false; }

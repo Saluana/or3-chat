@@ -1,12 +1,12 @@
 import { createError, defineEventHandler } from 'h3';
 import { z } from 'zod';
-import { templateSlug } from '~~/shared/workspace-templates/schema';
+import { templateSlug, templateTermsSchema } from '~~/shared/workspace-templates/schema';
 import { requireTemplateHost } from '../../workspace-templates/access';
 import { requireWorkspaceSession, resolveTargetWorkspaceSession, resolveWorkspaceStore } from '../workspaces/_helpers';
 import { requireCan } from '../../auth/can';
 import { eventForWorkspace, invalidateSharedSessionCacheForIdentity } from '../../auth/session';
 import { parseRecord, published, templateStore } from '../../workspace-templates/store';
-import { beginSetup, claimSetup, pendingSetups, useKey, type SetupRecord } from '../../workspace-templates/setup';
+import { beginSetup, claimSetup, pendingSetups, requiredTemplatePluginIds, useKey, type SetupRecord } from '../../workspace-templates/setup';
 import { requireCloudMutation } from '../../utils/security/cloud-mutation';
 import { readLimitedJsonBody } from '../../utils/security/limited-json-body';
 import { applyTemplate } from '../../workspace-templates/apply';
@@ -16,6 +16,8 @@ const inputSchema = z.object({
     requestId: z.string().uuid(),
     account: z.string().min(1).max(160),
     action: z.enum(['inspect', 'create']),
+    terms: templateTermsSchema.optional(),
+    deferPlugins: z.boolean().optional(),
 });
 
 export default defineEventHandler(async (event) => {
@@ -38,7 +40,7 @@ export default defineEventHandler(async (event) => {
     let id = existing?.id ?? pending?.id;
     if (action === 'inspect') return { resume: !!pending || !!existing && !existing.complete, requestId: id ?? requestId };
     if (!id) {
-        id = await beginSetup(event, user, slug, requestId, await published(event, slug, 'setup')) ?? undefined;
+        id = await beginSetup(event, user, slug, requestId, await published(event, slug, 'setup'), input.data.terms) ?? undefined;
         if (!id) throw createError({ statusCode: 409 });
     }
     const claim = await claimSetup(event, user, id);
@@ -62,7 +64,7 @@ export default defineEventHandler(async (event) => {
         }
         const targetSession = await resolveTargetWorkspaceSession(session, store, target);
         if (targetSession.role !== 'owner') throw createError({ statusCode: 403 });
-        if (record.complete) return { target, requestId: id, warnings: record.warnings ?? [] };
+        if (record.complete) return { target, requestId: id, warnings: record.warnings ?? [], pluginsPending: false };
         if (!snapshot) throw createError({ statusCode: 500 });
         if (!record.prepared) {
             requireCan(targetSession, 'workspace.write', { kind: 'workspace', id: target });
@@ -76,8 +78,19 @@ export default defineEventHandler(async (event) => {
                 });
             }
         }
-        const warnings = await applyTemplate(eventForWorkspace(event, targetSession), targetSession, { ...record, snapshot });
+        const targetEvent = eventForWorkspace(event, targetSession);
+        const hasRequiredPlugins = requiredTemplatePluginIds(snapshot.setup).length > 0;
+        if (!record.contentApplied) {
+            await applyTemplate(targetEvent, targetSession, { ...record, snapshot }, { phase: 'content' });
+            await claim.save({ contentApplied: true });
+        }
+        if (input.data.deferPlugins && hasRequiredPlugins)
+            return { target, requestId: id, warnings: [], pluginsPending: true };
+
+        const warnings = hasRequiredPlugins
+            ? await applyTemplate(targetEvent, targetSession, { ...record, snapshot }, { phase: 'plugins' })
+            : [];
         await claim.finish(warnings);
-        return { target, requestId: id, warnings };
+        return { target, requestId: id, warnings, pluginsPending: false };
     } finally { await claim.release(); }
 });

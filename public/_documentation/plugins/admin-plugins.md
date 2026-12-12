@@ -128,3 +128,7 @@ Shared package rollback/uninstall hooks may omit `workspaceId`: `admin.plugin:ac
 For workspace apps, use [Build your first plugin](/documentation/plugins/first-plugin). See
 [Runtime and security](/documentation/plugins/runtime-and-security) for safe mode and the distinction
 between admin extensions and workspace package permissions.
+
+## Shop offers
+
+Manage the storefront in **Admin → Shop**. Use it to add plugins from the marketplace, choose Free or In plan, arrange shelves and banners, and organize categories and tags. **Admin → Plugins** keeps versions, diagnostics and workspace setup. See [OR3 Shop](/documentation/plugins/shop).

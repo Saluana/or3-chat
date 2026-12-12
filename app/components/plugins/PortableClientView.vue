@@ -25,6 +25,8 @@ import {
     ensurePortableClientActivation,
     getPortableClientSource,
     getPortableClientDraft,
+    getPortableClientPause,
+    finishPausedPortableClient,
     invokePortableUiEvent,
     schedulePortableClientRecovery,
     usePortableActivations,
@@ -46,6 +48,8 @@ import {
 } from '~/utils/plugins/portable-host-actions';
 import type { PortableUiNode } from '~~/shared/plugins/isolation/ui-primitives';
 import type { PortableUiEvent } from '~~/shared/plugins/isolation/ui-primitives';
+import type { PluginRuntimeManifestEntry } from '~~/shared/plugins/runtime-manifest';
+import { requestWorkspacePluginReconcile } from '~/composables/plugins/workspace-plugin-coordinator';
 
 import { PORTABLE_FILE_COUNT, PORTABLE_FILE_GRANTS } from '@or3/plugin-sdk';
 import { PORTABLE_FILE_METHODS, type PortableFileOperation } from '@or3/plugin-sdk';
@@ -191,9 +195,24 @@ const blockedMessage = computed(() => {
 });
 
 /** The host execution lock: one write or plugin request at a time. */
-const locked = computed(
+const working = computed(
     () => busy.value || firstActionBusy.value || pendingConfirm.value !== null || activation.value?.status !== 'active'
 );
+/** The person's plan ended, or it could not be checked. Only one last download still works. */
+const paused = computed(() => getPortableClientPause(props.pluginId));
+const locked = computed(() => working.value || paused.value !== null);
+const lastDownload = computed(() => !working.value && !!activation.value?.view);
+const canDownload = computed(() => lastDownload.value && fileAccess.value.download && hasDownload(nodes.value));
+function hasDownload(items: readonly PortableUiNode[]): boolean {
+    return items.some((node) => node.type === 'file-download' || ('children' in node && hasDownload(node.children as readonly PortableUiNode[])));
+}
+
+/** Shown during the last week, so the end of a plan or trial is never a surprise. */
+const planEnds = computed(() => {
+    const entry = getPortableClientSource(props.pluginId)?.runtimeEntry as PluginRuntimeManifestEntry | undefined;
+    if (paused.value || props.surface === 'sidebar' || !entry?.planEndsAt || entry.planEndsAt - Date.now() > 7 * 86_400_000) return null;
+    return new Date(entry.planEndsAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+});
 
 /** First action offered by the package plan, with its host-resolved context. */
 interface FirstActionState {
@@ -281,6 +300,7 @@ async function runHostAction(action: string): Promise<void> {
             });
             return;
         }
+        if (paused.value) return;
         if (prepared.prepared.requiresConfirmation) {
             pendingConfirm.value = prepared.prepared;
             return;
@@ -327,7 +347,7 @@ async function loadFirstAction(): Promise<void> {
                 reason?: string;
                 reasonCode?: string;
             };
-        }>(`/api/plugins/${encodeURIComponent(props.pluginId)}/setup-plan${query}`);
+        }, `/api/plugins/${string}/setup-plan${string}`>(`/api/plugins/${encodeURIComponent(props.pluginId)}/setup-plan${query}`);
         const handoff = plan.firstAction;
         if (!handoff || typeof handoff.label !== 'string') {
             firstAction.value = null;
@@ -382,7 +402,7 @@ async function runFirstAction(): Promise<void> {
         let title = action.label;
         let content: string | null = null;
         if (action.contextKind === 'sample') {
-            const sample = await $fetch<{ content?: string; label?: string }>(
+            const sample = await $fetch<{ content?: string; label?: string }, `/api/plugins/${string}/sample`>(
                 `/api/plugins/${encodeURIComponent(props.pluginId)}/sample`
             );
             if (!stillExpected()) return;
@@ -401,7 +421,7 @@ async function runFirstAction(): Promise<void> {
                 status: string;
                 reason?: string;
                 handle?: { handleId: string; kind: string; generation: number; contextId: string };
-            }>(`/api/plugins/${encodeURIComponent(props.pluginId)}/first-action`, {
+            }, `/api/plugins/${string}/first-action`>(`/api/plugins/${encodeURIComponent(props.pluginId)}/first-action`, {
                 method: 'POST',
                 headers: { 'content-type': 'application/json', 'x-or3-plugin-intent': 'plugin' },
                 body: {
@@ -629,7 +649,7 @@ const fileError = ref('');
 
 async function runFileEvent(event: FileUiEvent, workspaceIds?: string[]): Promise<void> {
     const target = activation.value;
-    if (!target || locked.value) return;
+    if (!target || working.value || (paused.value && event.kind !== 'file-download')) return;
     busy.value = true;
     fileError.value = '';
     try {
@@ -644,6 +664,7 @@ async function runFileEvent(event: FileUiEvent, workspaceIds?: string[]): Promis
             const file = await readPortableFileExport(request, event.id, assertCurrent);
             assertCurrent();
             downloadBlob(file, file.name);
+            finishPausedPortableClient(props.pluginId);
             return;
         }
         const operation = event.operation;
@@ -688,6 +709,13 @@ function toggleWorkspaceFile(id: string, checked: boolean) {
     else if (!picker.value?.multiple) selectedFiles.value = [id];
     else if (selectedFiles.value.length < PORTABLE_FILE_COUNT) selectedFiles.value.push(id);
 }
+
+// A question asked before the pause must not be answerable during or after it.
+watch(paused, (reason) => {
+    if (!reason) return;
+    pendingConfirm.value = null;
+    picker.value = null;
+});
 
 watch(() => activation.value?.epoch, () => {
     picker.value = null;
@@ -822,8 +850,32 @@ async function forwardUiEvent(payload: PortableUiEvent, liveField?: true): Promi
                 <span v-if="activation.crashed" class="text-red-500">a safety check failed</span>
             </div>
 
+            <p v-if="planEnds" class="shrink-0 text-xs text-(--ui-text-muted)" :class="surface === 'pane' && 'px-3 pt-3'" data-testid="portable-plugin-plan-ends">
+                Included in your plan until {{ planEnds }}
+            </p>
+
             <div
-                v-if="activation.status === 'stopped' && !recovering"
+                v-if="paused"
+                role="status"
+                class="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-(--ui-border) p-3"
+                :class="surface === 'pane' && 'mx-3 mt-3'"
+                data-testid="portable-plugin-paused"
+            >
+                <div class="min-w-0 flex-1 basis-56">
+                    <p class="text-sm font-medium">
+                        {{ paused === 'plan-required' ? 'Your plan has ended' : 'We can’t check access right now' }}
+                    </p>
+                    <p class="text-sm text-(--ui-text-muted)">
+                        Your text is still here.<template v-if="canDownload"> You can download once more.</template>
+                    </p>
+                </div>
+                <!-- A new tab, so checkout never replaces the page holding the typed text. -->
+                <UButton v-if="paused === 'plan-required'" to="/billing" target="_blank" size="sm">Upgrade</UButton>
+                <UButton v-else size="sm" color="neutral" variant="soft" @click="requestWorkspacePluginReconcile()">Try again</UButton>
+            </div>
+
+            <div
+                v-else-if="activation.status === 'stopped' && !recovering"
                 class="rounded-lg border border-(--ui-border) p-3"
                 data-testid="portable-plugin-stopped"
             >
@@ -943,6 +995,7 @@ async function forwardUiEvent(payload: PortableUiEvent, liveField?: true): Promi
                 :retained-dirty-keys="fieldDraft.dirty"
                 :recorder-authority="recorderAuthority"
                 :disabled="locked || !activation.view"
+                :paused="paused ? (lastDownload ? 'ready' : 'done') : undefined"
                 :on-live-field="(payload) => forwardUiEvent(payload, true)"
                 :live-updating="liveUpdating && activation.status === 'active' && !!activation.view"
                 @ui-event="forwardUiEvent"

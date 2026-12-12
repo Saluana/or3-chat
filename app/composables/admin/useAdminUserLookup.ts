@@ -30,7 +30,7 @@ export function useAdminUserLookup() {
         isSearching.value = true;
         hasSearched.value = true;
         try {
-            const fetched = await $fetch<AdminLookupUser[]>(
+            const fetched = await $fetch<AdminLookupUser[], '/api/admin/search-users'>(
                 '/api/admin/search-users',
                 {
                     query: { q: trimmed },

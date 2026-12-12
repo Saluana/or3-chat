@@ -47,7 +47,7 @@ function roundFieldValue(value: unknown) {
 const error = ref('');
 const saved = ref('');
 async function load(id = props.workspaceId) {
-    const result = await $fetch<Settings>('/api/admin/chat-limits', { query: { workspaceId: id } });
+    const result = await $fetch<Settings, '/api/admin/chat-limits'>('/api/admin/chat-limits', { query: { workspaceId: id } });
     if (props.workspaceId !== id) return;
     settings.value = result;
     Object.assign(instance, result.instance);
@@ -63,7 +63,7 @@ async function write(scope: 'instance' | 'workspace', limits: ChatLimits | null)
     const target = settings.value.workspaceId;
     saving.value = true; saved.value = ''; error.value = '';
     try {
-        await $fetch('/api/admin/chat-limits', { method: 'POST', headers: ADMIN_HEADERS,
+        await $fetch<void, '/api/admin/chat-limits'>('/api/admin/chat-limits', { method: 'POST', headers: ADMIN_HEADERS,
             body: { scope, workspaceId: target, limits: limits && ChatLimitsSchema.parse(limits), ...(scope === 'instance' ? { revision: settings.value.revision } : {}) } });
         await load(id);
         if (props.workspaceId === id) saved.value = scope === 'instance' ? 'Instance chat limits saved.' : 'Workspace chat limits saved.';

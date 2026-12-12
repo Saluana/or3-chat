@@ -38,6 +38,7 @@ import {
 } from '~/utils/plugins/portable-host-actions'
 import {
     getPortableActivation,
+    getPortableClientPause,
     invokePortableUiEvent,
 } from '~/composables/plugins/portable-client-runtime'
 import {
@@ -86,6 +87,15 @@ export type HostActionPrepareResult =
 
 function failure(code: string, message: string): { ok: false; code: string; message: string } {
     return { ok: false, code, message }
+}
+
+/** A paused plugin stays active for one last download, so every write checks this itself. */
+function pausedFailure(pluginId: string) {
+    const reason = getPortableClientPause(pluginId)
+    if (!reason) return null
+    return failure('access-paused', reason === 'plan-required'
+        ? 'Your plan has ended; nothing was written.'
+        : 'We can’t check access right now; nothing was written.')
 }
 
 /** Exact content identity of a replace target at admission. */
@@ -155,6 +165,9 @@ export function usePortableHostActions() {
             revision = documentRevision(existing)
         }
 
+        const paused = pausedFailure(input.pluginId)
+        if (paused) return paused
+
         return {
             ok: true,
             prepared: {
@@ -195,6 +208,9 @@ export function usePortableHostActions() {
             )
         }
 
+        const paused = pausedFailure(prepared.pluginId)
+        if (paused) return paused
+
         const db = getWorkspaceDb(prepared.workspaceId)
 
         try {
@@ -206,6 +222,8 @@ export function usePortableHostActions() {
                         'The document changed while this result was being prepared; nothing was written.'
                     )
                 }
+                const pausedMeanwhile = pausedFailure(prepared.pluginId)
+                if (pausedMeanwhile) return pausedMeanwhile
                 // The recheck above is a separate read, so another edit can still
                 // land before the write. The row just verified is exactly the one the
                 // user approved; pass it so the guarded update re-verifies it as it

@@ -18,6 +18,9 @@ export interface PluginRolloutDependencies {
     readonly selectedPointer: (pluginId: string, requireReady?: boolean) => Promise<{ packageDigest: string; revision: number } | null>;
     readonly withPluginLock: <T>(pluginId: string, fn: () => Promise<T>) => Promise<T>;
     readonly checkSetup: (workspaceId: string, pluginId: string, packageDigest: string) => Promise<'ready' | 'required' | 'blocked'>;
+    /** Runs under the plugin lock before every change. Throws when the approval behind it is gone. */
+    readonly assertApproval?: () => Promise<void>;
+    readonly assertWorkspaceAuthority?: () => Promise<void>;
     readonly onApplied?: (workspaceId: string, pluginId: string, enabled: boolean) => Promise<void>;
 }
 
@@ -261,6 +264,7 @@ export class PluginRolloutCoordinator {
             futureFingerprint(policy.futureDefault) !== record.provisioningGuard.futureDefaultSha256)) {
             throw failure(preview ? 'rollout-preview-stale' : 'rollout-conflict', 'The future workspace default changed. Repair this created workspace without making another.');
         }
+        await this.deps.assertApproval?.();
     }
 
     async applyTarget(record: PluginRolloutRecord, target: PluginRolloutTarget, candidate: PluginGrantCandidate): Promise<PluginRolloutTarget['outcome']> {
@@ -284,6 +288,7 @@ export class PluginRolloutCoordinator {
                 const review = await bounded(getPluginGrantReview(this.deps.settings, target.workspaceId, record.pluginId, candidate));
                 if (review.status !== 'current' || !record.approvedGrants.every((grant) => review.approvedGrants.includes(grant))) {
                     if (ownedReview) return { state: 'blocked', code: 'grant-review-changed', message: 'The rollout permission review is no longer valid. Review this workspace again.' };
+                    await this.deps.assertWorkspaceAuthority?.();
                     try {
                         await setPluginGrantReview(this.deps.settings, target.workspaceId, record.pluginId, {
                             candidate, approvedGrants: record.approvedGrants, reviewedBy: rolloutReviewOwner(record), reviewedAt: record.createdAt,
@@ -301,6 +306,7 @@ export class PluginRolloutCoordinator {
             // An unabortable provider mutation must retain the plugin lease until
             // it settles; a timer could otherwise report cancellation before a
             // delayed CAS commits.
+            await this.deps.assertWorkspaceAuthority?.();
             await setPluginEnabled(this.deps.settings, target.workspaceId, record.pluginId, record.enabled, {
                 requireCas: true, expectedPluginState: target.enabledBefore,
             });

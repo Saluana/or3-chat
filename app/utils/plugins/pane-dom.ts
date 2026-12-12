@@ -10,7 +10,8 @@ export function createPaneDom(
     const old = descriptions.get(el);
     descriptions.set(el, node);
     const attrs = node.attrs ?? {};
-    for (const k of Object.keys(old?.attrs ?? {}))
+    const oldAttrs = old?.attrs ?? {};
+    for (const k of Object.keys(oldAttrs))
       if (!Object.hasOwn(attrs, k)) el.removeAttribute(k);
     for (const [k, v] of Object.entries(attrs)) {
       if (k === "value" && el.tagName === "INPUT") {
@@ -20,14 +21,14 @@ export function createPaneDom(
         continue;
       }
       if (k === "caret" || k === "select") continue;
-      if (old?.attrs?.[k] === v) continue;
+      if (oldAttrs[k] === v) continue;
       if (["disabled", "hidden", "readonly"].includes(k))
         el.toggleAttribute(k, v !== false);
       else el.setAttribute(k, String(v));
     }
     if (el.tagName === "INPUT" && !keepDraft(el as HTMLInputElement)) {
       const input = el as HTMLInputElement;
-      if (attrs.select === true && old?.attrs?.select !== true)
+      if (attrs.select === true && oldAttrs.select !== true)
         queueMicrotask(() => {
           if (input.isConnected) {
             input.focus();
@@ -36,7 +37,7 @@ export function createPaneDom(
         });
       if (
         typeof attrs.caret === "number" &&
-        (old?.attrs?.caret !== attrs.caret || old.attrs.value !== attrs.value)
+        (oldAttrs.caret !== attrs.caret || oldAttrs.value !== attrs.value)
       ) {
         const pos = attrs.caret;
         queueMicrotask(() => {

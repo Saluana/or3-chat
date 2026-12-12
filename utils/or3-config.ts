@@ -58,6 +58,7 @@ const or3ConfigSchema = z
             }, () => DEFAULT_OR3_CONFIG.features.mentions),
             dashboard: section(featureToggle, () => DEFAULT_OR3_CONFIG.features.dashboard),
             workspaceTabs: section(featureToggle, () => DEFAULT_OR3_CONFIG.features.workspaceTabs),
+            shop: section(featureToggle, () => DEFAULT_OR3_CONFIG.features.shop),
         }, () => DEFAULT_OR3_CONFIG.features),
         limits: section({
             maxFileSizeBytes: positiveInteger.optional(),

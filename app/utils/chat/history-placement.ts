@@ -9,7 +9,7 @@ export async function placeHistoryTools(definitions: readonly ToolDefinition[], 
     options.onNetwork?.();
     let ready = false;
     try {
-        const result = await $fetch<{ ready: boolean }>('/api/chat/history-readiness', { query: { thread_id: options.threadId }, signal: options.signal });
+        const result = await $fetch<{ ready: boolean }, '/api/chat/history-readiness'>('/api/chat/history-readiness', { query: { thread_id: options.threadId }, signal: options.signal });
         ready = result.ready === true;
     } catch (error) { if (options.signal.aborted) throw error; }
     options.signal.throwIfAborted();

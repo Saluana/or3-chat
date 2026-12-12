@@ -48,6 +48,12 @@ const BodySchema = z.object({
     version: z.string().min(1).max(64).optional(),
     workspaceId: z.string().min(1).optional(),
     expectedWorkspaceId: z.string().min(1).optional(),
+    /** Leave the plugin off in the workspace it is checked in. */
+    installOnly: z.literal(true).optional(),
+    expectedRelease: z.object({
+        releaseId: z.string().min(1).max(128),
+        packageTreeSha256: z.templateLiteral(['sha256-', z.string().regex(/^[a-f0-9]{64}$/)]),
+    }).strict().optional(),
     installRequestId: z.string().regex(/^lir_[a-f0-9]{32}$/).optional(),
 });
 
@@ -64,6 +70,12 @@ export default defineEventHandler(async (event) => {
         throw createError({ statusCode: 503, statusMessage: 'Site approval could not be verified. Retry after checking the marketplace registry.' });
     });
     if (!policy) throw createError({ statusCode: 409, statusMessage: 'Approve this exact release in Admin > Plugins before installing it.', data: { code: 'site-approval-required' } });
+    if (body.expectedRelease && (
+        body.expectedRelease.releaseId !== policy.approvedRelease.releaseId ||
+        body.expectedRelease.packageTreeSha256 !== policy.approvedRelease.packageTreeSha256
+    )) {
+        throw createError({ statusCode: 409, statusMessage: 'The approved release changed. Review it again.', data: { code: 'release_changed' } });
+    }
     const requester = requesterIdentity(context);
     const request = body.installRequestId
         ? await new LibraryInstallRequestStore().read(body.installRequestId)
@@ -123,6 +135,8 @@ export default defineEventHandler(async (event) => {
         workspaceId,
         requesterUserId: requester,
         ...(context.session?.user?.id ? { setupOwnerUserId: context.session.user.id } : {}),
+        ...(body.installOnly ? { installOnly: true as const } : {}),
+        ...(body.expectedRelease ? { expectedRelease: body.expectedRelease } : {}),
         ...(libraryGrant ? { libraryGrant } : {}),
         instanceId: acquisitionInstanceId(),
     });

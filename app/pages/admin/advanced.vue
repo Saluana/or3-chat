@@ -1,17 +1,16 @@
 <template>
     <div class="space-y-6">
-        <section aria-label="Deployment profile" class="flex flex-wrap items-center gap-2 rounded-[var(--md-border-radius)] border border-[var(--md-outline-variant)] p-3 text-sm">
-            <span class="font-semibold">Deployment profile</span>
-            <UBadge v-for="fact in profile" :key="fact" color="neutral" variant="soft">{{ fact }}</UBadge>
-            <span class="w-full text-xs opacity-70">Build and provider facts, not runtime toggles. Changing a sync, storage or auth provider requires a planned data migration.</span>
-        </section>
         <AdminConfigEditor
-            title="Advanced Settings"
-            description="Infrastructure, security, providers, and deployment-level configuration."
-            icon="i-heroicons-adjustments-horizontal"
+            title="Advanced settings"
+            description="How this server is set up: sign-in, database, storage, limits and keys."
             :groups="advancedGroups"
             variant="advanced"
         />
+        <section aria-label="Current setup" class="flex flex-wrap items-center gap-2 rounded-[var(--md-border-radius)] border border-[var(--md-outline-variant)] p-4 text-sm">
+            <h3 class="me-1 font-semibold">Current setup</h3>
+            <UBadge v-for="fact in profile" :key="fact" color="neutral" variant="soft">{{ fact }}</UBadge>
+            <p class="w-full text-xs opacity-70">Changing the sign-in, database or storage provider means moving your data first.</p>
+        </section>
         <ResourcePolicy />
         <ServicePauses />
     </div>
@@ -30,10 +29,10 @@ definePageMeta({
 
 const publicConfig = useRuntimeConfig().public as Record<string, unknown> & { sync?: { provider?: string; enabled?: boolean }; storage?: { provider?: string }; openRouter?: { requireUserKey?: boolean } };
 const profile = computed(() => [
-    `Sync: ${publicConfig.sync?.enabled === false ? 'off' : publicConfig.sync?.provider ?? 'unknown'}`,
+    `Database: ${publicConfig.sync?.enabled === false ? 'off' : publicConfig.sync?.provider ?? 'unknown'}`,
     `Storage: ${publicConfig.storage?.provider ?? 'unknown'}`,
-    publicConfig.hostedBillingEnabled === true ? 'Hosted billing installed' : 'No hosted billing',
-    publicConfig.openRouter?.requireUserKey === true ? 'Personal AI keys required' : 'Instance AI key allowed',
+    publicConfig.hostedBillingEnabled === true ? 'Billing on' : 'Billing off',
+    publicConfig.openRouter?.requireUserKey === true ? 'People bring their own AI key' : 'Shared AI key',
 ]);
 
 const advancedGroups: ConfigGroup[] = [

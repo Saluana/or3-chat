@@ -156,7 +156,7 @@ function updatePolling() {
 
 async function loadStatus(silent = false) {
     try {
-        status.value = await $fetch<DashboardUpdateStatus>('/api/admin/update/status', { headers: ADMIN_HEADERS });
+        status.value = await $fetch<DashboardUpdateStatus, '/api/admin/update/status'>('/api/admin/update/status', { headers: ADMIN_HEADERS });
         pollingFailures = 0;
         reconnecting.value = false;
         pollingExpired.value = false;
@@ -178,7 +178,7 @@ async function loadPreview() {
     previewing.value = true;
     previewError.value = '';
     try {
-        const response = await $fetch<DashboardUpdatePreview>('/api/admin/update/preview', { method: 'POST', headers: ADMIN_HEADERS });
+        const response = await $fetch<DashboardUpdatePreview, '/api/admin/update/preview'>('/api/admin/update/preview', { method: 'POST', headers: ADMIN_HEADERS });
         preview.value = response.preview.assessment;
     } catch (error) {
         // The preview is advisory, but a silent failure hides an incompatible
@@ -196,7 +196,7 @@ async function loadPreview() {
 async function check() {
     checking.value = true;
     try {
-        status.value = await $fetch<DashboardUpdateStatus>('/api/admin/update/check', { method: 'POST', headers: ADMIN_HEADERS });
+        status.value = await $fetch<DashboardUpdateStatus, '/api/admin/update/check'>('/api/admin/update/check', { method: 'POST', headers: ADMIN_HEADERS });
         if (status.value?.kind === 'managed' && status.value.updateAvailable) {
             await loadPreview();
         } else {
@@ -221,7 +221,7 @@ async function start() {
     if (!approved) return;
     starting.value = true;
     try {
-        status.value = await $fetch<DashboardUpdateStatus>('/api/admin/update/start', {
+        status.value = await $fetch<DashboardUpdateStatus, '/api/admin/update/start'>('/api/admin/update/start', {
             method: 'POST',
             headers: ADMIN_HEADERS,
             body: { requestId: createRuntimeUuid(), targetVersion },

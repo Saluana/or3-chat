@@ -21,7 +21,7 @@ async function load() {
     saving.value = false;
     if (!workspaceId.value) return;
     try {
-        const policy = await $fetch('/api/workspaces/models', { query: { workspaceId: workspaceId.value } });
+        const policy = await $fetch<unknown, '/api/workspaces/models'>('/api/workspaces/models', { query: { workspaceId: workspaceId.value } });
         if (current === revision) initial.value = policy;
     } catch {
         if (current === revision) error.value = 'Could not load workspace models.';
@@ -35,7 +35,7 @@ async function save(models: WorkspaceModelChoices) {
     error.value = '';
     try {
         const submitted = WorkspaceModelChoicesSchema.parse(models);
-        await $fetch('/api/workspaces/models', { method: 'POST', headers: { 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT },
+        await $fetch<void, '/api/workspaces/models'>('/api/workspaces/models', { method: 'POST', headers: { 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT },
             body: { workspaceId: workspaceId.value, models: submitted } });
         if (current !== revision) return;
         initial.value = { ...submitted, hidden: initial.value!.hidden };

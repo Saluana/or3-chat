@@ -46,10 +46,7 @@
                         >
                             <!-- Mobile Drawer Header -->
                             <div class="p-4 border-b-[length:var(--md-border-width-subtle,var(--md-border-width,1px))] border-[var(--md-outline-variant)] flex items-center justify-between">
-                                <div>
-                                    <h1 class="text-lg font-bold">Admin</h1>
-                                    <p class="text-xs opacity-70 mt-1">System Control</p>
-                                </div>
+                                <span class="text-lg font-semibold">Admin</span>
                                 <UButton
                                     variant="ghost"
                                     color="neutral"
@@ -80,7 +77,7 @@
                                         :name="logoutIcon"
                                         class="w-5 h-5 flex-shrink-0 opacity-70"
                                     />
-                                    <span class="flex-1 text-left">Logout</span>
+                                    <span class="flex-1 text-left">Log out</span>
                                 </button>
                             </div>
 
@@ -91,13 +88,9 @@
                         </aside>
                     </template>
                 </USlideover>
-                <div class="flex flex-col">
-                    <h1 class="text-lg font-bold tracking-wide" style="font-family: 'Press Start 2P', monospace; font-size: 14px;">Admin</h1>
-                    <p class="text-[11px] opacity-60 font-medium tracking-wider">System Control</p>
-                </div>
+                <span class="text-lg font-semibold">Admin</span>
             </div>
             <div class="flex items-center gap-2">
-                <span class="text-xs text-[var(--md-on-surface-variant)] font-medium">v{{ appVersion }}</span>
                 <WorkspaceIndicator v-if="showWorkspaceContext" @click="openWorkspaceSelector" class="hidden sm:flex" />
             </div>
         </header>
@@ -107,23 +100,21 @@
             role="navigation"
             aria-label="Admin navigation"
             class="hidden lg:flex flex-shrink-0 flex-col border-r-[length:var(--md-border-width-subtle,var(--md-border-width,1px))] border-[var(--md-outline-variant)] bg-[var(--md-surface-container)] shadow-[var(--md-elevation-1)] transition-[width] duration-200 ease-out"
-            :class="isDesktopCollapsed ? 'w-20' : 'w-64'"
+            :class="isDesktopCollapsed ? 'w-[3.75rem]' : 'w-64'"
         >
-            <!-- Desktop Sidebar Header -->
-            <div class="p-4 border-b-[length:var(--md-border-width-subtle,var(--md-border-width,1px))] border-[var(--md-outline-variant)] flex items-center justify-between" :class="{ 'justify-center': isDesktopCollapsed }">
-                <div v-if="!isDesktopCollapsed">
-                    <h1 class="text-lg font-bold">Admin</h1>
-                    <p class="text-xs opacity-70 mt-1">System Control</p>
-                </div>
+            <!-- Text fades where it is and icons keep their place while the width changes. -->
+            <div class="flex h-16 shrink-0 items-center px-3.5 border-b-[length:var(--md-border-width-subtle,var(--md-border-width,1px))] border-[var(--md-outline-variant)]">
+                <span class="min-w-0 flex-1 overflow-hidden whitespace-nowrap text-lg font-semibold transition-opacity duration-200" :class="{ 'opacity-0': isDesktopCollapsed }" :aria-hidden="isDesktopCollapsed">Admin</span>
                 <UButton
                     variant="ghost"
                     color="neutral"
                     size="sm"
                     square
-                    :icon="isDesktopCollapsed ? expandIcon : collapseIcon"
+                    :icon="collapseIcon"
+                    :ui="{ leadingIcon: ['transition-transform duration-200', isDesktopCollapsed && 'rotate-180'] }"
                     @click="toggleDesktopCollapse"
                     :aria-label="isDesktopCollapsed ? 'Expand sidebar' : 'Collapse sidebar'"
-                    class="theme-btn"
+                    class="theme-btn shrink-0"
                 />
             </div>
 
@@ -137,36 +128,30 @@
 
             <!-- Desktop Logout -->
             <div class="p-2 border-t-[length:var(--md-border-width-subtle,var(--md-border-width,1px))] border-[var(--md-outline-variant)]">
-                <button
-                    class="w-full flex items-center gap-3 px-3 py-2 text-sm font-medium rounded-[var(--md-border-radius-small,var(--md-sys-shape-corner-small,4px))] transition-colors text-[var(--md-sys-color-error)] hover:bg-[var(--md-sys-color-error)]/10 focus:outline-none focus:ring-2 focus:ring-[var(--md-sys-color-error)] focus:ring-offset-2 focus:ring-offset-[var(--md-surface-container)] group relative"
-                    :class="{ 'justify-center': isDesktopCollapsed }"
-                    @click="handleLogout"
-                >
-                    <UIcon
-                        :name="logoutIcon"
-                        class="w-5 h-5 flex-shrink-0 opacity-70 group-hover:opacity-100"
-                    />
-                    <span v-if="!isDesktopCollapsed" class="flex-1 text-left">Logout</span>
-                    <!-- Tooltip for collapsed state -->
-                    <div
-                        v-if="isDesktopCollapsed"
-                        class="absolute left-full ml-2 px-2 py-1 bg-[var(--md-surface-container-highest)] text-[var(--md-on-surface)] text-xs rounded-[var(--md-border-radius-small)] shadow-lg opacity-0 group-hover:opacity-100 pointer-events-none whitespace-nowrap z-50 transition-opacity duration-150"
+                <UTooltip text="Log out" :disabled="!isDesktopCollapsed" :content="{ side: 'right' }">
+                    <button
+                        class="w-full flex items-center gap-3 overflow-hidden whitespace-nowrap px-3 py-2 text-sm font-medium rounded-[var(--md-border-radius-small,var(--md-sys-shape-corner-small,4px))] transition-colors text-[var(--md-sys-color-error)] hover:bg-[var(--md-sys-color-error)]/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--md-sys-color-error)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--md-surface-container)] group"
+                        @click="handleLogout"
                     >
-                        Logout
-                    </div>
-                </button>
+                        <UIcon
+                            :name="logoutIcon"
+                            class="w-5 h-5 flex-shrink-0 opacity-70 group-hover:opacity-100"
+                        />
+                        <span class="flex-1 text-left transition-opacity duration-200" :class="{ 'opacity-0': isDesktopCollapsed }">Log out</span>
+                    </button>
+                </UTooltip>
             </div>
 
             <!-- Desktop Sidebar Footer -->
-            <div class="p-4 border-t-[length:var(--md-border-width-subtle,var(--md-border-width,1px))] border-[var(--md-outline-variant)] text-xs text-[var(--md-on-surface-variant)]" role="contentinfo" :class="{ 'text-center': isDesktopCollapsed }">
-                <span v-if="!isDesktopCollapsed">OR3 v{{ appVersion }}</span>
-                <span v-else>v{{ appVersion }}</span>
+            <div class="overflow-hidden whitespace-nowrap p-4 border-t-[length:var(--md-border-width-subtle,var(--md-border-width,1px))] border-[var(--md-outline-variant)] text-xs text-[var(--md-on-surface-variant)]" role="contentinfo">
+                <span class="transition-opacity duration-200" :class="{ 'opacity-0': isDesktopCollapsed }" :aria-hidden="isDesktopCollapsed">OR3 v{{ appVersion }}</span>
             </div>
         </aside>
 
         <!-- Main Content -->
-        <main 
+        <main
             id="main-content"
+            ref="main"
             role="main"
             class="flex-1 overflow-y-auto bg-[var(--md-surface)] pt-16 lg:pt-0"
             tabindex="-1"
@@ -195,9 +180,11 @@
                     </UButton>
                 </div>
             </div>
-            
-            <div class="max-w-5xl mx-auto p-4 sm:p-6 lg:p-8">
-                <NuxtPage />
+
+            <div class="p-4 sm:p-6 lg:p-8">
+                <div class="admin-page or3-view-stack min-h-[calc(100dvh-10rem)]">
+                    <NuxtPage :transition="pageTransition" />
+                </div>
             </div>
         </main>
 
@@ -239,6 +226,7 @@ import { useMediaQuery } from '@vueuse/core';
 import { useAdminPages } from '~/composables/admin/useAdminPlugins';
 import { useConfirmDialog } from '~/composables/admin/useConfirmDialog';
 import { useAdminSession } from '~/composables/admin/useAdminData';
+import { holdLeavingView } from '~/utils/motion';
 import AdminNavLinks from '~/components/admin/AdminNavLinks.vue';
 import ConfirmDialog from '~/components/admin/ConfirmDialog.vue';
 import WorkspaceIndicator from '~/components/admin/WorkspaceIndicator.vue';
@@ -262,38 +250,23 @@ watch(isDesktop, (desktop) => {
     if (desktop) closeMobileMenu();
 });
 
-// Desktop collapse state.
-// Keep SSR and initial client render deterministic, then hydrate from localStorage.
-const isDesktopCollapsed = useState<boolean>('admin-sidebar-collapsed', () => false);
-const isDesktopCollapseHydrated = ref(false);
+// A cookie lets the server draw the sidebar at its saved width.
+const isDesktopCollapsed = useCookie<boolean>('admin-sidebar-collapsed', { default: () => false, maxAge: 31_536_000, sameSite: 'lax' });
 
-onMounted(() => {
-    try {
-        const raw = localStorage.getItem('admin-sidebar-collapsed');
-        if (raw === 'true' || raw === 'false') {
-            isDesktopCollapsed.value = raw === 'true';
-        }
-    } catch {
-        // ignore storage errors
-    } finally {
-        isDesktopCollapseHydrated.value = true;
-    }
-});
-
-watch(isDesktopCollapsed, (collapsed) => {
-    if (!isDesktopCollapseHydrated.value) return;
-    try {
-        localStorage.setItem('admin-sidebar-collapsed', String(collapsed));
-    } catch {
-        // ignore storage errors
-    }
-});
+const main = useTemplateRef<HTMLElement>('main');
+const pageTransition = {
+    name: 'or3-reveal',
+    onBeforeLeave(element: Element) {
+        holdLeavingView(element);
+        // Every page starts at the top.
+        if (main.value) main.value.scrollTop = 0;
+    },
+};
 
 // Icons
 const menuIcon = useIcon('ui.menu');
 const closeIcon = useIcon('ui.close');
 const collapseIcon = useIcon('ui.chevron.left');
-const expandIcon = useIcon('ui.chevron.right');
 const logoutIcon = useIcon('ui.logout');
 
 // Nav link icons (Issue 27: Move useIcon calls to top level)
@@ -301,7 +274,6 @@ const homeIcon = useIcon('dashboard.home');
 const workspacesIcon = useIcon('admin.workspaces');
 const workspaceIcon = useIcon('admin.workspace');
 const pluginsIcon = useIcon('dashboard.plugins');
-const settingsIcon = useIcon('dashboard.settings');
 const systemIcon = useIcon('ui.settings');
 const brandingIcon = 'i-heroicons-paint-brush';
 const featuresIcon = 'i-heroicons-sparkles';
@@ -343,18 +315,14 @@ function handleError(error: Error) {
 // Handle logout
 async function handleLogout() {
     try {
-        // Clear localStorage items
-        localStorage.removeItem('admin-sidebar-collapsed');
-        
         // Clear workspace context (per requirements: don't persist across sessions)
         clearWorkspace();
         
         // Call server logout (this will clear httpOnly cookie server-side)
-        await $fetch('/api/admin/auth/logout', { method: 'POST', credentials: 'include' });
+        await $fetch<void, '/api/admin/auth/logout'>('/api/admin/auth/logout', { method: 'POST', credentials: 'include' });
         
         toast.add({
             title: 'Logged out',
-            description: 'You have been logged out successfully',
             color: 'success',
         });
         
@@ -362,7 +330,7 @@ async function handleLogout() {
         window.location.href = '/admin/login';
     } catch (err: unknown) {
         toast.add({
-            title: 'Logout failed',
+            title: 'Could not log out',
             description: getMessage(err, 'An error occurred'),
             color: 'error',
         });
@@ -403,13 +371,14 @@ const navLinks = computed<NavLink[]>(() => {
             { label: 'Workspaces', to: '/admin/workspaces', icon: workspacesIcon.value, section: 'Site' },
             { label: 'UI & Branding', to: '/admin/branding', icon: brandingIcon, section: 'Experience' },
             { label: 'Features', to: '/admin/features', icon: featuresIcon, section: 'Experience' },
-            { label: 'Themes', to: '/admin/themes', icon: settingsIcon.value, section: 'Experience' },
+            { label: 'Themes', to: '/admin/themes', icon: 'i-lucide-palette', section: 'Experience' },
             { label: 'Plugins', to: '/admin/plugins', icon: pluginsIcon.value, section: 'Extensions' },
-            { label: 'Webhooks', to: '/admin/webhooks', icon: pluginsIcon.value, section: 'Extensions' },
-            { label: 'Operations', to: '/admin/system', icon: systemIcon.value, section: 'Operations' },
-            { label: 'Storage', to: '/admin/storage', icon: 'i-lucide-database', section: 'Operations' },
-            { label: 'Activity', to: '/admin/activity', icon: 'i-lucide-history', section: 'Operations' },
-            { label: 'Advanced Settings', to: '/admin/advanced', icon: advancedIcon, section: 'Operations' }
+            { label: 'Shop', to: '/admin/shop', icon: 'i-lucide-store', section: 'Extensions' },
+            { label: 'Webhooks', to: '/admin/webhooks', icon: 'i-lucide-webhook', section: 'Extensions' },
+            { label: 'Operations', to: '/admin/system', icon: systemIcon.value, section: 'Server' },
+            { label: 'Storage', to: '/admin/storage', icon: 'i-lucide-database', section: 'Server' },
+            { label: 'Activity', to: '/admin/activity', icon: 'i-lucide-history', section: 'Server' },
+            { label: 'Advanced settings', to: '/admin/advanced', icon: advancedIcon, section: 'Server' }
         );
     }
 
@@ -417,8 +386,7 @@ const navLinks = computed<NavLink[]>(() => {
         base.push({ label: 'Plugins', to: '/admin/plugins', icon: pluginsIcon.value, section: 'Extensions' });
         base.push({ label: 'Settings', to: '/admin/workspace', icon: 'i-lucide-hard-drive', section: 'Workspace' });
     }
-    
-    // Sort logic or visual separators could be added here
+
     const pluginLinks = adminPages.value.map((page) => ({
         label: page.label,
         to: `/admin/extensions/${page.path ?? page.id}`,
@@ -443,3 +411,11 @@ watch(() => route.path, () => {
 });
 
 </script>
+
+<style scoped>
+/* The page itself sets its width, so a departing page keeps its own. */
+.admin-page > :deep(:not([class*='max-w-'])) {
+    max-width: 64rem;
+    margin-inline: auto;
+}
+</style>

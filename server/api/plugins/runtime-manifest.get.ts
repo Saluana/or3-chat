@@ -1,7 +1,7 @@
 import { normalizePluginLibraryCategory } from '~~/shared/plugins/library-categories';
 import { parseSha256 } from '~~/shared/plugins/digest';
 import { createHash } from 'node:crypto';
-import { defineEventHandler } from 'h3';
+import { defineEventHandler, getQuery } from 'h3';
 import { useRuntimeConfig } from '#imports';
 import { bundledPluginCatalog } from '#or3-bundled-plugin-catalog';
 import { resolveSessionContext } from '../../auth/session';
@@ -117,15 +117,21 @@ export default defineEventHandler(
             (runtimeConfig.admin as { pluginModuleLoaderV2WorkspaceIds?: string[] } | undefined)
                 ?.pluginModuleLoaderV2WorkspaceIds ?? [],
     });
+        // The Shop's Installed view still needs the full inventory. Execution
+        // consumers only need the active workspace's configured plugins.
+        const workspaceOnly = getQuery(event).scope === 'enabled';
         const packageCatalog = new PluginPackageRouteCatalog();
+        const enabledRequest = getEnabledPlugins(settingsStore, workspaceId);
         const [installedExtensions, enabledConfigured, selectedPackageCatalogs] = await Promise.all([
-        listInstalledExtensions(),
-        getEnabledPlugins(settingsStore, workspaceId),
-        // This is metadata-only pointer/manifest inspection. Policy still
-        // runs before any package module can be imported, while operators get
-        // a stable blocked reason instead of a mysteriously missing package.
-        packageCatalog.listSelected(),
-    ]);
+            workspaceOnly
+                ? enabledRequest.then((ids) => ids.length ? listInstalledExtensions() : [])
+                : listInstalledExtensions(),
+            enabledRequest,
+            workspaceOnly
+                ? enabledRequest.then((ids) => packageCatalog.listSelected(ids))
+                : packageCatalog.listSelected(),
+        ]);
+        const workspaceEnabled = new Set(enabledConfigured);
 
         // A recorded V2 pointer owns the plugin identity even when it currently
         // selects nothing (candidate-only or cleared). Such an id must not be
@@ -136,7 +142,8 @@ export default defineEventHandler(
         const installedPlugins = installedExtensions
         .filter(
             (entry) =>
-                entry.kind === 'plugin' && !v2OwnedPluginIds.has(entry.id)
+                entry.kind === 'plugin' && !v2OwnedPluginIds.has(entry.id) &&
+                (!workspaceOnly || workspaceEnabled.has(entry.id))
         )
         .sort((a, b) => a.id.localeCompare(b.id));
         const bundledV1Plugins = installedPlugins.filter((plugin) => !isLegacyV2Plugin(plugin));
@@ -337,6 +344,9 @@ export default defineEventHandler(
                           ? eligibility.blockCode
                           : access.reasons[0] ?? eligibility.blockCode,
                 lifecycleCoverage: 'managed-v2' as const,
+                ...(eligibility.status === 'ready' && eligibility.planEndsAt !== undefined
+                    ? { planEndsAt: eligibility.planEndsAt }
+                    : {}),
             };
                 if (eligibility.status === 'blocked') {
                 const blockCode = eligibility.blockCode ?? 'package-dependency-blocked';
