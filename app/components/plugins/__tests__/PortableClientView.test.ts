@@ -23,7 +23,8 @@ const fetchMock = vi.fn();
 const navigateToMock = vi.fn();
 const drafts = new Map<string, { values: Record<string, string | boolean>; dirty: Set<string> }>();
 
-vi.mock('~/composables/plugins/portable-client-runtime', () => ({
+vi.mock('~/composables/plugins/portable-client-runtime', async (importOriginal) => ({
+    readFieldReplacement: (await importOriginal<typeof import('~/composables/plugins/portable-client-runtime')>()).readFieldReplacement,
     activatePortableClient: (...args: unknown[]) => activateMock(...args),
     restartPortableClient: (...args: unknown[]) => activateMock(sourceMock(...args)),
     usePortableActivations: () => activations,

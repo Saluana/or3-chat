@@ -64,6 +64,12 @@ export default defineNuxtPlugin(() => {
         const session = useSessionContext({ autoLoad: false });
         watch(() => session.data.value?.session?.role, role => {
             if (role === 'owner') registerDashboardPluginPage('workspaces', {
+                id: 'chat-home', order: 198.6, title: 'Chat start screen', icon: 'i-lucide-layout-template',
+                description: 'Customize what members see when starting a chat.',
+                component: () => import('~/components/dashboard/workspace/WorkspaceChatHomeSettings.vue'),
+            });
+            else unregisterDashboardPluginPage('workspaces', 'chat-home');
+            if (role === 'owner') registerDashboardPluginPage('workspaces', {
                 id: 'available-models', order: 198.5, title: 'Available models', icon: 'i-lucide-cpu',
                 description: 'Choose the chat models for this workspace.',
                 component: () => import('~/components/dashboard/workspace/WorkspaceModelsPage.vue'),

@@ -1,5 +1,5 @@
 import { eligibleWorkspacePluginDescriptors } from '~~/shared/plugins/workspace-plugin-coordinator';
-import { shallowReactive } from 'vue';
+import { shallowReactive, shallowRef } from 'vue';
 import type { PluginRuntimeManifestResponse } from '~~/shared/plugins/runtime-manifest';
 import type { PackageV2PluginDescriptor } from '~~/shared/plugins/runtime-descriptor';
 
@@ -47,6 +47,8 @@ export class TrustedV2ClientManager {
         controller: AbortController;
     }>();
     readonly #observations = shallowReactive(new Map<string, TrustedV2ObservedActivation>());
+    /** Workspace whose trusted packages have all finished setup (or failed). */
+    readonly readyWorkspaceId = shallowRef<string | null>(null);
     #generation = 0;
     #controller = new AbortController();
     #queue: Promise<void> = Promise.resolve();
@@ -66,6 +68,7 @@ export class TrustedV2ClientManager {
         const controller = new AbortController();
         this.#controller = controller;
         const isCurrent = () => generation === this.#generation && !controller.signal.aborted;
+        this.readyWorkspaceId.value = null;
         for (const [id, current] of this.#active) {
             const next = wanted.get(id);
             if (next?.descriptorKey !== current.descriptor.descriptorKey ||
@@ -74,62 +77,76 @@ export class TrustedV2ClientManager {
             }
         }
         return this.#enqueue(async () => {
-            if (!isCurrent()) return;
-            const cleanupErrors: unknown[] = [];
-            for (const [id, current] of this.#active) {
-                const next = wanted.get(id);
-                if (
-                    next?.descriptorKey === current.descriptor.descriptorKey &&
-                    next.workspaceId === current.descriptor.workspaceId &&
-                    !current.controller.signal.aborted
-                ) continue;
-                try {
-                    await current.activation.dispose();
-                    this.#active.delete(id);
-                    this.#observations.delete(id);
-                } catch (error) {
-                    cleanupErrors.push(error);
-                    try { this.#options.onError?.(id, error); } catch { /* Continue disposing the remaining plugins. */ }
-                }
-            }
-            if (cleanupErrors.length) throw cleanupErrors[0];
-            for (const [id, descriptor] of wanted) {
-                if (!isCurrent()) return;
-                if (this.#active.has(id)) continue;
-                // A manifest generation owns pending setup, not the lifetime of
-                // an activation retained by the next manifest.
-                const activationController = new AbortController();
-                const abortActivation = () => activationController.abort(controller.signal.reason);
-                controller.signal.addEventListener('abort', abortActivation, { once: true });
-                try {
-                    const activation = await this.#options.activate(
-                        descriptor, generation, activationController.signal,
-                        isCurrent
-                    );
-                    if (!isCurrent()) {
-                        await activation.dispose();
-                        return;
-                    }
-                    this.#active.set(id, { descriptor, activation, controller: activationController });
-                    this.#observations.set(id, {
-                        pluginId: id,
-                        version: descriptor.version,
-                        packageDigest: descriptor.artifact.packageDigest,
-                        workspaceId: descriptor.workspaceId,
-                        observedAt: new Date().toISOString(),
-                    });
-                } catch (error) {
-                    activationController.abort(error);
-                    if (isCurrent()) this.#options.onError?.(id, error);
-                } finally {
-                    controller.signal.removeEventListener('abort', abortActivation);
-                }
+            try {
+                await this.#reconcile(wanted, generation, controller, isCurrent);
+            } finally {
+                if (isCurrent()) this.readyWorkspaceId.value = workspaceId;
             }
         });
     }
 
+    async #reconcile(
+        wanted: Map<string, PackageV2PluginDescriptor>,
+        generation: number,
+        controller: AbortController,
+        isCurrent: () => boolean,
+    ): Promise<void> {
+        if (!isCurrent()) return;
+        const cleanupErrors: unknown[] = [];
+        for (const [id, current] of this.#active) {
+            const next = wanted.get(id);
+            if (
+                next?.descriptorKey === current.descriptor.descriptorKey &&
+                next.workspaceId === current.descriptor.workspaceId &&
+                !current.controller.signal.aborted
+            ) continue;
+            try {
+                await current.activation.dispose();
+                this.#active.delete(id);
+                this.#observations.delete(id);
+            } catch (error) {
+                cleanupErrors.push(error);
+                try { this.#options.onError?.(id, error); } catch { /* Continue disposing the remaining plugins. */ }
+            }
+        }
+        if (cleanupErrors.length) throw cleanupErrors[0];
+        for (const [id, descriptor] of wanted) {
+            if (!isCurrent()) return;
+            if (this.#active.has(id)) continue;
+            // A manifest generation owns pending setup, not the lifetime of
+            // an activation retained by the next manifest.
+            const activationController = new AbortController();
+            const abortActivation = () => activationController.abort(controller.signal.reason);
+            controller.signal.addEventListener('abort', abortActivation, { once: true });
+            try {
+                const activation = await this.#options.activate(
+                    descriptor, generation, activationController.signal,
+                    isCurrent
+                );
+                if (!isCurrent()) {
+                    await activation.dispose();
+                    return;
+                }
+                this.#active.set(id, { descriptor, activation, controller: activationController });
+                this.#observations.set(id, {
+                    pluginId: id,
+                    version: descriptor.version,
+                    packageDigest: descriptor.artifact.packageDigest,
+                    workspaceId: descriptor.workspaceId,
+                    observedAt: new Date().toISOString(),
+                });
+            } catch (error) {
+                activationController.abort(error);
+                if (isCurrent()) this.#options.onError?.(id, error);
+            } finally {
+                controller.signal.removeEventListener('abort', abortActivation);
+            }
+        }
+    }
+
     stopAll(): Promise<void> {
         ++this.#generation;
+        this.readyWorkspaceId.value = null;
         this.#controller.abort('workspace-ended');
         for (const current of this.#active.values()) current.controller.abort('workspace-ended');
         return this.#enqueue(async () => {
@@ -161,6 +178,11 @@ const noActivations: ReadonlyMap<string, TrustedV2ObservedActivation> = new Map(
 /** Workspace DB teardown waits for trusted package cleanup before switching. */
 export function installTrustedV2ClientManager(manager: TrustedV2ClientManager): void {
     installedManager = manager;
+}
+
+/** Workspace whose trusted packages finished setup; `undefined` when this host runs no trusted packages. */
+export function trustedV2ReadyWorkspaceId(): string | null | undefined {
+    return installedManager?.readyWorkspaceId.value;
 }
 
 /** Browser-local evidence that the exact trusted package completed setup. */

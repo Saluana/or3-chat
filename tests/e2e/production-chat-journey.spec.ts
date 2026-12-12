@@ -1065,7 +1065,7 @@ for (const mode of ['native', 'picker-file-expires', 'reader-fails', 'both-reads
         if (hookModule || mode === 'picker-file-expires') {
             await input.fill('Start the conversation.');
             await send.click();
-            await expect(page.getByText('Hello from deterministic stream.', { exact: true })).toBeVisible();
+            await expect(pane.getByText('Hello from deterministic stream.', { exact: true })).toBeVisible();
         }
         if (hookModule) {
             await page.getByRole('button', { name: 'New split', exact: true }).click();

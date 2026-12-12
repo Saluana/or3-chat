@@ -16,6 +16,9 @@ const shopAdmin = shop && process.argv.includes('--admin');
 // Build once and test the small Node server. Uses far less memory than the development server.
 const compiled = process.argv.includes('--compiled');
 const billing = shop || process.argv.includes('--billing');
+const chatHome = process.argv.includes('--chat-home');
+
+if (billing && chatHome) throw new Error('Select --billing, --shop or --chat-home.');
 const grepIndex = process.argv.indexOf('--grep');
 const grep = grepIndex < 0 ? (shopAdmin ? 'Shop admin' : null) : process.argv[grepIndex + 1];
 if (grepIndex >= 0 && !grep) throw new Error('--grep requires a Playwright test pattern.');
@@ -43,6 +46,17 @@ let registry: { origin: string; releaseKeys: string; stop(): unknown } | undefin
 let connectorService: { url: URL; stop(force: boolean): unknown } | undefined;
 let bucket: Awaited<ReturnType<typeof prepareS3TestBucket>> | undefined;
 const root = await mkdtemp(join(tmpdir(), 'or3-workspace-cloud-e2e-'));
+// --watch keeps accounts, data, sign-in secrets and the port across restarts.
+// Delete output/workspace-cloud-dev to start over. Test runs stay disposable.
+const watch = process.argv.includes('--watch');
+const state = watch ? join(sourceRoot, 'output', 'workspace-cloud-dev') : root;
+const secret = () => crypto.randomUUID() + crypto.randomUUID();
+let kept: { port?: number; jwt: string; refresh: string; storage: string } = { jwt: secret(), refresh: secret(), storage: secret() };
+if (watch) {
+    await mkdir(state, { recursive: true });
+    try { kept = { ...kept, ...JSON.parse(await readFile(join(state, 'dev-state.json'), 'utf8')) }; }
+    catch (error) { if ((error as { code?: string }).code !== 'ENOENT') throw error; }
+}
 async function removeOverlay() {
     // Installed extension copies have read-only directories. Never follow the
     // overlay's dependency/source symlinks when restoring deletion permissions.
@@ -78,6 +92,25 @@ try {
         }
         else if (name !== 'or3.providers.generated.ts') await symlink(join(sourceRoot, name), join(root, name));
     }
+    if (chatHome) {
+        // Exercise both theme branches through the real theme manifest in this disposable copy.
+        const disabled = join(root, 'app/theme/retro/theme.ts');
+        const custom = join(root, 'app/theme/cyberpunk/theme.ts');
+        const declaration = 'export default defineTheme({';
+        for (const [path, fields] of [
+            [disabled, 'chatEmptyState: false,'],
+            [custom, `chatEmptyState: {}, componentContractVersion: 1,
+                customComponents: { 'chat-empty-state': './components/E2eChatHome.vue' },`],
+        ] as const) {
+            const source = await readFile(path, 'utf8');
+            if (!source.includes(declaration)) throw new Error(`Cannot seed the chat-home theme fixture in ${path}`);
+            await writeFile(path, source.replace(declaration, `${declaration}\n    ${fields}`));
+        }
+        const components = join(root, 'app/theme/cyberpunk/components');
+        await mkdir(components, { recursive: true });
+        await writeFile(join(components, 'E2eChatHome.vue'),
+            '<template><section class="chat-empty-state" aria-label="Custom theme start screen"><h1>Custom theme welcome</h1></section></template>');
+    }
     // Wrap the copied setup step only in this disposable server to exercise a real interrupted request.
     const applyPath = join(root, 'server/workspace-templates/apply.ts');
     await cp(applyPath, join(root, 'server/workspace-templates/apply-original.ts'));
@@ -102,8 +135,12 @@ export function applyTemplate(...args: Parameters<typeof apply>) {
         });
         else await symlink(join(sourceRoot, 'node_modules', name), join(root, 'node_modules', name));
     }
-    const probe = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('port probe') });
+    const serveProbe = (port: number) => Bun.serve({ hostname: '127.0.0.1', port, fetch: () => new Response('port probe') });
+    let probe: ReturnType<typeof serveProbe>;
+    try { probe = serveProbe(kept.port ?? 0); }
+    catch { probe = serveProbe(0); }
     const port = probe.port!;
+    if (watch) await writeFile(join(state, 'dev-state.json'), JSON.stringify({ ...kept, port }), { mode: 0o600 });
     await probe.stop(true);
     // Nitro's dev worker has no client socket. Exercise trial eligibility through
     // the existing loopback proxy, which replaces untrusted forwarding headers.
@@ -132,11 +169,42 @@ export function applyTemplate(...args: Parameters<typeof apply>) {
     }
     if (storageProvider === 's3') bucket = await prepareS3TestBucket(`http://127.0.0.1:${port}`);
     await writeFile(join(root, 'profile.json'), JSON.stringify({ root, origin: `http://127.0.0.1:${port}`, syncProvider: convex ? 'convex' : 'sqlite', storageProvider, providers }));
-    const watch = process.argv.includes('--watch');
+    let calendarCandidate: string | undefined;
+    if (chatHome && !convex && storageProvider === 'fs' && !process.argv.includes('--build')) {
+        const calendarSource = join(sourceRoot, 'examples/plugins/workspace-calendar');
+        const calendar = join(root, 'calendar-fixture');
+        const sdk = join(sourceRoot, 'packages/plugin-sdk');
+        const cli = join(sdk, 'bin/or3-plugin.mjs');
+        await cp(calendarSource, calendar, {
+            recursive: true,
+            filter: path => !['dist', 'node_modules', '.or3-pack'].some(name => path === join(calendarSource, name)),
+        });
+        await mkdir(join(calendar, 'node_modules/@or3'), { recursive: true });
+        await symlink(sdk, join(calendar, 'node_modules/@or3/plugin-sdk'));
+        calendarCandidate = join(root, 'workspace-calendar-candidate');
+        await writeFile(join(root, 'launcher.json'), JSON.stringify({ host: '127.0.0.1', port }));
+        for (const args of [
+            ['bun', 'run', '--cwd', sdk, 'build'],
+            ['bun', cli, 'candidate', calendar, '--out', calendarCandidate],
+        ]) {
+            const stage = Bun.spawn(args, { cwd: sourceRoot, stdout: 'inherit', stderr: 'inherit' });
+            if (await stage.exited !== 0) throw new Error('The workspace calendar package could not be assembled.');
+        }
+    }
+    const testSelection = shop ? [
+        `tests/e2e/${shopAdmin ? 'shop-admin' : 'shop'}.spec.ts`, '--grep-invert',
+        grep ? 'Shop without hosted billing' : '@shop-catalog|@shop-ui|@shop-display|Shop closed|Shop without hosted billing',
+    ] : billing ? ['tests/e2e/hosted-billing.spec.ts']
+        // Playwright treats this as a path filter: every tests/e2e/workspace-chat-home*.spec.ts file.
+        : chatHome ? ['tests/e2e/workspace-chat-home']
+        : ['tests/e2e/or3-cloud-auth.spec.ts', '--grep', 'workspace cloud profile'];
     const command = process.argv.includes('--build') ? ['bun', 'run', 'build']
         : watch ? ['bun', 'run', 'dev', '--host', '127.0.0.1', '--port', String(port)]
-        : ['bunx', 'playwright', 'test', ...(shop ? [`tests/e2e/${shopAdmin ? 'shop-admin' : 'shop'}.spec.ts`, '--grep-invert', grep ? 'Shop without hosted billing' : '@shop-catalog|@shop-ui|@shop-display|Shop closed|Shop without hosted billing'] : billing ? ['tests/e2e/hosted-billing.spec.ts'] : ['tests/e2e/or3-cloud-auth.spec.ts', '--grep', 'workspace cloud profile']), ...(grep ? ['--grep', grep] : []), '--workers=1', '--reporter=line', '--trace=on', '--output', join(root, 'test-results')];
-    if (watch) console.log(`Disposable cloud Chrome profile: http://127.0.0.1:${port}/`);
+        : ['bunx', 'playwright', 'test', ...testSelection, ...(grep ? ['--grep', grep] : []), '--workers=1', '--reporter=line', '--trace=on', '--output', join(root, 'test-results')];
+    if (watch) {
+        console.log(`Disposable cloud Chrome profile: http://127.0.0.1:${port}/`);
+        if (calendarCandidate) console.log(`Workspace calendar candidate: ${calendarCandidate}`);
+    }
     const run = (command: string[], hostedBilling = billing, extra: Record<string, string> = {}) => Bun.spawn(command, {
         cwd: root, stdout: 'inherit', stderr: 'inherit', env: {
             ...process.env,
@@ -149,21 +217,31 @@ export function applyTemplate(...args: Parameters<typeof apply>) {
             OR3_SYNC_ENABLED: 'true', OR3_CLOUD_SYNC_ENABLED: 'true', OR3_SYNC_PROVIDER: convex ? 'convex' : 'sqlite',
             VITE_CONVEX_URL: convex?.url ?? '', CONVEX_SELF_HOSTED_ADMIN_KEY: convex?.adminKey ?? '',
             OR3_CONVEX_ALLOW_INSECURE_HTTP: convex ? 'true' : 'false',
-            OR3_SQLITE_DRIVER: 'better-sqlite3', OR3_SQLITE_DB_PATH: join(root, 'sync.sqlite'),
-            OR3_PLUGIN_DEV_COOKIE_SCOPE: root.split('/').at(-1),
-            OR3_BASIC_AUTH_DB_PATH: join(root, 'auth.sqlite'),
-            OR3_BASIC_AUTH_JWT_SECRET: crypto.randomUUID() + crypto.randomUUID(),
-            OR3_BASIC_AUTH_REFRESH_SECRET: crypto.randomUUID() + crypto.randomUUID(),
+            OR3_SQLITE_DRIVER: 'better-sqlite3', OR3_SQLITE_DB_PATH: join(state, 'sync.sqlite'),
+            OR3_PLUGIN_DEV_COOKIE_SCOPE: watch ? 'workspace-cloud-dev' : root.split('/').at(-1),
+            OR3_BASIC_AUTH_DB_PATH: join(state, 'auth.sqlite'),
+            OR3_BASIC_AUTH_JWT_SECRET: kept.jwt,
+            OR3_BASIC_AUTH_REFRESH_SECRET: kept.refresh,
             OR3_BASIC_AUTH_BOOTSTRAP_EMAIL: 'workspace-e2e@example.test',
             OR3_BASIC_AUTH_BOOTSTRAP_PASSWORD: 'DisposableWorkspaceE2e!123',
             OR3_STORAGE_ENABLED: 'true', OR3_CLOUD_STORAGE_ENABLED: 'true', NUXT_PUBLIC_STORAGE_PROVIDER: storageProvider, OR3_STORAGE_PROVIDER: storageProvider,
             ...bucket?.env,
-            OR3_STORAGE_FS_ROOT: join(root, 'storage'), OR3_STORAGE_FS_TOKEN_SECRET: crypto.randomUUID() + crypto.randomUUID(),
+            OR3_STORAGE_FS_ROOT: join(state, 'storage'), OR3_STORAGE_FS_TOKEN_SECRET: kept.storage,
             OR3_PRODUCTION_JOURNEY_TEST_HARNESS: journeys ? 'true' : 'false',
             OR3_BACKGROUND_STREAMING_ENABLED: 'false', OR3_WORKSPACE_CLOUD_E2E: 'true', OR3_WORKSPACE_CLOUD_E2E_DIR: root,
+            OR3_WORKSPACE_CHAT_HOME_E2E: chatHome ? 'true' : 'false',
+            ...(calendarCandidate ? {
+                OR3_WORKSPACE_CHAT_HOME_CALENDAR_CANDIDATE: calendarCandidate,
+                OR3_PLUGIN_DEVELOPMENT: '1', OR3_PLUGIN_DEV_PROFILE: root,
+                OR3_EXTENSIONS_ROOT: join(state, 'calendar-extensions'),
+                OR3_PLUGIN_MODULE_LOADER_V2_ENABLED: 'true',
+                OR3_PLUGIN_RUNTIME_V2_ENABLED: 'true',
+                OR3_PLUGIN_ISOLATION_ENABLED: 'true',
+                OR3_ADMIN_JWT_SECRET: crypto.randomUUID() + crypto.randomUUID(),
+            } : {}),
             // This disposable profile does not persist personal model credentials.
             NUXT_SECRETS_PROVIDER: '',
-            OR3_ADMIN_DATA_DIR: join(root, 'admin'), PW_PORT: String(port), PW_SKIP_WEB_SERVER: String(compiled),
+            OR3_ADMIN_DATA_DIR: join(state, 'admin'), PW_PORT: String(port), PW_SKIP_WEB_SERVER: String(compiled),
             OR3_ADMIN_USERNAME: 'workspace-e2e-admin', OR3_ADMIN_PASSWORD: 'DisposableAdminE2e!123',
             OR3_HOSTED_BILLING_ENABLED: hostedBilling ? 'true' : 'false',
             ...(hostedBilling ? {
@@ -186,7 +264,10 @@ export function applyTemplate(...args: Parameters<typeof apply>) {
             } : {}),
             // Lets the server reach this one loopback service, which its address checks otherwise refuse.
             ...(connectorService ? { TEST: 'true', OR3_CONNECTORS_E2E_ORIGIN: connectorService.url.origin } : {}),
-            OPENROUTER_API_KEY: '', OR3_OPENROUTER_API_KEY: '', NUXT_OPENROUTER_API_KEY: '',
+            OPENROUTER_API_KEY: chatHome ? 'disposable-chat-home-model-key' : '',
+            OR3_OPENROUTER_API_KEY: chatHome ? 'disposable-chat-home-model-key' : '',
+            NUXT_OPENROUTER_API_KEY: chatHome ? 'disposable-chat-home-model-key' : '',
+            ...(chatHome ? { OR3_OPENROUTER_BASE_URL: `http://127.0.0.1:${port}/api/__or3-e2e` } : {}),
             ...extra,
         },
     });
@@ -221,7 +302,11 @@ export function applyTemplate(...args: Parameters<typeof apply>) {
                 '--grep', pattern, '--workers=1', '--reporter=line', '--trace=on', '--output', join(root, folder)], hosted).exited;
         }
     }
-    const output = join(sourceRoot, shop ? `output/${shopAdmin ? 'shop-admin' : 'shop'}` : billing ? 'output/hosted-billing' : `output/workspace-assistant-files/review-fixes/cloud-${convex ? 'convex' : 'sqlite'}-${storageProvider}-${development ? 'development' : 'installed'}`);
+    const profile = `cloud-${convex ? 'convex' : 'sqlite'}-${storageProvider}-${development ? 'development' : 'installed'}`;
+    const output = join(sourceRoot, shop ? (shopAdmin ? 'output/shop-admin' : 'output/shop')
+        : billing ? 'output/hosted-billing'
+        : chatHome ? `output/workspace-chat-home/${profile}`
+        : `output/workspace-assistant-files/review-fixes/${profile}`);
     await mkdir(output, { recursive: true });
     for (const results of ['test-results', 'test-results-catalog', 'test-results-ui', 'test-results-display', 'test-results-closed', 'test-results-free-only']) {
         try { await cp(join(root, results), join(output, results), { recursive: true }); }

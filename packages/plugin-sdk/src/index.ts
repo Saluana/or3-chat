@@ -61,6 +61,8 @@ export type {
     PluginModelCatalog,
     PluginModelInfo,
     PluginNetworkClient,
+    PluginChatHomeWidgetDefinition,
+    PluginChatHomeWidgetProps,
     PluginPaneDefinition,
     PluginPaneOpenInput,
     PluginPaneRef,
@@ -105,6 +107,7 @@ export type {
     PluginRegistrationHandle,
 } from './contracts';
 export type {
+    PluginChatHomeWidget,
     PluginClientIsolation,
     PluginDependencyV2,
     PluginGrant,
@@ -193,6 +196,7 @@ export type {
     PortableBootstrapPayload,
     PortablePluginDefinition,
     PortablePluginContext,
+    PortableChatHomeWidgetMount,
     PortablePluginHandle,
 } from './portable-runtime';
 export type {

@@ -142,6 +142,7 @@ export default defineNuxtPlugin(async (nuxtApp) => {
             }
             const trusted = await Promise.resolve().then(() => nuxtApp.runWithContext(() => createTrustedHostContext({
                 pluginId: descriptor.id,
+                name: descriptor.name,
                 activationId,
                 version: descriptor.version,
                 workspaceId: descriptor.workspaceId,

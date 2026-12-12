@@ -1,3 +1,4 @@
+import { validChatHomeWidgetManifest } from './chat-home-widget-manifest';
 import { toolCardManifestProblems,
     MAX_CARD_BUNDLE_BYTES,
 } from './tool-card-manifest';
@@ -463,6 +464,11 @@ export function evaluateV2Conformance(
                 problem.path.join('.')
             )
         );
+    if (!validChatHomeWidgetManifest(manifest))
+        issues.push(issue(
+            'manifest-invalid', CONFORMANCE_MANIFEST_FILE,
+            'Invalid chat-home widget declarations', 'chatHomeWidgets'
+        ));
     if (Array.isArray(manifest.toolCards))
         for (const raw of manifest.toolCards) {
             if (!isJsonObject(raw) || typeof raw.entry !== 'string') continue;

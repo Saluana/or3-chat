@@ -30,6 +30,7 @@ import {
     invokePortableUiEvent,
     schedulePortableClientRecovery,
     usePortableActivations,
+    readFieldReplacement,
 } from '~/composables/plugins/portable-client-runtime';
 import {
     usePortableHostActions,
@@ -327,29 +328,6 @@ async function confirmPending(): Promise<void> {
  * selection, context replacement) through the renderer's host-approved
  * replacement path. Only rendered field ids and bounded values are accepted.
  */
-function readFieldReplacement(
-    response: unknown
-): Record<string, string | boolean> | null {
-    if (!response || typeof response !== 'object') return null;
-    const envelope = response as { ok?: unknown; result?: unknown };
-    if (envelope.ok !== true) return null;
-    const result = envelope.result;
-    if (!result || typeof result !== 'object' || Array.isArray(result)) return null;
-    const raw = (result as { fieldValues?: unknown }).fieldValues;
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-    const values: Record<string, string | boolean> = {};
-    for (const [id, value] of Object.entries(raw)) {
-        if (!id || id.length > 64) continue;
-        if (typeof value === 'string') {
-            if (new TextEncoder().encode(value).byteLength > 8 * 1024) continue;
-            values[id] = value;
-            continue;
-        }
-        if (typeof value === 'boolean') values[id] = value;
-    }
-    return Object.keys(values).length > 0 ? values : null;
-}
-
 function applyFieldReplacement(response: unknown): void {
     const next = readFieldReplacement(response);
     if (next) treeRef.value?.replaceValues(next);

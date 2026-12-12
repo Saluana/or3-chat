@@ -108,6 +108,9 @@ export function descriptorIdentityPayload(identity: PluginDescriptorIdentity): C
                       ? {}
                       : { authoritySha256: identity.authoritySha256 }),
                   effectiveGrants: [...identity.effectiveGrants].sort(),
+                  ...(identity.chatHomeWidgets === undefined ? {} : {
+                      chatHomeWidgets: identity.chatHomeWidgets as unknown as CanonicalJsonValue,
+                  }),
               }
             : {}),
         resolvedDependencyKeys: [...identity.resolvedDependencyKeys],

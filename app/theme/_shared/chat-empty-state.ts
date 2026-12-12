@@ -1,9 +1,20 @@
 import { z } from 'zod';
 
+/** Shortcuts that run the command palette command with the same ID. */
+export const EMPTY_CHAT_COMMAND_IDS = [
+    'new-system-prompt',
+    'open-system-prompts',
+    'open-dashboard',
+    'open-image-library',
+    'open-theme-settings',
+    'open-ai-settings',
+    'toggle-theme',
+] as const;
 export const EMPTY_CHAT_ACTION_IDS = [
     'start-chat',
     'start-project',
     'create-document',
+    ...EMPTY_CHAT_COMMAND_IDS,
 ] as const;
 export type EmptyChatActionId = (typeof EMPTY_CHAT_ACTION_IDS)[number];
 const copy = z.union([z.string(), z.literal(false)]).optional();
@@ -93,7 +104,8 @@ export interface ResolvedChatEmptyState extends Omit<
     actions: EmptyChatAction[];
 }
 
-const defaults: EmptyChatAction[] = [
+/** Default copy and icon for every shortcut; a theme without its own list shows the first three. */
+export const EMPTY_CHAT_ACTIONS: EmptyChatAction[] = [
     {
         id: 'start-chat',
         label: 'Start a chat',
@@ -112,6 +124,13 @@ const defaults: EmptyChatAction[] = [
         description: 'Write, plan, and collaborate with AI.',
         icon: 'sidebar.category.documents',
     },
+    { id: 'new-system-prompt', label: 'New system prompt', description: 'Write instructions for how the AI responds.', icon: 'ui.edit' },
+    { id: 'open-system-prompts', label: 'System prompts', description: 'Browse and manage saved prompts.', icon: 'palette.prompt' },
+    { id: 'open-dashboard', label: 'Dashboard', description: 'Apps, settings, and workspace tools.', icon: 'palette.dashboard' },
+    { id: 'open-image-library', label: 'Image library', description: 'Browse images in this workspace.', icon: 'palette.image' },
+    { id: 'open-theme-settings', label: 'Theme settings', description: 'Change how OR3 looks.', icon: 'dashboard.settings' },
+    { id: 'open-ai-settings', label: 'AI settings', description: 'Choose providers and models.', icon: 'chat.model.catalog' },
+    { id: 'toggle-theme', label: 'Light or dark', description: 'Switch between light and dark mode.', icon: 'shell.theme.dark' },
 ];
 
 /** Shared normalization for trusted source and installed declarative themes. */
@@ -127,8 +146,8 @@ export function resolveChatEmptyState(
     return {
         ...resolved,
         layout: resolved.layout ?? 'cards',
-        actions: (resolved.actions ?? defaults).map((item) => ({
-            ...defaults.find((entry) => entry.id === item.id)!,
+        actions: (resolved.actions ?? EMPTY_CHAT_ACTIONS.slice(0, 3)).map((item) => ({
+            ...EMPTY_CHAT_ACTIONS.find((entry) => entry.id === item.id)!,
             ...item,
         })),
     };

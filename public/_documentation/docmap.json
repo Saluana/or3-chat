@@ -676,6 +676,14 @@
                     "summary": "Publish signup pages, share workspace configuration, show plugin terms and recommendations, and resume interrupted template setup."
                 },
                 {
+                    "name": "workspace-chat-home.md",
+                    "path": "/cloud/workspace-chat-home",
+                    "title": "Workspace start screen",
+                    "category": "Workspaces",
+                    "order": 2,
+                    "summary": "Move and resize widgets by touch, mouse, or keyboard, check text contrast, publish a workspace start screen, and recover drafts or missing artwork."
+                },
+                {
                     "name": "provider-sqlite.md",
                     "path": "/cloud/provider-sqlite",
                     "title": "SQLite",
@@ -972,7 +980,7 @@
                     "category": "Reference",
                     "categoryOrder": 3,
                     "order": 0,
-                    "summary": "Package manifest fields, post-load offline support, library categories, app icons, policy and setup descriptors, and server routes."
+                    "summary": "Package manifest fields, chat home widgets, post-load offline support, library categories, app icons, policy and setup descriptors, and server routes."
                 },
                 {
                     "name": "plugin-sdk.md",
@@ -1011,6 +1019,15 @@
                     "summary": "Connect static or Cloud OR3 Chat to public or credentialed MCP services with retryable Cloud setup with rename recovery, origin-scoped key entry, recoverable personal key replacement, automatic account sign-in setup, editable connector details, workspace removal, per-member Test status and last use, the draft-aware static Microsoft Learn preset, per-chat grants, per-action permissions, inline approvals that resume the same reply, interrupted write outcomes, personal approvals and undo, Cloud connector revision checks including service guidance changes, canonical Cloud chat checks, project-aware model offers, legacy HTTP+SSE, bounded service guidance and saved sources, same-account Cloud read recovery with draft and attachment preservation, and calendar invitations with synced review checks, replacement times, fresh approval for retries, selected times on unconfirmed invitations, and cross-browser receipt recovery after guidance changes, with no calendar contact on open. Ready connectors and smart tool selection default on in new chats. Smart tool selection ranks the available catalog using filtered composer text, skips decisions for queries without local matches, and can expose small connector inventories directly. Tool discovery returns compact signatures and can retrieve full schemas within the available context in foreground and background chats. Cloud rechecks connector permissions on discovery replay. It checks the chat grant after a lost first-turn or picker response, preserves newer picker choices, and reports unconfirmed changes."
                 },
                 {
+                    "name": "portable-ui.md",
+                    "path": "/plugins/portable-ui",
+                    "title": "Portable UI reference",
+                    "category": "Reference",
+                    "categoryOrder": 3,
+                    "order": 5,
+                    "summary": "Every portable UI node and helper, their fields and limits, and the tones, accents and variants a portable plugin can use for styling."
+                },
+                {
                     "name": "runtime-and-security.md",
                     "path": "/plugins/runtime-and-security",
                     "title": "Runtime and security",
@@ -1036,6 +1053,15 @@
                     "categoryOrder": 2,
                     "order": 3,
                     "summary": "Build interactive tool cards or use host-rendered portable result cards, with runtime support and security limits."
+                },
+                {
+                    "name": "chat-home-widgets.md",
+                    "path": "/plugins/chat-home-widgets",
+                    "title": "Chat home widgets",
+                    "category": "Building plugins",
+                    "categoryOrder": 2,
+                    "order": 4,
+                    "summary": "Add start screen widgets: portable widgets drawn by the theme from a manifest preview and live views, or trusted Vue components with full control of their look."
                 }
             ]
         }

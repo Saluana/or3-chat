@@ -16,7 +16,8 @@ import {
 } from '~/db/client';
 import { captureProjectOperation } from '~/utils/projects/operation';
 import type { WorkspaceOperationScope } from '~/utils/chat/workspace-access';
-import type { EmptyChatActionId } from '~/theme/_shared/chat-empty-state';
+import { EMPTY_CHAT_COMMAND_IDS, type EmptyChatActionId } from '~/theme/_shared/chat-empty-state';
+import { getPaletteCommand } from '~/core/search/command-palette/registry';
 
 export interface EmptyChatOrigin {
     paneId: string;
@@ -64,6 +65,13 @@ export function useEmptyChatActions(options: {
     provide(key, {
         available: options.available,
         async request(id, origin) {
+            if ((EMPTY_CHAT_COMMAND_IDS as readonly string[]).includes(id)) {
+                if (!options.available.value.includes(id)) return;
+                const result = await getPaletteCommand(id)?.handler();
+                if (result && !result.ok)
+                    toast.add({ title: 'That shortcut didn’t work', description: result.error.message, color: 'error' });
+                return;
+            }
             if (
                 opening ||
                 request.value ||

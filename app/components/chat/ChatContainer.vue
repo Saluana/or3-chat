@@ -5,7 +5,8 @@
         :class="[
             'chat-container-root flex w-full flex-1 h-full min-h-0 flex-col overflow-hidden relative [container:chat-pane/size]',
             containerProps?.class ?? '',
-            { 'chat-container--empty': Boolean(emptyAppearance) },
+            { 'chat-container--empty': emptyScreen },
+            { 'chat-container--home-editing': workspaceHomeEditorOpen },
             { 'chat-container--rebinding': paneRebinding },
         ]"
         :aria-busy="paneRebinding || undefined"
@@ -15,16 +16,20 @@
         <!-- Or3Scroll is now the scroll container -->
         <!-- Virtualized messages (Req 3.1) -->
         <!-- Or3Scroll is now the scroll container -->
-        <ChatEmptyStateColorMedia v-if="emptyAppearance?.background" :key="emptyMediaKey"
-            class="chat-empty-background"
-            :fallback="{ background: emptyAppearance.background, src: emptyAppearance.background.image }"
-            :light="emptyMediaVariants.light?.background && { background: emptyMediaVariants.light.background, src: emptyMediaVariants.light.background.image }"
-            :dark="emptyMediaVariants.dark?.background && { background: emptyMediaVariants.dark.background, src: emptyMediaVariants.dark.background.image }" />
+        <!-- The editor draws its draft backdrop itself. -->
+        <WorkspaceChatHomeBackdrop
+            v-if="emptyScreen && !workspaceHomeEditorOpen"
+            :key="emptyTheme.activeTheme.value"
+            :backdrop="activeWorkspaceHome?.backdrop"
+            :appearance="emptyAppearance"
+            :media-variants="emptyMediaVariants"
+            :mode="emptyMode"
+        />
         <div v-if="actionIconClasses.size" hidden aria-hidden="true">
             <UIcon v-for="[name] in actionIconClasses" :key="name" :name="name" />
         </div>
         <Or3Scroll
-            v-if="!emptyAppearance && mounted && (!messageRendererLoad || readyMessageRenderer || visibleSubmission)"
+            v-if="!emptyScreen && mounted && (!messageRendererLoad || readyMessageRenderer || visibleSubmission)"
             ref="scroller"
             :items="scrollItems"
             :item-key="messageKey"
@@ -98,7 +103,7 @@
         <!-- Bottom-anchored like the real list, so messages replace the
              placeholder in place instead of dropping in from the top. -->
         <div
-            v-else-if="!emptyAppearance"
+            v-else-if="!themeEmptyAppearance && !activeWorkspaceHome"
             class="or3-loading-delay chat-message-list flex-1 min-h-0 px-4 pt-7 flex flex-col justify-end"
             :style="{ ...scrollParentStyle, paddingBottom: `${bottomPad}px` }"
             aria-hidden="true"
@@ -107,6 +112,20 @@
                 <div class="ml-auto h-12 w-2/3 bg-[var(--md-surface-variant)]" />
                 <div class="h-24 w-5/6 bg-[var(--md-surface-variant)]" />
             </div>
+        </div>
+
+        <UButton
+            v-if="canCustomizeWorkspaceHome && emptyChatEligible && viewActive && !workspaceHomeEditorOpen"
+            class="workspace-chat-home-customize"
+            color="neutral" variant="outline" size="sm" icon="i-lucide-paintbrush"
+            aria-label="Customize start screen"
+            @click="openWorkspaceHomeEditor"
+        >
+            <span class="workspace-chat-home-customize-label">Customize</span>
+        </UButton>
+
+        <div v-if="homePublished && !workspaceHomeEditorOpen && emptyChatEligible" role="status" class="home-published">
+            Your start screen is live. Members see it on their next new chat.
         </div>
 
         <!-- First-run welcome: true modal layer above mobile input (z-40) -->
@@ -133,12 +152,38 @@
             <!-- Keep a real parent around the async theme component while history
                  replaces the empty state. Its pending Suspense placeholder must
                  not become an anchor in the chat's outer render block. -->
-            <div v-if="emptyAppearance" class="contents">
-                <component :is="emptyStateComponent"
-                    :key="emptyMediaKey" v-bind="emptyStateMediaProps" :appearance="emptyAppearance" :actions="emptyActions" @action="onEmptyChatAction" />
+            <!-- The editor takes the start screen's place, so editing, preview
+                 and the published screen share one position beside the composer. -->
+            <WorkspaceChatHomeEditor
+                v-if="workspaceHomeEditorOpen"
+                v-model:open="workspaceHomeEditorOpen"
+                @published="showPublishedNotice"
+                :widget-edit="workspaceHomeWidgetEdit"
+                :available-actions="availableEmptyActionIds"
+            />
+            <!-- Keep live views and their unsent form values while the editor shows samples. -->
+            <div v-if="activeWorkspaceHome || themeEmptyAppearance" v-show="!workspaceHomeEditorOpen"
+                class="contents" :inert="workspaceHomeEditorOpen || undefined">
+                <component
+                    :is="customEmptyState" v-if="themeEmptyAppearance && customEmptyState"
+                    :key="emptyMediaKey" :appearance="themeEmptyAppearance" :actions="emptyActions" @action="onEmptyChatAction"
+                />
+                <WorkspaceChatHome
+                    v-else
+                    :key="JSON.stringify([authSessionState?.session?.user?.id, activeWorkspaceHomeId])"
+                    :layout="activeWorkspaceHome ?? emptyThemeLayout"
+                    :appearance="emptyAppearance"
+                    :media-variants="emptyMediaVariants"
+                    :available-actions="availableEmptyActionIds"
+                    :owner="authSessionState?.session?.role === 'owner'"
+                    :can-edit="workspaceHome?.canEdit"
+                    @action="onEmptyChatAction"
+                    @edit-widget="editUnavailableWorkspaceWidget"
+                />
             </div>
             <div
                 v-bind="innerInputContainerProps"
+                :inert="workspaceHomeEditorOpen || undefined"
                 @pointerdown.capture="prewarmComposer"
                 @beforeinput.capture.once="prewarmComposer"
                 :class="[
@@ -226,6 +271,7 @@ import { pluginOk, pluginError } from '@or3/plugin-sdk';
 // Reqs: 3.1,3.2,3.3,3.4,3.5,3.6,3.10,3.11
 import {
     shallowRef,
+    defineAsyncComponent,
     shallowReactive,
     computed,
     watch,
@@ -260,12 +306,13 @@ import type {
 import { Or3Scroll, type Or3ScrollPrefetchRange } from 'or3-scroll';
 import ChatInputDropper from '~/components/chat/ChatInputDropper.vue';
 import type { ChatInputSendPayload } from './chat-input/send-payload';
-import ChatEmptyState from '~/components/chat/ChatEmptyState.vue';
 import { useCachedViewActivity } from '~/composables/core/useCachedViewActivity';
 import ChatMessageHost from '~/components/chat/ChatMessageHost.vue';
+import WorkspaceChatHome from './home/WorkspaceChatHome.vue';
+import WorkspaceChatHomeBackdrop from './home/WorkspaceChatHomeBackdrop.vue';
+import { useWorkspaceChatHomeTheme } from '~/composables/chat/useWorkspaceChatHomeTheme';
+import type { EmptyChatActionId } from '~/theme/_shared/chat-empty-state';
 import { chatMessageViewKey, useChatMessageSharedTheme } from '~/composables/chat/useChatMessageSharedTheme';
-import ChatEmptyStateColorMedia from './ChatEmptyStateColorMedia.vue';
-import { resolveChatEmptyState, type EmptyChatActionId } from '~/theme/_shared/chat-empty-state';
 import { useEmptyChatActionHost } from '~/composables/chat/useEmptyChatActions';
 import { useSignInGate } from '~/composables/auth/useSignInGate';
 import { focusPaneInput } from '~/composables/chat/useChatInputBridge';
@@ -273,7 +320,7 @@ import { useNuxtApp } from '#app';
 import { loadAsyncComponent } from '~/utils/prefetch-when-idle';
 import { CORE_APP_COMPONENT_DEFAULTS } from '~/theme/_shared/theme-components-registry';
 import 'or3-scroll/style.css';
-import { useElementSize, useEventListener, useMediaQuery } from '@vueuse/core';
+import { useElementSize, useEventListener, useMediaQuery, useTimeoutFn } from '@vueuse/core';
 import { isMobile } from '~/state/global';
 import { ensureUiMessage } from '~/utils/chat/uiMessages';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
@@ -1280,7 +1327,7 @@ async function restoreViewState(saved?: ReturnType<typeof captureViewState>) {
     if (!saved?.scroll || keptViewRestored) return;
     const revision = scrollRestoreRevision;
     await nextTick();
-    if (revision !== scrollRestoreRevision || keptViewRestored || emptyAppearance.value) return;
+    if (revision !== scrollRestoreRevision || keptViewRestored || themeEmptyAppearance.value || activeWorkspaceHome.value) return;
     if (!scroller.value) {
         await new Promise<void>((resolve) => {
             const stop = watch(scroller, (mountedScroller) => {
@@ -1972,30 +2019,86 @@ const mounted = ref(false);
 const emptyInitialMode = useState('chat-empty-initial-mode', () => emptyTheme.current.value);
 const emptyMode = computed(() => mounted.value ? emptyTheme.current.value : emptyInitialMode.value);
 onMounted(() => { mounted.value = true; });
-const emptyAppearance = computed(() => {
-    if (props.threadId || currentThreadId.value || allMessages.value.length || inputLoading.value || streamingActive.value || compaction.active.value) return null;
-    void emptyTheme.resolversVersion.value;
-    return resolveChatEmptyState(emptyTheme.getTheme(emptyTheme.activeTheme.value)?.chatEmptyState, emptyMode.value);
+const { appearance: emptyAppearance, mediaVariants: emptyMediaVariants, themeLayout: emptyThemeLayout } = useWorkspaceChatHomeTheme(emptyMode);
+const emptyChatEligible = computed(() =>
+    !props.threadId && !currentThreadId.value && !allMessages.value.length
+    && !inputLoading.value && !streamingActive.value && !compaction.active.value,
+);
+const workspaceHomeSessionReady = computed(() => {
+    void delegatedWorkspaceGeneration.value;
+    const session = authSessionState.value?.session;
+    return runtimeConfig.public.ssrAuthEnabled !== true
+        || authSessionState.value !== null && (
+            !session?.authenticated || !import.meta.client
+            || session.workspace?.id === getActiveWorkspaceId()
+        );
 });
-const emptyMediaVariants = computed(() => {
-    void emptyTheme.resolversVersion.value;
-    const definition = emptyTheme.getTheme(emptyTheme.activeTheme.value)?.chatEmptyState;
-    return { light: resolveChatEmptyState(definition, 'light'), dark: resolveChatEmptyState(definition, 'dark') };
+const workspaceHome = computed(() => workspaceHomeSessionReady.value ? authSessionState.value?.workspaceHome : undefined);
+const activeWorkspaceHome = computed(() =>
+    emptyChatEligible.value && viewActive.value ? workspaceHome.value?.layout : null,
+);
+const activeWorkspaceHomeId = computed(() => authSessionState.value?.session?.workspace?.id);
+const canCustomizeWorkspaceHome = computed(() => workspaceHome.value?.canEdit === true
+    || (workspaceHome.value?.readFailed === true && authSessionState.value?.session?.role === 'owner'));
+const WorkspaceChatHomeEditor = defineAsyncComponent(() => import('./home/WorkspaceChatHomeEditor.vue'));
+const workspaceHomeEditorOpen = ref(false);
+const homePublished = ref(false);
+const { start: dismissPublished } = useTimeoutFn(() => { homePublished.value = false; }, 4000, { immediate: false });
+function showPublishedNotice() {
+    homePublished.value = true;
+    dismissPublished();
+}
+const themeEmptyAppearance = computed(() =>
+    emptyChatEligible.value && !activeWorkspaceHome.value
+        ? emptyAppearance.value : null,
+);
+const emptyScreen = computed(() =>
+    workspaceHomeEditorOpen.value || Boolean(activeWorkspaceHome.value || themeEmptyAppearance.value));
+const workspaceHomeWidgetEdit = shallowRef<{ blockId: string; action: 'replace' | 'remove' }>();
+let workspaceHomeOpener: HTMLElement | null = null;
+function openWorkspaceHomeEditor(event: MouseEvent) {
+    workspaceHomeWidgetEdit.value = undefined;
+    showWorkspaceHomeEditor(event);
+}
+function editUnavailableWorkspaceWidget(request: NonNullable<typeof workspaceHomeWidgetEdit.value>, event: MouseEvent) {
+    workspaceHomeWidgetEdit.value = request;
+    showWorkspaceHomeEditor(event);
+}
+function showWorkspaceHomeEditor(event: MouseEvent) {
+    homePublished.value = false;
+    workspaceHomeOpener = event.currentTarget as HTMLElement;
+    workspaceHomeEditorOpen.value = true;
+}
+watch([activeWorkspaceHomeId, canCustomizeWorkspaceHome, viewActive, emptyChatEligible], () => {
+    homePublished.value = false;
+    workspaceHomeOpener = null;
+    workspaceHomeEditorOpen.value = false;
+    workspaceHomeWidgetEdit.value = undefined;
 });
-// The core empty state ships in this chunk: loading it separately mounted it
-// after the composer and pushed the composer down on every new chat.
-const emptyStateIsCore = computed(() => {
+watch(workspaceHomeEditorOpen, async (open) => {
+    if (open) return;
+    await nextTick();
+    if (workspaceHomeOpener?.isConnected) workspaceHomeOpener.focus();
+    else if (workspaceHomeOpener && props.paneId && viewActive.value) focusPaneInput(props.paneId);
+    workspaceHomeOpener = null;
+});
+// Workspace settings asks the active empty chat to enter edit mode in place.
+const workspaceHomeEditRequest = useState<{ id: number; claimed: boolean }>('workspace-home-edit-request', () => ({ id: 0, claimed: true }));
+watch(() => workspaceHomeEditRequest.value.id, () => {
+    const request = workspaceHomeEditRequest.value;
+    if (request.claimed || !canCustomizeWorkspaceHome.value || !emptyChatEligible.value || !viewActive.value) return;
+    request.claimed = true;
+    workspaceHomeOpener = null;
+    workspaceHomeWidgetEdit.value = undefined;
+    workspaceHomeEditorOpen.value = true;
+});
+// Built-in themes render their start screen through the editable workspace
+// home, which ships in this chunk. A theme may still replace it with its own.
+const customEmptyState = computed(() => {
     const component = emptyTheme.activeComponents.value['chat-empty-state'];
-    return !component || component === CORE_APP_COMPONENT_DEFAULTS['chat-empty-state'];
+    return component && component !== CORE_APP_COMPONENT_DEFAULTS['chat-empty-state'] ? component : null;
 });
-const emptyStateComponent = computed(() => emptyStateIsCore.value
-    ? ChatEmptyState : emptyTheme.activeComponents.value['chat-empty-state']!);
-const emptyStateMediaProps = computed(() => emptyStateIsCore.value
-    ? { mediaVariants: emptyMediaVariants.value } : {});
-// Paired media already contains both modes; retain its DOM through hydration
-// so creating a hidden img cannot eagerly request the opposite mode's source.
-const emptyMediaKey = computed(() => emptyTheme.activeTheme.value +
-    (emptyStateMediaProps.value.mediaVariants ? '' : ':' + emptyMode.value));
+const emptyMediaKey = computed(() => emptyTheme.activeTheme.value + ':' + emptyMode.value);
 // Snapshot the server's actions in the payload so the first client render
 // matches SSR even if workspace preferences hydrate before this async component.
 // In Cloud mode the server render already holds the session, so its role
@@ -2004,16 +2107,20 @@ const emptyInitialActions = useState<readonly EmptyChatActionId[]>(
     'chat-empty-initial-actions',
     () => [...(emptyActionHost?.available.value ?? ['start-chat'])],
 );
-const emptyActions = computed(() => {
-    const available = mounted.value
-        ? emptyActionHost?.available.value : emptyInitialActions.value;
-    return emptyAppearance.value?.actions.filter(action =>
-        action.id === 'start-chat' || available?.includes(action.id)) ?? [];
+const availableEmptyActionIds = computed<readonly EmptyChatActionId[]>(() => {
+    const available = mounted.value ? emptyActionHost?.available.value : emptyInitialActions.value;
+    return available?.includes('start-chat') ? available : ['start-chat', ...(available ?? [])];
 });
+const emptyActions = computed(() => themeEmptyAppearance.value?.actions.filter(action =>
+    availableEmptyActionIds.value.includes(action.id)) ?? []);
+
 async function onEmptyChatAction(id: EmptyChatActionId) {
     // Let the pane click/focus handler select an inactive split before dispatch.
     await nextTick();
-    if (!emptyAppearance.value || !emptyActions.value.some(action => action.id === id) || !props.paneId) return;
+    if (!emptyChatEligible.value || !props.paneId) return;
+    if (activeWorkspaceHome.value
+        ? !availableEmptyActionIds.value.includes(id)
+        : !emptyActions.value.some(action => action.id === id)) return;
     if (emptySignInRequired.value || (id !== 'start-chat' && runtimeConfig.public.ssrAuthEnabled === true
         && authSessionState.value !== null && authSessionState.value.session?.authenticated !== true)) {
         promptEmptySignIn();
@@ -2119,7 +2226,7 @@ function setLastRowElement(element: Element | ComponentPublicInstance | null) {
 const visibleThreadId = computed(() => {
     if (!mounted.value || !viewActive.value || paneRebinding.value || revealRestoringScroll.value) return undefined;
     const threadId = props.threadId ?? '';
-    if ((currentThreadId.value ?? '') !== threadId || (!scroller.value && !emptyAppearance.value)) return undefined;
+    if ((currentThreadId.value ?? '') !== threadId || (!scroller.value && !themeEmptyAppearance.value && !activeWorkspaceHome.value)) return undefined;
     const lastMessage = allMessages.value.at(-1);
     if (lastMessage && !historyNavigation.value && lastRowElement.value?.dataset.msgId !== lastMessage.id) return undefined;
     return threadId;
@@ -2165,6 +2272,38 @@ html[data-or3-tab-restore] .chat-container--empty > * { visibility: hidden; }
         backdrop-filter: none;
     }
 }
+.home-published {
+    position: absolute;
+    z-index: 41;
+    inset: 10px auto auto 14px;
+    max-width: min(360px, calc(100% - 158px));
+    padding: 10px 14px;
+    border-radius: var(--md-border-radius-large, 16px);
+    background: var(--md-surface);
+    color: var(--md-on-surface);
+    box-shadow: var(--app-elevation-medium, 0 4px 16px #0002);
+    font-size: 13px;
+    pointer-events: none;
+}
+@container chat-pane (width < 520px) {
+    .home-published { max-width: calc(100% - 90px); }
+}
+.workspace-chat-home-customize {
+    position: absolute;
+    z-index: 41;
+    inset: 10px 14px auto auto;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--md-surface) 85%, transparent);
+    backdrop-filter: blur(10px);
+}
+@container chat-pane (width < 520px) {
+    .workspace-chat-home-customize-label { display: none; }
+}
+@container app-viewport (height < 140px) {
+    #page-container[data-keyboard-open] .workspace-chat-home-customize {
+        display: none;
+    }
+}
 /* Host layout must load even when a theme replaces ChatEmptyState. */
 .chat-container--empty .chat-empty-background {
     position: absolute;
@@ -2181,7 +2320,7 @@ html[data-or3-tab-restore] .chat-container--empty > * { visibility: hidden; }
     display: flex;
     flex-direction: column;
     align-items: center;
-    justify-content: center;
+    justify-content: safe center;
     gap: 28px;
     overflow: auto;
     padding: 24px 24px max(24px, env(safe-area-inset-bottom)) !important;
@@ -2195,6 +2334,38 @@ html[data-or3-tab-restore] .chat-container--empty > * { visibility: hidden; }
 }
 .chat-container--empty .chat-empty-state {
     flex: 0 0 auto;
+}
+/* A start screen taller than the pane scrolls whole; the composer stays in view. */
+.chat-container--empty .chat-input-wrapper .chat-empty-state:is(.workspace-chat-home, .home-edit)[data-layout] {
+    min-height: auto;
+}
+/* Themes narrow their own start screen to a phone-style column in a narrow
+   pane. The editor and an owner's column layout need the pane's full width. */
+@container chat-pane (width < 900px) and (height > 420px) {
+    .chat-container--empty .chat-input-wrapper .chat-empty-state:is(.workspace-chat-home--columns, .home-edit)[data-layout] {
+        max-width: none !important;
+    }
+}
+.chat-container--empty .chat-inner-input-container {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+}
+/* While editing, the inert composer must not cover the canvas. */
+.chat-container--empty .chat-input-wrapper:has(.workspace-chat-home--editing) > .chat-inner-input-container {
+    position: relative;
+}
+/* Widgets load after the composer is usable, so a home with widgets starts at
+   the top and keeps the composer at the bottom instead of re-centering it. */
+.chat-container--empty .chat-input-wrapper:has(> :not([inert]) > .workspace-chat-home--widgets) {
+    justify-content: flex-start;
+}
+.chat-container--empty .chat-input-wrapper:has(> :not([inert]) > .workspace-chat-home--widgets) > .chat-inner-input-container {
+    margin-top: auto;
+}
+/* The editor's toolbar and settings stay pinned to this pane while it scrolls. */
+.chat-container--home-editing {
+    contain: layout;
 }
 @container chat-pane (max-width: 440px) {
     .chat-container--empty .chat-input-wrapper {

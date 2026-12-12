@@ -11,6 +11,7 @@ export const PLUGIN_CONTRIBUTION_SURFACES = [
     'document-ai-actions',
     'sidebar-sections',
     'pane-apps',
+    'chat-home-widgets',
     'sidebar-pages',
     'dashboard',
     'dashboard-navigation',

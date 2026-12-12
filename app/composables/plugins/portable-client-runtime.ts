@@ -28,6 +28,7 @@ import { getOfflineWorkspace } from '~/composables/auth/offline-workspace';
  * - Trusted-host packages (they run through the existing bundled manager).
  */
 
+import type { PortableChatHomeWidgetMount } from '../../../packages/plugin-sdk/src/portable-runtime';
 import { markRaw, shallowReactive, reactive, readonly } from 'vue';
 import type { PackageV2PluginDescriptor } from '~~/shared/plugins/runtime-descriptor';
 import type {
@@ -56,10 +57,13 @@ import {
     createHttpCapabilityTransport,
     createRemoteCapabilityMethods,
 } from '~~/shared/plugins/isolation/capability-bridge';
+import { clientSources, type PortableClientSource } from './portable-client-sources';
+export type { PortableClientSource } from './portable-client-sources';
 import { requestWorkspacePluginReconcile } from './workspace-plugin-coordinator';
 import { isPluginPauseReason, type PluginPauseReason } from '~~/shared/plugins/access-policy';
 import { resolvePackageDescriptor } from '~~/shared/plugins/descriptor-resolver';
 import { getKvByName, getKvRecordByName, setKvByName, tombstoneKvByName } from '~/db/kv';
+import { getCachedSessionContext } from '~/composables/auth/useSessionContext';
 import { getActiveWorkspaceId, getDb, getWorkspaceGeneration } from '~/db/client';
 import { PORTABLE_FILE_GRANTS, PORTABLE_FILE_METHODS } from '@or3/plugin-sdk';
 import type { Kv } from '~/db/schema';
@@ -631,8 +635,22 @@ function recordEvent(pluginId: string, epoch: number, event: HostPluginEvent): v
     const current = activations.get(pluginId);
     if (!current || current.epoch !== epoch) return;
     if (event.status === 'rendered') {
+        if (event.viewId) {
+            const mounted = chatHomeWidgetViews.get(event.viewId);
+            if (!mounted || mounted.kind === 'action' || mounted.pluginId !== pluginId || mounted.epoch !== epoch ||
+                !isCurrentChatHomeWidget(mounted)) return;
+            const key = event.key ?? null;
+            const draft = clientDrafts.get(pluginId)?.get(event.viewId);
+            if (draft && draft.viewKey !== undefined && draft.viewKey !== key) {
+                for (const name of Object.keys(draft.values)) delete draft.values[name];
+                draft.dirty.clear();
+            }
+            if (draft) draft.viewKey = key;
+            mounted.view = { key, title: event.title, nodes: event.nodes };
+            return;
+        }
         for (const [surface, draft] of clientDrafts.get(pluginId) ?? []) {
-            if (surface === 'sidebar') continue;
+            if (surface === 'sidebar' || surface.startsWith('chat-home:')) continue;
             const key = event.key ?? null;
             if (draft.viewKey !== undefined && draft.viewKey !== key) {
                 for (const name of Object.keys(draft.values)) delete draft.values[name];
@@ -938,27 +956,14 @@ export async function activatePortableClient(
     }
 
     update(pluginId, epoch, {
-        status: 'active',
         // Runtime methods use native private fields; Vue proxies cannot be their receiver.
         runtime: markRaw(started.runtime),
         capabilities: started.runtime.capabilities,
+        // Synchronous watchers can mount views as soon as this status changes.
+        status: 'active',
     });
     return snapshot(pluginId);
 }
-/**
- * Verified manifest sources for demand-driven activation. The manifest sync
- * records what may run; a surface starts its plugin when the user opens it,
- * because a contained activation has a hard wall-clock budget and eagerly
- * starting every plugin would consume it before anyone used the plugin.
- */
-export interface PortableClientSource {
-    readonly descriptor: PackageV2PluginDescriptor;
-    readonly workspaceId: string;
-    readonly runtimeEntry: unknown;
-}
-
-const clientSources = shallowReactive(new Map<string, PortableClientSource>());
-
 /** Host drafts survive surface remounts, but never source removal or workspace teardown. */
 const clientDrafts = new Map<string, Map<string, {
     workspaceId: string;
@@ -1012,7 +1017,8 @@ export function getPortableClientDraft(pluginId: string, workspaceId: string, su
     }
     let draft = surfaces.get(surface);
     if (!draft || draft.workspaceId !== workspaceId) {
-        draft = { workspaceId, values: reactive({}), dirty: new Set(), viewKey: activations.get(pluginId)?.view?.key };
+        draft = { workspaceId, values: reactive({}), dirty: new Set(), viewKey: surface.startsWith('chat-home:')
+            ? chatHomeWidgetViews.get(surface)?.view?.key : activations.get(pluginId)?.view?.key };
         surfaces.set(surface, draft);
     }
     return draft;
@@ -1031,6 +1037,12 @@ export function removePortableClientSource(pluginId: string, preserveDrafts = fa
     clientSources.delete(pluginId);
     clientPauses.delete(pluginId);
     if (!preserveDrafts) clientDrafts.delete(pluginId);
+    for (const [viewId, view] of chatHomeWidgetViews) {
+        if (view.pluginId === pluginId) {
+            chatHomeWidgetViews.delete(viewId);
+            clientDrafts.get(pluginId)?.delete(viewId);
+        }
+    }
     cancelPortableClientRecovery(pluginId);
 }
 
@@ -1038,6 +1050,7 @@ export function clearPortableClientSources(): void {
     clientSources.clear();
     clientPauses.clear();
     clientDrafts.clear();
+    chatHomeWidgetViews.clear();
     for (const key of [...recoveryTimers.keys()]) {
         clearTimeout(recoveryTimers.get(key));
         recoveryTimers.delete(key);
@@ -1529,6 +1542,117 @@ export async function invokePortablePaneEvent(pluginId: string, payload: Record<
     }
     const response = await current.runtime.callPlugin('runtime.pane', payload);
     if (!response.ok) throw new Error(response.message);
+}
+
+interface ChatHomeWidgetView {
+    readonly pluginId: string;
+    readonly epoch: number;
+    readonly source: PortableClientSource;
+    readonly kind: 'view' | 'action';
+    readonly workspaceGeneration: number;
+    readonly viewerId: string | undefined;
+    view: PortableRenderedView | null;
+}
+
+const chatHomeWidgetViews = shallowReactive(new Map<string, ChatHomeWidgetView>());
+
+function isCurrentChatHomeWidget(view: ChatHomeWidgetView): boolean {
+    const source = clientSources.get(view.pluginId);
+    const active = activations.get(view.pluginId);
+    return Boolean(source && source.workspaceId === view.source.workspaceId &&
+        source.descriptor.descriptorKey === view.source.descriptor.descriptorKey &&
+        source.workspaceId === (getActiveWorkspaceId() ?? 'local') &&
+        getWorkspaceGeneration() === view.workspaceGeneration &&
+        getCachedSessionContext()?.user?.id === view.viewerId &&
+        active?.status === 'active' && active.epoch === view.epoch);
+}
+
+export function getPortableChatHomeWidgetView(viewId: string): PortableRenderedView | null {
+    const mounted = chatHomeWidgetViews.get(viewId);
+    return mounted && isCurrentChatHomeWidget(mounted) ? mounted.view : null;
+}
+
+export async function mountPortableChatHomeWidget(
+    pluginId: string,
+    mount: PortableChatHomeWidgetMount
+): Promise<void> {
+    const source = clientSources.get(pluginId);
+    const current = activations.get(pluginId);
+    const widget = source?.descriptor.chatHomeWidgets?.find(({ id }) => id === mount.widgetId);
+    if (!source || !widget || !current?.runtime || !source.descriptor.effectiveGrants.includes('ui.pane.register')) {
+        throw new Error('This widget is no longer available.');
+    }
+    const entry = chatHomeWidgetViews.get(mount.viewId) ??
+        shallowReactive({
+            pluginId, source, kind: widget.kind, epoch: current.epoch, view: null,
+            workspaceGeneration: getWorkspaceGeneration(),
+            viewerId: getCachedSessionContext()?.user?.id,
+        });
+    if (!isCurrentChatHomeWidget(entry)) throw new Error('The widget workspace changed.');
+    chatHomeWidgetViews.set(mount.viewId, entry);
+    if (entry.kind === 'action') return;
+    const response = await current.runtime.callPlugin('runtime.chat-home-widget', { ...mount, phase: 'mount' });
+    if (chatHomeWidgetViews.get(mount.viewId) !== entry || !isCurrentChatHomeWidget(entry)) return;
+    if (!response.ok) throw new Error(response.message);
+}
+
+export function unmountPortableChatHomeWidget(mount: PortableChatHomeWidgetMount): void {
+    const entry = chatHomeWidgetViews.get(mount.viewId);
+    if (!entry) return;
+    chatHomeWidgetViews.delete(mount.viewId);
+    clientDrafts.get(entry.pluginId)?.delete(mount.viewId);
+    if (entry.kind === 'action' || !isCurrentChatHomeWidget(entry)) return;
+    void activations.get(entry.pluginId)?.runtime?.callPlugin('runtime.chat-home-widget', {
+        ...mount, phase: 'unmount',
+    }).catch(() => {});
+}
+
+/** Validated `fieldValues` a plugin returns to replace form inputs. */
+export function readFieldReplacement(
+    response: unknown
+): Record<string, string | boolean> | null {
+    if (!response || typeof response !== 'object') return null;
+    const envelope = response as { ok?: unknown; result?: unknown };
+    if (envelope.ok !== true) return null;
+    const result = envelope.result;
+    if (!result || typeof result !== 'object' || Array.isArray(result)) return null;
+    const raw = (result as { fieldValues?: unknown }).fieldValues;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const values: Record<string, string | boolean> = {};
+    for (const [id, value] of Object.entries(raw)) {
+        if (!id || id.length > 64) continue;
+        if (typeof value === 'string') {
+            if (new TextEncoder().encode(value).byteLength > 8 * 1024) continue;
+            values[id] = value;
+            continue;
+        }
+        if (typeof value === 'boolean') values[id] = value;
+    }
+    return Object.keys(values).length > 0 ? values : null;
+}
+
+export async function dispatchPortableChatHomeWidget(
+    mount: PortableChatHomeWidgetMount,
+    event?: Readonly<Record<string, unknown>>
+): Promise<{ openPane: boolean; fieldValues: Record<string, string | boolean> | null } | null> {
+    const entry = chatHomeWidgetViews.get(mount.viewId);
+    if (!entry || !isCurrentChatHomeWidget(entry) || (entry.kind === 'view') !== Boolean(event)) return null;
+    const runtime = activations.get(entry.pluginId)?.runtime;
+    if (!runtime) return null;
+    const response = event
+        ? await runtime.callPlugin(PORTABLE_UI_EVENT_REQUEST, { ...event, viewId: mount.viewId })
+        : await runtime.callPlugin('runtime.chat-home-widget', { ...mount, phase: 'action' });
+    if (chatHomeWidgetViews.get(mount.viewId) !== entry || !isCurrentChatHomeWidget(entry)) return null;
+    if (!response.ok) throw new Error(response.message);
+    if (typeof response.result === 'object' && response.result !== null &&
+        'ok' in response.result && response.result.ok === false) {
+        throw new Error('The plugin declined this action.');
+    }
+    return {
+        openPane: typeof response.result === 'object' && response.result !== null &&
+            'openPane' in response.result && response.result.openPane === true,
+        fieldValues: readFieldReplacement(response),
+    };
 }
 
 export function listPortableActivations(): readonly PortableActivation[] {

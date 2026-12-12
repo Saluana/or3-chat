@@ -97,6 +97,7 @@ export default defineConfig({
             '@or3/plugin-sdk/cards': path.resolve(rootDir, 'packages/plugin-sdk/src/cards.ts'),
             '@or3/plugin-sdk': path.resolve(rootDir, 'packages/plugin-sdk/src/index.ts'),
             '#imports': path.resolve(rootDir, 'tests/stubs/nuxt-imports.ts'),
+            '@nuxt/icon/runtime/components/index.js': path.resolve(rootDir, 'tests/stubs/nuxt-icon.ts'),
             '#build/nuxt-icon-client-bundle': path.resolve(rootDir, 'tests/stubs/nuxt-icon-client-bundle.ts'),
             '#build/or3/theme-icons': path.resolve(rootDir, 'tests/stubs/theme-icons.ts'),
             '#build/or3/bundled-plugin-catalog': path.resolve(
