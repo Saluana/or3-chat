@@ -942,6 +942,8 @@ async function handleBackgroundStatus(
         nextStatus = { ...nextStatus, usage };
     }
     dispatchPendingClientTools(tracker, nextStatus);
+    if (nextStatus.tool_calls || nextStatus.content_reset || (nextStatus.attempt !== undefined && nextStatus.attempt !== tracker.lastAttempt))
+        latestTools.set(tracker, nextStatus.tool_calls);
     tracker.lastContent = safeContent;
     tracker.lastReasoning = safeReasoning;
     tracker.lastUsage = usage;
@@ -1223,16 +1225,12 @@ export async function primeBackgroundJobUpdate(
     await handleBackgroundStatus(tracker, initialStatus);
 }
 
-/**
- * Stops local tracking after a connection/protocol/auth failure without
- * fabricating an authoritative generation result. `interrupt` writes the
- * durable interrupted projection (job confirmed missing); otherwise the row
- * stays pending so reattachment can retry after recovery.
- */
+const latestTools = new WeakMap<BackgroundJobTracker, BackgroundJobStatus['tool_calls']>();
+
 async function interruptBackgroundTracking(
     tracker: BackgroundJobTracker,
     message: string,
-    options: { interrupt: boolean; kind: 'missing' | 'auth' | 'protocol' }
+    options: { interrupt: boolean; pause?: boolean; kind: 'missing' | 'auth' | 'protocol' }
 ): Promise<void> {
     if (tracker.transportInterrupted) return;
     setReconnecting(tracker, false);
@@ -1256,10 +1254,10 @@ async function interruptBackgroundTracking(
         message,
         interrupt: options.interrupt,
     });
-    if (options.interrupt) {
-        tracker.status = 'error';
+    if (options.interrupt) tracker.status = 'error';
+    if (options.interrupt || options.pause) {
         await persistBackgroundTrackingInterruption(tracker, {
-            interrupt: true,
+            interrupt: options.interrupt, message, tools: latestTools.get(tracker),
         }).catch((error) => {
             bgStreamWarn('tracking-interruption-persist-failed', {
                 jobId: tracker.jobId,
@@ -1279,6 +1277,8 @@ async function interruptBackgroundTracking(
         completedAt: Date.now(),
         error: message,
         content: tracker.lastContent,
+        reasoning_text: tracker.lastReasoning,
+        tool_calls: latestTools.get(tracker),
         trackingInterrupted: true,
         trackingInterruptedKind: options.kind,
     };
@@ -1374,23 +1374,17 @@ async function pollBackgroundJob(tracker: BackgroundJobTracker): Promise<void> {
                     );
                     continue;
                 }
-                // Bounded kind exhausted. A missing or unauthorized job is a
-                // reconciliation problem, never an authoritative generation
-                // failure. Confirmed-missing jobs get a durable interrupted
-                // projection so Continue is offered; auth failures stay pending
-                // for session recovery.
-                await interruptBackgroundTracking(tracker, error, {
-                    interrupt: err.kind === 'not_found',
-                    kind: err.kind === 'not_found' ? 'missing' : 'auth',
+                const missing = err.kind === 'not_found';
+                await interruptBackgroundTracking(tracker, missing ? 'stream_interrupted'
+                    : 'Tracking paused. Sign in again and reload to recheck this response.', {
+                    interrupt: missing, pause: !missing, kind: missing ? 'missing' : 'auth',
                 });
                 return;
             }
             if (err instanceof BackgroundJobPollError && !err.retryable) {
-                // Malformed protocol response: stop automatic reconnection
-                // without rewriting the generation as failed.
-                await interruptBackgroundTracking(tracker, error, {
-                    interrupt: false,
-                    kind: 'protocol',
+                await interruptBackgroundTracking(tracker,
+                    'Tracking paused. Check your connection and reload to recheck this response.', {
+                    interrupt: false, pause: true, kind: 'protocol',
                 });
                 return;
             }

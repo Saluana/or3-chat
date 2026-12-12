@@ -18,6 +18,8 @@ import { encodeProviderRequest } from '~~/shared/ai/provider-body';
 export function useContextPreview(options: {
     threadId: MaybeRefOrGetter<string | undefined>;
     draftId?: MaybeRefOrGetter<string | undefined>;
+    /** Reuse the owner's observer for this same thread or unsent draft. */
+    toolPreferences?: Pick<ReturnType<typeof useChatToolPreferences>, 'preferences' | 'ready'>;
     enabled?: MaybeRefOrGetter<boolean>;
     model: MaybeRefOrGetter<string>;
     text: MaybeRefOrGetter<string>;
@@ -30,7 +32,9 @@ export function useContextPreview(options: {
     const state = shallowRef<{ admission?: ContextAdmission; pending: boolean; unavailable?: string }>({ pending: false });
     const preferences = useAiSettings(); const models = useModelStore();
     const tools = useToolRegistryRead();
-    const chatTools = useChatToolPreferences({ threadId: () => toValue(options.threadId), draftId: () => toValue(options.draftId) });
+    const chatTools = options.toolPreferences ?? useChatToolPreferences({
+        threadId: () => toValue(options.threadId), draftId: () => toValue(options.draftId),
+    });
     const workspaceRevision = shallowRef(getWorkspaceGeneration());
     let sequence = 0; let timer: ReturnType<typeof setTimeout> | undefined; let controller: AbortController | undefined;
     const memo = new Map<string, number>();
@@ -42,7 +46,7 @@ export function useContextPreview(options: {
     const stop = watch(() => toValue(options.enabled) === false ? false : [toValue(options.threadId), toValue(options.draftId), toValue(options.model), toValue(options.text),
         toValue(options.extraText), toValue(options.attachments)?.map((file) => [file.kind, file.hash, file.meta?.width, file.meta?.height]), toValue(options.promptSelection),
         toValue(options.revision), toValue(options.reasoning), tools.listTools.value.map((tool) => [tool.definition, tool.enabled.value]),
-        preferences.settings.value, chatTools.preferences.value, workspaceRevision.value], (inputs) => {
+        preferences.settings.value, chatTools.preferences.value, chatTools.ready.value, workspaceRevision.value], (inputs) => {
         if (import.meta.server) return;
         const token = ++sequence; controller?.abort(); if (timer) clearTimeout(timer);
         if (inputs === false) {
@@ -157,7 +161,9 @@ export function useContextPreview(options: {
                         : { type: 'file', file: { filename: file.name, file_data: file.hash } }),
             ] });
             const enabled = openRouterToolCapability(catalogModel) !== 'unsupported'
-                ? tools.getEnabledDefinitions({ workspaceId: getActiveWorkspaceId(), threadId: threadId ?? null }, await readChatToolPreferences(db, threadId, toValue(options.draftId))) : [];
+                ? tools.getEnabledDefinitions({ workspaceId: getActiveWorkspaceId(), threadId: threadId ?? null },
+                    chatTools.ready.value && !bypassCache ? chatTools.preferences.value
+                        : await readChatToolPreferences(db, threadId, toValue(options.draftId))) : [];
             const definitions = isBackgroundStreamingEnabled() ? enabled : enabled.filter((tool) => tool.runtime !== 'server');
             const body = encodeProviderRequest(buildOpenRouterRequestBody({ model, orMessages: messages as Parameters<typeof buildOpenRouterRequestBody>[0]['orMessages'],
                 modalities: ['text'], tools: definitions.length ? definitions : undefined, reasoning: toValue(options.reasoning) }));

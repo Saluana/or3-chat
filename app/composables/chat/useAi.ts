@@ -22,7 +22,6 @@ import { resolveWorkspaceChatLimits } from '~/utils/chat/workspace-chat-limits';
 import { MAX_CANONICAL_MESSAGE_OUTPUT_BYTES } from '~~/shared/chat/tool-limits';
 import { ChatContextAdmissionError, contextAdmissionFailureReason } from '~~/shared/chat/context-budget';
 import { redactDiagnosticDetails } from '~~/shared/logging/sensitive-metadata';
-import { openRouterCatalogLookupId } from '~~/shared/openrouter/selection';
 import { CONVEX_PROVIDER_ID } from '~~/shared/cloud/provider-ids';
 import { isBackgroundStreamingEnabled } from '~/utils/chat/background-job-transport';
 import { createStreamAccumulator } from '~/composables/chat/useStreamAccumulator';
@@ -1132,14 +1131,7 @@ export function useChat(
                         return Object.freeze({ model: model.metadata, source: model.source,
                             userMaxContextTokens: preference.maxContextTokens });
                     },
-                    catalogModel: (selectedModelId) => {
-                        const { catalog, favoriteModels } = useModelStore();
-                        const id = openRouterCatalogLookupId(selectedModelId);
-                        // Exact IDs win over aliases, as in send's context resolution.
-                        return catalog.value.find((entry) => entry.id === id) ?? favoriteModels.value.find((entry) => entry.id === id)
-                            ?? catalog.value.find((entry) => entry.canonical_slug === id)
-                            ?? favoriteModels.value.find((entry) => entry.canonical_slug === id);
-                    },
+                    catalogModel: (selectedModelId) => useModelStore().resolveKnownModel(selectedModelId).model,
                     backgroundStreamingAllowed:
                         backgroundStreamingAllowed.value,
                     workspaceId: request.workspaceId,

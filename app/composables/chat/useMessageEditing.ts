@@ -46,11 +46,11 @@
  * - UI should disable cancel/save buttons when `saving` is true
  */
 
-import { ref, isRef, getCurrentScope, onScopeDispose, type Ref } from 'vue';
+import { ref, shallowRef, watch, isRef, getCurrentScope, onScopeDispose, type Ref } from 'vue';
 import { useRuntimeConfig } from '#imports';
 import { getLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
 import { getDb, getWorkspaceGeneration } from '~/db/client';
-import { patchMessageInDb } from '~/db/messages';
+import { messageEditBaseline, patchMessageInDb, StaleMessageEditError, type MessageEditBaseline } from '~/db/messages';
 import { newId } from '~/db/util';
 
 /**
@@ -67,6 +67,10 @@ export interface EditableMessage {
     text?: string;
     content?: string;
     edited?: boolean;
+    sourceThreadId?: string;
+    thread_id?: string;
+    clock?: number;
+    updated_at?: number;
 }
 
 type EditableMessageSource =
@@ -91,7 +95,7 @@ type EditableMessageSource =
  * @param message - Message to edit (EditableMessage, Ref<EditableMessage>, or undefined)
  * @returns Object with reactive state and control functions
  */
-export function useMessageEditing(message: EditableMessageSource) {
+export function useMessageEditing(message: EditableMessageSource, threadId?: () => string | undefined) {
     // Support passing a Ref so caller can swap underlying message object (e.g., streaming tail -> finalized)
     const getMessage = (): EditableMessage | undefined =>
         isRef(message) ? message.value : message;
@@ -130,29 +134,97 @@ export function useMessageEditing(message: EditableMessageSource) {
         }
     };
 
-    /**
-     * Begins edit mode.
-     *
-     * **Behavior**
-     * - Captures current message text as `original` and `draft`
-     * - Sets `editing` flag to true
-     * - Reads from `message.content` or `message.text` (fallback)
-     * - Idempotent (no-op if already editing)
-     */
+    const conflict = shallowRef<MessageEditBaseline>();
+    let baseline: MessageEditBaseline | undefined;
+    let reading: Promise<void> | undefined;
+    let key = '';
+    let journal: string | null = null;
+
+    function clearDraft() {
+        try {
+            if (key && journal && localStorage.getItem(key) === journal) localStorage.removeItem(key);
+        } catch { /* Storage may be blocked. */ }
+        journal = null;
+    }
+
+    function persistDraft(refreshBaseline = false) {
+        if (!editing.value || disposed || !origin || origin.identity !== identity()
+            || origin.id !== getMessage()?.id) return;
+        if (draft.value === original.value) {
+            clearDraft();
+            if (!saving.value) removeUnloadGuard();
+            return;
+        }
+        if (typeof window !== 'undefined') window.addEventListener('beforeunload', guardPendingSave);
+        if (!key) return;
+        try {
+            // A delayed baseline read must not replace another tab's newer draft
+            // or recreate one that was explicitly cleared while the read waited.
+            if (refreshBaseline && localStorage.getItem(key) !== journal) return;
+            const next = JSON.stringify({ text: draft.value, original: original.value, baseline });
+            localStorage.setItem(key, next);
+            journal = next;
+        } catch {
+            // Never recover an older version as the latest after a quota error.
+            // Keep the unload guard for the current in-memory edit.
+            clearDraft();
+        }
+    }
+    watch(draft, () => persistDraft(), { flush: 'sync' });
+
     function beginEdit() {
         if (editing.value) return;
-        // Some message objects use .text (UiChatMessage), others .content; fall back gracefully.
         const m = getMessage() || {};
-        origin = { db: getDb(), generation: getWorkspaceGeneration(), identity: identity(), id: m.id };
-        const base =
-            typeof m.content === 'string'
-                ? m.content
-                : typeof m.text === 'string'
-                ? m.text
-                : '';
-        original.value = base;
-        draft.value = base;
+        const owner = { db: getDb(), generation: getWorkspaceGeneration(), identity: identity(), id: m.id };
+        origin = owner;
+        const { clock, updated_at } = m;
+        const base = typeof m.content === 'string' ? m.content : m.text ?? '';
+        original.value = draft.value = base;
+        baseline = conflict.value = undefined;
+        journal = null;
+        key = '';
+        const account = getLocalWorkspaceSession()?.user?.id ?? null;
+        function restore(thread: string) {
+            key = 'or3:message-edit:v1:' + JSON.stringify([account, owner.db.name, thread, owner.id]);
+            try {
+                journal = localStorage.getItem(key);
+                const parsed: unknown = journal ? JSON.parse(journal) : null;
+                const saved = parsed && typeof parsed === 'object' ? parsed as Record<string, unknown> : null;
+                if (typeof saved?.text === 'string' && typeof saved.original === 'string' && draft.value === base) {
+                    original.value = saved.original;
+                    baseline = (saved.baseline && typeof saved.baseline === 'object'
+                        ? saved.baseline as MessageEditBaseline
+                        : undefined);
+                    draft.value = saved.text;
+                }
+            } catch { /* Ignore unreadable local drafts. */ }
+        }
+        const thread = m.sourceThreadId ?? m.thread_id ?? threadId?.();
+        if (thread && m.id) restore(thread);
         editing.value = true;
+        persistDraft();
+        // UI projections may omit clocks. Start the read at edit entry, never at submit.
+        reading = m.id ? owner.db.messages.get(m.id).then(row => {
+            if (!row || row.deleted || disposed || !editing.value || origin !== owner) return;
+            assertCurrent();
+            if (!key) restore(row.thread_id);
+            const revision = messageEditBaseline(row);
+            baseline ??= {
+                ...revision,
+                thread_id: thread ?? row.thread_id,
+                clock: clock ?? row.clock,
+                updated_at: updated_at ?? row.updated_at,
+                content: typeof revision.content === 'string' ? original.value : revision.content,
+            };
+            persistDraft(true);
+        }).catch(() => { /* A missing baseline blocks the save. */ }) : undefined;
+    }
+
+    function confirmVersion() {
+        if (!conflict.value || saving.value) return;
+        baseline = conflict.value;
+        conflict.value = undefined;
+        persistDraft();
     }
 
     /**
@@ -165,6 +237,8 @@ export function useMessageEditing(message: EditableMessageSource) {
      */
     function cancelEdit() {
         if (saving.value) return;
+        clearDraft();
+        removeUnloadGuard();
         editing.value = false;
         draft.value = '';
         original.value = '';
@@ -203,7 +277,7 @@ export function useMessageEditing(message: EditableMessageSource) {
             return 'cancelled';
         }
         if (trimmed === original.value.trim()) {
-            editing.value = false;
+            cancelEdit();
             return 'unchanged';
         }
         try {
@@ -211,6 +285,9 @@ export function useMessageEditing(message: EditableMessageSource) {
             assertCurrent();
             if (typeof window !== 'undefined') window.addEventListener('beforeunload', guardPendingSave);
             const db = origin!.db;
+            await reading;
+            assertCurrent();
+            if (!baseline) throw notFound('Message not found');
             const existing = await db.messages.get(id);
             assertCurrent();
             if (!existing || existing.deleted) throw notFound('Message not found');
@@ -222,12 +299,13 @@ export function useMessageEditing(message: EditableMessageSource) {
                     if (!current || current.deleted || current.thread_id !== existing.thread_id) return false;
                     latest.unchanged = (current.data as Record<string, unknown> | null)?.content === trimmed;
                     return !latest.unchanged;
-                }, undefined, { tables: ['threads'], assertCurrent: async () => {
+                }, undefined, { edit: baseline, tables: ['threads'], assertCurrent: async () => {
                     assertCurrent();
                     const thread = await db.threads.get(existing.thread_id);
                     assertCurrent();
                     if (!thread || thread.deleted) throw notFound('Conversation not found');
                 } });
+            if (saved || latest.unchanged) clearDraft();
             if (latest.unchanged) {
                 editing.value = false;
                 return 'unchanged';
@@ -238,6 +316,7 @@ export function useMessageEditing(message: EditableMessageSource) {
             if (disposed || current?.id !== id || origin?.db !== getDb()
                 || origin.generation !== getWorkspaceGeneration() || origin.identity !== identity()) return 'saved';
             const content = (saved.data as Record<string, unknown> | null)?.content;
+            editing.value = false;
             draft.value = typeof content === 'string' ? content : trimmed;
             // If live history already replaced this projection, it owns the visible text.
             if (current === m) {
@@ -245,11 +324,13 @@ export function useMessageEditing(message: EditableMessageSource) {
                 m.text = draft.value;
                 m.edited = true;
             }
-            editing.value = false;
             return 'saved';
+        } catch (error) {
+            if (error instanceof StaleMessageEditError) conflict.value = error.latest;
+            throw error;
         } finally {
-            removeUnloadGuard();
             saving.value = false;
+            if (!editing.value || draft.value === original.value) removeUnloadGuard();
         }
     }
     return {
@@ -257,6 +338,8 @@ export function useMessageEditing(message: EditableMessageSource) {
         draft,
         original,
         saving,
+        conflict,
+        confirmVersion,
         beginEdit,
         cancelEdit,
         saveEdit,

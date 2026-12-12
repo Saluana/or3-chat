@@ -148,6 +148,7 @@ type SidebarProject = Omit<Project, 'data'> & { data: ProjectEntry[] };
 const props = defineProps<{
     activeThread?: string;
     items: Thread[];
+    observeSearchRows?: (kind: 'threads' | 'documents') => void;
     projects: Project[];
     expandedProjects: string[];
     docs: Post[];
@@ -269,8 +270,14 @@ const environment: SidebarEnvironment = {
             }
         ).__or3PanePluginApi || null,
     getProjects: () => projectsRef,
-    getThreads: () => threadsRef,
-    getDocuments: () => documentsRef,
+    getThreads: () => {
+        props.observeSearchRows?.('threads');
+        return threadsRef;
+    },
+    getDocuments: () => {
+        props.observeSearchRows?.('documents');
+        return documentsRef;
+    },
     getSections: () => sectionsRef,
     getSidebarQuery: () => sidebarQueryRef,
     setSidebarQuery: (value: string) => emit('update:sidebar-query', value),

@@ -22,6 +22,8 @@ const buildSystemPromptMessageMock = vi.fn(async (): Promise<any> => null);
 const defaultsCaptureAvailableMock = vi.fn(async () => false);
 const hookHasFilterMock = vi.fn((_name: string) => false);
 const hookHasActionMock = vi.fn((_name: string) => false);
+const addToast = vi.fn();
+const chooseDefault = vi.fn();
 const catalogModelsRef = ref<any[]>([{ id: 'test-model' }]);
 const resolveContextModelMock = vi.fn(async (selectedModelId: string) => ({ ok: true as const,
     modelId: selectedModelId, selectedModelId, source: 'openrouter-live' as const,
@@ -88,7 +90,7 @@ const fixtureHooks = () => ({
 
 vi.mock('#imports', () => ({
     useRuntimeConfig: () => runtimeConfigRef.value,
-    useToast: () => ({ add: vi.fn() }),
+    useToast: () => ({ add: addToast }),
     useAppConfig: () => ({}),
     useUserApiKey: () => ({ apiKey: ref('test-key'), connected: ref(true), setKey: vi.fn() }),
     useActivePrompt: () => ({ activePromptContent: ref(null) }),
@@ -127,6 +129,7 @@ vi.mock('~/db/client', () => ({
 const recoveryStore = new Map<string, any>();
 const dbKvRows = new Map<string, any>();
 const dbMock = {
+    name: 'reload-workspace',
     // Match the real workspace DB's open and empty-preferences behavior so the
     // lifecycle cases can reach admission instead of failing during KV lookup.
     isOpen: () => true,
@@ -334,10 +337,7 @@ vi.mock('~/composables/chat/useModelStore', () => ({
 }));
 
 vi.mock('~/core/auth/models-service', () => ({
-    resolveDefaultModel: () => ({
-        id: 'test-model',
-        reason: 'recommended',
-    }),
+    resolveDefaultModel: (...args: unknown[]) => chooseDefault(...args),
 }));
 
 vi.mock('~/state/global', () => ({
@@ -357,6 +357,8 @@ vi.mock('~/composables/auth/useSessionContext', () => ({
     useSessionContext: () => ({
         data: sessionDataRef,
     }),
+    getCachedSessionContext: () => sessionDataRef.value?.session ?? null,
+    getCachedSessionPayload: () => sessionDataRef.value ?? null,
 }));
 
 vi.mock('~/utils/chat/history', () => ({
@@ -470,6 +472,7 @@ describe('useChat background detach race', () => {
         workspaceGeneration = 0;
         consumeWorkflowSend = false;
         catalogModelsRef.value = [{ id: 'test-model' }];
+        chooseDefault.mockReturnValue({ id: 'test-model', reason: 'recommended' });
         resolveBackgroundStart = null;
         latestTracker = null;
         terminalPersistFailure.value = false;
@@ -596,6 +599,23 @@ describe('useChat background detach race', () => {
 
         messagesByThreadMock.mockResolvedValue([]);
         loadHistoryMock.mockReset().mockResolvedValue(undefined);
+    });
+
+    it.each(['explicit', 'string', 'object'])('resolves defaults only for model-less new sends (%s)', async form => {
+        const { useChat } = await import('~/composables/chat/useAi');
+        const scope = effectScope();
+        const chat = scope.run(() => useChat())!;
+        try {
+            chooseDefault.mockReturnValue({ id: 'provider/implicit', reason: 'fixed' });
+            // Stop at context admission, before creating a thread or starting a stream.
+            resolveContextModelMock.mockRejectedValueOnce(new Error('stop at model lookup'));
+            if (form === 'explicit') await chat.sendMessage('hello', { model: 'provider/explicit' });
+            else if (form === 'string') await chat.sendMessage('hello');
+            else await chat.sendMessage({ content: 'hello' });
+            expect(chooseDefault).toHaveBeenCalledTimes(form === 'explicit' ? 0 : 1);
+            expect(resolveContextModelMock.mock.calls[0]?.[0]).toBe(form === 'explicit' ? 'provider/explicit' : 'provider/implicit');
+            expect(addToast).not.toHaveBeenCalledWith(expect.objectContaining({ title: 'Your fixed model is unavailable' }));
+        } finally { chat.dispose(); scope.stop(); }
     });
 
     it.each(['dispose', 'workspace', 'workspace-roundtrip', 'account-roundtrip'] as const)(
@@ -1978,6 +1998,117 @@ describe('useChat background detach race', () => {
             background_admission_id: expect.any(String) });
         expect(startBackgroundStreamMock).toHaveBeenCalledTimes(1);
         chat.dispose();
+    });
+
+    it('isolates foreground stream recovery snapshots by account', async () => {
+        vi.resetModules();
+        const { streamRecovery } = await import('~/utils/chat/useAi-internal/streamWriteCoalescer');
+        const user1Storage = streamRecovery({ accountId: 'user-1', dbName: dbMock.name, messageId: 'iso', generationId: 'gen' });
+        const user2Storage = streamRecovery({ accountId: 'user-2', dbName: dbMock.name, messageId: 'iso', generationId: 'gen' });
+        user1Storage.save({ text: 'secret from user 1', reasoning: 'private reasoning', updatedAt: Date.now() });
+        try {
+            expect(user2Storage.read()).toBeUndefined();
+            expect(user1Storage.read()?.text).toBe('secret from user 1');
+        } finally {
+            user1Storage.clear();
+            user2Storage.clear();
+        }
+    });
+
+    it('restores a matching foreground suffix and reasoning before interrupting the expired lease', async () => {
+        vi.resetModules();
+        const { streamRecovery } = await import('~/utils/chat/useAi-internal/streamWriteCoalescer');
+        const storage = streamRecovery({ dbName: dbMock.name, messageId: 'partial', generationId: 'generation' });
+        storage.save({ text: 'visible suffix', reasoning: 'longer reasoning', updatedAt: Date.now() });
+        const row = { id: 'partial', role: 'assistant', thread_id: 'thread-1', pending: true,
+            data: { content: 'visible', reasoning_text: 'longer', generation_id: 'generation', generation_heartbeat_at: 0 } };
+        messageStore.set(row.id, row);
+        messagesByThreadMock.mockResolvedValue([row]);
+        const { useChat } = await import('~/composables/chat/useAi');
+        const chat = useChat([{ id: row.id, role: 'assistant', content: 'visible', pending: true }],
+            'thread-1', undefined, { historyAlreadyLoaded: true });
+        try {
+            await chat.ensureHistorySynced();
+            expect(messageStore.get(row.id)).toMatchObject({ pending: false, error: 'stream_interrupted',
+                data: { content: 'visible suffix', reasoning_text: 'longer reasoning' } });
+            expect(storage.read()).toBeUndefined();
+        } finally { chat.dispose(); storage.clear(); }
+    });
+
+    it('releases paused tracking controls and binds a new subscriber on reconnect', async () => {
+        vi.resetModules();
+        holdBackgroundCompletion = true;
+        const row = { id: 'paused', role: 'assistant', thread_id: 'thread-1', pending: true,
+            data: { content: 'partial', generation_id: 'gen', background_job_id: 'recheck' } };
+        messageStore.set(row.id, row);
+        messagesByThreadMock.mockResolvedValue([row]);
+        const { useChat } = await import('~/composables/chat/useAi');
+        const chat = useChat([{ id: row.id, role: 'assistant', content: 'partial', pending: true }],
+            'thread-1', undefined, { historyAlreadyLoaded: true });
+        try {
+            await vi.waitFor(() => expect(latestTracker?.subscribers.size).toBe(1));
+            const initial = latestTracker;
+            const status = { trackingInterrupted: true, trackingInterruptedKind: 'auth', error: 'Sign in again' };
+            initial.subscribers.values().next().value.onTransportError({ status });
+            initial.resolveCompletion(status);
+            await vi.waitFor(() => expect(chat.loading.value).toBe(false));
+            expect(chat.messages.value[0]).toMatchObject({ pending: false, text: 'partial', error: status.error });
+            window.dispatchEvent(new Event('online'));
+            await vi.waitFor(() => expect(latestTracker).not.toBe(initial));
+            expect(latestTracker.subscribers.size).toBe(1);
+            expect(chat.loading.value).toBe(true);
+        } finally { chat.dispose(); }
+    });
+
+    it('recovers a lost admission acknowledgement after going online without resubmitting', async () => {
+        vi.resetModules();
+        holdBackgroundCompletion = true;
+        const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+        const row = { id: 'lost', role: 'assistant', thread_id: 'thread-1', pending: true,
+            data: { content: '', generation_id: 'generation', generation_mode: 'background', background_admission_id: 'accepted' } };
+        messageStore.set(row.id, row);
+        messagesByThreadMock.mockImplementation(async () => [messageStore.get(row.id)]);
+        const transport = await import('~/utils/chat/background-job-transport');
+        const lookup = vi.spyOn(transport, 'recoverBackgroundJob').mockResolvedValue({
+            jobId: 'returned', status: 'streaming', historyVersion: 1, messageId: row.id, threadId: row.thread_id,
+        });
+        const { useChat } = await import('~/composables/chat/useAi');
+        const chat = useChat([{ id: row.id, role: 'assistant', content: '', pending: true }],
+            'thread-1', undefined, { historyAlreadyLoaded: true });
+        try {
+            await chat.ensureHistorySynced();
+            expect(lookup).not.toHaveBeenCalled();
+            online.mockReturnValue(true);
+            window.dispatchEvent(new Event('online'));
+            await vi.waitFor(() => expect(latestTracker?.jobId).toBe('returned'));
+            expect(lookup).toHaveBeenCalledWith('accepted', 'local', { identity: {
+                generationId: 'generation', threadId: 'thread-1', messageId: row.id } });
+            expect(messageStore.get(row.id)).toMatchObject({ pending: true, data: { background_job_id: 'returned' } });
+            expect(startBackgroundStreamMock).not.toHaveBeenCalled();
+        } finally { chat.dispose(); online.mockRestore(); lookup.mockRestore(); }
+    });
+
+    it('keeps an admission pending when the lookup returns a different message', async () => {
+        vi.resetModules();
+        vi.useFakeTimers();
+        const row = { id: 'lost', role: 'assistant', thread_id: 'thread-1', pending: true,
+            data: { content: '', generation_id: 'generation', generation_mode: 'background', background_admission_id: 'accepted' } };
+        messageStore.set(row.id, row);
+        messagesByThreadMock.mockImplementation(async () => [messageStore.get(row.id)]);
+        const transport = await import('~/utils/chat/background-job-transport');
+        const lookup = vi.spyOn(transport, 'recoverBackgroundJob').mockResolvedValue({
+            jobId: 'unrelated', status: 'streaming', historyVersion: 1, messageId: 'other', threadId: row.thread_id,
+        });
+        const { useChat } = await import('~/composables/chat/useAi');
+        const chat = useChat([{ id: row.id, role: 'assistant', content: '', pending: true }],
+            'thread-1', undefined, { historyAlreadyLoaded: true });
+        try {
+            await chat.ensureHistorySynced();
+            await vi.advanceTimersByTimeAsync(5_000);
+            expect(lookup).toHaveBeenCalledTimes(3);
+            expect(messageStore.get(row.id)).toEqual(row);
+            expect(startBackgroundStreamMock).not.toHaveBeenCalled();
+        } finally { chat.dispose(); lookup.mockRestore(); vi.useRealTimers(); }
     });
 
     it('reconciles a stale foreground pending row as interrupted on reload', async () => {

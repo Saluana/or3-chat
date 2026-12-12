@@ -142,6 +142,84 @@ describe('SystemPromptsModal', () => {
         promptState.prompts[0]!.favorite = false;
     });
 
+    const openEditor = () => mount(PromptEditor, {
+        props: { promptId: 'prompt-1' },
+        global: { stubs: { ...stubs, UTooltip: { template: '<span><slot /></span>' } } },
+    });
+    const unload = () => window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+
+    it('drains newer prompt edits without replacing the title or instructions from an older save', async () => {
+        const wrapper = openEditor();
+        try {
+            await flushPromises();
+            const title = wrapper.get<HTMLInputElement>('[aria-label="Prompt title"]');
+            let finish!: () => void;
+            updatePrompt.mockImplementationOnce(() => new Promise(resolve => {
+                finish = () => resolve({ ...promptState.prompts[0]!, title: 'first' });
+            })).mockResolvedValueOnce({ ...promptState.prompts[0]!, title: 'second' });
+            await title.setValue('first');
+            expect(unload()).toBe(false);
+            await wrapper.get('[aria-label="Back to list"]').trigger('click');
+            await title.setValue('second');
+            const editor = wrapper.getComponent({ name: 'EditorContent' }).props('editor') as Editor;
+            editor.commands.setContent('<p>new instructions</p>');
+            expect(unload()).toBe(false);
+            finish(); await flushPromises();
+            expect(updatePrompt).toHaveBeenLastCalledWith('prompt-1', { title: 'second', content: editor.getJSON() });
+            expect(editor.getText()).toBe('new instructions');
+            expect(title.element.value).toBe('second');
+            expect(wrapper.emitted('back')).toHaveLength(1);
+            expect(unload()).toBe(true);
+        } finally { wrapper.unmount(); }
+    });
+
+    it.each(['Retry', 'Discard'])('stays in the editor on failed Back until %s', async action => {
+        const wrapper = openEditor();
+        try {
+            await flushPromises();
+            updatePrompt.mockResolvedValueOnce(undefined);
+            await wrapper.get('[aria-label="Prompt title"]').setValue('unsaved');
+            await wrapper.get('[aria-label="Back to list"]').trigger('click');
+            await flushPromises();
+            expect(wrapper.emitted('back')).toBeUndefined();
+            expect(unload()).toBe(false);
+            expect(wrapper.get('[role="alert"]').text()).toContain('could not be saved');
+            if (action === 'Retry') updatePrompt.mockResolvedValueOnce({ ...promptState.prompts[0]!, title: 'unsaved' });
+            await wrapper.findAll('button').find(button => button.text() === action)!.trigger('click');
+            await flushPromises();
+            expect(unload()).toBe(true);
+            if (action === 'Retry') expect(wrapper.emitted('saved')).toHaveLength(1);
+            else expect(wrapper.emitted('back')).toHaveLength(1);
+        } finally { wrapper.unmount(); }
+        expect(updatePrompt).toHaveBeenCalledTimes(action === 'Retry' ? 2 : 1);
+    });
+
+    it.each(['Escape', 'close'])('keeps the prompt editor mounted when %s cannot save', async action => {
+        const wrapper = mount(SystemPromptsModal, {
+            props: { showModal: true, mode: 'edit', promptId: 'prompt-1' },
+            global: { stubs: { ...stubs, LazyPromptsPromptEditor: PromptEditor, UTooltip: true } },
+        });
+        try {
+            await flushPromises();
+            const title = wrapper.get<HTMLInputElement>('[aria-label="Prompt title"]');
+            await title.setValue('Keep this draft');
+            updatePrompt.mockResolvedValueOnce(undefined);
+            const leave = async () => {
+                if (action === 'Escape') await title.trigger('keydown', { key: 'Escape' });
+                else wrapper.getComponent({ name: 'AppModal' }).vm.$emit('update:open', false);
+                await flushPromises();
+            };
+            await leave();
+            expect(wrapper.emitted('update:showModal')).toBeUndefined();
+            expect(wrapper.get('[role="alert"]').text()).toContain('could not be saved');
+            expect(title.element.value).toBe('Keep this draft');
+            updatePrompt.mockResolvedValueOnce({ ...promptState.prompts[0]!, title: 'Keep this draft' });
+            await leave();
+            if (action === 'Escape') expect(wrapper.find('[data-test="system-prompts-editor"]').exists()).toBe(false);
+            else expect(wrapper.emitted('update:showModal')).toEqual([[false]]);
+        } finally { wrapper.unmount(); }
+    });
+
     it('destroys the prompt editor even when the user closes it during mount', async () => {
         const attached = vi.spyOn(Editor.prototype, 'mount');
         const open = () => mount(PromptEditor, {

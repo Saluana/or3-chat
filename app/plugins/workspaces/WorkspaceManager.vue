@@ -14,8 +14,8 @@
                     size="sm"
                     variant="outline"
                     class="whitespace-nowrap shrink-0"
-                    :loading="creating"
-                    :disabled="!createName.trim()"
+                    :loading="action?.kind === 'create'"
+                    :disabled="busy || !createName.trim()"
                     type="submit"
                     form="workspace-create-form"
                 >
@@ -64,13 +64,16 @@
                     size="sm"
                     variant="outline"
                     class="whitespace-nowrap shrink-0"
-                    :loading="importing"
-                    :disabled="!legacyHasData"
+                    :loading="action?.kind === 'import'"
+                    :disabled="busy || !legacyHasData || !importDestination"
                     @click="importLocalData"
                 >
                     Import local data
                 </UButton>
             </div>
+            <p v-if="legacyHasData && !importDestination && !isPending" class="text-xs opacity-70">
+                Choose a workspace you can edit before importing local data.
+            </p>
         </section>
 
         <section class="section-card space-y-4">
@@ -79,13 +82,17 @@
                 <span v-if="isPending" class="text-xs opacity-60">Loading…</span>
             </div>
 
-            <div v-if="displayWorkspaces.length === 0" class="text-sm opacity-70">
+            <div v-if="listError" class="flex flex-wrap items-center justify-between gap-2 text-sm" role="status">
+                <span>{{ listError }}</span>
+                <UButton size="sm" variant="outline" :disabled="busy" @click="fetchWorkspaces()">Retry</UButton>
+            </div>
+            <div v-else-if="!isPending && !workspaces.length" class="text-sm opacity-70">
                 No workspaces yet. Create one to get started.
             </div>
 
-            <div class="space-y-3" v-else>
+            <div v-if="workspaces.length" class="space-y-3">
                 <div
-                    v-for="workspace in displayWorkspaces"
+                    v-for="workspace in workspaces"
                     :key="workspace.id"
                     class="rounded-[var(--md-border-radius)] border-[length:var(--md-border-width)] border-[var(--md-outline-variant)] p-4 space-y-3"
                 >
@@ -120,7 +127,8 @@
                                 size="sm"
                                 class="whitespace-nowrap shrink-0"
                                 :variant="workspace.isActive ? 'solid' : 'outline'"
-                                :disabled="workspace.isActive || selecting"
+                                :loading="action?.kind === 'select' && action.id === workspace.id"
+                                :disabled="busy || workspace.isActive"
                                 @click="selectWorkspace(workspace)"
                             >
                                 {{ workspace.isActive ? 'Active' : 'Select' }}
@@ -129,7 +137,7 @@
                                 size="sm"
                                 class="whitespace-nowrap shrink-0"
                                 variant="outline"
-                                :disabled="editingWorkspaceId === workspace.id"
+                                :disabled="busy || editingWorkspaceId === workspace.id"
                                 @click="startEdit(workspace)"
                             >
                                 Edit
@@ -139,7 +147,8 @@
                                 class="whitespace-nowrap shrink-0"
                                 variant="outline"
                                 color="error"
-                                :disabled="deletingWorkspaceId === workspace.id"
+                                :loading="action?.kind === 'delete' && action.id === workspace.id"
+                                :disabled="busy"
                                 @click="deleteWorkspace(workspace)"
                             >
                                 Delete
@@ -177,8 +186,8 @@
                             <UButton
                                 size="sm"
                                 class="whitespace-nowrap shrink-0"
-                                :loading="saving"
-                                :disabled="!editName.trim()"
+                                :loading="action?.kind === 'edit'"
+                                :disabled="busy || !editName.trim()"
                                 type="submit"
                             >
                                 Save
@@ -202,16 +211,14 @@
 
 <script setup lang="ts">
 import { presentError } from '~~/shared/errors';
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { useWorkspaceApi } from '~/core/workspace/composables';
 import type { WorkspaceSummary } from '~/core/workspace/types';
-import {
-    getActiveWorkspaceId,
-    getDefaultDb,
-} from '~/db/client';
+import { getDefaultDb } from '~/db/client';
 import { getKvByName, setKvByName } from '~/db/kv';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
+import { workspaceSwitchWarning } from '~/composables/workspace/useWorkspaceManager';
 import { useWorkspaceManagerSession } from '~/composables/workspace/useWorkspaceManagerSession';
 import { useWorkspaceManagerCache } from '~/composables/workspace/useWorkspaceManagerCache';
 import { useWorkspaceLegacyImport } from '~/composables/workspace/useWorkspaceLegacyImport';
@@ -225,15 +232,12 @@ const config = useRuntimeConfig().public;
 const defaultLogoutPolicy = config.ssrAuthEnabled && config.clearWorkspaceOnLogout === true ? 'clear' : 'keep';
 
 const workspaceApi = useWorkspaceApi();
-const workspaces = ref<WorkspaceSummary[]>([]);
-const isPending = ref(false);
+const isPending = ref(true);
+const listError = ref('');
 
 const createName = ref('');
 const createDescription = ref('');
-const creating = ref(false);
-const selecting = ref(false);
-const saving = ref(false);
-const deletingWorkspaceId = ref<string | null>(null);
+const action = ref<{ kind: 'create' | 'edit' | 'import' } | { kind: 'select' | 'delete'; id: string } | null>(null);
 const createLogoutPolicy = ref<LogoutPolicy>(defaultLogoutPolicy);
 const editLogoutPolicy = ref<LogoutPolicy>(defaultLogoutPolicy);
 const workspacePolicies = ref<Record<string, LogoutPolicy>>({});
@@ -259,8 +263,6 @@ const logoutPolicySelectProps = computed(() => {
     };
 });
 
-const importing = ref(false);
-
 const sessionContext = useSessionContext();
 const {
     changeActiveWorkspace,
@@ -269,78 +271,84 @@ const {
     notifyOtherTabsAuthSessionChanged,
 } = useWorkspaceManagerSession(sessionContext);
 
-const { cachedWorkspaces, cachedActiveId, loadCache, saveCache } =
-    useWorkspaceManagerCache(baseDb, cacheKey);
-
-const { legacyStats, legacyHasData, loadLegacyStats, importLocalData: runLegacyImport } =
-    useWorkspaceLegacyImport(baseDb);
-
-const displayWorkspaces = computed(() =>
-    workspaces.value && workspaces.value.length > 0
-        ? workspaces.value
-        : cachedWorkspaces.value
-);
+const accountId = computed(() => {
+    const session = sessionContext.data.value?.session;
+    return session?.authenticated ? session.user?.id ?? null : null;
+});
+const { workspaces, captureAccount, loadCache, saveCache } =
+    useWorkspaceManagerCache(baseDb, cacheKey, accountId);
+const { destination, legacyStats, legacyHasData, loadLegacyStats, importLocalData: runLegacyImport } =
+    useWorkspaceLegacyImport(baseDb, sessionContext.data);
+const busy = computed(() => !accountId.value || isPending.value || !!action.value);
+const importDestination = computed(() => {
+    const target = destination.value;
+    return target && workspaces.value.some(item => item.id === target.id) ? target : null;
+});
 
 async function importLocalData() {
-    const activeWorkspaceId = getActiveWorkspaceId() ?? cachedActiveId.value;
-    if (!activeWorkspaceId) {
-        toast.add({
-            title: 'Select a workspace',
-            description: 'Choose a workspace before importing local data.',
-            color: 'error',
-        });
-        return;
-    }
+    const target = importDestination.value;
+    if (busy.value || !target || !legacyHasData.value) return;
+    if (!window.confirm(`Copy local data into "${target.name}"? Your local originals will stay on this device.`)) return;
 
-    const confirmed = window.confirm(
-        'Import data from the local workspace into the active workspace?'
-    );
-    if (!confirmed) return;
-
-    importing.value = true;
+    const current = captureAccount();
+    action.value = { kind: 'import' };
     try {
-        await runLegacyImport(activeWorkspaceId);
-        toast.add({
-            title: 'Import complete',
-            description: 'Local data copied into the active workspace.',
-        });
+        await runLegacyImport(target, current);
+        if (!current()) return;
+        toast.add({ title: 'Import complete', description: `Local data copied into "${target.name}".` });
     } catch (error) {
+        if (!current()) return;
         toast.add({
             title: 'Import failed',
-            description: presentError(error, { source: 'session', fallbackMessage: 'The workspace operation could not be completed.' }).message,
+            description: presentError(error, { source: 'session', fallbackMessage: 'Check the active workspace and try importing again.' }).message,
             color: 'error',
         });
     } finally {
-        importing.value = false;
+        if (current()) action.value = null;
     }
 }
 
-async function fetchWorkspaces() {
+async function fetchWorkspaces(removedId?: string) {
+    const current = captureAccount();
+    if (!current()) return;
     isPending.value = true;
+    listError.value = '';
     try {
         const list = await workspaceApi.list();
-        workspaces.value = list;
-        cachedWorkspaces.value = list;
-        await saveCache(cachedWorkspaces.value);
-        await loadWorkspacePolicies(cachedWorkspaces.value);
-    } catch (error) {
-        toast.add({
-            title: 'Failed to load workspaces',
-            description: presentError(error, { source: 'session', fallbackMessage: 'The workspace operation could not be completed.' }).message,
-            color: 'error',
-        });
+        if (!current()) return;
+        await saveCache(removedId ? list.filter(item => item.id !== removedId) : list);
+    } catch {
+        if (!current()) return;
+        listError.value = workspaces.value.length
+            ? 'Could not refresh workspaces. The list may be out of date.'
+            : 'Could not load your workspaces.';
+    }
+    // Cached rows also need their real sign-out policies when the network fails.
+    if (!current()) return;
+    try {
+        await loadWorkspacePolicies(workspaces.value);
+    } catch {
+        if (current()) listError.value ||= 'Could not load sign-out settings on this device.';
     } finally {
-        isPending.value = false;
+        if (current()) isPending.value = false;
     }
 }
 
-onMounted(async () => {
-    await loadCache();
-    await loadLegacyStats();
-    if (cachedWorkspaces.value.length > 0) {
-        await loadWorkspacePolicies(cachedWorkspaces.value);
-    }
-    await fetchWorkspaces();
+onMounted(() => {
+    void loadLegacyStats();
+    watch(accountId, async owner => {
+        cancelEdit();
+        createName.value = createDescription.value = '';
+        createLogoutPolicy.value = defaultLogoutPolicy;
+        workspacePolicies.value = {};
+        action.value = null;
+        isPending.value = true;
+        listError.value = '';
+        if (!owner) return;
+        const current = captureAccount();
+        await loadCache();
+        if (current()) await fetchWorkspaces();
+    }, { immediate: true, flush: 'sync' });
 });
 
 const editingWorkspaceId = ref<string | null>(null);
@@ -371,6 +379,7 @@ function logoutPolicyHint(policy: LogoutPolicy) {
 }
 
 async function loadWorkspacePolicies(list: WorkspaceSummary[]) {
+    const current = captureAccount();
     const entries = await Promise.all(
         list.map(async (workspace) => {
             const res = await getKvByName(`${logoutPolicyPrefix}${workspace.id}`, baseDb);
@@ -378,158 +387,157 @@ async function loadWorkspacePolicies(list: WorkspaceSummary[]) {
             return [workspace.id, value] as const;
         })
     );
-    workspacePolicies.value = Object.fromEntries(entries);
+    if (current()) workspacePolicies.value = Object.fromEntries(entries);
 }
 
 async function saveWorkspacePolicy(workspaceId: string, policy: LogoutPolicy) {
-    await setKvByName(`${logoutPolicyPrefix}${workspaceId}`, policy, baseDb);
+    const current = captureAccount();
+    await setKvByName(`${logoutPolicyPrefix}${workspaceId}`, policy, baseDb, { isValid: current });
+    if (!current()) return;
     workspacePolicies.value = { ...workspacePolicies.value, [workspaceId]: policy };
 }
 
-async function createWorkspace() {
-    if (creating.value || !createName.value.trim()) return;
-    creating.value = true;
-    try {
-        const result = await workspaceApi.create({
-            name: createName.value.trim(),
-            description: createDescription.value.trim() || null,
-        });
-        const workspaceId = result.id;
-        await saveWorkspacePolicy(workspaceId, createLogoutPolicy.value);
-        const workspaceChange = await changeActiveWorkspace(
-            workspaceId,
-            (id) => workspaceApi.setActive({ id })
-        );
-        if (!workspaceChange.committed) {
-            toast.add({
-                title: 'Workspace switch superseded',
-                description: 'A newer workspace selection from another tab was kept.',
-            });
-            reloadNuxtApp({ ttl: 500 });
-            return;
-        }
-
-        // Update cache before reload so UI shows correctly immediately after
-        cachedActiveId.value = workspaceId;
-        const nextWorkspaces = [
-            ...cachedWorkspaces.value.map((ws) => ({ ...ws, isActive: false })),
-            {
-                id: workspaceId,
-                name: createName.value.trim(),
-                description: createDescription.value.trim() || null,
-                role: 'owner',
-                createdAt: Date.now(),
-                isActive: true,
-            },
-        ];
-        cachedWorkspaces.value = nextWorkspaces;
-        workspaces.value = nextWorkspaces;
-        await saveCache(nextWorkspaces);
-        toast.add({ title: 'Workspace created', description: 'Switching to new workspace…' });
-        // Full reload ensures clean Dexie DB binding and sync engine restart
-        reloadNuxtApp({ ttl: 500 });
-    } catch (error) {
-        toast.add({
-            title: 'Failed to create workspace',
-            description: presentError(error, { source: 'session', fallbackMessage: 'The workspace operation could not be completed.' }).message,
-            color: 'error',
-        });
-    } finally {
-        creating.value = false;
-    }
+async function canLeaveWorkspace(current: () => boolean) {
+    const warning = await workspaceSwitchWarning();
+    if (!current()) return false;
+    if (!warning) return true;
+    toast.add({ title: 'Workspace still open', description: warning, color: 'warning' });
+    return false;
 }
 
-async function selectWorkspace(workspace: WorkspaceSummary) {
+function showRefreshWarning(change: string) {
+    toast.add({
+        title: change,
+        description: 'The server saved this change. Reload to refresh your workspace and check its settings.',
+        color: 'warning',
+        duration: 0,
+        actions: [{ label: 'Reload', onClick: () => reloadNuxtApp({ ttl: 500 }) }],
+    });
+}
+
+function createWorkspace() {
+    if (!createName.value.trim()) return;
+    return activateWorkspace();
+}
+
+function selectWorkspace(workspace: WorkspaceSummary) {
     if (workspace.isActive) return;
-    selecting.value = true;
+    return activateWorkspace(workspace);
+}
+
+/** Both paths must honor draft safety, cross-tab arbitration and confirmed server writes. */
+async function activateWorkspace(existing?: WorkspaceSummary) {
+    if (busy.value) return;
+    const current = captureAccount();
+    action.value = existing ? { kind: 'select', id: existing.id } : { kind: 'create' };
+    let savedChange = '';
     try {
-        const workspaceChange = await changeActiveWorkspace(
-            workspace.id,
-            (id) => workspaceApi.setActive({ id })
-        );
-        if (!workspaceChange.committed) {
+        if (!await canLeaveWorkspace(current)) return;
+        let target = existing;
+        if (!target) {
+            const details = { name: createName.value.trim(), description: createDescription.value.trim() || null };
+            const policy = createLogoutPolicy.value;
+            const { id } = await workspaceApi.create(details);
+            if (!current()) return;
+            savedChange = 'Workspace created';
+            target = { ...details, id, role: 'owner', createdAt: Date.now() };
+            await saveWorkspacePolicy(id, policy);
+            if (!current()) return;
+        }
+        const { committed } = await changeActiveWorkspace(target.id, async id => {
+            if (!current()) throw new Error('The active account changed.');
+            await workspaceApi.setActive({ id });
+            savedChange ||= 'Active workspace changed';
+        });
+        if (!current()) return;
+        if (committed) {
+            const list = existing ? workspaces.value : [...workspaces.value, target];
+            const activeId = target.id;
+            await saveCache(list.map(item => ({ ...item, isActive: item.id === activeId })));
+            if (!current()) return;
+            if (!existing) toast.add({ title: 'Workspace created', description: 'Switching to new workspace…' });
+        } else {
             toast.add({
                 title: 'Workspace switch superseded',
                 description: 'A newer workspace selection from another tab was kept.',
             });
-            reloadNuxtApp({ ttl: 500 });
-            return;
         }
-
-        // Update cache before reload
-        cachedActiveId.value = workspace.id;
-        cachedWorkspaces.value = cachedWorkspaces.value.map((item) => ({
-            ...item,
-            isActive: item.id === workspace.id,
-        }));
-        workspaces.value = cachedWorkspaces.value;
-        await saveCache(cachedWorkspaces.value);
-        // Full reload ensures clean Dexie DB binding and sync engine restart
+        // Full reload ensures clean Dexie DB binding and sync engine restart.
         reloadNuxtApp({ ttl: 500 });
     } catch (error) {
+        if (!current()) return;
+        if (savedChange) return showRefreshWarning(savedChange);
         toast.add({
-            title: 'Failed to switch workspace',
+            title: existing ? 'Failed to switch workspace' : 'Failed to create workspace',
             description: presentError(error, { source: 'session', fallbackMessage: 'The workspace operation could not be completed.' }).message,
             color: 'error',
         });
     } finally {
-        selecting.value = false;
+        if (current()) action.value = null;
     }
 }
 
 async function saveEdit(workspace: WorkspaceSummary) {
-    if (saving.value || !editName.value.trim()) return;
-    saving.value = true;
+    if (busy.value || !editName.value.trim()) return;
+    const current = captureAccount();
+    action.value = { kind: 'edit' };
+    const details = { id: workspace.id, name: editName.value.trim(), description: editDescription.value.trim() || null };
+    const policy = editLogoutPolicy.value;
+    let updated = false;
     try {
-        await workspaceApi.update({
-            id: workspace.id,
-            name: editName.value.trim(),
-            description: editDescription.value.trim() || null,
-        });
-        await saveWorkspacePolicy(workspace.id, editLogoutPolicy.value);
-        cachedWorkspaces.value = cachedWorkspaces.value.map((item) =>
-            item.id === workspace.id
-                ? {
-                      ...item,
-                      name: editName.value.trim(),
-                      description: editDescription.value.trim() || null,
-                  }
-                : item
-        );
-        workspaces.value = cachedWorkspaces.value;
-        await saveCache(cachedWorkspaces.value);
+        await workspaceApi.update(details);
+        if (!current()) return;
+        updated = true;
+        await saveCache(workspaces.value.map(item => item.id === workspace.id ? { ...item, ...details } : item));
+        if (!current()) return;
+        await saveWorkspacePolicy(workspace.id, policy);
+        if (!current()) return;
         editingWorkspaceId.value = null;
         toast.add({ title: 'Workspace updated', description: 'Changes saved.' });
     } catch (error) {
+        if (!current()) return;
+        if (updated) return showRefreshWarning('Workspace updated');
         toast.add({
             title: 'Failed to update workspace',
             description: presentError(error, { source: 'session', fallbackMessage: 'The workspace operation could not be completed.' }).message,
             color: 'error',
         });
     } finally {
-        saving.value = false;
+        if (current()) action.value = null;
     }
 }
 
 async function deleteWorkspace(workspace: WorkspaceSummary) {
-    if (deletingWorkspaceId.value) return;
+    if (busy.value) return;
+    const current = captureAccount();
     const confirmed = window.confirm(
         `Delete "${workspace.name}"? This removes synced data for the workspace.`
     );
     if (!confirmed) return;
 
-    deletingWorkspaceId.value = workspace.id;
+    action.value = { kind: 'delete', id: workspace.id };
+    let deleted = false;
     try {
         const wasActive =
             workspace.isActive ||
             sessionContext.data.value?.session?.workspace?.id === workspace.id;
+        if (wasActive && !await canLeaveWorkspace(current)) return;
+        if (!current()) return;
         await workspaceApi.remove({ id: workspace.id });
+        if (!current()) return;
+        deleted = true;
+        // Never re-display a confirmed deletion if subsequent session or list reads fail.
+        await saveCache(workspaces.value.filter(item => item.id !== workspace.id));
+        if (!current()) return;
         const nextWorkspaceId = await refreshSessionAfterWorkspaceRemoval(workspace.id);
+        if (!current()) return;
         await refreshNuxtData('auth-session');
-        await fetchWorkspaces();
-        await saveCache(workspaces.value);
+        if (!current()) return;
         publishCurrentActiveWorkspaceRevision();
         notifyOtherTabsAuthSessionChanged();
+        await fetchWorkspaces(workspace.id);
+        if (!current()) return;
+        if (listError.value) return showRefreshWarning('Workspace deleted');
 
         if (wasActive) {
             toast.add({
@@ -542,16 +550,17 @@ async function deleteWorkspace(workspace: WorkspaceSummary) {
             return;
         }
 
-        cachedWorkspaces.value = workspaces.value;
         toast.add({ title: 'Workspace deleted', description: 'Workspace removed.' });
     } catch (error) {
+        if (!current()) return;
+        if (deleted) return showRefreshWarning('Workspace deleted');
         toast.add({
             title: 'Failed to delete workspace',
             description: presentError(error, { source: 'session', fallbackMessage: 'The workspace operation could not be completed.' }).message,
             color: 'error',
         });
     } finally {
-        deletingWorkspaceId.value = null;
+        if (current()) action.value = null;
     }
 }
 </script>

@@ -45,7 +45,7 @@
                                     v-bind="searchInputProps"
                                     variant="modal"
                                     class="model-catalog-search-input w-full"
-                                    autofocus
+                                    :autofocus="!isMobile"
                                     @keydown.down.prevent="focusModel(0)"
                                 >
                                     <template #trailing>
@@ -328,6 +328,7 @@
 </template>
 
 <script setup lang="ts">
+import { isMobile } from '~/state/global';
 import { modelIdentity } from '~~/shared/ai/model-catalog';
 import { isModelHidden, modelNickname } from '~~/shared/ai/workspace-models';
 import { useWorkspaceModels } from '~/composables/chat/useWorkspaceModels';

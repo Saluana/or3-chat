@@ -319,12 +319,14 @@
 
 
 
+        <p v-if="recoveredRequest && !proposal" role="status">Request restored. Check the selection and reattach any files before sending again.</p>
         <p v-if="!online" class="offline-message" role="status">You're offline. Keep writing or review existing suggestions. Reconnect to send AI requests.</p>
         <p v-if="error" class="error-message" role="alert">{{ error }}</p>
     </ChatComposerShell>
 </template>
 
 <script setup lang="ts">
+import { documentRecoveryScope, readDocumentDraft, writeDocumentDraft } from '~/utils/documents/document-recovery';
 import { makeLeavingInert } from '~/utils/motion';
 import { policyNumber } from '~~/shared/config/operator-policy';
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
@@ -379,6 +381,7 @@ const maxQuickActions = policyNumber('documents.ai.maxQuickActions', 12);
 const MAX_ATTACHMENTS = MAX_DOCUMENT_AI_ATTACHMENTS;
 const props = defineProps<{
     status: string;
+    resolvedReview?: number;
     readOnly?: boolean;
     error: string;
     tokenEstimate: number;
@@ -451,7 +454,29 @@ const emit = defineEmits<{
 
 const promptInput = ref<{ focus: () => void; removeReference: (reference: DocumentAiContextReference) => void }>();
 const attachmentInput = ref<HTMLInputElement>();
+const draftKey = computed(() => `or3:document-ai:v1:${documentRecoveryScope(getDb().name)}:${props.documentId}`);
 const prompt = ref('');
+const recoveredRequest = ref(false);
+let submittedPrompt = '';
+let activeDraftKey = '';
+watch(draftKey, key => {
+    const draft = readDocumentDraft(key) as { prompt?: unknown; submitted?: unknown } | undefined;
+    prompt.value = typeof draft?.prompt === 'string' ? draft.prompt : '';
+    submittedPrompt = draft?.submitted === true ? prompt.value : '';
+    recoveredRequest.value = !!submittedPrompt;
+    activeDraftKey = key;
+}, { immediate: true, flush: 'sync' });
+const matchesPrompt = (text: string) => (stored: unknown) =>
+    (stored as { prompt?: unknown } | undefined)?.prompt === text;
+watch(prompt, (value, previous) => {
+    if (activeDraftKey !== draftKey.value) return;
+    recoveredRequest.value = false;
+    writeDocumentDraft(draftKey.value, value ? { prompt: value } : undefined, matchesPrompt(previous));
+}, { flush: 'sync' });
+watch(() => props.resolvedReview, () => {
+    if (submittedPrompt && prompt.value === submittedPrompt) prompt.value = '';
+    submittedPrompt = '';
+});
 const references = ref<DocumentAiContextReference[]>([]);
 const attachments = ref<PendingDocumentAiAttachment[]>([]);
 const customizeOpen = ref(false);
@@ -702,15 +727,18 @@ function send() {
         references: references.value,
         attachments: attachments.value.map(({ id: _id, loading: _loading, ...attachment }) => attachment),
     };
+    // Never serialize attachments, provider errors or executable edits tied
+    // to a previous selection. Recover the request for an explicit retry.
+    submittedPrompt = prompt.value;
+    recoveredRequest.value = false;
+    writeDocumentDraft(draftKey.value, { prompt: submittedPrompt, submitted: true }, matchesPrompt(submittedPrompt));
     emit('submit', payload);
 }
 
 watch(
     () => props.status,
     (next, previous) => {
-        // Clear composer only after a successful preview is staged (not on stream start).
         if (next === 'preview' && previous !== 'preview') {
-            prompt.value = '';
             references.value = [];
             attachments.value = [];
         }

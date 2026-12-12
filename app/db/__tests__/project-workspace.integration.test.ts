@@ -118,6 +118,12 @@ beforeEach(async () => {
 });
 
 describe('persistent project workspace', () => {
+    it.each([{ hlc: 'newer' }, { name: 'renamed' }, { data: ['new entry'] }])('preserves equal-clock project changes during delete (%j)', async change => {
+        hookActions.mockImplementationOnce(async () => { await db.projects.update('a', change); });
+        await expect(deleteProjectWorkspace(scope(), 'a', 0)).rejects.toThrow('Project changed');
+        expect(await db.projects.get('a')).toMatchObject({ ...change, deleted: false });
+    });
+
     // A declared image MIME must not bypass signature classification, including
     // when older clients already persisted a Ready revision for these bytes.
     it('extracts mislabeled images and keeps their text usable without a vision model', async () => {

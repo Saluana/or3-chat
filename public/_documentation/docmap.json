@@ -32,7 +32,7 @@
                     "category": "Start here",
                     "categoryOrder": 0,
                     "order": 2,
-                    "summary": "Search workspace records and saved-file excerpts, launch plugins visible in the workspace profile, open the first available match with Enter, and preview results with workspace-scoped action feedback."
+                    "summary": "Filter sidebar titles and linked project items, search workspace records and saved-file excerpts, launch plugins visible in the workspace profile, open the first available match with Enter, and preview results with workspace-scoped action feedback."
                 },
                 {
                     "name": "projects.md",
@@ -77,7 +77,7 @@
                     "category": "Development",
                     "categoryOrder": 1,
                     "order": 3,
-                    "summary": "Find feature owners, including local token estimates, AI runtime and chat lifecycle boundaries, extension registries, and lifecycle rules without a copied API catalog."
+                    "summary": "Find feature owners, including on-demand sidebar lists, local token estimates, AI runtime and chat lifecycle boundaries, extension registries, and lifecycle rules without a copied API catalog."
                 }
             ]
         },
@@ -215,7 +215,7 @@
                     "category": "Records",
                     "categoryOrder": 1,
                     "order": 5,
-                    "summary": "Create, edit, sync, recover, and manage native documents, including mobile editing and slash commands with the keyboard open, autosave during continuous typing, History recovery of displaced open-editor edits, normalized conflict checks, project association for documents created from chat messages, AI edit progress and review, workspace navigation, and editor sessions."
+                    "summary": "Create, edit, sync, recover, and manage native documents, including local draft recovery, Document AI instructions, mobile editing and slash commands with the keyboard open, autosave during continuous typing, History recovery of displaced open-editor edits, normalized conflict checks, project association for documents created from chat messages, AI edit progress and review, workspace navigation, and editor sessions."
                 },
                 {
                     "name": "prompts.md",
@@ -224,7 +224,7 @@
                     "category": "Records",
                     "categoryOrder": 1,
                     "order": 6,
-                    "summary": "Saved prompt APIs, workspace-owned active selections, default preference updates, and modal library loading and close behavior."
+                    "summary": "Saved prompt APIs, autosave and failure recovery, workspace-owned active selections, default preference updates, and modal library loading and close behavior."
                 },
                 {
                     "name": "document-revisions.md",
@@ -287,7 +287,7 @@
                     "category": "Internals",
                     "categoryOrder": 3,
                     "order": 0,
-                    "summary": "Active workspace databases, local derived indexes, cache metadata budgeting, atomic no-copy store migration, and accessible upgrade recovery. Connection handoff preserves atomic capture and mounted composer drafts."
+                    "summary": "Active workspace databases and switch ownership, local derived indexes, cache metadata budgeting, atomic no-copy store migration, and accessible upgrade recovery. Connection handoff preserves atomic capture and mounted composer drafts."
                 },
                 {
                     "name": "schema.md",
@@ -356,7 +356,7 @@
                     "category": "Developer reference",
                     "categoryOrder": 1,
                     "order": 1,
-                    "summary": "Browse and refresh platform catalogs, understand when new OpenAI models appear, and configure workspace nicknames and favorites."
+                    "summary": "Browse and refresh platform catalogs, understand model ID matching, defaults and when new OpenAI models appear, and configure workspace nicknames and favorites."
                 },
                 {
                     "name": "openrouter-build.md",
@@ -425,7 +425,7 @@
                     "category": "Source integration",
                     "categoryOrder": 1,
                     "order": 3,
-                    "summary": "Browse and search within folders, find an item's Files and project locations, and use bulk selection and Trash in narrow panes. Covers workspace KV sync, text coverage, online and offline handling of missing saved attachments, shared-byte retention, and trusted Plugin SDK catalog actions."
+                    "summary": "Open file previews, browse and search within folders, find an item's Files and project locations, and use bulk selection and Trash in narrow panes. Covers workspace KV sync, text coverage, online and offline handling of missing saved attachments, shared-byte retention, and trusted Plugin SDK catalog actions."
                 },
                 {
                     "name": "errors.md",
@@ -491,7 +491,7 @@
                     "category": "Start here",
                     "categoryOrder": 0,
                     "order": 0,
-                    "summary": "Explore Liquid Glass and theme authoring paths; preview themes in this browser, save the site default in UI & Branding, and understand trusted uploads and rebuild requirements."
+                    "summary": "Explore Material composer focus and touch controls, Liquid Glass, browser previews, site defaults in UI & Branding, theme authoring, trusted uploads and rebuild requirements."
                 },
                 {
                     "name": "customize.md",
@@ -554,7 +554,7 @@
                     "category": "Advanced",
                     "categoryOrder": 3,
                     "order": 0,
-                    "summary": "Replace trusted Vue surfaces while preserving caller contracts, accessible actions, and the empty-chat presenter."
+                    "summary": "Replace trusted Vue surfaces while preserving the chat attachment and send contracts, accessible actions, and the empty-chat presenter."
                 },
                 {
                     "name": "architecture.md",
@@ -620,7 +620,7 @@
                     "category": "Using Cloud",
                     "categoryOrder": 1,
                     "order": 3,
-                    "summary": "Configure sign-in, registration, invitations, accounts, workspace access, shared-device sign-out, offline reopening, session refresh and retry, and Basic Auth rate limits."
+                    "summary": "Configure sign-in, registration, invitations, accounts, workspace access, local imports, shared-device sign-out and recovery cleanup, offline reopening, session refresh and retry, and Basic Auth rate limits."
                 },
                 {
                     "name": "background-execution.md",
@@ -629,7 +629,7 @@
                     "category": "Using Cloud",
                     "categoryOrder": 1,
                     "order": 4,
-                    "summary": "Understand server-side jobs, optional tool round limits, browser and server requirements for delegated chats, retained tool results, incremental text and reasoning polling, in-memory stream retention, workspace capacity, Stop settlement, and continuing a saved answer after worker interruption."
+                    "summary": "Understand server-side jobs, admission recovery, heartbeat timeouts, optional tool round limits, browser and server requirements for delegated chats, retained tool results, incremental text and reasoning polling, in-memory stream retention, workspace capacity, Stop settlement, and continuing a saved answer after worker interruption."
                 },
                 {
                     "name": "notifications.md",
@@ -647,7 +647,7 @@
                     "category": "Using Cloud",
                     "categoryOrder": 1,
                     "order": 6,
-                    "summary": "Configure signed webhook delivery and understand authorization, retries, and network protections."
+                    "summary": "Configure signed webhook delivery and understand sync changes, replay handling, authorization, retries, and network protections."
                 },
                 {
                     "name": "providers.md",
@@ -789,7 +789,7 @@
                     "category": "Advanced",
                     "categoryOrder": 5,
                     "order": 19,
-                    "summary": "Sync snapshots, history fencing, durable unavailable records and saved-work recovery, including qualified Convex direct/gateway setup, stored-record holds, bounded push deferrals, connection handoff without navigation and attachment-scoped held cache protection, birth-proven first-bind local adoption with durable startup writes, durable older-server protocol pauses distinct from transient proxy retries, checked reconnect and explicit authorized legacy-store evidence/attachment export. Cache eviction retains held, pending, streaming and draft attachment references; background projections check the installed history. Writer preparation deterministically fills missing legacy Dexie defaults while keeping reader schemas strict. An optional scoped read-only document excerpt can display while first sync finishes."
+                    "summary": "Sync snapshots, incomplete backup restores, history fencing, durable unavailable records and saved-work recovery, including qualified Convex direct/gateway setup, stored-record holds, bounded push deferrals, connection handoff without navigation and attachment-scoped held cache protection, birth-proven first-bind local adoption with durable startup writes, durable older-server protocol pauses distinct from transient proxy retries, checked reconnect and explicit authorized legacy-store evidence/attachment export. Cache eviction retains held, pending, streaming and draft attachment references; background projections check the installed history. Writer preparation deterministically fills missing legacy Dexie defaults while keeping reader schemas strict. An optional scoped read-only document excerpt can display while first sync finishes."
                 },
                 {
                     "name": "storage-layer.md",
@@ -893,7 +893,7 @@
                     "category": "Architecture",
                     "categoryOrder": 0,
                     "order": 1,
-                    "summary": "Understand queued assistant passages and per-quote replies, immediate send feedback, phone composer and drawer behavior during conversation switches, chat admission, persistence, direct OpenAI cache boundaries and live qualification, in-place Edit and Save with reload protection, latest-turn Retry using saved tool execution policy, output-limit continuation, synced answer selections and saved request recovery, draft-safe pane plugin sends, streaming checkpoint failures and recovery, sidebar tab shortcuts, background reply and approval indicators, tab and pane navigation ownership, dashboard subpages preserved across unrelated URL updates, retired command handles, durable layouts, attachment resource cleanup, and local token estimates, streaming Markdown prefix reuse with custom images and tail-only repair, cached Mermaid remounts, worker highlighting, pre-paint scroll anchoring and collapse refill, and restoring a loading tab on refresh."
+                    "summary": "Understand queued assistant passages and per-quote replies, immediate send feedback, phone composer and drawer behavior during conversation switches, chat admission, persistence, direct OpenAI cache boundaries and live qualification, in-place Edit and Save with reload protection, latest-turn Retry using saved tool execution policy, output-limit continuation, synced answer selections and saved request recovery, draft-safe pane plugin sends, streaming checkpoint failures and recovery, mobile keyboard behavior in pickers and libraries, draft-safe notification navigation, sidebar tab shortcuts, live tab titles, draft and partial reply recovery, message edit conflicts, background reply and approval indicators, tab and pane navigation ownership, dashboard subpages preserved across unrelated URL updates, retired command handles, durable layouts, attachment resource cleanup, and local token estimates, streaming Markdown prefix reuse with custom images and tail-only repair, cached Mermaid remounts, worker highlighting, pre-paint scroll anchoring and collapse refill, and restoring a loading tab on refresh."
                 },
                 {
                     "name": "ai-preferences.md",

@@ -294,11 +294,11 @@ import {
 import type {
     ChatMessage as ChatMessageType,
     ChatRequestState,
-    RegisterSendResult,
     SendResult,
 } from '~/utils/chat/types';
 import { Or3Scroll, type Or3ScrollPrefetchRange } from 'or3-scroll';
 import ChatInputDropper from '~/components/chat/ChatInputDropper.vue';
+import type { ChatInputSendPayload } from './chat-input/send-payload';
 import { useCachedViewActivity } from '~/composables/core/useCachedViewActivity';
 import ChatMessageHost from '~/components/chat/ChatMessageHost.vue';
 import WorkspaceChatHome from './home/WorkspaceChatHome.vue';
@@ -338,7 +338,7 @@ import { useChatToolPreferences } from '~/composables/chat/useChatToolPreference
 import { useToolRegistryRead } from '~/utils/chat/tool-registry-store';
 import { DEFAULT_CHAT_MODEL } from '~~/shared/ai/chat-model';
 import { appendModelVariant } from '~~/shared/openrouter/model-variants';
-import { openRouterCatalogLookupId, stripLegacyThinkingSuffix } from '~~/shared/openrouter/selection';
+import { stripLegacyThinkingSuffix } from '~~/shared/openrouter/selection';
 import { resolveSystemPromptText } from '~/utils/chat/useAi-internal/messageBuild';
 import {
     hydrateUserApiKeyFromKv,
@@ -352,7 +352,6 @@ import { createMessageMediaPrefetchController } from '~/composables/chat/useMess
 import type {
     ChatInstance,
     ImageAttachment,
-    LargeTextAttachment,
     StreamState,
 } from '../../../types/chat-internal';
 import type { UiChatMessage } from '~/utils/chat/uiMessages';
@@ -993,9 +992,7 @@ const compactionModels = useModelStore();
 const historyRegistry = useToolRegistryRead();
 const chatTools = useChatToolPreferences({ threadId: () => currentThreadId.value, draftId: () => promptOwnerId.value });
 const historyRetrievalAvailable = computed(() => {
-    const id = openRouterCatalogLookupId(model.value);
-    const metadata = compactionModels.catalog.value.find((row) => row.id === id || row.canonical_slug === id)
-        ?? compactionModels.favoriteModels.value.find((row) => row.id === id || row.canonical_slug === id);
+    const metadata = compactionModels.resolveKnownModel(model.value).model;
     return metadata?.supported_parameters?.includes('tools') === true && historyRegistry.getEnabledDefinitions({
         workspaceId: getActiveWorkspaceId() ?? 'local', threadId: currentThreadId.value ?? null,
     }, chatTools.preferences.value).some((tool) => tool.function.name === 'get_message');
@@ -1383,37 +1380,6 @@ function collectRecentHashes(limit = getMaxMessageFileHashes()): string[] {
     return out;
 }
 
-type UploadedImage = {
-    file: File;
-    url: string;
-    name: string;
-    hash?: string;
-    status: 'pending' | 'ready' | 'error';
-    error?: string;
-    mime: string;
-    kind: 'image' | 'pdf' | 'audio' | 'video';
-};
-
-type ChatInputSendPayload = {
-    editorDoc?: Record<string, unknown>;
-    text: string;
-    images: UploadedImage[];
-    attachments: UploadedImage[];
-    largeTexts: LargeTextAttachment[];
-    model: string;
-    settings: {
-        quality: 'low' | 'medium' | 'high';
-        numResults: number;
-        size: '1024x1024' | '1024x1536' | '1536x1024';
-    };
-    modelVariant: import('~~/shared/openrouter/model-variants').OpenRouterModelVariant;
-    thinkingEnabled: boolean;
-    reasoningEffort?: string | null;
-    registerResult: RegisterSendResult;
-    inspectLossyRequest?: boolean;
-    lossyConfirmation?: import('~/utils/chat/lossy-request').LossyRequestPreview;
-};
-
 function waitForDurableSendAcceptance(
     activeChat: ChatInstance,
     terminal: Promise<SendResult>
@@ -1521,22 +1487,10 @@ function onSend(payload: ChatInputSendPayload) {
     if (loading.value || retryPending.value || revisionPending.value || compaction.active.value ||
         visibleSubmission.value && !visibleSubmission.value.finished) return;
     model.value = appendModelVariant(stripLegacyThinkingSuffix(payload.model || model.value), payload.modelVariant ?? 'off');
-    const attachments = payload.attachments?.length
-        ? payload.attachments
-        : payload.images;
-    const readyImages =
-        attachments?.filter(
-            (img): img is UploadedImage =>
-                Boolean(img) && img.status === 'ready'
-        ) ?? [];
-    const pendingCount =
-        attachments?.filter(
-            (img): img is UploadedImage =>
-                Boolean(img) && img.status === 'pending'
-        ).length ?? 0;
+    const attachments = payload.attachments ?? payload.images ?? [];
+    const readyImages = attachments.filter(img => img?.status === 'ready');
 
     if (
-        pendingCount > 0 &&
         !guardPendingAttachmentSend(attachments, toast, {
             description: 'Please wait for attachments to finish.',
             duration: 2400,
@@ -1564,7 +1518,7 @@ function onSend(payload: ChatInputSendPayload) {
     );
     const extraTextParts =
         payload.largeTexts
-            ?.map((t: LargeTextAttachment) => t.text)
+            ?.map(t => t.text)
             .filter(Boolean) ?? [];
 
     // Send message via useChat composable
@@ -1705,6 +1659,7 @@ async function onRetry(messageId: string) {
     const rebind = paneRebindRevision;
     const database = getDb();
     const generation = getWorkspaceGeneration();
+    const isCurrent = () => getDb() === database && getWorkspaceGeneration() === generation;
     retryPending.value = true;
     try {
         // A retry is appended after the remaining conversation. Move the
@@ -1717,6 +1672,7 @@ async function onRetry(messageId: string) {
                 paneRebindRevision === rebind && activeChat.threadId.value === threadId
                 && getDb() === database && getWorkspaceGeneration() === generation);
         }
+        if (!isCurrent()) return;
         if (!result || result.status === 'rejected' || result.status === 'failed' && result.reason === 'unavailable') {
             toast.add({
                 title: 'Retry did not start',
@@ -1726,6 +1682,7 @@ async function onRetry(messageId: string) {
             });
         }
     } catch (error) {
+        if (!isCurrent()) return;
         toast.add({
             title: 'Retry failed',
             description: presentError(error, { fallbackMessage: 'Please try again.' }).message,

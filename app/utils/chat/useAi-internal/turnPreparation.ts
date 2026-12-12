@@ -4,7 +4,7 @@ import type { Ref } from 'vue';
 import type { useToast } from '#imports';
 import type { TypedHookEngine } from '~/core/hooks/typed-hooks';
 import { consumeChatSendHandled, isChatSendHandled } from '~/utils/chat/send-interception';
-import type { ChatSettings, ModelInfo, ExtendedSendMessageParams } from '~~/types/chat-internal';
+import type { ExtendedSendMessageParams } from '~~/types/chat-internal';
 import type { ChatMessage, ContentPart, SendMessageParams, SendResult, ToolDefinition } from '~/utils/chat/types';
 import type { WorkspaceOperationScope } from '~/utils/chat/workspace-access';
 import type { prepareLossyRequest, confirmLossyRequest } from '~/utils/chat/lossy-request';
@@ -31,7 +31,8 @@ import { toolsWithToolRouting } from '~~/shared/chat/tool-routing';
 import { missingConnectorKeys, withDefaultDraftConnectorGrants } from '~/composables/connectors/useConnectors';
 import { isConnectorToolName } from '~/utils/connectors/connector-result';
 import { useModelStore } from '~/composables/chat/useModelStore';
-import { resolveDefaultModel } from '~/core/auth/models-service';
+import { LAST_MODEL_KEY, resolveChatDefault } from '~/utils/chat/default-model';
+import { getCachedWorkspaceModels } from '~/composables/chat/useWorkspaceModels';
 import { DEFAULT_PROMPT_SELECTION } from '~/utils/chat/prompt-utils';
 import { selectFirstMessagePrompt } from '~/utils/chat/prompt-routing';
 import { presentError } from '~~/shared/errors';
@@ -88,7 +89,7 @@ export function createTurnPreparation(ports: {
             content = contentOrParams;
             sendMessagesParams = maybeParams || {
                 files: [],
-                model: ports.defaultModel,
+                model: requestScope.threadId ? ports.defaultModel : undefined,
                 file_hashes: [],
                 online: false,
                 context_hashes: [],
@@ -148,13 +149,31 @@ export function createTurnPreparation(ports: {
                 await moveChatToProject(scope, requestScope.threadId, initialProjectId, { family: false });
         }
         const projectState = initialProjectId ? await readProjectWorkspace(requestScope.originDb, initialProjectId) : undefined;
-        const capturedPreference = await useAiSettings().captureContextPreference();
+        const aiSettings = useAiSettings();
+        const capturedPreference = await aiSettings.captureContextPreference();
         if (!ownsPreparation()) return early({ status: 'aborted', requestId, reason: 'aborted' });
-        const masterPrompt = useAiSettings().settings.value.masterSystemPrompt;
+        const settings = aiSettings.settings.value;
+        const masterPrompt = settings.masterSystemPrompt;
+        const modelStore = useModelStore();
+        const hasOpenRouterKey = (allowUserOverride.value && connected.value) || Boolean(effectiveApiKey.value) || hasInstanceKey.value;
+        let fallbackModel: string | undefined;
+        if (!requestScope.threadId && !sendMessagesParams.model) {
+            let lastSelected: string | null = null;
+            try { lastSelected = localStorage.getItem(LAST_MODEL_KEY); } catch { /* Storage may be disabled. */ }
+            const choice = resolveChatDefault({
+                settings, policy: getCachedWorkspaceModels(), store: modelStore,
+                lastSelected, recommended: ports.defaultModel,
+                isConnected: id => isOpenAiModel(id) || hasOpenRouterKey,
+            });
+            if (!choice.id) return early({ status: 'rejected', requestId, reason: 'unavailable',
+                error: 'Choose an available model in chat settings before sending.' });
+            sendMessagesParams.model = choice.id;
+            if (choice.fellBackFromFixed) fallbackModel = choice.id;
+        }
 
         // OpenAI models use the server's OpenAI credential, which the stream route checks.
-        const hasKey = isOpenAiModel(sendMessagesParams.model || ports.defaultModel)
-            || (allowUserOverride.value && connected.value) || Boolean(effectiveApiKey.value) || hasInstanceKey.value;
+        const hasKey = isOpenAiModel(sendMessagesParams.model || projectState?.settings.default_model || ports.defaultModel)
+            || hasOpenRouterKey;
         if (!hasKey) {
             if (allowUserOverride.value && guestAccessEnabled.value) {
                 // Guest access enabled - trigger OpenRouter login
@@ -193,7 +212,6 @@ export function createTurnPreparation(ports: {
             });
         }
 
-        const modelStore = useModelStore();
         const checkConnectorKeys = (preferences: Awaited<ReturnType<typeof readChatToolPreferences>>) => {
             const missing = missingConnectorKeys(preferences);
             if (missing.length) return early({ status: 'rejected', requestId, reason: 'missing_credentials',
@@ -268,61 +286,6 @@ export function createTurnPreparation(ports: {
         const canSend = await enforceClientLimits(!requestScope.threadId);
         if (!canSend)
             return early({ status: 'rejected', requestId, reason: 'client_limit' });
-
-        if (!requestScope.threadId) {
-            try {
-                const { settings } = useAiSettings();
-                const settingsValue = settings.value as
-                    | ChatSettings
-                    | undefined;
-                const { catalog } = useModelStore();
-                let lastSelected: string | null = null;
-                const defaultModelMode: 'lastSelected' | 'fixed' =
-                    settingsValue?.defaultModelMode === 'fixed'
-                        ? 'fixed'
-                        : 'lastSelected';
-                try {
-                    if (typeof window !== 'undefined')
-                        lastSelected = localStorage.getItem(
-                            'last_selected_model'
-                        );
-                } catch {
-                    /* intentionally empty */
-                }
-                const chosen = resolveDefaultModel(
-                    {
-                        defaultModelMode,
-                        fixedModelId: settingsValue?.fixedModelId ?? null,
-                    },
-                    {
-                        isAvailable: (id: string) =>
-                            catalog.value.some((m: ModelInfo) => m.id === id),
-                        lastSelectedModelId: () => lastSelected,
-                        recommendedDefault: () => ports.defaultModel,
-                    }
-                );
-                if (!sendMessagesParams.model) {
-                    sendMessagesParams.model = chosen.id;
-                }
-                if (
-                    settingsValue?.defaultModelMode === 'fixed' &&
-                    chosen.reason !== 'fixed'
-                ) {
-                    try {
-                        toast.add({
-                            title: 'Model fallback in effect',
-                            description:
-                                'Your fixed model was not used. Falling back to last selected or default.',
-                            duration: 3500,
-                        });
-                    } catch {
-                        /* intentionally empty */
-                    }
-                }
-            } catch {
-                /* intentionally empty */
-            }
-        } // END create-new-thread block
 
         const preparationThreadId = requestScope.threadId;
         // Reserve the actual new-thread ID, reused by the existing creator
@@ -628,7 +591,7 @@ export function createTurnPreparation(ports: {
             if (missingBeforeAcceptance) return missingBeforeAcceptance;
         }
         if (JSON.stringify(preferencesForComparison) !== JSON.stringify(chatToolPreferences)
-            || !ownsFilterChain() || useAiSettings().settings.value.masterSystemPrompt !== masterPrompt
+            || !ownsFilterChain() || aiSettings.settings.value.masterSystemPrompt !== masterPrompt
             || (!preparationThreadId && !requestScope.navigationPendingBeforeSave && (pendingPromptIdRef.value || DEFAULT_PROMPT_SELECTION) !== newPromptSelection)
             || JSON.stringify(getTurnTools(preferencesForComparison, keepTool)) !== JSON.stringify(eligibleTools.filter(keepTool)))
             return early({ status: 'rejected', requestId, reason: 'unavailable', error: CHAT_CONFIGURATION_CHANGED });
@@ -636,6 +599,13 @@ export function createTurnPreparation(ports: {
             return early({ status: 'rejected', requestId, reason: 'unavailable', error: 'The active draft changed. Retry the request.' });
         if (lossyPreview) return early({ status: 'rejected', requestId, reason: 'context_full', lossyPreview,
             error: 'Review the listed omissions before sending this one request.' });
+        if (fallbackModel && modelId === model && !prepared.delegation) {
+            toast.add({
+                title: 'Your fixed model is unavailable',
+                description: `Using ${readiness.model.name || fallbackModel} for this chat.`,
+                duration: 3500,
+            });
+        }
         return { done: false as const,
             turn: { requestId, content, sendMessagesParams, workspaceGeneration, toolDraftId, reviewedToolRevision, preparationSignal,
                 ownsPreparation, newPromptSelection, firstTurnPromptId, outgoing, admissionThreadId, files, file_hashes, parts,

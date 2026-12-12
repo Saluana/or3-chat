@@ -1,4 +1,5 @@
 import Dexie from 'dexie';
+import { matchesSidebarTitle } from './title-match';
 import { resolveChatProject } from "~/db/project-workspace";
 import type { Or3DB } from '~/db/client';
 import type { Thread, Post } from '~/db/schema';
@@ -35,12 +36,12 @@ function allowed(thread: Thread, filter: FamilyFilter, legacy?: ReadonlySet<stri
         || !thread.project_id && legacy?.has(thread.id))
         && !filter.excludedIds?.thread.has(thread.id)
         && (filter.pinned === undefined || thread.pinned === filter.pinned)
-        && (!filter.query || thread.title?.toLowerCase().includes(filter.query.toLowerCase()));
+        && matchesSidebarTitle(thread.title, filter.query, 'Untitled Chat');
 }
 function documentMatches(post: Post, filter: FamilyFilter) {
     return post.postType === 'doc' && isVisibleWorkspaceItem(post)
         && !filter.excludedIds?.document.has(post.id)
-        && (!filter.query || post.title.toLowerCase().includes(filter.query.toLowerCase()));
+        && matchesSidebarTitle(post.title, filter.query, 'Untitled Document');
 }
 function rootResolver(db: Or3DB) {
     const resolved = new Map<string, Root>(); const known = new Map<string, Thread | undefined>();

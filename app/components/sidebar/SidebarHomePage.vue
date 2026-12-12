@@ -357,6 +357,7 @@ import {
     getTimeGroupLabel,
     formatTimeDisplay,
 } from '~/utils/sidebar/sidebarTimeUtils';
+import { matchesSidebarTitle } from '~/utils/sidebar/title-match';
 import type { TimeGroup } from '~/utils/sidebar/sidebarTimeUtils';
 import SidebarProjectsSection from './SidebarProjectsSection.vue';
 import SidebarPageLink from './SidebarPageLink.vue';
@@ -484,9 +485,9 @@ const pinnedIds = computed(() => {
     return ids;
 });
 const visiblePinnedItems = computed(() => {
-    const query = sidebarQuery.value.toLowerCase();
+    const query = sidebarQuery.value;
     return pinnedItems.value.filter(item => (documentsEnabled.value || item.type === 'thread')
-        && item.title.toLowerCase().includes(query));
+        && matchesSidebarTitle(item.title, query, item.type === 'thread' ? 'Untitled Chat' : 'Untitled Document'));
 });
 const commandPalette = useCommandPalette();
 /** The sidebar filters titles; the command palette also searches message text. */

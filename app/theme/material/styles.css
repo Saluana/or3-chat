@@ -1413,19 +1413,11 @@ html[data-theme='material'] [aria-label='Unlock agent conversation'] button {
     border-radius: var(--md-sys-shape-corner-full) !important;
 }
 
-/*
- * Mobile interaction scale
- *
- * Touch and narrow screens keep a 40px floor for controls (Apple suggests
- * 44pt; WCAG 2.2 AA asks for 24px), 16px text in fields so iOS does not zoom,
- * and 12px as the smallest supporting text. Keep desktop compact and apply the
- * larger scale only on touch/small screens.
- */
+/* Keep Material's 1:1 scale on phones. Expand touch targets independently
+   of the painted shapes so desktop strips and compact controls still fit. */
 @media (hover: none) and (pointer: coarse), (max-width: 47.999rem) {
     html[data-theme="material"] {
-        /* Touch and narrow screens scale less than desktop's 0.9. */
-        --app-ui-scale: 0.95;
-        --m3-mobile-control-min: 40px;
+        --m3-mobile-control-min: 48px;
         --m3-mobile-control-text: 16px;
         --m3-mobile-input-text: 16px;
         --m3-mobile-label-text: 14px;
@@ -1786,43 +1778,50 @@ html[data-theme='material'] [aria-label='Unlock agent conversation'] button {
         }
     }
 
-    /*
-     * Mobile workspace chrome: keep the single header row compact while the
-     * Nuxt UI buttons still meet the 40px touch floor from the theme config.
-     */
-    html[data-theme="material"] .workspace-chrome.workspace-chrome--mobile
-        .workspace-chrome-active-title {
-        min-height: var(--m3-mobile-control-min) !important;
-        min-width: 0 !important;
-        font-size: var(--m3-mobile-label-text) !important;
-        padding-block: 0 !important;
-        touch-action: manipulation;
+    /* Reserve a full target for each action in the mobile header. */
+    @layer utilities {
+        html[data-theme="material"] .workspace-chrome--mobile .workspace-chrome-mobile-row button:not(.workspace-chrome-active-title),
+        html[data-theme="material"] .welcome-card :is(.welcome-card-dismiss, .welcome-card-disclosure),
+        html[data-theme="material"] .chat-settings-popover :is(
+            .chat-settings-header button, .settings-page-filter, .settings-page-row-action
+        ) {
+            min-width: var(--m3-mobile-control-min) !important;
+            min-height: var(--m3-mobile-control-min) !important;
+            padding-block: 0 !important;
+        }
     }
 
-    html[data-theme="material"] .workspace-chrome.workspace-chrome--mobile
-        .workspace-chrome-active-label {
-        font-size: var(--m3-mobile-label-text) !important;
-    }
-
-    /*
-     * New-tab control: paint the compact desktop-sized square and let the
-     * pseudo-element extend the hit region (same pattern as the composer).
-     */
-    html[data-theme="material"] .workspace-chrome.workspace-chrome--mobile
-        .workspace-chrome-new-tab .workspace-tab-new {
+    html[data-theme="material"] .workspace-chrome--mobile .workspace-chrome-active-title {
         position: relative;
-        width: 32px !important;
-        height: 32px !important;
-        min-width: 32px !important;
-        min-height: 32px !important;
-        padding: 0 !important;
+        height: 32px;
     }
 
-    html[data-theme="material"] .workspace-chrome.workspace-chrome--mobile
-        .workspace-chrome-new-tab .workspace-tab-new::before {
+    html[data-theme="material"] .workspace-chrome--mobile .workspace-chrome-active-label {
+        font-size: var(--m3-mobile-label-text) !important;
+    }
+
+    html[data-theme="material"] .workspace-chrome--mobile .workspace-chrome-new-tab .workspace-tab-new {
+        border: none;
+        border-radius: var(--md-sys-shape-corner-full);
+    }
+
+    /* The chip scroller must include the invisible parts of each target. */
+    html[data-theme="material"] .settings-page-scope-group {
+        min-height: var(--m3-mobile-control-min);
+        align-items: center;
+    }
+
+    html[data-theme="material"] .settings-page-chip {
+        min-width: var(--m3-mobile-control-min);
+    }
+
+    html[data-theme="material"] :is(.workspace-chrome-active-title, .settings-page-chip, .m3-switch)::before {
         content: '';
         position: absolute;
-        inset: -0.375rem;
+        inset-inline: 0;
+        height: var(--m3-mobile-control-min);
+        top: 50%;
+        translate: 0 -50%;
     }
 
     html[data-theme="material"] .workspace-tab-switcher-option {
@@ -2676,8 +2675,73 @@ html[data-theme='material'] {
         border-color: var(--md-sys-color-outline-variant);
     }
 
+    /* Settings use a docked bottom sheet on phones, a popover elsewhere. */
+    [data-slot='overlay']:has(+ .chat-settings-sheet) {
+        background: color-mix(in srgb, var(--md-sys-color-scrim) 32%, transparent);
+    }
+
+    [data-slot='content'].chat-settings-sheet {
+        border-radius: var(--md-sys-shape-corner-extra-large) var(--md-sys-shape-corner-extra-large) 0 0;
+        background: var(--md-sys-color-surface-container-low);
+    }
+
+    .chat-settings-sheet > .chat-settings-popover--sheet {
+        background: inherit;
+    }
+
+    .chat-settings-sheet-handle > span {
+        width: 32px;
+    }
+
+    .settings-page-chip {
+        position: relative;
+        padding-inline: 16px;
+        border-radius: var(--md-sys-shape-corner-small);
+        font-size: var(--md-sys-typescale-label-large-size);
+        line-height: var(--md-sys-typescale-label-large-line-height);
+        letter-spacing: var(--md-sys-typescale-label-large-tracking);
+        font-weight: var(--md-sys-typescale-label-large-weight);
+    }
+
+    .settings-page-chip[aria-pressed='true'] {
+        color: var(--md-sys-color-on-secondary-container);
+        background: var(--md-sys-color-secondary-container);
+        border-color: transparent;
+    }
+
+    /* Keep selection visible even with a low-contrast custom container tint.
+       The removable capability filter already has its own trailing icon. */
+    .settings-page-chip[aria-pressed='true']:not(:has(.iconify))::after {
+        content: '';
+        order: -1;
+        width: 7px;
+        height: 12px;
+        margin: -3px 6px 0 0;
+        border: solid currentColor;
+        border-width: 0 2px 2px 0;
+        rotate: 45deg;
+    }
+
+    /* Restore the off track where the shared settings page adds a hairline. */
+    .chat-settings-control .m3-switch[data-state='unchecked'] {
+        padding: 0;
+        border: 2px solid var(--md-sys-color-outline);
+        background: var(--md-sys-color-surface-container-highest);
+    }
+
+    /* Keep the thumb centred at 16 or 36dp as it expands. */
+    .m3-switch:enabled:active [data-slot='thumb'] {
+        width: 28px;
+        height: 28px;
+        translate: 0;
+    }
+
+    .m3-switch:enabled:active [data-slot='thumb'][data-state='checked'] {
+        translate: 20px;
+    }
+
     /* The settings panel paints its own surface, so its popover is only a frame. */
-    [data-slot='content']:has(> .chat-settings-popover) {
+    [data-slot='content']:has(> .chat-settings-popover:not(.chat-settings-popover--sheet)) {
         padding: 0;
         border-radius: var(--md-border-radius-large);
     }
@@ -2720,6 +2784,15 @@ html[data-theme='material'] {
         font-size: var(--m3-text-reading);
         font-weight: var(--m3-weight-medium);
         line-height: var(--m3-leading-reading);
+    }
+}
+
+/* The welcome card uses the elevated variant for its close icon and help
+   link. Override the layered ring utility so those actions stay flat. */
+@layer base {
+    html[data-theme='material'] .welcome-card :is(.welcome-card-dismiss, .welcome-card-learn-more) {
+        background: transparent !important;
+        box-shadow: none !important;
     }
 }
 
@@ -3127,6 +3200,7 @@ html[data-theme='material'] .sb-welcome {
  * it with a second halo.
  */
 @layer utilities {
+    html[data-theme='material'][data-m3-tab-focus] .m3-chat-dropper:has(.ProseMirror:focus),
     html[data-theme='material'] :is(button, a[href], [role='button'], [role='tab'], summary):focus-visible {
         outline: calc(var(--app-focus-ring-width, 2px) + 1px) solid var(--md-focus-ring) !important;
         outline-offset: var(--md-sys-state-focus-indicator-outer-offset) !important;
@@ -3216,14 +3290,14 @@ html[data-theme='material'] :is(
 html[data-theme='material'] :is(
     [data-slot='base']:is(button, a),
     .workspace-tab
-):is(:hover:not(:disabled, [aria-disabled='true']))::after {
+):hover:not(:disabled, [aria-disabled='true'], :active, [data-m3-pressed])::after {
     background-color: color-mix(in srgb, currentColor var(--md-sys-state-hover-state-layer-opacity), transparent);
 }
 
 html[data-theme='material'] :is(
     [data-slot='base']:is(button, a),
     .workspace-tab
-):focus-visible::after {
+):focus-visible:not(:active, [data-m3-pressed])::after {
     background-color: color-mix(in srgb, currentColor var(--md-sys-state-focus-state-layer-opacity), transparent);
 }
 
@@ -3465,7 +3539,7 @@ html[data-theme='material'] #mobile-bottom-nav #mobile-nav-create .mobile-nav-cr
         --m3-press-radius: var(--md-sys-shape-corner-small);
     }
 
-    html[data-theme='material'] .m3-button:is(.rounded-full, [class~='rounded-full!']):not([class*='rounded-none'], [class*='first:rounded']) {
+    html[data-theme='material'] .m3-button:is(.rounded-full, [class~='rounded-full!']):not(.chat-empty-action, [class*='rounded-none'], [class*='first:rounded']) {
         border-radius: var(--m3-press-rest-radius) !important;
         transition:
             color var(--md-sys-motion-duration-short4) var(--md-sys-motion-easing-standard),
@@ -3491,7 +3565,12 @@ html[data-theme='material'] #mobile-bottom-nav #mobile-nav-create .mobile-nav-cr
         }
     }
 
-    html[data-theme='material'] .m3-button:is(.rounded-full, [class~='rounded-full!']):not([class*='rounded-none'], [class*='first:rounded'], :disabled, [aria-disabled='true']):active {
+    /* Composer buttons are always 40dp, independent of their Nuxt UI size. */
+    html[data-theme='material'] .m3-chat-dropper .chat-input-bottom-controls .m3-button {
+        --m3-press-rest-radius: 20px;
+    }
+
+    html[data-theme='material'] .m3-button:is(.rounded-full, [class~='rounded-full!']):not(.chat-empty-action, [class*='rounded-none'], [class*='first:rounded'], :disabled, [aria-disabled='true']):active {
         border-radius: var(--m3-press-radius) !important;
     }
 }

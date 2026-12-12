@@ -20,6 +20,7 @@
             class="flex-1 min-w-0 min-h-0"
             :active-thread="props.activeThread"
             :items="items"
+            :observe-search-rows="observeSearchRows"
             :projects="projects"
             :expanded-projects="expandedProjects"
             :docs="docs"
@@ -143,6 +144,8 @@ import { useLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSe
 import { useSignInGate } from '~/composables/auth/useSignInGate';
 import {
     inject,
+    getCurrentScope,
+    onScopeDispose,
     onMounted,
     onUnmounted,
     ref,
@@ -258,7 +261,7 @@ const sideNavContentRef = ref<SideNavContentInstance | null>(null);
 const items = shallowRef<Thread[]>([]);
 const projects = shallowRef<Array<Project & { pinned: boolean }>>([]);
 const expandedProjects = ref<string[]>([]);
-import { useSidebarSearch } from '~/composables/sidebar/useSidebarSearch';
+import { matchesSidebarTitle } from '~/utils/sidebar/title-match';
 import { useSidebarProjectDisplay } from '~/composables/sidebar/useSidebarProjectDisplay';
 import {
     useSidebarSections,
@@ -329,24 +332,26 @@ async function handleSidebarFooterAction(entry: SidebarFooterActionEntry) {
     }
 }
 
-const {
-    query: sidebarQuery,
-    threadResults,
-    projectResults,
-    documentResults,
-} = useSidebarSearch(items, projects, docs);
+const sidebarQuery = ref('');
+const { displayProjects } = useSidebarProjectDisplay({ sidebarQuery, projects, documentsEnabled });
 
-const { displayThreads, displayProjects, displayDocuments } =
-    useSidebarProjectDisplay({
-        sidebarQuery,
-        items,
-        projects,
-        docs,
-        threadResults,
-        projectResults,
-        documentResults,
-        documentsEnabled,
-    });
+// Only extension pages and sections request the legacy entity collections.
+// Built-in activity and project shortcuts already read their own bounded pages.
+const readers = { threads: ref(0), documents: ref(0) };
+const scopes = { threads: new WeakSet(), documents: new WeakSet() };
+function observeSearchRows(kind: keyof typeof readers) {
+    const scope = getCurrentScope() ?? readers;
+    if (scopes[kind].has(scope)) return;
+    scopes[kind].add(scope);
+    const count = readers[kind];
+    count.value++;
+    if (getCurrentScope()) onScopeDispose(() => { count.value--; });
+}
+const displayThreads = computed(() => items.value.filter(row =>
+    matchesSidebarTitle(row.title, sidebarQuery.value, 'Untitled Chat')));
+const displayDocuments = computed(() => documentsEnabled.value && sidebarQuery.value.trim()
+    ? docs.value.filter(row => matchesSidebarTitle(row.title, sidebarQuery.value, 'Untitled Document'))
+    : undefined);
 let sub: { unsubscribe: () => void } | null = null;
 let subProjects: { unsubscribe: () => void } | null = null;
 let stopWorkspaceSubscription: (() => void) | null = null;
@@ -392,7 +397,7 @@ function bindSearchQueries() {
     const workspaceDb = getDb();
     const generation = getWorkspaceGeneration();
     // Threads subscription (sorted by last opened, excluding deleted)
-    sub = liveQuery(() =>
+    if (readers.threads.value) sub = liveQuery(() =>
         workspaceDb.threads
             .orderBy('updated_at')
             .reverse()
@@ -404,7 +409,7 @@ function bindSearchQueries() {
         },
         error: (err) => console.error('liveQuery error', err),
     });
-    if (documentsEnabled.value) {
+    if (readers.documents.value && documentsEnabled.value) {
         // Documents subscription (docs only, excluding deleted)
         subDocs = liveQuery(() =>
             workspaceDb.posts
@@ -415,7 +420,7 @@ function bindSearchQueries() {
         ).subscribe({
             next: (res) => {
                 if (binding !== searchBinding || generation !== getWorkspaceGeneration()) return;
-                docs.value = res.map(doc => ({ ...doc }));
+                docs.value = res;
             },
             error: (err) => console.error('documents liveQuery error', err),
         });
@@ -430,7 +435,8 @@ function bindWorkspaceQueries() {
     bindProjectQuery();
 }
 
-watch(() => Boolean(sidebarQuery.value.trim()), () => {
+watch([() => Boolean(sidebarQuery.value.trim()), () => readers.threads.value > 0,
+    () => readers.documents.value > 0, documentsEnabled], () => {
     if (workspaceQueriesMounted) bindSearchQueries();
 }, { flush: 'sync' });
 

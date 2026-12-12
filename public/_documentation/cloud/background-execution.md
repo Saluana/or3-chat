@@ -311,6 +311,16 @@ malformed successful start response), an explicit uncertain-admission error reta
 the original admission ID. Send and Continue leave canonical rows pending and
 warn against resubmission instead of turning uncertainty into a failed generation.
 
+After reload the browser retries the admission lookup a limited number of
+times and can try again when connectivity returns. A connection or sign-in
+failure leaves the result pending. Reconnecting uses the original admission
+and does not submit another generation.
+
+The event stream sends named `heartbeat` events during quiet periods. If the
+browser receives neither job data nor a heartbeat for 45 seconds, it closes
+that connection and falls back to status checks and reconnection. This
+timeout does not cancel the server job.
+
 A matching finalization receipt still acknowledges the original request after its
 thread is deleted. A workspace member with read access can look up their own
 receipt. Deploy the matching SQLite or Convex sync adapter with the host. If an

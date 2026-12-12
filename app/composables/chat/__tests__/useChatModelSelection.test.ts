@@ -7,6 +7,7 @@ import { getDb } from '~/db/client';
 import { setKvByName } from '~/db/kv';
 import { emptyWorkspaceModels } from '~~/shared/ai/workspace-models';
 import { useChatModelSelection } from '../useChatModelSelection';
+import { useModelStore } from '../useModelStore';
 
 const modelStore = vi.hoisted(() => ({
     catalog: undefined as ReturnType<typeof ref<OpenRouterModel[]>> | undefined,
@@ -15,26 +16,29 @@ const modelStore = vi.hoisted(() => ({
         | undefined,
     policy: undefined as Ref<ReturnType<typeof emptyWorkspaceModels>> | undefined,
     stored: undefined as Ref<string | null | undefined> | undefined,
+    fixedId: null as string | null,
     fetchModels: vi.fn(),
     getFavoriteModels: vi.fn(),
 }));
 
-vi.mock('../useModelStore', () => ({
-    useModelStore: () => ({
-        catalog: modelStore.catalog,
-        favoriteModels: modelStore.favoriteModels,
-        fetchModels: modelStore.fetchModels,
-        getFavoriteModels: modelStore.getFavoriteModels,
-    }),
-}));
+vi.mock('../useModelStore', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('../useModelStore')>();
+    return {
+        useModelStore: () => ({
+            ...actual.useModelStore(),
+            fetchModels: modelStore.fetchModels,
+            getFavoriteModels: modelStore.getFavoriteModels,
+        }),
+    };
+});
 
 vi.mock('../useWorkspaceModels', () => ({ useWorkspaceModels: () => ({ policy: modelStore.policy, load: async () => {} }) }));
 
 vi.mock('../useAiSettings', () => ({
     useAiSettings: () => ({
         settings: ref({
-            defaultModelMode: 'last-used',
-            fixedModelId: null,
+            defaultModelMode: modelStore.fixedId ? 'fixed' : 'lastSelected',
+            fixedModelId: modelStore.fixedId,
         }),
     }),
 }));
@@ -79,9 +83,14 @@ function mountModelSelection(onChange = vi.fn(), isConnected?: (id: string) => b
 
 beforeEach(() => {
     modelStore.stored = undefined;
+    modelStore.fixedId = null;
     modelStore.policy = ref(emptyWorkspaceModels());
-    modelStore.catalog = ref([]);
-    modelStore.favoriteModels = ref([]);
+    const store = useModelStore();
+    store.platformStatus.value = {};
+    modelStore.catalog = store.catalog;
+    modelStore.favoriteModels = store.favoriteModels;
+    modelStore.catalog.value = [];
+    modelStore.favoriteModels.value = [];
     modelStore.fetchModels.mockReset().mockResolvedValue([]);
     modelStore.getFavoriteModels.mockReset().mockResolvedValue([]);
 });
@@ -136,6 +145,32 @@ describe('useChatModelSelection', () => {
         await nextTick();
         expect(selection.selectedModel.value).toBe('');
         wrapper.unmount();
+    });
+
+    it('keeps a fixed preference while its platform loads, then honors an available last selection', async () => {
+        modelStore.fixedId = 'provider/unavailable';
+        modelStore.stored = ref('provider/last');
+        modelStore.catalog!.value = [model({ id: 'provider/last' })];
+        const { selection, wrapper } = mountModelSelection();
+        try {
+            await selection.useInheritedModel();
+            expect(selection.selectedModel.value).toBe('provider/unavailable');
+            useModelStore().platformStatus.value = { openrouter: 'ready' };
+            await nextTick();
+            expect(selection.selectedModel.value).toBe('provider/last');
+        } finally { wrapper.unmount(); }
+    });
+
+    it('keeps a curated pin ahead of unrelated models if the fixed model cannot connect', async () => {
+        modelStore.fixedId = '@openai/disconnected';
+        modelStore.policy!.value = { hidden: [], defaultModel: null, pinned: ['provider/pin'],
+            selection: { platforms: ['openai', 'openrouter'], makers: [], models: [] } };
+        modelStore.catalog!.value = [model({ id: 'provider/other' }), model({ id: 'provider/pin' }), model({ id: '@openai/disconnected' })];
+        const { selection, wrapper } = mountModelSelection(vi.fn(), id => !id.startsWith('@openai/'));
+        try {
+            await selection.useInheritedModel();
+            expect(selection.selectedModel.value).toBe('provider/pin');
+        } finally { wrapper.unmount(); }
     });
 
     it('hydrates the model catalog so capability metadata is available', async () => {
@@ -239,6 +274,22 @@ describe('useChatModelSelection', () => {
         expect(selection.reasoningEffort.value).toBe('medium');
         await select('provider/wide');
         expect(selection.reasoningEffort.value).toBe('xhigh');
+    });
+
+    it.each(['catalog', 'favorite'])('uses the exact %s for reasoning even when an earlier alias supports thinking', async source => {
+        const alias = model({ id: 'alias/model', canonical_slug: 'route/model', reasoning: { supports_max_tokens: true } });
+        const exact = model({ id: 'route/model' });
+        modelStore.catalog!.value = source === 'catalog' ? [alias, exact] : [alias];
+        modelStore.favoriteModels!.value = source === 'favorite' ? [exact] : [];
+        const { selection, wrapper } = mountModelSelection();
+        try {
+            selection.selectedModel.value = 'route/model:nitro:thinking';
+            await nextTick();
+            expect(selection.modelSupportsThinking.value).toBe(false);
+            modelStore.catalog!.value = [exact, alias];
+            await nextTick();
+            expect(selection.modelSupportsThinking.value).toBe(false);
+        } finally { wrapper.unmount(); }
     });
 
     it('matches capability metadata by canonical model slug', async () => {

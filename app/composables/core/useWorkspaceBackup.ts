@@ -176,6 +176,7 @@ function captureBackupOrigin(message: string) {
     const authenticated = session?.authenticated ?? false;
     return {
         db,
+        generation,
         assertCurrent() {
             const current = getCachedSessionContext();
             if (
@@ -349,7 +350,7 @@ export function useWorkspaceBackup(): WorkspaceBackupApi {
                 if (exportCloud) {
                     const { exportCloudWorkspace } = await import('~/utils/cloud-workspace-backup');
                     assertExportOrigin?.();
-                    await exportCloudWorkspace(() => fileHandle.createWritable());
+                    await exportCloudWorkspace(() => fileHandle.createWritable(), exportOrigin?.generation);
                 } else await streamWorkspaceExport({
                     db: exportDb,
                     fileHandle,
@@ -434,7 +435,7 @@ export function useWorkspaceBackup(): WorkspaceBackupApi {
                     assertExportOrigin?.();
                     const { exportCloudWorkspace } = await import('~/utils/cloud-workspace-backup');
                     assertExportOrigin?.();
-                    await exportCloudWorkspace(createWriter);
+                    await exportCloudWorkspace(createWriter, exportOrigin?.generation);
                 } else await streamWorkspaceExportToWritable({
                     db: exportDb,
                     writable: await createWriter(),
@@ -594,7 +595,7 @@ export function useWorkspaceBackup(): WorkspaceBackupApi {
 
         // File reads, hooks, and lazy imports must not retarget a confirmed
         // operation or change its destructive/conflict policy.
-        const { db: importDb, assertCurrent: assertImportOrigin } = captureBackupOrigin(
+        const { db: importDb, generation: importGeneration, assertCurrent: assertImportOrigin } = captureBackupOrigin(
             'Account or workspace changed during import. Please select the backup again.'
         );
         const importMode = state.importMode.value;
@@ -632,7 +633,7 @@ export function useWorkspaceBackup(): WorkspaceBackupApi {
                 if (!cloud || !session) throw new CloudBackupError('Cloud restore requires an authenticated Cloud installation.');
                 const { restoreCloudWorkspace } = await import('~/utils/cloud-workspace-backup');
                 assertImportOrigin();
-                await restoreCloudWorkspace(file, session, value => { state.progress.value = value; });
+                await restoreCloudWorkspace(file, session, value => { state.progress.value = value; }, importGeneration);
             } else if (format === 'stream') {
                 await importWorkspaceStream({
                     db: importDb,

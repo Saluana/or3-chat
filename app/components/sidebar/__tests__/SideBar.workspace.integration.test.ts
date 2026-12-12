@@ -39,7 +39,12 @@ import { createFamilyFallback, latestFamilyCompaction, readFamilyMembers, readFa
 
 const Content = defineComponent({
     name: 'SidebarContentFixture',
-    props: ['docs', 'items', 'projects', 'displayDocuments', 'sidebarQuery'],
+    props: ['docs', 'items', 'projects', 'displayDocuments', 'sidebarQuery', 'observeSearchRows'],
+    setup(props) {
+        // Represent an extension using both sidebar environment getters.
+        props.observeSearchRows('threads');
+        props.observeSearchRows('documents');
+    },
     emits: ['update:sidebar-query'],
     template: '<div />',
 });
@@ -207,6 +212,37 @@ describe('mounted sidebar workspace isolation', () => {
         await vi.waitFor(() => expect(view.props('projects')).toHaveLength(100));
         view.vm.$emit('update:sidebar-query', '');
         await vi.waitFor(() => expect(view.props('projects')).toHaveLength(6));
+    });
+
+    it('searches linked titles beyond 500 hits without loading plugin collections on Home', async () => {
+        setHookEngine(createTypedHookEngine(createHookEngine()));
+        const id = `sidebar-members-${crypto.randomUUID()}`;
+        const db = setActiveWorkspaceDb(id);
+        workspaces.push({ id, name: db.name });
+        const base = { status: 'ready', deleted: false, pinned: false, forked: false, created_at: 1, updated_at: 1, clock: 1 };
+        await db.threads.bulkPut(Array.from({ length: 550 }, (_, i) => ({
+            ...base, id: 'chat-' + i, title: 'Wildflowers ' + i, updated_at: i + 1,
+        })));
+        await db.projects.put({ id: 'garden', name: 'Garden', data: [{ kind: 'chat', id: 'chat-0' }],
+            clock: 1, deleted: false, created_at: 1, updated_at: 1 });
+        const Home = defineComponent({ props: ['displayProjects', 'docs', 'items'], emits: ['update:sidebar-query'], template: '<div />' });
+        const reads = vi.fn((row: unknown) => row);
+        db.threads.hook('reading', reads);
+        try {
+            wrapper = shallowMount(SideBar, { global: { stubs: { SidebarSideNavContent: Home,
+                SidebarSideNavContentCollapsed: true, SidebarSideMobileBottomNav: true, SidebarEntityModals: true, UModal: true } } });
+            const view = wrapper.getComponent(Home);
+            view.vm.$emit('update:sidebar-query', 'FLOWER');
+            await vi.waitFor(() => expect(reads).toHaveBeenCalled());
+            expect(view.props('displayProjects')[0].data).toEqual([{ kind: 'chat', id: 'chat-0' }]);
+            expect(view.props('items')).toEqual([]);
+            expect(view.props('docs')).toEqual([]);
+            expect(reads.mock.calls.length).toBeLessThan(10);
+            await db.threads.update('chat-0', { title: 'Cedar' });
+            await vi.waitFor(() => expect(view.props('displayProjects')).toEqual([]));
+            await db.threads.update('chat-0', { title: 'Sunflower' });
+            await vi.waitFor(() => expect(view.props('displayProjects')).toHaveLength(1));
+        } finally { db.threads.hook('reading').unsubscribe(reads); }
     });
 
     it('reads project activity without hydrating unrelated workspace chats and documents', async () => {

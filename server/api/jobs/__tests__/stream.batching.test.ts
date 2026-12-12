@@ -174,6 +174,7 @@ describe('fresh authorization of bounded, ordered SSE batches', () => {
             content: string;
             reasoning: string;
         }[] = [];
+        const heartbeats: string[] = [];
         let content = previousContent;
         let reasoning = '';
         let done = false;
@@ -184,9 +185,12 @@ describe('fresh authorization of bounded, ordered SSE batches', () => {
                     done = true;
                     return;
                 }
-                for (const line of new TextDecoder()
-                    .decode(next.value)
-                    .split('\n')) {
+                const frame = new TextDecoder().decode(next.value);
+                if (frame.startsWith('event: heartbeat')) {
+                    heartbeats.push(frame);
+                    continue;
+                }
+                for (const line of frame.split('\n')) {
                     if (!line.startsWith('data: ')) continue;
                     const status = (
                         JSON.parse(line.slice(6)) as { status: Status }
@@ -207,6 +211,7 @@ describe('fresh authorization of bounded, ordered SSE batches', () => {
         return {
             jobId,
             frames,
+            heartbeats,
             send,
             reader,
             consumed,
@@ -221,6 +226,13 @@ describe('fresh authorization of bounded, ordered SSE batches', () => {
             },
         };
     }
+
+    it('emits a named heartbeat on a quiet stream', async () => {
+        const stream = await attach();
+        await vi.advanceTimersByTimeAsync(15_000);
+        expect(stream.heartbeats).toEqual(['event: heartbeat\ndata: {}\n\n']);
+        await stream.reader.cancel();
+    });
 
     it.each([false, true])('sends unchanged tool state according to negotiated delta mode: %s', async stateDeltas => {
         // Deliver the first reconciliation after the first live delta.

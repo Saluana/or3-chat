@@ -601,6 +601,7 @@ const props = defineProps<{
     modelInherited?: boolean;
     projectModelDefault?: boolean;
     paneId?: string;
+    toolPreferences?: ReturnType<typeof useChatToolPreferences>;
     promptSelectionRevision?: number;
     contextState?: ReturnType<typeof import('~/composables/chat/useContextPreview').useContextPreview>['state']['value'];
     compactionState?: import('~/composables/chat/useThreadCompaction').ThreadCompactionState;
@@ -623,7 +624,9 @@ const emit = defineEmits<{
 
 // Tool Registry
 const toolRegistry = useToolRegistry();
-const toolPreferences = useChatToolPreferences({ threadId: () => props.threadId, draftId: () => props.paneId });
+const toolPreferences = props.toolPreferences ?? useChatToolPreferences({
+    threadId: () => props.threadId, draftId: () => props.paneId,
+});
 const toolControlsDisabled = computed(() => props.loading || props.streaming || !toolPreferences.ready.value || toolPreferences.saving.value);
 const chatConnectors = useChatConnectors({ threadId: () => props.threadId, draftId: () => props.paneId }, toolPreferences);
 const connectorsEnabled = computed(() => toolPreferences.preferences.value.connectorsEnabled !== false);
@@ -897,7 +900,7 @@ async function backToSettings() {
     else toolsButton.value?.focus();
 }
 
-/** Opens a connector's row (e.g. from the composer's key notice), focusing its key field or switch. */
+/** Opens a connector's row (e.g. from the composer's key notice), keeping the keyboard down on phones. */
 async function showConnector(id: string) {
     await nextTick();
     libraryPage.value = null;
@@ -905,6 +908,7 @@ async function showConnector(id: string) {
     await navigateToCategory(null);
     const connector = pickerRows.value.find(item => item.id === id);
     if (connector && needsAttention(connector)) {
+        if (isMobile.value) return openConnector(id);
         activeConnectorId.value = id;
         await nextTick();
         const panel = root.value?.querySelector<HTMLElement>('.chat-settings-connector-panel');
@@ -1006,13 +1010,13 @@ const closeButtonProps = computed(() => {
 });
 
 // The current-model row (narrow composers) opens the in-panel Models page.
-const { catalog, recordRecentModel } = useModelStore();
+const { resolveKnownModel, recordRecentModel } = useModelStore();
 const modelLabelId = useId();
 const promptLabelId = useId();
 const { policy: workspacePolicy } = useWorkspaceModels();
 const selectedModelLabel = computed(() => {
-    const model = catalog.value.find(row => row.id === selectedModel.value || row.canonical_slug === selectedModel.value);
     if (!selectedModel.value) return 'Choose a model';
+    const model = resolveKnownModel(selectedModel.value).model;
     const nickname = modelNickname(workspacePolicy.value.nicknames, model?.id ?? selectedModel.value);
     if (nickname) return nickname;
     return `${formatModelName(model?.name || selectedModel.value.split('/').at(-1) || selectedModel.value)} · ${modelIdentity({ id: selectedModel.value }).platformName}`;

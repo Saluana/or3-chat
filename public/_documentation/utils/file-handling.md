@@ -79,6 +79,8 @@ In cloud mode, Files is available when the selected sync provider advertises wor
 
 ### Organize Files and projects
 
+Opening a linked file shows its preview. If you select another file while it loads, the latest selection wins. Opening **Files** without a file selected returns to the browser and clears the previous preview.
+
 Files shows folders alongside documents and uploads. Click a row to open it,
 or use Control-click, Command-click, Shift-click, checkboxes, or **Select**
 to build a selection. Use breadcrumbs to navigate and **Move to…** to choose

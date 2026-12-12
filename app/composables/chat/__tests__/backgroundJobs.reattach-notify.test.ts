@@ -1879,6 +1879,48 @@ describe('backgroundJobs reattach + notifications', () => {
         expect(backgroundJobTrackers.has('job-1')).toBe(false);
     });
 
+    it('falls back to polling once when an online SSE socket stops delivering heartbeats', async () => {
+        vi.useFakeTimers();
+        const close = vi.fn();
+        let socket!: EventTarget;
+        vi.stubGlobal('EventSource', class extends EventTarget {
+            constructor() { super(); socket = this; }
+            close = close;
+        });
+        try {
+            const { subscribeBackgroundJobStream } = await import('~/utils/chat/background-job-transport');
+            subscribeBackgroundJobStreamMock.mockImplementationOnce(params =>
+                subscribeBackgroundJobStream({ ...params, inactivityTimeoutMs: 100 }));
+            pollJobStatusMock.mockResolvedValueOnce(makeStatus('complete'));
+            const { ensureBackgroundJobTracker } = await import('~/utils/chat/useAi-internal/backgroundJobs');
+            const tracker = ensureBackgroundJobTracker(trackerParams());
+            await vi.advanceTimersByTimeAsync(90);
+            socket.dispatchEvent(new Event('heartbeat'));
+            await vi.advanceTimersByTimeAsync(90);
+            expect(pollJobStatusMock).not.toHaveBeenCalled();
+            await vi.advanceTimersByTimeAsync(10);
+            await expect(tracker.completion).resolves.toMatchObject({ status: 'complete' });
+            expect(close).toHaveBeenCalledTimes(1);
+            expect(pollJobStatusMock).toHaveBeenCalledTimes(1);
+        } finally { vi.unstubAllGlobals(); vi.useRealTimers(); }
+    });
+
+    it.each(['auth', 'protocol'] as const)('explains how to resume after %s tracking stops', async kind => {
+        vi.useFakeTimers();
+        try {
+            pollJobStatusMock.mockRejectedValue(new BackgroundJobPollErrorMock('invalid', kind, kind === 'auth'));
+            const mod = await import('~/utils/chat/useAi-internal/backgroundJobs');
+            const tracker = mod.ensureBackgroundJobTracker(trackerParams({ useSse: false }));
+            const onTransportError = vi.fn();
+            mod.subscribeBackgroundJob(tracker, { onTransportError });
+            await vi.advanceTimersByTimeAsync(3000);
+            await expect(tracker.completion).resolves.toMatchObject({ trackingInterruptedKind: kind,
+                error: expect.stringMatching(kind === 'auth' ? /Sign in again/ : /connection and reload/) });
+            expect(onTransportError).toHaveBeenCalledTimes(1);
+            expect(pollJobStatusMock).toHaveBeenCalledTimes(kind === 'auth' ? 3 : 1);
+        } finally { vi.useRealTimers(); }
+    });
+
     it('stops tracking on a protocol failure without failing the generation', async () => {
         pollJobStatusMock.mockRejectedValue(
             new BackgroundJobPollErrorMock('malformed', 'protocol', false)

@@ -1,111 +1,14 @@
 <template>
     <div class="m3-chat-shell">
-        <ChatInputDropper
-            class="m3-chat-dropper"
-            v-bind="attrs"
-            :loading="props.loading"
-            :container-width="1"
-            :thread-id="props.threadId"
-            :streaming="props.streaming"
-            :pane-id="props.paneId"
-            @send="forwardSend"
-            @prompt-change="forwardPromptChange"
-            @image-add="forwardImageAdd"
-            @image-remove="forwardImageRemove"
-            @model-change="forwardModelChange"
-            @settings-change="forwardSettingsChange"
-            @trigger-file-input="emit('trigger-file-input')"
-            @pending-prompt-selected="forwardPendingPromptSelected"
-            @stop-stream="emit('stop-stream')"
-            @resize="forwardResize"
-        />
+        <!-- Forward the complete composer contract, including future events. -->
+        <ChatInputDropper class="m3-chat-dropper" v-bind="$attrs" :container-width="1" />
     </div>
 </template>
 
 <script setup lang="ts">
-import { useAttrs } from 'vue';
 import ChatInputDropper from '~/components/chat/ChatInputDropper.vue';
-import type {
-    ImageSettings,
-    LargeTextBlock,
-    UploadedImage,
-} from '~/components/chat/chat-input/types';
-import type { RegisterSendResult } from '~/utils/chat/types';
-import type { OpenRouterModelVariant } from '~~/shared/openrouter/model-variants';
 
 defineOptions({ inheritAttrs: false });
-
-type ChatInputSendPayload = {
-    text: string;
-    images: UploadedImage[];
-    attachments: UploadedImage[];
-    largeTexts: LargeTextBlock[];
-    model: string;
-    settings: ImageSettings;
-    modelVariant: OpenRouterModelVariant;
-    thinkingEnabled: boolean;
-    reasoningEffort: string | null;
-    registerResult: RegisterSendResult;
-};
-
-type ResizePayload = {
-    height: number;
-};
-
-const props = defineProps<{
-    loading?: boolean;
-    containerWidth?: number;
-    threadId?: string;
-    streaming?: boolean;
-    paneId?: string;
-}>();
-
-const emit = defineEmits<{
-    (e: 'send', payload: ChatInputSendPayload): void;
-    (e: 'prompt-change', value: string): void;
-    (e: 'image-add', image: UploadedImage): void;
-    (e: 'image-remove', index: number): void;
-    (e: 'model-change', model: string): void;
-    (e: 'settings-change', settings: ImageSettings): void;
-    (e: 'trigger-file-input'): void;
-    (e: 'pending-prompt-selected', promptId: string | null): void;
-    (e: 'stop-stream'): void;
-    (e: 'resize', payload: ResizePayload): void;
-}>();
-
-const attrs = useAttrs();
-
-function forwardSend(payload: ChatInputSendPayload) {
-    emit('send', payload);
-}
-
-function forwardPromptChange(value: string) {
-    emit('prompt-change', value);
-}
-
-function forwardImageAdd(image: UploadedImage) {
-    emit('image-add', image);
-}
-
-function forwardImageRemove(index: number) {
-    emit('image-remove', index);
-}
-
-function forwardModelChange(model: string) {
-    emit('model-change', model);
-}
-
-function forwardSettingsChange(settings: ImageSettings) {
-    emit('settings-change', settings);
-}
-
-function forwardPendingPromptSelected(promptId: string | null) {
-    emit('pending-prompt-selected', promptId);
-}
-
-function forwardResize(payload: ResizePayload) {
-    emit('resize', payload);
-}
 </script>
 
 <style scoped>
@@ -121,8 +24,8 @@ function forwardResize(payload: ResizePayload) {
 /*
  * ── Container: M3 search bar anatomy ──
  * surface-container-high, extra-large (28dp) corners, no outline, level 0.
- * Hover adds the 8% on-surface state layer; focus raises it to level 1 and
- * draws a 2dp primary active indicator along the bottom edge.
+ * Focus keeps the resting surface. The caret marks the insertion point,
+ * and the theme's focus ring marks keyboard navigation.
  */
 :deep(.m3-chat-dropper.chat-input-main) {
     position: relative;
@@ -132,17 +35,11 @@ function forwardResize(payload: ResizePayload) {
     border-radius: var(--md-sys-shape-corner-extra-large, 28px) !important;
     background: var(--md-sys-color-surface-container-high) !important;
     box-shadow: none !important;
-    transition:
-        background-color var(--md-sys-motion-duration-short4, 200ms) var(--md-sys-motion-easing-standard, ease),
-        box-shadow var(--md-sys-motion-duration-short4, 200ms) var(--md-sys-motion-easing-standard, ease);
+    transition: background-color var(--md-sys-motion-duration-short4, 200ms) var(--md-sys-motion-easing-standard, ease);
 }
 
 :deep(.m3-chat-dropper.chat-input-main:hover:not(:focus-within)) {
     background: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, var(--md-sys-color-surface-container-high)) !important;
-}
-
-:deep(.m3-chat-dropper.chat-input-main:focus-within) {
-    box-shadow: var(--md-sys-elevation-level1) !important;
 }
 
 /* ── Inner spacing ── */
@@ -232,6 +129,7 @@ function forwardResize(payload: ResizePayload) {
 :deep(.m3-chat-dropper .ProseMirror) {
     width: 100%;
     padding: 0;
+    caret-color: var(--md-sys-color-primary);
     /* body-large */
     font-size: var(--md-sys-typescale-body-large-size, 1rem);
     line-height: var(--md-sys-typescale-body-large-line-height, 1.5rem);
@@ -429,7 +327,7 @@ function forwardResize(payload: ResizePayload) {
 
     :deep(.m3-chat-dropper .chat-input-editor-container) {
         min-height: 2.5rem !important;
-        padding: 0.5rem 3.5rem 0.5rem 6rem !important;
+        padding: 0.5rem 3.5rem 0.5rem 6.5rem !important;
     }
 
     /* Single-line search bar is 56dp; controls fill it so icons center vertically. */
@@ -443,7 +341,8 @@ function forwardResize(payload: ResizePayload) {
 
     :deep(.m3-chat-dropper .chat-input-bottom-controls-left) {
         left: 0.5rem;
-        gap: 0.25rem;
+        /* Leave 4dp per side for independent 48dp touch targets. */
+        gap: 8px;
     }
 
     /* (56dp - 40dp) / 2: the same 8dp inset on every side of the bar. */
@@ -469,7 +368,7 @@ function forwardResize(payload: ResizePayload) {
     :deep(.m3-chat-dropper.chat-input-main .chat-input-bottom-controls-left .chat-input-settings-btn button::before) {
         content: '';
         position: absolute;
-        inset: -4px -2px;
+        inset: -4px;
         width: auto;
         height: auto;
         transform: none;

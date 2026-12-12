@@ -95,6 +95,10 @@ assume `$attrs` forwards instance methods. Prefer a direct core import plus a
 small presentational change; a full fork owns the behavior and maintenance cost.
 Use stable class hooks rather than descendant chains or generated utility order.
 
+## Chat input overrides
+
+For a visual wrapper, forward `$attrs` to the core composer once, including event listeners. If you implement your own sender, import `ChatInputSendPayload` from `~/components/chat/chat-input/send-payload`. Forward `registerResult`, the editor document and any confirmation fields so the composer can track the send outcome. Supply files in `attachments`. An empty array explicitly sends no files. The older `images` field is used only when `attachments` is absent or null.
+
 ## Dialogs and accessibility
 
 Keep shared dialogs on `~/components/ui/AppModal.vue`. It wraps `UModal` and

@@ -843,6 +843,7 @@ export async function deleteProjectWorkspace(
         project.clock !== expectedClock
     )
         throw new Error('Project changed. Reload before deleting.');
+    const snapshot = JSON.stringify(project);
     const hooks = useHooks();
     await hooks.doAction(
         hard
@@ -871,7 +872,7 @@ export async function deleteProjectWorkspace(
             if (
                 !current ||
                 (!hard && current.deleted) ||
-                current.clock !== expectedClock
+                JSON.stringify(current) !== snapshot
             )
                 throw new Error('Project changed. Reload before deleting.');
             for (const type of Object.values(PROJECT_POST_TYPES)) {

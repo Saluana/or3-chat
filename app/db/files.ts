@@ -115,7 +115,10 @@ function resolveConfiguredMaxFileSize(): number {
 
 function localStorageWarning() {
     try {
-        const limit = Number(useRuntimeConfig().public.or3.limits.localStorageQuotaMB);
+        const { or3 } = useRuntimeConfig().public as {
+            or3?: { limits?: { localStorageQuotaMB?: number | string } };
+        };
+        const limit = Number(or3?.limits?.localStorageQuotaMB);
         if (limit > 0) return limit;
     } catch { /* Local DB calls can also run without a Nuxt context. */ }
 }

@@ -1,4 +1,4 @@
-import { getCurrentScope, onScopeDispose, shallowReactive } from 'vue';
+import { computed, getCurrentScope, onScopeDispose, shallowRef, watch } from 'vue';
 import { liveQuery, type Subscription } from 'dexie';
 import { getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
 import { usePaneApps } from '~/composables/core/usePaneApps';
@@ -12,30 +12,32 @@ export interface WorkspaceTabMetadata {
     image?: string;
 }
 
+interface TabBinding {
+    tabs: () => readonly WorkspaceTab[];
+    updateCachedTitle: (tabId: string, title: string) => void;
+}
+
 function fallbackTitle(tab: WorkspaceTab): string {
-    // A thread without a stored title is still the new chat the user started.
     if (tab.resource.kind === 'chat') return 'New chat';
     if (tab.resource.kind === 'document') return 'Untitled document';
     return tab.resource.appId;
 }
 
-/**
- * Batch title resolver. It deliberately refreshes one compact map rather than
- * creating a database live query for every open tab. Workspace changes clear
- * the map and invalidate pending reads, including switches back to the same DB.
- */
-export function useWorkspaceTabMetadata() {
-    const metadata = shallowReactive(new Map<string, WorkspaceTabMetadata>());
-    let metadataResources = new Map<string, string | null>();
+/** One live DB read for the open resources. App labels and cached titles are UI inputs only. */
+export function useWorkspaceTabMetadata(binding?: TabBinding) {
     const { getPaneApp } = usePaneApps();
-    let requestGeneration = 0;
-    let workspaceGeneration = getWorkspaceGeneration();
+    const workspaceGeneration = shallowRef(getWorkspaceGeneration());
+    const manualTabs = shallowRef<readonly WorkspaceTab[]>([]);
+    const tabs = binding?.tabs ?? (() => manualTabs.value);
+    const storedTitles = shallowRef(new Map<string, string>());
     const observe = !!getCurrentScope() && typeof window !== 'undefined';
+    let requestGeneration = 0;
     let subscription: Subscription | undefined;
     let settleRefresh: (() => void) | undefined;
     let disposed = false;
 
     function stopObservation(): void {
+        requestGeneration++;
         subscription?.unsubscribe();
         subscription = undefined;
         settleRefresh?.();
@@ -44,127 +46,117 @@ export function useWorkspaceTabMetadata() {
 
     function synchronizeScope(): void {
         const current = getWorkspaceGeneration();
-        if (current === workspaceGeneration) return;
-        workspaceGeneration = current;
-        requestGeneration++;
+        if (current === workspaceGeneration.value) return;
         stopObservation();
-        metadata.clear();
-        metadataResources.clear();
+        manualTabs.value = [];
+        storedTitles.value = new Map();
+        workspaceGeneration.value = current;
     }
 
     if (getCurrentScope()) {
-        const stopWorkspace = typeof window === 'undefined'
-            ? () => undefined
-            : subscribeActiveWorkspaceDb(synchronizeScope);
+        const stopWorkspace = observe ? subscribeActiveWorkspaceDb(synchronizeScope) : undefined;
         onScopeDispose(() => {
             disposed = true;
-            stopWorkspace();
+            stopWorkspace?.();
             stopObservation();
-            requestGeneration++;
-            metadata.clear();
+            manualTabs.value = [];
+            storedTitles.value = new Map();
         });
     }
 
-    async function refresh(tabs: readonly WorkspaceTab[]): Promise<void> {
+    async function refresh(openTabs: readonly WorkspaceTab[]): Promise<void> {
         if (disposed) return;
         synchronizeScope();
         stopObservation();
-        const generation = ++requestGeneration;
-        const resources = new Map(tabs.map(tab => [tab.id, getCanonicalResourceKey(tab.resource, tab.id)]));
-        const threadIds = tabs.flatMap((tab) =>
-            tab.resource.kind === 'chat' && tab.resource.threadId
-                ? [tab.resource.threadId]
-                : []
-        );
-        const documentIds = tabs.flatMap((tab) =>
-            tab.resource.kind === 'document' ? [tab.resource.documentId] : []
-        );
+        const generation = requestGeneration;
+        const threadIds = new Set<string>();
+        const documentIds = new Set<string>();
+        for (const { resource } of openTabs) {
+            if (resource.kind === 'chat' && resource.threadId) threadIds.add(resource.threadId);
+            if (resource.kind === 'document') documentIds.add(resource.documentId);
+        }
+
         const db = getDb();
-        const readMetadata = async () => {
+        const readTitles = async () => {
             const [threads, documents] = await Promise.all([
-                threadIds.length ? db.threads.bulkGet(threadIds) : Promise.resolve([]),
-                documentIds.length ? db.posts.bulkGet(documentIds) : Promise.resolve([]),
+                threadIds.size ? db.threads.bulkGet([...threadIds]) : [],
+                documentIds.size ? db.posts.bulkGet([...documentIds]) : [],
             ]);
-            const threadTitles = new Map(
-                threads.flatMap((thread) =>
-                    thread && !thread.deleted && typeof thread.title === 'string'
-                        ? [[thread.id, thread.title] as const]
-                        : []
-                )
-            );
-            const documentTitles = new Map(
-                documents.flatMap((document) =>
-                    document &&
-                    !document.deleted &&
-                    document.postType === 'doc' &&
-                    typeof document.title === 'string'
-                        ? [[document.id, document.title] as const]
-                        : []
-                )
-            );
-            const next = new Map<string, WorkspaceTabMetadata>();
-            for (const tab of tabs) {
-                let title = tab.cachedTitle || fallbackTitle(tab);
-                if (tab.resource.kind === 'chat' && tab.resource.threadId) {
-                    title = threadTitles.get(tab.resource.threadId)?.trim() || title;
-                } else if (tab.resource.kind === 'document') {
-                    title = documentTitles.get(tab.resource.documentId)?.trim() || title;
-                } else if (tab.resource.kind === 'app') {
-                    const appLabel = getPaneApp(tab.resource.appId)?.label;
-                    const cachedTitle = tab.cachedTitle.trim();
-                    title =
-                        cachedTitle &&
-                        cachedTitle !== tab.resource.appId &&
-                        cachedTitle !== appLabel
-                            ? cachedTitle
-                            : appLabel || title;
-                }
-                next.set(tab.id, {
-                    title,
-                    fullTitle: title,
-                    icon:
-                        tab.resource.kind === 'app'
-                            ? getPaneApp(tab.resource.appId)?.icon
-                            : undefined,
-                    image:
-                        tab.resource.kind === 'app'
-                            ? getPaneApp(tab.resource.appId)?.image
-                            : undefined,
-                });
+            const titles = new Map<string, string>();
+            for (const row of threads) {
+                if (!row || row.deleted || typeof row.title !== 'string') continue;
+                const key = getCanonicalResourceKey({ kind: 'chat', threadId: row.id });
+                if (key) titles.set(key, row.title.trim());
             }
-            return next;
+            for (const row of documents) {
+                if (!row || row.deleted || row.postType !== 'doc' || typeof row.title !== 'string') continue;
+                const key = getCanonicalResourceKey({ kind: 'document', documentId: row.id });
+                if (key) titles.set(key, row.title.trim());
+            }
+            return titles;
         };
-        const apply = (next: Map<string, WorkspaceTabMetadata>) => {
+        const apply = (titles: Map<string, string>) => {
             synchronizeScope();
             if (disposed || generation !== requestGeneration) return;
-            metadataResources = resources;
-            metadata.clear();
-            next.forEach((value, key) => metadata.set(key, value));
+            if (!binding) manualTabs.value = openTabs;
+            storedTitles.value = titles;
         };
-        if (observe && (threadIds.length || documentIds.length)) {
-            // One batched local observer for all open tabs. Remote sync and
-            // sibling windows bypass the local CRUD hooks used by the shell.
+
+        if (observe && (threadIds.size || documentIds.size)) {
+            // Local edits, sync and sibling windows invalidate the same observation.
             await new Promise<void>((resolve, reject) => {
                 settleRefresh = resolve;
-                subscription = liveQuery(readMetadata).subscribe({
-                    next: next => { apply(next); resolve(); settleRefresh = undefined; },
-                    error: error => { reject(error); settleRefresh = undefined; },
+                subscription = liveQuery(readTitles).subscribe({
+                    next(titles) {
+                        if (generation !== requestGeneration) return;
+                        settleRefresh = undefined;
+                        apply(titles);
+                        resolve();
+                    },
+                    error(error) {
+                        if (generation !== requestGeneration) return;
+                        settleRefresh = undefined;
+                        reject(error);
+                    },
                 });
             });
         } else {
-            apply(await readMetadata());
+            apply(await readTitles());
         }
     }
 
     function titleFor(tab: WorkspaceTab): WorkspaceTabMetadata {
         synchronizeScope();
-        const resource = getCanonicalResourceKey(tab.resource, tab.id);
-        const current = metadataResources.get(tab.id) === resource ? metadata.get(tab.id) : undefined;
-        return current ?? {
-            title: tab.cachedTitle || fallbackTitle(tab),
-            fullTitle: tab.cachedTitle || fallbackTitle(tab),
-        };
+        const fallback = tab.cachedTitle || fallbackTitle(tab);
+        if (tab.resource.kind === 'app') {
+            const app = getPaneApp(tab.resource.appId);
+            const custom = tab.cachedTitle.trim();
+            const title = custom && custom !== tab.resource.appId ? custom : app?.label || fallback;
+            return { title, fullTitle: title, icon: app?.icon, image: app?.image };
+        }
+        const key = getCanonicalResourceKey(tab.resource, tab.id);
+        const title = (key && storedTitles.value.get(key)) || fallback;
+        return { title, fullTitle: title };
     }
 
-    return { metadata, refresh, titleFor };
+    const metadata = computed(() => new Map(tabs().map(tab => [tab.id, titleFor(tab)])));
+    if (binding) {
+        // Cached-title writes replace the tabs array. Only a different set of
+        // stored resources or DB generation needs a new Dexie subscription.
+        const resourceSignature = () => JSON.stringify(tabs()
+            .filter(({ resource }) => resource.kind === 'document' || (resource.kind === 'chat' && resource.threadId))
+            .map(tab => [tab.id, getCanonicalResourceKey(tab.resource, tab.id)])
+            .sort());
+        watch([() => workspaceGeneration.value, resourceSignature], () => {
+            void refresh(tabs()).catch(error => console.warn('[workspace-tabs] Failed to refresh tab titles', error));
+        }, { immediate: true });
+        watch(metadata, values => {
+            for (const tab of tabs()) {
+                const title = values.get(tab.id)?.title;
+                if (title && title !== tab.cachedTitle) binding.updateCachedTitle(tab.id, title);
+            }
+        }, { immediate: true });
+    }
+
+    return { get metadata() { return metadata.value; }, refresh, titleFor };
 }

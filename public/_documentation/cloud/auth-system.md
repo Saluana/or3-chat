@@ -22,6 +22,12 @@ Invite links (`/?invite=TOKEN` from the admin invitation flow) keep the token wh
 
 A user can belong to multiple workspaces. Each request resolves one active workspace and its membership role. Switching workspaces refreshes the session and switches the browser's Dexie database to `or3-db-${workspaceId}`. It does not merge or delete the old workspace data.
 
+**Manage workspaces** can show a cached list for your account while it refreshes. Use **Retry** if the refresh fails. To import local data, first select a workspace where you are an owner or editor. The app checks that your session and open database match that workspace and asks you to confirm its name. The originals stay on this device.
+
+Device-only keys, cached workspace lists and sign-out preferences stay out
+of the import. If a workspace change succeeds but the list or session cannot
+refresh, use **Reload** to check the result before repeating the action.
+
 The store honors `users.active_workspace_id`. Workspace switches are coordinated across tabs using a monotonic revision, so a late response cannot commit an older selection. If data looks empty after login or switching, check the resolved workspace before resetting local storage.
 
 Background jobs remain tied to their original workspace when you switch. Reading their status or stream requires current membership there; stopping them requires an editor or owner role there. Open streams recheck membership through their existing reconciliation loop and close when access is revoked. Jobs without a recorded workspace cannot be accessed safely and are denied.
@@ -130,6 +136,10 @@ continue to work offline.
 ### Signing out on shared devices
 
 Use a separate browser or OS profile for each person on shared hardware. In **Dashboard → Workspaces → Manage Workspaces**, choose **Clear from this device** under **On sign out**. This removes browser copies associated only with your account, including unsynced changes and local drafts. Sync or export any work you need before signing out. The app retains workspace copies used by multiple accounts and older copies it has yet to associate with an account.
+
+For a workspace set to clear, the browser also removes your local recovery
+copies for document edits, Document AI instructions, inline message edits
+and partial replies. Other accounts' recovery copies remain on this device.
 
 For deployments where browser retention is unnecessary, set `NUXT_PUBLIC_CLEAR_WORKSPACE_ON_LOGOUT=true` in the deployment environment and reload the app after applying the configuration. On a managed install, run `stop` and then `start` with the exact installed Cloud CLI version so the container receives the new environment. The setting makes **Clear from this device** the default for signed-in workspaces without a saved choice. Explicit workspace choices still take precedence.
 

@@ -535,6 +535,10 @@ discard confirmation and any in-progress result.
   waiting for the queue to drain. It does not include files kept only in the
   cloud.
 
+If a Cloud backup restore stops after creating a destination, check the
+workspace list for the restored name or a copy marked **incomplete** before
+trying again. Keep the original backup until you verify the restored data.
+
 The view uses these exports from `~/core/sync/outbox-manager`, which also back
 `OutboxManager.getFailedOps()`, `retryFailed()` and `discardFailed()`:
 

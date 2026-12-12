@@ -922,7 +922,7 @@ export default defineEventHandler(async (event) => {
 
             keepAlive = setInterval(() => {
                 if (isClosed()) return;
-                const ping = encoder.encode(': ping\n\n');
+                const ping = encoder.encode('event: heartbeat\ndata: {}\n\n');
                 const available = controller.desiredSize;
                 if (!hasSseQueueCapacity(available, ping.byteLength)) {
                     closeStream(

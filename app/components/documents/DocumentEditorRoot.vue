@@ -2,6 +2,7 @@
     <div ref="rootElement" v-theme="'document.editor'" class="document-editor-root" data-context="document" :inert="externalWrite || switchingDocument || undefined">
         <div v-if="documentLoaded && (paneConflict || state.status === 'error' && (state.pendingTitle !== undefined || state.pendingContent !== undefined))" class="document-status-banner" role="alert">
             <p>{{ paneConflict ? 'This document changed in another pane. Save a local copy to preserve your edits and reload the saved version.' : 'Your changes have not been saved locally.' }}</p>
+            <UButton color="neutral" variant="soft" label="Discard local edits" :disabled="restoring || !!state.flushPromise" @click="discardLocalEdits" />
             <UButton color="neutral" variant="soft" label="Retry document save" :disabled="restoring" @click="retryLocalSave" />
             <UButton color="neutral" variant="soft" label="Save local copy and reload" :loading="restoring" @click="recoverLocalCopy" />
         </div>
@@ -246,6 +247,7 @@
                     </div>
                     <Suspense>
                         <DocumentAiPanel
+                            :key="JSON.stringify([editorDb.name, displayedDocumentId])"
                             v-bind="aiPanelState"
                             :document-id="displayedDocumentId"
                             :selection-available="selectionAvailable"
@@ -355,7 +357,7 @@ import DocumentTableToolbar from './DocumentTableToolbar.vue';
 import { useIcon } from '~/composables/useIcon';
 import { useResponsiveState } from '~/composables/core/useResponsiveState';
 import AutocompleteState from '~/plugins/EditorAutocomplete/state';
-import { acceptCommittedDocument, flush, loadDocument, refreshDocument, retainDocumentEditor, saveDocumentRecoveryCopy, setDocumentContent, setDocumentEditorConflict, setDocumentTitle, useDocumentState } from '~/composables/documents/useDocumentsStore';
+import { acceptCommittedDocument, discardDocumentDraft, flush, loadDocument, refreshDocument, retainDocumentEditor, saveDocumentRecoveryCopy, setDocumentContent, setDocumentEditorConflict, setDocumentTitle, useDocumentState } from '~/composables/documents/useDocumentsStore';
 import { getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
 import { getLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
 import { liveQuery } from 'dexie';
@@ -517,7 +519,14 @@ const checkpointError = ref(false);
 const checkpointBusy = ref(false);
 let revisionGeneration = 0;
 let automaticRetryCount = 0;
-let pendingAutomaticRevision: { origin: ReturnType<typeof revisionOrigin>; document: Editor['state']['doc']; title: string } | undefined;
+let localEditVersion = 0;
+let pendingAutomaticRevision: {
+    origin: ReturnType<typeof revisionOrigin>;
+    document: Editor['state']['doc'];
+    title: string;
+    version: number;
+    write?: ReturnType<typeof createDocumentRevision>;
+} | undefined;
 let didUnmount = false;
 const captureSave = useDebounceFn((origin: ReturnType<typeof revisionOrigin>) => {
     if (!origin.isCurrent()) return;
@@ -673,6 +682,17 @@ async function recoverLocalCopy() {
     }
 }
 
+function discardLocalEdits() {
+    if (restoring.value || externalWrite.value || state.value.flushPromise) return;
+    if (!window.confirm('Discard your unsaved edits and reload the saved document?')) return;
+    if (revisionTimer) clearTimeout(revisionTimer);
+    revisionTimer = undefined;
+    revisionGeneration++;
+    pendingAutomaticRevision = undefined;
+    discardDocumentDraft(props.documentId, paneConflict.value ? conflictKey() : undefined, editorDb.value);
+    void loadActiveDocument(props.documentId);
+}
+
 function retryLocalSave(): void {
     void ensureLocalDurability().catch((caught) => {
         console.error('[DocumentEditor] Local save failed', caught);
@@ -716,6 +736,7 @@ const aiPanelState = computed(() => ({
     error: ai.error.value,
     tokenEstimate: ai.tokenEstimate.value,
     proposal: ai.proposal.value,
+    resolvedReview: ai.resolvedReview?.value,
     stale: ai.stale.value,
     accepting: ai.accepting.value,
     pendingHunkCount: ai.pendingHunkCount.value,
@@ -751,8 +772,9 @@ async function saveAutomaticRevision(token: number) {
     const origin = retained?.origin ?? revisionOrigin();
     const { current, db, id } = origin;
     if (!current || !origin.isCurrent() || token !== revisionGeneration || itemReadOnly.value || externalWrite.value) return;
-    const candidate = retained ?? { origin, document: current.state.doc, title: titleDraft.value };
-    pendingAutomaticRevision = candidate;
+    const candidate = pendingAutomaticRevision = retained ?? {
+        origin, document: current.state.doc, title: titleDraft.value, version: localEditVersion, write: undefined,
+    };
     checkpointBusy.value = true;
     try {
         await ensureLocalDurability(id, db);
@@ -762,15 +784,17 @@ async function saveAutomaticRevision(token: number) {
             scheduleAutomaticRevision();
             return;
         }
-        await createDocumentRevision({ documentId: id, title: candidate.title, content: candidate.document.toJSON(), source: 'auto' }, db);
+        candidate.write = createDocumentRevision({ documentId: id, title: candidate.title, content: candidate.document.toJSON(), source: 'auto' }, db);
+        await candidate.write;
         if (!origin.isCurrent() || token !== revisionGeneration) return;
         pendingAutomaticRevision = undefined;
         checkpointError.value = false;
         automaticRetryCount = 0;
         lastAutomaticRevisionAt = Date.now();
-        if (current.state.doc !== candidate.document || titleDraft.value !== candidate.title) scheduleAutomaticRevision();
+        if (localEditVersion !== candidate.version) scheduleAutomaticRevision();
     } catch {
         if (!origin.isCurrent() || token !== revisionGeneration) return;
+        candidate.write = undefined;
         checkpointError.value = true;
         const delay = [5_000, 30_000, 60_000][automaticRetryCount++];
         if (delay !== undefined) revisionTimer = setTimeout(() => { revisionTimer = undefined; void saveAutomaticRevision(token); }, delay);
@@ -786,6 +810,7 @@ function retryAutomaticRevision() {
 }
 
 function scheduleAutomaticRevision() {
+    localEditVersion++;
     // Keep the failed immutable snapshot and its existing retry deadline while
     // typing continues. Only one owned recovery snapshot is retained.
     if (pendingAutomaticRevision && (checkpointBusy.value || revisionTimer !== undefined)) return;
@@ -1183,7 +1208,15 @@ async function loadActiveDocument(id: string) {
             active?.destroy();
             editor.value = null;
         } else {
-            const conflict = state.value.editorConflicts?.get(conflictKey());
+            const conflicts = state.value.editorConflicts;
+            // A newly opened tab may have a different id after a reload.
+            const previousOwner = state.value.editorOwners === 1 && !conflicts?.has(conflictKey())
+                ? conflicts?.keys().next().value : undefined;
+            if (previousOwner && conflicts) {
+                setDocumentEditorConflict(id, conflictKey(), conflicts.get(previousOwner), db);
+                setDocumentEditorConflict(id, previousOwner, undefined, db);
+            }
+            const conflict = conflicts?.get(conflictKey());
             if (warm || conflict || content !== initialContent) {
                 const native = parseNativeDocumentContent(active.schema, conflict?.content ?? content);
                 if (warm) {
@@ -1270,9 +1303,27 @@ function onTitleEnter(event: KeyboardEvent) {
     editor.value?.commands.focus('start');
 }
 
+// Snapshot before the editor is destroyed or reused. The history writer
+// checks the latest complete revision's title/content hash before inserting.
+async function flushClosingEditor(id: string, db = editorDb.value) {
+    const current = editor.value;
+    const retained = pendingAutomaticRevision;
+    const latest = current && loadedDocumentId === id && !switchingDocument.value
+        && (retained ? retained.version !== localEditVersion : revisionTimer !== undefined)
+        ? { title: titleDraft.value, document: current.state.doc } : undefined;
+    await ensureLocalDurability(id, db);
+    for (const snapshot of [retained, latest]) {
+        if (!snapshot) continue;
+        if (snapshot === retained && retained.write) await retained.write;
+        else await createDocumentRevision({
+            documentId: id, title: snapshot.title, content: snapshot.document.toJSON(), source: 'auto',
+        }, db);
+    }
+}
+
 watch(documentId, async (id, previous) => {
     if (previous && editor.value) {
-        void ensureLocalDurability(previous).catch((caught) => {
+        void flushClosingEditor(previous).catch((caught) => {
             console.error('[DocumentEditor] Failed to save before switch', caught);
         });
     }
@@ -1298,7 +1349,7 @@ watch(documentId, async (id, previous) => {
 const stopWorkspaceSubscription = subscribeActiveWorkspaceDb(() => {
     // The active DB has already changed. Capture the old editor against its
     // own DB before clearing it, including when PageShell unmounts next tick.
-    void ensureLocalDurability(props.documentId, editorDb.value).catch((caught) => {
+    void flushClosingEditor(props.documentId, editorDb.value).catch((caught) => {
         console.error('[DocumentEditor] Failed to save before workspace switch', caught);
     });
     unregisterSession?.();
@@ -1371,13 +1422,23 @@ watch(isCompactToolbar, (compact) => {
     if (compact) inspectorOpen.value = false;
 });
 
+function retainDisplacedRevision(current: Editor) {
+    if (revisionTimer === undefined || pendingAutomaticRevision) return false;
+    clearTimeout(revisionTimer);
+    revisionTimer = undefined;
+    pendingAutomaticRevision = { origin: revisionOrigin(), document: current.state.doc, title: titleDraft.value, version: localEditVersion };
+    return true;
+}
+
 function syncCleanTitle(): void {
     const record = state.value.record;
     if (!documentLoaded.value || switchingDocument.value || loadedDocumentId !== props.documentId || !record) return;
     const title = state.value.pendingTitle ?? record.title;
     if (titleDraft.value === capturedTitle || titleDraft.value === title) {
+        const displaced = titleDraft.value !== title && editor.value && retainDisplacedRevision(editor.value);
         titleDraft.value = title;
         capturedTitle = title;
+        if (displaced) void saveAutomaticRevision(revisionGeneration);
     }
 }
 
@@ -1403,13 +1464,7 @@ function syncCleanBuffers(): void {
         // Local durability is not a Cloud acknowledgement. A newer remote row
         // can replace an offline edit before its periodic checkpoint runs.
         // Retain that immutable editor snapshot in the existing History flow.
-        const checkpointDisplacedEdit = buffer !== serialized && revisionTimer !== undefined
-            && !pendingAutomaticRevision;
-        if (checkpointDisplacedEdit) {
-            clearTimeout(revisionTimer);
-            revisionTimer = undefined;
-            pendingAutomaticRevision = { origin: revisionOrigin(), document: current.state.doc, title: titleDraft.value };
-        }
+        const checkpointDisplacedEdit = buffer !== serialized && retainDisplacedRevision(current);
         capturedContent.value = content;
         if (buffer !== serialized) {
             const view = captureDocumentViewState(props.documentId);
@@ -1531,6 +1586,9 @@ onMounted(() => {
 onBeforeUnmount(() => {
     window.removeEventListener('beforeunload', onBeforePageUnload);
     document.removeEventListener('visibilitychange', onDocumentVisibilityChange);
+    const pending = flushClosingEditor(props.documentId).catch((caught) => {
+        console.error('[DocumentEditor] Failed to save during teardown', caught);
+    });
     didUnmount = true;
     revisionGeneration++;
     pendingAutomaticRevision = undefined;
@@ -1543,9 +1601,6 @@ onBeforeUnmount(() => {
     unregisterSession?.();
     captureSave.cancel();
     if (revisionTimer) clearTimeout(revisionTimer);
-    const pending = ensureLocalDurability().catch((caught) => {
-        console.error('[DocumentEditor] Failed to save during teardown', caught);
-    });
     editor.value?.destroy();
     const ownership = documentOwnership;
     documentOwnership = undefined;
@@ -1554,7 +1609,10 @@ onBeforeUnmount(() => {
 
 function onTitleInput(value: string | number | null) {
     if (editorLocked.value) return;
-    titleDraft.value = String(value ?? '');
+    const title = String(value ?? '');
+    if (title === titleDraft.value) return;
+    titleDraft.value = title;
+    scheduleAutomaticRevision();
     captureContent();
 }
 

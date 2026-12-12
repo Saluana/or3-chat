@@ -99,6 +99,11 @@ parent conversation still exists and is live. Workspace/account or permission
 changes reject stale saves; completed work cannot update a replaced presentation
 row or a disposed editor.
 
+Reopen **Edit** after a reload to recover an unfinished message edit in the same
+account, workspace and conversation. If someone changed the message while you
+were editing it, review their version first. Choose **Save my version** only
+if you want to replace it with yours.
+
 User-message edits preserve plain text, including literal Markdown, angle brackets,
 ampersands, entity spellings and line breaks. They do not parse or serialize that
 text as Markdown before saving or sending it to the provider.
@@ -172,6 +177,11 @@ document, preserving mention IDs and formatting. Saved PDF attachments expose a
 download action in the expanded message gallery.
 
 ## Streaming, stopping, and teardown
+
+When a page is hidden or closes during a foreground reply, the browser tries
+to save the latest text and reasoning immediately. A temporary local snapshot
+can preserve output that has not reached IndexedDB yet. If the response was
+interrupted, review what was saved before choosing **Continue**.
 
 Closing a retry stream closes its provider iterator. Caller cancellation remains
 attached to the response body even when prefetch has filled the wrapper queue.
@@ -364,6 +374,9 @@ another tab. The project explorer keeps its multi-selection shortcuts.
 In recent lists, hovering holds the order steady when only recency changes.
 A small tab icon identifies work already open elsewhere.
 
+Open tabs share a workspace-scoped subscription to chat and document titles.
+Renaming a record updates its tab label. Reordering tabs reuses the same data.
+
 The sidebar shows a spinner during generation. In both the sidebar and tabs,
 a solid dot means a new response, an amber diamond means a connector needs
 approval, and red indicates an error. Opening the conversation clears its
@@ -371,6 +384,12 @@ new-response or error marker. Approval markers remain until the request is
 resolved. Unseen results survive reloads in the same browser tab, scoped to
 your account and workspace. Open **Notifications → Activity Center** to
 inspect recent runs when the dashboard is available.
+
+On phones, you can browse open tabs, models, system prompts, connector settings
+and Marketplace listings without the keyboard covering the list. Tap a field to
+type. Choosing Search, Find, Rename or Edit still takes you straight to the input.
+With workspace tabs enabled, opening a chat or document notification focuses
+its existing tab or opens a new one. Unsent text stays in the original tab.
 
 Sidebar and tab resource selection stays within the mounted workspace shell.
 Direct chat/document URLs mount that shell immediately and use its initial
@@ -489,6 +508,10 @@ See [source map](/documentation/start/source-map), [documents](/documentation/da
 On mobile, chat settings open in a bottom sheet; swipe down on the handle or use the close button to dismiss it. The model and system prompt rows, and the Library entries, open **Models** and **System prompts** pages inside the same panel, like the Tools page; the back button returns without closing it. Models offers search, **All**/**Favorites** scopes, and a filter-and-sort menu. Tapping a row highlights it and shows its favorite and details actions on that row only; the bottom button names the change (**Switch to …**), reads **Using …** for the model already in use, and tapping a highlighted row also switches. System prompts work the same way, with an edit action on the highlighted saved prompt that opens it in the full library. The header's expand button opens the full catalog or prompt library, and the prompts page adds **New prompt** beside it. Open the full model catalog from **Settings → Models → Open full catalog**; the prompt library is also in the command palette as **Open system prompts**. The desktop popover and nested selectors use fade transitions to keep anchor widths stable while Floating UI measures them. Scale transitions can create repeated resize notifications when a nested menu opens before its parent settles.
 
 ### Interrupted draft reads and saves
+
+You can start typing while your draft loads. A late read cannot replace your
+new edits. Switching accounts clears the previous account's editor and cancels
+any send still waiting for a pre-send check.
 
 Interrupted draft reads reject restoration instead of reporting an absent draft. The composer keeps the existing saved row, prevents its untouched empty editor from replacing that unread copy, and shows a persistent "Draft could not be restored" notice with **Retry restore**. The retry is scoped to the originating account, workspace and tab.
 

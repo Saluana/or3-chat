@@ -26,6 +26,7 @@ vi.mock('../../core/hooks/useHooks', () => ({
     }),
 }));
 
+import { hardDeleteThread, softDeleteThread } from '../threads';
 import { Or3DB, setActiveWorkspaceDb, evictWorkspaceDb } from '../client';
 import { ref, defineComponent, h } from 'vue';
 import { mount } from '@vue/test-utils';
@@ -41,6 +42,8 @@ import { pluginOk } from '@or3/plugin-sdk';
 import { makeAssistantPersister, startForegroundGenerationHeartbeat } from '~/utils/chat/useAi-internal/persistence';
 import {
     appendMessage,
+    softDeleteMessage,
+    hardDeleteMessage,
     upsertMessage,
     copyMessage,
     insertMessageAfter,
@@ -116,6 +119,43 @@ describe('message transaction and ordering contracts', () => {
             db.close();
             await db.delete();
         }
+    });
+
+    it.each([softDeleteThread, hardDeleteThread])('protects a concurrent rename during %s', async remove => {
+        const db = testState.db!;
+        await db.threads.put(makeThread('t'));
+        testState.doAction.mockImplementationOnce(async () => {
+            await db.threads.update('t', { title: 'Renamed' });
+        });
+        await expect(remove('t')).rejects.toThrow(/changed/);
+        expect(await db.threads.get('t')).toMatchObject({ title: 'Renamed', deleted: false });
+    });
+
+    it.each([softDeleteMessage, hardDeleteMessage])('protects a same-clock projection during %s', async remove => {
+        const db = testState.db!;
+        await db.messages.put(makeMessage('m', 't', 1));
+        testState.doAction.mockImplementationOnce(async () => {
+            await db.messages.update('m', { data: { content: 'new projection' } });
+        });
+        await expect(remove('m')).rejects.toThrow(/changed/);
+        expect(await db.messages.get('m')).toMatchObject({ data: { content: 'new projection' }, deleted: false });
+    });
+
+    it.each(['soft', 'hard', 'thread edit', 'thread append'])('preserves concurrent changes during %s deletion', async kind => {
+        const db = testState.db!;
+        await db.threads.put(makeThread('t'));
+        await db.messages.put(makeMessage('m', 't', 1));
+        testState.doAction.mockImplementationOnce(async () => {
+            if (kind === 'thread append') await db.messages.put(makeMessage('new', 't', 2));
+            else await db.messages.update('m', { clock: 1, data: { content: 'updated' } });
+        });
+        const deleting = kind === 'soft' ? softDeleteMessage('m')
+            : kind === 'hard' ? hardDeleteMessage('m') : hardDeleteThread('t');
+        await expect(deleting).rejects.toThrow(/changed/);
+        expect(await db.threads.get('t')).toBeDefined();
+        expect((await db.messages.get('m'))?.deleted).toBe(false);
+        expect(await db.messages.count()).toBe(kind === 'thread append' ? 2 : 1);
+        expect(testState.doAction).toHaveBeenCalledTimes(1);
     });
 
     it('aborts an upsert when the authoritative transaction read fails', async () => {

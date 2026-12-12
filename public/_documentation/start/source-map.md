@@ -46,7 +46,7 @@ For new source-owned UI, use the existing registry for that surface. Do not crea
 
 Definitions carry the context, visibility, ordering, and access fields appropriate to that surface. Sidebar injection helpers must run inside their provided component subtree; a registered sidebar page and a workspace pane do not have identical context.
 
-The sidebar environment's thread and document lists are search-scoped: they are empty when the sidebar query is clear and load asynchronously while it is active. Sidebar pages needing independent browsing should query their own bounded pages rather than treating these lists as a workspace catalog.
+Call `useSidebarThreads()` or `useSidebarDocuments()` during sidebar page setup to subscribe to the list you need. Each list loads asynchronously while a sidebar query is active and clears when the query is empty. Built-in pages query their own activity and project records. For independent browsing, load a bounded page of records.
 
 The [source pane tutorial](/documentation/start/mini-app-tutorial) demonstrates owned registration and cleanup. For a small source toolbar action, create `app/plugins/example-header.client.ts`:
 

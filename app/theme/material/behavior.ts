@@ -1,5 +1,5 @@
 /**
- * Material 3 ripple origin.
+ * Material 3 interaction feedback.
  *
  * The ripple itself is CSS (styles.css, "State layers and ripple"): a radial
  * gradient in the content color that grows to the farthest corner. This
@@ -39,6 +39,15 @@ export default defineThemeBehavior({
         const pending = new Map<HTMLElement, number | undefined>();
         const activePresses = new Set<HTMLElement>();
 
+        // Contenteditable matches :focus-visible even after a click. Show the
+        // composer ring on Tab navigation, then let the caret take over on edit.
+        const clearTabFocus = () => root.removeAttribute('data-m3-tab-focus');
+        root.addEventListener('keydown', (event) => {
+            if (event.key === 'Tab') root.setAttribute('data-m3-tab-focus', '');
+        }, { capture: true, signal });
+        root.addEventListener('input', clearTabFocus, { capture: true, signal });
+        onCleanup(clearTabFocus);
+
         const clearOrigin = (element: HTMLElement) => {
             element.removeAttribute('data-m3-pressed');
             element.removeAttribute('data-m3-rippling');
@@ -69,6 +78,7 @@ export default defineThemeBehavior({
         root.addEventListener(
             'pointerdown',
             (event) => {
+                clearTabFocus();
                 if (event.button !== 0 || prefersReducedMotion()) return;
                 const target = (event.target as Element | null)?.closest?.(RIPPLE_TARGETS);
                 if (!(target instanceof HTMLElement) || !root.contains(target)) return;

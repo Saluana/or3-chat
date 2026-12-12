@@ -42,8 +42,8 @@ export const chatOverrides = {
     'button#chat.send': {
         variant: 'solid',
         color: 'primary',
-        // Filled icon button (primary); disabled uses M3's 12% container / 38% content.
-        class: 'theme-btn flex items-center justify-center bg-[var(--md-sys-color-primary)] hover:bg-[var(--md-primary-hover)]! active:bg-[var(--md-primary-active)]! disabled:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_12%,transparent)]! disabled:text-[color-mix(in_srgb,var(--md-sys-color-on-surface)_38%,transparent)]! aria-disabled:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_12%,transparent)]! aria-disabled:text-[color-mix(in_srgb,var(--md-sys-color-on-surface)_38%,transparent)]! text-[var(--md-sys-color-on-primary)]! rounded-full! border-0!',
+        // The shared state layer owns hover and press. Keep the base fill unchanged.
+        class: 'theme-btn flex items-center justify-center bg-[var(--md-sys-color-primary)] disabled:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_12%,transparent)]! disabled:text-[color-mix(in_srgb,var(--md-sys-color-on-surface)_38%,transparent)]! aria-disabled:bg-[color-mix(in_srgb,var(--md-sys-color-on-surface)_12%,transparent)]! aria-disabled:text-[color-mix(in_srgb,var(--md-sys-color-on-surface)_38%,transparent)]! text-[var(--md-sys-color-on-primary)]! rounded-full! border-0!',
     },
     'button#chat.stop': {
         variant: 'solid',

@@ -66,7 +66,7 @@ export function useWorkspaceManagerSession(
             }
         }
 
-        return latestWorkspaceId;
+        throw new Error('Workspace deleted. Reload to refresh the active workspace.');
     }
 
     async function refreshSessionForActiveWorkspaceRevision(
@@ -110,7 +110,7 @@ export function useWorkspaceManagerSession(
             const confirmed = await refreshSessionUntilWorkspace(
                 winner.workspaceId,
                 () => revisionCoordinator.isCurrent(winner)
-            );
+            ).catch(() => false);
             if (!revisionCoordinator.isCurrent(winner)) {
                 return revisionCoordinator.current() ?? winner;
             }
@@ -174,10 +174,12 @@ export function useWorkspaceManagerSession(
             return { committed: false, revision: repaired };
         }
 
+        // A failed read after a successful write must also settle the intent.
+        // A newer selection still takes precedence and needs the usual repair.
         const matched = await refreshSessionUntilWorkspace(
             workspaceId,
             () => revisionCoordinator.isCurrent(revision)
-        );
+        ).catch(() => false);
         if (!revisionCoordinator.isCurrent(revision)) {
             const repaired = await repairSupersededWorkspaceChange(
                 revision,
@@ -191,7 +193,7 @@ export function useWorkspaceManagerSession(
                 'rejected',
                 currentAuthorizationRevision()
             );
-            throw new Error('Server did not confirm the active workspace switch');
+            throw new Error('Active workspace changed on the server. Reload to refresh your session.');
         }
 
         const committed =

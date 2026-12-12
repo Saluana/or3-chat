@@ -39,7 +39,7 @@
                     placeholder="Search open tabs"
                     aria-label="Search open tabs"
                     autocomplete="off"
-                    autofocus
+                    :autofocus="!isMobile"
                 />
             </div>
             <div class="workspace-tab-switcher-sort-row">
@@ -166,6 +166,7 @@
 import { useTouchActivation } from '~/composables/ui/useTouchActivation';
 import { useDialogFocus } from '~/composables/ui/useDialogFocus';
 import { computed, ref, watch } from 'vue';
+import { isMobile } from '~/state/global';
 import type { ButtonProps } from '@nuxt/ui';
 import type { WorkspaceTab, WorkspaceTabStatus } from '~/core/workspace-tabs/types';
 import {
