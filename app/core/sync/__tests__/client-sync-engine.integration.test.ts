@@ -24,7 +24,7 @@ vi.mock('~/composables/auth/useSessionContext', () => ({
     getCachedSessionContext: () => (state.session as { value: { session: unknown } }).value.session,
 }));
 vi.mock('~/composables/workspace/useWorkspaceManager', () => ({
-    useWorkspaceManager: () => ({ activeWorkspaceId: state.workspace }),
+    useWorkspaceManager: () => ({ activeWorkspaceId: state.workspace, bindWorkspaceDb: () => vi.fn() }),
 }));
 vi.mock('~/composables/auth/useAuthTokenBroker.client', () => ({ useAuthTokenBroker: () => ({ getProviderToken: () => state.token() }) }));
 vi.mock('../sync-provider-registry', () => ({

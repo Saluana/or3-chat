@@ -722,6 +722,12 @@ export async function continueMessageImpl(
         // A continuation extends the reply, so its request adds to what was already spent.
         const priorUsageTotals = readRequestUsage((target.data as Record<string, unknown> | null | undefined)?.usage)?.totals;
         const writeCoalescer = createStreamWriteCoalescer({
+            recovery: originDb.name ? {
+                dbName: originDb.name,
+                messageId,
+                generationId: newStreamId,
+                snapshot: () => ({ text: current.text, reasoning: current.reasoning_text ?? null }),
+            } : undefined,
             writeProgress: async () => {
                 await persistAssistant({
                     content: current.text,

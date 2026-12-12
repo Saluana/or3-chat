@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { nextTick, reactive } from 'vue';
+import { nextTick, reactive, ref } from 'vue';
 import type { SyncScope, SyncState } from '~~/shared/sync/types';
 
 type SessionRecord = {
+    cloudAccess?: { enabled: boolean; expiresAt: number };
     session: null | {
         user?: { id: string };
         authenticated?: boolean;
@@ -62,18 +63,7 @@ function createProvider(id = 'convex', mode: 'gateway' | 'direct' = 'gateway'): 
     };
 }
 
-const sessionState = reactive<{ value: SessionRecord }>({
-    value: {
-        session: {
-            authenticated: true,
-            workspace: { id: 'ws-1' },
-        },
-    },
-});
-
-const workspaceState = reactive<{ value: string | null }>({
-    value: 'ws-1',
-});
+const sessionState = ref<SessionRecord>({ session: null });
 
 const routeState = reactive({
     value: { path: '/chat' },
@@ -162,7 +152,7 @@ const authTokenBrokerMock = {
 };
 
 vi.mock('~/composables/auth/useSessionContext', () => ({
-    useSessionContext: () => ({ data: sessionState }),
+    useSessionContext: () => ({ data: sessionState, refresh: async () => sessionState.value }),
     getCachedSessionContext: () => sessionState.value.session,
 }));
 
@@ -226,15 +216,27 @@ vi.mock('~/core/sync/cursor-manager', () => ({
     cleanupCursorManager: vi.fn(),
 }));
 
+const subscribeActiveWorkspaceDb = vi.fn<typeof import('~/db/client').subscribeActiveWorkspaceDb>(() => vi.fn());
 vi.mock('~/db/client', () => ({
-    getActiveWorkspaceId: () => workspaceState.value,
+    subscribeActiveWorkspaceDb,
+    getActiveWorkspaceId: () => sessionState.value.session?.workspace?.id ?? null,
     createWorkspaceDb,
     setActiveWorkspaceDb,
 }));
 
-vi.mock('~/composables/workspace/useWorkspaceManager', () => ({
-    useWorkspaceManager: () => ({ activeWorkspaceId: workspaceState }),
+const confirmDeparture = vi.fn<() => Promise<boolean>>();
+vi.mock('~/composables/workspace/shouldClearWorkspaceForNullSession', () => ({
+    shouldClearWorkspaceForNullSession: confirmDeparture,
 }));
+vi.mock('~/utils/chat/useAi-internal/backgroundJobs', () => ({
+    abortBackgroundClientToolDispatchesForWorkspace: vi.fn(),
+}));
+vi.mock('~/utils/logout-cleanup', () => ({
+    logoutCleanup: vi.fn(), clearDevicePluginSecrets: vi.fn(), cleanupConfirmedLogout: vi.fn(),
+}));
+vi.mock('~/composables/plugins/workspace-plugin-coordinator', () => ({ stopWorkspacePluginsAndAwait: vi.fn() }));
+vi.mock('~/core/auth/useUserApiKey', () => ({ clearPersistedUserApiKey: vi.fn() }));
+vi.mock('~/utils/workspace-db-logout', () => ({ rememberWorkspaceCacheAccount: vi.fn() }));
 
 vi.mock('vue', async () => {
     const actual = await vi.importActual<typeof import('vue')>('vue');
@@ -299,7 +301,6 @@ describe('sync engine plugin', () => {
                 workspace: { id: 'ws-1' },
             },
         };
-        workspaceState.value = 'ws-1';
         routeState.value = { path: '/chat' };
 
         providerRegistryState.active = createProvider('convex');
@@ -360,6 +361,72 @@ describe('sync engine plugin', () => {
         await flushPluginAsyncWork();
         expect(signal?.aborted).toBe(true);
         expect(subscriptionInstances[0]?.start).not.toHaveBeenCalled();
+    });
+
+    it('binds each workspace once across DB bootstrap and sync, then releases the binding on unmount', async () => {
+        const unmount: Array<() => void> = [];
+        const register = vi.spyOn(nuxtAppMock.vueApp, 'onUnmount').mockImplementation(callback => unmount.push(callback));
+        try {
+            await (await import('~/plugins/00-workspace-db.client')).default;
+            await (await import('~/plugins/convex-sync.client')).default;
+            await flushPluginAsyncWork();
+            sessionState.value.session!.workspace = { id: 'ws-2' };
+            await flushPluginAsyncWork();
+            expect(setActiveWorkspaceDb.mock.calls).toEqual([['ws-1'], ['ws-2']]);
+            expect(subscriptionInstances.map(instance => instance.scope.workspaceId)).toEqual(['ws-1', 'ws-2']);
+            for (const dispose of unmount.splice(0)) dispose();
+            sessionState.value.session!.workspace = { id: 'ws-3' };
+            await flushPluginAsyncWork();
+            expect(setActiveWorkspaceDb).toHaveBeenCalledTimes(2);
+            expect(subscriptionInstances).toHaveLength(2);
+        } finally {
+            for (const dispose of unmount) dispose();
+            register.mockRestore();
+        }
+    });
+
+    it('keeps capture during a transient null session and tears down only on database departure', async () => {
+        const { cleanupHookBridge } = await import('~/core/sync/hook-bridge');
+        vi.mocked(cleanupHookBridge).mockClear();
+        confirmDeparture.mockResolvedValueOnce(false);
+        await (await import('~/plugins/00-workspace-db.client')).default;
+        const listener = subscribeActiveWorkspaceDb.mock.calls.at(-1)![0];
+        sessionState.value.session!.workspace = undefined;
+        await flushPluginAsyncWork();
+        expect(setActiveWorkspaceDb.mock.calls).toEqual([['ws-1']]);
+        expect(cleanupHookBridge).not.toHaveBeenCalled();
+        listener({ oldWorkspaceId: 'ws-1', newWorkspaceId: 'ws-1', generation: 2 });
+        expect(cleanupHookBridge).not.toHaveBeenCalled();
+        listener({ oldWorkspaceId: 'ws-1', newWorkspaceId: null, generation: 3 });
+        expect(cleanupHookBridge).toHaveBeenCalledExactlyOnceWith('or3-db-ws-1');
+    });
+
+    it('keeps Free Local capture configured while other consumers read the same workspace', async () => {
+        sessionState.value.cloudAccess = { enabled: false, expiresAt: 0 };
+        await (await import('~/plugins/00-workspace-db.client')).default;
+        await (await import('~/plugins/convex-sync.client')).default;
+        await flushPluginAsyncWork();
+        expect(hookBridgeMock.start).toHaveBeenLastCalledWith({ coalesceUnsent: true });
+        hookBridgeMock.start.mockClear();
+        const { useWorkspaceManager } = await import('~/composables/workspace/useWorkspaceManager');
+        expect(useWorkspaceManager().activeWorkspaceId.value).toBe('ws-1');
+        expect(hookBridgeMock.start).not.toHaveBeenCalled();
+        expect(setActiveWorkspaceDb).toHaveBeenCalledOnce();
+        expect(subscriptionInstances).toHaveLength(0);
+    });
+
+    it.each(['unmount', 'replacement'])('discards a late null-workspace check after %s', async transition => {
+        let finish!: (confirmed: boolean) => void;
+        confirmDeparture.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+        const { useWorkspaceManager } = await import('~/composables/workspace/useWorkspaceManager');
+        const stop = useWorkspaceManager().bindWorkspaceDb();
+        sessionState.value.session!.workspace = undefined;
+        await nextTick();
+        if (transition === 'unmount') stop();
+        else sessionState.value.session!.workspace = { id: 'ws-2' };
+        finish(true);
+        await flushPluginAsyncWork();
+        expect(setActiveWorkspaceDb.mock.calls).toEqual(transition === 'unmount' ? [['ws-1']] : [['ws-1'], ['ws-2']]);
     });
 
     it('starts sync engine when provider and workspace are available', async () => {
@@ -484,7 +551,6 @@ describe('sync engine plugin', () => {
 
         const firstProvider = providerRegistryState.active;
         sessionState.value.session!.workspace = { id: 'ws-2' };
-        workspaceState.value = 'ws-2';
         await nextTick();
         await flushPluginAsyncWork();
 
@@ -534,6 +600,7 @@ describe('sync engine plugin', () => {
         await flushPluginAsyncWork();
 
         expect(createGatewaySyncProvider).not.toHaveBeenCalled();
+        expect(setActiveWorkspaceDb.mock.calls).toEqual([['ws-1']]);
         expect(outboxInstances).toHaveLength(1);
         expect(subscriptionInstances).toHaveLength(1);
     });
@@ -573,10 +640,8 @@ describe('sync engine plugin', () => {
         await (await import('~/plugins/convex-sync.client')).default;
         await Promise.resolve();
         sessionState.value.session!.workspace = { id: 'ws-2' };
-        workspaceState.value = 'ws-2';
         await nextTick();
         sessionState.value.session!.workspace = { id: 'ws-3' };
-        workspaceState.value = 'ws-3';
         await nextTick();
         pluginControl.releaseStart();
         await flushPluginAsyncWork();

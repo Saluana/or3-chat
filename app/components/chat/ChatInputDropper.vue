@@ -88,7 +88,7 @@
                     <UButton v-if="toolModelOffer" size="xs" variant="ghost" color="neutral" @click.stop="showModelCatalog = true">Choose model</UButton>
                 </div>
             </div>
-            <ChatConnectorKeyNotice :thread-id="props.threadId" :draft-id="promptOwnerId" @open="openConnectorSettings" />
+            <ChatConnectorKeyNotice :chat="compatibilityConnectors" @open="openConnectorSettings" />
             <ConnectorReadRecovery v-if="props.threadId && runtimeConfig.public.ssrAuthEnabled === true"
                 :thread-id="props.threadId" :loading="loading" :flush-draft="flushConnectorRecoveryDraft"
                 @recovered="emit('connector-read-recovered', $event)" />
@@ -203,6 +203,7 @@
                                         @compact="compactFromSettings"
                                         @cancel-compaction="emit('cancel-compaction')"
                                         :pane-id="promptOwnerId"
+                                        :tool-preferences="composerTools"
                                         :prompt-selection-revision="promptSelectionRevision"
                                         v-model:model="selectedModel"
                                         :model-variant="modelVariant"
@@ -556,11 +557,8 @@ import {
     registerPaneInput,
     unregisterPaneInput,
 } from '~/composables/chat/useChatInputBridge';
-import type {
-    ImageSettings,
-    LargeTextBlock,
-    UploadedImage,
-} from '~/components/chat/chat-input/types';
+import type { ImageSettings, UploadedImage } from '~/components/chat/chat-input/types';
+import type { ChatInputSendPayload } from './chat-input/send-payload';
 import { useChatInputAttachments } from '~/components/chat/chat-input/useChatInputAttachments';
 import { importChatTextAttachment, type StoredAttachmentSource } from '~/components/chat/file-upload-utils';
 import { FileOriginalUnavailableError } from '~/db/files-util';
@@ -578,7 +576,6 @@ import { useChatAttachmentDisplay } from '~/composables/chat/useChatAttachmentDi
 import { useChatInputTheme } from '~/composables/chat/useChatInputTheme';
 import {
     hasDurableSendAcceptance,
-    type RegisterSendResult,
     type SendResult,
 } from '~/utils/chat/types';
 import PassageQuoteQueue from './chat-input/PassageQuoteQueue.vue';
@@ -587,10 +584,7 @@ import type { PassageQuote } from './chat-input/types';
 import { useWorkspaceTabDrafts, type WorkspaceChatTabDraft } from '~/composables/core/useWorkspaceTabDrafts';
 import { getLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
 import { useAiSettings } from '~/composables/chat/useAiSettings';
-import {
-    sanitizeModelVariant,
-    type OpenRouterModelVariant,
-} from '~~/shared/openrouter/model-variants';
+import { sanitizeModelVariant } from '~~/shared/openrouter/model-variants';
 
 const online = useOnline();
 
@@ -1142,24 +1136,7 @@ function openModelCatalogFromSettings() {
 }
 
 const emit = defineEmits<{
-    (
-        e: 'send',
-        payload: {
-            text: string;
-            images: UploadedImage[]; // backward compatibility
-            attachments: UploadedImage[]; // new unified field
-            largeTexts: LargeTextBlock[];
-            model: string;
-            settings: ImageSettings;
-            modelVariant: OpenRouterModelVariant;
-            thinkingEnabled: boolean;
-            reasoningEffort: string | null;
-            editorDoc?: Record<string, unknown>;
-            registerResult: RegisterSendResult;
-            inspectLossyRequest?: boolean;
-            lossyConfirmation?: import('~/utils/chat/lossy-request').LossyRequestPreview;
-        }
-    ): void;
+    (e: 'send', payload: ChatInputSendPayload): void;
     (e: 'prompt-change', value: string): void;
     (e: 'image-add', image: UploadedImage): void;
     (e: 'image-remove', index: number): void;
@@ -1346,7 +1323,9 @@ const quoteTouch = useTouchActivation<void>(queuePassage);
 const quotedText = computed(() => quotes.value.map(q =>
     [q.text.split(/\r?\n/u).map(line => '> ' + line).join('\n'), q.comment].filter(Boolean).join('\n\n')
 ).join('\n\n'));
-const contextPreview = useContextPreview({ threadId: () => props.threadId, draftId: promptOwnerId, model: previewModel,
+const toolScope = { threadId: () => props.threadId, draftId: () => promptOwnerId.value };
+const composerTools = useChatToolPreferences(toolScope);
+const contextPreview = useContextPreview({ ...toolScope, toolPreferences: composerTools, model: previewModel,
     enabled: () => inputActive.value && !props.streaming && !props.loading &&
         Boolean(props.threadId || connected.value || apiKey.value || hasInstanceKey.value || isOpenAiModel(selectedModel.value) || chatSettingsOpen.value || showModelCatalog.value),
     text: promptText, extraText: () => [quotedText.value, ...largeTextBlocks.value.map(block => block.text)].filter(Boolean).join('\n\n'),
@@ -1430,6 +1409,7 @@ async function compactFromSettings() {
     await props.compactThread?.();
 }
 let draftContentLoading = false;
+let loadingEditRevision = 0;
 let draftRestoreRevision = 0;
 // The picker belongs to this composer. Its grant can settle before the editor's first draft read.
 function requestConnectorStarter(text?: string) {
@@ -1473,9 +1453,8 @@ function draftComposerSettings(tabId: string) {
 }
 
 function captureDraft(tabId = props.tabId): void {
-    // Until saved content is applied the composer holds nothing the user wrote;
-    // capturing now would overwrite the saved draft with an empty one.
-    if (!tabId || draftContentLoading) return;
+    // Protect unread drafts unless the user edited this load's composer.
+    if (!tabId || (draftContentLoading && draftEditRevision === loadingEditRevision)) return;
     // Preserve unread content before initialization, while retaining files or
     // composer settings that the user may already have selected.
     if (!editor.value && !draftHydrated && !promptText.value.trim() && !attachments.value.length && !largeTextBlocks.value.length && !quotes.value.length && !getPanePendingPrompt(tabId)) return;
@@ -1567,6 +1546,7 @@ function restoreDraftItems<T>(saved: T[], before: T[], current: T[]) {
 async function restoreDraft(tabId = props.tabId, retry = false): Promise<void> {
     clearSelection();
     const revision = ++draftRestoreRevision;
+    draftContentLoading = false;
     draftHydrated = false;
     draftRestoreFailed = false;
     if (!tabId) {
@@ -1599,6 +1579,8 @@ async function restoreDraft(tabId = props.tabId, retry = false): Promise<void> {
         if (tabDrafts.isLoaded(tabId, scope)) {
             draft = tabDrafts.read(tabId, scope);
         } else {
+            draftScope = scope;
+            loadingEditRevision = revisionBeforeLoad;
             draftContentLoading = true;
             draft = await tabDrafts.load(tabId, scope);
             if (componentDisposed || revision !== draftRestoreRevision || props.tabId !== tabId) return;
@@ -1712,10 +1694,21 @@ async function restoreDraft(tabId = props.tabId, retry = false): Promise<void> {
 }
 
 watch(
-    () => props.tabId,
-    async (next, previous) => {
+    [() => props.tabId, draftAccountId],
+    async ([next, account], [previous, previousAccount]) => {
         clearDraftCaptureTimer();
         if (previous) captureDraft(previous);
+        if (account !== previousAccount && previous) clearPanePendingPrompt(previous);
+        // An async restore may fail or take long enough for the new owner to
+        // type. Never let the previous owner's content become their starting point.
+        restoringDraft.value = true;
+        pendingRestoredEditorJson = undefined;
+        promptText.value = '';
+        if (editor.value) editor.value.commands.clearContent(false);
+        else syncFallbackElementText('');
+        replaceDraft([], []);
+        quotes.value = [];
+        draftScope = tabDrafts.scope();
         await restoreDraft(next);
     }
 );
@@ -1723,13 +1716,6 @@ watch(
 watch(() => props.threadId, () => {
     clearSelection();
     if (!props.tabId) quotes.value = [];
-});
-watch(draftAccountId, () => {
-    clearDraftCaptureTimer();
-    captureDraft(props.tabId);
-    // The in-memory selection belongs to the outgoing account, just like its draft.
-    if (props.tabId) clearPanePendingPrompt(props.tabId);
-    void restoreDraft(props.tabId);
 });
 
 watch([attachments, largeTextBlocks], () => scheduleDraftCapture(props.tabId), {
@@ -1907,7 +1893,6 @@ onBeforeUnmount(stopContextWorkspace);
 const invalidateContextDecision = () => { sendBlock.value = undefined; lossyPreview.value = undefined; };
 const contextTools = useToolRegistryRead();
 const toolsAcknowledged = ref(false);
-const compatibilityTools = useChatToolPreferences({ threadId: () => props.threadId, draftId: () => promptOwnerId.value });
 const compatibilityModel = computed(() => previewModels.resolveKnownModel(selectedModel.value).model);
 const hasImageAttachments = computed(() => attachments.value.some(file => file.kind === 'image'));
 const hasAudioAttachments = computed(() => attachments.value.some(file => file.kind === 'audio'));
@@ -1926,25 +1911,25 @@ const attachmentWarningTitle = computed(() => {
 });
 const attachmentWarningMessage = computed(() => `${attachmentWarningTitle.value}. Switch models or remove the attachment to send.`);
 const attachmentWarningButton = ref<InstanceType<typeof AttachmentCompatibilityPopover> | null>(null);
-const compatibilityConnectors = useChatConnectorsRead({ threadId: () => props.threadId, draftId: () => promptOwnerId.value }, compatibilityTools);
+const compatibilityConnectors = useChatConnectorsRead(toolScope, composerTools);
 const projectToolSettings = useChatProjectToolSettings(() => props.threadId);
 const selectedToolDefinitions = computed(() => contextTools.getEnabledDefinitions(
     { workspaceId: getActiveWorkspaceId(), threadId: props.threadId ?? null },
     compatibilityConnectors.preferences.value,
 ));
 const needsToolCompatibility = computed(() => openRouterToolCapability(compatibilityModel.value) !== 'supported');
-const needsProjectToolPolicy = computed(() => Boolean(props.threadId) && compatibilityTools.ready.value
-    && (selectedToolDefinitions.value.length > 0 || hasConnectorGrant(compatibilityTools.preferences.value)));
+const needsProjectToolPolicy = computed(() => Boolean(props.threadId) && composerTools.ready.value
+    && (selectedToolDefinitions.value.length > 0 || hasConnectorGrant(composerTools.preferences.value)));
 const toolPolicyError = computed(() => {
     if (!needsToolCompatibility.value) return '';
-    if (!compatibilityTools.ready.value && compatibilityTools.error.value)
+    if (!composerTools.ready.value && composerTools.error.value)
         return 'Couldn’t load this chat’s tool settings. Reload this chat to try again.';
     if (needsProjectToolPolicy.value && projectToolSettings.value === 'unavailable')
         return 'Couldn’t load this chat’s project tool policy. Reload this chat to try again.';
     return '';
 });
 const toolPolicyPending = computed(() => needsToolCompatibility.value && !toolPolicyError.value
-    && (!compatibilityTools.ready.value || (needsProjectToolPolicy.value && projectToolSettings.value === undefined)));
+    && (!composerTools.ready.value || (needsProjectToolPolicy.value && projectToolSettings.value === undefined)));
 const toolPolicyBlocksSend = computed(() => toolPolicyPending.value || Boolean(toolPolicyError.value));
 // Like `loading`, busy states start after mount so the server and client render the same button.
 const sendBusy = computed(() => composerMounted.value && (loading.value || toolPolicyPending.value || getPendingAttachmentCount(attachments.value) > 0));
@@ -2177,6 +2162,7 @@ const performSend = async (decision: { inspectLossyRequest?: boolean; lossyConfi
         }
 
         if (componentDisposed || getWorkspaceGeneration() !== submittedWorkspaceGeneration
+            || submittedScope.key !== tabDrafts.scope().key
             || props.tabId !== submittedTabId || props.threadId !== submittedThreadId) {
             return { status: 'rejected', reason: 'filtered' };
         }

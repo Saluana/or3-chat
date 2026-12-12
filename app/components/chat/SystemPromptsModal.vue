@@ -51,6 +51,7 @@
                     data-test="system-prompts-editor"
                 >
                     <LazyPromptsPromptEditor
+                        ref="promptEditor"
                         :prompt-id="editingPromptId"
                         :select-title="editingPromptId === createdPromptId"
                         @back="stopEditing"
@@ -782,10 +783,21 @@ const emit = defineEmits<{
     (event: 'closed'): void;
 }>();
 
+const promptEditor = ref<{ flush(): Promise<boolean> } | null>(null);
 const open = computed({
     get: () => props.showModal,
-    set: (value: boolean) => emit('update:showModal', value),
+    set: (value: boolean) => {
+        if (!value && promptEditor.value) void closeEditorModal(promptEditor.value);
+        else emit('update:showModal', value);
+    },
 });
+
+async function closeEditorModal(editor: { flush(): Promise<boolean> }) {
+    const opened = openGeneration;
+    if (await editor.flush() && opened === openGeneration && promptEditor.value === editor) {
+        emit('update:showModal', false);
+    }
+}
 
 type LibraryScope = 'all' | 'favorites';
 type ModalView = 'library' | 'detail' | 'edit';
@@ -1156,11 +1168,12 @@ async function stopEditing(): Promise<void> {
     const db = getDb();
     const workspaceGeneration = getWorkspaceGeneration();
     const opened = openGeneration;
-    await loadPrompts();
+    if (promptEditor.value && !await promptEditor.value.flush()) return;
     if (!props.showModal || opened !== openGeneration || db !== getDb() ||
         workspaceGeneration !== getWorkspaceGeneration()) return;
     editingPromptId.value = null;
     view.value = 'detail';
+    await loadPrompts();
 }
 
 function handleEditorSaved(prompt: PromptRecord): void {

@@ -225,6 +225,7 @@ const starFilledIcon = useIcon('catalog.star.filled');
 const {
     catalog,
     favoriteModels,
+    resolveKnownModel,
     recentModelIds,
     loadRecentModels,
     getFavoriteModels,
@@ -356,9 +357,12 @@ const filtered = computed(() => {
     return sortModels(list, sort.value);
 });
 
+const selectedId = computed(() => props.selectedModel
+    ? resolveKnownModel(props.selectedModel).model?.id
+    : undefined);
+
 function isSelected(model: OpenRouterModel) {
-    const current = props.selectedModel;
-    return !!current && (model.id === current || model.canonical_slug === current);
+    return model.id === selectedId.value;
 }
 
 const CAPABILITY_LABELS: Array<[keyof ReturnType<typeof getCapabilities>, string]> = [

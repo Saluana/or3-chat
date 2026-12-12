@@ -1,3 +1,4 @@
+import { documentRecoveryScope, readDocumentDraft, writeDocumentDraft } from '~/utils/documents/document-recovery';
 import { reactive } from 'vue';
 import { useDebounceFn } from '@vueuse/core';
 import {
@@ -20,6 +21,7 @@ interface EditorConflictDraft {
 }
 
 interface DocState {
+    scope: string;
     record: Document | null;
     status: 'idle' | 'saving' | 'saved' | 'error' | 'loading' | 'unavailable';
     lastError?: unknown;
@@ -37,10 +39,10 @@ interface DocState {
 
 // A copied/imported document can have the same id in multiple workspaces.
 // Cache and pending saves follow the actual originating DB, just like CRUD.
-const documentScopes = new WeakMap<Or3DB, Map<string, DocState>>();
+const documentScopes = new WeakMap<Or3DB, { key: string; documents: Map<string, DocState> }>();
 const pendingSaves = new Set<DocState>();
 // Keep only unsaved edits alive when the workspace DB's LRU handle is closed.
-// DB names identify the same local workspace across handle replacement.
+// The account and DB name identify a workspace across handle replacement.
 const retainedDocuments = new Map<string, Map<string, DocState>>();
 const saveDatabases = new WeakMap<DocState, Or3DB>();
 const saveListeners = new Set<(db: Or3DB, id: string) => void>();
@@ -51,42 +53,93 @@ export function subscribeDocumentSaves(listener: (db: Or3DB, id: string) => void
     return () => { saveListeners.delete(listener); };
 }
 
-function retainDocument(db: Or3DB, id: string, st: DocState) {
-    let pending = retainedDocuments.get(db.name);
-    if (!pending) {
-        pending = new Map();
-        retainedDocuments.set(db.name, pending);
-    }
-    pending.set(id, st);
+function guardDrafts(event: BeforeUnloadEvent) {
+    event.preventDefault();
+    event.returnValue = '';
 }
 
-function forgetRetainedDocument(db: Or3DB, id: string, st: DocState) {
-    if (st.editorConflicts?.size) return;
-    const pending = retainedDocuments.get(db.name);
-    if (pending?.get(id) !== st) return;
-    pending.delete(id);
-    if (!pending.size) retainedDocuments.delete(db.name);
+const journalKey = (scope: string, id: string) => `or3:document:v1:${scope}:${id}`;
+const tabWriterId = globalThis.crypto?.randomUUID?.() ?? `tab-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+const ownsDraft = (stored: unknown) => (stored as { writer?: unknown } | undefined)?.writer === tabWriterId;
+
+function syncDraft(id: string, st: DocState, acknowledgingSave = false) {
+    const staged = st.pendingTitle !== undefined || st.pendingContent !== undefined;
+    let pending = retainedDocuments.get(st.scope);
+    const key = journalKey(st.scope, id);
+    if (!staged && !st.editorConflicts?.size) {
+        if (pending?.get(id) !== st) return;
+        pending.delete(id);
+        if (!pending.size) retainedDocuments.delete(st.scope);
+        if (!retainedDocuments.size) globalThis.window?.removeEventListener('beforeunload', guardDrafts);
+        writeDocumentDraft(key, undefined, ownsDraft);
+        return;
+    }
+    if (!pending) {
+        if (!retainedDocuments.size) globalThis.window?.addEventListener('beforeunload', guardDrafts);
+        pending = new Map();
+        retainedDocuments.set(st.scope, pending);
+    }
+    pending.set(id, st);
+    // A partial save can leave newer fields staged. Only refresh their
+    // baseline if a peer hasn't since published its own draft.
+    if (acknowledgingSave && !ownsDraft(readDocumentDraft(key))) return;
+    writeDocumentDraft(key, {
+        writer: tabWriterId,
+        baseline: staged ? st.record : undefined,
+        title: st.pendingTitle, content: st.pendingContent,
+        conflicts: Array.from(st.editorConflicts ?? []),
+    }, ownsDraft);
+}
+
+function restoreDraft(id: string, st: DocState) {
+    const draft = readDocumentDraft(journalKey(st.scope, id)) as {
+        baseline?: Document; title?: string; content?: TipTapDocument | null;
+        conflicts?: [string, EditorConflictDraft][];
+    } | undefined;
+    if (!Array.isArray(draft?.conflicts)) return;
+    for (const entry of draft.conflicts) {
+        if (!Array.isArray(entry)) continue;
+        const [owner, conflict] = entry;
+        if (typeof owner === 'string' && typeof conflict?.title === 'string'
+            && typeof conflict.baselineTitle === 'string' && conflict.content?.type === 'doc'
+            && conflict.baselineContent?.type === 'doc') (st.editorConflicts ??= new Map()).set(owner, conflict);
+    }
+    const base = draft.baseline;
+    if (base?.id === id && typeof base.title === 'string' && (base.content === null || base.content?.type === 'doc')
+        && (typeof draft.title === 'string' || draft.content === null || draft.content?.type === 'doc')) {
+        // Retry against the original baseline, never the potentially newer synced row.
+        st.record = base;
+        if (typeof draft.title === 'string') st.pendingTitle = draft.title;
+        if (draft.content === null || draft.content?.type === 'doc') st.pendingContent = draft.content;
+        st.status = 'error';
+    }
+    syncDraft(id, st);
 }
 
 function getDocumentsMap(db = getDb()): Map<string, DocState> {
+    const key = documentRecoveryScope(db.name);
     let scope = documentScopes.get(db);
-    if (!scope) {
-        scope = reactive(new Map<string, DocState>(retainedDocuments.get(db.name)));
+    if (scope?.key !== key) {
+        const documents = reactive(new Map<string, DocState>(retainedDocuments.get(key)));
+        scope = { key, documents };
         documentScopes.set(db, scope);
-        for (const st of scope.values()) saveDatabases.set(st, db);
+        for (const st of documents.values()) saveDatabases.set(st, db);
     }
-    return scope;
+    return scope.documents;
 }
 
 function ensure(id: string, db = getDb()): DocState {
     const documentsMap = getDocumentsMap(db);
     let st = documentsMap.get(id);
     if (!st) {
-        st = reactive({ record: null, status: 'loading', nextGeneration: 0 }) as DocState;
+        st = reactive({ scope: documentRecoveryScope(db.name), record: null, status: 'loading', nextGeneration: 0 }) as DocState;
+        restoreDraft(id, st);
         const state = st;
         st.debouncedSave = useDebounceFn(() => {
             pendingSaves.delete(state);
-            return flushInDb(saveDatabases.get(state) ?? db, id);
+            const origin = saveDatabases.get(state) ?? db;
+            if (state.scope === documentRecoveryScope(origin.name)) return flushInDb(origin, id);
+            return Promise.resolve();
         }, 750, { maxWait: 5_000 });
         documentsMap.set(id, st);
         saveDatabases.set(st, db);
@@ -191,10 +244,10 @@ async function flushInDb(db: Or3DB, id: string) {
                 st.pendingContentGeneration = undefined;
             }
             st.flushPromise = undefined;
-            if (st.pendingTitle === undefined && st.pendingContent === undefined) {
-                forgetRetainedDocument(db, id, st);
-            }
             if (saveSucceeded) {
+                // The edit was journaled before saving. A failed write changes
+                // no draft fields and must not republish stale text on failure.
+                syncDraft(id, st, true);
                 for (const listener of saveListeners) {
                     try { listener(db, id); } catch { /* Notification must not affect persistence. */ }
                 }
@@ -308,7 +361,7 @@ export async function saveDocumentRecoveryCopy(
         st.record = latest;
         st.status = 'idle';
         st.lastError = undefined;
-        forgetRetainedDocument(db, id, st);
+        syncDraft(id, st);
     }
     return copy;
 }
@@ -324,7 +377,7 @@ export function acceptCommittedDocument(record: Document, db: Or3DB): void {
     st.record = record;
     st.status = 'saved';
     st.lastError = undefined;
-    forgetRetainedDocument(db, record.id, st);
+    syncDraft(record.id, st);
 }
 
 /**
@@ -387,7 +440,7 @@ export function setDocumentTitle(id: string, title: string, db = getDb()) {
     if (st.record) {
         st.pendingTitle = title;
         st.pendingTitleGeneration = ++st.nextGeneration;
-        retainDocument(db, id, st);
+        syncDraft(id, st);
         scheduleSave(id, db);
     }
 }
@@ -415,9 +468,22 @@ export function setDocumentContent(id: string, content: TipTapDocument | null, d
     if (st.record) {
         st.pendingContent = content;
         st.pendingContentGeneration = ++st.nextGeneration;
-        retainDocument(db, id, st);
+        syncDraft(id, st);
         scheduleSave(id, db);
     }
+}
+
+export function discardDocumentDraft(id: string, owner: string | undefined, db: Or3DB) {
+    const st = ensure(id, db);
+    if (owner) return setDocumentEditorConflict(id, owner, undefined, db);
+    if (st.flushPromise) return;
+    st.debouncedSave?.cancel();
+    pendingSaves.delete(st);
+    st.pendingTitle = undefined;
+    st.pendingContent = undefined;
+    st.pendingTitleGeneration = st.pendingContentGeneration = undefined;
+    st.nextGeneration++;
+    syncDraft(id, st);
 }
 
 /** Retain a competing pane's draft without replacing the shared pending save. */
@@ -425,12 +491,9 @@ export function setDocumentEditorConflict(id: string, key: string, draft: Editor
     const st = ensure(id, db);
     if (draft) {
         (st.editorConflicts ??= new Map()).set(key, draft);
-        retainDocument(db, id, st);
-    } else {
-        st.editorConflicts?.delete(key);
-        if (!st.flushPromise && st.pendingTitle === undefined && st.pendingContent === undefined) {
-            forgetRetainedDocument(db, id, st);
-        }
+        syncDraft(id, st);
+    } else if (st.editorConflicts?.delete(key)) {
+        syncDraft(id, st);
     }
 }
 
@@ -587,7 +650,7 @@ export async function releaseDocument(
     st.pendingContent = undefined;
     st.pendingTitleGeneration = undefined;
     st.pendingContentGeneration = undefined;
-    forgetRetainedDocument(db, id, st);
+    syncDraft(id, st);
     if (deleteEntry) {
         documentsMap.delete(id);
     }
@@ -614,6 +677,7 @@ if (import.meta.hot) {
                 st.debouncedSave.cancel();
             }
         }
+        globalThis.window?.removeEventListener('beforeunload', guardDrafts);
         pendingSaves.clear();
     });
 }

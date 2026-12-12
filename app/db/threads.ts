@@ -328,20 +328,20 @@ export async function softDeleteThread(id: string): Promise<void> {
     const db = getDb();
     const existing = await db.threads.get(id);
     if (!existing || existing.deleted) return;
+    const snapshot = JSON.stringify(existing);
     await hooks.doAction('db.threads.delete:action:soft:before', { entity: existing, id, tableName: 'threads' });
     const deleted = await db.transaction(
         'rw',
         getWriteTxTableNames(db, 'threads', { include: ['kv', 'chat_request_recoveries'], includeTombstones: true }),
         async () => {
-        const t = await dbRequired(() => db.threads.get(id), {
+        const current = await dbRequired(() => db.threads.get(id), {
             op: 'read',
             entity: 'threads',
             action: 'get',
         });
-        if (!t) return;
-        if (t.deleted) return;
-        const current = await db.threads.get(id);
         if (!current || current.deleted) return;
+        if (JSON.stringify(current) !== snapshot)
+            throw new Error('Conversation changed. Review the latest version before deleting.');
         const rootId = await resolveSidebarFamilyId(db, current);
         await db.threads.put({
             ...current,
@@ -352,7 +352,7 @@ export async function softDeleteThread(id: string): Promise<void> {
         });
         await db.chat_request_recoveries.delete(id);
         await pruneRetiredFamilyPreference(db, rootId);
-        return t;
+        return current;
         }
     );
     if (deleted) await hooks.doAction('db.threads.delete:action:soft:after', {
@@ -387,6 +387,13 @@ export async function hardDeleteThread(id: string): Promise<void> {
     const source = await db.threads.get(id);
     if (!source) return;
     if (await db.threads.where('parent_thread_id').equals(id).first()) throw new ThreadHasDescendantsError(id);
+    const snapshot = JSON.stringify(source);
+    // Canonical background projections can change content without advancing the
+    // local clock. Compare in index order and retain just one copy of the rows.
+    const before: string[] = [];
+    await db.messages.where('thread_id').equals(id).each(row => {
+        before.push(JSON.stringify(row));
+    });
     await hooks.doAction('db.threads.delete:action:hard:before', { entity: source, id, tableName: 'threads' });
     const deleted = await db.transaction(
         'rw',
@@ -401,7 +408,14 @@ export async function hardDeleteThread(id: string): Promise<void> {
             action: 'get',
         });
         if (!existing) return;
-        if (!await db.threads.get(id)) return;
+        if (JSON.stringify(existing) !== snapshot)
+            throw new Error('Conversation changed. Review the latest version before deleting.');
+        const comparison = { index: 0, changed: false };
+        await db.messages.where('thread_id').equals(id).each(row => {
+            if (before[comparison.index++] !== JSON.stringify(row)) comparison.changed = true;
+        });
+        if (comparison.changed || comparison.index !== before.length)
+            throw new Error('Conversation changed. Review the latest messages before deleting.');
         const rootId = await resolveSidebarFamilyId(db, existing);
         // Include soft-deleted children: their retained links still depend on
         // this parent. The same transaction prevents a concurrent local fork.

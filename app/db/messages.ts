@@ -241,6 +241,24 @@ function jsonEqual(left: unknown, right: unknown): boolean {
     }
 }
 
+export type MessageEditBaseline = Pick<Message, 'clock' | 'updated_at' | 'thread_id'> & {
+    content: unknown;
+    editId: unknown;
+};
+
+export function messageEditBaseline(row: Message): MessageEditBaseline {
+    const { content, text, edit_id } = dataRecord(row.data);
+    return { clock: row.clock, updated_at: row.updated_at, thread_id: row.thread_id,
+        content: content ?? text, editId: edit_id };
+}
+
+export class StaleMessageEditError extends Error {
+    readonly code = 'ERR_STALE_MESSAGE_EDIT';
+    constructor(readonly latest: MessageEditBaseline) {
+        super('This message changed elsewhere. Review the latest version before saving.');
+    }
+}
+
 /**
  * Purpose:
  * Atomically merge a partial patch against the current row inside a single
@@ -271,7 +289,7 @@ export async function patchMessageInDb(
     fallback?: Message | null,
     ifCurrent?: (message: Message | undefined) => boolean,
     entryPatch?: { field: string; key: string; value: unknown | null },
-    commitGuard?: { tables: string[]; assertCurrent: () => void | Promise<void> },
+    commitGuard?: { tables: string[]; assertCurrent: () => void | Promise<void>; edit?: MessageEditBaseline },
 ): Promise<Message | undefined> {
     const hooks = useHooks();
     // Preparation hooks run outside the write transaction (see upsertMessageInDb:
@@ -382,6 +400,17 @@ export async function patchMessageInDb(
                 entity: 'messages',
                 action: 'get',
             });
+            const expected = commitGuard?.edit;
+            if (expected && stored && !stored.deleted) {
+                const latest = messageEditBaseline(stored);
+                // Plugin metadata may advance the clock during preparation without editing the text.
+                const metadataOnly = expected.clock === baseOutside.clock &&
+                    !jsonEqual(baseOutside.data, stored.data);
+                if (expected.thread_id !== latest.thread_id || expected.updated_at !== latest.updated_at ||
+                    (expected.clock !== latest.clock && !metadataOnly) ||
+                    !jsonEqual(expected.content, latest.content) || expected.editId !== latest.editId)
+                    throw new StaleMessageEditError(latest);
+            }
             if (ifCurrent && !ifCurrent(stored)) {
                 if (entryPatch) throw new Error('stale-context');
                 return undefined;
@@ -531,12 +560,15 @@ async function deleteMessage(id: string, kind: 'soft' | 'hard'): Promise<void> {
     const db = getDb();
     const source = await db.messages.get(id);
     if (!source || (kind === 'soft' && source.deleted)) return;
+    const snapshot = JSON.stringify(source);
     await hooks.doAction(`db.messages.delete:action:${kind}:before`, {
         entity: toMessageEntity(source), id, tableName: 'messages',
     });
     const deleted = await db.transaction('rw', getWriteTxTableNames(db, 'messages', { includeTombstones: true }), async () => {
         const current = await db.messages.get(id);
-        if (!current || (kind === 'soft' && current.deleted)) return;
+        if (!current) return;
+        if (JSON.stringify(current) !== snapshot)
+            throw new Error('Message changed. Review the latest version before deleting.');
         if (kind === 'soft') {
             await db.messages.put({
                 ...current, deleted: true, updated_at: nowSec(), clock: nextClock(current.clock), hlc: generateHLC(),

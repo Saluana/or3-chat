@@ -1,7 +1,10 @@
-import { computed, ref } from 'vue';
-import { getWorkspaceDb, type Or3DB } from '~/db/client';
-import { getHookBridge } from '~/core/sync/hook-bridge';
+import { computed, onScopeDispose, ref, type Ref } from 'vue';
+import type { SessionPayload } from '~/composables/auth/useSessionContext';
+import { canUseOfflineWorkspaceDb } from '~/composables/auth/offline-workspace';
+import { getActiveWorkspaceId, getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb, type Or3DB } from '~/db/client';
+import { getHookBridge, getLocalOnlyKvNames } from '~/core/sync/hook-bridge';
 import { invalidateFirstBindEligibility } from '~/core/sync/history-incarnation';
+import { isLocalOnlyKvChange } from '~~/shared/sync/local-only-kv';
 
 export type LegacyStats = {
     threads: number;
@@ -19,7 +22,8 @@ export type LegacyStats = {
  */
 export async function copyLegacyWorkspaceData(
     baseDb: Or3DB,
-    targetDb: Or3DB
+    targetDb: Or3DB,
+    assertCurrent: () => void = () => {},
 ): Promise<LegacyStats> {
     const [
         projects,
@@ -41,6 +45,14 @@ export async function copyLegacyWorkspaceData(
         baseDb.posts.toArray(),
     ]);
 
+    assertCurrent();
+    // The unscoped database also holds device secrets and settings for other
+    // workspaces. Keep them out of both the destination and its sync queue.
+    const localOnly = getLocalOnlyKvNames();
+    const workspaceKv = kv.filter(row =>
+        !isLocalOnlyKvChange('kv', row.id, row, localOnly) &&
+        !row.name.startsWith('workspace.logout.policy.') &&
+        !row.id.startsWith('kv:workspace.logout.policy.'));
     const targetTables = [
         targetDb.projects,
         targetDb.threads,
@@ -61,11 +73,12 @@ export async function copyLegacyWorkspaceData(
         'rw',
         [...targetTables, targetDb.pending_ops, targetDb.tombstones, targetDb.sync_state],
         async () => {
+            assertCurrent();
             await invalidateFirstBindEligibility(targetDb);
             if (projects.length) await targetDb.projects.bulkPut(projects);
             if (threads.length) await targetDb.threads.bulkPut(threads);
             if (messages.length) await targetDb.messages.bulkPut(messages);
-            if (kv.length) await targetDb.kv.bulkPut(kv);
+            if (workspaceKv.length) await targetDb.kv.bulkPut(workspaceKv);
             if (attachments.length) {
                 await targetDb.attachments.bulkPut(attachments);
             }
@@ -74,6 +87,8 @@ export async function copyLegacyWorkspaceData(
                 await targetDb.file_blobs.bulkPut(fileBlobs);
             }
             if (posts.length) await targetDb.posts.bulkPut(posts);
+            // Throwing inside the transaction rolls back rows and outbox together.
+            assertCurrent();
         }
     );
 
@@ -84,7 +99,23 @@ export async function copyLegacyWorkspaceData(
     };
 }
 
-export function useWorkspaceLegacyImport(baseDb: Or3DB) {
+export function useWorkspaceLegacyImport(baseDb: Or3DB, sessionData: Readonly<Ref<SessionPayload | null>>) {
+    const generation = ref(getWorkspaceGeneration());
+    const unsubscribe = subscribeActiveWorkspaceDb(event => { generation.value = event.generation; });
+    let disposed = false;
+    onScopeDispose(() => { disposed = true; unsubscribe(); });
+
+    const destination = computed(() => {
+        const payload = sessionData.value;
+        const session = payload?.session;
+        const workspace = session?.workspace;
+        const accountId = session?.user?.id;
+        if (!payload?.appAccessAllowed || !session?.authenticated || !accountId || !workspace?.id ||
+            (session.role !== 'owner' && session.role !== 'editor') ||
+            generation.value !== getWorkspaceGeneration() || workspace.id !== getActiveWorkspaceId()) return null;
+        return { ...workspace, accountId, generation: generation.value, db: getDb(), role: session.role,
+            authorizationRevision: session.authorizationRevision };
+    });
     const legacyStats = ref<LegacyStats>({
         threads: 0,
         messages: 0,
@@ -111,19 +142,26 @@ export function useWorkspaceLegacyImport(baseDb: Or3DB) {
     }
 
     async function importLocalData(
-        activeWorkspaceId: string,
-        options: {
-            onImported?: () => Promise<void> | void;
-        } = {}
+        target: NonNullable<typeof destination.value>,
+        accountCurrent: () => boolean = () => true,
     ) {
-        const targetDb = getWorkspaceDb(activeWorkspaceId);
-        await copyLegacyWorkspaceData(baseDb, targetDb);
-
-        await loadLegacyStats();
-        await options.onImported?.();
+        const assertCurrent = () => {
+            const current = destination.value;
+            const expiresAt = sessionData.value?.session?.expiresAt;
+            if (disposed || !accountCurrent() || !current || current.accountId !== target.accountId || current.id !== target.id ||
+                current.role !== target.role || current.authorizationRevision !== target.authorizationRevision ||
+                getWorkspaceGeneration() !== target.generation || getDb() !== target.db ||
+                getActiveWorkspaceId() !== target.id || !canUseOfflineWorkspaceDb(target.id, target.accountId) ||
+                (expiresAt && Date.parse(expiresAt) <= Date.now())) {
+                throw new Error('Workspace access changed. Check your active workspace and try again.');
+            }
+        };
+        assertCurrent();
+        await copyLegacyWorkspaceData(baseDb, target.db, assertCurrent);
     }
 
     return {
+        destination,
         legacyStats,
         legacyHasData,
         loadLegacyStats,

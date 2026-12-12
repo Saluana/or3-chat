@@ -1,37 +1,12 @@
-/**
- * Unified workspace management composable
- * 
- * This composable consolidates workspace state management to prevent
- * race conditions between multiple plugins trying to set the active workspace.
- * 
- * Key responsibilities:
- * - Single source of truth for active workspace ID
- * - Coordinates workspace changes between DB and sync engine
- * - Prevents duplicate workspace switches
- * 
- * NOTE: This composable uses a module-level flag to prevent concurrent changes.
- * It's designed to be called once per application lifecycle in plugin initialization.
- * Multiple instances will share the same flag, which is intentional for coordination.
- * 
- * Known limitation: In JavaScript's single-threaded event loop, rapid session updates
- * could theoretically trigger the watch callback before the finally block executes.
- * In practice, this is acceptable because workspace changes are relatively infrequent
- * and the watch mechanism processes them synchronously.
- */
-import { computed, watch } from 'vue';
-import { setActiveWorkspaceDb } from '~/db/client';
+import { computed, onScopeDispose, ref, watch } from 'vue';
+import { getWorkspaceGeneration, getDb, setActiveWorkspaceDb } from '~/db/client';
 import { getHookBridge } from '~/core/sync/hook-bridge';
 import { useLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
 import { shouldClearWorkspaceForNullSession } from './shouldClearWorkspaceForNullSession';
 
-let workspaceChangeToken = 0;
-
+/** Reading the local workspace (including offline access) never switches databases. */
 export function useWorkspaceManager() {
     const sessionData = useLocalWorkspaceSession();
-    
-    /**
-     * Compute active workspace ID from session data
-     */
     const activeWorkspaceId = computed(() => {
         const session = sessionData.value?.session;
         if (!session?.authenticated || sessionData.value?.appAccessAllowed === false) {
@@ -40,51 +15,98 @@ export function useWorkspaceManager() {
         return session.workspace?.id ?? null;
     });
 
-    /**
-     * Watch for workspace changes and update active DB
-     * This is the SINGLE place where setActiveWorkspaceDb() should be called
-     * based on session changes.
-     */
-    watch(
-        activeWorkspaceId,
-        async (newId, oldId) => {
-            // Skip if no actual change
-            if (newId === oldId) return;
-
-            const token = ++workspaceChangeToken;
-
+    /** Installed by DB bootstrap, or by direct sync when SSR auth is disabled. */
+    function bindWorkspaceDb() {
+        return watch(activeWorkspaceId, async (newId, oldId, onCleanup) => {
             if (newId) {
-                // Capture local startup/offline writes before async sync setup.
+                // Capture startup and offline writes before async transport setup.
                 getHookBridge(setActiveWorkspaceDb(newId)).start();
                 return;
             }
 
-            const session = sessionData.value?.session;
-            if (sessionData.value && (!session?.authenticated || sessionData.value.appAccessAllowed === false)) {
-                if (token !== workspaceChangeToken) return;
-                setActiveWorkspaceDb(null);
-                return;
+            const payload = sessionData.value;
+            if (payload?.session?.authenticated && payload.appAccessAllowed !== false) {
+                // An unsettled provider can briefly omit the workspace. Neither
+                // a newer selection nor plugin disposal may be undone by a late check.
+                let cancelled = false;
+                onCleanup(() => { cancelled = true; });
+                const confirmed = await shouldClearWorkspaceForNullSession(oldId ?? null);
+                if (cancelled || !confirmed || activeWorkspaceId.value !== null) return;
             }
-
-            const shouldClear = !sessionData.value || await shouldClearWorkspaceForNullSession(oldId ?? null);
-            if (token !== workspaceChangeToken) return;
-
-            if (!shouldClear) {
-                if (import.meta.dev) {
-                    console.debug(
-                        '[workspace-manager] Ignoring transient null workspace while auth status is unsettled',
-                        { oldWorkspaceId: oldId ?? null }
-                    );
-                }
-                return;
-            }
-
             setActiveWorkspaceDb(null);
-        },
-        { immediate: true }
-    );
+        }, { immediate: true });
+    }
 
-    return {
-        activeWorkspaceId,
+    return { activeWorkspaceId, bindWorkspaceDb };
+}
+
+const draftCaptures = new Set<() => void>();
+
+export function registerWorkspaceDraftCapture(capture: () => void) {
+    draftCaptures.add(capture);
+    onScopeDispose(() => draftCaptures.delete(capture));
+}
+
+export const documentSaveWarning = 'Resolve any document conflicts and retry saving your edits before leaving.';
+
+export async function saveBeforeLeavingDocument(id: string) {
+    const db = getDb();
+    const generation = getWorkspaceGeneration();
+    const { captureDocumentEditor, ensureDocumentEditorLocalDurability } = await import('~/composables/documents/useDocumentEditorSessions');
+    const { flush, useAllDocumentsState } = await import('~/composables/documents/useDocumentsStore');
+    const assertCurrent = () => {
+        if (generation !== getWorkspaceGeneration() || db !== getDb()) throw new Error(documentSaveWarning);
     };
+    assertCurrent();
+    await captureDocumentEditor(id);
+    assertCurrent();
+    await ensureDocumentEditorLocalDurability(id);
+    await flush(id, db);
+    assertCurrent();
+    const state = useAllDocumentsState().get(id);
+    // Failed writes retain staged edits. A failed read or a discarded draft
+    // can also leave status 'error' without anything left to save.
+    if (state?.editorConflicts?.size || state?.pendingTitle !== undefined || state?.pendingContent !== undefined) {
+        throw new Error(documentSaveWarning);
+    }
+}
+
+export async function workspaceSwitchWarning(): Promise<string | undefined> {
+    const generation = getWorkspaceGeneration();
+    try {
+        const { useAllDocumentsState } = await import('~/composables/documents/useDocumentsStore');
+        await Promise.all([...useAllDocumentsState().keys()].map(saveBeforeLeavingDocument));
+    } catch {
+        return documentSaveWarning;
+    }
+    const draftWarning = 'Wait for attachments to finish or remove failed attachments, then retry saving your chat drafts.';
+    try {
+        const { useWorkspaceTabDrafts } = await import('~/composables/core/useWorkspaceTabDrafts');
+        for (const capture of draftCaptures) capture();
+        const drafts = useWorkspaceTabDrafts();
+        await drafts.flush();
+        if (drafts.saveFailed.value || drafts.needsUnloadConfirmation()) return draftWarning;
+    } catch {
+        return draftWarning;
+    }
+    if (generation !== getWorkspaceGeneration()) return 'The workspace changed. Review your selection and try again.';
+}
+
+export function useWorkspaceTabTransition() {
+    const transitioning = ref(false);
+    let revision = 0;
+    async function run(switchScope: () => Promise<boolean>, restored: () => void, failed: () => void) {
+        const token = ++revision;
+        transitioning.value = true;
+        let switched = false;
+        try {
+            switched = await switchScope();
+        } catch (error) {
+            console.error('[workspace-tabs] Scope switch failed', error);
+        } finally {
+            if (token === revision) transitioning.value = false;
+        }
+        if (token === revision) (switched ? restored : failed)();
+    }
+    return { transitioning, run };
 }

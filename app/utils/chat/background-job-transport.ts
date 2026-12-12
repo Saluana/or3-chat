@@ -202,6 +202,10 @@ export type BackgroundJobStreamEvent = {
     stateDeltas?: 1;
 };
 
+function isJobStatus(value: unknown): value is BackgroundJobStatus['status'] {
+    return value === 'streaming' || value === 'complete' || value === 'error' || value === 'aborted';
+}
+
 function normalizeBackgroundJobUsage(status: BackgroundJobStatus): BackgroundJobStatus {
     const { usage: candidate, ...rest } = status;
     const usage = readRequestUsage(candidate);
@@ -577,10 +581,10 @@ export async function recoverBackgroundJob(
     if (!result || typeof result.jobId !== 'string' || !result.jobId ||
         typeof result.threadId !== 'string' || typeof result.messageId !== 'string' ||
         result.historyVersion !== 1 ||
-        !['streaming', 'complete', 'error', 'aborted'].includes(String(result.status))) {
+        !isJobStatus(result.status)) {
         throw new Error('Malformed admission recovery response');
     }
-    return { jobId: result.jobId, status: result.status as BackgroundJobStatus['status'],
+    return { jobId: result.jobId, status: result.status,
         threadId: result.threadId, messageId: result.messageId, historyVersion: 1 };
 }
 
@@ -684,7 +688,7 @@ export async function pollJobStatus(
     if (
         !decoded ||
         typeof decoded !== 'object' ||
-        typeof (decoded as { status?: unknown }).status !== 'string'
+        !isJobStatus((decoded as { status?: unknown }).status)
     ) {
         throw new BackgroundJobPollError(
             'Malformed job status response',
@@ -881,6 +885,7 @@ export async function abortBackgroundAdmission(
  */
 export function subscribeBackgroundJobStream(params: {
     jobId: string;
+    inactivityTimeoutMs?: number;
     offset?: number;
     attempt?: number;
     onStatus: (status: BackgroundJobStatus) => void;
@@ -907,15 +912,39 @@ export function subscribeBackgroundJobStream(params: {
     const url = `/api/jobs/${params.jobId}/stream${suffix}`;
 
     const es = new EventSource(url);
-    let receivedTerminal = false;
+    let closed = false;
+    let watchdog: ReturnType<typeof setTimeout>;
+    function close() {
+        if (closed) return;
+        closed = true;
+        clearTimeout(watchdog);
+        es.removeEventListener?.('heartbeat', resetWatchdog);
+        es.close();
+    }
+    function fail(error: Error) {
+        if (closed) return;
+        close();
+        params.onError?.(error);
+    }
+    function resetWatchdog() {
+        if (closed) return;
+        clearTimeout(watchdog);
+        watchdog = setTimeout(() => fail(new Error('Background SSE connection stalled')),
+            params.inactivityTimeoutMs ?? 45_000);
+    }
+    es.addEventListener?.('heartbeat', resetWatchdog);
+    resetWatchdog();
     let lastTools: BackgroundJobStatus['tool_calls'];
     let lastWorkflow: BackgroundJobStatus['workflow_state'];
     let lastAttempt: number | undefined;
 
     es.onmessage = (event) => {
+        if (closed) return;
+        resetWatchdog();
         try {
             const parsed = JSON.parse(event.data) as BackgroundJobStreamEvent;
             const raw = parsed.status as BackgroundJobStatus & { tool_calls?: BackgroundJobStatus['tool_calls'] | null; workflow_state?: BackgroundJobStatus['workflow_state'] | null };
+            if (!isJobStatus(raw?.status)) throw new Error('Malformed SSE job status');
             const compact = parsed.stateDeltas === 1 && parsed.event === 'delta' && raw.attempt === lastAttempt && !raw.content_reset;
             const toolCalls = compact && !('tool_calls' in raw) ? lastTools : raw.tool_calls ?? undefined;
             const workflowState = compact && !('workflow_state' in raw) ? lastWorkflow : raw.workflow_state ?? undefined;
@@ -923,31 +952,13 @@ export function subscribeBackgroundJobStream(params: {
             lastTools = toolCalls;
             lastWorkflow = workflowState;
             lastAttempt = status.attempt;
-            if (status.status !== 'streaming') {
-                receivedTerminal = true;
-                es.close();
-            }
+            if (status.status !== 'streaming') close();
             params.onStatus(status);
         } catch (err) {
-            if (params.onError) {
-                params.onError(
-                    err instanceof Error ? err : new Error('Invalid SSE payload')
-                );
-            }
+            fail(err instanceof Error ? err : new Error('Invalid SSE payload'));
         }
     };
 
-    es.onerror = () => {
-        if (!receivedTerminal && params.onError) {
-            params.onError(new Error('Background SSE connection failed'));
-        }
-    };
-
-    return () => {
-        try {
-            es.close();
-        } catch {
-            /* intentionally empty */
-        }
-    };
+    es.onerror = () => fail(new Error('Background SSE connection failed'));
+    return close;
 }

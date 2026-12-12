@@ -15,8 +15,9 @@ Pressing the shortcut while the palette is already open reselects the query
 instead of stacking a second overlay. Closing the palette restores focus to
 wherever you were before.
 
-The sidebar search field is unchanged: it still filters the sidebar list only.
-The palette is the global search.
+The sidebar filters titles by any part of the text, ignoring case. On Home, a
+project can also match the title of a chat or document linked to it. Use the
+command palette to search across the workspace, including saved file excerpts.
 
 ## Searching
 

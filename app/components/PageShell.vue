@@ -552,6 +552,7 @@ import {
     clearPanePendingPromptAfter,
     getPanePendingPrompt,
 } from '~/composables/core/usePanePrompt';
+import { documentSaveWarning, registerWorkspaceDraftCapture, saveBeforeLeavingDocument, useWorkspaceTabTransition } from '~/composables/workspace/useWorkspaceManager';
 import { useWorkspaceTabDrafts } from '~/composables/core/useWorkspaceTabDrafts';
 import { usePaneDocuments } from '~/composables/documents/usePaneDocuments';
 import { useHeaderActions, type HeaderActionEntry } from '#imports';
@@ -1015,7 +1016,10 @@ async function waitForLinkedRecord(kind: 'doc' | 'chat', id: string) {
 }
 
 let activeWorkspaceTabsScope = '';
-const workspaceTabsTransitioning = ref(false);
+const { transitioning: workspaceTabsTransitioning, run: runTabTransition } = useWorkspaceTabTransition();
+registerWorkspaceDraftCapture(() => {
+    for (const pane of panes.value) getPaneComponentRef(pane.id)?.captureDraft?.();
+});
 const disposeWorkspaceScopeSubscription = process.client
     ? subscribeActiveWorkspaceDb(({ newWorkspaceId, generation }) => {
           settledChatViewTabs.clear();
@@ -1038,26 +1042,21 @@ function requestWorkspaceTabsScope(
     const scope = `${workspaceId ?? 'local'}\0${profileId}`;
     if (scope === activeWorkspaceTabsScope) return;
     activeWorkspaceTabsScope = scope;
-    workspaceTabsTransitioning.value = true;
-    void workspaceTabs
-        .switchScope(workspaceId, profileId)
-        .then((switched) => {
-            if (!switched || scope !== activeWorkspaceTabsScope) return;
-            workspaceTabsTransitioning.value = false;
+    void runTabTransition(
+        () => workspaceTabs.switchScope(workspaceId, profileId),
+        () => {
             hasSyncedInitial.value = true;
             updateUrl(true);
-        })
-        .catch((error) => {
-            if (scope === activeWorkspaceTabsScope) {
-                activeWorkspaceTabsScope = '';
-            }
-            console.error('[workspace-tabs] Scope switch failed', error);
+        },
+        () => {
+            activeWorkspaceTabsScope = '';
             toast.add({
                 title: 'Workspace tabs could not be restored',
-                description: 'Reload the workspace before continuing.',
+                description: 'Reload the workspace to try again.',
                 color: 'warning',
             });
-        });
+        }
+    );
 }
 
 watch(
@@ -1073,11 +1072,10 @@ watch(
         requestWorkspaceTabsScope(workspaceId, profileId);
     }
 );
-const workspaceTabMetadata = useWorkspaceTabMetadata();
-watch(() => [...workspaceTabMetadata.metadata], () => {
-    for (const tab of workspaceTabs.tabs.value) {
-        workspaceTabs.updateCachedTitle(tab.id, workspaceTabMetadata.titleFor(tab).title);
-    }
+const workspaceTabMetadata = useWorkspaceTabMetadata({
+    tabs: () => workspaceTabsEnabled.value && !workspaceTabsTransitioning.value
+        ? workspaceTabs.tabs.value : [],
+    updateCachedTitle: workspaceTabs.updateCachedTitle,
 });
 const workspaceTabIcons = computed(
     () =>
@@ -1096,42 +1094,6 @@ const workspaceTabImages = computed(
                 metadata.image,
             ])
         )
-);
-
-async function refreshWorkspaceTabMetadata(): Promise<void> {
-    if (!workspaceTabsEnabled.value) return;
-    try {
-        await workspaceTabMetadata.refresh(workspaceTabs.tabs.value);
-        for (const tab of workspaceTabs.tabs.value) {
-            workspaceTabs.updateCachedTitle(
-                tab.id,
-                workspaceTabMetadata.titleFor(tab).title
-            );
-        }
-    } catch (error) {
-        console.warn('[workspace-tabs] Failed to refresh tab titles', error);
-    }
-}
-
-watch(
-    () => workspaceTabs.tabs.value.map((tab) => `${tab.id}:${tab.cachedTitle}`),
-    () => void refreshWorkspaceTabMetadata(),
-    { immediate: true }
-);
-useHookEffect('db.threads.create:action:after', () =>
-    void refreshWorkspaceTabMetadata()
-);
-useHookEffect('db.threads.upsert:action:after', () =>
-    void refreshWorkspaceTabMetadata()
-);
-useHookEffect('db.threads.delete:action:soft:after', () =>
-    void refreshWorkspaceTabMetadata()
-);
-useHookEffect('db.threads.delete:action:hard:after', () =>
-    void refreshWorkspaceTabMetadata()
-);
-useHookEffect('db.documents.update:action:after', () =>
-    void refreshWorkspaceTabMetadata()
 );
 
 const themePlugin = useNuxtApp().$theme as ThemePlugin | undefined;
@@ -2180,8 +2142,17 @@ async function onRouteTarget() {
             else await setPaneThread(activePaneIndex.value, '');
         } else if (documentsEnabled.value && pane) {
             if (pane.mode === 'doc' && pane.documentId) {
-                await captureDocumentEditor(pane.documentId);
-                await flushDocument(pane.documentId);
+                const id = pane.documentId;
+                const binding = deepLinkScopeKey.value;
+                try {
+                    await saveBeforeLeavingDocument(id);
+                } catch {
+                    if (route.path === '/docs' && binding === deepLinkScopeKey.value) {
+                        toast.add({ title: 'Document still open', description: documentSaveWarning, color: 'warning' });
+                    }
+                    return;
+                }
+                if (pane.documentId !== id || binding !== deepLinkScopeKey.value) return;
             }
             if (route.path !== '/docs' || panes.value[activePaneIndex.value] !== pane) return;
             pane.mode = 'doc';

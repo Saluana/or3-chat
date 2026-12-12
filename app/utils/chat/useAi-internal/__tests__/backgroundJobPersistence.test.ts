@@ -231,6 +231,33 @@ describe('background projection ownership across tabs', () => {
         expect(await db.messages.get('assistant')).toEqual(stored);
     });
 
+    it.each([true, false])('checkpoints throttled output without advancing canonical history (missing=%s)', async interrupt => {
+        await db.messages.put({ id: 'assistant', thread_id: 'thread', role: 'assistant', index: 1,
+            created_at: 1, updated_at: 1, clock: 7, pending: true, deleted: false,
+            data: { content: 'part', reasoning_text: 'why', generation_id: 'generation',
+                background_job_id: 'job', background_job_status: 'streaming' } });
+        const tracker = { ...trackerFor(db), canonicalHistory: true, lastContent: 'partial', lastReasoning: 'why now' };
+        const tools = [{ name: 'search', status: 'complete' as const, result: 'found' }];
+        await persistBackgroundTrackingInterruption(tracker, { interrupt, tools, message: 'Sign in again' });
+        expect(await db.messages.get('assistant')).toMatchObject({
+            clock: 7, pending: !interrupt, error: interrupt ? 'stream_interrupted' : 'Sign in again',
+            data: { content: 'partial', reasoning_text: 'why now', tool_calls: tools,
+                background_job_status: interrupt ? 'error' : 'streaming' },
+        });
+    });
+
+    it('preserves a shorter server reset when a stale tab pauses tracking', async () => {
+        await db.messages.put({ id: 'assistant', thread_id: 'thread', role: 'assistant', index: 1,
+            created_at: 1, updated_at: 1, clock: 7, pending: true, deleted: false,
+            data: { content: 'new', reasoning_text: 'reset', generation_id: 'generation',
+                background_job_id: 'job', background_job_status: 'streaming' } });
+        const tracker = { ...trackerFor(db), canonicalHistory: true,
+            lastContent: 'old response', lastReasoning: 'old reasoning' };
+        await persistBackgroundTrackingInterruption(tracker, { interrupt: false, message: 'Sign in again' });
+        expect(await db.messages.get('assistant')).toMatchObject({ pending: true,
+            data: { content: 'new', reasoning_text: 'reset' } });
+    });
+
     it('does not interrupt a replacement job committed while the old lost-job patch awaits a hook', async () => {
         const stored = {
             id: 'assistant', thread_id: 'thread', role: 'assistant' as const,
@@ -242,8 +269,8 @@ describe('background projection ownership across tabs', () => {
         beforePatch.mockImplementation((name: string) => name === 'db.messages.upsert:action:before'
             ? new Promise<void>((resolve) => { release = resolve; }) : Promise.resolve());
         const interruption = persistBackgroundTrackingInterruption({
-            originDb: db, messageId: 'assistant', jobId: 'lost-job',
-        } as BackgroundJobTracker, { interrupt: true });
+            ...trackerFor(db), generationId: undefined, jobId: 'lost-job',
+        }, { interrupt: true });
         await vi.waitFor(() => expect(beforePatch).toHaveBeenCalled());
         const replacement = { ...stored, data: { content: 'new answer', background_job_id: 'new-job' }, clock: 2 };
         await db.messages.put(replacement);

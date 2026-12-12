@@ -23,18 +23,9 @@ export function useMessageMarkdown(message: Ref<MessageLike>) {
         message.value.role === 'assistant' ? message.value.text || '' : ''
     );
 
-    let lastProcessedInput = '';
-    let lastProcessedOutput = '';
-    const processedAssistantMarkdown = computed(() => {
-        if (message.value.role !== 'assistant') return '';
-        const markdown = assistantMarkdown.value;
-        if (markdown === lastProcessedInput) {
-            return lastProcessedOutput;
-        }
-        lastProcessedInput = markdown;
-        lastProcessedOutput = processAssistantMarkdown(markdown);
-        return lastProcessedOutput;
-    });
+    const processedAssistantMarkdown = computed(() =>
+        processAssistantMarkdown(assistantMarkdown.value)
+    );
 
     const nuxtApp = useNuxtApp();
     const themePlugin = computed<ThemePlugin>(() => nuxtApp.$theme);

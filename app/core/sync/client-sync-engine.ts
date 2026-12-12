@@ -303,7 +303,10 @@ export async function setupSyncEngine(): Promise<void> {
 
     // Watch for session changes
     const { data: sessionData } = useSessionContext();
-    const { activeWorkspaceId } = useWorkspaceManager();
+    const { activeWorkspaceId, bindWorkspaceDb } = useWorkspaceManager();
+    // SSR bootstrap owns DB selection even when transport is paused. Only a
+    // registered direct provider reaches this point without that bootstrap.
+    const stopDirectBinding = ssrAuthEnabled ? undefined : bindWorkspaceDb();
     const nuxtApp = useNuxtApp();
     const router = useRouter();
     const accessScope = effectScope();
@@ -346,9 +349,6 @@ export async function setupSyncEngine(): Promise<void> {
             return;
         }
 
-        // Manage sync engine based on workspace ID AND authentication status
-        // Note: Workspace DB switching is handled separately by useWorkspaceManager
-        // in 00-workspace-db.client.ts. This function only starts/stops the sync engine.
         if (workspaceId && authenticated && cloudEnabled) {
             void startSyncEngine(workspaceId, principalId, authorizationRevision, snapshotAuthorization).catch((error) => {
                 console.error('[sync-engine] Failed to start sync engine:', error);
@@ -383,7 +383,6 @@ export async function setupSyncEngine(): Promise<void> {
     );
 
     // Expose sync control functions for advanced callers
-    // Expose sync control functions
     nuxtApp.provide('syncEngine', {
         start: startSyncEngine,
         stop: stopSyncEngine,
@@ -408,7 +407,12 @@ export async function setupSyncEngine(): Promise<void> {
         discardQuarantined: async (id: string) => engineState?.outboxManager?.discardQuarantined(id) ?? false,
     });
 
-    const dispose = () => { stopWatch(); accessScope.stop(); void stopSyncEngine(); };
+    const dispose = () => {
+        stopWatch();
+        stopDirectBinding?.();
+        accessScope.stop();
+        void stopSyncEngine();
+    };
     nuxtApp.vueApp.onUnmount(dispose);
 
     // Handle HMR cleanup

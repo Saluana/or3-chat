@@ -1826,7 +1826,9 @@ test('PageShell compaction families retain keyboard expansion and child-only sea
     await page.route('**openrouter.ai/**', (route) => route.abort());
     await page.goto(`${chatPage}?compaction=1&presentation=1&native=1`);
     await settledCompactionSummaryId(page, 60_000);
-    await expect(page.locator('[data-compaction-card]')).toBeVisible();
+    const messages = visibleMessageList(page);
+    const card = messages.locator('[data-compaction-card]');
+    await expect(card).toBeVisible();
     const root = await page.evaluate(() => localStorage.getItem('or3:e2e:compaction-source'));
     const header = page.locator(`[data-thread-family="${root}"][data-family-kind="group-header"]`);
     const members = page.locator(`[data-thread-family="${root}"][data-family-kind="thread-member"]`);
@@ -1865,7 +1867,7 @@ test('PageShell compaction families retain keyboard expansion and child-only sea
     const memory = page.getByRole('region', { name: 'Conversation memory', exact: true });
     const compact = memory.getByRole('button', { name: 'Summarize', exact: true });
     const progress = memory.getByRole('status').filter({ hasText: 'Summarizing…' });
-    const summaryRow = page.locator('[data-msg-id]').filter({ has: page.locator('[data-compaction-card]') });
+    const summaryRow = messages.locator('[data-msg-id]').filter({ has: page.locator('[data-compaction-card]') });
     const originalSummaryId = await settledCompactionSummaryId(page);
     const selectVariant = async (name: string) => {
         await page.getByRole('button', { name: 'Settings', exact: true }).click();
@@ -1909,7 +1911,7 @@ test('PageShell compaction families retain keyboard expansion and child-only sea
     await expect(historyCompact).toBeDisabled();
     await expect(historyCompact).toHaveAttribute('title', /at least two settled/);
     await page.keyboard.press('Escape');
-    await page.locator('[data-compaction-card]').getByRole('button', { name: /^View original/ }).click();
+    await card.getByRole('button', { name: /^View original/ }).click();
     await expect.poll(() => compactionSummaryId(page), { timeout: COMPACTION_NAVIGATION_TIMEOUT }).toBe(originalSummaryId);
     await expect(input).toHaveText('Preserve this unsent native compaction draft.');
     const originalMember = members.filter({ hasText: 'Original' });
@@ -1924,23 +1926,22 @@ test('PageShell compaction families retain keyboard expansion and child-only sea
     await expect(historyCompact).toBeEnabled(); await historyCompact.click();
     const historySummaryId = await settledCompactionSummaryId(page);
     await expect(summaryRow).toHaveCount(1);
-    await expect(page.locator('[data-compaction-card]')).toBeVisible();
+    await expect(card).toBeVisible();
     await page.keyboard.press('Escape');
-    await page.locator('[data-compaction-card]').getByRole('button', { name: /^View original/ }).click();
-    const reverseCompactions = page.locator(`[data-msg-id="${root}-anchor"]`).getByRole('button', { name: 'Compacted · Launch checklist — compacted', exact: true });
+    await card.getByRole('button', { name: /^View original/ }).click();
+    const reverseCompactions = messages.locator(`[data-msg-id="${root}-anchor"]`).getByRole('button', { name: 'Compacted · Launch checklist — compacted', exact: true });
     await expect(reverseCompactions).toHaveCount(2);
     await reverseCompactions.first().click();
     // The link resolves its target before navigating; keep its row mounted.
-    await expect(page.locator(`[data-msg-id="${root}-anchor"]`)).toHaveCount(0);
+    await expect(messages.locator(`[data-msg-id="${root}-anchor"]`)).toHaveCount(0);
     await expect.poll(() => compactionSummaryId(page), { timeout: COMPACTION_NAVIGATION_TIMEOUT }).toBe(historySummaryId);
     const requestsBeforeManualNavigation = await page.evaluate(() => localStorage.getItem('or3:e2e:compaction-requests'));
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await page.getByRole('button', { name: /^Model catalog/ }).click();
     await page.getByRole('dialog', { name: 'Model catalog', exact: true }).locator('[data-model-id="scripted-no-tools"]').getByRole('button', { name: 'Use model', exact: true }).click();
-    const noToolsCard = page.locator('[data-compaction-card]');
-    await noToolsCard.locator('summary').click();
-    await expect(noToolsCard.getByText(/The AI cannot look up earlier messages with the current settings/)).toBeVisible();
-    await noToolsCard.getByRole('button', { name: /^View original/ }).click();
+    await card.locator('summary').click();
+    await expect(card.getByText(/The AI cannot look up earlier messages with the current settings/)).toBeVisible();
+    await card.getByRole('button', { name: /^View original/ }).click();
     await expect(reverseCompactions).toHaveCount(2);
     await expect(input).toHaveText(originalRootDraft);
     expect(await page.evaluate(() => localStorage.getItem('or3:e2e:compaction-requests'))).toBe(requestsBeforeManualNavigation);

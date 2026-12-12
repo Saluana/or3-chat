@@ -69,6 +69,8 @@ User webhooks expose curated workspace-level events:
 | `document.deleted` | A document is soft-deleted. |
 | `notification.created` | The webhook owner receives a personal notification in this workspace. |
 
+SQLite and Convex emit the listed sync events for applied changes, including edits and soft deletes. Replaying an operation or losing a write conflict produces no new event. Chat admission emits creation hooks only for new rows. A delivery can still be retried, so receivers should deduplicate deliveries.
+
 ---
 
 ## Admin Event Catalog

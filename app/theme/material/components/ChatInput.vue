@@ -1,111 +1,14 @@
 <template>
     <div class="m3-chat-shell">
-        <ChatInputDropper
-            class="m3-chat-dropper"
-            v-bind="attrs"
-            :loading="props.loading"
-            :container-width="1"
-            :thread-id="props.threadId"
-            :streaming="props.streaming"
-            :pane-id="props.paneId"
-            @send="forwardSend"
-            @prompt-change="forwardPromptChange"
-            @image-add="forwardImageAdd"
-            @image-remove="forwardImageRemove"
-            @model-change="forwardModelChange"
-            @settings-change="forwardSettingsChange"
-            @trigger-file-input="emit('trigger-file-input')"
-            @pending-prompt-selected="forwardPendingPromptSelected"
-            @stop-stream="emit('stop-stream')"
-            @resize="forwardResize"
-        />
+        <!-- Forward the complete composer contract, including future events. -->
+        <ChatInputDropper class="m3-chat-dropper" v-bind="$attrs" :container-width="1" />
     </div>
 </template>
 
 <script setup lang="ts">
-import { useAttrs } from 'vue';
 import ChatInputDropper from '~/components/chat/ChatInputDropper.vue';
-import type {
-    ImageSettings,
-    LargeTextBlock,
-    UploadedImage,
-} from '~/components/chat/chat-input/types';
-import type { RegisterSendResult } from '~/utils/chat/types';
-import type { OpenRouterModelVariant } from '~~/shared/openrouter/model-variants';
 
 defineOptions({ inheritAttrs: false });
-
-type ChatInputSendPayload = {
-    text: string;
-    images: UploadedImage[];
-    attachments: UploadedImage[];
-    largeTexts: LargeTextBlock[];
-    model: string;
-    settings: ImageSettings;
-    modelVariant: OpenRouterModelVariant;
-    thinkingEnabled: boolean;
-    reasoningEffort: string | null;
-    registerResult: RegisterSendResult;
-};
-
-type ResizePayload = {
-    height: number;
-};
-
-const props = defineProps<{
-    loading?: boolean;
-    containerWidth?: number;
-    threadId?: string;
-    streaming?: boolean;
-    paneId?: string;
-}>();
-
-const emit = defineEmits<{
-    (e: 'send', payload: ChatInputSendPayload): void;
-    (e: 'prompt-change', value: string): void;
-    (e: 'image-add', image: UploadedImage): void;
-    (e: 'image-remove', index: number): void;
-    (e: 'model-change', model: string): void;
-    (e: 'settings-change', settings: ImageSettings): void;
-    (e: 'trigger-file-input'): void;
-    (e: 'pending-prompt-selected', promptId: string | null): void;
-    (e: 'stop-stream'): void;
-    (e: 'resize', payload: ResizePayload): void;
-}>();
-
-const attrs = useAttrs();
-
-function forwardSend(payload: ChatInputSendPayload) {
-    emit('send', payload);
-}
-
-function forwardPromptChange(value: string) {
-    emit('prompt-change', value);
-}
-
-function forwardImageAdd(image: UploadedImage) {
-    emit('image-add', image);
-}
-
-function forwardImageRemove(index: number) {
-    emit('image-remove', index);
-}
-
-function forwardModelChange(model: string) {
-    emit('model-change', model);
-}
-
-function forwardSettingsChange(settings: ImageSettings) {
-    emit('settings-change', settings);
-}
-
-function forwardPendingPromptSelected(promptId: string | null) {
-    emit('pending-prompt-selected', promptId);
-}
-
-function forwardResize(payload: ResizePayload) {
-    emit('resize', payload);
-}
 </script>
 
 <style scoped>

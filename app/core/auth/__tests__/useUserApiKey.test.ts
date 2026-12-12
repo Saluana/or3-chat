@@ -219,7 +219,7 @@ describe('personal key lifecycle', () => {
         store.set('key', 'synthetic-previous-account-secret');
         const session = ref({ session: { authenticated: true, user: { id: 'synthetic-account-a' } } });
         vi.doMock('~/composables/auth/useSessionContext', () => ({ useSessionContext: () => ({ data: session, refresh: vi.fn().mockResolvedValue(undefined) }) }));
-        vi.doMock('~/composables/workspace/useWorkspaceManager', () => ({ useWorkspaceManager: () => ({ activeWorkspaceId: ref(null) }) }));
+        vi.doMock('~/composables/workspace/useWorkspaceManager', () => ({ useWorkspaceManager: () => ({ activeWorkspaceId: ref(null), bindWorkspaceDb: () => vi.fn() }) }));
         vi.stubGlobal('defineNuxtPlugin', (callback: () => unknown) => callback());
         vi.stubGlobal('useRuntimeConfig', () => ({ public: { ssrAuthEnabled: true } }));
         let dispose: (() => void) | undefined;
@@ -245,7 +245,7 @@ describe('personal key lifecycle', () => {
         const session = ref({ session: { authenticated: true, user: { id: 'synthetic-account-a' } } });
         vi.doMock('~/composables/auth/confirmClientSignedOut', () => ({ confirmClientSignedOut: () => confirmation.promise }));
         vi.doMock('~/composables/auth/useSessionContext', () => ({ useSessionContext: () => ({ data: session, refresh: vi.fn().mockResolvedValue(undefined) }) }));
-        vi.doMock('~/composables/workspace/useWorkspaceManager', () => ({ useWorkspaceManager: () => ({ activeWorkspaceId: ref(null) }) }));
+        vi.doMock('~/composables/workspace/useWorkspaceManager', () => ({ useWorkspaceManager: () => ({ activeWorkspaceId: ref(null), bindWorkspaceDb: () => vi.fn() }) }));
         vi.stubGlobal('defineNuxtPlugin', (callback: () => unknown) => callback());
         vi.stubGlobal('useRuntimeConfig', () => ({ public: { ssrAuthEnabled: true } }));
         let dispose: (() => void) | undefined;

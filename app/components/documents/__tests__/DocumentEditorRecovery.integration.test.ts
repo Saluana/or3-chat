@@ -150,3 +150,21 @@ it('recovers a stale buffer into a separate copy, preserves the remote save and 
     await getActiveDocumentEditorSession(id, 'audit-tab')!.ensureLocalDurability();
     expect((await db.posts.get(id))?.content).toContain('Remote committed version continued editing');
 });
+
+it('discards a failed draft only after confirmation and reloads the current saved row', async () => {
+    await mountEditor();
+    editor.commands.setContent(content('Failed draft'), { emitUpdate: true });
+    const session = getActiveDocumentEditorSession(id, 'audit-tab')!;
+    session.captureContent();
+    await db.posts.update(id, { title: 'Remote winner', clock: 10 });
+    await expect(session.ensureLocalDurability()).rejects.toThrow();
+    await nextTick();
+    const discard = wrapper.findAll('button').find(button => button.text() === 'Discard local edits')!;
+    vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+    await discard.trigger('click');
+    expect(editor.getText()).toBe('Failed draft');
+    await discard.trigger('click');
+    await vi.waitFor(() => expect(editor.getText()).toBe('Current saved body'));
+    expect(wrapper.getComponent(Title).props('modelValue')).toBe('Remote winner');
+    expect(wrapper.text()).not.toContain('Discard local edits');
+});

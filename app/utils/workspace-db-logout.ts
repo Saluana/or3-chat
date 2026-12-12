@@ -23,6 +23,45 @@ const LOGOUT_POLICY_PREFIX = 'workspace.logout.policy.';
 const CACHE_ACCOUNT_PREFIX = 'or3:workspace-cache-account:';
 export type WorkspaceLogoutPolicy = 'keep' | 'clear';
 
+const recoveryPrefixes = ['or3:document:v1:', 'or3:document-ai:v1:', 'or3:message-edit:v1:', 'or3:stream:'];
+
+function parseRecoveryKey(key: string): { account: string | null; dbName: string } | null {
+    const prefix = recoveryPrefixes.find(candidate => key.startsWith(candidate));
+    if (!prefix) return null;
+    const suffix = key.slice(prefix.length);
+    // Document keys append a document ID to the JSON-encoded account and DB.
+    const document = prefix === 'or3:document:v1:' || prefix === 'or3:document-ai:v1:';
+    try {
+        const scope = JSON.parse(document ? suffix.slice(0, suffix.indexOf(']:') + 1) : suffix) as unknown[];
+        if (!Array.isArray(scope)) return null;
+        if (prefix === 'or3:stream:' && scope.length === 3 && typeof scope[0] === 'string') {
+            return { account: null, dbName: scope[0] };
+        }
+        if (scope.length >= (document ? 2 : 4) && (scope[0] === null || typeof scope[0] === 'string') && typeof scope[1] === 'string') {
+            return { account: scope[0], dbName: scope[1] };
+        }
+    } catch { /* Ignore malformed keys. */ }
+    return null;
+}
+
+function clearWorkspaceRecoveryStorage(dbName: string, accountId?: string): void {
+    try {
+        if (typeof localStorage === 'undefined') return;
+        const keysToRemove: string[] = [];
+        for (let index = 0; index < localStorage.length; index += 1) {
+            const key = localStorage.key(index);
+            if (!key) continue;
+            const parsed = parseRecoveryKey(key);
+            if (parsed && parsed.dbName === dbName && (!accountId || parsed.account === accountId)) {
+                keysToRemove.push(key);
+            }
+        }
+        for (const key of keysToRemove) localStorage.removeItem(key);
+    } catch {
+        // Best-effort local recovery cleanup on logout.
+    }
+}
+
 /** Track which authenticated account has used a locally cached workspace. */
 export function rememberWorkspaceCacheAccount(workspaceId: string, accountId: string): void {
     try {
@@ -37,14 +76,20 @@ export function rememberWorkspaceCacheAccount(workspaceId: string, accountId: st
 }
 
 function getAccountWorkspaceDbNames(accountId: string): string[] {
-    const names: string[] = [];
+    const names = new Set<string>();
     for (let index = 0; index < localStorage.length; index += 1) {
         const key = localStorage.key(index);
-        if (key?.startsWith(CACHE_ACCOUNT_PREFIX) && localStorage.getItem(key) === accountId) {
-            names.push(`${WORKSPACE_DB_PREFIX}${key.slice(CACHE_ACCOUNT_PREFIX.length)}`);
+        if (!key) continue;
+        if (key.startsWith(CACHE_ACCOUNT_PREFIX) && localStorage.getItem(key) === accountId) {
+            names.add(`${WORKSPACE_DB_PREFIX}${key.slice(CACHE_ACCOUNT_PREFIX.length)}`);
+            continue;
+        }
+        const parsed = parseRecoveryKey(key);
+        if (parsed && parsed.account === accountId && parsed.dbName.startsWith(WORKSPACE_DB_PREFIX)) {
+            names.add(parsed.dbName);
         }
     }
-    return names;
+    return Array.from(names);
 }
 
 function canClearAccountCache(workspaceId: string, accountId: string): boolean {
@@ -76,12 +121,13 @@ export async function clearWorkspaceDbsOnLogout(
             const cached = await getKvByName('workspace.manager.cache', baseDb);
             const parsed = cached?.value
                 ? (JSON.parse(cached.value) as {
-                      workspaces?: Array<{ _id: string }>;
+                      workspaces?: Array<{ id?: string; _id?: string } | null>;
                   })
                 : null;
-            names = (parsed?.workspaces ?? []).map(
-                (w) => `${WORKSPACE_DB_PREFIX}${w._id}`
-            );
+            names = (parsed?.workspaces ?? []).flatMap((workspace) => {
+                const id = workspace?.id ?? workspace?._id;
+                return typeof id === 'string' && id ? [`${WORKSPACE_DB_PREFIX}${id}`] : [];
+            });
         } catch {
             return;
         }
@@ -102,9 +148,12 @@ export async function clearWorkspaceDbsOnLogout(
             );
             const selectedPolicy = policy?.value === 'clear' || policy?.value === 'keep' ? policy.value : defaultPolicy;
             if (!isCurrent() || selectedPolicy !== 'clear') return;
+            // Purge account-scoped recovery drafts even if another account also shares the DB cache.
+            if (accountId) clearWorkspaceRecoveryStorage(name, accountId);
             // Another account can open this workspace while the policy read is in flight.
             if (accountId && !canClearAccountCache(workspaceId, accountId)) return;
             await Dexie.delete(name);
+            if (!accountId && isCurrent()) clearWorkspaceRecoveryStorage(name);
             if (accountId && isCurrent() && canClearAccountCache(workspaceId, accountId)) {
                 localStorage.removeItem(`${CACHE_ACCOUNT_PREFIX}${workspaceId}`);
             }

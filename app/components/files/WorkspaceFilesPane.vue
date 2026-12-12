@@ -62,14 +62,19 @@ const menuUi = {
 };
 const pluginFileActions = useWorkspaceFileActions();
 async function closePreview() {
-    preview.value = false;
+    const id = selected.value?.id;
+    const trigger = previewTrigger;
+    clearPreview();
+    const request = previewGeneration;
     await nextTick();
-    if (previewTrigger?.isConnected && previewTrigger.getClientRects().length) {
-        previewTrigger.focus();
-        if (document.activeElement === previewTrigger) return;
+    if (disposed || request !== previewGeneration) return;
+    if (trigger?.isConnected && trigger.getClientRects().length) {
+        trigger.focus();
+        if (document.activeElement === trigger) return;
     }
-    const index = listRows.value.findIndex(row => row.kind === 'file' && row.file.id === selected.value?.id);
+    const index = listRows.value.findIndex(row => row.kind === 'file' && row.file.id === id);
     if (index >= 0) await focusListRow(index, false);
+    else filesHeading.value?.focus();
 }
 const props = defineProps<{ recordId?: string | null }>();
 type FileListRow = Pick<Post, 'id' | 'postType' | 'title' | 'file_hashes' | 'updated_at' | 'clock' | 'meta'>
@@ -130,15 +135,11 @@ const error = ref('');
 const feedback = ref('');
 const selected = ref<Post | null>(null);
 const actionTarget = ref<Post | null>(null);
-const preview = ref(false);
+const preview = computed(() => selected.value !== null);
+const previewError = ref('');
 const previewText = ref('');
 const previewImageUrl = ref('');
 let previewGeneration = 0;
-function releasePreviewImage() {
-    previewGeneration++;
-    if (previewImageUrl.value) URL.revokeObjectURL(previewImageUrl.value);
-    previewImageUrl.value = '';
-}
 const rename = ref(false);
 const newTitle = ref('');
 const uploadInput = ref<HTMLInputElement | null>(null);
@@ -166,7 +167,6 @@ let scope: WorkspaceOperationScope | null = null;
 let stop: (() => void) | undefined;
 let subscription: { unsubscribe(): void } | undefined;
 let organizationSubscription: { unsubscribe(): void } | undefined;
-let previewSubscription: { unsubscribe(): void } | undefined;
 let resultTimer: ReturnType<typeof setTimeout> | undefined;
 let generation = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -180,8 +180,14 @@ function fileErrorMessage(caught: unknown, fallback: string): string {
     return reportError(caught, { message, toast: false, tags: { domain: 'files' } }).message;
 }
 function clearPreview() {
-    preview.value = false; selected.value = null; previewText.value = ''; previewProjectLocations.value = [];
-    releasePreviewImage();
+    previewGeneration++;
+    previewTrigger = null;
+    selected.value = null;
+    previewText.value = '';
+    previewError.value = '';
+    previewProjectLocations.value = [];
+    if (previewImageUrl.value) URL.revokeObjectURL(previewImageUrl.value);
+    previewImageUrl.value = '';
 }
 const activeExplorer = computed(() => explorerEnabled.value && !trash.value);
 const filterActive = computed(() => !!query.value.trim() || typeFilter.value !== 'all' || projectFilter.value !== 'all');
@@ -823,12 +829,15 @@ async function refresh() {
 }
 
 watch([
-    () => preview.value ? selected.value?.id : undefined,
-    () => preview.value && selected.value ? parseFileHashes(selected.value.file_hashes)[0] : undefined,
+    () => selected.value?.id,
+    () => selected.value ? parseFileHashes(selected.value.file_hashes)[0] : undefined,
 ], ([id, hash], _, onCleanup) => {
     previewSyncStatus.value = undefined;
     const origin = scope;
     if (!origin || !id) return;
+    const request = previewGeneration;
+    const current = () => !disposed && origin === scope && request === previewGeneration
+        && selected.value?.id === id && parseFileHashes(selected.value.file_hashes)[0] === hash;
     const keys = [['posts', id]];
     if (hash) keys.push(['file_meta', hash]);
     const sub = liveQuery(async () => {
@@ -853,16 +862,17 @@ watch([
         if (!hash || meta?.storage_id) return 'Synced';
         return local ? 'Saved locally' : 'Original unavailable';
     }).subscribe({
-        next: status => { if (origin === scope && selected.value?.id === id) previewSyncStatus.value = status; },
-        error: () => { if (origin === scope && selected.value?.id === id) previewSyncStatus.value = undefined; },
+        next: status => { if (current()) previewSyncStatus.value = status; },
+        error: () => { if (current()) previewSyncStatus.value = undefined; },
     });
     onCleanup(() => sub.unsubscribe());
 });
-watch(() => preview.value ? selected.value?.id : null, id => {
-    previewSubscription?.unsubscribe(); previewSubscription = undefined;
+watch(() => selected.value?.id, (id, _, onCleanup) => {
     const origin = scope;
     if (!id || !origin) return;
-    previewSubscription = liveQuery(async () => {
+    const request = previewGeneration;
+    const current = () => !disposed && request === previewGeneration && origin === scope && selected.value?.id === id;
+    const sub = liveQuery(async () => {
         const row = await origin.db.posts.get(id);
         const hash = row?.postType === FILE_CATALOG_POST_TYPE ? parseFileHashes(row.file_hashes)[0] : undefined;
         const meta = hash ? await origin.db.file_meta.get(hash) : undefined;
@@ -881,12 +891,13 @@ watch(() => preview.value ? selected.value?.id : null, id => {
         }
         return { row, locations };
     }).subscribe({ next: result => {
-        if (disposed || origin !== scope || selected.value?.id !== id) return;
+        if (!current()) return;
         if (!result) { clearPreview(); return; }
         const { row, locations } = result;
         previewProjectLocations.value = locations;
         selected.value = row; previewText.value = row.postType === 'doc' ? documentPreview(row.content) : row.content;
-    }, error: () => { if (!disposed && origin === scope) clearPreview(); } });
+    }, error: () => { if (current()) clearPreview(); } });
+    onCleanup(() => sub.unsubscribe());
 });
 
 async function run(action: (origin: WorkspaceOperationScope) => Promise<void>, failureMessage = 'The file action could not be completed. Try again.') {
@@ -975,37 +986,55 @@ function renameOnEnter(event: KeyboardEvent) {
     if (event.isComposing || event.keyCode === 229) return;
     submitRename();
 }
-async function open(row: FileListRow) {
+// Claim the preview before resolving a link. A later row click, navigation or
+// workspace change must supersede every part of the read, including failures.
+async function open(target: FileListRow | string) {
+    clearPreview();
+    const origin = scope;
+    if (!origin || disposed) return;
+    const request = previewGeneration;
+    const current = () => !disposed && origin === scope && request === previewGeneration;
     previewTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     error.value = '';
-    releasePreviewImage();
-    const request = previewGeneration;
     try {
-        const origin = scope ?? capture();
-        const { readWorkspaceItem } = await import('~/utils/chat/workspace-items');
-        const current = await readWorkspaceItem(origin, { kind: row.postType === 'doc' ? 'document' : 'file', id: row.id });
+        const row = typeof target === 'string' ? await origin.db.posts.get(target) : target;
+        if (!current()) return;
         origin.assertCurrent();
-        if (request !== previewGeneration) return;
-        selected.value = current.row as Post; previewText.value = row.postType === 'doc' ? documentPreview(selected.value.content) : current.content; preview.value = true;
-        previewProjectLocations.value = [];
-        await nextTick();
-        previewHeading.value?.focus();
-        const hash = parseFileHashes(selected.value.file_hashes)[0];
-        const meta = hash ? await origin.db.file_meta.get(hash) : undefined;
-        origin.assertCurrent();
-        if (row.postType === FILE_CATALOG_POST_TYPE && meta?.kind === 'image' && isSupportedRasterMimeType(meta.mime_type)) {
-            const { getFileBlob } = await import('~/db/files');
-            const blob = await getFileBlob(meta.hash, origin.db);
-            origin.assertCurrent();
-            await readWorkspaceItem(origin, { kind: 'file', id: row.id });
-            origin.assertCurrent();
-            if (blob && request === previewGeneration && preview.value && selected.value?.id === row.id) previewImageUrl.value = URL.createObjectURL(blob);
+        if (!row || !isVisibleWorkspaceItem(row)) {
+            previewError.value = 'This item is no longer available in Files.';
+            return;
         }
+        const { readWorkspaceItem } = await import('~/utils/chat/workspace-items');
+        if (!current()) return;
+        const item = await readWorkspaceItem(origin, { kind: row.postType === 'doc' ? 'document' : 'file', id: row.id });
+        if (!current()) return;
+        origin.assertCurrent();
+        selected.value = item.row as Post;
+        previewText.value = row.postType === 'doc' ? documentPreview(selected.value.content) : item.content;
+        await nextTick();
+        if (!current()) return;
+        previewHeading.value?.focus();
+        if (row.postType !== FILE_CATALOG_POST_TYPE) return;
+        const hash = parseFileHashes(selected.value.file_hashes)[0];
+        if (!hash) return;
+        const sameImage = () => current() && !!selected.value && parseFileHashes(selected.value.file_hashes)[0] === hash;
+        const meta = await origin.db.file_meta.get(hash);
+        if (!sameImage() || meta?.kind !== 'image' || !isSupportedRasterMimeType(meta.mime_type)) return;
+        origin.assertCurrent();
+        const { getFileBlob } = await import('~/db/files');
+        if (!sameImage()) return;
+        const blob = await getFileBlob(meta.hash, origin.db);
+        if (!blob || !sameImage()) return;
+        origin.assertCurrent();
+        await readWorkspaceItem(origin, { kind: 'file', id: row.id });
+        origin.assertCurrent();
+        if (sameImage()) previewImageUrl.value = URL.createObjectURL(blob);
     } catch (caught) {
-        if (request === previewGeneration) error.value = fileErrorMessage(caught, 'This item could not be opened. Refresh Files and try again.');
+        if (current()) previewError.value = fileErrorMessage(caught, 'This item could not be opened. Refresh Files and try again.');
     }
 }
 async function openEditor(row: Post) {
+    const request = previewGeneration;
     error.value = '';
     try {
         const origin = scope ?? capture();
@@ -1014,8 +1043,10 @@ async function openEditor(row: Post) {
         const { openWorkspaceSource } = await import('~/utils/chat/workspace-source-receipts');
         origin.assertCurrent();
         await openWorkspaceSource({ workspaceId: origin.workspaceId, source: { kind: 'document', id: row.id, title: row.title, revision }, partial: false });
-        preview.value = false;
-    } catch (caught) { error.value = fileErrorMessage(caught, 'This document could not be opened. Refresh Files and try again.'); }
+        if (request === previewGeneration) clearPreview();
+    } catch (caught) {
+        if (request === previewGeneration) error.value = fileErrorMessage(caught, 'This document could not be opened. Refresh Files and try again.');
+    }
 }
 async function download(row: Pick<Post, 'id' | 'postType'> | null = selected.value) {
     error.value = '';
@@ -1066,6 +1097,7 @@ async function download(row: Pick<Post, 'id' | 'postType'> | null = selected.val
 let askInChatRequest = 0;
 async function askInChat(row: Post) {
     const request = ++askInChatRequest;
+    const originalPreview = previewGeneration;
     let origin: WorkspaceOperationScope | undefined;
     let openingChat = false;
     let targetStillActive: (() => boolean) | undefined;
@@ -1160,7 +1192,7 @@ async function askInChat(row: Post) {
             if (!attachment) failureMessage = 'This chat cannot accept references. Enable mentions and retry.';
             throw new Error(failureMessage);
         }
-        preview.value = false;
+        if (originalPreview === previewGeneration) clearPreview();
     } catch (caught) {
         try { assertCurrent(); } catch { return; }
         if (targetStillActive?.() === false) return;
@@ -1258,17 +1290,9 @@ function scheduleFilesRefresh() {
     clearTimeout(timer);
     timer = setTimeout(() => void refresh(), 120);
 }
-watch(preview, open => { if (!open) releasePreviewImage(); });
-watch(() => props.recordId, async id => {
-    if (!id || !scope) return;
-    const origin = scope;
-    try {
-        const row = await origin.db.posts.get(id);
-        origin.assertCurrent();
-        if (!disposed && origin === scope && row && isVisibleWorkspaceItem(row)) await open(row);
-    } catch (caught) {
-        if (!disposed && origin === scope) { clearPreview(); error.value = fileErrorMessage(caught, 'This file could not be opened. Refresh Files and try again.'); }
-    }
+watch(() => props.recordId, id => {
+    if (id) void open(id);
+    else clearPreview();
 });
 function resetScope(resumePreviewId?: string) {
     if (disposed) return;
@@ -1279,7 +1303,7 @@ function resetScope(resumePreviewId?: string) {
     folderDialog.value = false; moveDialog.value = false; removeFolderDialog.value = false; bulkTrash.value = false;
     associate.value = false; remove.value = false; existingCursor.value = ''; existingComplete.value = false;
     failures.value = []; uploadResult.value = ''; clearTimeout(uploadResultTimer); projects.value = []; readOnly.value = true; projectFilter.value = 'all'; actionTarget.value = null;
-    organizationSubscription?.unsubscribe(); previewSubscription?.unsubscribe(); clearTimeout(resultTimer);
+    organizationSubscription?.unsubscribe(); clearTimeout(resultTimer);
     subscription?.unsubscribe(); subscription = undefined; void initialize(resumePreviewId);
 }
 watch([
@@ -1345,12 +1369,11 @@ function observeOrganization(origin: WorkspaceOperationScope) {
     });
 }
 async function initialize(resumePreviewId?: string) {
+    const initialPreview = previewGeneration;
     let origin: WorkspaceOperationScope | null = null;
     try {
         scope = capture(); readOnly.value = !scope.writable;
         origin = scope;
-        if (resumePreviewId) await nextTick();
-        const initialPreview = previewGeneration;
         origin.assertCurrent();
         if (disposed || origin !== scope) return;
         if (explorerEnabled.value) observeOrganization(origin);
@@ -1358,15 +1381,11 @@ async function initialize(resumePreviewId?: string) {
         if (disposed || origin !== scope) return;
         if (origin.writable) void backfillFiles(origin, explorerEnabled.value);
         const recordId = resumePreviewId ?? props.recordId;
-        if (recordId) {
-            const row = await origin.db.posts.get(recordId);
-            origin.assertCurrent();
-            if (disposed || origin !== scope || (resumePreviewId && initialPreview !== previewGeneration)) return;
-            if (row && isVisibleWorkspaceItem(row)) await open(row);
-        }
+        if (recordId && initialPreview === previewGeneration) await open(recordId);
     } catch (caught) {
         if (disposed || origin !== scope) return;
-        clearPreview(); error.value = fileErrorMessage(caught, 'Files could not be loaded. Try again.'); loading.value = false;
+        if (initialPreview === previewGeneration) clearPreview();
+        error.value = fileErrorMessage(caught, 'Files could not be loaded. Try again.'); loading.value = false;
     }
 }
 // The list and existing originals are read operations. A failed migration or
@@ -1413,7 +1432,7 @@ async function catalogExistingImages(origin: WorkspaceOperationScope) {
         cursor = batch[batch.length - 1]!.hash;
     }
 }
-onBeforeUnmount(() => { resizeObserver?.disconnect(); disposed = true; generation++; clearTimeout(typeaheadTimer); releasePreviewImage(); clearTimeout(timer); clearTimeout(uploadResultTimer); stop?.(); subscription?.unsubscribe(); organizationSubscription?.unsubscribe(); previewSubscription?.unsubscribe(); clearTimeout(resultTimer); });
+onBeforeUnmount(() => { resizeObserver?.disconnect(); disposed = true; generation++; clearTimeout(typeaheadTimer); clearPreview(); clearTimeout(timer); clearTimeout(uploadResultTimer); stop?.(); subscription?.unsubscribe(); organizationSubscription?.unsubscribe(); clearTimeout(resultTimer); });
 </script>
 
 <template>
@@ -1484,9 +1503,10 @@ onBeforeUnmount(() => { resizeObserver?.disconnect(); disposed = true; generatio
                         :items="[{ label: 'Recently modified', value: 'recent' }, { label: 'Name', value: 'name' }, { label: 'Type', value: 'type' }]" />
                 </div>
             </div>
-            <div v-if="readOnly || feedback || error" class="files-notices">
+            <div v-if="readOnly || feedback || error || (previewError && !preview)" class="files-notices">
                 <p v-if="readOnly" role="status">This workspace is read-only.</p>
                 <p v-if="feedback" role="status">{{ feedback }}</p>
+                <UAlert v-if="previewError && !preview" role="alert" color="error" variant="soft" title="Could not open item" :description="previewError" />
                 <UAlert v-if="error && !rename && !associate && !remove" role="alert" color="error" variant="soft" title="Files action failed" :description="error">
                     <template #actions><UButton size="workspace" label="Refresh files" color="neutral" variant="ghost" @click="refresh" /></template>
                 </UAlert>
@@ -1652,7 +1672,7 @@ onBeforeUnmount(() => { resizeObserver?.disconnect(); disposed = true; generatio
             <WorkspaceFilePreview v-if="selected" :title="selected.title" :type="fileType(selected)" :size="formatSize(selected)" :icon="fileIcon(selected)" :coverage="textCoverage(selected)" :project="projectNames(selected).join(', ')"
                 :files-location="explorerEnabled ? filePath(selected) : undefined" :project-locations="explorerEnabled ? previewProjectLocations : undefined"
                 @reveal="revealInFiles(selected)" @reveal-project="revealInProject" :text="previewText" :image-url="previewImageUrl" :partial="workspaceItemMetadata(selected.meta)?.text?.coverage !== 'full'" :disabled="trash" :document="selected.postType === 'doc'" :status="previewSyncStatus" @ask="askInChat(selected)" @download="download" @open="openEditor(selected)" />
-            <UAlert v-if="error" role="alert" color="error" variant="soft" title="Could not open item" :description="error" />
+            <UAlert v-if="error || previewError" role="alert" color="error" variant="soft" title="Could not open item" :description="error || previewError" />
             </div>
         </aside>
         </Transition>

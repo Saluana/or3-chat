@@ -1,5 +1,34 @@
+import { getLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
+
+type StreamScope = { accountId?: string; dbName: string; messageId: string; generationId: string };
+type StreamSnapshot = { text: string; reasoning: string | null; updatedAt: number };
+
+export function streamRecovery(scope: StreamScope) {
+    const accountId = scope.accountId ?? getLocalWorkspaceSession()?.user?.id ?? 'local';
+    const key = 'or3:stream:' + JSON.stringify([accountId, scope.dbName, scope.messageId, scope.generationId]);
+    return {
+        save(snapshot: StreamSnapshot) {
+            try { localStorage.setItem(key, JSON.stringify(snapshot)); } catch { /* storage unavailable */ }
+        },
+        read(): StreamSnapshot | undefined {
+            try {
+                const parsed: unknown = JSON.parse(localStorage.getItem(key) ?? 'null');
+                const value = parsed && typeof parsed === 'object' ? parsed as Record<string, unknown> : null;
+                if (value && typeof value.text === 'string' && typeof value.updatedAt === 'number' && Number.isFinite(value.updatedAt) &&
+                    (value.reasoning === null || typeof value.reasoning === 'string')) {
+                    return { text: value.text, reasoning: value.reasoning, updatedAt: value.updatedAt };
+                }
+            } catch { /* unavailable or malformed */ }
+        },
+        clear() {
+            try { localStorage.removeItem(key); } catch { /* storage unavailable */ }
+        },
+    };
+}
+
 /** Small state machine used by stream consumers to bound durable writes. */
 export function createStreamWriteCoalescer(options?: {
+    recovery?: StreamScope & { snapshot: () => Omit<StreamSnapshot, 'updatedAt'> };
     maxEvents?: number;
     maxBytes?: number;
     maxDelayMs?: number;
@@ -19,19 +48,31 @@ export function createStreamWriteCoalescer(options?: {
     let backgroundFailure: { error: unknown } | undefined;
     let disposed = false;
     const isDisposed = (): boolean => disposed;
-    let failedWrite = false;
+    const recovery = options?.recovery;
+    const storage = recovery && streamRecovery(recovery);
+    let snapshotPending = false;
     let unloadGuardBound = false;
 
-    function guardFailedUnload(event: BeforeUnloadEvent) {
-        if (!failedWrite || disposed || (!inFlight && dirtyEvents === 0)) return;
-        event.preventDefault();
-        event.returnValue = '';
+    function protectProgress(event: Event) {
+        if (disposed || (event.type === 'visibilitychange' && !document.hidden)) return;
+        if (writeProgress) void coalescer.flush().catch(() => {});
+        if (event.type === 'beforeunload') {
+            event.preventDefault();
+            (event as BeforeUnloadEvent).returnValue = '';
+        }
     }
     function updateUnloadGuard() {
-        if (typeof window === 'undefined') return;
-        const needed = failedWrite && !disposed;
-        if (needed && !unloadGuardBound) window.addEventListener('beforeunload', guardFailedUnload);
-        else if (!needed && unloadGuardBound) window.removeEventListener('beforeunload', guardFailedUnload);
+        const dirty = !!inFlight || dirtyEvents > 0;
+        if (!dirty && snapshotPending) {
+            storage?.clear();
+            snapshotPending = false;
+        }
+        const needed = dirty && !disposed;
+        if (typeof window === 'undefined' || needed === unloadGuardBound) return;
+        const method = needed ? 'addEventListener' : 'removeEventListener';
+        window[method]('beforeunload', protectProgress);
+        window[method]('pagehide', protectProgress);
+        document[method]('visibilitychange', protectProgress);
         unloadGuardBound = needed;
     }
 
@@ -67,29 +108,28 @@ export function createStreamWriteCoalescer(options?: {
         const completed = Promise.resolve().then(write).then(
             () => {
                 backgroundFailure = undefined;
-                failedWrite = failedWrite && dirtyEvents > 0;
-                updateUnloadGuard();
             },
             (error: unknown) => {
                 dirtyEvents += 1;
                 lastFlushAt = now();
-                failedWrite = true;
                 if (background) backgroundFailure = { error };
                 updateUnloadGuard();
                 throw error;
             }
         ).finally(() => {
             inFlight = undefined;
+            updateUnloadGuard();
             scheduleIdleFlush();
         });
         inFlight = { completed, background };
         return completed;
     }
 
-    return {
+    const coalescer = {
         markDirty(bytes = 0) {
             if (isDisposed()) return;
             dirtyEvents += 1;
+            updateUnloadGuard();
             dirtyBytes += Math.max(0, bytes);
             scheduleIdleFlush();
         },
@@ -117,12 +157,15 @@ export function createStreamWriteCoalescer(options?: {
         flushed() {
             resetDirty();
             backgroundFailure = undefined;
-            failedWrite = false;
             updateUnloadGuard();
         },
         async flush(write = writeProgress) {
             if (isDisposed()) return;
             if (!write) throw new Error('Stream progress writer is not configured.');
+            if (recovery && storage && (dirtyEvents || inFlight)) {
+                storage.save({ ...recovery.snapshot(), updatedAt: now() });
+                snapshotPending = true;
+            }
             // Another waiting caller may prepare the next snapshot first. Join
             // that write too. Retry a failed background write with the latest
             // snapshot. A failed explicit flush is already the durability barrier.
@@ -146,4 +189,5 @@ export function createStreamWriteCoalescer(options?: {
             await inFlight?.completed.catch(() => {});
         },
     };
+    return coalescer;
 }

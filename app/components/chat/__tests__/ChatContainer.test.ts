@@ -186,6 +186,32 @@ beforeEach(() => {
 afterEach(() => { vi.mocked(nuxtApp.useNuxtApp).mockRestore(); });
 
 describe('ChatContainer', () => {
+    it.each(['rejected', 'exception'])('suppresses late retry %s notifications after workspace changes', async mode => {
+        const add = vi.fn();
+        const spy = vi.spyOn(nuxtImports, 'useToast').mockReturnValue({ ...nuxtImports.useToast(), add });
+        const previous = getActiveWorkspaceId();
+        const instance = makeChatInstance();
+        const retry = Promise.withResolvers<unknown>();
+        instance.retryMessage.mockReturnValueOnce(retry.promise);
+        try {
+            instance.messages.value = [{ id: 'reply', role: 'assistant', text: 'Answer' }];
+            const wrapper = mountChatInstance(instance);
+            await flushPromises();
+            wrapper.getComponent(LazyChatMessage).vm.$emit('retry', 'reply');
+            await nextTick();
+            expect(instance.retryMessage).toHaveBeenCalled();
+            setActiveWorkspaceDb('late-retry-test');
+            setActiveWorkspaceDb(previous);
+            if (mode === 'exception') retry.reject(new Error('offline'));
+            else retry.resolve({ status: 'rejected' });
+            await flushPromises();
+            expect(add).not.toHaveBeenCalledWith(expect.objectContaining({ title: expect.stringMatching(/^Retry/) }));
+        } finally {
+            spy.mockRestore();
+            setActiveWorkspaceDb(previous);
+        }
+    });
+
     it('accepts synced completion for a reloaded pending turn without a local request', async () => {
         const replace = vi.fn();
         const instance = makeChatInstance({ replaceCanonicalHistory: replace });
@@ -335,6 +361,21 @@ describe('ChatContainer', () => {
 
         expect(restoredBeforeMount).toBe(false);
         expect(wrapper.findComponent({ name: 'Or3Scroll' }).exists()).toBe(true);
+    });
+
+    it.each(['absent', 'empty'] as const)('uses legacy images only when attachments are absent (attachments %s)', async mode => {
+        const send = vi.fn().mockResolvedValue({ status: 'complete' });
+        const wrapper = mountChatInstance(makeChatInstance({ send }));
+        await flushPromises();
+        const oldFile = { hash: 'legacy-hash', name: 'old.pdf', status: 'ready', mime: 'application/pdf', kind: 'pdf' };
+        wrapper.findComponent(LazyChatInputDropper).vm.$emit('send', {
+            text: 'Send', images: [oldFile], ...(mode === 'empty' ? { attachments: [] } : {}),
+            largeTexts: [], model: 'model', settings: {}, registerResult: vi.fn(),
+        });
+        expect(send).toHaveBeenCalledWith(expect.objectContaining({
+            files: mode === 'empty' ? [] : [{ type: 'application/pdf', url: 'legacy-hash', name: 'old.pdf' }],
+            file_hashes: mode === 'empty' ? [] : ['legacy-hash'],
+        }));
     });
 
     it('sends the names of both composer selections even when their bytes match', async () => {

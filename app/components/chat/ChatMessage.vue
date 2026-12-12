@@ -369,6 +369,7 @@
             >
                 <LazyChatMessageEditor
                     hydrate-on-interaction="focus"
+                    :inert="editor.saving.value"
                     v-model="editor.draft.value"
                     :plain-text="props.message.role === 'user'"
                     :autofocus="true"
@@ -376,6 +377,11 @@
                     @submit="saveEdit"
                     @cancel="wrappedCancelEdit"
                 />
+                <div v-if="editor.conflict.value" role="alert" class="mt-2 text-sm">
+                    This message changed elsewhere. Review the latest version before replacing it.
+                    <pre class="max-h-40 overflow-auto whitespace-pre-wrap">{{ editor.conflict.value.content }}</pre>
+                    <UButton @click="editor.confirmVersion(); saveEdit()">Save my version</UButton>
+                </div>
                 <div
                     class="cm-editor-actions flex w-full justify-end gap-2 mt-2"
                 >
@@ -386,6 +392,7 @@
                         >Cancel</UButton
                     >
                     <UButton
+                        v-if="!editor.conflict.value"
                         v-bind="saveEditButtonProps"
                         @click="saveEdit"
                         :loading="editor.saving.value"
@@ -1101,10 +1108,31 @@ function focusEditorAtEnd() {
     };
     attempt();
 }
+// MessageEditor flushes its 200 ms model debounce on blur. Drain it before
+// the unload guard runs or the row is removed from the virtual list.
+function flushFocusedEdit() {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && editorRoot.value?.contains(active)) active.blur();
+}
+
+function createEditor() {
+    const instance = useMessageEditing(messageRef, () => props.threadId);
+    watch(instance.editing, (active, _, cleanup) => {
+        if (!active) return;
+        window.addEventListener('beforeunload', flushFocusedEdit, true);
+        window.addEventListener('pagehide', flushFocusedEdit);
+        cleanup(() => {
+            window.removeEventListener('beforeunload', flushFocusedEdit, true);
+            window.removeEventListener('pagehide', flushFocusedEdit);
+        });
+    }, { flush: 'sync' });
+    return instance;
+}
+
 // Wrap begin/cancel/save to emit lifecycle events for container scroll suppression
 function wrappedBeginEdit() {
     const id = props.message.id;
-    const instance = editor.value ??= rowScope.run(() => useMessageEditing(messageRef))!;
+    const instance = editor.value ??= rowScope.run(createEditor)!;
     instance.beginEdit();
     if (!instance.editing.value) return;
     if (id) emit('begin-edit', id);
@@ -1121,12 +1149,13 @@ async function wrappedCancelEdit() {
 }
 async function saveEdit() {
     const instance = editor.value;
-    if (!instance) return;
+    if (!instance || instance.conflict.value) return;
     const id = props.message.id;
     let outcome: Awaited<ReturnType<typeof instance.saveEdit>>;
     try {
         outcome = await instance.saveEdit();
     } catch (error) {
+        if (instance.conflict.value) return;
         // Stay in edit mode so the draft isn't lost; tell the user why.
         toast.add({
             title: 'Edit not saved',
@@ -1236,6 +1265,7 @@ function resumeInlineHydration() {
     });
 }
 onBeforeUnmount(() => {
+    if (editing.value) flushFocusedEdit();
     if (hydrateFrame !== undefined) cancelAnimationFrame(hydrateFrame);
     clearTimeout(hydrateTimer);
     clearTimeout(copiedTimer);

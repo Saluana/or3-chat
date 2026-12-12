@@ -13,23 +13,10 @@ export interface HistoryActionRegistryItem<TDocument> {
     handler: (ctx: { document: TDocument }) => void | Promise<void>;
 }
 
+/** @deprecated Use the document or thread history action API for access-aware registration. */
 export function createHistoryActionRegistry<TDocument, TAction extends HistoryActionRegistryItem<TDocument>>(
     globalKey: string
 ) {
-    const registry = createRegistry<TAction>(globalKey);
-
-    return {
-        register(item: TAction) {
-            return registry.register(item);
-        },
-        unregister(id: string) {
-            registry.unregister(id);
-        },
-        useItems() {
-            return registry.useItems();
-        },
-        listIds() {
-            return registry.listIds();
-        },
-    };
+    const { register, unregister, useItems, listIds } = createRegistry<TAction>(globalKey);
+    return { register, unregister, useItems, listIds };
 }

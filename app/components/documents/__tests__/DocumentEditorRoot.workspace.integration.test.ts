@@ -137,6 +137,38 @@ describe('mounted document editor workspace lifecycle', () => {
     // A locally durable offline edit can lose sync's LWW comparison before the
     // periodic checkpoint runs. The live document must converge, while History
     // retains the displaced local text instead of silently losing it.
+    it('checkpoints an offline edit on immediate close before the timer fires', async () => {
+        vi.stubGlobal('Blob', NodeBlob);
+        const { dbA, editor } = await mountedWorkspaces();
+        const { listCompleteDocumentRevisions } = await import('~/db/document-revisions');
+        window.dispatchEvent(new Event('offline'));
+        editor.commands.setContent(content('Offline close'), { emitUpdate: true });
+        wrapper!.unmount();
+        wrapper = undefined;
+        window.dispatchEvent(new Event('online'));
+        await vi.waitFor(async () => {
+            const revisions = await listCompleteDocumentRevisions(documentId, dbA);
+            expect(revisions.map(row => row.snapshot.content)).toEqual([content('Offline close')]);
+        });
+    });
+
+    it('preserves a locally saved title displaced by sync without duplicating it on close', async () => {
+        vi.stubGlobal('Blob', NodeBlob);
+        const { dbA } = await mountedWorkspaces();
+        const { listCompleteDocumentRevisions } = await import('~/db/document-revisions');
+        await wrapper!.getComponent(Title).get('textarea').setValue('Offline title');
+        await flush(documentId, dbA);
+        await dbA.posts.update(documentId, { title: 'Remote title', clock: 999 });
+        await loadDocument(documentId, dbA);
+        await vi.waitFor(() => expect(wrapper!.getComponent(Title).props('modelValue')).toBe('Remote title'));
+        await vi.waitFor(async () => expect((await listCompleteDocumentRevisions(documentId, dbA))
+            .map(row => row.snapshot.title)).toEqual(['Offline title']));
+        wrapper!.unmount();
+        wrapper = undefined;
+        await vi.waitFor(() => expect(useAllDocumentsState().has(documentId)).toBe(false));
+        expect(await listCompleteDocumentRevisions(documentId, dbA)).toHaveLength(1);
+    });
+
     it('preserves a recent local edit in History before accepting a remote document', async () => {
         vi.stubGlobal('Blob', NodeBlob);
         const { dbA, editor } = await mountedWorkspaces();
@@ -251,14 +283,14 @@ describe('mounted document editor workspace lifecycle', () => {
                     evictWorkspaceDb(idA);
                     const reopened = setActiveWorkspaceDb(idA);
                     peer = shallowMount(DocumentEditorRoot, {
-                        props: { documentId, paneId: 'restored-peer-pane', tabId: 'peer-tab' },
+                        props: { documentId, paneId: 'restored-peer-pane', tabId: 'new-peer-tab' },
                         global: { directives: { theme: () => {} }, stubs: {
                             UTextarea: Title, USelect: true, UDropdownMenu: true, UFormField: true, USwitch: true,
                         } },
                     });
                     await vi.waitFor(() => expect(peer.emitted('ready')).toEqual([[documentId]]));
                     peerEditor = currentEditor();
-                    second = getDocumentEditorSession({ paneId: 'restored-peer-pane', tabId: 'peer-tab' })!;
+                    second = getDocumentEditorSession({ paneId: 'restored-peer-pane', tabId: 'new-peer-tab' })!;
                     expect(peerEditor.getText()).toBe('A original body with an independent draft');
                     expect(peer.get('[role="alert"]').text()).toContain('Save a local copy');
                     expect((await reopened.posts.get(documentId))?.content).toContain('First pane committed body');
