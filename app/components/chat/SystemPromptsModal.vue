@@ -138,7 +138,7 @@
                                     variant="modal"
                                     class="min-w-0 flex-1"
                                     data-test="system-prompts-search"
-                                    autofocus
+                                    :autofocus="!isMobile"
                                 />
                             </div>
 
@@ -737,6 +737,7 @@
 </template>
 
 <script setup lang="ts">
+import { isMobile } from '~/state/global';
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
 import { reportError } from '~/utils/errors';
@@ -1111,7 +1112,7 @@ async function initializeForOpen(): Promise<void> {
         prompts.value[0]?.id ??
         null;
     await nextTick();
-    searchInputRef.value?.inputRef?.focus();
+    if (!isMobile.value) searchInputRef.value?.inputRef?.focus();
 }
 
 async function ensurePromptEditorLoaded(): Promise<void> {

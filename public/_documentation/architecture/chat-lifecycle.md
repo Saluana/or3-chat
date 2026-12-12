@@ -372,6 +372,12 @@ resolved. Unseen results survive reloads in the same browser tab, scoped to
 your account and workspace. Open **Notifications → Activity Center** to
 inspect recent runs when the dashboard is available.
 
+On phones, you can browse open tabs, models, system prompts, connector settings
+and Marketplace listings without the keyboard covering the list. Tap a field to
+type. Choosing Search, Find, Rename or Edit still takes you straight to the input.
+With workspace tabs enabled, opening a chat or document notification focuses
+its existing tab or opens a new one. Unsent text stays in the original tab.
+
 Sidebar and tab resource selection stays within the mounted workspace shell.
 Direct chat/document URLs mount that shell immediately and use its initial
 resource validation, rather than hiding the entire UI behind a second database

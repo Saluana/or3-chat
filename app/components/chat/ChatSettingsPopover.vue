@@ -897,7 +897,7 @@ async function backToSettings() {
     else toolsButton.value?.focus();
 }
 
-/** Opens a connector's row (e.g. from the composer's key notice), focusing its key field or switch. */
+/** Opens a connector's row (e.g. from the composer's key notice), keeping the keyboard down on phones. */
 async function showConnector(id: string) {
     await nextTick();
     libraryPage.value = null;
@@ -905,6 +905,7 @@ async function showConnector(id: string) {
     await navigateToCategory(null);
     const connector = pickerRows.value.find(item => item.id === id);
     if (connector && needsAttention(connector)) {
+        if (isMobile.value) return openConnector(id);
         activeConnectorId.value = id;
         await nextTick();
         const panel = root.value?.querySelector<HTMLElement>('.chat-settings-connector-panel');
