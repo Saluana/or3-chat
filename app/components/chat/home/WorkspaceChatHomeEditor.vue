@@ -69,7 +69,8 @@ const widgetEditNotice = ref('');
 /** Text typed on the canvas, committed when the field loses focus. */
 const pendingCopy = shallowRef<{ id: string; field: CopyField; text: string }>();
 const baseRevision = ref(0);
-const dirty = ref(false);
+const dirty = computed(() => !!state.value &&
+    JSON.stringify(layout.value) !== JSON.stringify(state.value.layout));
 const preview = ref(false);
 const selected = ref('');
 const panel = ref<'backdrop' | 'block' | 'row'>();
@@ -191,6 +192,16 @@ let localDraft: WorkspaceHomeDraft | undefined;
 async function persistDraft() {
     const scope = key.value;
     if (!scope) return;
+    if (!dirty.value && !conflict.value) {
+        const discarded = localDraft;
+        localDraft = undefined;
+        try {
+            await deleteWorkspaceHomeDraft(scope, discarded);
+        } catch {
+            if (scope === key.value) draftWarning.value = 'The saved draft could not be cleared from this browser.';
+        }
+        return;
+    }
     const draft: WorkspaceHomeDraft = {
         revision: baseRevision.value, layout: copy(layout.value), images: currentImages(layout.value),
     };
@@ -243,8 +254,8 @@ async function load() {
         baseRevision.value = restored?.revision ?? published.revision;
         replaceLayout(restored ? restored.layout : published.layout);
         images.value = restored?.images ?? {};
-        dirty.value = !!restored;
         conflict.value = !!restored && restored.revision !== published.revision;
+        if (restored && !published.readFailed && !conflict.value && !dirty.value) void persistDraft();
         if (published.readFailed) error.value = 'Could not read the published start screen.';
         if (published.canEdit && props.widgetEdit) {
             preview.value = false;
@@ -302,7 +313,6 @@ function announce(message: string) {
 function record(message: string) {
     history.commit();
     widgetEditNotice.value = '';
-    dirty.value = true;
     void persistDraft();
     announce(message);
 }
@@ -819,7 +829,6 @@ async function resolveConflict(keep: boolean) {
         else {
             replaceLayout(current.layout);
             images.value = {};
-            dirty.value = false;
             clearSelection();
             const discarded = localDraft;
             localDraft = undefined;
@@ -835,7 +844,7 @@ async function publish() {
     const id = workspaceId.value;
     const userId = session.data.value?.session?.user?.id;
     const request = generation;
-    if (!scope || !id || !userId || saving.value || conflict.value || missingArtwork.value.size || !state.value?.canEdit || state.value.readFailed) return;
+    if (!dirty.value || !scope || !id || !userId || saving.value || conflict.value || missingArtwork.value.size || !state.value?.canEdit || state.value.readFailed) return;
     const result = layout.value === null ? null : WorkspaceHomeLayoutSchema.safeParse(layout.value);
     if (result && !result.success) {
         error.value = result.error.issues[0]?.message ?? 'Check the start screen layout.';
@@ -859,7 +868,6 @@ async function publish() {
             },
         });
         if (scope !== key.value || request !== generation) return;
-        dirty.value = false;
         await deleteWorkspaceHomeDraft(scope, publishing).catch(() => {});
         if (scope !== key.value || request !== generation) return;
         session.applyWorkspaceHome({ userId, workspaceId: id }, settings);

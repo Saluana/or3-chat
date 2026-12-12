@@ -104,6 +104,32 @@ test('installed calendar widgets and pane keep independent dates and lose access
         ] },
     } }));
 
+    // First send loads lazy chat modules and can trigger a Vite reload in every
+    // open tab. Finish that check before starting the session-only pane edits.
+    await page.goto('about:blank');
+    const timingContext = await browser.newContext({
+        baseURL: origin, viewport: page.viewportSize()!, colorScheme: 'light',
+        storageState: { cookies: await page.context().cookies(), origins: [] },
+    });
+    try {
+        const timingPage = await timingContext.newPage();
+        const catalog = [{
+            id: DEFAULT_CHAT_MODEL, canonical_slug: DEFAULT_CHAT_MODEL, name: 'Test chat model', context_length: 100_000,
+            top_provider: { context_length: 100_000, max_completion_tokens: 4096 },
+            architecture: { input_modalities: ['text'], output_modalities: ['text'] },
+            supported_parameters: ['tools'], pricing: { prompt: '0', completion: '0' },
+        }];
+        await timingPage.route('**/api/openrouter/models', route => route.fulfill({ json: catalog }));
+        await timingPage.route('https://openrouter.ai/api/v1/models**', route => route.fulfill({ json: { data: catalog } }));
+        await timingPage.goto('/chat', { waitUntil: 'domcontentloaded' });
+        await submitWithPendingWidget({
+            page: timingPage, info, pluginId, baseline,
+            composer: timingPage.getByRole('textbox', { name: 'Message input', exact: true }),
+        });
+    } finally {
+        await timingContext.close();
+    }
+
     // Hold the real response while the composer first becomes interactive.
     let releaseManifest!: () => void;
     const manifestGate = new Promise<void>(resolve => { releaseManifest = resolve; });
@@ -111,7 +137,7 @@ test('installed calendar widgets and pane keep independent dates and lose access
         await manifestGate;
         await route.continue();
     });
-    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.goto('/chat', { waitUntil: 'domcontentloaded' });
     await page.addStyleTag({ content: '[id^="nuxt-devtools"], nuxt-devtools-frame { display: none !important; }' });
     await expect(composer).toBeVisible();
     await composer.focus();
@@ -159,6 +185,8 @@ test('installed calendar widgets and pane keep independent dates and lose access
     await photo('10-widget-picker-apps');
     await page.keyboard.press('Escape');
     await homeEditor.getByRole('button', { name: 'Undo layout change', exact: true }).click();
+    await expect(homeEditor.getByText('Matches published version')).toBeVisible();
+    await expect(homeEditor.getByRole('button', { name: 'Publish', exact: true })).toBeDisabled();
     await homeEditor.getByRole('button', { name: 'Close editor', exact: true }).click();
     await expect(day).toHaveText(selectedDate);
     await second.getByRole('button', { name: 'Open calendar', exact: true }).click();
@@ -179,29 +207,6 @@ test('installed calendar widgets and pane keep independent dates and lose access
     await expect(pane.getByRole('heading', { name: selectedDate, exact: true })).toBeVisible();
     await expect(paneDraft).toHaveValue(pendingTitle);
     await photo('10-calendar-and-pane');
-
-    const timingContext = await browser.newContext({
-        baseURL: origin, viewport: page.viewportSize()!, colorScheme: 'light',
-        storageState: { cookies: await page.context().cookies(), origins: [] },
-    });
-    try {
-        const timingPage = await timingContext.newPage();
-        const catalog = [{
-            id: DEFAULT_CHAT_MODEL, canonical_slug: DEFAULT_CHAT_MODEL, name: 'Test chat model', context_length: 100_000,
-            top_provider: { context_length: 100_000, max_completion_tokens: 4096 },
-            architecture: { input_modalities: ['text'], output_modalities: ['text'] },
-            supported_parameters: ['tools'], pricing: { prompt: '0', completion: '0' },
-        }];
-        await timingPage.route('**/api/openrouter/models', route => route.fulfill({ json: catalog }));
-        await timingPage.route('https://openrouter.ai/api/v1/models**', route => route.fulfill({ json: { data: catalog } }));
-        await timingPage.goto('/chat', { waitUntil: 'domcontentloaded' });
-        await submitWithPendingWidget({
-            page: timingPage, info, pluginId, baseline,
-            composer: timingPage.getByRole('textbox', { name: 'Message input', exact: true }),
-        });
-    } finally {
-        await timingContext.close();
-    }
 
     const privateEvent = 'Owner private calendar entry';
     await paneDraft.fill(privateEvent);

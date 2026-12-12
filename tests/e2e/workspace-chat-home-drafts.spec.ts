@@ -44,6 +44,30 @@ test.describe('Workspace chat home drafts', () => {
         await expect(page.getByRole('region', { name: configureButton })).toHaveCount(0);
     }
 
+    test('undoing to the theme clears the draft and redo restores it', async ({ page }, info) => {
+        await openFreshWorkspace(page, info);
+        const customize = page.getByRole('button', { name: configureButton, exact: true });
+        const editor = page.getByRole('region', { name: configureButton });
+        const publishButton = editor.getByRole('button', { name: 'Publish', exact: true });
+        const undo = editor.getByRole('button', { name: 'Undo layout change' });
+        await customize.click();
+        await editor.getByRole('button', { name: 'More layout options' }).click();
+        await page.getByRole('menuitem', { name: 'Clear layout' }).click();
+        await expect(publishButton).toBeEnabled();
+        await undo.click();
+        await expect(publishButton).toBeDisabled();
+        await expect(editor.getByText('Unpublished changes')).toHaveCount(0);
+        await editor.getByRole('button', { name: 'Redo layout change' }).click();
+        await expect(publishButton).toBeEnabled();
+        await expect(editor.getByText('Unpublished changes')).toBeVisible();
+        await undo.click();
+        await editor.getByRole('button', { name: 'Close editor' }).click();
+        await customize.click();
+        await expect(editor.getByRole('button', { name: 'Add row', exact: true })).toBeVisible();
+        await expect(publishButton).toBeDisabled();
+        await expect(editor.getByText('Unpublished changes')).toHaveCount(0);
+    });
+
     test('publishing leaves a newer draft from another tab available for recovery', async ({ page }, info) => {
         await openFreshWorkspace(page, info);
         await seedDraft(page, layout('First tab'));
