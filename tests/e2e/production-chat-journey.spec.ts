@@ -1065,7 +1065,7 @@ for (const mode of ['native', 'picker-file-expires', 'reader-fails', 'both-reads
         if (hookModule || mode === 'picker-file-expires') {
             await input.fill('Start the conversation.');
             await send.click();
-            await expect(page.getByText('Hello from deterministic stream.', { exact: true })).toBeVisible();
+            await expect(pane.getByText('Hello from deterministic stream.', { exact: true })).toBeVisible();
         }
         if (hookModule) {
             await page.getByRole('button', { name: 'New split', exact: true }).click();
@@ -3950,7 +3950,7 @@ test('PageShell compaction summary reload and original landmark navigation', { t
     const originalNavigation = info.outputPath('compaction-original-navigation.png'); await page.screenshot({ path: originalNavigation, animations: 'disabled' }); await info.attach('original-navigation', { path: originalNavigation, contentType: 'image/png' });
     await page.getByRole('button', { name: 'New chat', exact: true }).first().click();
     await send(page, 'journey:new-after-compaction');
-    await expect(page.getByText('Hello from deterministic stream.', { exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator('.chat-container-root:visible').getByText('Hello from deterministic stream.', { exact: true })).toBeVisible({ timeout: 30_000 });
     await expect(page.getByRole('tab', { selected: true })).not.toHaveText('Compaction original evidence — compacted');
     const afterNew = await readRows(); expect(afterNew.sourceRows).toEqual(saved.sourceRows); expect(afterNew.children).toEqual(saved.children); expect(afterNew.summaries).toEqual(saved.summaries);
     expect(componentErrors, 'Unexpected component/module errors during the compaction journey').toEqual([]);
