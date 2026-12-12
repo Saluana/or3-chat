@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
-import { createReusableTemplate, useEventListener, useManualRefHistory, useResizeObserver } from '@vueuse/core';
-import { useToast } from '#imports';
+import { createReusableTemplate, useEventListener, useManualRefHistory, useResizeObserver, useTimeoutFn } from '@vueuse/core';
+import { useNuxtApp } from '#imports';
+import { NEUTRAL_SURFACES } from '~/theme/_shared/neutral-theme';
+import { contrastRatio } from '~/utils/theme-colors';
 import { isMobile } from '~/state/global';
 import type { EmptyChatActionId } from '~/theme/_shared/chat-empty-state';
 import ResponsiveSettingsSurface from '~/components/ui/ResponsiveSettingsSurface.vue';
@@ -53,7 +55,7 @@ const key = computed(() => {
     return user && workspaceId.value && session.data.value?.session?.role === 'owner'
         ? JSON.stringify([user, workspaceId.value]) : undefined;
 });
-const toast = useToast();
+const emit = defineEmits<{ published: [] }>();
 const { appearance, mediaVariants, themeLayout } = useWorkspaceChatHomeTheme();
 const widgets = useChatHomeWidgets();
 const state = shallowRef<WorkspaceHomeSettings>();
@@ -65,6 +67,12 @@ const error = ref('');
 const draftWarning = ref('');
 const conflict = ref(false);
 const notice = ref('');
+const recovery = ref('');
+const { start: hideRecovery } = useTimeoutFn(() => { recovery.value = ''; }, 5000, { immediate: false });
+function offerUndo(label: string) {
+    recovery.value = label;
+    hideRecovery();
+}
 const widgetEditNotice = ref('');
 /** Text typed on the canvas, committed when the field loses focus. */
 const pendingCopy = shallowRef<{ id: string; field: CopyField; text: string }>();
@@ -74,6 +82,7 @@ const dirty = computed(() => !!state.value &&
 const preview = ref(false);
 const selected = ref('');
 const panel = ref<'backdrop' | 'block' | 'row'>();
+const quickActions = ref(false);
 /** The row whose style the sheet shows, by ID so removing or moving rows cannot retarget it. */
 const styledRowId = ref('');
 const styledRow = computed(() => {
@@ -84,6 +93,8 @@ const insertRowAt = ref<number>();
 const target = ref<CellTarget>();
 const query = ref('');
 const pickerAnchor = shallowRef<HTMLElement>();
+const [DefineTextColor, ReuseTextColor] = createReusableTemplate();
+const [DefineWidth, ReuseWidth] = createReusableTemplate();
 const [DefineSheet, ReuseSheet] = createReusableTemplate();
 const [DefineRowStyle, ReuseRowStyle] = createReusableTemplate();
 const [DefineBackdrop, ReuseBackdrop] = createReusableTemplate();
@@ -117,8 +128,7 @@ const dragged = ref('');
 /** Where a dragged block would land: an insert position, a new cell (`insert`), or a block to trade places with (`swap`). */
 const draggingTo = ref<{ row: number; cell: number; index: number; insert?: true; swap?: string }>();
 const confirm = ref(false);
-/** A width being dragged: the cell, the span under the pointer, and that span's width in pixels. */
-const resizing = shallowRef<{ cellId: string; span: WorkspaceHomeColumns; width: number }>();
+const resizing = shallowRef<{ row: number; cellId: string; span: WorkspaceHomeColumns }>();
 const fileInput = ref<HTMLInputElement>();
 const mediaTarget = ref<MediaTarget>();
 const uploading = ref(false);
@@ -152,6 +162,15 @@ const blockCount = computed(() => canvas.value.rows.reduce((total, row) =>
     total + row.cells.reduce((count, cell) => count + cell.blocks.length, 0), 0));
 const selectedBlock = computed(() =>
     canvas.value.rows.flatMap(row => row.cells.flatMap(cell => cell.blocks)).find(block => block.id === selected.value));
+const theme = useNuxtApp().$theme;
+// Representative surfaces for both modes. Uploaded artwork can vary under each letter.
+const textSurfaces = NEUTRAL_SURFACES;
+function hardToRead(block: WorkspaceHomeBlock) {
+    if ((block.kind !== 'heading' && block.kind !== 'text') || !block.color) return [];
+    const color = block.color;
+    return (['light', 'dark'] as const).filter(mode =>
+        contrastRatio(color, textSurfaces[mode]) < (block.kind === 'heading' ? 3 : 4.5));
+}
 const selectedWidget = computed(() => {
     const block = selectedBlock.value;
     return block?.kind === 'widget'
@@ -311,6 +330,7 @@ function announce(message: string) {
 }
 
 function record(message: string) {
+    recovery.value = '';
     history.commit();
     widgetEditNotice.value = '';
     void persistDraft();
@@ -342,7 +362,6 @@ function clearSelection() {
     panel.value = undefined;
 }
 
-
 function addRow(index: number, count: WorkspaceHomeColumns) {
     if (canvas.value.rows.length >= maxRows) return;
     change(`Added a ${count}-column row at position ${index + 1}.`, next => {
@@ -354,6 +373,36 @@ function addRow(index: number, count: WorkspaceHomeColumns) {
     insertRowAt.value = undefined;
     focusControl(`[data-cell-add="${index}-0"]`);
 }
+
+const sheet = ref<HTMLElement>();
+const sheetSpace = ref(0);
+function revealSelection() {
+    const root = editor.value;
+    const scroller = root?.closest<HTMLElement>('.chat-input-wrapper');
+    const target = panel.value === 'row'
+        ? root?.querySelector(`[data-row-index="${styledRow.value?.index}"]`)
+        : blockElement(selected.value);
+    if (!scroller || !target || !sheet.value || !panel.value) return;
+    const pane = scroller.getBoundingClientRect();
+    const top = (root?.querySelector('.home-edit-bar')?.getBoundingClientRect().bottom ?? menuTop.value) + 8;
+    // The sheet is teleported. Measure its rendered height and scroll in the pane's CSS pixels.
+    const zoom = pane.width / scroller.offsetWidth || 1;
+    const height = sheet.value.parentElement?.getBoundingClientRect().height ?? 0;
+    const bottom = Math.min(pane.bottom, window.innerHeight - height) - 8;
+    const box = target.getBoundingClientRect();
+    if (box.top >= top && box.bottom <= bottom) return;
+    const offset = box.top - top - Math.max(0, (bottom - top - box.height) / 2);
+    scroller.scrollBy({ top: offset / zoom,
+        behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+}
+useResizeObserver(sheet, () => {
+    sheetSpace.value = (sheet.value?.parentElement?.offsetHeight ?? 0) + 12;
+    void nextTick(revealSelection);
+});
+watch([panel, selected, canvas], () => {
+    if (!panel.value || !isMobile.value) sheetSpace.value = 0;
+    else void nextTick(revealSelection);
+}, { flush: 'post' });
 
 function styleRow(id: string) {
     selected.value = '';
@@ -376,29 +425,67 @@ function resizeRow(index: number, count: WorkspaceHomeColumns) {
     const row = canvas.value.rows[index];
     if (!row || row.columns === count) return;
     const packed = packWorkspaceHomeRow({ ...row, columns: count });
+    animateReflow();
     change(`Row ${index + 1} now has ${count} columns and ${packed.length} lines.`, next => {
         next.rows[index] = { ...row, columns: count, cells: packed.flat() };
     });
 }
 
+const selectionCell = computed(() => {
+    const location = locate(canvas.value, selected.value);
+    if (!location) return;
+    const row = canvas.value.rows[location.row]!;
+    return { row, cell: row.cells[location.cell]!, index: location.row };
+});
+function setWidth(width: WorkspaceHomeColumns) {
+    const current = selectionCell.value;
+    if (!current || current.cell.span === width) return;
+    animateReflow();
+    resizeCell(current.index, current.cell.id, width);
+}
+
 function resizeCell(rowIndex: number, cellId: string, width: WorkspaceHomeColumns) {
     const row = canvas.value.rows[rowIndex];
-    const cellIndex = row?.cells.findIndex(cell => cell.id === cellId) ?? -1;
-    const cell = row?.cells[cellIndex];
-    if (!cell || cell.span === width) return;
+    if (!row || row.cells.find(cell => cell.id === cellId)?.span === width) return;
     change(`Column group in row ${rowIndex + 1} now spans ${width} columns.`, next => {
-        const cells = next.rows[rowIndex]!.cells;
-        let remaining = width - cell.span;
-        cells[cellIndex]!.span = width;
-        while (remaining > 0 && cells[cellIndex + 1] && !cells[cellIndex + 1]!.blocks.length) {
-            const adjacent = cells[cellIndex + 1]!;
-            if (adjacent.span <= remaining) {
-                remaining -= adjacent.span;
-                cells.splice(cellIndex + 1, 1);
-            } else {
-                adjacent.span = (adjacent.span - remaining) as WorkspaceHomeColumns;
-                break;
-            }
+        applyWidth(next.rows[rowIndex]!, cellId, width);
+    });
+}
+
+// The temporary projection and the committed row consume the same empty tracks.
+function applyWidth(row: WorkspaceHomeRow, cellId: string, width: WorkspaceHomeColumns) {
+    const cells = row.cells;
+    const index = cells.findIndex(cell => cell.id === cellId);
+    const cell = cells[index];
+    if (!cell) return;
+    let remaining = width - cell.span;
+    cell.span = width;
+    while (remaining > 0) {
+        const adjacent = cells[index + 1];
+        if (!adjacent || adjacent.blocks.length) break;
+        if (adjacent.span > remaining) {
+            adjacent.span = (adjacent.span - remaining) as WorkspaceHomeColumns;
+            break;
+        }
+        remaining -= adjacent.span;
+        cells.splice(index + 1, 1);
+    }
+}
+
+function animateReflow() {
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches || !editor.value) return;
+    const boxes = [...editor.value.querySelectorAll<HTMLElement>('[data-block]')].map(node =>
+        [node.dataset.block!, node.parentElement!.getBoundingClientRect()] as const);
+    void nextTick(() => {
+        for (const [id, before] of boxes) {
+            const block = blockElement(id);
+            if (!block || id === dragged.value || block.querySelector('.is-resizing')) continue;
+            const after = block.getBoundingClientRect();
+            const dx = before.left - after.left;
+            const dy = before.top - after.top;
+            if (Math.abs(dx) + Math.abs(dy) > 1) block.animate([
+                { transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' },
+            ], { duration: 175, easing: 'ease-out' });
         }
     });
 }
@@ -431,8 +518,7 @@ function appendBlock(block: WorkspaceHomeBlock, preferred: WorkspaceHomeColumns 
             next.rows[location.row]!.cells[location.cell]!.blocks[location.index] = block;
         });
         target.value = undefined;
-        selectBlock(block.id);
-        focusBlock(block.id);
+        focusInserted(block);
         return;
     }
     change(`Added ${blockLabel(block) || 'empty text'} to row ${place.row + 1}, column group ${place.cell + 1}.`, next => {
@@ -448,8 +534,7 @@ function appendBlock(block: WorkspaceHomeBlock, preferred: WorkspaceHomeColumns 
         cell.blocks.push(block);
     });
     target.value = undefined;
-    selectBlock(block.id);
-    focusBlock(block.id);
+    focusInserted(block);
 }
 
 function addBuiltin(item: typeof builtins[number]) {
@@ -482,14 +567,27 @@ function updateBlock(message: string, apply: (block: WorkspaceHomeBlock) => void
     });
 }
 
-/** On phones a tap on text starts typing; its handle opens the settings sheet. */
+function focusInserted(block: WorkspaceHomeBlock) {
+    selectBlock(block.id);
+    if (!isText(block)) return focusBlock(block.id);
+    void nextTick(() => {
+        const field = blockElement(block.id)?.querySelector<HTMLElement>('[contenteditable]');
+        if (!field) return;
+        field.focus();
+        window.getSelection()?.selectAllChildren(field);
+    });
+}
+function blockElement(id: string) {
+    return editor.value?.querySelector(`[data-block-id="${CSS.escape(id)}"]`)?.closest<HTMLElement>('.workspace-chat-home-block');
+}
+
 function tapBlock(block: WorkspaceHomeBlock) {
     if (!isMobile.value || !isText(block)) return selectBlock(block.id, true);
     selectBlock(block.id, false);
-    void nextTick(() => editor.value?.querySelector<HTMLElement>(`[data-block-id="${CSS.escape(block.id)}"]`)
-        ?.closest('.workspace-chat-home-block')?.querySelector<HTMLElement>('[contenteditable]')?.focus());
+    void nextTick(() => blockElement(block.id)?.querySelector<HTMLElement>('[contenteditable]')?.focus());
 }
 function selectBlock(id: string, openSettings = !isMobile.value) {
+    quickActions.value = false;
     selected.value = id;
     panel.value = openSettings ? 'block' : undefined;
 }
@@ -499,13 +597,13 @@ function focusControl(selector: string) {
     void nextTick(() => editor.value?.querySelector<HTMLElement>(selector)?.focus());
 }
 
-/** Centers the toolbar just above the selected block, or just below it when the space above is out of view. */
+/** Prefer the space above the selection, then look for a clear gap beside the stack. */
 function placeTools() {
     const root = editor.value;
     const bar = root?.querySelector('.home-edit-bar')?.getBoundingClientRect().bottom ?? 0;
     menuTop.value = Math.round(bar) + 8;
     const element = tools.value;
-    const block = root?.querySelector(`[data-block-id="${CSS.escape(selected.value)}"]`)?.closest('.workspace-chat-home-block');
+    const block = blockElement(selected.value);
     if (!root || !element || !block) {
         toolsAt.value = undefined;
         coveredRows.value = [];
@@ -514,13 +612,27 @@ function placeTools() {
     const frame = root.getBoundingClientRect();
     const target = block.getBoundingClientRect();
     const { width, height } = element.getBoundingClientRect();
-    // Clears the block's corner handle above it.
+    // Prefer a clear slot above or below, then the free gutter beside the block.
     const gap = 12;
-    const above = target.top - gap - height >= menuTop.value;
-    const spot = {
-        left: Math.min(Math.max(target.left + (target.width - width) / 2, frame.left), frame.right - width),
-        top: above ? target.top - gap - height : target.bottom + gap,
-    };
+    const roomAbove = target.top - gap - height >= menuTop.value;
+    const pane = (root.closest('.chat-input-wrapper') ?? root).getBoundingClientRect();
+    const center = Math.min(Math.max(target.left + (target.width - width) / 2, frame.left), frame.right - width);
+    const aboveY = target.top - gap - height;
+    const belowY = target.bottom + gap;
+    const sideY = Math.max(menuTop.value, target.top + (target.height - height) / 2);
+    const occupied = [...root.querySelectorAll('.workspace-chat-home-block, .home-add')]
+        .filter(node => node !== block).map(node => node.getBoundingClientRect());
+    const stackTop = block.closest('.workspace-chat-home-cell')?.getBoundingClientRect().top ?? target.top;
+    const candidates = [
+        { left: center, top: aboveY }, { left: center, top: belowY },
+        { left: target.right + 16, top: sideY }, { left: target.left - width - 16, top: sideY },
+        { left: center, top: stackTop - gap - height },
+    ];
+    const spot = candidates.find(({ left, top }) =>
+        left >= pane.left + 6 && left + width < pane.right - 6 && top >= menuTop.value && top + height < pane.bottom &&
+        !occupied.some(rect => rect.left < left + width && rect.right > left && rect.top < top + height && rect.bottom > top))
+        ?? { left: center, top: roomAbove ? aboveY : belowY };
+    const above = spot.top < target.top;
     // Row controls under the toolbar fade out rather than peek around it.
     coveredRows.value = [...root.querySelectorAll<HTMLElement>('.home-row-chrome')].filter(chrome => {
         const rect = chrome.getBoundingClientRect();
@@ -558,6 +670,7 @@ function removeBlock() {
         next.rows[place.row]!.cells[place.cell]!.blocks.splice(place.index, 1);
     });
     clearSelection();
+    offerUndo('Block removed');
     focusControl(`[data-cell-add="${place.row}-${place.cell}"]`);
 }
 
@@ -578,6 +691,7 @@ function relocate(id: string, destination: { row: number; cell: number; index: n
     const block = from && canvas.value.rows[from.row]?.cells[from.cell]?.blocks[from.index];
     const { row, cell, index, insert } = destination;
     if (!from || !block || (from.row === row && from.cell === cell && from.index === index)) return;
+    animateReflow();
     change(`Moved ${blockLabel(block)} to row ${row + 1}, column group ${cell + 1}, position ${index + 1}.`, next => {
         next.rows[from.row]!.cells[from.cell]!.blocks.splice(from.index, 1);
         const destinationRow = next.rows[row]!;
@@ -621,27 +735,40 @@ function startResize(event: PointerEvent, row: WorkspaceHomeRow, cell: Workspace
     const gap = parseFloat(style.columnGap) || 0;
     const unit = (rowElement.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - gap * (tracks - 1)) / tracks;
     const left = cellElement.getBoundingClientRect().left;
-    const max = Math.min(row.columns, tracks);
-    const measure = (span: number) => ({ cellId: cell.id, span: span as WorkspaceHomeColumns, width: span * unit + (span - 1) * gap });
-    resizing.value = measure(cell.span);
+    const zoom = rowElement.getBoundingClientRect().width / rowElement.offsetWidth || 1;
+    const index = canvas.value.rows.findIndex(item => item.id === row.id);
+    if (index < 0) return;
+    // The projected cell may be narrower than the saved span. A click must not shrink it.
+    const original = row.cells.find(item => item.id === cell.id)!.span;
+    resizing.value = { row: index, cellId: cell.id, span: original };
     const move = (moved: PointerEvent) => {
-        resizing.value = measure(Math.min(max, Math.max(1, Math.round((moved.clientX - left + gap) / (unit + gap)))));
+        const snapped = Math.round(((moved.clientX - left) / zoom + gap) / (unit + gap));
+        const span = snapped >= tracks && original > tracks
+            ? original : Math.min(tracks, Math.max(1, snapped)) as WorkspaceHomeColumns;
+        if (resizing.value?.span === span) return;
+        animateReflow();
+        resizing.value = { row: index, cellId: cell.id, span };
     };
-    const finish = (apply: boolean) => () => {
+    const finish = (event: PointerEvent) => {
         handle.removeEventListener('pointermove', move);
+        handle.removeEventListener('pointerup', finish);
+        handle.removeEventListener('lostpointercapture', finish);
         const span = resizing.value?.span;
         resizing.value = undefined;
-        if (apply && span) resizeCell(canvas.value.rows.indexOf(row), cell.id, span);
+        if (event.type === 'pointerup' && span) resizeCell(index, cell.id, span);
+        void nextTick(placeTools);
     };
     handle.addEventListener('pointermove', move);
-    handle.addEventListener('pointerup', finish(true), { once: true });
-    handle.addEventListener('pointercancel', finish(false), { once: true });
+    handle.addEventListener('pointerup', finish);
+    handle.addEventListener('lostpointercapture', finish);
 }
-function nudgeWidth(row: WorkspaceHomeRow, cell: WorkspaceHomeCell, step: -1 | 1) {
-    const span = cell.span + step;
-    if (span >= 1 && span <= row.columns) resizeCell(canvas.value.rows.indexOf(row), cell.id, span as WorkspaceHomeColumns);
+function nudgeWidth(row: WorkspaceHomeRow, step: -1 | 1) {
+    if (!selectionCell.value) return;
+    const span = selectionCell.value.cell.span + step;
+    if (span >= 1 && span <= row.columns) setWidth(span as WorkspaceHomeColumns);
 }
 function startDrag(event: DragEvent, id: string) {
+    if (touch) { event.preventDefault(); return; }
     if (!event.dataTransfer) return;
     dragged.value = id;
     event.dataTransfer.effectAllowed = 'move';
@@ -661,23 +788,102 @@ function dragTo(event: DragEvent, row: number, cell: number, index: number, inse
     draggingTo.value = { row, cell, index, insert };
 }
 /** Over a block: reorder within its own cell (top or bottom half), or trade places with a block elsewhere. */
-function dragOverBlock(event: DragEvent, row: number, cell: number, index: number, id: string) {
-    const from = dragged.value ? locate(canvas.value, dragged.value) : undefined;
-    if (!from) return;
-    dragTo(event, row, cell, index);
-    if (id === dragged.value) draggingTo.value = undefined;
-    else if (from.row !== row || from.cell !== cell) draggingTo.value = { row, cell, index, swap: id };
+function overBlock(element: HTMLElement, y: number, id: string) {
+    const from = locate(canvas.value, dragged.value);
+    const to = locate(canvas.value, id);
+    draggingTo.value = undefined;
+    if (!from || !to || id === dragged.value) return;
+    if (from.row !== to.row || from.cell !== to.cell) draggingTo.value = { ...to, swap: id };
     else {
-        const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
-        const at = index + Number(event.clientY > box.top + box.height / 2);
-        draggingTo.value = at === from.index || at === from.index + 1 ? undefined : { row, cell, index: at };
+        const box = element.getBoundingClientRect();
+        const index = to.index + Number(y > box.top + box.height / 2);
+        if (index !== from.index && index !== from.index + 1) draggingTo.value = { ...to, index };
     }
 }
+
+// Do not claim a scrolling gesture. Only a stationary press lifts the block.
+let hold: ReturnType<typeof setTimeout> | undefined;
+let edgeFrame = 0;
+let touch: { x: number; y: number } | undefined;
+const liftedBlock = computed(() => {
+    const at = locate(canvas.value, dragged.value);
+    return at ? canvas.value.rows[at.row]!.cells[at.cell]!.blocks[at.index] : undefined;
+});
+const lift = shallowRef<{ x: number; y: number }>();
+function touchStart(event: TouchEvent) {
+    if (event.touches.length !== 1) return cancelTouch();
+    const hit = (event.target as HTMLElement).closest('.home-block-hit, .home-block-handle');
+    const id = hit?.closest<HTMLElement>('[data-block]')?.dataset.block;
+    if (!id || preview.value || (isMobile.value && panel.value)) return;
+    const point = event.touches[0]!;
+    touch = { x: point.clientX, y: point.clientY };
+    hold = setTimeout(() => {
+        if (!touch) return;
+        dragged.value = id;
+        lift.value = { x: touch.x, y: touch.y };
+        announce('Lifted block. Drag to another block to swap, or to an empty slot to move.');
+    }, 380);
+}
+function touchMove(event: TouchEvent) {
+    if (!touch) return;
+    const point = event.touches[0]!;
+    const x = point.clientX;
+    const y = point.clientY;
+    if (!lift.value) {
+        if (Math.hypot(x - touch.x, y - touch.y) > 8) cancelTouch();
+        return;
+    }
+    event.preventDefault();
+    lift.value = { x, y };
+    updateTouchTarget();
+}
+function updateTouchTarget() {
+    cancelAnimationFrame(edgeFrame);
+    if (!lift.value) return;
+    const { x, y } = lift.value;
+    const scroller = editor.value?.closest('.chat-input-wrapper');
+    if (scroller) {
+        const bottom = scroller.getBoundingClientRect().bottom;
+        const step = y < menuTop.value + 32 ? -7 : y > bottom - 44 ? 7 : 0;
+        if (step) {
+            const before = scroller.scrollTop;
+            scroller.scrollTop += step;
+            if (scroller.scrollTop !== before) edgeFrame = requestAnimationFrame(updateTouchTarget);
+        }
+    }
+    const target = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-block], [data-cell-add]');
+    draggingTo.value = undefined;
+    if (!target || !editor.value?.contains(target)) return;
+    if (target.dataset.block) overBlock(target, y, target.dataset.block);
+    else if (target.dataset.cellAdd) {
+        const [r, c, empty] = target.dataset.cellAdd.split('-');
+        const row = Number(r), cell = Number(c);
+        const index = empty ? 0 : canvas.value.rows[row]?.cells[cell]?.blocks.length ?? 0;
+        draggingTo.value = { row, cell, index, insert: empty ? true : undefined };
+    }
+}
+function cancelTouch() {
+    clearTimeout(hold);
+    cancelAnimationFrame(edgeFrame);
+    touch = undefined;
+    if (lift.value) endDrag();
+    lift.value = undefined;
+}
+function touchEnd(event: TouchEvent) {
+    if (touch && lift.value && Math.hypot(lift.value.x - touch.x, lift.value.y - touch.y) < 8 && !draggingTo.value) {
+        event.preventDefault();
+        selectBlock(dragged.value, true);
+        quickActions.value = isMobile.value;
+    } else if (lift.value) drop(event);
+    cancelTouch();
+}
+useEventListener(window, 'blur', cancelTouch);
+onBeforeUnmount(cancelTouch);
 function endDrag() {
     dragged.value = '';
     draggingTo.value = undefined;
 }
-function drop(event: DragEvent) {
+function drop(event: DragEvent | TouchEvent) {
     event.preventDefault();
     const position = draggingTo.value;
     const id = dragged.value;
@@ -694,6 +900,7 @@ function swapBlocks(id: string, other: string) {
     if (!a || !b) return;
     const first = canvas.value.rows[a.row]!.cells[a.cell]!.blocks[a.index]!;
     const second = canvas.value.rows[b.row]!.cells[b.cell]!.blocks[b.index]!;
+    animateReflow();
     change(`Swapped ${blockLabel(first) || 'empty text'} with ${blockLabel(second) || 'empty text'}.`, next => {
         next.rows[a.row]!.cells[a.cell]!.blocks[a.index] = second;
         next.rows[b.row]!.cells[b.cell]!.blocks[b.index] = first;
@@ -714,6 +921,16 @@ function shortcutCopy(id: string, field: string, text: string | false) {
     return edit?.id === id && edit.field === field ? edit.text : text || '';
 }
 
+// Catch Escape before TemplateEditableText blurs and commits the field.
+function cancelCopy(event: KeyboardEvent, id: string) {
+    if (event.isComposing) return;
+    event.preventDefault();
+    event.stopPropagation();
+    pendingCopy.value = undefined;
+    (event.currentTarget as HTMLElement).blur();
+    focusBlock(id);
+}
+
 function finishCopy() {
     const edit = pendingCopy.value;
     if (!edit) return;
@@ -728,6 +945,7 @@ function finishCopy() {
 function undo(redo = false) {
     finishCopy();
     if (redo ? !history.canRedo.value : !history.canUndo.value) return;
+    recovery.value = '';
     if (redo) history.redo();
     else history.undo();
     if (!selectedBlock.value) clearSelection();
@@ -871,7 +1089,7 @@ async function publish() {
         await deleteWorkspaceHomeDraft(scope, publishing).catch(() => {});
         if (scope !== key.value || request !== generation) return;
         session.applyWorkspaceHome({ userId, workspaceId: id }, settings);
-        toast.add({ title: 'Published', description: 'Your start screen is live. Members see it on their next new chat.', color: 'success' });
+        emit('published');
         confirm.value = false;
         open.value = false;
     } catch (failure) {
@@ -892,12 +1110,14 @@ function resetToTheme() {
     clearSelection();
     layout.value = null;
     record('Reset to the workspace theme. Publish to apply.');
+    offerUndo('Theme restored');
 }
 
 function emptyHome() {
     clearSelection();
     layout.value = { version: 1, rows: [] };
     record('Cleared the start screen. Undo restores the previous layout.');
+    offerUndo('Layout cleared');
 }
 
 function actionField(field: 'label' | 'description' | 'icon', value?: string) {
@@ -949,9 +1169,15 @@ const shownIcons = computed(() => {
     const term = iconQuery.value.trim().toLowerCase().replace(/\s+/g, '-');
     return term ? shortcutIcons.filter(name => name.includes(term)) : shortcutIcons;
 });
-/** The canvas with a hovered icon previewed on the selected shortcut. */
+/** Transient resize and icon previews never enter the draft or undo history. */
 const shown = computed(() => {
     const icon = previewIcon.value;
+    const width = resizing.value;
+    if (width) {
+        const draft = copy(canvas.value);
+        applyWidth(draft.rows[width.row]!, width.cellId, width.span);
+        return draft;
+    }
     if (!icon) return canvas.value;
     return { ...canvas.value, rows: canvas.value.rows.map(row => ({ ...row, cells: row.cells.map(cell => ({
         ...cell, blocks: cell.blocks.map(block => block.id === selected.value && block.kind === 'action' ? { ...block, icon } : block),
@@ -1000,10 +1226,23 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
 <template>
     <div
         ref="editor" class="home-edit chat-empty-state" :class="{ 'home-edit--preview': preview, 'home-edit--dragging': !!dragged }"
+        :style="sheetSpace ? { paddingBottom: sheetSpace + 'px' } : undefined"
         :data-layout="appearance?.layout ?? 'cards'" @dragover="draggingTo = undefined"
+        @touchstart.passive="touchStart" @touchmove="touchMove" @touchend="touchEnd" @touchcancel="cancelTouch"
         role="region" aria-label="Customize start screen" @keydown="keyboard"
     >
         <div role="status" aria-live="polite" class="sr-only">{{ notice }}</div>
+        <div v-if="recovery && !panel && !preview" class="home-recovery">
+            {{ recovery }}
+            <UButton variant="link" color="primary" @click="undo()">Undo</UButton>
+        </div>
+        <Teleport to="body">
+            <div v-if="lift && liftedBlock" class="home-lift" aria-hidden="true"
+                :style="{ left: lift.x + 'px', top: lift.y + 'px' }">
+                <UIcon :name="kindIcon(liftedBlock)" />
+                <span>{{ blockLabel(liftedBlock) || kindName(liftedBlock) }}</span>
+            </div>
+        </Teleport>
         <DefinePresets v-slot="{ at }">
             <div class="home-presets" :class="{ 'home-presets--end': at === canvas.rows.length }" role="group" aria-label="Choose a row layout">
                 <div class="home-presets-header">
@@ -1081,6 +1320,24 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
                 </section>
             </template>
         </DefineRowStyle>
+        <DefineTextColor>
+            <template v-if="selectedBlock && (selectedBlock.kind === 'heading' || selectedBlock.kind === 'text')">
+                <TemplateColorField
+                    label="Text color" fallback="#171717" :model-value="selectedBlock.color"
+                    @update:model-value="updateBlock('Updated text color.', block => { if (block.kind === 'heading' || block.kind === 'text') block.color = $event; })"
+                />
+                <div v-if="selectedBlock.color" class="home-contrast">
+                    <span v-for="(background, mode) in textSurfaces" :key="mode" :style="{ background }">
+                        <b :style="{ color: selectedBlock.color }">Aa</b>
+                        <small :style="{ color: mode === 'light' ? '#171717' : '#ffffff' }">{{ mode === 'light' ? 'Light' : 'Dark' }}</small>
+                    </span>
+                    <p v-if="hardToRead(selectedBlock).length" role="status">
+                        Low contrast on {{ hardToRead(selectedBlock).join(' and ') }} surfaces.
+                        <UButton size="sm" color="neutral" variant="link" @click="updateBlock('Using automatic text color.', block => { if (block.kind === 'heading' || block.kind === 'text') delete block.color; })">Use automatic color</UButton>
+                    </p>
+                </div>
+            </template>
+        </DefineTextColor>
         <DefineIconPicker>
             <div class="home-icons">
                 <UInput v-model="iconQuery" icon="i-lucide-search" size="sm" placeholder="Search icons" aria-label="Search icons" class="w-full" />
@@ -1108,6 +1365,20 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
                 </label>
             </template>
         </DefineWidgetSettings>
+        <DefineWidth>
+            <div v-if="selectionCell && selectionCell.row.columns > 1" class="home-width" role="group" aria-label="Resize">
+                <span>Width</span>
+                <button v-for="n in selectionCell.row.columns" :key="n" type="button"
+                    :aria-label="n + (n === 1 ? ' column' : ' columns')" :aria-pressed="selectionCell.cell.span === n"
+                    @click="setWidth(n as WorkspaceHomeColumns)">{{ n }}</button>
+            </div>
+            <p
+                v-if="isMobile && selectionCell && selectionCell.row.columns > 1 && selectionCell.row.cells.some(cell => cell.blocks.some(block => block.kind === 'action'))"
+                class="home-sheet-subtitle min-[480px]:hidden"
+            >
+                Shortcuts stack here. Width applies on larger screens.
+            </p>
+        </DefineWidth>
         <DefineSheet>
                 <header class="home-sheet-header">
                     <span class="home-sheet-icon" aria-hidden="true">
@@ -1115,7 +1386,7 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
                     </span>
                     <div class="min-w-0 flex-1">
                         <h3 class="home-sheet-title">{{ panel === 'backdrop' ? 'Backdrop' : panel === 'row' ? 'Row ' + ((styledRow?.index ?? 0) + 1) : selectedBlock ? kindName(selectedBlock) : '' }}</h3>
-                        <p v-if="selectedBlock && isText(selectedBlock)" class="home-sheet-subtitle">Type directly on the screen.</p>
+                        <p v-if="!quickActions && selectedBlock && isText(selectedBlock)" class="home-sheet-subtitle">Type directly on the screen.</p>
                         <p v-else-if="panel === 'backdrop'" class="home-sheet-subtitle">Behind everything on the start screen.</p>
                         <p v-else-if="panel === 'row'" class="home-sheet-subtitle">The box around this row and the space inside it.</p>
                     </div>
@@ -1132,12 +1403,22 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
                     </template>
 
                     <template v-else-if="selectedBlock">
-                        <section v-if="selectedBlock.kind === 'heading' || selectedBlock.kind === 'text'" class="home-sheet-section">
+                        <section class="home-sheet-section">
+                            <h4>Arrange</h4>
+                            <div class="home-sheet-grid">
+                                <UButton color="neutral" variant="soft" icon="i-lucide-arrow-up" @click="stepBlock(selected, -1)">Move up</UButton>
+                                <UButton color="neutral" variant="soft" icon="i-lucide-arrow-down" @click="stepBlock(selected, 1)">Move down</UButton>
+                                <UButton color="neutral" variant="soft" icon="i-lucide-copy" :disabled="blockCount >= maxBlocks" @click="duplicateBlock">Duplicate</UButton>
+                                <UButton v-if="selectedBlock.kind === 'widget'" color="neutral" variant="soft" icon="i-lucide-repeat-2" @click="replaceWidget">Replace</UButton>
+                            </div>
+                            <ReuseWidth />
+                        </section>
+                        <section v-if="quickActions" class="home-sheet-section">
+                            <UButton block color="neutral" variant="soft" icon="i-lucide-pencil" @click="isText(selectedBlock) ? tapBlock(selectedBlock) : quickActions = false">Edit {{ kindName(selectedBlock).toLowerCase() }}</UButton>
+                        </section>
+                        <section v-else-if="selectedBlock.kind === 'heading' || selectedBlock.kind === 'text'" class="home-sheet-section">
                             <h4>Style</h4>
-                            <TemplateColorField
-                                label="Text color" fallback="#171717" :model-value="selectedBlock.color"
-                                @update:model-value="updateBlock('Updated text color.', block => { if (block.kind === 'heading' || block.kind === 'text') block.color = $event; })"
-                            />
+                            <ReuseTextColor />
                             <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-rotate-ccw" class="justify-self-start -ms-2.5" @click="updateBlock('Restored the theme text.', block => { if (block.kind === 'heading' || block.kind === 'text') delete block.text; })">Use theme text</UButton>
                         </section>
                         <section v-else-if="selectedBlock.kind === 'artwork'" class="home-sheet-section">
@@ -1153,7 +1434,10 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
                             </label>
                         </section>
                         <section v-else-if="selectedBlock.kind === 'action'" class="home-sheet-section">
-                            <h4>Content</h4>
+                            <div class="home-sheet-line justify-between">
+                                <h4>Content</h4>
+                                <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-rotate-ccw" class="-me-2.5" @click="updateBlock('Restored the theme action.', block => { if (block.kind === 'action') { delete block.label; delete block.description; delete block.icon; } })">Use theme defaults</UButton>
+                            </div>
                             <label class="home-field">
                                 <span>Label</span>
                                 <UInput :model-value="selectedBlock.label" :placeholder="blockLabel(selectedBlock)" maxlength="120" @change="actionField('label', fieldValue($event) || undefined)" />
@@ -1162,28 +1446,16 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
                                 <span>Description</span>
                                 <UInput :model-value="selectedBlock.description" placeholder="Theme default" maxlength="300" @change="actionField('description', fieldValue($event) || undefined)" />
                             </label>
-                            <div class="home-field">
-                                <span>Icon</span>
+                            <details class="home-field home-icon-details">
+                                <summary>Change icon</summary>
                                 <ReuseIconPicker />
-                            </div>
-                            <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-rotate-ccw" class="justify-self-start -ms-2.5" @click="updateBlock('Restored the theme action.', block => { if (block.kind === 'action') { delete block.label; delete block.description; delete block.icon; } })">Use theme defaults</UButton>
+                            </details>
                         </section>
                         <section v-else-if="selectedWidget?.settings?.length" class="home-sheet-section">
                             <h4>Display</h4>
                             <ReuseWidgetSettings />
                         </section>
 
-                        <section class="home-sheet-section">
-                            <h4>Arrange</h4>
-                            <div class="home-sheet-grid">
-                                <template v-if="isMobile">
-                                    <UButton color="neutral" variant="soft" icon="i-lucide-arrow-up" @click="stepBlock(selected, -1)">Move up</UButton>
-                                    <UButton color="neutral" variant="soft" icon="i-lucide-arrow-down" @click="stepBlock(selected, 1)">Move down</UButton>
-                                </template>
-                                <UButton color="neutral" variant="soft" icon="i-lucide-copy" :disabled="blockCount >= maxBlocks" @click="duplicateBlock">Duplicate</UButton>
-                                <UButton v-if="selectedBlock.kind === 'widget'" color="neutral" variant="soft" icon="i-lucide-repeat-2" @click="replaceWidget">Replace</UButton>
-                            </div>
-                        </section>
                     </template>
                 </div>
                 <footer v-if="panel === 'block' && selectedBlock" class="home-sheet-footer">
@@ -1221,7 +1493,7 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
                     <UButton icon="i-lucide-redo-2" color="neutral" variant="ghost" aria-label="Redo layout change" class="home-bar-icon" :disabled="!history.canRedo.value" @click="undo(true)" />
                 </UTooltip>
                 <UPopover
-                    v-if="!isMobile" :open="panel === 'backdrop'" :content="menu()"
+                    v-if="!isMobile" :open="panel === 'backdrop'" :content="{ ...menu(), align: 'start' }"
                     @update:open="(value: boolean) => { if (value) { clearSelection(); panel = 'backdrop'; } else if (panel === 'backdrop') panel = undefined; }"
                 >
                     <UButton
@@ -1239,10 +1511,10 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
                 <UButton color="neutral" variant="ghost" aria-label="Close editor" :icon="isMobile ? 'i-lucide-x' : undefined" :square="isMobile" class="home-bar-icon" :disabled="saving" @click="open = false">{{ isMobile ? '' : 'Close' }}</UButton>
             </UTooltip>
             <UButton
-                icon="i-lucide-send"
+                class="home-publish" aria-label="Publish" icon="i-lucide-send"
                 :disabled="!state?.canEdit || state.readFailed || !dirty || conflict || missingArtwork.size > 0 || loading || uploading || saving"
                 @click="finishCopy(); confirm = true"
-            >Publish</UButton>
+            ><span class="home-publish-label">Publish</span></UButton>
         </div>
 
         <!-- Only things that need the owner's attention appear here. -->
@@ -1288,6 +1560,7 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
                     :label="field === 'label' ? 'Shortcut label' : 'Shortcut description'"
                     :placeholder="field === 'label' ? 'Shortcut name' : 'Add a description'" :maxlength="field === 'label' ? 120 : 300"
                     editable @update="updateCopy(block.id, $event, field as CopyField)" @focusout="finishCopy"
+                    @keydown.esc.capture="cancelCopy($event, block.id)"
                 />
             </template>
             <template #block="{ block }">
@@ -1302,6 +1575,7 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
                     :label="block.kind === 'heading' ? 'Heading' : 'Text'"
                     placeholder="Add your text here" :maxlength="2000" :multiline="block.kind === 'text'"
                     editable @update="updateCopy(block.id, $event)" @focusout="finishCopy"
+                    @keydown.esc.capture="cancelCopy($event, block.id)"
                 />
             </template>
 
@@ -1352,23 +1626,24 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
 
             <template #block-chrome="{ block, row, cell }">
                 <div
-                    class="home-block-chrome"
+                    class="home-block-chrome" :data-block="block.id" :data-low-contrast="hardToRead(block).includes(theme.current.value === 'dark' ? 'dark' : 'light') || undefined"
                     :class="{ 'is-selected': selected === block.id, 'is-text': typingOnCanvas(block), 'is-dragging': dragged === block.id, 'is-drop-target': draggingTo?.swap === block.id }"
                 >
                     <div
                         v-if="!typingOnCanvas(block) || dragged" class="home-block-hit" aria-hidden="true" :draggable="!isMobile"
+                        @contextmenu.prevent="!touch && selectBlock(block.id, true)"
                         @click="tapBlock(block)" @dragstart="startDrag($event, block.id)" @dragend="endDrag"
-                        @dragover="dragOverBlock($event, canvas.rows.indexOf(row), cellIndex(canvas.rows.indexOf(row), cell), cell.blocks.indexOf(block), block.id)"
+                        @dragover.prevent.stop="overBlock($event.currentTarget as HTMLElement, $event.clientY, block.id)"
                         @drop="drop"
                     />
                     <span
-                        v-if="draggingTo && !draggingTo.swap && !draggingTo.insert && draggingTo.row === canvas.rows.indexOf(row) && draggingTo.cell === cellIndex(canvas.rows.indexOf(row), cell) && draggingTo.index === cell.blocks.indexOf(block)"
+                        v-if="draggingTo && !draggingTo.swap && !draggingTo.insert && draggingTo.row === shown.rows.indexOf(row) && draggingTo.cell === cellIndex(shown.rows.indexOf(row), cell) && draggingTo.index === cell.blocks.indexOf(block)"
                         class="home-drop-line" aria-hidden="true"
                     />
                     <button
                         type="button" class="home-block-handle" :data-block-id="block.id" :draggable="!isMobile"
                         :aria-label="blockLabel(block) || 'Empty text'" :aria-pressed="selected === block.id" :title="kindName(block)"
-                        @click="selectBlock(block.id, true)" @dragstart="startDrag($event, block.id)" @dragend="endDrag"
+                        @contextmenu.prevent @click="selectBlock(block.id, true)" @dragstart="startDrag($event, block.id)" @dragend="endDrag"
                         @keydown.left.prevent="stepBlock(block.id, -1)" @keydown.up.prevent="stepBlock(block.id, -1)"
                         @keydown.right.prevent="stepBlock(block.id, 1)" @keydown.down.prevent="stepBlock(block.id, 1)"
                     >
@@ -1382,18 +1657,16 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
                     <template v-if="selected === block.id && !isMobile && row.columns > 1">
                         <span
                             v-if="resizing?.cellId === cell.id" class="home-resize-preview" aria-hidden="true"
-                            :style="{ width: resizing.width + 'px' }"
                         ><b>{{ resizing.span }} / {{ row.columns }}</b></span>
                         <span
                             class="home-block-resize" role="slider" tabindex="0"
                             :class="{ 'is-resizing': resizing?.cellId === cell.id }"
-                            :style="resizing?.cellId === cell.id ? { left: resizing.width + 5 + 'px', right: 'auto' } : undefined"
                             :aria-label="'Width of ' + (blockLabel(block) || 'empty text')"
-                            aria-valuemin="1" :aria-valuemax="row.columns" :aria-valuenow="cell.span"
-                            :aria-valuetext="cell.span + ' of ' + row.columns + ' columns'"
+                            aria-valuemin="1" :aria-valuemax="row.columns" :aria-valuenow="resizing?.span ?? selectionCell?.cell.span"
+                            :aria-valuetext="(resizing?.span ?? selectionCell?.cell.span) + ' of ' + row.columns + ' columns'"
                             @pointerdown="startResize($event, row, cell)"
-                            @keydown.left.prevent="nudgeWidth(row, cell, -1)" @keydown.down.prevent="nudgeWidth(row, cell, -1)"
-                            @keydown.right.prevent="nudgeWidth(row, cell, 1)" @keydown.up.prevent="nudgeWidth(row, cell, 1)"
+                            @keydown.left.prevent="nudgeWidth(row, -1)" @keydown.down.prevent="nudgeWidth(row, -1)"
+                            @keydown.right.prevent="nudgeWidth(row, 1)" @keydown.up.prevent="nudgeWidth(row, 1)"
                         />
                     </template>
                 </div>
@@ -1449,7 +1722,7 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
             </template>
         </WorkspaceChatHome>
         <p v-if="!preview && !panel && canvas.rows.length" class="home-edit-hint" aria-hidden="true">
-            Select anything to change it. Use <UIcon name="i-lucide-plus" /> to add widgets.
+            {{ isMobile ? 'Tap to edit. Hold and drag to move.' : 'Select anything to change it.' }} Use <UIcon name="i-lucide-plus" /> to add widgets.
         </p>
 
         <!-- Desktop: a slim toolbar beside the selected block. Text is typed on the canvas. -->
@@ -1475,10 +1748,7 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
                     <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-palette" trailing-icon="i-lucide-chevron-down">Color</UButton>
                     <template #content>
                         <div class="home-menu">
-                            <TemplateColorField
-                                label="Text color" fallback="#171717" :model-value="selectedBlock.color"
-                                @update:model-value="updateBlock('Updated text color.', block => { if (block.kind === 'heading' || block.kind === 'text') block.color = $event; })"
-                            />
+                            <ReuseTextColor />
                         </div>
                     </template>
                 </UPopover>
@@ -1517,6 +1787,12 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
                 </UPopover>
                 <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-repeat-2" @click="replaceWidget">Replace</UButton>
             </template>
+            <UPopover v-if="selectionCell && selectionCell.row.columns > 1" :content="toolMenu">
+                <UTooltip text="Resize">
+                    <UButton color="neutral" variant="ghost" size="sm" square icon="i-lucide-move-horizontal" aria-label="Resize" />
+                </UTooltip>
+                <template #content><div class="home-menu"><ReuseWidth /></div></template>
+            </UPopover>
             <span class="home-tools-divider" aria-hidden="true" />
             <UTooltip text="Duplicate">
                 <UButton color="neutral" variant="ghost" size="sm" square icon="i-lucide-copy" aria-label="Duplicate" :disabled="blockCount >= maxBlocks" @click="duplicateBlock" />
@@ -1528,29 +1804,37 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
 
         <!-- Phones: the settings sheet for the selected block, row or backdrop. -->
         <ResponsiveSettingsSurface
-            v-if="isMobile" :open="!!panel && !preview" mobile :title="sheetLabel" description="Change the selected part of the start screen."
+            v-if="isMobile" :open="!!panel && !preview" mobile fit-content :title="sheetLabel" description="Change the selected part of the start screen."
             @update:open="value => { if (!value) clearSelection(); }"
         >
             <template #content>
-                <div class="home-sheet"><ReuseSheet /></div>
+                <div ref="sheet" class="home-sheet"><ReuseSheet /></div>
             </template>
         </ResponsiveSettingsSurface>
 
         <ResponsiveSettingsSurface
-            :open="!!target && (isMobile || !!pickerAnchor)" :mobile="isMobile" :reference="pickerAnchor" title="Add widget" description="Choose what to place in this spot."
+            :open="!!target && (isMobile || !!pickerAnchor)" :mobile="isMobile" :reference="pickerAnchor" manual-focus-return title="Add widget" description="Choose what to place in this spot."
             @update:open="value => { if (!value) closePicker(); }"
         >
             <template #content>
                 <UCommandPalette
                     v-model:search-term="query" :groups="pickerGroups" placeholder="Search widgets"
-                    :ui="pickerUi" empty="Nothing matches that search."
-                    :class="isMobile ? 'min-h-0 flex-1' : 'w-[320px] max-h-[min(440px,60vh)]'"
-                />
+                    :ui="pickerUi"
+                    :class="isMobile ? 'min-h-0 flex-1' : 'w-[320px] h-[min(420px,55vh,var(--reka-popover-content-available-height,55vh))]'"
+                >
+                    <template #empty>
+                        <p>No widgets found</p>
+                        <UButton v-if="query" color="neutral" variant="link" @click="query = ''">Clear search</UButton>
+                    </template>
+                </UCommandPalette>
             </template>
         </ResponsiveSettingsSurface>
         <UModal v-model:open="confirm" title="Publish start screen?" description="Everyone in this workspace sees it the next time they start a new chat." :dismissible="!saving">
             <template #body>
                 <p class="text-sm text-(--md-on-surface-variant)">Everyone in this workspace sees it the next time they start a new chat.</p>
+                <p v-if="canvas.rows.some(row => row.cells.some(cell => cell.blocks.some(block => hardToRead(block).length)))" class="mt-3 text-sm" role="status">
+                    Some custom text colors have low contrast. Check both light and dark surfaces or choose automatic color.
+                </p>
             </template>
             <template #footer>
                 <div class="flex w-full flex-col-reverse gap-2 sm:flex-row sm:justify-end">
@@ -1751,7 +2035,8 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
     flex: none;
     display: flex;
     align-items: center;
-    gap: 8px;    transition: opacity 0.15s ease, visibility 0.15s;
+    gap: 8px;
+    transition: opacity 0.15s ease, visibility 0.15s;
 }
 .home-row-chrome.is-covered {
     opacity: 0;
@@ -2015,8 +2300,8 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
     position: absolute;
     z-index: 2;
     top: 50%;
-    right: -7px;
-    width: 14px;
+    right: -14px;
+    width: 28px;
     height: clamp(28px, 60%, 72px);
     translate: 0 -50%;
     cursor: ew-resize;
@@ -2027,7 +2312,7 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
 .home-block-resize::after {
     content: '';
     position: absolute;
-    inset: 0 4px;
+    inset: 0 11px;
     border-radius: var(--home-round);
     background: color-mix(in srgb, var(--md-outline-variant) 70%, transparent);
     transition: background-color var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease),
@@ -2041,7 +2326,7 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
 .home-resize-preview {
     position: absolute;
     z-index: 1;
-    inset: 6px auto 6px 6px;
+    inset: 6px;
     display: grid;
     place-items: center;
     border: 2px dashed var(--md-primary);
@@ -2055,6 +2340,10 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
 }
 @starting-style { .home-resize-preview { opacity: 0; } }
 .home-resize-preview > b {
+    position: absolute;
+    right: 0;
+    top: -30px;
+    white-space: nowrap;
     padding: 2px 8px;
     border-radius: var(--home-round);
     background: var(--md-primary);
@@ -2062,91 +2351,6 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
 }
 @media (prefers-reduced-motion: reduce) {
     .home-block-resize, .home-resize-preview { transition: none; }
-}
-.home-drop-line { pointer-events: none !important; }
-.home-block-chrome > * { pointer-events: auto; }
-.home-block-hit { position: absolute; inset: 0; border-radius: inherit; }
-/* Corner badges, like home-screen editing: grip top-left, remove top-right.
-   The settings sheet names the block, so neither needs a text label. */
-.home-block-handle,
-.home-block-remove {
-    position: absolute;
-    top: -6px;
-    display: grid;
-    place-items: center;
-    width: 24px;
-    height: 24px;
-    border-radius: var(--home-round);
-    box-shadow: var(--app-elevation-low, none);
-    opacity: 0;
-    scale: 0.8;
-    transition: opacity var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease),
-        scale var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease);
-}
-.home-block-handle {
-    left: -6px;
-    background: var(--md-surface);
-    border: var(--md-border-width, 1px) solid var(--md-border-color, var(--md-outline-variant));
-    color: var(--md-on-surface-variant);
-    cursor: grab;
-}
-.home-block-handle :deep(svg) { width: 14px; height: 14px; }
-.home-block-remove {
-    right: -6px;
-    background: var(--md-error);
-    color: var(--md-on-error, #fff);
-}
-.home-block-remove :deep(svg) { width: 16px; height: 16px; }
-.home-edit :deep(.workspace-chat-home-block:hover) > .home-block-chrome :is(.home-block-handle, .home-block-remove),
-.home-block-chrome.is-selected :is(.home-block-handle, .home-block-remove),
-.home-block-chrome :is(.home-block-handle, .home-block-remove):focus-visible { opacity: 1; scale: 1; }
-.home-block-chrome.is-selected .home-block-handle { background: var(--md-primary); border-color: var(--md-primary); color: var(--md-on-primary); }
-@media (hover: none) {
-    /* Touch has no hover: controls appear on the block you tap, nowhere else. */
-    .home-edit :deep(.workspace-chat-home-cell:not(:has(.is-selected))) > .home-add:not(.home-add--empty) { display: none; }
-    /* Invisible controls must not take taps: a stray touch could remove a block. */
-    .home-block-chrome:not(.is-selected) :is(.home-block-handle, .home-block-remove) { visibility: hidden; }
-}
-/* Drag the right edge of the selected block to change how many columns it spans. */
-.home-block-resize {
-    position: absolute;
-    top: 50%;
-    right: -1px;
-    width: 10px;
-    height: clamp(18px, 45%, 40px);
-    translate: 0 -50%;
-    border: var(--md-border-width, 1px) solid var(--md-primary);
-    border-radius: var(--home-round);
-    background: var(--md-surface);
-    box-shadow: var(--app-elevation-low, none);
-    cursor: ew-resize;
-    touch-action: none;
-}
-.home-block-resize::after {
-    content: '';
-    position: absolute;
-    inset: 25% 3px;
-    border-inline: 1px solid color-mix(in srgb, var(--md-primary) 60%, transparent);
-}
-.home-block-resize:focus-visible { outline: var(--app-focus-ring-width, 2px) solid var(--md-focus-ring, var(--md-primary)); outline-offset: 2px; }
-.home-resize-preview {
-    position: absolute;
-    z-index: 1;
-    inset: 6px auto 6px 6px;
-    display: grid;
-    place-items: center;
-    border: 2px dashed var(--md-primary);
-    border-radius: var(--md-border-radius-large, 14px);
-    background: color-mix(in srgb, var(--md-primary) 8%, transparent);
-    font-size: 12px;
-    font-weight: 600;
-    pointer-events: none !important;
-}
-.home-resize-preview > b {
-    padding: 2px 8px;
-    border-radius: var(--home-round);
-    background: var(--md-primary);
-    color: var(--md-on-primary);
 }
 .home-drop-line {
     position: absolute;
@@ -2186,7 +2390,6 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
 .home-empty h2 { font-size: 18px; font-weight: 600; }
 .home-empty p { max-width: 26rem; font-size: 14px; color: var(--md-on-surface-variant); margin-bottom: 6px; }
 
-/* Settings sheet */
 /* Phone settings sheet */
 .home-sheet {
     display: flex;
@@ -2233,7 +2436,8 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
     display: grid;
     grid-template-columns: repeat(8, 32px);
     gap: 4px;
-    max-height: 196px;
+    height: 196px;
+    align-content: start;
     overflow: auto;
 }
 .home-icon-option {
@@ -2252,6 +2456,7 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
 }
 .home-icon-option :deep(svg) { width: 18px; height: 18px; }
 .home-icon-option:focus-visible { outline: var(--app-focus-ring-width, 2px) solid var(--md-focus-ring, var(--md-primary)); outline-offset: 1px; }
+.home-menu--icons .home-icons { width: 284px; grid-template-rows: auto 196px; }
 .home-icons-empty { padding: 12px 4px; font-size: 13px; color: var(--md-on-surface-variant); }
 .home-sheet-header {
     display: flex;
@@ -2272,11 +2477,11 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
 }
 .home-sheet-title { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .home-sheet-subtitle { font-size: 12px; color: var(--md-on-surface-variant); }
-.home-sheet-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 4px 14px 14px; }
+.home-sheet-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 0 14px 6px; }
 .home-sheet-section {
     display: grid;
-    gap: 10px;
-    padding-block: 14px;
+    gap: 9px;
+    padding-block: 10px;
     border-bottom: var(--md-border-width, 1px) solid color-mix(in srgb, var(--md-outline-variant) 60%, transparent);
 }
 .home-sheet-section:last-child { border-bottom: 0; }
@@ -2310,6 +2515,62 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
 }
 .home-select:focus-visible { outline: var(--app-focus-ring-width, 2px) solid var(--md-focus-ring, var(--md-primary)); outline-offset: 1px; }
 
+.home-recovery, .home-lift {
+    position: fixed;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    z-index: 100;
+    padding: 8px 14px;
+    background: var(--md-surface);
+    color: var(--md-on-surface);
+    box-shadow: 0 6px 24px #0003;
+    border-radius: 20px;
+    font-size: 14px;
+}
+/* The disabled composer remains pinned at the bottom of the pane. */
+.home-recovery {
+    bottom: calc(88px + env(safe-area-inset-bottom));
+    left: 50%;
+    translate: -50% 0;
+    white-space: nowrap;
+    padding-block: 3px;
+    border-radius: var(--home-round);
+}
+.home-lift {
+    z-index: 10000;
+    pointer-events: none;
+    translate: -50% calc(-100% - 24px);
+    max-width: min(72vw, 290px);
+    white-space: nowrap;
+    border: 2px solid var(--md-primary);
+}
+.home-lift span { overflow: hidden; text-overflow: ellipsis; }
+.home-block-hit, .home-block-handle { user-select: none; -webkit-touch-callout: none; }
+.home-block-chrome[data-low-contrast] { outline: 1px dashed var(--md-outline); }
+.home-contrast { display: grid; grid-template-columns: 1fr 1fr; margin-top: 10px; gap: 6px; font-size: 13px; }
+.home-contrast span { display: flex; align-items: center; justify-content: center; gap: 8px; text-align: center; border-radius: 8px; border: 1px solid var(--md-outline-variant); padding: 8px; }
+.home-contrast p { grid-column: 1 / -1; color: var(--md-on-surface); }
+.home-icon-details summary { padding: 10px 0; cursor: pointer; }
+.home-width { display: flex; align-items: center; gap: 6px; font-size: 14px; }
+.home-width span { margin-right: auto; }
+.home-width button { width: 44px; height: 44px; border-radius: 10px; background: var(--md-surface-container); }
+.home-width button[aria-pressed=true] { background: var(--md-primary); color: var(--md-on-primary); }
+.home-sheet .home-icon-grid { grid-template-columns: repeat(auto-fill, minmax(40px, 1fr)); height: 176px; }
+.home-sheet .home-icon-option { height: 40px; }
+@media (pointer: coarse) {
+    .home-sheet :deep(button), .home-edit-bar :deep(.home-bar-icon) { min-height: 40px; }
+    .home-block-handle::before, .home-block-remove::before { content: ''; position: absolute; inset: -10px; }
+    .home-edit--dragging .home-add:disabled { pointer-events: auto; }
+    .home-add:not(.home-add--empty) { min-height: 44px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+    .home-lift { animation: home-lift-in 150ms ease-out; }
+    @keyframes home-lift-in { from { scale: .93; opacity: .65; } to { scale: 1; opacity: 1; } }
+    .home-block-chrome.is-dragging { scale: .97; }
+    .home-block-chrome.is-drop-target { scale: 1.015; box-shadow: var(--app-elevation-medium); }
+}
+
 /* Narrow panes: compact bar. */
 @container chat-pane (width < 760px) {
     /* Visually hidden; the label still names the control. */
@@ -2335,5 +2596,16 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
     .home-edit-bar { gap: 2px; padding-left: 5px; }
     .home-edit-divider { margin-inline: 2px; }
     .home-edit-bar :deep(.home-bar-icon) { width: 36px; min-width: 36px; padding-inline: 0 !important; justify-content: center; }
+}
+@container chat-pane (width < 380px) {
+    .home-edit-bar { gap: 1px; }
+    .home-edit-divider, .home-publish-label { display: none; }
+    .home-edit-bar :deep(.home-publish), .home-edit-bar :deep(.home-edit-label-button) {
+        width: 36px;
+        min-width: 36px;
+        padding-inline: 0 !important;
+        justify-content: center;
+    }
+    .home-edit-bar .home-seg button { padding-inline: 7px; }
 }
 </style>

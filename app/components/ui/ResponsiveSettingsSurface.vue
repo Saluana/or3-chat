@@ -25,6 +25,8 @@ const props = defineProps<{
     title: string;
     description: string;
     popoverClass?: string;
+    fitContent?: boolean;
+    manualFocusReturn?: boolean;
     /** Anchors the desktop popover to an element when it has no trigger slot. */
     reference?: HTMLElement;
 }>();
@@ -55,6 +57,10 @@ function resampleStatusBarTint() {
     setTimeout(() => strip.remove(), 500);
 }
 
+function guardReturn(event: Event) {
+    if (props.manualFocusReturn) event.preventDefault();
+}
+
 const surfaceProps = computed(() => props.mobile ? {
     side: 'bottom' as const,
     title: props.title,
@@ -63,16 +69,17 @@ const surfaceProps = computed(() => props.mobile ? {
         style: { translate: `0 ${offset.value}px` },
         'data-dragging': isDragging.value || undefined,
         onInteractOutside: guardOutside,
+        onCloseAutoFocus: guardReturn,
     },
     ui: {
         overlay: 'bg-black/40',
-        content: 'chat-settings-sheet divide-y-0 h-[min(88svh,720px)] overflow-hidden rounded-t-[var(--md-border-radius-large,24px)] bg-[color:var(--md-surface)] pb-[env(safe-area-inset-bottom)]',
+        content: (props.fitContent ? 'h-auto max-h-[min(72svh,720px)] ' : 'h-[min(88svh,720px)] ') + 'chat-settings-sheet divide-y-0 overflow-hidden rounded-t-[var(--md-border-radius-large,24px)] bg-[color:var(--md-surface)] pb-[env(safe-area-inset-bottom)]',
     },
     'onAfter:leave': () => { reset(); resampleStatusBarTint(); },
 } : {
     class: props.popoverClass,
     reference: props.reference,
-    content: { side: 'top' as const, collisionPadding: 16, 'aria-label': props.title },
+    content: { onCloseAutoFocus: guardReturn, side: 'top' as const, collisionPadding: 16, 'aria-label': props.title },
     ui: {
         content: 'data-[state=open]:animate-[fade-in_100ms_var(--ease-out)] data-[state=closed]:animate-[fade-out_100ms_var(--ease-out)] motion-reduce:data-[state=open]:animate-none motion-reduce:data-[state=closed]:animate-none',
     },

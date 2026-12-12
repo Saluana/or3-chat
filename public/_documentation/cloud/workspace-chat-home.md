@@ -5,9 +5,20 @@ Workspace owners can publish a shared start screen for empty chats in signed-in 
 ## Create a home
 
 1. Select **Customize** on an empty chat. The start screen becomes editable in place, starting from your theme's own layout. A theme that ships its own start-screen component keeps it until you publish.
-2. Choose a row preset, select a cell, then add a heading, text, artwork, quick action, or available plugin widget. Plugin developers can supply widgets; see [Chat home widgets](/documentation/plugins/chat-home-widgets). Quick actions include Start chat, New project, and New document, plus command palette shortcuts: New system prompt, System prompts, Dashboard, Image library, Theme settings, AI settings, and Light or dark. Drag a block onto another to swap them, or drop it in an empty spot to move it. Drag a selected block's right edge to make it wider or narrower. With a keyboard, use the arrow keys on a block's handle to move it, or on its edge handle to resize it. On a phone, use Move up and Move down in the block's settings. On a narrower pane, the same blocks wrap while keeping their order. Select a row's palette button to give it a background (Theme, None, Frosted, Solid, or Tinted) and spacing. Each style uses the active theme's colors.
-3. Edit copy on the canvas: select a heading, text, or quick action and type into it. A small toolbar centered above the selected block (or below it near the top of the screen) holds its other options, such as a quick action's icon (hover an icon to preview it), text color, artwork alt text, and Duplicate or Remove. On a phone, these options open in a bottom sheet. Choose a tint and separate light and dark artwork for the backdrop. Switch to **Preview** to see the screen exactly as members will, in the same place beside the composer. To check a narrower layout, narrow the pane or open the editor on a phone.
-4. Publish when ready. Members see the published layout the next time they open a new chat. Widgets use each member’s access and data. The editor displays sample content so arranging a widget leaves its live data untouched.
+2. Choose a row preset and use **+** to add a heading, text, artwork, quick action, or plugin widget. Search the picker by name. If there are no matches, **Clear search** brings back the full list. Developers can supply [chat home widgets](/documentation/plugins/chat-home-widgets).
+3. Type immediately after adding a heading or text. Select existing text to edit it. Press **Escape** to cancel the current edit and focus the move handle. On a phone, tap a shortcut to change its label, description, or icon.
+4. Select a row’s palette button to adjust its spacing and background. Choose a tint and separate light and dark artwork under **Backdrop**. The text color picker shows light and dark samples and flags colors that may be hard to read against a plain surface. Choose **Use automatic color** to follow the theme. Check text over photos in **Preview**, since the samples can’t account for every part of an image.
+5. Open **Preview** to check the layout beside the composer. Narrow the pane to see how it wraps. Shortcuts stack on narrow screens and keep their saved widths on larger ones. **Publish** shares the layout with members the next time they open a new chat. Widgets use each member’s access and data. The editor uses sample content while you arrange widgets.
+
+## Move and resize blocks
+
+- **Mouse** — Drag a block onto another to swap them, or into an empty spot to move it. Drag the right edge of a selected block to preview how its neighbors will move. You can also choose **Resize** in the toolbar for a row with multiple columns.
+- **Touch** — Hold a block until it lifts, then drag to a highlighted destination. Release without moving to open quick actions. Use **Move up**, **Move down**, or the width buttons to arrange blocks without dragging.
+- **Keyboard** — Use the arrow keys on the move handle to reposition the block, or on the edge handle to change its width.
+
+Removing a block, clearing the layout, or resetting to the theme shows a temporary **Undo** button. The toolbar’s undo and redo controls remain available after the message disappears.
+
+Quick actions include Start chat, New project, and New document. Command palette shortcuts include New system prompt, System prompts, Dashboard, Image library, Theme settings, AI settings, and Light or dark.
 
 With the example Calendar plugin enabled, choose a three-column row and add its Calendar widget. Give it two columns and stack quick actions in the remaining column. Add a second row with another Calendar to browse a different date alongside the first one. Open either widget’s calendar pane for the full calendar.
 

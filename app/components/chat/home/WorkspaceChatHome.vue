@@ -80,12 +80,11 @@ const rows = computed(() => props.layout.rows.flatMap((row, index) => {
         : !surface && actions && row.columns === themeColumns.value
             && cells.every(cell => !cell.blocks.length || cell.span === 1 && cell.blocks.length === 1) ? 'native'
         : row.columns === 1 && !actions && !row.style ? 'stack' : 'grid';
-    // Live chat reflows to the pane width. Editing keeps every column group,
-    // including empty ones, but never squeezes more than two into a phone, and
-    // stacks shortcut cards on a phone as the theme does.
-    const shortcuts = row.cells.every(cell => cell.blocks.length && cell.blocks.every(block => block.kind === 'action'));
-    const editingColumns = shortcuts && width.value < 440 ? 1 : Math.max(2, capacity.value);
-    const columns = Math.min(row.columns, props.editing ? editingColumns : capacity.value) as typeof row.columns;
+    // Leave room for the icon, label and chevron even in mixed or styled rows.
+    // Editor gutters must never force an extra column onto a narrow phone.
+    const hasShortcut = cells.some(cell => cell.blocks.some(block => block.kind === 'action'));
+    const tracks = hasShortcut && width.value < 480 ? 1 : capacity.value;
+    const columns = Math.min(row.columns, tracks) as typeof row.columns;
     const lines = !cells.length ? [[]] : props.editing
         ? packWorkspaceHomeRow({ ...row, columns, cells: cells.map(cell => ({ ...cell, span: Math.min(cell.span, columns) as typeof columns })) })
         : packWorkspaceHomeRow({ ...row, cells }, columns);
@@ -147,7 +146,8 @@ function tileWidth(span: number, columns: number) {
                 :class="['workspace-chat-home-row--' + row.flow, { 'chat-empty-actions': row.actions }]"
                 :data-row-index="editing ? row.index : undefined"
                 :data-surface="row.row.style?.surface" :data-spacing="row.row.style?.spacing"
-                :style="row.flow === 'grid' ? { gridTemplateColumns: 'repeat(' + row.columns + ', minmax(0, 1fr))' } : undefined"
+                :style="row.flow === 'grid' || (row.flow === 'native' && row.columns === 1)
+                    ? { gridTemplateColumns: 'repeat(' + row.columns + ', minmax(0, 1fr))' } : undefined"
             >
                 <div
                     v-for="{ cell, gridRow } in row.placements" :key="cell.id"

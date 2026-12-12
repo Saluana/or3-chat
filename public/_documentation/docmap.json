@@ -681,7 +681,7 @@
                     "title": "Workspace start screen",
                     "category": "Workspaces",
                     "order": 2,
-                    "summary": "Arrange the shared start screen, publish workspace artwork and widgets, and recover private drafts and resolve missing artwork."
+                    "summary": "Move and resize widgets by touch, mouse, or keyboard, check text contrast, publish a workspace start screen, and recover drafts or missing artwork."
                 },
                 {
                     "name": "provider-sqlite.md",

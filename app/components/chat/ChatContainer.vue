@@ -124,6 +124,10 @@
             <span class="workspace-chat-home-customize-label">Customize</span>
         </UButton>
 
+        <div v-if="homePublished && !workspaceHomeEditorOpen && emptyChatEligible" role="status" class="home-published">
+            Your start screen is live. Members see it on their next new chat.
+        </div>
+
         <!-- First-run welcome: true modal layer above mobile input (z-40) -->
         <Teleport to="body">
             <div
@@ -153,6 +157,7 @@
             <WorkspaceChatHomeEditor
                 v-if="workspaceHomeEditorOpen"
                 v-model:open="workspaceHomeEditorOpen"
+                @published="showPublishedNotice"
                 :widget-edit="workspaceHomeWidgetEdit"
                 :available-actions="availableEmptyActionIds"
             />
@@ -313,7 +318,7 @@ import { useNuxtApp } from '#app';
 import { loadAsyncComponent } from '~/utils/prefetch-when-idle';
 import { CORE_APP_COMPONENT_DEFAULTS } from '~/theme/_shared/theme-components-registry';
 import 'or3-scroll/style.css';
-import { useElementSize, useEventListener, useMediaQuery } from '@vueuse/core';
+import { useElementSize, useEventListener, useMediaQuery, useTimeoutFn } from '@vueuse/core';
 import { isMobile } from '~/state/global';
 import { ensureUiMessage } from '~/utils/chat/uiMessages';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
@@ -2030,6 +2035,12 @@ const canCustomizeWorkspaceHome = computed(() => workspaceHome.value?.canEdit ==
     || (workspaceHome.value?.readFailed === true && authSessionState.value?.session?.role === 'owner'));
 const WorkspaceChatHomeEditor = defineAsyncComponent(() => import('./home/WorkspaceChatHomeEditor.vue'));
 const workspaceHomeEditorOpen = ref(false);
+const homePublished = ref(false);
+const { start: dismissPublished } = useTimeoutFn(() => { homePublished.value = false; }, 4000, { immediate: false });
+function showPublishedNotice() {
+    homePublished.value = true;
+    dismissPublished();
+}
 const themeEmptyAppearance = computed(() =>
     emptyChatEligible.value && !activeWorkspaceHome.value
         ? emptyAppearance.value : null,
@@ -2047,10 +2058,12 @@ function editUnavailableWorkspaceWidget(request: NonNullable<typeof workspaceHom
     showWorkspaceHomeEditor(event);
 }
 function showWorkspaceHomeEditor(event: MouseEvent) {
+    homePublished.value = false;
     workspaceHomeOpener = event.currentTarget as HTMLElement;
     workspaceHomeEditorOpen.value = true;
 }
 watch([activeWorkspaceHomeId, canCustomizeWorkspaceHome, viewActive, emptyChatEligible], () => {
+    homePublished.value = false;
     workspaceHomeOpener = null;
     workspaceHomeEditorOpen.value = false;
     workspaceHomeWidgetEdit.value = undefined;
@@ -2251,6 +2264,22 @@ html[data-or3-tab-restore] .chat-container--empty > * { visibility: hidden; }
         -webkit-backdrop-filter: none;
         backdrop-filter: none;
     }
+}
+.home-published {
+    position: absolute;
+    z-index: 41;
+    inset: 10px auto auto 14px;
+    max-width: min(360px, calc(100% - 158px));
+    padding: 10px 14px;
+    border-radius: var(--md-border-radius-large, 16px);
+    background: var(--md-surface);
+    color: var(--md-on-surface);
+    box-shadow: var(--app-elevation-medium, 0 4px 16px #0002);
+    font-size: 13px;
+    pointer-events: none;
+}
+@container chat-pane (width < 520px) {
+    .home-published { max-width: calc(100% - 90px); }
 }
 .workspace-chat-home-customize {
     position: absolute;
