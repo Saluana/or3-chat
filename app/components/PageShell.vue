@@ -1551,7 +1551,7 @@ function refreshNewChatHome(): void {
     const userId = current?.session?.user?.id;
     const workspaceId = current?.session?.workspace?.id;
     if (!userId || !workspaceId || !current?.workspaceHome || deepLinkOfflineWorkspace.value) return;
-    void $fetch<WorkspaceHomeSettings>('/api/workspaces/home', { query: { workspaceId }, retry: 0 })
+    void $fetch<WorkspaceHomeSettings, '/api/workspaces/home'>('/api/workspaces/home', { query: { workspaceId }, retry: 0 })
         .then(settings => applyWorkspaceHome({ userId, workspaceId }, settings))
         .catch(() => { /* Keep the session-delivered home if this background read fails. */ });
 }

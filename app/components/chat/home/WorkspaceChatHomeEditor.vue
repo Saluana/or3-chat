@@ -233,7 +233,7 @@ async function persistDraft() {
 }
 
 async function readPublished() {
-    return $fetch<WorkspaceHomeSettings>('/api/workspaces/home', { query: { workspaceId: workspaceId.value } });
+    return $fetch<WorkspaceHomeSettings, '/api/workspaces/home'>('/api/workspaces/home', { query: { workspaceId: workspaceId.value } });
 }
 
 function replaceLayout(value: WorkspaceHomeLayout | null) {
@@ -1077,7 +1077,7 @@ async function publish() {
     saving.value = true;
     error.value = '';
     try {
-        const settings = await $fetch<WorkspaceHomeSettings>('/api/workspaces/home', {
+        const settings = await $fetch<WorkspaceHomeSettings, '/api/workspaces/home'>('/api/workspaces/home', {
             method: 'POST',
             headers: { 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT },
             body: {
