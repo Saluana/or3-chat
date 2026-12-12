@@ -31,7 +31,7 @@ import { errorDiagnostics, presentError, type ErrorMetadata } from '~~/shared/er
  * @see shared/sync/circuit-breaker for circuit breaker implementation
  * @see shared/sync/sanitize for payload sanitization
  */
-import type { Transaction } from 'dexie';
+import Dexie, { type Transaction } from 'dexie';
 import type { Or3DB, SyncQuarantineRow } from '~/db/client';
 import type { SyncProvider, SyncScope, PendingOp, PushWinner } from '~~/shared/sync/types';
 import { observeSyncAction } from './sync-observers';
@@ -585,13 +585,14 @@ export class OutboxManager {
         });
     }
 
-    private async historyMatches(): Promise<boolean> {
-        return !this.historyGuard || sameHistory(await readHistory(this.db), this.historyGuard);
+    private async historyMatches(store: Or3DB | Transaction = this.db): Promise<boolean> {
+        return !this.historyGuard || sameHistory(await readHistory(store), this.historyGuard);
     }
 
-    private async ownsClaim(op: PendingOp): Promise<boolean> {
-        if (!await this.historyMatches()) return false;
-        const current = await this.db.pending_ops.get(op.id);
+    private async ownsClaim(op: PendingOp, tx?: Transaction): Promise<boolean> {
+        if (!await this.historyMatches(tx)) return false;
+        const pending = tx ? tx.table<PendingOp, string>('pending_ops') : this.db.pending_ops;
+        const current = await pending.get(op.id);
         return !!current && current.status === 'in_flight' && !!op.claimId
             && current.claimId === op.claimId && (current.claimExpiresAt ?? 0) > Date.now();
     }
@@ -1025,8 +1026,11 @@ export class OutboxManager {
     }
 
     private async acknowledgeOp(op: PendingOp, winner?: PushWinner, serverVersion?: number): Promise<boolean> {
-        return this.db.transaction('rw', Array.from(new Set(['pending_ops', 'sync_state', 'tombstones', op.tableName])), async () => {
-            if (!await this.ownsClaim(op)) return false;
+        return this.db.transaction('rw', Array.from(new Set(['pending_ops', 'sync_state', 'tombstones', op.tableName])), async (tx) => {
+            // Keep the ownership read and removal on this transaction even if
+            // concurrent database work changes Dexie's ambient transaction.
+            if (!await Dexie.waitFor(this.ownsClaim(op, tx))) return false;
+            const pending = tx.table<PendingOp, string>('pending_ops');
             if (winner) {
                 // Direct-provider responses are not structurally validated yet.
                 const candidate: {
@@ -1050,13 +1054,13 @@ export class OutboxManager {
             }
             else if (op.operation === 'delete') await this.markTombstoneSynced(op, serverVersion);
             for (const original of this.superseded.get(op.id) ?? []) {
-                const current = await this.db.pending_ops.get(original.id);
+                const current = await pending.get(original.id);
                 if (current && (current.status === 'pending' || current.status === 'retry_wait') &&
                     current.stamp.opId === original.stamp.opId && current.attempts === original.attempts) {
-                    await this.db.pending_ops.delete(current.id);
+                    await pending.delete(current.id);
                 }
             }
-            await this.db.pending_ops.delete(op.id);
+            await pending.delete(op.id);
             return true;
         });
     }
