@@ -2,6 +2,7 @@ import { version as currentChat } from '~~/package.json';
 import ProUpgrade from '~/components/admin/shop/ProUpgrade.vue';
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
+import ProConnection from '~/components/admin/shop/ProConnection.vue';
 import ProVersions from '~/components/admin/shop/ProVersions.vue';
 import AddPluginDialog from '~/components/admin/shop/AddPluginDialog.vue';
 import { readShopReview, useAddToShop } from '../useAddToShop';
@@ -15,6 +16,8 @@ const mocks = vi.hoisted(() => ({
     adopt: vi.fn(),
     reset: vi.fn(),
 }));
+vi.mock('../useConfirmDialog', () => ({ useConfirmDialog: () => ({ confirm: vi.fn() }) }));
+vi.mock('~/composables/useThemeResolver', () => ({ useThemeOverrides: () => ({}) }));
 vi.mock('ofetch', () => ({ $fetch: mocks.request }));
 vi.mock('../useAdminExtensions', () => ({
     ADMIN_HEADERS: { 'x-or3-admin-intent': 'admin' },
@@ -45,7 +48,7 @@ const includedBefore = '2030-02-01T00:00:00Z';
 const page = {
     status: {
         ...link,
-        purchase: { state: 'owned', support: 'ended', includedBefore },
+        purchase: { state: 'owned', support: 'ended', includedBefore } as const,
     },
     linkRevision: 'rev',
     nextCursor: null,
@@ -151,11 +154,133 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('Site Pro in Shop', () => {
+    it.each(['review', 'unavailable', 'unowned'] as const)(
+        'recovers safe receipts on a fresh %s connection without claiming or promising coverage',
+        async (state) => {
+            const purchase = state === 'unowned' ? { state } : { state, reference: 'order' };
+            mocks.request
+                .mockResolvedValueOnce({ state: 'linked', link, purchase, revision: 'fresh' })
+                .mockResolvedValueOnce({
+                    ...page,
+                    status: { ...link, purchase },
+                    acquisitions: [
+                        { ...row, ...saved },
+                        { ...row, releaseId: 'blocked', acquisitionId: 'held', available: false },
+                        { ...row, releaseId: 'missing' },
+                    ],
+                });
+            const panel = mount(ProConnection, {
+                global: { stubs: { ...stubs, UFormField: true }, directives: { theme: () => {} } },
+            });
+            await flushPromises();
+            expect(panel.text()).toContain('Previously saved');
+            expect(panel.text()).not.toMatch(/Included versions|Save for review|Review renewal|Latest included/);
+            expect(panel.findAll('[data-pro-release] button')).toHaveLength(1);
+            await panel.get('[data-pro-release="rel_1"] button').trigger('click');
+            await vi.waitFor(() => expect(panel.findComponent(AddPluginDialog).exists()).toBe(true));
+            await flushPromises();
+            expect(mocks.request.mock.calls.map(([path]) => path)).toEqual([
+                '/api/admin/pro', '/api/admin/pro/acquisitions', '/api/admin/shop/offers',
+                '/api/admin/shop/marketplace/sample',
+            ]);
+            expect(mocks.request).toHaveBeenLastCalledWith('/api/admin/shop/marketplace/sample', {
+                query, retry: 0,
+            });
+            expect(mocks.request.mock.calls.some(([, opts]) => opts.method === 'POST')).toBe(false);
+            await panel.get('input[type="checkbox"]').setValue(true);
+            await panel.findAll('button').find(button => button.text() === 'Add to Shop')!.trigger('click');
+            await flushPromises();
+            expect(mocks.start).toHaveBeenCalledWith(expect.objectContaining({ access, installOnly: true }));
+            expect(mocks.request.mock.calls.filter(([path]) => path.startsWith('/api/admin/pro/'))
+                .map(([path]) => path)).toEqual(['/api/admin/pro/acquisitions']);
+            mocks.request.mockResolvedValueOnce({ state: 'offline', link });
+            await panel.get('button').trigger('click');
+            await flushPromises();
+            expect(panel.find('[data-pro-release]').exists()).toBe(false);
+            expect(panel.findComponent(AddPluginDialog).exists()).toBe(false);
+            expect(panel.text()).toContain('Cannot verify');
+            panel.unmount();
+        }
+    );
+
+    it.each([{ siteId: 'other' }, { role: 'development' }, { purchase: page.status.purchase }])(
+        'rejects changed history context %o',
+        async (change) => {
+            const purchase = { state: 'review' as const, reference: 'order' };
+            mocks.request.mockResolvedValueOnce({
+                ...page, status: { ...link, purchase, ...change }, acquisitions: [{ ...row, ...saved }],
+            });
+            const panel = mount(ProVersions, { props: { link, purchase }, global: { stubs } });
+            await flushPromises();
+            expect(panel.find('[data-pro-release]').exists()).toBe(false);
+            expect(panel.get('[role="alert"]').text()).toContain('Site access changed');
+            panel.unmount();
+        }
+    );
+
+    it('keeps failed recovery distinct from empty history', async () => {
+        mocks.request.mockRejectedValueOnce(Error('offline'));
+        const panel = mount(ProVersions, {
+            props: { link, purchase: { state: 'unowned' } }, global: { stubs },
+        });
+        await flushPromises();
+        expect(panel.get('[role="alert"]').text()).toContain('Could not check versions');
+        expect(panel.text()).not.toContain('No versions have been saved');
+        panel.unmount();
+    });
+
+    it.each([null, '2.0.0', '0.9.0'])(
+        'installs a reviewed hidden release over %s without changing the offer or granting member access',
+        async (installedVersion) => {
+            const hidden = {
+                ...review, installedVersion, planAvailable: false,
+                offer: { revision: 4, listed: false, featured: true, terms: { kind: 'plan' } },
+            };
+            mocks.request.mockResolvedValueOnce(hidden).mockResolvedValueOnce(hidden);
+            const dialog = mount(AddPluginDialog, {
+                props: { open: true, pluginId: row.pluginId, saved: query, plugins: [] },
+                global: { stubs },
+            });
+            await flushPromises();
+            expect(dialog.text()).not.toContain('Member access');
+            if (installedVersion) expect(dialog.text()).toContain('This replaces ' + installedVersion);
+            const submit = dialog.findAll('button').find(b => b.text() === 'Install and keep hidden')!;
+            expect(submit.element.disabled).toBe(true);
+            await dialog.get('input[type="checkbox"]').setValue(true);
+            await submit.trigger('click');
+            await flushPromises();
+            expect(mocks.start).toHaveBeenCalledWith(expect.objectContaining({
+                installOnly: true, version: row.version, access,
+            }));
+            expect(mocks.request.mock.calls.filter(([, opts]) => opts.method === 'POST')
+                .map(([path]) => path)).toEqual([
+                '/api/admin/plugins/site-catalog', '/api/admin/plugins/packages/sample/grants',
+            ]);
+            expect(dialog.emitted('added')).toEqual([['Sample is installed. The Shop listing stays hidden.']]);
+            dialog.unmount();
+        }
+    );
+
+    it('requires re-review after unlisting or a proof change before hidden restoration', async () => {
+        const offer = { listed: true, revision: 1, terms: { kind: 'free' } };
+        const hidden = { ...review, offer: { ...offer, listed: false, revision: 2 } };
+        mocks.request.mockResolvedValueOnce({ ...review, offer }).mockResolvedValueOnce(hidden)
+            .mockResolvedValueOnce({ ...hidden, access: { ...access, reviewProof: 'new' } });
+        const initial = await readShopReview(row.pluginId, row.version, saved);
+        const flow = useAddToShop();
+        const result = await flow.run(initial, choice);
+        expect(result.status).toBe('changed');
+        if (result.status !== 'changed') throw Error();
+        expect((await flow.run(result.review, choice)).status).toBe('changed');
+        expect(mocks.start).not.toHaveBeenCalled();
+        expect(mocks.request.mock.calls.every(([, opts]) => !opts.method)).toBe(true);
+    });
+
     it.each([false, true])(
         'browses without side effects and opens an exact receipt (saved=%s)',
         async (history) => {
             const panel = mount(ProVersions, {
-                props: { link, includedBefore },
+                props: { link, purchase: page.status.purchase },
                 attachTo: document.body,
                 global: { stubs },
             });
@@ -241,7 +366,7 @@ describe('Site Pro in Shop', () => {
                 nextCursor: 'next',
             });
         const panel = mount(ProVersions, {
-            props: { link, includedBefore },
+            props: { link, purchase: page.status.purchase },
             global: { stubs },
         });
         await flushPromises();
@@ -277,7 +402,7 @@ describe('Site Pro in Shop', () => {
             .mockResolvedValueOnce({ plugins: [] })
             .mockRejectedValueOnce(Error('offline'));
         const panel = mount(ProVersions, {
-            props: { link, includedBefore },
+            props: { link, purchase: page.status.purchase },
             global: { stubs },
         });
         await flushPromises();
@@ -292,7 +417,7 @@ describe('Site Pro in Shop', () => {
             nextCursor: 'more',
         });
         const panel = mount(ProVersions, {
-            props: { link, includedBefore },
+            props: { link, purchase: page.status.purchase },
             global: { stubs },
         });
         await flushPromises();
@@ -399,7 +524,7 @@ describe('Owner upgrade check', () => {
                 items: [{ ...report, envelopeDigest: matches ? access.envelopeDigest : 'other' }],
             };
         });
-        const panel = mount(ProVersions, { props: { link, includedBefore }, global: { stubs } });
+        const panel = mount(ProVersions, { props: { link, purchase: page.status.purchase }, global: { stubs } });
         await flushPromises();
         expect(panel.get('[data-pro-release="rel_1"]').text()).toContain('Test passed');
         await panel.get('[data-pro-release="rel_1"] button').trigger('click');

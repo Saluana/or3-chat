@@ -2,7 +2,7 @@
     <AppModal
         :open="open"
         size="md"
-        :title="keepCount === null ? 'Add to Shop' : `Include ${review?.name} in the plan?`"
+        :title="hiddenOffer ? 'Review saved version' : keepCount === null ? 'Add to Shop' : `Include ${review?.name} in the plan?`"
         :dismissible="!step"
         :ui="{ content: 'h-[min(44rem,calc(100dvh-2rem))]!' }"
         @update:open="(value: boolean) => { if (!step) emit('update:open', value); }"
@@ -82,7 +82,7 @@
                 <h4>Source</h4>
                 <p>OR3 Pro · {{ siteLabel }} · {{ review.pluginId }}</p>
             </div>
-            <div class="review-row">
+            <div v-if="!hiddenOffer" class="review-row">
                 <h4 id="shop-add-access">{{ review.access ? 'Member access' : 'Access' }}</h4>
                 <div class="space-y-2">
                     <div role="group" aria-labelledby="shop-add-access" class="flex gap-2">
@@ -130,9 +130,9 @@
                 </div>
             </div>
             <div v-if="review.access" class="space-y-2 py-4">
-                <p v-if="review.offer && !review.offer.listed">This listing is hidden. Manage visibility in <ULink class="underline" to="/admin/shop/plugins">Shop → Plugins</ULink>.</p>
-                <p v-else-if="review.offer?.listed && review.installed && review.approved">Already in the Shop. Review changes and manage access in <ULink class="underline" to="/admin/shop/plugins">Shop → Plugins</ULink>.</p>
-                <UCheckbox v-else v-model="approved" :disabled="Boolean(step)" label="I approve this version for this site"
+                <p v-if="hiddenOffer">This listing stays hidden. Installation does not grant member access. Manage visibility in <ULink class="underline" to="/admin/shop/plugins">Shop → Plugins</ULink>.</p>
+                <p v-if="review.offer?.listed && existingListing">Already in the Shop. Review changes and manage access in <ULink class="underline" to="/admin/shop/plugins">Shop → Plugins</ULink>.</p>
+                <UCheckbox v-if="!existingListing" v-model="approved" :disabled="Boolean(step)" label="I approve this version for this site"
                     :description="`${review.name} ${review.version} · ${review.license.expression}`" />
             </div>
         </div>
@@ -142,7 +142,7 @@
             <UAlert v-else-if="setup" role="alert" color="warning" variant="soft" :title="`${review.name} needs setup first`" description="Fill in its settings in the Marketplace, then come back and select Continue. It is not in the Shop yet.">
                 <template #actions><UButton :to="setupLink" target="_blank" color="neutral" variant="outline" trailing-icon="i-lucide-external-link">Open setup</UButton></template>
             </UAlert>
-            <UAlert v-else-if="failure" role="alert" color="error" variant="soft" title="Not added to the Shop" :description="failure" />
+            <UAlert v-else-if="failure" role="alert" color="error" variant="soft" :title="hiddenOffer ? 'Installation incomplete' : 'Not added to the Shop'" :description="failure" />
             <p v-else role="status" class="text-sm font-medium">{{ notice }}</p>
         </div>
 
@@ -152,7 +152,7 @@
             <UButton v-else-if="keepCount !== null" color="neutral" variant="soft" size="modal" @click="keepCount = null">Back</UButton>
             <UButton v-else-if="selected && !pluginId" color="neutral" variant="soft" size="modal" @click="back">Back</UButton>
             <UButton v-else color="neutral" variant="soft" size="modal" @click="emit('update:open', false)">Cancel</UButton>
-            <UButton v-if="review && !existingListing" color="neutral" size="modal" :loading="Boolean(step)" :disabled="Boolean(step) || !ready" @click="submit">{{ keepCount !== null ? 'Confirm and add' : setup || failure ? 'Continue' : 'Add to Shop' }}</UButton>
+            <UButton v-if="review && !existingListing" color="neutral" size="modal" :loading="Boolean(step)" :disabled="Boolean(step) || !ready" @click="submit">{{ keepCount !== null ? 'Confirm and add' : setup || failure ? 'Continue' : hiddenOffer ? 'Install and keep hidden' : 'Add to Shop' }}</UButton>
         </template>
     </AppModal>
     <WorkspaceSelector v-model="workspaceOpen" description="Choose where to test this plugin before it is added" @select="workspace = $event" />
@@ -305,16 +305,18 @@ const alternatives = computed(() => (review.value?.license.alternatives ?? []).m
     const free = chargeRule(review.value!.license.expression, value) === 'must-be-free';
     return { label: value, value, disabled: free, description: free ? 'Only lets you offer the plugin for free.' : undefined };
 }));
+const hiddenOffer = computed(() => !!review.value?.access && review.value.offer?.listed === false);
 /** The license opens by itself only when there is something to decide. */
-const licenseDecision = computed(() => terms.value === 'plan' && (alternatives.value.length > 1 || rule.value === 'needs-confirmation'));
+const licenseDecision = computed(() => !hiddenOffer.value && terms.value === 'plan' && (alternatives.value.length > 1 || rule.value === 'needs-confirmation'));
 const missing = computed(() => review.value?.requires.filter(({ installed }) => !installed) ?? []);
 const workspaceId = computed(() => review.value?.workspaceId ?? workspace.value?.id ?? '');
 const existingListing = computed(() => review.value?.access && review.value.offer &&
-    (!review.value.offer.listed || (review.value.installed && review.value.approved)));
+    review.value.installed && review.value.approved);
 const ready = computed(() => review.value && !existingListing.value && (!review.value.access || approved.value) && !missing.value.length && (review.value.installed || workspaceId.value) &&
     (!licenseDecision.value || ((alternatives.value.length < 2 || alternative.value) && (rule.value === 'allowed' || confirmed.value))));
 const summary = computed(() => {
     const { installed, installedVersion, name, version } = review.value!;
+    if (hiddenOffer.value) return `${name} ${version} will stay hidden in the Shop.`;
     if (!installed && installedVersion) return `${name} ${version} will replace ${installedVersion} and appear in the Shop.`;
     return installed ? `${name} will appear in the Shop.` : `${name} will be installed and appear in the Shop.`;
 });
@@ -335,6 +337,9 @@ async function submit() {
         licenseConfirmed: confirmed.value, workspaceId: workspaceId.value, keepConfirmed,
     });
     switch (outcome.status) {
+        case 'installed-hidden':
+            emit('added', `${name} is installed. The Shop listing stays hidden.`);
+            return;
         case 'added':
             emit('added', `${name} is in the Shop.${outcome.kept ? ` ${outcome.kept} ${outcome.kept === 1 ? 'person keeps' : 'people keep'} it. New users need the plan.` : ''}`);
             return;
@@ -345,7 +350,7 @@ async function submit() {
             return;
         case 'changed':
             show(outcome.review);
-            failure.value = 'This plugin changed since you opened it. Review it again before adding it.';
+            failure.value = 'This plugin changed since you opened it. Review it again before continuing.';
             break;
         case 'setup': setup.value = outcome.workspaceId; break;
         case 'stopped': notice.value = 'Stopped. Nothing was added to the Shop.'; break;

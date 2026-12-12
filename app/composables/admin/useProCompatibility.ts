@@ -10,7 +10,7 @@ import {
 import { ADMIN_HEADERS } from './useAdminExtensions';
 
 export function useProCompatibility(
-    site: { link: ProLink; includedBefore: string },
+    site: { link: ProLink; includedBefore: string | undefined },
     revision: () => string
 ) {
     const reports = shallowRef(new Map<string, ProCompatibilityItem>());
@@ -35,6 +35,7 @@ export function useProCompatibility(
     }
     onBeforeUnmount(reset);
     function expire() {
+        if (!site.includedBefore) return;
         const remaining = Date.parse(site.includedBefore) - Date.now();
         if (remaining <= 0) supported.value = false;
         else expiry = setTimeout(expire, Math.min(remaining, 2_000_000_000));
@@ -55,6 +56,7 @@ export function useProCompatibility(
     }
     async function check(chatVersion: string, after?: string) {
         if (!after) reset();
+        if (!site.includedBefore) return;
         if (!exactVersion(chatVersion)) {
             problem.value = 'Enter an exact Chat version, for example 0.1.144.';
             return;

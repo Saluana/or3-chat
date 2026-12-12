@@ -113,18 +113,6 @@
                             and can renew for another 12 months for US$49 if you choose.
                         </p>
                     </div>
-                    <ProVersions
-                        :key="
-                            [
-                                view.link.siteId,
-                                view.link.role,
-                                view.purchase.includedBefore,
-                                view.revision,
-                            ].join('/')
-                        "
-                        :link="view.link"
-                        :included-before="view.purchase.includedBefore"
-                    />
                     <details class="border-b border-[var(--md-outline-variant)] pb-2">
                         <summary class="cursor-pointer py-2 font-medium">
                             Coverage, backups and recovery
@@ -173,6 +161,18 @@
                     {{ view.purchase.state === 'review' ? 'is under review' : 'is unavailable' }}. Ask
                     the payer to check Marketplace with reference {{ view.purchase.reference }}.
                 </p>
+                <ProVersions
+                    v-if="view.purchase"
+                    :key="[
+                        view.link.siteId,
+                        view.link.role,
+                        view.purchase.state,
+                        view.purchase.state === 'owned' ? view.purchase.includedBefore : '',
+                        view.revision,
+                    ].join('/')"
+                    :link="view.link"
+                    :purchase="view.purchase"
+                />
             </div>
             <div
                 v-if="view.pairing"

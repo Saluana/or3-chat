@@ -18,6 +18,7 @@ export interface AddChoice {
 }
 export type AddOutcome =
     | { status: 'added'; kept: number }
+    | { status: 'installed-hidden' }
     /** The signed release or its license is no longer the one on screen. */
     | { status: 'changed'; review: AdminShopReview }
     /** People already use it, so the administrator decides before it is limited to the plan. */
@@ -156,6 +157,8 @@ export function useAddToShop() {
                 const problem = await installRelease(review, choice.workspaceId, resumed);
                 if (problem) return problem;
             }
+            // A hidden offer may also have withdrawn member approval. Leave both decisions intact.
+            if (review.access && review.offer?.listed === false) return { status: 'installed-hidden' };
             step.value = 'list';
             return await list(review, choice);
         } catch (error) {

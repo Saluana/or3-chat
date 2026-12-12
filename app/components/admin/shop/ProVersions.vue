@@ -2,7 +2,7 @@
     <section aria-label="Site versions" class="min-w-0 space-y-3 pt-3">
         <div class="flex flex-wrap gap-2" role="group" aria-label="Version history">
             <UButton
-                v-for="filter in filters"
+                v-for="filter in visibleFilters"
                 :key="filter.value"
                 color="neutral"
                 :variant="mode === filter.value ? 'solid' : 'soft'"
@@ -13,8 +13,14 @@
             >
         </div>
         <p class="text-xs text-[var(--md-on-surface-variant)]">
-            Saving a version for {{ link.label }} doesn’t install or list it. You approve those steps
-            separately.
+            <template v-if="includedBefore">
+                Saving a version for {{ link.label }} doesn’t install or list it. You approve those steps
+                separately.
+            </template>
+            <template v-else>
+                Only previously saved versions for {{ link.label }} can be reviewed. You can’t save
+                new versions.
+            </template>
         </p>
         <p
             ref="notice"
@@ -26,7 +32,7 @@
         </p>
         <p v-if="error" role="alert" class="text-error">{{ error }}</p>
         <ProUpgrade
-            v-if="revision"
+            v-if="revision && includedBefore"
             :key="revision + inventoryRevision"
             :link="link"
             :included-before="includedBefore"
@@ -87,7 +93,7 @@
                     </p>
                 </div>
                 <UButton
-                    v-if="row.available"
+                    v-if="row.available && (row.acquisitionId || mode === 'releases')"
                     color="neutral"
                     variant="outline"
                     :aria-disabled="busy"
@@ -184,7 +190,7 @@ import { useProCompatibility } from '~/composables/admin/useProCompatibility';
 import { $fetch } from 'ofetch';
 import type { AdminShop, AdminShopPlugin } from '~~/server/api/admin/shop/offers/index.get';
 import type { ProGuidanceItem, ProGuidancePage } from '~~/shared/pro/guidance';
-import type { ProLink } from '~~/shared/pro/connection';
+import type { ProLink, ProPurchase } from '~~/shared/pro/connection';
 import type {
     ProAcquireResponse,
     ProAcquisitionPage,
@@ -195,14 +201,17 @@ import type {
 import { ADMIN_HEADERS } from '~/composables/admin/useAdminExtensions';
 
 const AddPluginDialog = defineAsyncComponent(() => import('./AddPluginDialog.vue'));
-const props = defineProps<{ link: ProLink; includedBefore: string }>();
+const props = defineProps<{ link: ProLink; purchase: ProPurchase }>();
 const filters = [
     { value: 'releases', label: 'Included versions' },
     { value: 'acquisitions', label: 'Previously saved' },
 ] as const;
 type Mode = (typeof filters)[number]['value'];
-const mode = ref<Mode>('releases');
-onMounted(() => void load('releases'));
+// ProConnection remounts this panel on link, purchase or coverage changes.
+const includedBefore = props.purchase.state === 'owned' ? props.purchase.includedBefore : undefined;
+const visibleFilters = includedBefore ? filters : [filters[1]];
+const mode = ref<Mode>(includedBefore ? 'releases' : 'acquisitions');
+onMounted(() => void load(mode.value));
 const cursor = ref<string | null>(null);
 const revision = ref('');
 const inventoryRevision = ref(0);
@@ -216,7 +225,7 @@ const {
     problem,
     cursor: reportCursor,
     reset,
-} = useProCompatibility(props, () => revision.value);
+} = useProCompatibility({ link: props.link, includedBefore }, () => revision.value);
 function currentReport(row: ProRelease) {
     const local = localVersions.value.find((item) => item.releaseId === row.releaseId);
     const report = find(row);
@@ -271,8 +280,8 @@ function resetGuidance() {
     guidanceCursor.value = null;
 }
 function publicationNote(item: ProGuidanceItem) {
-    if (!item.firstPublishedAt) return 'This version falls outside your coverage.';
-    if (Date.parse(item.firstPublishedAt) >= Date.parse(props.includedBefore))
+    if (!includedBefore || !item.firstPublishedAt) return 'This version falls outside your coverage.';
+    if (Date.parse(item.firstPublishedAt) >= Date.parse(includedBefore))
         return (
             'This plugin first appeared outside your window on ' + published(item.firstPublishedAt) + '.'
         );
@@ -321,7 +330,7 @@ async function loadGuidance(after?: string) {
             page.status.siteId !== props.link.siteId ||
             page.status.role !== props.link.role ||
             page.status.purchase.state !== 'owned' ||
-            page.status.purchase.includedBefore !== props.includedBefore
+            page.status.purchase.includedBefore !== includedBefore
         )
             return;
         const next = new Map(guidance.value);
@@ -360,7 +369,7 @@ const options = {
     timeout: 35000,
 } as const;
 async function load(filter: Mode, after?: string) {
-    if (busy.value) return;
+    if (busy.value || (filter === 'releases' && !includedBefore)) return;
     busy.value = true;
     error.value = '';
     const focused = document.activeElement;
@@ -385,8 +394,10 @@ async function load(filter: Mode, after?: string) {
         if (
             page.status.siteId !== props.link.siteId ||
             page.status.role !== props.link.role ||
-            page.status.purchase.state !== 'owned' ||
-            page.status.purchase.includedBefore !== props.includedBefore ||
+            page.status.purchase.state !== props.purchase.state ||
+            (page.status.purchase.state === 'owned' &&
+                page.status.purchase.includedBefore !== includedBefore) ||
+            (filter === 'acquisitions') !== ('acquisitions' in page) ||
             (after && page.linkRevision !== revision.value)
         ) {
             resetGuidance();
@@ -401,7 +412,7 @@ async function load(filter: Mode, after?: string) {
         }
         if (shop) plugins.value = shop.plugins;
         revision.value = page.linkRevision;
-        if (!after) {
+        if (!after && includedBefore) {
             void loadGuidance();
             void check(current);
         }
@@ -411,7 +422,9 @@ async function load(filter: Mode, after?: string) {
             ? `Showing ${rows.value.length} ${rows.value.length === 1 ? 'version' : 'versions'}.`
             : filter === 'releases'
               ? 'No versions are available. Refresh status or check Marketplace.'
-              : 'Nothing saved yet. Choose Included versions to review a release.';
+              : includedBefore
+                ? 'Nothing saved yet. Choose Included versions to review a release.'
+                : 'No versions have been saved for this site.';
     } catch {
         status.value = '';
         error.value = 'Could not check versions. Refresh status, then select the list again.';
@@ -427,6 +440,7 @@ async function load(filter: Mode, after?: string) {
 
 async function choose(row: ProRelease) {
     if (busy.value || !row.available || disposed) return;
+    if (!row.acquisitionId && (mode.value !== 'releases' || !includedBefore)) return;
     busy.value = true;
     error.value = '';
     status.value = 'Opening this version…';
@@ -476,7 +490,7 @@ async function added(message: string) {
     open.value = false;
     status.value = message;
     inventoryRevision.value++;
-    void check(current);
+    if (includedBefore) void check(current);
     try {
         plugins.value = (await $fetch<AdminShop>('/api/admin/shop/offers', options)).plugins;
     } catch {
