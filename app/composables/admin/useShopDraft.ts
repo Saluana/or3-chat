@@ -25,7 +25,7 @@ const copyShopDocument = <T extends object>(value: T): T => JSON.parse(JSON.stri
 /** One editable Shop document. A refused save always keeps what is on screen. */
 export function useShopDraft<T extends object>(path: '/api/admin/shop/storefront' | '/api/admin/shop/categories') {
     const draft = ref(null) as Ref<T | null>;
-    const baseline = shallowRef<T | null>(null);
+    const baseline = shallowRef(null) as Ref<T | null>;
     const revision = ref(0);
     const saving = ref(false);
     const failure = ref<{ message: string; conflict: boolean } | null>(null);
