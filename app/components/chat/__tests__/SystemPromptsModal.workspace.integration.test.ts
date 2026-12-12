@@ -80,6 +80,7 @@ const stubs = {
         template: '<i />',
     },
     LazyPromptsPromptEditor: {
+        methods: { async flush() { return true; } },
         template: '<div class="editor-stub" />',
     },
 };

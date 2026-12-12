@@ -1350,11 +1350,12 @@ export interface HistoryActionRegistryItem<TDocument> {
         document: TDocument;
     }) => void | Promise<void>;
 }
+/** @deprecated Use the document or thread history action API for access-aware registration. */
 export declare function createHistoryActionRegistry<TDocument, TAction extends HistoryActionRegistryItem<TDocument>>(globalKey: string): {
-    register(item: TAction): import("../_registry").RegistrationHandle;
-    unregister(id: string): void;
-    useItems(): import("vue").ComputedRef<readonly TAction[]>;
-    listIds(): string[];
+    register: (item: TAction) => import("../_registry").RegistrationHandle;
+    unregister: (id: string) => void;
+    useItems: () => import("vue").ComputedRef<readonly TAction[]>;
+    listIds: () => string[];
 };
 
 // ---- app/composables/index.ts ----

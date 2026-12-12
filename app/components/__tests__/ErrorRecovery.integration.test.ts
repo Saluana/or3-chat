@@ -4,7 +4,7 @@ import { Or3DB, databaseRecovery } from '~/db/client';
 import ErrorRecovery from '../ErrorRecovery.client.vue';
 
 vi.mock('~/components/chat/OpenRouterKeyModal.vue', () => ({ default: { template: '<div />' } }));
-vi.mock('~/components/ui/AppModal.vue', () => ({ default: {
+vi.mock('~/components/ui/AppModal.vue', () => ({ __esModule: true, default: {
     props: ['open', 'title'],
     template: '<section v-if="open" role="dialog" :aria-label="title"><slot /><slot name="footer" /></section>',
 } }));

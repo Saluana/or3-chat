@@ -12,8 +12,8 @@
   },
   "coverage": {
     "moduleCount": 39,
-    "exportCount": 615,
-    "callableExportCount": 288,
+    "exportCount": 616,
+    "callableExportCount": 289,
     "nuxtAutoImportCount": 310
   },
   "behaviorProfiles": [
@@ -2779,7 +2779,7 @@
     },
     {
       "source": "app/composables/history/createHistoryActionRegistry.ts",
-      "apiSha256": "f354d66caf6d481a20956b3bd017d792a3a6f2c2e5821d359db206ebff6b505f",
+      "apiSha256": "d02b04422abffc7a9d8401f14b6eb6fc20d6539fb99cb5d84a6ce2804e6790db",
       "runtime": "client",
       "publicPaths": [
         "~/composables/history/createHistoryActionRegistry"
@@ -2803,7 +2803,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/history/createHistoryActionRegistry.ts",
-                "line": 16,
+                "line": 17,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function createHistoryActionRegistry<TDocument, TAction extends HistoryActionRegistryItem<TDocument>>(\n    globalKey: string\n);"
               }
@@ -2812,7 +2812,7 @@
           "declarations": [
             {
               "source": "app/composables/history/createHistoryActionRegistry.ts",
-              "line": 16,
+              "line": 17,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function createHistoryActionRegistry<TDocument, TAction extends HistoryActionRegistryItem<TDocument>>(\n    globalKey: string\n);"
             }
@@ -2836,7 +2836,7 @@
     },
     {
       "source": "app/composables/index.ts",
-      "apiSha256": "833e7cd784235ea7de6ee4b87b8ac77ac0be7ee5970934b677e6efc5c5781ecf",
+      "apiSha256": "23912fddf4b68397357d04d36fdb4c0dda778fea679be7317fd6a542b1da0d0a",
       "runtime": "client",
       "publicPaths": [
         "~/composables"
@@ -2858,7 +2858,7 @@
               "resolvedReturnType": "boolean",
               "declaration": {
                 "source": "app/composables/documents/useDocumentsStore.ts",
-                "line": 498,
+                "line": 561,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function __hasPendingDocumentChanges(id: string): boolean;"
               }
@@ -2867,7 +2867,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentsStore.ts",
-              "line": 498,
+              "line": 561,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function __hasPendingDocumentChanges(id: string): boolean;"
             }
@@ -2884,7 +2884,7 @@
               "resolvedReturnType": "\"idle\" | \"saving\" | \"saved\" | \"error\" | \"loading\" | \"unavailable\" | undefined",
               "declaration": {
                 "source": "app/composables/documents/useDocumentsStore.ts",
-                "line": 523,
+                "line": 586,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function __peekDocumentStatus(\n    id: string\n): DocState['status'] | undefined;"
               }
@@ -2893,7 +2893,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentsStore.ts",
-              "line": 523,
+              "line": 586,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function __peekDocumentStatus(\n    id: string\n): DocState['status'] | undefined;"
             }
@@ -2910,7 +2910,7 @@
               "resolvedReturnType": "void",
               "declaration": {
                 "source": "app/composables/documents/useDocumentsStore.ts",
-                "line": 317,
+                "line": 370,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function acceptCommittedDocument(record: Document, db: Or3DB): void;"
               }
@@ -2919,7 +2919,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentsStore.ts",
-              "line": 317,
+              "line": 370,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function acceptCommittedDocument(record: Document, db: Or3DB): void;"
             }
@@ -2989,7 +2989,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useStreamAccumulator.ts",
-              "line": 81,
+              "line": 82,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type AppendKind = 'text' | 'reasoning';"
             }
@@ -3196,7 +3196,7 @@
               "resolvedReturnType": "StreamAccumulatorApi",
               "declaration": {
                 "source": "app/composables/chat/useStreamAccumulator.ts",
-                "line": 115,
+                "line": 116,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function createStreamAccumulator(): StreamAccumulatorApi;"
               }
@@ -3205,7 +3205,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useStreamAccumulator.ts",
-              "line": 115,
+              "line": 116,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function createStreamAccumulator(): StreamAccumulatorApi;"
             }
@@ -3348,6 +3348,32 @@
               "line": 24,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface DeleteProjectOptions {\n    soft?: boolean;\n}"
+            }
+          ]
+        },
+        {
+          "name": "discardDocumentDraft",
+          "kind": "value",
+          "nuxtAutoImport": false,
+          "signatures": [
+            {
+              "signature": "export function discardDocumentDraft(id: string, owner: string | undefined, db: Or3DB);",
+              "declaredReturnType": null,
+              "resolvedReturnType": null,
+              "declaration": {
+                "source": "app/composables/documents/useDocumentsStore.ts",
+                "line": 476,
+                "syntaxKind": "FunctionDeclaration",
+                "text": "export function discardDocumentDraft(id: string, owner: string | undefined, db: Or3DB);"
+              }
+            }
+          ],
+          "declarations": [
+            {
+              "source": "app/composables/documents/useDocumentsStore.ts",
+              "line": 476,
+              "syntaxKind": "FunctionDeclaration",
+              "text": "export function discardDocumentDraft(id: string, owner: string | undefined, db: Or3DB);"
             }
           ]
         },
@@ -3599,7 +3625,7 @@
               "source": "app/composables/chat/useMessageEditing.ts",
               "line": 65,
               "syntaxKind": "InterfaceDeclaration",
-              "text": "export interface EditableMessage {\n    id?: string;\n    text?: string;\n    content?: string;\n    edited?: boolean;\n}"
+              "text": "export interface EditableMessage {\n    id?: string;\n    text?: string;\n    content?: string;\n    edited?: boolean;\n    sourceThreadId?: string;\n    thread_id?: string;\n    clock?: number;\n    updated_at?: number;\n}"
             }
           ]
         },
@@ -3698,7 +3724,7 @@
               "resolvedReturnType": "Promise<void>",
               "declaration": {
                 "source": "app/composables/documents/useDocumentEditorSessions.ts",
-                "line": 217,
+                "line": 225,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export async function ensureDocumentEditorLocalDurability(\n    documentId: string\n): Promise<void>;"
               }
@@ -3707,7 +3733,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentEditorSessions.ts",
-              "line": 217,
+              "line": 225,
               "syntaxKind": "FunctionDeclaration",
               "text": "export async function ensureDocumentEditorLocalDurability(\n    documentId: string\n): Promise<void>;"
             }
@@ -3724,7 +3750,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/documents/useDocumentsStore.ts",
-                "line": 123,
+                "line": 176,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export async function flush(id: string, db = getDb());"
               }
@@ -3733,7 +3759,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentsStore.ts",
-              "line": 123,
+              "line": 176,
               "syntaxKind": "FunctionDeclaration",
               "text": "export async function flush(id: string, db = getDb());"
             }
@@ -3776,7 +3802,7 @@
               "resolvedReturnType": "ActiveDocumentEditorSession | undefined",
               "declaration": {
                 "source": "app/composables/documents/useDocumentEditorSessions.ts",
-                "line": 299,
+                "line": 297,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function getActiveDocumentEditorSession(\n    documentId: string,\n    tabId?: string,\n): ActiveDocumentEditorSession | undefined;"
               }
@@ -3785,7 +3811,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentEditorSessions.ts",
-              "line": 299,
+              "line": 297,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function getActiveDocumentEditorSession(\n    documentId: string,\n    tabId?: string,\n): ActiveDocumentEditorSession | undefined;"
             }
@@ -3958,7 +3984,7 @@
               "resolvedReturnType": "boolean",
               "declaration": {
                 "source": "app/composables/documents/useDocumentEditorSessions.ts",
-                "line": 294,
+                "line": 292,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function hasActiveDocumentEditor(documentId: string): boolean;"
               }
@@ -3967,7 +3993,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentEditorSessions.ts",
-              "line": 294,
+              "line": 292,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function hasActiveDocumentEditor(documentId: string): boolean;"
             }
@@ -4652,7 +4678,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/documents/useDocumentsStore.ts",
-                "line": 232,
+                "line": 285,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export async function loadDocument(id: string, db = getDb());"
               }
@@ -4661,7 +4687,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentsStore.ts",
-              "line": 232,
+              "line": 285,
               "syntaxKind": "FunctionDeclaration",
               "text": "export async function loadDocument(id: string, db = getDb());"
             }
@@ -4802,7 +4828,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/documents/useDocumentsStore.ts",
-                "line": 348,
+                "line": 401,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export async function newDocument(initial?: {\n    title?: string;\n    content?: TipTapDocument | null;\n});"
               }
@@ -4811,7 +4837,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentsStore.ts",
-              "line": 348,
+              "line": 401,
               "syntaxKind": "FunctionDeclaration",
               "text": "export async function newDocument(initial?: {\n    title?: string;\n    content?: TipTapDocument | null;\n});"
             }
@@ -5112,7 +5138,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/documents/useDocumentsStore.ts",
-                "line": 237,
+                "line": 290,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export async function refreshDocument(id: string, db = getDb());"
               }
@@ -5121,7 +5147,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentsStore.ts",
-              "line": 237,
+              "line": 290,
               "syntaxKind": "FunctionDeclaration",
               "text": "export async function refreshDocument(id: string, db = getDb());"
             }
@@ -5643,7 +5669,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/documents/useDocumentsStore.ts",
-                "line": 550,
+                "line": 613,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export async function releaseDocument(\n    id: string,\n    opts: { flush?: boolean; deleteEntry?: boolean } = {},\n    db = getDb(),\n);"
               }
@@ -5652,7 +5678,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentsStore.ts",
-              "line": 550,
+              "line": 613,
               "syntaxKind": "FunctionDeclaration",
               "text": "export async function releaseDocument(\n    id: string,\n    opts: { flush?: boolean; deleteEntry?: boolean } = {},\n    db = getDb(),\n);"
             }
@@ -5787,7 +5813,7 @@
               "resolvedReturnType": "() => Promise<void>",
               "declaration": {
                 "source": "app/composables/documents/useDocumentsStore.ts",
-                "line": 597,
+                "line": 660,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function retainDocumentEditor(id: string, db = getDb()): () => Promise<void>;"
               }
@@ -5796,7 +5822,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentsStore.ts",
-              "line": 597,
+              "line": 660,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function retainDocumentEditor(id: string, db = getDb()): () => Promise<void>;"
             }
@@ -5865,7 +5891,7 @@
               "resolvedReturnType": "Promise<Document>",
               "declaration": {
                 "source": "app/composables/documents/useDocumentsStore.ts",
-                "line": 271,
+                "line": 324,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export async function saveDocumentRecoveryCopy(\n    id: string,\n    draft: { title: string; content: TipTapDocument },\n    options: { conflictOwner?: string; isCurrent: () => boolean },\n    db = getDb(),\n): Promise<Document>;"
               }
@@ -5874,7 +5900,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentsStore.ts",
-              "line": 271,
+              "line": 324,
               "syntaxKind": "FunctionDeclaration",
               "text": "export async function saveDocumentRecoveryCopy(\n    id: string,\n    draft: { title: string; content: TipTapDocument },\n    options: { conflictOwner?: string; isCurrent: () => boolean },\n    db = getDb(),\n): Promise<Document>;"
             }
@@ -5931,7 +5957,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/documents/useDocumentsStore.ts",
-                "line": 413,
+                "line": 466,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function setDocumentContent(id: string, content: TipTapDocument | null, db = getDb());"
               }
@@ -5940,7 +5966,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentsStore.ts",
-              "line": 413,
+              "line": 466,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function setDocumentContent(id: string, content: TipTapDocument | null, db = getDb());"
             }
@@ -5957,7 +5983,7 @@
               "resolvedReturnType": "void",
               "declaration": {
                 "source": "app/composables/documents/useDocumentsStore.ts",
-                "line": 424,
+                "line": 490,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function setDocumentEditorConflict(id: string, key: string, draft: EditorConflictDraft | undefined, db = getDb()): void;"
               }
@@ -5966,7 +5992,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentsStore.ts",
-              "line": 424,
+              "line": 490,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function setDocumentEditorConflict(id: string, key: string, draft: EditorConflictDraft | undefined, db = getDb()): void;"
             }
@@ -5983,7 +6009,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/documents/useDocumentsStore.ts",
-                "line": 385,
+                "line": 438,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function setDocumentTitle(id: string, title: string, db = getDb());"
               }
@@ -5992,7 +6018,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentsStore.ts",
-              "line": 385,
+              "line": 438,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function setDocumentTitle(id: string, title: string, db = getDb());"
             }
@@ -6035,7 +6061,7 @@
               "resolvedReturnType": "Promise<void>",
               "declaration": {
                 "source": "app/composables/documents/useDocumentEditorSessions.ts",
-                "line": 231,
+                "line": 232,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export async function settleWorkspaceDocumentEditors(documentId: string, db: Or3DB): Promise<void>;"
               }
@@ -6044,7 +6070,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentEditorSessions.ts",
-              "line": 231,
+              "line": 232,
               "syntaxKind": "FunctionDeclaration",
               "text": "export async function settleWorkspaceDocumentEditors(documentId: string, db: Or3DB): Promise<void>;"
             }
@@ -6156,7 +6182,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useStreamAccumulator.ts",
-              "line": 83,
+              "line": 84,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface StreamAccumulatorApi {\n    state: Readonly<StreamingState>;\n    append(delta: string, options: { kind: AppendKind }): void;\n    getText(): string;\n    getReasoning(): string;\n    replaceReasoning(text: string): void;\n    hydrate(seed: {\n        text?: unknown;\n        reasoningText?: unknown;\n    }): void;\n    finalize(opts?: { error?: Error; aborted?: boolean }): void; // idempotent\n    reset(): void; // prepare for a fresh stream\n}"
             }
@@ -6170,7 +6196,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useStreamAccumulator.ts",
-              "line": 71,
+              "line": 72,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface StreamingState {\n    text: string;\n    reasoningText: string;\n    isActive: boolean;\n    finalized: boolean;\n    aborted: boolean;\n    error: Error | null;\n    version: number; // increments on each flush for lightweight watchers\n}"
             }
@@ -6213,7 +6239,7 @@
               "resolvedReturnType": "() => void",
               "declaration": {
                 "source": "app/composables/documents/useDocumentsStore.ts",
-                "line": 49,
+                "line": 51,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function subscribeDocumentSaves(listener: (db: Or3DB, id: string) => void): () => void;"
               }
@@ -6222,7 +6248,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentsStore.ts",
-              "line": 49,
+              "line": 51,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function subscribeDocumentSaves(listener: (db: Or3DB, id: string) => void): () => void;"
             }
@@ -6276,7 +6302,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useStreamAccumulator.ts",
-              "line": 71,
+              "line": 72,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface StreamingState {\n    text: string;\n    reasoningText: string;\n    isActive: boolean;\n    finalized: boolean;\n    aborted: boolean;\n    error: Error | null;\n    version: number; // increments on each flush for lightweight watchers\n}"
             }
@@ -6787,7 +6813,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/documents/useDocumentsStore.ts",
-                "line": 477,
+                "line": 540,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useAllDocumentsState();"
               }
@@ -6796,7 +6822,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentsStore.ts",
-              "line": 477,
+              "line": 540,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useAllDocumentsState();"
             }
@@ -6813,7 +6839,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/chat/useAi.ts",
-                "line": 80,
+                "line": 79,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useChat(\n    msgs: ChatMessage[] = [],\n    initialThreadId?: string,\n    pendingPromptId?: string,\n    options: { historyAlreadyLoaded?: boolean; forceForeground?: boolean; excludedTools?: readonly string[]; toolDraftId?: () => string | undefined; paneBindingOwnedByView?: boolean } = {}\n);"
               }
@@ -6822,7 +6848,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useAi.ts",
-              "line": 80,
+              "line": 79,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useChat(\n    msgs: ChatMessage[] = [],\n    initialThreadId?: string,\n    pendingPromptId?: string,\n    options: { historyAlreadyLoaded?: boolean; forceForeground?: boolean; excludedTools?: readonly string[]; toolDraftId?: () => string | undefined; paneBindingOwnedByView?: boolean } = {}\n);"
             }
@@ -7139,7 +7165,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/documents/useDocumentsStore.ts",
-                "line": 455,
+                "line": 518,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useDocumentState(id: string, db = getDb());"
               }
@@ -7148,7 +7174,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentsStore.ts",
-              "line": 455,
+              "line": 518,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useDocumentState(id: string, db = getDb());"
             }
@@ -7316,23 +7342,23 @@
           "nuxtAutoImport": false,
           "signatures": [
             {
-              "signature": "export function useMessageEditing(message: EditableMessageSource);",
+              "signature": "export function useMessageEditing(message: EditableMessageSource, threadId?: () => string | undefined);",
               "declaredReturnType": null,
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/chat/useMessageEditing.ts",
-                "line": 94,
+                "line": 98,
                 "syntaxKind": "FunctionDeclaration",
-                "text": "export function useMessageEditing(message: EditableMessageSource);"
+                "text": "export function useMessageEditing(message: EditableMessageSource, threadId?: () => string | undefined);"
               }
             }
           ],
           "declarations": [
             {
               "source": "app/composables/chat/useMessageEditing.ts",
-              "line": 94,
+              "line": 98,
               "syntaxKind": "FunctionDeclaration",
-              "text": "export function useMessageEditing(message: EditableMessageSource);"
+              "text": "export function useMessageEditing(message: EditableMessageSource, threadId?: () => string | undefined);"
             }
           ]
         },
@@ -7755,7 +7781,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/chat/useStreamAccumulator.ts",
-                "line": 319,
+                "line": 321,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useStreamAccumulator();"
               }
@@ -7764,7 +7790,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useStreamAccumulator.ts",
-              "line": 319,
+              "line": 321,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useStreamAccumulator();"
             }
@@ -7859,7 +7885,7 @@
               "resolvedReturnType": "WorkspaceBackupApi",
               "declaration": {
                 "source": "app/composables/core/useWorkspaceBackup.ts",
-                "line": 219,
+                "line": 220,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useWorkspaceBackup(): WorkspaceBackupApi;"
               }
@@ -7868,7 +7894,7 @@
           "declarations": [
             {
               "source": "app/composables/core/useWorkspaceBackup.ts",
-              "line": 219,
+              "line": 220,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useWorkspaceBackup(): WorkspaceBackupApi;"
             }
