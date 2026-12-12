@@ -1,10 +1,40 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { Comment, Fragment, computed, useSlots, type VNode } from 'vue';
 import type { ModalProps } from '@nuxt/ui';
 import { useIcon } from '~/composables/useIcon';
 import { useDialogFocus } from '~/composables/ui/useDialogFocus';
 
 defineOptions({ inheritAttrs: false });
+
+const slots = useSlots();
+
+function flattenSlotVNodes(nodes: VNode[]): VNode[] {
+    const out: VNode[] = [];
+    for (const node of nodes) {
+        if (node.type === Comment) continue;
+        if (node.type === Fragment && Array.isArray(node.children)) {
+            out.push(...flattenSlotVNodes(node.children as VNode[]));
+        } else {
+            out.push(node);
+        }
+    }
+    return out;
+}
+
+const footerButtonsOnly = computed(() => {
+    const raw = slots.footer?.();
+    if (!raw?.length) return false;
+    const nodes = flattenSlotVNodes(raw);
+    return nodes.length > 0 && nodes.every((node) => {
+        if (node.type === 'button') return true;
+        if (typeof node.type === 'object' && node.type !== null) {
+            const name = (node.type as { name?: string; __name?: string }).name
+                || (node.type as { name?: string; __name?: string }).__name;
+            return name === 'UButton' || name === 'Button';
+        }
+        return false;
+    });
+});
 
 const props = withDefaults(defineProps<{
     open: boolean;
@@ -50,6 +80,7 @@ const modalUi = computed<ModalProps['ui']>(() => ({
     content: [
         props.ui?.content,
         'app-modal h-auto overflow-hidden rounded-[var(--md-border-radius-large,var(--md-border-radius))] ring-0 divide-y-0 border-[length:var(--md-border-width)] border-[color:var(--md-border-color)] bg-[var(--md-menu-surface,var(--md-surface))] text-[var(--md-on-surface)]',
+        props.size === 'workspace' && 'app-modal--workspace',
         props.contained ? 'static! translate-none! w-full max-w-full max-h-full!' : 'w-[calc(100dvw-2rem)] max-h-[calc(100dvh-2rem)]!',
         !props.contained && widths[props.size],
         !props.contained && props.size === 'workspace' && 'h-[min(800px,calc(100dvh-2rem))] max-sm:w-[calc(100dvw/var(--app-ui-zoom,1))] max-sm:h-[calc(100dvh/var(--app-ui-zoom,1))] max-sm:max-w-none max-sm:max-h-[calc(100dvh/var(--app-ui-zoom,1))]! max-sm:rounded-none max-sm:border-0 max-sm:pt-[env(safe-area-inset-top)]',
@@ -62,7 +93,11 @@ const modalUi = computed<ModalProps['ui']>(() => ({
     body: [props.ui?.body, props.size === 'workspace'
         ? 'min-h-0 min-w-0 flex-1 overflow-hidden! p-0! border-0!'
         : 'min-h-0 min-w-0 px-6! pt-7! pb-6! border-0!'].filter(Boolean).join(' '),
-    footer: [props.ui?.footer, 'flex shrink-0 items-center justify-end gap-2.5! px-6! pt-1! pb-6! border-0!'].filter(Boolean).join(' '),
+    footer: [
+        props.ui?.footer,
+        footerButtonsOnly.value && 'app-modal-footer--buttons-only',
+        'flex shrink-0 items-center justify-end gap-2.5! px-6! pt-1! pb-6! border-0!',
+    ].filter(Boolean).join(' '),
 }));
 </script>
 
@@ -140,7 +175,7 @@ const modalUi = computed<ModalProps['ui']>(() => ({
 }
 
 .app-modal[data-compact-viewport] [data-slot='header'] { padding: 16px !important; gap: 8px; }
-.app-modal[data-compact-viewport] > [data-slot='body']:not(:has(.system-prompts-shell, .model-catalog-shell, .dashboard-shell)) { padding: 16px !important; }
+.app-modal[data-compact-viewport]:not(.app-modal--workspace) > [data-slot='body'] { padding: 16px !important; }
 .app-modal[data-compact-viewport] [data-slot='footer'] { padding: 4px 16px max(16px, var(--dialog-safe-area-bottom, env(safe-area-inset-bottom))) !important; }
 
 @media (max-width: 639px), (max-height: 500px) {
@@ -148,7 +183,7 @@ const modalUi = computed<ModalProps['ui']>(() => ({
         padding: 16px !important;
         gap: 8px;
     }
-    .app-modal > [data-slot='body']:not(:has(.system-prompts-shell, .model-catalog-shell, .dashboard-shell)) {
+    .app-modal:not(.app-modal--workspace) > [data-slot='body'] {
         padding: 16px !important;
     }
     .app-modal [data-slot='footer'] {

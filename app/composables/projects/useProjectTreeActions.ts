@@ -1,7 +1,5 @@
-import { computed } from 'vue';
-import { type RegistryItem } from '#imports';
+import type { RegistryItem } from '../_registry';
 import { createSelectedRegistry } from '~/utils/plugins/selected-registry';
-import { getPluginGateDecision } from '~/utils/plugins/access-gate';
 import type { PluginGatePolicy } from '~~/shared/plugins/access-policy';
 
 // Payloads for the Project Explorer root and individual content entries.
@@ -72,13 +70,7 @@ export function unregisterProjectTreeAction(id: string) {
 
 /** Read registered explorer actions that pass the plugin access gate. */
 export function useProjectTreeActions() {
-    const items = registry.useItems();
-    return computed(() =>
-        items.value.filter(
-            (action) =>
-                getPluginGateDecision(action.pluginId, action.access).allowed
-        )
-    );
+    return registry.useAllowedItems();
 }
 
 /** Convenience for plugin authors to check existing action ids. */

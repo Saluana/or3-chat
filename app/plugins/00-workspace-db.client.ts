@@ -1,12 +1,10 @@
 import { watch } from 'vue';
 import { liveQuery } from 'dexie';
-import { getDb, setActiveWorkspaceDb } from '~/db/client';
+import { getDb, setActiveWorkspaceDb, subscribeActiveWorkspaceDb } from '~/db/client';
 import { clearClientWorkspaceSession, useSessionContext } from '~/composables/auth/useSessionContext';
 import { confirmClientSignedOut } from '~/composables/auth/confirmClientSignedOut';
-import { useWorkspaceManager } from '~/composables/workspace/useWorkspaceManager';
 import { clearPersistedUserApiKey } from '~/core/auth/useUserApiKey';
 import { stopWorkspacePluginsAndAwait } from '~/composables/plugins/workspace-plugin-coordinator';
-import { abortBackgroundClientToolDispatchesForWorkspace } from '~/utils/chat/useAi-internal/backgroundJobs';
 import {
     bindOfflineWorkspaceDb,
     invalidateOfflineWorkspace,
@@ -51,17 +49,19 @@ export default defineNuxtPlugin(async () => {
     enterOfflineWorkspace();
     // A failed session check is not evidence that local data needs cleanup.
     const [validated, { cleanupCursorManager }, { cleanupHookBridge }, { cleanupSubscriptionManager },
-        { logoutCleanup, clearDevicePluginSecrets, cleanupConfirmedLogout }] = await Promise.all([
+        { logoutCleanup, clearDevicePluginSecrets, cleanupConfirmedLogout },
+        { useWorkspaceManager }] = await Promise.all([
         refresh({ dedupe: 'defer' }).catch(() => { enterOfflineWorkspace(); return undefined; }),
         import('~/core/sync/cursor-manager'),
         import('~/core/sync/hook-bridge'),
         import('~/core/sync/subscription-manager'),
         import('~/utils/logout-cleanup'),
+        import('~/composables/workspace/useWorkspaceManager'),
     ]);
     const initialSession = data.value?.session;
     if (
-        validated === data.value &&
         validated &&
+        validated === data.value &&
         !initialSession?.authenticated &&
         (await confirmClientSignedOut()) &&
         data.value === validated
@@ -89,7 +89,7 @@ export default defineNuxtPlugin(async () => {
     // credentials synchronously. Remember the owner across transient null or
     // signed-out states while provider confirmation is still pending.
     let credentialOwner = initialSession?.user?.id ?? offline.value?.userId;
-    watch(
+    const stopCredentials = watch(
         () => data.value?.session,
         (newSession) => {
             if (!newSession?.authenticated) return;
@@ -117,9 +117,23 @@ export default defineNuxtPlugin(async () => {
         { immediate: true, flush: 'sync' },
     );
 
-    // Initialize the unified workspace manager
-    // This will handle setting the active workspace DB automatically
-    const { activeWorkspaceId } = useWorkspaceManager();
+    const { activeWorkspaceId, bindWorkspaceDb } = useWorkspaceManager();
+    // A missing workspace in a session can be transient. Keep capturing edits
+    // until the binding actually leaves the database, even during revalidation.
+    const stopDeparture = subscribeActiveWorkspaceDb(({ oldWorkspaceId, newWorkspaceId }) => {
+        if (!oldWorkspaceId || oldWorkspaceId === newWorkspaceId) return;
+        // A direct switch already releases these resources in setActiveWorkspaceDb.
+        if (!newWorkspaceId) {
+            const dbName = `or3-db-${oldWorkspaceId}`;
+            cleanupCursorManager(dbName);
+            cleanupHookBridge(dbName);
+            cleanupSubscriptionManager(`${oldWorkspaceId}:default`);
+        }
+        void import('~/utils/chat/useAi-internal/backgroundJobs').then(({ abortBackgroundClientToolDispatchesForWorkspace }) => {
+            abortBackgroundClientToolDispatchesForWorkspace(oldWorkspaceId);
+        }).catch(() => console.warn('[workspace] Could not stop background tool dispatches after leaving.'));
+    });
+    const stopBinding = bindWorkspaceDb();
 
     // Keep ownership across a restart or reauthentication until the owner's
     // pending operations and transfers have drained. Scope the observation to
@@ -146,21 +160,6 @@ export default defineNuxtPlugin(async () => {
             onCleanup(() => pending.unsubscribe());
         },
         { immediate: true },
-    );
-
-    // Watch for workspace changes to handle cleanup
-    watch(
-        activeWorkspaceId,
-        async (newWorkspaceId, oldWorkspaceId) => {
-            // Clean up resources from old workspace
-            if (oldWorkspaceId) {
-                abortBackgroundClientToolDispatchesForWorkspace(oldWorkspaceId);
-                const dbName = `or3-db-${oldWorkspaceId}`;
-                cleanupCursorManager(dbName);
-                cleanupHookBridge(dbName);
-                cleanupSubscriptionManager(`${oldWorkspaceId}:default`);
-            }
-        }
     );
 
     // Reopen the same DB locally while disconnected. Network clients still
@@ -228,20 +227,8 @@ export default defineNuxtPlugin(async () => {
     window.addEventListener('storage', handleStorage);
     window.addEventListener('or3:auth-session-changed', handleProviderChange);
     if (offline.value && navigator.onLine) void revalidate();
-    const dispose = () => {
-        stopCacheAccountWatch();
-        stopOwnerWatch();
-        window.removeEventListener('offline', enterOfflineWorkspace);
-        window.removeEventListener('online', revalidate);
-        window.removeEventListener('focus', revalidate);
-        window.removeEventListener('storage', handleStorage);
-        window.removeEventListener('or3:auth-session-changed', handleProviderChange);
-    };
-    nuxtApp.vueApp.onUnmount(dispose);
-    import.meta.hot?.dispose(dispose);
-
     // Watch for logout to clean up
-    watch(
+    const stopLogout = watch(
         data,
         async (next, previous) => {
             if (
@@ -254,4 +241,20 @@ export default defineNuxtPlugin(async () => {
             }
         }
     );
+
+    const dispose = () => {
+        stopCredentials();
+        stopBinding();
+        stopDeparture();
+        stopLogout();
+        stopCacheAccountWatch();
+        stopOwnerWatch();
+        window.removeEventListener('offline', enterOfflineWorkspace);
+        window.removeEventListener('online', revalidate);
+        window.removeEventListener('focus', revalidate);
+        window.removeEventListener('storage', handleStorage);
+        window.removeEventListener('or3:auth-session-changed', handleProviderChange);
+    };
+    nuxtApp.vueApp.onUnmount(dispose);
+    import.meta.hot?.dispose(dispose);
 });

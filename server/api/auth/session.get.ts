@@ -121,6 +121,8 @@ export default defineEventHandler(async (event) => {
         ...(cloudAccess ? { cloudAccess } : {}),
         ...(appAccessAllowed && await canUseDeviceConnectors(event, session) ? { deviceConnectorsAllowed: true } : {}),
         ...(secrets?.provider ? { secretStoreEnabled: true } : {}),
+        ...(appAccessAllowed && config.sync?.enabled === true && typeof sync?.readDocumentPreview === 'function'
+            ? { documentPreviewCapability: 'v1' as const } : {}),
         ...(workspaceItemCapability ? { workspaceItemCapability } : {}),
         ...(explorerCapability ? { explorerCapability } : {}),
     };

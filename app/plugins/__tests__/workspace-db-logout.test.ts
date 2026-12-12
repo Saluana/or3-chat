@@ -46,11 +46,13 @@ vi.mock('~/composables/auth/useSessionContext', () => ({
 
 vi.mock('~/db/client', () => ({
     setActiveWorkspaceDb: vi.fn(),
+    subscribeActiveWorkspaceDb: () => vi.fn(),
 }));
 
 vi.mock('~/composables/workspace/useWorkspaceManager', () => ({
     useWorkspaceManager: () => ({
         activeWorkspaceId: { value: null },
+        bindWorkspaceDb: () => vi.fn(),
     }),
 }));
 

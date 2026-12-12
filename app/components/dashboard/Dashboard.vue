@@ -1,7 +1,7 @@
 <template>
     <AppModal
         id="dashboard-modal-shell"
-        v-bind="dashboardModalOverrides"
+        v-bind="dashboardModalProps"
         size="workspace"
         v-model:open="open"
         :modal="true"
@@ -382,6 +382,17 @@ const dashboardModalOverrides = useThemeOverrides({
     isNuxtUI: true,
 });
 
+const dashboardModalProps = computed(() => {
+    const base = (dashboardModalOverrides.value ?? {}) as Record<string, any>;
+    return {
+        ...base,
+        ui: {
+            ...(base.ui ?? {}),
+            content: [base.ui?.content, 'app-modal--dashboard'].filter(Boolean).join(' '),
+        },
+    };
+});
+
 const landingPageButtonProps = computed(() => {
     const overrides = useThemeOverrides({
         component: 'button',
@@ -397,7 +408,7 @@ const landingPageButtonProps = computed(() => {
 @layer utilities {
     /* A settings-sized sheet; phones get the full screen from AppModal's workspace size. */
     @media (min-width: 640px) {
-        :global(.app-modal:has(#dashboard-shell)) {
+        :global(.app-modal--dashboard) {
             max-width: 1040px;
             height: min(760px, calc(100dvh - 2rem));
         }
@@ -405,7 +416,7 @@ const landingPageButtonProps = computed(() => {
 
     /* The dashboard draws its own title bar inside the main column. The hidden
        header still names the dialog through aria-labelledby. */
-    :global(.app-modal:has(#dashboard-shell) > [data-slot='header']) {
+    :global(.app-modal--dashboard > [data-slot='header']) {
         display: none !important;
     }
 }

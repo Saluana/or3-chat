@@ -1,4 +1,4 @@
-import { computed, onBeforeUnmount, reactive, ref, watch, type Ref } from 'vue';
+import { computed, onBeforeUnmount, shallowReactive, ref, watch, type Ref } from 'vue';
 import { resizePreview } from '~/utils/files/resizePreview';
 import { parseHashes, type AttachmentSelection } from '~/utils/files/attachments';
 import { getFileBlob, getFileMeta } from '~/db/files';
@@ -32,9 +32,9 @@ export function useMessageThumbnails(message: Ref<MessageWithAttachments>) {
             ? previous
             : next;
     });
-    const thumbnails = reactive<Record<string, LocalThumbState>>({});
-    const pdfMeta = reactive<Record<string, { name?: string; kind: string }>>({});
-    const imageNames = reactive<Record<string, string>>({});
+    const thumbnails = shallowReactive<Record<string, LocalThumbState>>({});
+    const pdfMeta = shallowReactive<Record<string, { name?: string; kind: string }>>({});
+    const imageNames = shallowReactive<Record<string, string>>({});
 
     const maxDisplayedThumbs = 4;
     const displayedHashes = computed(() =>
@@ -56,7 +56,8 @@ export function useMessageThumbnails(message: Ref<MessageWithAttachments>) {
         return name ? truncateAttachmentName(name, 20) : undefined;
     }
 
-    const thumbUrlCache = useThumbnailUrlCache({ graceMs: 30000 });
+    let thumbUrlCache: ReturnType<typeof useThumbnailUrlCache> | undefined;
+    let stopWorkspace: (() => void) | undefined;
     const cacheKey = (hash: string) => message.value.role === 'assistant' ? hash : `attachment-thumb:${hash}`;
 
     const expanded = ref<boolean>(message.value._expanded === true);
@@ -69,7 +70,7 @@ export function useMessageThumbnails(message: Ref<MessageWithAttachments>) {
         expanded.value = !expanded.value;
     }
 
-    async function ensureThumb(hash: string, owner: symbol, key: string) {
+    async function ensureThumb(hash: string, owner: symbol, key: string, cache: NonNullable<typeof thumbUrlCache>) {
         const generation = getWorkspaceGeneration();
         const current = () => isComponentActive && generation === getWorkspaceGeneration() && currentHashes.get(hash)?.owner === owner;
         if (pdfMeta[hash]) return;
@@ -92,16 +93,16 @@ export function useMessageThumbnails(message: Ref<MessageWithAttachments>) {
         if (meta.name) imageNames[hash] = meta.name;
         if (thumbnails[hash] && thumbnails[hash].status === 'ready') return;
 
-        const cached = thumbUrlCache.get(key);
+        const cached = cache.get(key);
         if (cached) {
             thumbnails[hash] = cached;
             return;
         }
         thumbnails[hash] = { status: 'loading' };
 
-        thumbUrlCache.setIntrinsicSize(key, meta.width, meta.height);
+        cache.setIntrinsicSize(key, meta.width, meta.height);
         try {
-            const state = await thumbUrlCache.ensure(key, async (current, signal) => {
+            const state = await cache.ensure(key, async (current, signal) => {
                 if (generation !== getWorkspaceGeneration()) return null;
                 const blob = await getFileBlob(hash);
                 if (generation !== getWorkspaceGeneration()) return null;
@@ -125,43 +126,51 @@ export function useMessageThumbnails(message: Ref<MessageWithAttachments>) {
     let isComponentActive = true;
 
     function syncHashes(list: string[]) {
+        if (!list.length && !currentHashes.size) return;
         const nextSet = new Set(list);
         for (const hash of currentHashes.keys()) {
             const existing = currentHashes.get(hash)!;
             if (nextSet.has(hash) && existing.key === cacheKey(hash)) continue;
             currentHashes.delete(hash);
-            thumbUrlCache.release(existing.key);
+            thumbUrlCache?.release(existing.key);
             delete thumbnails[hash];
             delete pdfMeta[hash];
             delete imageNames[hash];
         }
+        if (!list.length) {
+            stopWorkspace?.();
+            stopWorkspace = undefined;
+            return;
+        }
+        const cache = thumbUrlCache ??= useThumbnailUrlCache({ graceMs: 30000 });
+        stopWorkspace ??= subscribeActiveWorkspaceDb(() => {
+            for (const hash of currentHashes.keys()) {
+                delete thumbnails[hash];
+                delete pdfMeta[hash];
+                delete imageNames[hash];
+            }
+            currentHashes.clear();
+            syncHashes(thumbnailHashes.value);
+        });
         for (const hash of nextSet) {
             if (currentHashes.has(hash)) continue;
             const owner = Symbol(hash);
             const key = cacheKey(hash);
             currentHashes.set(hash, { owner, key });
             // Own the URL while loading, not only after its decode completes.
-            thumbUrlCache.retain(key);
+            cache.retain(key);
             thumbnails[hash] = { status: 'loading' };
-            void ensureThumb(hash, owner, key);
+            void ensureThumb(hash, owner, key, cache);
         }
     }
     // Assistant inline images all use this cache. User attachment rows own
     // only four previews; the expanded gallery loads the remaining files.
     watch([thumbnailHashes, () => message.value.role], ([hashes]) => syncHashes(hashes), { immediate: true });
 
-    const stopWorkspace = subscribeActiveWorkspaceDb(() => {
-        for (const key of Object.keys(thumbnails)) delete thumbnails[key];
-        for (const key of Object.keys(pdfMeta)) delete pdfMeta[key];
-        for (const key of Object.keys(imageNames)) delete imageNames[key];
-        currentHashes.clear();
-        void syncHashes(thumbnailHashes.value);
-    });
-
     onBeforeUnmount(() => {
-        stopWorkspace();
+        stopWorkspace?.();
         isComponentActive = false;
-        for (const { key } of currentHashes.values()) thumbUrlCache.release(key);
+        for (const { key } of currentHashes.values()) thumbUrlCache?.release(key);
         currentHashes.clear();
     });
 

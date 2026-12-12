@@ -169,6 +169,7 @@ import { useServerRestart } from '~/composables/admin/useServerRestart';
 import { useConfirmDialog } from '~/composables/admin/useConfirmDialog';
 import { parseErrorMessage } from '~/utils/admin/parse-error';
 import { useNuxtApp } from '#imports';
+import { GENERATED_THEME_METADATA } from '~/theme/_shared/theme-manifest.generated';
 
 definePageMeta({
     layout: 'admin',
@@ -319,10 +320,12 @@ onMounted(() => {
             description: entry.description,
         }));
     } else {
-        builtInThemes.value = [
-            { id: 'retro', name: 'Retro' },
-            { id: 'blank', name: 'Blank' },
-        ];
+        // Theme plugin unavailable: fall back to the generated built-in list.
+        builtInThemes.value = GENERATED_THEME_METADATA.map((entry) => ({
+            id: entry.name,
+            name: entry.displayName || entry.name,
+            description: entry.description,
+        }));
     }
 });
 

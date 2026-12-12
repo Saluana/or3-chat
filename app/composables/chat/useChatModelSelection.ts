@@ -1,7 +1,6 @@
 import { DEFAULT_CHAT_MODEL } from '~~/shared/ai/chat-model';
-import { isChatModel } from '~/utils/modelCatalog';
+import { LAST_MODEL_KEY, resolveChatDefault } from '~/utils/chat/default-model';
 import { useWorkspaceModels } from './useWorkspaceModels';
-import { isModelHidden } from '~~/shared/ai/workspace-models';
 import {
     computed,
     onBeforeUnmount,
@@ -30,7 +29,6 @@ import {
     OPENROUTER_REASONING_EFFORTS,
     type OpenRouterReasoningEffort,
 } from '~~/shared/openrouter/reasoning';
-import type { OpenRouterModel } from '~~/shared/openrouter/types';
 import {
     DEFAULT_MODEL_VARIANT,
     appendModelVariant,
@@ -39,8 +37,6 @@ import {
 } from '~~/shared/openrouter/model-variants';
 
 import { splitOpenRouterVariant, stripLegacyThinkingSuffix as stripThinkingSuffix } from '~~/shared/openrouter/selection';
-
-const LAST_MODEL_KEY = 'last_selected_model';
 
 export function useChatModelSelection(options: {
     threadId: () => string | undefined;
@@ -63,8 +59,8 @@ export function useChatModelSelection(options: {
     /** Switch only this chat (or its unsent draft); unlike a picker choice, other chats' default stays. */
     chooseForThisChat: (model: string) => void;
 } {
-    const { favoriteModels, getFavoriteModels, catalog, fetchModels, loadCachedModels } =
-        useModelStore();
+    const store = useModelStore();
+    const { resolveKnownModel, getFavoriteModels, fetchModels, loadCachedModels } = store;
     const { settings } = useAiSettings();
     const workspaceModels = useWorkspaceModels();
     void workspaceModels.load().catch(() => {});
@@ -79,15 +75,7 @@ export function useChatModelSelection(options: {
     let applyingSelection = false;
     let persistence = Promise.resolve();
 
-    const selectedModelMeta = computed<OpenRouterModel | undefined>(() => {
-        const modelId = stripThinkingSuffix(selectedModel.value);
-        const matchesSelectedModel = (model: OpenRouterModel) =>
-            model.id === modelId || model.canonical_slug === modelId;
-        return (
-            catalog.value.find(matchesSelectedModel) ??
-            favoriteModels.value.find(matchesSelectedModel)
-        );
-    });
+    const selectedModelMeta = computed(() => resolveKnownModel(selectedModel.value).model);
     const modelReasoningEfforts = computed(() =>
         getSupportedReasoningEfforts(selectedModelMeta.value),
     );
@@ -110,22 +98,14 @@ export function useChatModelSelection(options: {
             applyingSelection = false;
         }
     }
-    function chatDefault() {
-        const preferred = settings.value.defaultModelMode === 'fixed' &&
-            settings.value.fixedModelId
-            ? settings.value.fixedModelId
-            : workspaceModels.policy.value.defaultModel ?? persistedModel.value ?? DEFAULT_CHAT_MODEL;
-        const policy = workspaceModels.policy.value;
-        if (policy.selection) {
-            const available = catalog.value.filter(model => isChatModel(model) && !isModelHidden(policy, model.id)
-                && (options.isConnected?.(model.id) ?? true));
-            return [preferred, policy.defaultModel, ...policy.pinned].find(id => available.some(model => model.id === id))
-                ?? available[0]?.id ?? '';
-        }
-        return isModelHidden(workspaceModels.policy.value, preferred)
-            ? workspaceModels.policy.value.defaultModel ?? catalog.value.find(model => isChatModel(model) && !isModelHidden(workspaceModels.policy.value, model.id))?.id ?? preferred
-            : preferred;
-    }
+    const chatDefault = computed(() => resolveChatDefault({
+        settings: settings.value,
+        policy: workspaceModels.policy.value,
+        store,
+        lastSelected: persistedModel.value,
+        recommended: DEFAULT_CHAT_MODEL,
+        isConnected: options.isConnected,
+    }).id);
     const defaultVariant = () => sanitizeModelVariant(settings.value.defaultModelVariant);
     function stopPolicySubscription() {
         policySubscription?.unsubscribe();
@@ -135,7 +115,7 @@ export function useChatModelSelection(options: {
     function applyChatDefault() {
         inheritedProjectModel = null;
         modelInherited.value = true;
-        applySelection(chatDefault(), defaultVariant());
+        applySelection(chatDefault.value, defaultVariant());
         return subscribeChatPolicy();
     }
     async function subscribeChatPolicy() {
@@ -183,7 +163,7 @@ export function useChatModelSelection(options: {
                 }
                 modelInherited.value = true;
                 inheritedProjectModel = projectModel;
-                applySelection(projectModel ?? chatDefault(), defaultVariant());
+                applySelection(projectModel ?? chatDefault.value, defaultVariant());
             }, error() { /* Invalid project policy is surfaced by request admission. */ } });
         } catch {
             /* Invalid project state is surfaced by request admission. */
@@ -283,7 +263,7 @@ export function useChatModelSelection(options: {
         void applyChatDefault();
     });
     watch([chatDefault, defaultVariant], () => {
-        if (modelInherited.value) applySelection(inheritedProjectModel ?? chatDefault(), defaultVariant());
+        if (modelInherited.value) applySelection(inheritedProjectModel ?? chatDefault.value, defaultVariant());
     });
     // The effort the user chose (medium until they choose). A model without it
     // shows a supported fallback, but the choice returns on the next model that

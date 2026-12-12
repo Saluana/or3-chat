@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isMobile } from '~/state/global';
 import { makeLeavingInert } from '~/utils/motion';
 import { formatDate } from '~/utils/date';
 import ToolCardAuthorityReview from '~/components/plugins/ToolCardAuthorityReview.vue';
@@ -186,6 +187,7 @@ function clearSearch(): void {
 }
 
 async function closeDetail(): Promise<void> {
+    const previousPlugin = selectedPluginId.value;
     selectionGeneration++;
     confirmationBusy.value = false;
     selectedPluginId.value = null;
@@ -198,6 +200,12 @@ async function closeDetail(): Promise<void> {
         workspace: undefined, installRequest: undefined, acquisition: undefined, rollout: undefined, setup: undefined } });
     await nextTick();
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    if (isMobile.value) {
+        if (previousPlugin) document.querySelector<HTMLButtonElement>(
+            `[data-marketplace-plugin="${CSS.escape(previousPlugin)}"]`
+        )?.focus();
+        return;
+    }
     document.querySelector<HTMLInputElement>('[data-testid="marketplace-search"]')?.focus();
 }
 /**
@@ -1448,6 +1456,7 @@ function blockActionLabel(block: { action: string }): string | null {
                     type="button"
                     class="flex w-full flex-col items-start gap-2 text-left"
                     data-testid="marketplace-card"
+                    :data-marketplace-plugin="pluginIdOf(card)"
                     @click="openDetail(pluginIdOf(card))"
                 >
                     <span class="flex items-center gap-2 font-medium">

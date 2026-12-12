@@ -16,8 +16,33 @@ import { emitWorkspaceAction } from '~/core/hooks/workspace-actions';
  * - Handlers must return a string
  */
 
-import { markRaw, shallowReactive, ref, watch, computed, type Ref } from 'vue';
+import { markRaw, ref, watch, computed, type Ref } from 'vue';
 import type { ToolDefinition, ToolExecutionAdmission, ToolExecutionContext, ToolRuntime } from './types';
+import {
+    toolRegistryState as registryState,
+    toolReadOnlyRegistrations as readOnlyRegistrations,
+    isChatToolSelected,
+    isToolAvailable,
+    type LegacyToolHandler,
+    type ContextualToolHandler,
+    type ToolHandler,
+    type ExtendedToolDefinition,
+    type TypedToolDefinition,
+    type RegisteredTool,
+    type ToolAvailabilityContext,
+    type ToolRegistryState,
+} from './tool-registry-store';
+export {
+    isChatToolSelected,
+    type LegacyToolHandler,
+    type ContextualToolHandler,
+    type ToolHandler,
+    type ExtendedToolDefinition,
+    type TypedToolDefinition,
+    type RegisteredTool,
+    type ToolAvailabilityContext,
+    type ToolRegistryState,
+};
 import { isReadOnlyTool, toolDefinitionEquals } from '~~/shared/chat/tool-policy';
 import { validateToolArguments, validateToolDefinition } from '~~/shared/chat/tool-schema';
 import {
@@ -42,65 +67,6 @@ import { createRuntimeUuid } from '~~/shared/runtime-id';
 import { tryGetHooks } from '~/core/hooks/useHooks';
 import { getDb, getActiveWorkspaceId, getWorkspaceGeneration } from '~/db/client';
 
-/**
- * `ToolHandler`
- *
- * Purpose:
- * Tool handler signature. Handlers run in the app context.
- */
-export type LegacyToolHandler<TArgs = Record<string, unknown>> = (
-    args: TArgs
-) => Promise<string> | string;
-export type ContextualToolHandler<TArgs = Record<string, unknown>> = (
-    args: TArgs,
-    context: ToolExecutionContext
-) => Promise<string> | string;
-// A one-argument legacy handler remains assignable to this signature, while a
-// single contextual signature preserves contextual typing for inline handlers.
-export type ToolHandler<TArgs = Record<string, unknown>> = ContextualToolHandler<TArgs>;
-
-/**
- * `ExtendedToolDefinition`
- *
- * Purpose:
- * Tool definition with optional UI metadata.
- */
-export interface ExtendedToolDefinition extends ToolDefinition {
-    description?: string; // human-readable summary for toggles or docs
-    icon?: string; // icon identifier (e.g., 'i-mdi:weather-partly-cloudy')
-    category?: string; // grouping category
-    defaultEnabled?: boolean; // default toggle state
-}
-
-export type TypedToolDefinition<TArgs extends Record<string, unknown>> =
-    ExtendedToolDefinition & { readonly __toolArgs?: TArgs };
-
-/**
- * `RegisteredTool`
- *
- * Purpose:
- * Registered tool record with handler and reactive state.
- */
-export interface RegisteredTool {
-    definition: ExtendedToolDefinition;
-    handler: ContextualToolHandler;
-    enabled: Ref<boolean>;
-    lastError: Ref<string | null>;
-    runtime: ToolRuntime;
-    available?: (context: ToolAvailabilityContext) => boolean;
-    ownerPluginId?: string;
-    chatOptInKey?: string;
-    /** Requires this tool to be enabled explicitly in each chat. */
-    requiresChatOptIn?: boolean;
-    workflowPolicy?: WorkflowToolRegistrationPolicy;
-    timeoutMs?: number;
-    /** Removes this exact registration; returns false after replacement/disposal. */
-    dispose: () => boolean;
-    _owner: symbol;
-    _stopWatcher: () => void;
-}
-
-export interface ToolAvailabilityContext { workspaceId: string | null; threadId: string | null }
 export interface RegisterOptions {
     ownerPluginId?: string;
     override?: boolean; // allow replacing an existing tool
@@ -117,41 +83,10 @@ export interface RegisterOptions {
     timeoutMs?: number;
 }
 
-export function isChatToolSelected(tool: RegisteredTool, preferences: ChatToolPreferences): boolean {
-    return preferences.tools[tool.definition.function.name] ?? !tool.requiresChatOptIn;
-}
-
 const TOOL_STORAGE_KEY = 'or3.tools.enabled';
 const DEFAULT_TIMEOUT_MS = 10000;
 
-/**
- * `ToolRegistryState`
- *
- * Purpose:
- * Internal singleton state for the tool registry.
- */
-export interface ToolRegistryState {
-    tools: Map<string, RegisteredTool>;
-    storageHydrated: boolean;
-    pendingEnabledStates?: Record<string, boolean>;
-    persistDebounceTimer: NodeJS.Timeout | null;
-}
-
-// HMR-safe singleton
-const g = globalThis as typeof globalThis & {
-    __or3ToolRegistry?: ToolRegistryState;
-};
-if (!g.__or3ToolRegistry) {
-    g.__or3ToolRegistry = {
-        tools: shallowReactive(new Map<string, RegisteredTool>()),
-        storageHydrated: false,
-        persistDebounceTimer: null,
-    };
-}
-
-const registryState = g.__or3ToolRegistry;
 const connectorHandlers = new WeakMap<RegisteredTool, ContextualToolHandler>();
-const readOnlyRegistrations = new WeakSet<RegisteredTool>();
 const toolV2Kernel = getContributionSurfaceKernel<RegisteredTool>(
     'client-tools',
     {
@@ -258,15 +193,6 @@ async function withTimeout(
             timedOut: isTimeout,
             error: toolExecutionErrorMessage(e),
         };
-    }
-}
-
-function isToolAvailable(tool: RegisteredTool, context: ToolAvailabilityContext): boolean {
-    try {
-        return !tool.available || tool.available(context);
-    } catch (error) {
-        tool.lastError.value = toolExecutionErrorMessage(error);
-        return false;
     }
 }
 

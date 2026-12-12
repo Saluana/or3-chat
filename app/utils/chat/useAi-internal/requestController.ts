@@ -1,3 +1,4 @@
+import { activeChatRuns } from '~/state/chatActivity';
 import { shallowRef, type ShallowRef, type Ref } from 'vue';
 import type { Or3DB } from '~/db/client';
 import type { Message } from '~/db';
@@ -171,11 +172,18 @@ export function publishRequest(
     request: ChatRequest,
     state: ChatRequestState
 ): void {
+    if (request.threadId && (state.status === 'persisted' || state.status === 'streaming')) {
+        activeChatRuns.set(request.requestId, {
+            workspaceId: request.workspaceId, userId: request.originUserId, threadId: request.threadId,
+            starting: request.kind === 'send' && (state.status === 'persisted' || !state.providerAccepted),
+        });
+    }
     request.publicState.value = state;
     if (state.status !== 'idle') request.phase.value = state.status;
 }
 
 export function settleRequest(request: ChatRequest, result: SendResult): void {
+    activeChatRuns.delete(request.requestId);
     request.publicState.value = {
         status: 'terminal',
         requestId: request.requestId,
@@ -434,13 +442,18 @@ export function finalizeRequest(
                             data?.generation_state === 'superseded' ||
                             typeof data?.superseded_by === 'string' ||
                             (request.streamId && data?.generation_id !== request.streamId) ||
-                            (typeof data?.background_job_id === 'string' &&
+                            (request.jobId && typeof data?.background_job_id === 'string' &&
                                 data.background_job_id !== request.jobId)
                         ) {
                             result.superseded = true;
                             request.persistence.value = 'superseded';
                         } else {
                             result.canonicalRow = row;
+                            // A receipt-only admission has no transient job outcome.
+                            if (!request.jobId) {
+                                if (data?.generation_state === 'aborted') terminal.outcome = 'aborted';
+                                else if (row.error || data?.generation_state === 'failed') terminal.outcome = 'failed';
+                            }
                         }
                     } else {
                         // Keep the job outcome separate from local read failure.

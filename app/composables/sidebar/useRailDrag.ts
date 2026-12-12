@@ -76,9 +76,7 @@ export function startLibraryRailDrag(event: PointerEvent, key: string, source: H
 }
 
 export function prefersReducedMotion(): boolean {
-    if (typeof window === 'undefined') return false;
-    const browser: Partial<Pick<Window, 'matchMedia'>> = window;
-    return browser.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
 export function useRailDrag(options: RailDragOptions) {

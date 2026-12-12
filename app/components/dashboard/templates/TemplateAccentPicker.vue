@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { TemplatePage } from '~~/shared/workspace-templates/schema';
-import blankTheme from '~/theme/blank/theme';
+import { NEUTRAL_SURFACES } from '~/theme/_shared/neutral-theme';
 import { contrastRatio, contrastingTextColor } from '~/utils/theme-colors';
 import { hasSectionContent } from '~~/shared/workspace-templates/schema';
 import TemplateColorField from './TemplateColorField.vue';
@@ -28,8 +28,8 @@ const fallback = computed(() => {
 const headingSurfaces = computed(() => {
     const page = source.value;
     const pageBackgrounds = page.pageColor ? [page.pageColor] : [
-        ...(page.theme !== 'dark' ? [blankTheme.colors.surface!] : []),
-        ...(page.theme !== 'light' ? [blankTheme.colors.dark!.surface!] : []),
+        ...(page.theme !== 'dark' ? [NEUTRAL_SURFACES.light] : []),
+        ...(page.theme !== 'light' ? [NEUTRAL_SURFACES.dark] : []),
     ];
     const surfaces = pageBackgrounds.map(color => ({ color, minimum: 3 }));
     for (const section of page.sections) {

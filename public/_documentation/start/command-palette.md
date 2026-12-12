@@ -15,8 +15,9 @@ Pressing the shortcut while the palette is already open reselects the query
 instead of stacking a second overlay. Closing the palette restores focus to
 wherever you were before.
 
-The sidebar search field is unchanged: it still filters the sidebar list only.
-The palette is the global search.
+The sidebar filters titles by any part of the text, ignoring case. On Home, a
+project can also match the title of a chat or document linked to it. Use the
+command palette to search across the workspace, including saved file excerpts.
 
 ## Searching
 
@@ -25,7 +26,9 @@ the most recently updated items winning ties. Matching text is shown as a
 snippet under each row, so you can tell *why* something matched.
 
 Results stay visible while you type and update when the next search finishes.
-During that interval, Enter cannot execute an action from the previous query.
+When a new query finishes, the palette selects the first available result. Press
+Enter to open it, or use the arrow keys to choose another. While the search is
+running, Enter cannot execute an action from the previous query.
 
 Select a plugin to read its full description in the preview. Choose **Pin to sidebar** beneath **Open plugin** to add its
 icon to the side rail. Pinned plugins offer **Unpin from sidebar** in the same place.

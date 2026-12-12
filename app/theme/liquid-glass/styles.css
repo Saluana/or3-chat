@@ -1,0 +1,3077 @@
+@reference '../../assets/css/main.css';
+
+/*
+ * Specificity: the theme stylesheet is attached to <head> at activation, while
+ * component-scoped CSS arrives whenever its chunk loads, so a bare
+ * [data-theme] selector ties with `.component[data-v-…] x` rules and the winner
+ * depends on load order. Every rule in this file therefore hangs off
+ * `html[data-theme='liquid-glass']`, which beats scoped component CSS deterministically.
+ */
+html[data-theme="liquid-glass"] {
+    /*
+     * Design tokens. One ladder per axis; every rule below consumes these, so
+     * a raw size only appears where its token is defined.
+     *
+     * Type: caption 12 / body 14 / reading 15 / message 16 / title 20. Weights 400, 500, 600.
+     * Reading is chat replies, user messages and documents; message is 16px UI text.
+     * Radius: xs 6 / sm 8 / md 10 / lg 14 / xl 20 / composer 28 (`--md-*` own sm-lg).
+     * Controls: 32 / 36 / 44 (density tokens) plus the 40px rail slot.
+     */
+    --liquid-glass-text-caption: 12px;
+    --liquid-glass-leading-caption: 16px;
+    --liquid-glass-text-body: 14px;
+    --liquid-glass-leading-body: 20px;
+    --liquid-glass-text-reading: 15px;
+    --liquid-glass-leading-reading: 24px;
+    --liquid-glass-text-message: 16px;
+    --liquid-glass-text-title: 20px;
+    --liquid-glass-leading-title: 28px;
+    --liquid-glass-text-code: 13px;
+    --liquid-glass-leading-code: 21px;
+    --liquid-glass-weight-regular: 400;
+    --liquid-glass-weight-medium: 500;
+    --liquid-glass-weight-strong: 600;
+    --liquid-glass-radius-xs: 6px;
+    --liquid-glass-radius-xl: 20px;
+    --liquid-glass-control-rail: 40px;
+    /* Desktop interface scale (shared zoom rules in main.css); users can change it in Theme settings. */
+    --app-ui-scale: 0.9;
+    /* Distance from the sidebar column edge to the content in every section. */
+    --liquid-glass-sb-inset: 14px;
+    /* Message action row (32px tall on touch) plus its 2px offset. */
+    --liquid-glass-actions-clearance: 34px;
+    --chat-composer-border-radius: 28px;
+    --liquid-glass-brand-accent: var(--md-primary);
+    --liquid-glass-scrollbar-thumb: color-mix(in srgb, var(--md-on-surface) 15%, transparent);
+    --liquid-glass-sb-row-icon: 16px;
+    --liquid-glass-sb-icon: color-mix(in srgb, var(--md-on-surface) 90%, transparent);
+    --liquid-glass-scrollbar-thumb-hover: color-mix(in srgb, var(--md-on-surface) 28%, transparent);
+    --md-surface-dim: #ececec;
+    --md-surface-bright: #ffffff;
+
+    /* The tab bar and sidebar draw the outer seams; each divider has one owner. */
+    .pane-container--multiple > .workspace-pane {
+        border: 0;
+        border-bottom: 1px solid var(--md-border-color);
+    }
+
+    .pane-container--multiple > .workspace-pane:not(:last-child) {
+        border-right: 1px solid var(--md-border-color);
+    }
+
+    .pane-container--multiple > .workspace-pane.pane-active::before {
+        box-shadow: inset 0 0 10px
+            color-mix(in srgb, var(--md-primary) 10%, transparent);
+        z-index: 10;
+    }
+
+    /* Workspace tabs: quiet chips that match liquid-glass's borderless shell. */
+    --or3-workspace-chrome-size: 44px;
+    --or3-workspace-chrome-mobile-size: 48px;
+    --or3-chrome-gap: 4px;
+    --or3-chrome-padding-block: 4px;
+    --or3-chrome-overflow-pad: 0px;
+
+    .workspace-chrome {
+        --or3-tab-close-radius: 6px;
+        --or3-tab-shadow: none;
+        --or3-tab-shadow-active: none;
+    }
+
+    .workspace-chrome:not(.workspace-chrome--mobile) .workspace-chrome-actions
+        .workspace-chrome-action,
+    .workspace-chrome:not(.workspace-chrome--mobile) .workspace-chrome-actions
+        .theme-btn {
+        border: 0;
+    }
+
+    .workspace-tab-title {
+        font-size: var(--liquid-glass-text-body);
+        font-weight: var(--liquid-glass-weight-medium);
+        line-height: var(--liquid-glass-leading-body);
+    }
+
+    .workspace-tab-new {
+        background: color-mix(
+            in srgb,
+            var(--md-surface-variant) 42%,
+            var(--md-surface)
+        );
+        color: var(--md-on-surface-variant);
+    }
+
+    /* Size SVG and CSS-mask icons alike, including the bell's custom slot.
+       Header glyphs sit below the rail's 22px so the tabs lead. */
+    :where(
+        #top-nav .theme-btn,
+        #top-nav .notification-bell-btn,
+        .workspace-chrome-actions .workspace-chrome-action
+    ) .iconify {
+        min-width: 18px;
+        min-height: 18px;
+        font-size: 18px !important;
+        color: var(--liquid-glass-sb-icon);
+    }
+
+    :where(
+        #top-nav .theme-btn,
+        #top-nav .notification-bell-btn,
+        .workspace-chrome-actions .workspace-chrome-action
+    ):is(:hover, :focus-visible) .iconify {
+        color: var(--md-on-surface);
+    }
+
+    .workspace-tab-new:hover {
+        background: var(--md-surface-hover);
+        color: var(--md-on-surface);
+    }
+
+    /* Tab strip controls: 16px glyphs in the shared icon tone. */
+    :where(.workspace-tab-new, .workspace-tab-close) .iconify {
+        min-width: 16px;
+        min-height: 16px;
+        font-size: 16px !important;
+        color: var(--liquid-glass-sb-icon);
+    }
+
+    :is(.workspace-tab-new, .workspace-tab-close):is(:hover, :focus-visible) .iconify {
+        color: var(--md-on-surface);
+    }
+
+    .workspace-tab-wrap .workspace-tab-close {
+        opacity: 1;
+    }
+
+    /* Mobile: liquid-glass softens chrome chips into pills. */
+    .workspace-chrome.workspace-chrome--mobile .workspace-chrome-active-title {
+        border: 0;
+        border-radius: var(--app-radius-pill, 999px);
+        background: color-mix(
+            in srgb,
+            var(--md-surface-variant) 34%,
+            var(--md-surface)
+        );
+    }
+
+    .workspace-chrome.workspace-chrome--mobile
+        .workspace-chrome-active-title:hover,
+    .workspace-chrome.workspace-chrome--mobile
+        .workspace-chrome-active-title:focus-visible {
+        background: color-mix(
+            in srgb,
+            var(--md-primary) 10%,
+            var(--md-surface)
+        );
+    }
+
+    .workspace-chrome.workspace-chrome--mobile .workspace-chrome-action {
+        border: 0;
+    }
+
+    .workspace-tab-switcher-card {
+        border-radius: var(--md-border-radius-large);
+    }
+
+    .workspace-tab-switcher-icon-wrap {
+        border-radius: var(--md-border-radius);
+    }
+
+    /* ── Base reset: borderless, shadowless ──
+       A default only (`:where` keeps its specificity at the html/theme
+       baseline), so a component that deliberately draws a border keeps it. */
+    :where(.theme-btn) {
+        @apply flex items-center justify-center border-0 shadow-none;
+    }
+
+    /* Section labels sit on the same inset as row icons, page-link icons and
+       the search's inner edge, so the column reads as one grid. */
+    .sb-group-header {
+        @apply font-medium text-(--md-on-surface-variant);
+        padding-inline: calc(var(--liquid-glass-sb-inset) - 6px);
+        font-size: var(--liquid-glass-text-caption);
+        line-height: var(--liquid-glass-leading-caption);
+    }
+
+    /* Open sections show their arrow only on hover or focus; collapsed ones keep it. */
+    .sb-group-header button[aria-expanded="true"]:not(:hover, :focus-visible) .sb-group-header-icon {
+        opacity: 0;
+    }
+
+    .sidebar-scroll {
+        @apply pr-1.5 pt-1;
+    }
+
+    /*
+     * Search shares the list's column: the list sits 8px inside the panel and
+     * pads 6px more on the right, and the reserved scrollbar gutter matches
+     * the list's, so both edges line up whatever the OS scrollbar style.
+     */
+    #nav-header {
+        padding: 0.5rem 0.875rem 0.5rem 0.5rem;
+        border: none;
+        overflow: hidden;
+        scrollbar-gutter: stable;
+    }
+
+    .page-link-btn {
+        @apply shadow-none;
+    }
+
+    .page-link-btn {
+        box-shadow: none !important;
+        padding-inline: var(--liquid-glass-sb-inset);
+    }
+
+    .page-link-label {
+        line-height: var(--liquid-glass-leading-body);
+    }
+
+    .page-link-description {
+        font-size: var(--liquid-glass-text-caption);
+        line-height: var(--liquid-glass-leading-caption);
+    }
+
+    .page-link-btn:hover {
+        background: var(--md-surface-hover);
+    }
+
+    .page-link-btn:active {
+        background: var(--md-surface-active);
+    }
+
+    /* Home link rows: slimmer than the full page links, same inset. */
+    .page-link-btn.page-link-btn--compact {
+        /* The full page link is a 56px card with a gap below; these rows are not. */
+        margin-bottom: 0 !important;
+    }
+
+    /* Rows span the full column like the search and page links; the inset is
+       padding, so the selected fill and the content edge stay independent. */
+    .unified-sb-item {
+        padding-inline: var(--liquid-glass-sb-inset);
+    }
+
+    /* The popover follows this anchor as the row's action button fades. */
+    .sb-item-action-anchor {
+        translate: 0 -50% !important;
+    }
+
+    .unified-sb-item .sb-btn-title {
+        line-height: var(--liquid-glass-leading-body);
+    }
+
+    /* Project rows share the chat rows' height and content inset; their items
+       sit slightly shorter with icons aligned under the project name. */
+    .project-root-container,
+    .project-child-container {
+        height: var(--app-control-height-medium, 36px);
+        margin-inline: 0;
+    }
+
+    .project-child-container {
+        height: calc(var(--app-control-height-medium, 36px) - 2px);
+    }
+
+    .project-root-toggle,
+    .project-child-toggle {
+        height: 100%;
+        padding-inline: var(--liquid-glass-sb-inset);
+    }
+
+    .project-child-toggle {
+        padding-inline-start: calc(var(--liquid-glass-sb-inset) + var(--liquid-glass-sb-row-icon) + 0.5rem);
+    }
+
+    /* Row icons stay small so titles carry the list. */
+    .unified-sb-item,
+    .unified-sb-item > button {
+        column-gap: 0.5rem;
+    }
+
+    .unified-sb-item .sb-btn-icon,
+    .sidebar-family-toggle :is(svg, .iconify) {
+        width: var(--liquid-glass-sb-row-icon) !important;
+        height: var(--liquid-glass-sb-row-icon) !important;
+        min-width: var(--liquid-glass-sb-row-icon);
+        min-height: var(--liquid-glass-sb-row-icon);
+        font-size: var(--liquid-glass-sb-row-icon) !important;
+    }
+
+    .unified-sb-item .sb-btn-icon:not(.sb-btn-icon-active),
+    .sidebar-family-toggle {
+        color: var(--liquid-glass-sb-icon) !important;
+    }
+
+    .unified-sb-item:is(:hover, :focus-within) .sb-btn-icon:not(.sb-btn-icon-active),
+    .sidebar-family-header:hover .sidebar-family-toggle,
+    .sidebar-family-toggle:focus-visible {
+        color: var(--md-on-surface) !important;
+    }
+
+    .sb-btn-icon:not(.sb-btn-icon-active) {
+        color: var(--liquid-glass-sb-icon);
+    }
+
+    /* Project rows match chat rows: small icons in the same tone and a gray menu button. */
+    .project-root-toggle :is(.project-icon, .project-chevron),
+    .project-child-toggle .project-child-icon {
+        width: var(--liquid-glass-sb-row-icon);
+        height: var(--liquid-glass-sb-row-icon);
+        min-width: var(--liquid-glass-sb-row-icon);
+        min-height: var(--liquid-glass-sb-row-icon);
+        font-size: var(--liquid-glass-sb-row-icon);
+    }
+
+    .project-root-toggle :is(.project-icon, .project-chevron) {
+        color: var(--liquid-glass-sb-icon);
+    }
+
+    .project-root-toggle:is(:hover, :focus-within) :is(.project-icon, .project-chevron) {
+        color: var(--md-on-surface);
+    }
+
+    .project-child-toggle .project-child-icon {
+        color: inherit;
+        opacity: 1;
+    }
+
+    /* The toggle's hover pad overhangs the icon so the title keeps the chat rows' inset. */
+    .project-root-toggle > .project-expand-btn {
+        width: calc(var(--liquid-glass-sb-row-icon) + 6px);
+        height: calc(var(--liquid-glass-sb-row-icon) + 6px);
+    }
+
+    .project-more-btn {
+        color: var(--md-on-surface-variant);
+    }
+
+    .project-more-btn:is(:hover, :focus-visible, [data-state="open"]) {
+        color: var(--md-on-surface);
+        background: var(--md-surface-active);
+    }
+
+    /* Project Explorer rows use the chat rows' icon size, tone and spacing. */
+    .project-explorer .explorer-row {
+        --row-icon: var(--liquid-glass-sb-row-icon);
+        --row-gap: 0.5rem;
+    }
+
+    .project-explorer .explorer-row .explorer-icon {
+        color: var(--liquid-glass-sb-icon);
+    }
+
+    .project-explorer .explorer-row:is(:hover, :focus-within) .explorer-icon {
+        color: var(--md-on-surface);
+    }
+
+    .project-explorer .explorer-row .tree-label {
+        font-size: var(--liquid-glass-text-body);
+        line-height: var(--liquid-glass-leading-body);
+    }
+
+    /* Section actions such as "+ New" stay quiet until hovered. */
+    .sb-group-header-action {
+        color: var(--md-on-surface-variant);
+        font-size: var(--liquid-glass-text-caption);
+        font-weight: var(--liquid-glass-weight-medium);
+    }
+
+    .sb-group-header-action:is(:hover, :focus-visible) {
+        color: var(--md-on-surface);
+        background: var(--md-surface-hover);
+    }
+
+    /* Center family disclosures in the same column as chat/document icons. */
+    .sidebar-family-header {
+        position: relative;
+    }
+
+    /* Branched chats keep a branch icon; the arrow replaces it on hover or focus. */
+    .sidebar-family-header .sb-btn-icon,
+    .sidebar-family-toggle :is(svg, .iconify) {
+        transition: opacity 150ms ease;
+    }
+
+    .sidebar-family-toggle :is(svg, .iconify),
+    .sidebar-family-header:is(:hover, :focus-within) .sb-btn-icon {
+        opacity: 0;
+    }
+
+    .sidebar-family-header:is(:hover, :focus-within) .sidebar-family-toggle :is(svg, .iconify) {
+        opacity: 1;
+    }
+
+    .sidebar-family-member .family-timeline-marker {
+        width: var(--liquid-glass-sb-row-icon);
+    }
+
+    .sidebar-family-member .family-timeline-line {
+        left: calc(var(--liquid-glass-sb-row-icon) / 2 - 0.5px);
+    }
+
+    .sidebar-family-member .family-timeline-dot {
+        left: calc(var(--liquid-glass-sb-row-icon) / 2 - 4.5px);
+    }
+
+    /* Same chip as the project row's disclosure, clear of the title. */
+    .sidebar-family-toggle {
+        position: absolute;
+        inset-inline-start: calc(var(--liquid-glass-sb-inset) + var(--liquid-glass-sb-row-icon) / 2);
+        z-index: 1;
+        transform: translateX(-50%);
+        width: calc(var(--liquid-glass-sb-row-icon) + 6px);
+        height: calc(var(--liquid-glass-sb-row-icon) + 6px);
+        min-width: 0;
+        min-height: 0;
+        padding: 0;
+        display: grid;
+        place-items: center;
+        border-radius: var(--md-border-radius-small, var(--md-border-radius));
+        background: transparent !important;
+    }
+
+    .sidebar-family-toggle:hover,
+    .sidebar-family-toggle:focus-visible {
+        background: var(--md-surface-active) !important;
+    }
+
+    /* The chip sits outside the row button, so keep the row lit beneath it. */
+    .sidebar-family-header:hover > .unified-sb-item:not(.unified-sb-item-active) {
+        background: var(--md-surface-hover);
+    }
+
+    .unified-sb-item-active {
+        background: color-mix(
+            in srgb,
+            var(--md-primary) 8%,
+            var(--md-surface)
+        ) !important;
+    }
+
+    .sb-item-time {
+        @apply tracking-normal tabular-nums;
+        font-size: var(--liquid-glass-text-caption);
+        line-height: var(--liquid-glass-leading-caption);
+    }
+
+    /* Dates stay a step quieter than the row icons; the hover-hide stays in control. */
+    .sb-item-time:not(.sb-item-time-active) {
+        color: color-mix(in srgb, var(--md-on-surface-variant) 60%, transparent) !important;
+        opacity: 1 !important;
+    }
+
+    .page-link-accent-docs .page-link-icon-container {
+        background: color-mix(in srgb, var(--md-success) 9%, var(--md-surface)) !important;
+    }
+
+    .page-link-accent-projects .page-link-icon-container {
+        background: color-mix(in srgb, var(--md-secondary) 10%, var(--md-surface)) !important;
+    }
+
+    /* The pale chips match the hover fill almost exactly and would vanish into
+       it; on a hovered or pressed row they sit on the plain surface instead. */
+    .page-link-btn:is(:hover, :active, :focus-visible) .page-link-icon-container {
+        background: var(--md-surface) !important;
+    }
+
+    /* Expanded: soft outer edge against main content */
+    #sidebar-container-outer:has(#top-header[data-sidebar-state='expanded']) {
+        border-right: 1px solid
+            color-mix(in srgb, var(--md-border-color) 70%, transparent) !important;
+    }
+
+    /* Rail buttons sit 8px apart (48px pitch); this replaces the space-y-2 margins. */
+    :is(#nav-top-section, #nav-pages-section, .profile-navigation-group, #nav-footer-section) {
+        row-gap: 8px;
+    }
+
+    :is(#nav-top-section, #nav-pages-section, .profile-navigation-group, #nav-footer-section) > * {
+        margin-block: 0;
+    }
+
+    .chat-input-wrapper {
+        min-height: 0px !important;
+        padding-bottom: 28px !important;
+    }
+
+    .chat-inner-input-container {
+        padding-bottom: 0 !important;
+    }
+
+    /* Fade the messages while keeping the pane background visible. */
+    .chat-message-list { --app-chat-list-mask: var(--or3-composer-fade); }
+
+    .chat-input {
+        margin-bottom: 0 !important;
+    }
+
+    /* ── Messages: one reading size (15/24) for both speakers ── */
+    /* Rows and messages carry no vertical margin or padding of their own: the
+       action row under each message and one row gap set the rhythm, and a
+       reply's first and last blocks sit flush with its edges. */
+    .messages-container {
+        padding-bottom: 16px;
+    }
+
+    .chat-message-container {
+        margin-block: 0;
+    }
+
+    .cm-assistant,
+    .cm-assistant .cm-content-assistant {
+        padding-block: 0;
+    }
+
+    .cm-assistant .or3-prose > :first-child {
+        margin-top: 0;
+    }
+
+    .cm-assistant .or3-prose > :last-child {
+        margin-bottom: 0;
+    }
+
+    /* The first block no longer carries a top margin, so a collapsed reasoning
+       toggle keeps the 16px an open reasoning box leaves above the reply. */
+    .cm-assistant .reasoning-toggle[aria-expanded="false"] {
+        margin-bottom: 16px;
+    }
+
+    .cm-user {
+        background: var(--md-surface-hover) !important;
+        color: var(--md-on-surface) !important;
+        border-radius: var(--liquid-glass-radius-xl) !important;
+        border: none !important;
+        box-shadow: none !important;
+        padding: 12px 16px !important;
+    }
+
+    /* Room for the action row that hangs below the bubble. */
+    .cm-user:has(> .cm-actions) {
+        margin-bottom: var(--liquid-glass-actions-clearance);
+    }
+
+    .cm-text-user {
+        font-size: var(--liquid-glass-text-reading);
+        line-height: var(--liquid-glass-leading-reading);
+    }
+
+    /* ── Assistant messages: no background ── */
+    .cm-assistant {
+        background: transparent !important;
+        border: none !important;
+        box-shadow: none !important;
+    }
+
+    /* ── Message actions: a quiet row under each message ──
+       Always visible, so nothing is revealed on hover and no space is held for a
+       floating pill. A reply keeps the row in flow with the first glyph on its
+       text edge (the reply's own inset less the button's padding around a 16px
+       icon); a user bubble hangs it below its right edge and reserves the room
+       with its bottom margin. Buttons keep the desktop 32px width on touch and
+       narrow panes too, so the row reads the same everywhere; the shared message
+       styles still give each a 44px-tall hit region. */
+    .cm-actions {
+        --liquid-glass-action-w: 32px;
+        --liquid-glass-reply-inset: 4px;
+        position: static;
+        transform: none;
+        width: auto;
+        max-width: 100%;
+        margin: 4px 0 0 calc(var(--liquid-glass-reply-inset) - (var(--liquid-glass-action-w) - 16px) / 2);
+        padding: 0;
+        justify-content: flex-start;
+        align-items: center;
+    }
+
+    @media (min-width: 40rem) {
+        .cm-actions {
+            --liquid-glass-reply-inset: 20px;
+        }
+    }
+
+    .cm-actions.cm-actions-user {
+        position: absolute;
+        inset: 100% 0 auto auto;
+        width: max-content;
+        max-width: none;
+        margin: 2px 0 0;
+        justify-content: flex-end;
+    }
+
+    .cm-action-group {
+        flex-wrap: nowrap;
+        justify-content: inherit;
+    }
+
+    .cm-action-group > * {
+        margin: 0;
+    }
+
+    /* Per-reply tokens and cost: a quiet caption with a small icon. It sits at
+       the row's right edge, and beside the action buttons on desktop. The full
+       breakdown is its tooltip; very narrow panes drop it. */
+    .cm-usage {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        align-self: center;
+        margin-inline-start: auto;
+        padding-inline: 8px;
+        color: var(--md-on-surface-variant);
+        font-size: var(--liquid-glass-text-caption);
+        line-height: var(--liquid-glass-leading-caption);
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+        cursor: default;
+    }
+
+    .cm-usage-icon {
+        flex: none;
+        width: 14px;
+        height: 14px;
+    }
+
+    @media (hover: hover) and (min-width: 48rem) {
+        .cm-usage {
+            margin-inline-start: 4px;
+        }
+    }
+
+    @container chat-pane (width < 340px) {
+        .cm-usage {
+            display: none;
+        }
+    }
+
+    /* ── Prose ──
+       The shared `.or3-prose` sheet is written for every theme, so Liquid Glass sets
+       its own rhythm here: 15/24 text, 16px between blocks, 6px between list
+       items (a `<p>` inside an item must not add its own block margin). */
+    .cm-markdown-assistant,
+    .or3-prose {
+        font-size: var(--liquid-glass-text-reading);
+        line-height: var(--liquid-glass-leading-reading);
+        letter-spacing: 0;
+        color: var(--md-on-surface);
+    }
+
+    .or3-prose :is(p, li, blockquote) {
+        line-height: var(--liquid-glass-leading-reading);
+    }
+
+    .or3-prose :is(h1, h2, h3, h4) {
+        color: var(--md-on-surface);
+        font-weight: var(--liquid-glass-weight-strong);
+        margin-block: 24px 8px;
+        padding-bottom: 0;
+        border-bottom: 0;
+    }
+
+    .or3-prose h1 { font-size: 24px; line-height: 32px; }
+    .or3-prose h2 { font-size: var(--liquid-glass-text-title); line-height: var(--liquid-glass-leading-title); }
+    .or3-prose h3 { font-size: 18px; line-height: 24px; }
+    .or3-prose h4 { font-size: var(--liquid-glass-text-reading); line-height: var(--liquid-glass-leading-reading); }
+
+    .or3-prose :is(ul, ol) {
+        margin-block: 16px;
+        padding-left: 24px;
+    }
+
+    /* Two-digit markers ("20.") are wider than the 24px gutter and clip. */
+    .or3-prose ol {
+        padding-left: 32px;
+    }
+
+    .or3-prose li {
+        margin-block: 0;
+    }
+
+    .or3-prose li + li {
+        margin-top: 6px;
+    }
+
+    .or3-prose li > p {
+        margin-block: 0;
+    }
+
+    .or3-prose :is(ul, ol) :is(ul, ol) {
+        margin-block: 6px 0;
+    }
+
+    .or3-prose blockquote {
+        margin-block: 16px;
+        padding-left: 16px;
+        border-left: 3px solid color-mix(in srgb, var(--md-on-surface) 16%, transparent);
+    }
+
+    .or3-prose [data-streamdown='inline-code'] {
+        padding: 2px 6px;
+        border-radius: var(--liquid-glass-radius-xs);
+        font-size: 0.875em;
+        font-weight: var(--liquid-glass-weight-medium);
+    }
+
+    .or3-prose [data-streamdown='table-wrapper'] {
+        margin-block: 16px !important;
+    }
+
+    .or3-prose :is(th, td) {
+        font-size: var(--liquid-glass-text-body);
+        line-height: var(--liquid-glass-leading-body);
+    }
+
+    /* ── Code blocks: map streamdown tokens to theme tokens ── */
+    --sd-primary: var(--md-primary);
+    --sd-on-surface: var(--md-on-surface);
+    --sd-surface: var(--md-surface);
+    --sd-surface-container: var(--md-surface-container);
+    --sd-surface-container-high: var(--md-surface-container-high);
+    --sd-border-color: color-mix(in srgb, var(--md-outline) 20%, transparent);
+    --sd-border-radius: var(--md-border-radius-large);
+    --sd-font-family-code: var(--font-mono);
+
+    .or3-prose [data-streamdown='code-block'] {
+        margin-block: 16px;
+        border-radius: var(--md-border-radius-large);
+        /* Sits on the page with an edge, rather than floating like a popover. */
+        box-shadow: var(--lg-rim), var(--lg-hairline);
+    }
+
+    .or3-prose [data-streamdown='code-block-header'] {
+        padding: 8px 12px 8px 16px;
+        font-size: var(--liquid-glass-text-caption);
+        line-height: var(--liquid-glass-leading-caption);
+    }
+
+    .or3-prose [data-streamdown='code-lang'] {
+        font-size: var(--liquid-glass-text-caption) !important;
+        font-weight: var(--liquid-glass-weight-medium);
+        letter-spacing: 0.06em;
+    }
+
+    .or3-prose [data-streamdown='code-body'] {
+        padding: 16px;
+    }
+
+    .or3-prose [data-streamdown='code'] {
+        font-size: var(--liquid-glass-text-code) !important;
+        line-height: var(--liquid-glass-leading-code);
+    }
+
+    .or3-prose [data-streamdown='copy-button'],
+    .or3-prose [data-streamdown='download-button'] {
+        padding: 4px;
+        border-width: 0;
+        border-radius: var(--md-border-radius-small);
+    }
+
+    /*
+     * Basic-auth Account menu: liquid-glass's default --md-border-color (#e5e5e5) is
+     * nearly invisible on white. Match modal/popover chrome so the panel reads.
+     */
+    .basic-auth-account-menu {
+        border: 1px solid rgba(0, 0, 0, 0.1) !important;
+        border-radius: var(--md-border-radius-large) !important;
+        box-shadow:
+            0 8px 24px rgba(0, 0, 0, 0.1),
+            0 0 1px rgba(0, 0, 0, 0.08) !important;
+    }
+
+    /* ── Scroll styling: soft neutral thumbs, never the near-black primary ── */
+    * {
+        scrollbar-width: thin;
+        scrollbar-color: var(--liquid-glass-scrollbar-thumb) transparent;
+    }
+
+    /* padding-box keeps the shared 2px transparent inset (a thin thumb). */
+    *::-webkit-scrollbar-thumb {
+        background: var(--liquid-glass-scrollbar-thumb) padding-box;
+    }
+
+    *::-webkit-scrollbar-thumb:hover {
+        background: var(--liquid-glass-scrollbar-thumb-hover) padding-box;
+    }
+
+    .sidebar-scroll.or3-scroll:hover {
+        scrollbar-color: var(--liquid-glass-scrollbar-thumb) transparent;
+    }
+
+    .sidebar-scroll.or3-scroll:hover::-webkit-scrollbar-thumb {
+        background: var(--liquid-glass-scrollbar-thumb) padding-box;
+    }
+
+    .sidebar-scroll.or3-scroll:hover::-webkit-scrollbar-thumb:hover {
+        background: var(--liquid-glass-scrollbar-thumb-hover) padding-box;
+    }
+
+    /* ── HR dividers like ChatGPT between messages ── */
+    hr {
+        border-color: var(--md-border-color);
+        opacity: 0.5;
+    }
+}
+
+/*
+ * Message actions are loose icons, not a joined group: each keeps its own
+ * radius and width. Liquid Glass's joined-button variant squares the inner corners,
+ * and the shared message styles set 44px-wide buttons on touch, both with
+ * `!important` utilities, which an `!important` rule only beats from an earlier
+ * layer.
+ */
+@layer components {
+    html[data-theme="liquid-glass"] .cm-action-group > * {
+        border-radius: var(--md-border-radius-small) !important;
+        width: var(--liquid-glass-action-w) !important;
+        min-width: var(--liquid-glass-action-w) !important;
+    }
+}
+
+/*
+ * Prose speaks the same typeface as the rest of the interface (and follows the
+ * Theme Studio font choice) instead of the shared IBM Plex default. The extra
+ * `html` keeps these ahead of the component-scoped !important rules.
+ */
+html[data-theme='liquid-glass'] .or3-prose {
+    font-family: var(--app-font-sans-current, var(--font-sans)) !important;
+}
+
+html[data-theme='liquid-glass'] .or3-prose :is(h1, h2, h3, h4) {
+    font-family: var(--app-font-heading-current, var(--font-heading)) !important;
+    letter-spacing: -0.01em;
+}
+
+html[data-theme='liquid-glass'] .or3-prose :is(code, pre, [data-streamdown='code']) {
+    font-family: var(--font-mono) !important;
+}
+
+/* Pending reply: three quiet dots in the text column, not a scanline banner. */
+html[data-theme='liquid-glass'] .theme-loader {
+    min-height: 28px;
+    margin: 4px 0 8px;
+    background: none;
+    justify-content: flex-start;
+}
+
+html[data-theme='liquid-glass'] .theme-loader::before,
+html[data-theme='liquid-glass'] .theme-loader::after,
+html[data-theme='liquid-glass'] .theme-loader :is(.rl-glow, .rl-scan, .rl-stripes, .rl-bar) {
+    display: none;
+}
+
+html[data-theme='liquid-glass'] .theme-loader .rl-text {
+    font-size: 0;
+    letter-spacing: 0;
+    text-shadow: none;
+}
+
+html[data-theme='liquid-glass'] .theme-loader .rl-dots {
+    gap: 4px;
+    margin-left: 0;
+}
+
+html[data-theme='liquid-glass'] .theme-loader .rl-dots span {
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background: var(--md-on-surface-variant);
+}
+
+/* The in-app Reduced motion preference also removes the button press scale. */
+html[data-theme='liquid-glass'][data-motion-resolved='reduced'] :is(button, a):active {
+    scale: none !important;
+}
+
+/* ── Dark mode overrides ── */
+html[data-theme='liquid-glass'].dark {
+    /* The container ladder lives in theme.ts; these two are not registered tokens. */
+    --md-surface-dim: #171717;
+    --md-surface-bright: #2f2f2f;
+
+    /* Match the tab menu's charcoal surface. Target the popover frame too:
+       its inherited dark:bg-black otherwise shows behind the action list. */
+    .or3-action-menu,
+    .connections-panel,
+    [data-slot='content']:has(> :is(.or3-action-menu, .connections-panel)) {
+        background-color: var(--md-surface) !important;
+    }
+
+    /*
+     * Shadows at light-mode opacity vanish on charcoal, so floating menus and
+     * dialogs lost their edge. Deeper values restore the same separation.
+     * User elevation presets are inline on <html> and still take precedence.
+     */
+    --app-elevation-low: 0 1px 2px rgb(0 0 0 / 0.3);
+    --app-elevation-medium: 0 4px 16px rgb(0 0 0 / 0.36);
+    --app-elevation-high: 0 20px 64px rgb(0 0 0 / 0.5);
+
+    /*
+     * Floating menus, popovers and toasts carry Tailwind's stock large shadows
+     * (10% black). Retarget only the --tw-shadow layer, the same tiers the
+     * elevation presets use, so rings and borders compose unchanged.
+     */
+    :where([class~='shadow-lg']) {
+        --tw-shadow: var(--app-elevation-medium);
+    }
+
+    :where([class~='shadow-xl'], [class~='shadow-2xl']) {
+        --tw-shadow: var(--app-elevation-high);
+    }
+
+    .basic-auth-account-menu {
+        border-color: rgba(255, 255, 255, 0.12) !important;
+        box-shadow:
+            0 8px 24px rgba(0, 0, 0, 0.45),
+            0 0 1px rgba(255, 255, 255, 0.1) !important;
+    }
+
+    .cm-user {
+        background: var(--md-surface-hover) !important;
+    }
+}
+
+html[data-theme='liquid-glass']
+    [aria-label='Unlock agent conversation'] {
+    border: 1px solid
+        color-mix(in srgb, var(--md-border-color) 90%, transparent) !important;
+    border-radius: var(--md-border-radius) !important;
+    background: var(--md-surface-hover) !important;
+    box-shadow: none !important;
+}
+
+html[data-theme='liquid-glass'].dark
+    [aria-label='Unlock agent conversation'],
+.dark
+    html[data-theme='liquid-glass']
+    [aria-label='Unlock agent conversation'] {
+    border-color: #3a3a3a !important;
+    background: #2a2a2a !important;
+    color: #ececec !important;
+}
+
+html[data-theme='liquid-glass']
+    [aria-label='Unlock agent conversation']
+    > span:first-child {
+    border-radius: var(--md-border-radius-small) !important;
+    background: color-mix(
+        in srgb,
+        var(--md-on-surface) 8%,
+        var(--md-surface)
+    ) !important;
+    color: var(--md-on-surface-variant) !important;
+}
+
+html[data-theme='liquid-glass'].dark
+    [aria-label='Unlock agent conversation']
+    > span:first-child,
+.dark
+    html[data-theme='liquid-glass']
+    [aria-label='Unlock agent conversation']
+    > span:first-child {
+    background: #333333 !important;
+    color: #c8c8c8 !important;
+}
+
+/* Unlock CTAs use the shared control radius rather than a full pill */
+html[data-theme='liquid-glass']
+    [aria-label='Unlock agent conversation']
+    button {
+    border-radius: var(--md-border-radius-small) !important;
+}
+
+/*
+ * Mobile interaction scale
+ *
+ * Touch and narrow screens keep a 40px floor for controls (Apple suggests
+ * 44pt; WCAG 2.2 AA asks for 24px), 16px text in fields so iOS does not zoom,
+ * and 12px as the smallest supporting text. Keep desktop compact and apply the
+ * larger scale only on touch/small screens.
+ */
+@media (hover: none) and (pointer: coarse), (max-width: 47.999rem) {
+    html[data-theme="liquid-glass"] {
+        /* Touch and narrow screens scale less than desktop's 0.9. */
+        --app-ui-scale: 0.95;
+        --liquid-glass-mobile-control-min: 40px;
+        --liquid-glass-mobile-control-text: 16px;
+        --liquid-glass-mobile-label-text: 14px;
+        --liquid-glass-mobile-supporting-text: 12px;
+    }
+
+    /*
+     * Controls size themselves: Nuxt UI variants and the chat/sidebar overrides
+     * carry their own `max-md:min-h-[40px]!`. A liquid-glasset min-size on every
+     * button/tab clipped fixed-height desktop strips (e.g. workspace tabs) on
+     * touch emulation and tablets, so only the tap behaviour is global.
+     */
+    html[data-theme="liquid-glass"] :where(
+        button,
+        [role="button"],
+        [role="menuitem"],
+        [role="option"],
+        [role="tab"],
+        [role="treeitem"],
+        summary
+    ) {
+        touch-action: manipulation;
+    }
+
+    /*
+     * A switch's painted track is intentionally smaller than its hit region,
+     * so its surrounding row (not the track button) carries the touch size.
+     */
+    html[data-theme="liquid-glass"] :where(
+        .chat-settings-switch,
+        [data-slot="root"]:has([role="switch"]),
+        [data-slot="root"]:has([role="checkbox"]),
+        [data-slot="root"]:has([role="radio"])
+    ) {
+        touch-action: manipulation;
+    }
+
+    /* Keep tiny utility text legible without flattening the whole hierarchy. */
+    html[data-theme="liquid-glass"] :where(
+        .text-xs,
+        [class~="text-[7px]"],
+        [class~="text-[8px]"],
+        [class~="text-[9px]"],
+        [class~="text-[10px]"],
+        [class~="text-[11px]"]
+    ) {
+        font-size: var(--liquid-glass-mobile-supporting-text) !important;
+        line-height: 1.35;
+    }
+
+    html[data-theme="liquid-glass"] :is(
+        input:not([type]),
+        input[type="text"],
+        input[type="search"],
+        input[type="email"],
+        input[type="password"],
+        input[type="url"],
+        input[type="tel"],
+        input[type="number"],
+        input[type="date"],
+        input[type="datetime-local"],
+        input[type="month"],
+        input[type="week"],
+        input[type="time"],
+        textarea,
+        select,
+        [contenteditable]:not([contenteditable="false"])
+    ) {
+        line-height: 1.45;
+    }
+
+    html[data-theme="liquid-glass"] :is(
+        input:not([type]),
+        input[type="text"],
+        input[type="search"],
+        input[type="email"],
+        input[type="password"],
+        input[type="url"],
+        input[type="tel"],
+        input[type="number"],
+        input[type="date"],
+        input[type="datetime-local"],
+        input[type="month"],
+        input[type="week"],
+        input[type="time"],
+        select
+    ) {
+        min-height: var(--liquid-glass-mobile-control-min) !important;
+    }
+
+    /* Sidebar mobile hierarchy: readable rows, compact section actions. */
+    html[data-theme="liquid-glass"] .sb-group-header {
+        min-height: var(--liquid-glass-mobile-control-min);
+    }
+
+    html[data-theme="liquid-glass"] :where(
+        .sb-group-header-label,
+        .dashboard-plugin-icon-label
+    ) {
+        font-size: var(--liquid-glass-mobile-label-text) !important;
+        line-height: 20px;
+    }
+
+    html[data-theme="liquid-glass"] .sb-group-header-action {
+        font-size: var(--liquid-glass-mobile-label-text) !important;
+        line-height: 20px;
+        padding-inline: 0.625rem;
+    }
+
+    html[data-theme="liquid-glass"] .sb-group-header-icon {
+        width: 18px !important;
+        height: 18px !important;
+    }
+
+    html[data-theme="liquid-glass"] :where(
+        .sb-btn-title
+    ) {
+        font-size: var(--liquid-glass-mobile-control-text) !important;
+    }
+
+    html[data-theme="liquid-glass"] .unified-sb-item {
+        min-height: 48px !important;
+        padding-left: var(--liquid-glass-sb-inset) !important;
+        padding-right: 2.5rem !important;
+        overflow: hidden;
+    }
+
+    html[data-theme="liquid-glass"] :where(.project-label, .project-child-label) {
+        font-size: var(--liquid-glass-mobile-control-text) !important;
+        line-height: 1.3;
+    }
+
+    html[data-theme="liquid-glass"] .page-link-btn .page-link-label {
+        font-size: var(--liquid-glass-mobile-control-text) !important;
+        line-height: 24px;
+    }
+
+    html[data-theme="liquid-glass"] .page-link-description {
+        font-size: var(--liquid-glass-mobile-supporting-text) !important;
+        line-height: 16px;
+    }
+
+    @layer utilities {
+        html[data-theme="liquid-glass"] .page-link-btn.page-link-btn--compact {
+            min-height: 44px !important;
+        }
+
+        html[data-theme="liquid-glass"] .bottomnav-root
+            [aria-label="Account menu"] {
+            width: var(--liquid-glass-mobile-control-min) !important;
+            height: var(--liquid-glass-mobile-control-min) !important;
+            min-width: var(--liquid-glass-mobile-control-min) !important;
+            min-height: var(--liquid-glass-mobile-control-min) !important;
+            padding: 0 !important;
+        }
+
+        html[data-theme="liquid-glass"] .bottomnav-root
+            [aria-label="Account menu"] span span {
+            font-size: var(--liquid-glass-mobile-supporting-text) !important;
+            line-height: 16px !important;
+            letter-spacing: normal !important;
+        }
+
+        html[data-theme="liquid-glass"] .mobile-nav-more-sheet :is(.more-tile-label, .more-row-label) {
+            font-size: var(--liquid-glass-mobile-control-text) !important;
+            font-weight: var(--liquid-glass-weight-strong) !important;
+            line-height: 24px !important;
+        }
+
+        html[data-theme="liquid-glass"] .mobile-nav-more-sheet .more-tile-desc,
+        html[data-theme="liquid-glass"] .mobile-nav-more-sheet .more-row-desc {
+            font-size: var(--liquid-glass-mobile-supporting-text) !important;
+            line-height: 16px !important;
+        }
+
+        /* Sentence case like every other label in the theme (see below). */
+        html[data-theme="liquid-glass"] .mobile-nav-more-sheet .more-section-label {
+            font-size: var(--liquid-glass-mobile-label-text) !important;
+            font-weight: var(--liquid-glass-weight-medium) !important;
+            letter-spacing: normal !important;
+            line-height: 20px !important;
+            text-transform: none !important;
+        }
+
+        html[data-theme="liquid-glass"] .mobile-nav-label {
+            font-size: var(--liquid-glass-mobile-supporting-text) !important;
+            letter-spacing: normal !important;
+            line-height: 16px !important;
+            overflow: visible !important;
+            text-overflow: clip !important;
+        }
+    }
+
+    html[data-theme="liquid-glass"] :where(
+        .page-link-icon-container > .iconify,
+        .page-link-icon
+    ) {
+        min-width: 20px;
+        min-height: 20px;
+    }
+
+    html[data-theme="liquid-glass"] .mobile-nav-more-auth
+        button[data-connection-state]
+        > span
+        > :is(svg, .iconify) {
+        background: color-mix(
+            in srgb,
+            var(--md-on-surface) 6%,
+            transparent
+        ) !important;
+        color: var(--md-on-surface-variant) !important;
+    }
+
+    html[data-theme="liquid-glass"] .more-row-desc--active {
+        color: var(--md-on-surface-variant) !important;
+        background: color-mix(
+            in srgb,
+            var(--md-on-surface) 6%,
+            transparent
+        ) !important;
+    }
+
+    /* Header icon buttons share one visual and interactive size. */
+    html[data-theme="liquid-glass"] #top-nav :where(
+        .theme-btn,
+        .notification-bell-btn
+    ) {
+        width: var(--liquid-glass-mobile-control-min) !important;
+        height: var(--liquid-glass-mobile-control-min) !important;
+        min-width: var(--liquid-glass-mobile-control-min) !important;
+        min-height: var(--liquid-glass-mobile-control-min) !important;
+        padding: 0 !important;
+    }
+
+    html[data-theme="liquid-glass"] #top-nav :where(
+        .theme-btn,
+        .notification-bell-btn
+    ) .iconify {
+        width: 22px !important;
+        height: 22px !important;
+        min-width: 22px;
+        min-height: 22px;
+        font-size: 22px !important;
+    }
+
+    html[data-theme="liquid-glass"] #top-nav
+        .notification-bell-btn .iconify {
+        width: 22px !important;
+        height: 22px !important;
+        min-width: 22px;
+        min-height: 22px;
+        font-size: 22px !important;
+    }
+
+    /* 32px squares; ChatInput.vue pseudo-elements extend the touch targets
+       without overlapping neighbours. */
+    @layer utilities {
+        html[data-theme="liquid-glass"] .liquid-glass2-chat-dropper.chat-input-main
+            .chat-input-bottom-controls-left
+            :is(.chat-input-attachment-btn, .chat-input-settings-btn)
+            button {
+            min-width: 32px !important;
+            min-height: 32px !important;
+            padding: 0 !important;
+        }
+
+        html[data-theme="liquid-glass"] .liquid-glass2-chat-dropper.chat-input-main
+            .chat-input-bottom-controls-right
+            :is(.chat-input-send-btn, .chat-input-stop-btn) {
+            min-height: 32px !important;
+            padding: 0 !important;
+        }
+    }
+
+    /*
+     * Mobile workspace chrome: keep the single header row compact while the
+     * Nuxt UI buttons still meet the 40px touch floor from the theme config.
+     */
+    html[data-theme="liquid-glass"] .workspace-chrome.workspace-chrome--mobile
+        .workspace-chrome-active-title {
+        min-height: var(--liquid-glass-mobile-control-min) !important;
+        font-size: var(--liquid-glass-mobile-label-text) !important;
+    }
+
+    /*
+     * New-tab control: paint the compact desktop-sized square and let the
+     * pseudo-element extend the hit region (same pattern as the composer).
+     */
+    html[data-theme="liquid-glass"] .workspace-chrome.workspace-chrome--mobile
+        .workspace-chrome-new-tab .workspace-tab-new {
+        position: relative;
+        min-height: 32px !important;
+    }
+
+    html[data-theme="liquid-glass"] .workspace-chrome.workspace-chrome--mobile
+        .workspace-chrome-new-tab .workspace-tab-new::before {
+        content: '';
+        position: absolute;
+        inset: -0.375rem;
+    }
+
+    html[data-theme="liquid-glass"] .workspace-tab-switcher-option {
+        padding-block: 12px !important;
+    }
+
+    html[data-theme="liquid-glass"] .workspace-tab-switcher-option-title {
+        font-size: var(--liquid-glass-mobile-control-text) !important;
+    }
+
+    html[data-theme="liquid-glass"] .workspace-tab-switcher-option-kind,
+    html[data-theme="liquid-glass"] .workspace-tab-switcher-option-opened {
+        font-size: var(--liquid-glass-mobile-supporting-text) !important;
+    }
+
+    html[data-theme="liquid-glass"] .workspace-tab-switcher-action {
+        border-radius: var(--app-radius-pill, 999px) !important;
+    }
+
+    html[data-theme="liquid-glass"] .workspace-tab-switcher-search-input {
+        min-height: var(--liquid-glass-mobile-control-min) !important;
+        border-radius: 999px !important;
+    }
+
+    /* Chat settings use a full-width row as the hit region, not the switch. */
+    html[data-theme="liquid-glass"] .chat-settings-popover .chat-settings-switch {
+        min-height: var(--liquid-glass-mobile-control-min) !important;
+        padding-block: 0.25rem;
+    }
+
+    html[data-theme="liquid-glass"] .chat-settings-popover .chat-settings-switch
+        [data-slot="label"] {
+        font-size: var(--liquid-glass-mobile-control-text) !important;
+        line-height: 1.3;
+    }
+
+    html[data-theme="liquid-glass"] .chat-settings-popover
+        .chat-settings-switch > .iconify {
+        width: 22px !important;
+        height: 22px !important;
+        font-size: 22px !important;
+    }
+
+    html[data-theme="liquid-glass"] .chat-settings-popover-tool-description {
+        font-size: var(--liquid-glass-mobile-supporting-text) !important;
+        line-height: 16px;
+    }
+}
+
+/* Desktop lists are denser, with a little air above each time section. */
+@media (hover: hover) and (min-width: 48rem) {
+    html[data-theme="liquid-glass"] .unified-sb-item {
+        padding-block: 0.5rem;
+    }
+
+    html[data-theme="liquid-glass"] .unified-sb-item > button {
+        margin-block: -0.5rem;
+        padding-block: 0.5rem;
+    }
+
+    html[data-theme="liquid-glass"] .time-group-header {
+        height: 2.75rem;
+        padding-top: 0.5rem;
+    }
+}
+
+/* Illustrated new-chat state: Liquid Glass opts in through its theme definition. */
+html[data-theme='liquid-glass'] .chat-empty-heading { letter-spacing: -0.035em; }
+html[data-theme='liquid-glass'] .chat-empty-action { background: color-mix(in srgb, var(--md-surface) 88%, transparent); border: 1px solid color-mix(in srgb, var(--md-outline) 65%, transparent); box-shadow: 0 1px 3px rgb(0 0 0 / 0.04); border-radius: var(--liquid-glass-radius-xl); }
+html[data-theme='liquid-glass'] .chat-empty-action-label { line-height: var(--liquid-glass-leading-body); }
+html[data-theme='liquid-glass'] .chat-empty-action:hover { background: var(--md-surface); box-shadow: var(--app-elevation-low); }
+html[data-theme='liquid-glass'] [data-empty-chat-action='start-chat'] .chat-empty-action-icon { color: #0098ef; background: color-mix(in srgb, #0098ef 14%, var(--md-surface)); }
+html.dark[data-theme='liquid-glass'] [data-empty-chat-action='start-chat'] .chat-empty-action-icon { background: color-mix(in srgb, #0098ef 20%, var(--md-surface)); }
+html.dark[data-theme='liquid-glass'] .chat-empty-action-icon { box-shadow: inset 0 0.5px 0 rgb(255 255 255 / 10%); }
+html[data-theme='liquid-glass'] [data-empty-chat-action='start-project'] .chat-empty-action-icon { color: #b68f54; background: color-mix(in srgb, #d5ab69 14%, var(--md-surface)); }
+html[data-theme='liquid-glass'] [data-empty-chat-action='create-document'] .chat-empty-action-icon { color: #31b78e; background: color-mix(in srgb, #31b78e 14%, var(--md-surface)); }
+
+/* Feather the decoration into the pane without baking a matte into the art. */
+html[data-theme='liquid-glass'] .chat-empty-background {
+    -webkit-mask-image: radial-gradient(ellipse at 50% 46%, #000 38%, rgb(0 0 0 / 0.9) 58%, rgb(0 0 0 / 0.45) 78%, transparent 100%);
+    mask-image: radial-gradient(ellipse at 50% 46%, #000 38%, rgb(0 0 0 / 0.9) 58%, rgb(0 0 0 / 0.45) 78%, transparent 100%);
+}
+html[data-theme='liquid-glass'] .chat-empty-hero {
+    -webkit-mask-image: linear-gradient(to bottom, #000 78%, rgb(0 0 0 / 0.85) 88%, transparent 100%);
+    mask-image: linear-gradient(to bottom, #000 78%, rgb(0 0 0 / 0.85) 88%, transparent 100%);
+}
+
+/* Dark clouds recede into the charcoal surface; keep the face and bubble crisp. */
+html[data-theme='liquid-glass'].dark .chat-empty-hero {
+    -webkit-mask-image: linear-gradient(to bottom, #000 67%, rgb(0 0 0 / 0.75) 77%, rgb(0 0 0 / 0.18) 88%, transparent 98%), radial-gradient(ellipse 24% 18% at 56% 70%, #000 55%, transparent 100%);
+    mask-image: linear-gradient(to bottom, #000 67%, rgb(0 0 0 / 0.75) 77%, rgb(0 0 0 / 0.18) 88%, transparent 98%), radial-gradient(ellipse 24% 18% at 56% 70%, #000 55%, transparent 100%);
+}
+
+/*
+ * Narrow empty panes share the phone layout, including desktop splits.
+ * Keep the bird above readable rows and the composer at the bottom.
+ */
+@media (max-width: 767px) {
+    /*
+     * A portrait pane already crops the art to its middle, so keep its edges
+     * and skip most of the haze at its top: the blue sky starts under the
+     * header. The media component writes size/position inline.
+     */
+    html[data-theme='liquid-glass'] .chat-empty-background {
+        -webkit-mask-image: none;
+        mask-image: none;
+    }
+    html[data-theme='liquid-glass'].dark .chat-empty-background {
+        opacity: 1 !important;
+    }
+}
+@container chat-pane (width < 900px) and (height > 420px) {
+    html[data-theme='liquid-glass'] .chat-container--empty .chat-input-wrapper {
+        justify-content: flex-start;
+        gap: 14px;
+        padding: 12px 16px 28px !important;
+    }
+    html[data-theme='liquid-glass'] .chat-container--empty .chat-empty-state[data-layout='cards'] {
+        flex: 1 1 0;
+        min-height: 0;
+        max-width: 520px;
+        justify-content: flex-end;
+    }
+    html[data-theme='liquid-glass'] .chat-empty-state[data-layout='cards'] .chat-empty-artwork {
+        flex: 1 1 0;
+        min-height: 0;
+        flex-direction: column;
+        align-items: center;
+        max-height: none;
+        margin-bottom: 0;
+    }
+    /* Weight free space above the bird so it floats in the sky. */
+    html[data-theme='liquid-glass'] .chat-empty-state[data-layout='cards'] .chat-empty-artwork::before,
+    html[data-theme='liquid-glass'] .chat-empty-state[data-layout='cards'] .chat-empty-artwork::after {
+        content: '';
+        flex: 3 1 0;
+    }
+    html[data-theme='liquid-glass'] .chat-empty-state[data-layout='cards'] .chat-empty-artwork::after {
+        flex-grow: 1;
+        min-height: 12px;
+        max-height: 40px;
+    }
+    html[data-theme='liquid-glass'] .chat-empty-state[data-layout='cards'] .chat-empty-hero {
+        min-height: 0;
+        height: clamp(150px, 26cqh, 230px);
+        max-height: calc((100cqw - 64px) * 2 / 3);
+    }
+    html[data-theme='liquid-glass'] .chat-empty-state[data-layout='cards'] .chat-empty-actions {
+        /* Narrow phones wrap some descriptions; keep the rows even. */
+        grid-auto-rows: 1fr;
+        gap: 9px;
+        margin-top: 0;
+        padding: 12px;
+        border: 1px solid color-mix(in srgb, var(--md-outline) 50%, transparent);
+        border-radius: calc(var(--md-border-radius-large) + 12px);
+        background: color-mix(in srgb, var(--md-surface) 72%, transparent);
+        box-shadow: 0 12px 36px rgb(0 0 0 / 0.05);
+        -webkit-backdrop-filter: var(--lg-frost-card);
+        backdrop-filter: var(--lg-frost-card);
+    }
+    html[data-theme='liquid-glass'] .chat-empty-state[data-layout='cards'] .chat-empty-action {
+        gap: 14px;
+        background: var(--md-surface);
+    }
+    /* Override the theme's important touch minimum and button padding. */
+    @layer utilities {
+        html[data-theme='liquid-glass'] .chat-empty-state[data-layout='cards'] .chat-empty-action {
+            min-height: 66px !important;
+            padding: 10px 16px 10px 12px !important;
+        }
+    }
+    html[data-theme='liquid-glass'] .chat-empty-state[data-layout='cards'] .chat-empty-action-icon {
+        flex-basis: 46px;
+        height: 46px;
+    }
+    html[data-theme='liquid-glass'] .chat-empty-state[data-layout='cards'] .chat-empty-action-icon .iconify {
+        width: 24px;
+        height: 24px;
+    }
+    html[data-theme='liquid-glass'] .chat-empty-state[data-layout='cards'] .chat-empty-action-copy {
+        flex: 1;
+        gap: 3px;
+    }
+    html[data-theme='liquid-glass'] .chat-empty-state[data-layout='cards'] .chat-empty-action-description {
+        display: block;
+        text-wrap: pretty;
+    }
+    html[data-theme='liquid-glass'] .chat-empty-state[data-layout='cards'] .chat-empty-action-chevron {
+        display: block;
+        flex: 0 0 18px;
+        height: 18px;
+        color: var(--md-on-surface-variant);
+    }
+    /* The mockup's composer rests in a soft bezel; focus keeps its own ring. */
+    html[data-theme='liquid-glass'] .chat-container--empty .chat-inner-input-container .liquid-glass2-chat-dropper.chat-input-main:not(:focus-within) {
+        box-shadow:
+            0 0 0 5px color-mix(in srgb, var(--md-outline) 45%, transparent),
+            0 10px 30px rgb(0 0 0 / 0.06);
+    }
+}
+
+/* Section labels use sentence case in this theme. */
+html[data-theme='liquid-glass'] :is(
+    .dashboard-section-title,
+    .chat-settings-heading,
+    .slash-menu-label,
+    .theme-mode-option,
+    .theme-current-badge
+) {
+    text-transform: none;
+    letter-spacing: normal;
+}
+
+html[data-theme='liquid-glass'] :is(.chat-settings-heading, .slash-menu-label) {
+    font-size: 0.75rem;
+}
+
+/* Toolbar buttons rest flat and only fill on hover, so the row reads as one
+   control strip. Pressed states and the block-style select keep their fill. */
+html[data-theme='liquid-glass'] .editor-toolbar button:not([aria-pressed='true'], [role='combobox']) {
+    background-color: transparent;
+}
+
+html[data-theme='liquid-glass'] .editor-toolbar button:not([aria-pressed='true'], [role='combobox']):hover:not(:disabled) {
+    background-color: var(--md-surface-hover);
+}
+
+/*
+ * Overlays. The command palette and chat-settings popover write literal pixel
+ * sizes (10 / 10.5 / 11 / 11.5 / 12.5 / 13 / 13.5, weights 550 and 650) into
+ * their templates, so each is mapped onto the shared ladder here. The palette
+ * has no semantic hooks for most text, so it keys off the size classes it uses
+ * (the same technique as the mobile floor below).
+ */
+html[data-theme='liquid-glass'] {
+    .or3-palette {
+        :is(
+            [class~='text-[10px]'],
+            [class~='text-[10.5px]'],
+            [class~='text-[11px]'],
+            [class~='text-[11.5px]'],
+            [class~='text-[12px]']
+        ) {
+            font-size: var(--liquid-glass-text-caption);
+            line-height: var(--liquid-glass-leading-caption);
+        }
+
+        :is(
+            [class~='text-[12.5px]'],
+            [class~='text-[13px]'],
+            [class~='text-[13.5px]']
+        ) {
+            font-size: var(--liquid-glass-text-body);
+            line-height: var(--liquid-glass-leading-body);
+        }
+
+        /* Section labels read as sentence-case captions, like the sidebar's. */
+        [class~='uppercase'] {
+            font-weight: var(--liquid-glass-weight-medium);
+            letter-spacing: normal;
+            text-transform: none;
+        }
+
+        .or3-palette-input {
+            font-size: var(--liquid-glass-text-message);
+            line-height: 24px;
+        }
+
+        .or3-palette-option-title {
+            line-height: var(--liquid-glass-leading-body);
+        }
+
+        .or3-palette-option-detail {
+            line-height: var(--liquid-glass-leading-caption);
+        }
+
+        /* Short viewports (landscape with the keyboard open) keep the same
+           sizes on tighter leading so the first result stays on screen. */
+        &:is(.or3-palette-short, .or3-palette-very-short) {
+            .or3-palette-option-title {
+                line-height: 18px;
+            }
+
+            .or3-palette-option-detail {
+                line-height: 14px;
+            }
+
+            [class~='uppercase'] {
+                line-height: 14px;
+            }
+        }
+    }
+
+    /* Modals: tracked uppercase labels and 10-11px key hints follow the
+       sentence-case caption voice used by the sidebar and the palette. */
+    .app-modal .uppercase:not(kbd) {
+        font-size: var(--liquid-glass-text-caption);
+        font-weight: var(--liquid-glass-weight-medium);
+        letter-spacing: normal;
+        line-height: var(--liquid-glass-leading-caption);
+        text-transform: none;
+    }
+
+    .app-modal kbd {
+        font-size: var(--liquid-glass-text-caption);
+        line-height: var(--liquid-glass-leading-caption);
+        text-transform: none;
+    }
+
+    /* The search field's key hint and the tab switcher's heading and count
+       follow the same ladder as every other title and caption. */
+    #nav-header [class~='text-[10px]'] {
+        font-size: var(--liquid-glass-text-caption);
+        line-height: var(--liquid-glass-leading-caption);
+    }
+
+    .workspace-tab-switcher-title {
+        font-size: var(--liquid-glass-text-title);
+        font-weight: var(--liquid-glass-weight-strong);
+        line-height: var(--liquid-glass-leading-title);
+    }
+
+    .workspace-tab-switcher-option-title {
+        font-weight: var(--liquid-glass-weight-strong);
+    }
+
+    .workspace-tab-switcher-heading .inline-flex {
+        font-size: var(--liquid-glass-text-caption);
+        line-height: var(--liquid-glass-leading-caption);
+    }
+
+    .chat-settings-title {
+        font-size: var(--liquid-glass-text-message);
+        font-weight: var(--liquid-glass-weight-strong);
+        letter-spacing: normal;
+        line-height: 24px;
+    }
+
+    :is(.chat-settings-row-title, .chat-memory-title) {
+        font-size: var(--liquid-glass-text-body);
+        font-weight: var(--liquid-glass-weight-medium);
+        line-height: var(--liquid-glass-leading-body);
+    }
+
+    :is(.chat-settings-row-description, .chat-memory-description) {
+        font-size: var(--liquid-glass-text-caption);
+        line-height: var(--liquid-glass-leading-caption);
+    }
+
+    .chat-settings-option-value {
+        font-size: var(--liquid-glass-text-body);
+        line-height: var(--liquid-glass-leading-body);
+    }
+
+    .chat-settings-heading {
+        color: var(--md-on-surface-variant);
+        font-weight: var(--liquid-glass-weight-medium);
+        line-height: var(--liquid-glass-leading-caption);
+    }
+
+    .dashboard-plugin-icon-button .dashboard-plugin-icon-label {
+        font-size: var(--liquid-glass-text-reading);
+        font-weight: var(--liquid-glass-weight-medium);
+        line-height: var(--liquid-glass-leading-reading);
+    }
+}
+
+/* UCard carries `ring-0!`, a layered !important that beats an unlayered one,
+   so the shadow has to be removed from inside the utilities layer too. */
+
+html[data-theme='liquid-glass'] .dashboard-page-frame .section-card [data-slot='body'] {
+    padding: 0 !important;
+}
+
+/*
+ * Dashboard and settings pages. main.css leaves their visual decoration to the
+ * theme and the page components write one-off rem sizes (0.78rem, 0.82rem,
+ * 0.9rem...), so every page element is mapped onto the shared ladder here:
+ * title 20 / section 16 / body 14 / caption 12, weights 400-600.
+ */
+html[data-theme='liquid-glass'] {
+    .dashboard-page-intro {
+        padding-inline: 0;
+    }
+
+    .dashboard-page-title {
+        font-size: var(--liquid-glass-text-title);
+        font-weight: var(--liquid-glass-weight-strong);
+        line-height: var(--liquid-glass-leading-title);
+    }
+
+    .dashboard-page-description {
+        margin-top: 0;
+        color: var(--md-on-surface-variant);
+        font-size: var(--liquid-glass-text-body);
+        line-height: var(--liquid-glass-leading-body);
+        opacity: 1;
+    }
+
+    .dashboard-section-title {
+        font-size: var(--liquid-glass-text-message);
+        font-weight: var(--liquid-glass-weight-strong);
+        line-height: 24px;
+    }
+
+    .dashboard-page-frame .supporting-text,
+    #dashboard-theme-page-container .supporting-text {
+        color: var(--md-on-surface-variant);
+        font-size: var(--liquid-glass-text-caption);
+        line-height: var(--liquid-glass-leading-caption);
+        opacity: 1;
+    }
+
+    /* Field labels: one size whichever component wrote them, flush with the field edge. */
+    .dashboard-page-frame label:is(.text-xs, .text-sm) {
+        color: var(--md-on-surface);
+        font-size: var(--liquid-glass-text-body);
+        font-weight: var(--liquid-glass-weight-medium);
+        line-height: var(--liquid-glass-leading-body);
+    }
+
+    .dashboard-page-frame h3 {
+        font-size: var(--liquid-glass-text-body);
+        font-weight: var(--liquid-glass-weight-strong);
+        line-height: var(--liquid-glass-leading-body);
+    }
+
+    .dashboard-page-frame :is(strong, b) {
+        font-weight: var(--liquid-glass-weight-strong);
+    }
+
+    .dashboard-page-frame dl :is(dt, dd) {
+        font-size: var(--liquid-glass-text-body);
+        line-height: var(--liquid-glass-leading-body);
+    }
+
+    .dashboard-page-frame dl dt {
+        color: var(--md-on-surface-variant);
+        font-weight: var(--liquid-glass-weight-medium);
+    }
+
+    .dashboard-page-frame dl dd {
+        font-weight: var(--liquid-glass-weight-regular);
+    }
+
+    /* Theme studio: the tab strip is a pill group, so its radius is the card
+       tier and its tabs the next tier down (14 - 4 inset = 10). */
+    .theme-studio-tabs {
+        padding: 4px;
+        gap: 4px;
+        border-radius: var(--md-border-radius-large);
+    }
+
+    .theme-studio-tab {
+        min-height: var(--app-control-height-medium, 36px);
+        padding: 0 12px;
+        gap: 8px;
+        font-size: var(--liquid-glass-text-body);
+        font-weight: var(--liquid-glass-weight-medium);
+        line-height: var(--liquid-glass-leading-body);
+        border-radius: var(--md-border-radius);
+    }
+
+    .theme-mode-option {
+        font-size: var(--liquid-glass-text-body);
+        font-weight: var(--liquid-glass-weight-medium);
+        line-height: var(--liquid-glass-leading-body);
+    }
+
+    .theme-option-description {
+        font-size: var(--liquid-glass-text-caption);
+        font-weight: var(--liquid-glass-weight-regular);
+        line-height: var(--liquid-glass-leading-caption);
+    }
+
+    .theme-current-badge {
+        padding: 2px 8px;
+        font-size: var(--liquid-glass-text-caption);
+        font-weight: var(--liquid-glass-weight-medium);
+        line-height: var(--liquid-glass-leading-caption);
+    }
+}
+
+/* Text fields in modals show focus with a soft halo instead of a heavy 2px ring.
+   Layered like the Nuxt UI utilities it overrides: their !important wins over
+   unlayered !important. */
+@layer utilities {
+    html[data-theme='liquid-glass'] :is(.app-modal, [role='dialog']) :is(input, textarea):not(.inline-model-name, .or3-palette-input, [type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file']):is(:focus, :focus-visible) {
+        border-color: color-mix(in srgb, var(--md-focus-ring, var(--md-on-surface)) 55%, transparent) !important;
+        box-shadow: 0 0 0 3px color-mix(in srgb, var(--md-focus-ring, var(--md-on-surface)) 10%, transparent) !important;
+        outline: none !important;
+    }
+}
+
+/* ── Document AI settings: flat sections ──
+   Sections sit directly on the modal surface and are divided by a hairline, so
+   the controls inside them (selects, fields, quick-action rows) are the only
+   boxes. */
+/* Document AI composer sits like the chat composer: 688px pill, 28px up. */
+html[data-theme='liquid-glass'] .ai-composer-dock {
+    max-width: 688px;
+    bottom: 28px;
+    margin-bottom: 28px;
+}
+
+/* Same icon tone as the chat composer's attach/settings buttons. */
+html[data-theme='liquid-glass'] .document-ai-composer :is(.attachment-button, .settings-button) {
+    color: var(--liquid-glass-sb-icon) !important;
+}
+
+html[data-theme='liquid-glass'] .document-ai-dialog-settings {
+    gap: 0;
+}
+
+html[data-theme='liquid-glass'] .document-ai-dialog-settings :is(.setting-card, .tool-group) {
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    overflow: visible;
+}
+
+html[data-theme='liquid-glass'] .document-ai-dialog-settings .settings-grid {
+    gap: 20px 24px;
+}
+
+html[data-theme='liquid-glass'] .document-ai-dialog-settings > :is(.settings-grid, .quick-action-settings, .advanced-settings) {
+    padding: 20px 0;
+    border-top: var(--md-border-width) solid var(--md-border-color);
+}
+
+html[data-theme='liquid-glass'] .document-ai-dialog-settings > .settings-grid:first-child {
+    padding-top: 0;
+    border-top: 0;
+}
+
+html[data-theme='liquid-glass'] .document-ai-dialog-settings .instruction-card {
+    padding-top: 20px;
+    border-top: var(--md-border-width) solid var(--md-border-color);
+}
+
+html[data-theme='liquid-glass'] .document-ai-dialog-settings .advanced-body {
+    gap: 20px;
+}
+
+html[data-theme='liquid-glass'] .document-ai-dialog-settings .advanced-body > * + * {
+    padding-top: 20px;
+    border-top: var(--md-border-width) solid var(--md-border-color);
+}
+
+html[data-theme='liquid-glass'] .document-ai-dialog-settings .tool-group + .tool-group {
+    border-top: var(--md-border-width) solid var(--md-border-color);
+}
+
+/* Keep the header text on the section edge; its hover fill extends past it. */
+html[data-theme='liquid-glass'] .document-ai-dialog-settings .tool-group-header {
+    width: calc(100% + 1rem);
+    margin-inline: -0.5rem;
+}
+
+/* Layered like the Nuxt UI button padding utilities it overrides. */
+@layer utilities {
+    html[data-theme='liquid-glass'] .document-ai-dialog-settings .tool-group-header {
+        padding-inline: 0.5rem !important;
+    }
+}
+
+html[data-theme='liquid-glass'] .document-ai-dialog-settings :is(.tool-group-list, .tool-row) {
+    padding-inline: 0;
+}
+
+/* Liquid Glass's primary is black/white; the sidebar welcome card uses the brand blue. */
+html[data-theme='liquid-glass'] .sb-welcome {
+    --sb-welcome-accent: var(--liquid-glass-brand-accent);
+    --sb-welcome-on-accent: #ffffff;
+}
+
+/* A solid blue block glares on dark surfaces; use the same tonal fill as the rail's "+". */
+html.dark[data-theme='liquid-glass'] .sb-welcome {
+    --sb-welcome-primary-bg: color-mix(in srgb, var(--liquid-glass-brand-accent) 24%, var(--md-surface));
+    --sb-welcome-primary-fg: color-mix(in srgb, var(--liquid-glass-brand-accent) 50%, #ffffff);
+    --sb-welcome-primary-hover: color-mix(in srgb, var(--liquid-glass-brand-accent) 32%, var(--md-surface));
+}
+
+/* Desktop: the icon rail runs the full sidebar height. The header's first 64px
+   is the rail's top slot and holds the collapse toggle, so the toggle stays put
+   when the panel collapses; the logo starts on the panel's content edge. */
+@media (min-width: 768px) {
+    html[data-theme='liquid-glass'] #top-header[data-sidebar-state='expanded'] {
+        position: relative;
+        justify-content: flex-start;
+        padding-left: 0;
+    }
+
+    html[data-theme='liquid-glass'] #top-header[data-sidebar-state='expanded']::before {
+        content: '';
+        position: absolute;
+        inset: 0 auto 0 0;
+    }
+
+    /* z-index: flex `order` also reorders painting, which would put the
+       tinted ::before above the reordered toggle. */
+    html[data-theme='liquid-glass'] #top-header[data-sidebar-state='expanded'] > button {
+        position: relative;
+        z-index: 1;
+        order: -1;
+    }
+
+    html[data-theme='liquid-glass'] #top-header[data-sidebar-state='expanded'] > div {
+        position: relative;
+        z-index: 1;
+        margin-left: 2px;
+    }
+}
+
+/* One keyboard indicator for native and Nuxt controls. Inset outlines stay
+   inside virtual rows and horizontal scroll rails, including a wider focus
+   preference. Match the utilities layer so Nuxt's important ring/outline
+   recipes cannot replace it with a second, differently colored halo. */
+@layer utilities {
+    html[data-theme='liquid-glass'] :is(button, a[href], [role='button'], [role='tab'], summary):focus-visible,
+    html[data-theme='liquid-glass'] .unified-sb-item:has(> button:first-child:focus-visible),
+    html[data-theme='liquid-glass'] .project-root-toggle:has(> .project-label:focus-visible) {
+        outline: var(--app-focus-ring-width, 2px) solid var(--md-focus-ring, var(--md-primary)) !important;
+        outline-offset: calc(-1 * var(--app-focus-ring-width, 2px)) !important;
+        --tw-ring-shadow: 0 0 #0000 !important;
+        --tw-ring-offset-shadow: 0 0 #0000 !important;
+        opacity: 1 !important;
+    }
+
+    /* Primary row buttons share the visible row's bounds. Secondary actions
+       retain their own indicator when reached on the next Tab stop. */
+    html[data-theme='liquid-glass'] .unified-sb-item > button:first-child:focus-visible,
+    html[data-theme='liquid-glass'] .unified-sb-item > button:first-child:focus-visible::before,
+    html[data-theme='liquid-glass'] .project-root-toggle > .project-label:focus-visible {
+        outline: none !important;
+    }
+}
+
+/* Liquid Glass's sidebar is a solid panel. When the user picks a sidebar background
+ * (Appearance → Backgrounds), let the image layer behind it show through. */
+html[data-theme='liquid-glass'][data-custom-sidebar-background] #sidebar-container-outer {
+    background-color: transparent !important;
+}
+
+/* ── Core component hooks ─────────────────────────────────────────────────
+ * Custom properties and classes that core components expose to themes
+ * (see themes/styling.md, "Component hooks"). Liquid Glass previously received
+ * these through hard-coded `data-theme="liquid-glass"` checks in core. */
+html[data-theme='liquid-glass'] {
+    /* Liquid Glass removes subtle borders; the welcome separator still needs a visible rule. */
+    --app-welcome-separator-width: var(--md-border-width);
+}
+
+html[data-theme='liquid-glass']:not(.dark) {
+    --app-welcome-provider-surface: var(--md-surface-active);
+}
+
+html[data-theme='liquid-glass'] .template-publish-ready {
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 14%);
+    background: color-mix(in srgb, var(--liquid-glass-brand-accent) 75%, black);
+    color: white;
+}
+
+html[data-theme='liquid-glass'] .template-publish-ready:enabled:hover {
+    background: color-mix(in srgb, var(--liquid-glass-brand-accent) 65%, black);
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+ * Liquid Glass — material and motion
+ *
+ * One material in three weights, after bilalgursen/liquid-glass (MIT; see
+ * optics/LICENSE): its tints, frost, rim line, shadows and spring curves, drawn
+ * with CSS instead of WebGL. Chromium also bends the backdrop at the rim of the
+ * smaller surfaces through `--lg-lens` (behavior.ts).
+ *
+ *   clear  — controls: buttons, the composer, chips. Mostly see-through.
+ *   card   — content laid on the page: empty-state actions, setting groups.
+ *   pane   — what opens over the page: dialogs, popovers, menus, toasts.
+ *
+ * Everything sits on one atmosphere drawn behind the whole app, so the glass
+ * always has colour to bend.
+ * ══════════════════════════════════════════════════════════════════════════ */
+html[data-theme='liquid-glass'] {
+    --lg-atmosphere:
+        radial-gradient(60% 55% at 88% 6%, rgb(150 204 255 / 75%), transparent 70%),
+        radial-gradient(55% 60% at 8% 96%, rgb(196 184 255 / 62%), transparent 70%),
+        radial-gradient(42% 42% at 58% 58%, rgb(184 236 230 / 42%), transparent 70%),
+        linear-gradient(160deg, #f6f9fd 0%, #edf3fb 48%, #ebeefb 100%);
+
+    --lg-clear: rgb(255 255 255 / 46%);
+    --lg-clear-hover: rgb(255 255 255 / 66%);
+    --lg-card: rgb(255 255 255 / 62%);
+    --lg-pane: rgb(250 252 255 / 72%);
+    --lg-frost-clear: blur(6px) saturate(180%);
+    --lg-frost-card: blur(14px) saturate(170%);
+    --lg-frost-pane: blur(28px) saturate(180%);
+    /* Specular rim: a bright top lip, a softer lower one and a hairline all round. */
+    --lg-rim: inset 0 1px 0 0 rgb(255 255 255 / 90%), inset 0 -1px 0 0 rgb(255 255 255 / 35%),
+        inset 0 0 0 0.5px rgb(255 255 255 / 60%);
+    --lg-hairline: 0 0 0 0.5px rgb(16 24 40 / 6%);
+    --lg-lift-sm: 0 0.5px 1px rgb(16 24 40 / 5%), 0 6px 16px -6px rgb(16 24 40 / 18%);
+    --lg-lift-lg: 0 28px 70px rgb(16 24 40 / 18%), 0 4px 14px rgb(16 24 40 / 6%);
+    --lg-sheen: linear-gradient(135deg, rgb(255 255 255 / 95%), rgb(255 255 255 / 0%) 38%,
+            rgb(255 255 255 / 0%) 62%, rgb(255 255 255 / 55%));
+    --lg-light: rgb(255 255 255 / 55%);
+    --lg-ink-soft: rgb(16 24 40 / 6%);
+    --lg-ink-softer: rgb(16 24 40 / 4%);
+    --lg-dim: rgb(10 16 30 / 14%);
+    --md-dialog-backdrop: var(--lg-dim);
+    /* The rail shares the sidebar's glass rather than painting a column of its own. */
+    --liquid-glass-rail-bg: transparent;
+
+    /* Springs from the kit: the pane's (ω16 ζ0.6) and a gentler one for swells. */
+    --lg-spring: linear(0, 0.094, 0.303, 0.54, 0.752, 0.914, 1.02, 1.076, 1.094, 1.089, 1.07,
+            1.048, 1.027, 1.011, 1, 0.993, 0.991, 0.991, 0.993, 0.995, 1);
+    --lg-spring-soft: linear(0, 0.16, 0.46, 0.74, 0.93, 1.03, 1.06, 1.055, 1.035, 1.015, 1.003,
+            0.998, 1);
+    --lg-out: cubic-bezier(0.23, 1, 0.32, 1);
+    --lg-reveal: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+html.dark[data-theme='liquid-glass'] {
+    --lg-atmosphere:
+        radial-gradient(60% 55% at 88% 6%, rgb(34 92 150 / 55%), transparent 70%),
+        radial-gradient(55% 60% at 8% 96%, rgb(76 58 150 / 45%), transparent 70%),
+        radial-gradient(40% 40% at 55% 55%, rgb(20 100 110 / 22%), transparent 70%),
+        linear-gradient(160deg, #0b111d 0%, #0d1424 50%, #0f1222 100%);
+
+    --lg-clear: rgb(255 255 255 / 7%);
+    --lg-clear-hover: rgb(255 255 255 / 13%);
+    --lg-card: rgb(30 38 56 / 55%);
+    --lg-pane: rgb(22 29 45 / 74%);
+    --lg-rim: inset 0 1px 0 0 rgb(255 255 255 / 16%), inset 0 -1px 0 0 rgb(255 255 255 / 5%),
+        inset 0 0 0 0.5px rgb(255 255 255 / 12%);
+    --lg-hairline: 0 0 0 0.5px rgb(0 0 0 / 55%);
+    --lg-lift-sm: 0 1px 2px rgb(0 0 0 / 30%), 0 6px 16px -6px rgb(0 0 0 / 50%);
+    --lg-lift-lg: 0 28px 70px rgb(0 0 0 / 55%), 0 4px 14px rgb(0 0 0 / 25%);
+    --lg-sheen: linear-gradient(135deg, rgb(255 255 255 / 34%), rgb(255 255 255 / 0%) 38%,
+            rgb(255 255 255 / 0%) 62%, rgb(255 255 255 / 14%));
+    --lg-light: rgb(255 255 255 / 12%);
+    --lg-ink-soft: rgb(255 255 255 / 7%);
+    --lg-ink-softer: rgb(255 255 255 / 4%);
+    --lg-dim: rgb(0 0 0 / 45%);
+}
+
+/* ── The atmosphere ───────────────────────────────────────────────────────
+ * Drawn once behind the shell; every pane above it is transparent or glass. */
+html[data-theme='liquid-glass'] #page-container {
+    background: var(--lg-atmosphere) fixed !important;
+}
+html[data-theme='liquid-glass'] :is(#main-content-container, .content-bg, .chat-container-root,
+    .chat-empty-background, #dashboard-shell :is(.dashboard-page-scroll, #dashboard-page-content)) {
+    background: transparent !important;
+}
+html[data-theme='liquid-glass'] .document-editor-root,
+html[data-theme='liquid-glass'] .document-editor-root .editor-topbar {
+    background: transparent !important;
+}
+
+/* ── The sidebar: a floating slab of glass ─────────────────────────────── */
+@media (min-width: 768px) {
+    html[data-theme='liquid-glass'] #sidebar {
+        background: transparent !important;
+        padding: 8px 0 8px 8px;
+    }
+    html[data-theme='liquid-glass'] #sidebar-container-outer {
+        border: 0 !important;
+        border-radius: 24px;
+        overflow: hidden;
+        background: var(--lg-card) !important;
+        -webkit-backdrop-filter: var(--lg-frost-card);
+        backdrop-filter: var(--lg-frost-card);
+        box-shadow: var(--lg-rim), var(--lg-hairline), var(--lg-lift-sm);
+    }
+    html[data-theme='liquid-glass'] #sidebar :is(#top-header, #sidebar-content-collapsed, #nav-collapsed-container,
+        #nav-content-container, #nav-pages-section) {
+        background: transparent !important;
+    }
+    /* One hairline between the rail and the panel; the slab itself is the outer edge. */
+    html[data-theme='liquid-glass'] #sidebar-container-outer:has(#top-header[data-sidebar-state='expanded']),
+    html[data-theme='liquid-glass'] #sidebar :is(#top-header[data-sidebar-state='collapsed'], #nav-collapsed-container) {
+        border-right: 0 !important;
+    }
+    html[data-theme='liquid-glass'] #top-header[data-sidebar-state='expanded']::before {
+        width: 56px;
+        border-right: 0.5px solid var(--lg-ink-soft);
+    }
+    html[data-theme='liquid-glass'] #top-header[data-sidebar-state='expanded'] #header-content {
+        padding-left: 14px;
+    }
+    /* Centre the toggle on the rail's icon column (the 12px margin dates from a 64px rail). */
+    html[data-theme='liquid-glass'] #top-header[data-sidebar-state='expanded'] > button {
+        margin-inline: 7.5px 12px;
+    }
+}
+html[data-theme='liquid-glass'][data-custom-sidebar-background] #sidebar-container-outer {
+    background: color-mix(in srgb, var(--lg-card) 40%, transparent) !important;
+}
+
+/* The tab bar floats over the page rather than sitting in a strip. */
+html[data-theme='liquid-glass'] .workspace-chrome {
+    --or3-workspace-chrome-bg: transparent;
+    --or3-tab-bg: transparent;
+    --or3-tab-border: transparent;
+    --or3-tab-bg-hover: var(--lg-clear);
+    --or3-tab-border-active: transparent;
+    --or3-tab-radius: 999px;
+    border-bottom: 0 !important;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+}
+html[data-theme='liquid-glass'] .workspace-tab-wrap.is-active {
+    border-radius: 999px;
+}
+
+/* ── Clear glass: controls ─────────────────────────────────────────────── */
+html[data-theme='liquid-glass'] :is(.liquid-glass2-chat-dropper.chat-input-main, .document-ai-composer,
+    .chat-scroll-to-bottom, .welcome-card-dismiss, .sb-welcome-secondary, button[aria-label='Close dashboard']) {
+    position: relative;
+    background: var(--lg-clear) !important;
+    border: 0 !important;
+    box-shadow: var(--lg-rim), var(--lg-hairline), var(--lg-lift-sm) !important;
+    -webkit-backdrop-filter: var(--lg-frost-clear);
+    backdrop-filter: var(--lg-lens,) var(--lg-frost-clear);
+}
+html[data-theme='liquid-glass'] :is(.liquid-glass2-chat-dropper.chat-input-main, .document-ai-composer) {
+    border-radius: 999px !important;
+    --lg-clear: rgb(255 255 255 / 58%);
+}
+html.dark[data-theme='liquid-glass'] :is(.liquid-glass2-chat-dropper.chat-input-main, .document-ai-composer) {
+    --lg-clear: rgb(255 255 255 / 9%);
+    /* Lit from above and fading below, so the edge never reads as an outline. */
+    --lg-rim: inset 0 1px 0 rgb(255 255 255 / 14%), inset 0 0 0 0.5px rgb(255 255 255 / 7%);
+    --lg-sheen: linear-gradient(180deg, rgb(255 255 255 / 28%), rgb(255 255 255 / 0%) 45%,
+            rgb(255 255 255 / 0%) 85%, rgb(255 255 255 / 6%));
+}
+html[data-theme='liquid-glass'] :is(.chat-input-main--multiline.liquid-glass2-chat-dropper,
+    .liquid-glass2-chat-dropper.chat-input-main.chat-input-main--has-attachments, .document-ai-composer) {
+    border-radius: 26px !important;
+}
+html[data-theme='liquid-glass'] .liquid-glass2-chat-dropper.chat-input-main:focus-within {
+    --lg-clear: rgb(255 255 255 / 74%);
+    box-shadow: var(--lg-rim), 0 0 0 0.5px color-mix(in srgb, var(--md-primary) 45%, transparent),
+        0 0 0 4px color-mix(in srgb, var(--md-primary) 12%, transparent), var(--lg-lift-sm) !important;
+}
+html.dark[data-theme='liquid-glass'] .liquid-glass2-chat-dropper.chat-input-main:focus-within {
+    --lg-clear: rgb(255 255 255 / 12%);
+}
+
+/* The liquid edge: light caught at the top-left and bottom-right of the rim. */
+html[data-theme='liquid-glass'] :is(.liquid-glass2-chat-dropper.chat-input-main, .document-ai-composer,
+    .chat-scroll-to-bottom, .chat-empty-action, .workspace-tab-wrap.is-active)::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 1px;
+    background: var(--lg-sheen);
+    -webkit-mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+    mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+    pointer-events: none;
+}
+
+/* Pointer light: the glass brightens where the pointer is (behavior.ts sets the point). */
+@media (hover: hover) {
+    html[data-theme='liquid-glass'] :is(.chat-empty-action, .chat-scroll-to-bottom,
+        .liquid-glass2-chat-dropper.chat-input-main, .section-card)[data-lg-lit] {
+        background-image: radial-gradient(160px circle at var(--lg-px, 50%) var(--lg-py, 50%),
+            var(--lg-light), transparent 70%) !important;
+    }
+}
+
+/* Round glass buttons: swell under the pointer, grow on press, on a spring. */
+html[data-theme='liquid-glass'] :is(.chat-input-attachment-btn > button, .chat-input-settings-btn > button, .chat-input-send-btn,
+    .chat-scroll-to-bottom, .workspace-chrome-actions > button, .workspace-tab-new-wrap button,
+    .rail-item > button, #top-header > button, .cm-action-group > button, [data-slot='close'],
+    button[aria-label='Close dashboard'], .welcome-card-dismiss) {
+    transition: scale 0.5s var(--lg-spring-soft), background-color 0.2s ease, color 0.2s ease,
+        box-shadow 0.2s ease !important;
+}
+@media (hover: hover) {
+    html[data-theme='liquid-glass'] :is(.chat-input-attachment-btn > button, .chat-input-settings-btn > button,
+        .chat-input-send-btn:not(:disabled), .chat-scroll-to-bottom, .workspace-chrome-actions > button,
+        .workspace-tab-new-wrap button, .rail-item > button, #top-header > button, .cm-action-group > button,
+        [data-slot='close'], button[aria-label='Close dashboard'], .welcome-card-dismiss):hover {
+        scale: 1.06;
+    }
+}
+html[data-theme='liquid-glass'] :is(.chat-input-attachment-btn > button, .chat-input-settings-btn > button,
+    .chat-input-send-btn:not(:disabled), .chat-scroll-to-bottom, .workspace-chrome-actions > button,
+    .workspace-tab-new-wrap button, .rail-item > button, #top-header > button, .cm-action-group > button,
+    [data-slot='close'], button[aria-label='Close dashboard'], .welcome-card-dismiss):active {
+    scale: 1.14;
+    transition-duration: 0.18s, 0.1s, 0.1s, 0.1s !important;
+}
+/* Every other button still answers a press, gently. */
+html[data-theme='liquid-glass'] button:not(:disabled):active {
+    scale: 0.97;
+}
+html[data-theme='liquid-glass'] :is(.chat-input-attachment-btn > button, .chat-input-settings-btn > button, .cm-action-group > button,
+    .workspace-chrome-actions > button, .workspace-tab-new-wrap button, #top-header > button):hover {
+    background: var(--lg-clear-hover) !important;
+    box-shadow: var(--lg-rim), var(--lg-hairline) !important;
+}
+
+/* The send button: tinted glass in the accent, lit from above. */
+html[data-theme='liquid-glass'] .chat-input-send-btn:not(:disabled, [aria-disabled='true']),
+html[data-theme='liquid-glass'] :is(.welcome-card-connect, .sb-welcome-primary) {
+    background: linear-gradient(180deg, color-mix(in srgb, var(--md-primary) 82%, #fff) 0%, var(--md-primary) 55%,
+            color-mix(in srgb, var(--md-primary) 85%, #000) 100%) !important;
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 45%), inset 0 -1px 1px rgb(0 0 0 / 12%),
+        0 0 0 0.5px color-mix(in srgb, var(--md-primary) 70%, #000), 0 4px 12px -4px
+            color-mix(in srgb, var(--md-primary) 65%, transparent) !important;
+}
+html[data-theme='liquid-glass'] :is(.welcome-card-connect, .sb-welcome-primary) {
+    border-radius: 999px !important;
+}
+/* Text scrolls under the clear composer; a fade to a solid colour would read as a slab. */
+html[data-theme='liquid-glass'] .ai-composer-fade {
+    display: none;
+}
+
+/* Scroll to bottom: a small capsule of clear glass. */
+html[data-theme='liquid-glass'] .chat-scroll-to-bottom {
+    border-radius: 999px !important;
+}
+
+/* Message actions: plain icons that light up as clear glass. */
+html[data-theme='liquid-glass'] .cm-action-group {
+    background: transparent !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    gap: 2px;
+}
+html[data-theme='liquid-glass'] .cm-action-group > button {
+    border-radius: 999px !important;
+    background: transparent !important;
+    color: var(--md-on-surface-variant) !important;
+}
+html[data-theme='liquid-glass'] .cm-action-group > button:hover {
+    color: var(--md-on-surface) !important;
+}
+
+/* ── Card glass: content on the page ───────────────────────────────────── */
+html[data-theme='liquid-glass'] :is(.chat-empty-action, .section-card, .welcome-card-provider) {
+    position: relative;
+    background-color: var(--lg-card) !important;
+    border: 0 !important;
+    -webkit-backdrop-filter: var(--lg-frost-card);
+    backdrop-filter: var(--lg-lens,) var(--lg-frost-card);
+}
+html[data-theme='liquid-glass'] .chat-empty-state .chat-empty-action {
+    border-radius: 28px !important;
+    transition: scale 0.5s var(--lg-spring-soft), box-shadow 0.25s ease, background-color 0.25s ease !important;
+}
+@media (hover: hover) {
+    html[data-theme='liquid-glass'] .chat-empty-state .chat-empty-action:hover {
+        scale: 1.025;
+        background-color: color-mix(in srgb, var(--lg-card) 70%, #fff 30%) !important;
+    }
+    html.dark[data-theme='liquid-glass'] .chat-empty-state .chat-empty-action:hover {
+        background-color: color-mix(in srgb, var(--lg-card) 85%, #fff 15%) !important;
+    }
+}
+html[data-theme='liquid-glass'] .chat-empty-state[data-layout='cards'] .chat-empty-hero {
+    filter: drop-shadow(0 24px 40px rgb(40 90 170 / 18%));
+    scale: 0.8;
+}
+html[data-theme='liquid-glass']:not(.dark) [data-empty-chat-action='start-project'] .chat-empty-action-icon {
+    color: #89652e;
+}
+
+/* ── Pane glass: what opens over the page ──────────────────────────────── */
+html[data-theme='liquid-glass'] :is([role='dialog'].fixed, [data-reka-popper-content-wrapper] > [role='dialog'],
+    [data-reka-popper-content-wrapper] > [role='menu'], [data-reka-popper-content-wrapper] > [role='listbox'],
+    [data-reka-popper-content-wrapper] > div:has(> .or3-action-menu), .welcome-card, [data-sonner-toast],
+    li[role='status'][data-state]) {
+    background: var(--lg-pane) !important;
+    border: 0 !important;
+    box-shadow: var(--lg-rim), var(--lg-hairline), var(--lg-lift-lg) !important;
+    -webkit-backdrop-filter: var(--lg-frost-pane);
+    backdrop-filter: var(--lg-frost-pane);
+}
+/* Nested content keeps the pane's glass rather than painting its own slab. */
+html[data-theme='liquid-glass'] [data-reka-popper-content-wrapper] > * > :is(.or3-action-menu, .chat-settings-popover:not(.chat-settings-popover--sheet)) {
+    background: transparent !important;
+}
+html[data-theme='liquid-glass'] [data-reka-popper-content-wrapper] > :is([role='dialog'], [role='menu'], [role='listbox'], div) {
+    border-radius: 22px !important;
+}
+html[data-theme='liquid-glass'] [data-reka-popper-content-wrapper] > div:has(> .chat-settings-popover) {
+    padding: 0 !important;
+    overflow: hidden;
+}
+html[data-theme='liquid-glass'] [role='dialog'].fixed:not([class*='inset-0']):not([class*='inset-y-0']):not([class*='inset-x-0']) {
+    border-radius: 32px !important;
+}
+html[data-theme='liquid-glass'] :is(.welcome-card, .app-modal--dashboard) {
+    border-radius: 38px !important;
+}
+html[data-theme='liquid-glass'] .welcome-card {
+    max-width: 420px !important;
+}
+html[data-theme='liquid-glass'] .welcome-card-body { padding: 32px 24px 20px; }
+html[data-theme='liquid-glass'] .welcome-card-intro { padding: 0 12px; }
+html[data-theme='liquid-glass'] .welcome-card-copy { font-size: 16px; margin-block-start: 9px; }
+html[data-theme='liquid-glass'] .welcome-card-brand-logo { width: 52px; height: 52px; }
+html[data-theme='liquid-glass'] .welcome-card-connect { min-height: 48px; }
+html[data-theme='liquid-glass'] .welcome-card-provider {
+    gap: 12px;
+    border-radius: 20px !important;
+    box-shadow: var(--lg-rim), var(--lg-hairline) !important;
+}
+
+/* Dialog interiors are glass too: headers and the dashboard's own panels go clear. */
+html[data-theme='liquid-glass'] [role='dialog'].fixed :is([data-slot='header'], [data-slot='body'], [data-slot='footer']) {
+    border-color: transparent !important;
+}
+html[data-theme='liquid-glass'] #dashboard-shell #dashboard-sidebar {
+    background: var(--lg-ink-softer) !important;
+    border-color: var(--lg-ink-soft) !important;
+}
+/* A list group is a label over one glass card, not a card holding a card. */
+html[data-theme='liquid-glass'] #dashboard-shell .dashboard-list-group {
+    border: 0 !important;
+    -webkit-backdrop-filter: none !important;
+}
+html[data-theme='liquid-glass'] #dashboard-shell .dashboard-list-heading {
+    padding: 0 6px 8px !important;
+}
+html[data-theme='liquid-glass'] #dashboard-shell .dashboard-list {
+    background: var(--lg-card) !important;
+    border: 0 !important;
+    box-shadow: var(--lg-rim), var(--lg-hairline) !important;
+}
+
+/* The page dims and waits behind a dialog. */
+html[data-theme='liquid-glass'] :is(.fixed.inset-0[data-state]:not([role='dialog']), [data-welcome-backdrop]) {
+    background: var(--lg-dim) !important;
+    -webkit-backdrop-filter: blur(3px) saturate(115%) !important;
+    backdrop-filter: blur(3px) saturate(115%) !important;
+}
+
+/* Menu, select and dropdown rows are concentric with their 22px pane:
+   6px of padding, 16px rows. Hover is an ink tint (white on white glass vanished).
+   Layered: Nuxt UI's item and highlight classes are layered utilities. */
+@layer utilities {
+    html[data-theme='liquid-glass'] :is([role='menu'], [role='listbox']) > :is([role='group'], [role='presentation'] > [role='group']),
+    html[data-theme='liquid-glass'] [role='listbox'] > [role='presentation'] > [role='group'],
+    html[data-theme='liquid-glass'] .or3-action-menu {
+        padding: 6px !important;
+    }
+    html[data-theme='liquid-glass'] :is([role='menu'], [role='listbox'], .or3-action-menu) :is([role='menuitem'], [role='menuitemcheckbox'], [role='menuitemradio'], [role='option'], button),
+    html[data-theme='liquid-glass'] :is([role='menu'], [role='listbox'], .or3-action-menu) :is([role='menuitem'], [role='menuitemcheckbox'], [role='menuitemradio'], [role='option'])::before {
+        border-radius: 16px !important;
+    }
+    html[data-theme='liquid-glass'] :is([role='menu'], [role='listbox']) :is([role='menuitem'], [role='menuitemcheckbox'], [role='menuitemradio'], [role='option']):is([data-highlighted], :hover):not([data-disabled])::before {
+        background: var(--lg-ink-soft) !important;
+    }
+    html[data-theme='liquid-glass'] .or3-action-menu button:not(:disabled):hover {
+        background: var(--lg-ink-soft) !important;
+    }
+}
+
+/* The document toolbar floats as one capsule of clear glass; its groups are plain. */
+html[data-theme='liquid-glass'] .document-editor-root .document-editor-toolbar {
+    border: 0 !important;
+    border-radius: 999px;
+    background: var(--lg-clear) !important;
+    box-shadow: var(--lg-rim), var(--lg-hairline), var(--lg-lift-sm) !important;
+}
+html[data-theme='liquid-glass'] .document-editor-root .document-editor-toolbar::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 1px;
+    background: var(--lg-sheen);
+    -webkit-mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+    mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+    pointer-events: none;
+}
+html[data-theme='liquid-glass'] .document-editor-toolbar :is(.toolbar-trailing, .toolbar-primary-rail) {
+    background: transparent !important;
+    border: 0 !important;
+}
+html[data-theme='liquid-glass'] .document-editor-toolbar button {
+    border-radius: 999px !important;
+}
+html[data-theme='liquid-glass'] .document-editor-toolbar button:not(:disabled):hover {
+    background: var(--lg-clear-hover) !important;
+    box-shadow: var(--lg-rim), var(--lg-hairline);
+}
+/* The block-type picker is a quiet capsule, not a bordered field. */
+html[data-theme='liquid-glass'] .document-editor-toolbar .toolbar-primary-rail > button:first-child {
+    background: var(--lg-ink-softer) !important;
+    border-color: transparent !important;
+    padding-inline: 14px 10px !important;
+}
+html[data-theme='liquid-glass'] .document-editor-toolbar .document-toolbar-button:not(:disabled, [aria-disabled='true'], [aria-pressed='true'], .active) {
+    color: color-mix(in srgb, var(--md-on-surface) 70%, transparent);
+    opacity: 1;
+}
+html[data-theme='liquid-glass'] .document-editor-toolbar .document-toolbar-button .iconify {
+    color: inherit;
+}
+
+/* Sidebar rows: the selection is a lens of clear glass. */
+html[data-theme='liquid-glass'] #sidebar :is(.unified-sb-item, .rail-item > button) {
+    transition: background-color 0.2s ease, box-shadow 0.2s ease, scale 0.5s var(--lg-spring-soft) !important;
+}
+html[data-theme='liquid-glass'] #sidebar .unified-sb-item:hover {
+    background: var(--lg-ink-softer) !important;
+}
+html[data-theme='liquid-glass'] #sidebar :is(.unified-sb-item[aria-current='page'], .unified-sb-item.active,
+    .unified-sb-item[data-active='true'], .rail-item > button[aria-current='page'], .rail-item > button.active) {
+    background: var(--lg-clear-hover) !important;
+    box-shadow: var(--lg-rim), var(--lg-hairline), 0 2px 6px -2px rgb(16 24 40 / 14%) !important;
+}
+html[data-theme='liquid-glass'] #sidebar .unified-sb-item {
+    border-radius: 12px !important;
+}
+
+/* Switches: the knob swells into clear glass while it is held. */
+html[data-theme='liquid-glass'] button[role='switch'] [data-slot='thumb'] {
+    transition: translate 0.45s var(--lg-spring-soft), transform 0.45s var(--lg-spring-soft),
+        scale 0.35s var(--lg-spring-soft), background-color 0.2s ease, box-shadow 0.2s ease !important;
+    box-shadow: 0 1px 3px rgb(0 0 0 / 18%), 0 0 0 0.5px rgb(0 0 0 / 6%) !important;
+}
+html[data-theme='liquid-glass'] button[role='switch']:active [data-slot='thumb'] {
+    scale: 1.35 1.15;
+    background: rgb(255 255 255 / 45%) !important;
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 90%), inset 0 0 0 0.5px rgb(255 255 255 / 70%),
+        0 2px 8px rgb(0 0 0 / 18%) !important;
+    -webkit-backdrop-filter: blur(1px) saturate(180%);
+    backdrop-filter: blur(1px) saturate(180%);
+}
+
+/* ── Motion ───────────────────────────────────────────────────────────────
+ * Dialogs rise on the pane's spring and sink back in a quarter of the time;
+ * popovers and menus swell out of the control that opened them; the page
+ * dims behind a dialog. Overrides Nuxt UI's scale-in/fade-in keyframes. */
+@keyframes lg-fade-in { from { opacity: 0; } }
+@keyframes lg-fade-out { to { opacity: 0; } }
+@keyframes lg-rise { from { scale: 0.92; } }
+@keyframes lg-sink { to { opacity: 0; scale: 0.97; } }
+@keyframes lg-swell { from { scale: 0.82; filter: blur(6px); } 40% { filter: blur(0); } }
+@keyframes lg-shrink { to { opacity: 0; scale: 0.94; filter: blur(3px); } }
+@keyframes lg-in { from { opacity: 0; filter: blur(3px); translate: 0 4px; } }
+@keyframes lg-arrive { from { opacity: 0; scale: 0.9; translate: 0 14px; filter: blur(4px); } }
+
+@media (max-width: 767px), (pointer: coarse) {
+    html[data-theme='liquid-glass'] {
+        --lg-frost-clear: blur(4px) saturate(180%);
+        --lg-frost-card: blur(8px) saturate(170%);
+        --lg-frost-pane: blur(12px) saturate(180%);
+    }
+
+    @keyframes lg-swell { from { scale: 0.82; } }
+    @keyframes lg-shrink { to { opacity: 0; scale: 0.94; } }
+    @keyframes lg-in { from { opacity: 0; translate: 0 4px; } }
+    @keyframes lg-arrive { from { opacity: 0; scale: 0.9; translate: 0 14px; } }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    html[data-theme='liquid-glass']:not([data-motion-resolved='reduced']) {
+        & [role='dialog'].fixed[data-state='open'],
+        & .welcome-card {
+            animation: lg-fade-in 0.2s ease-out both, lg-rise 0.6s var(--lg-spring) both;
+        }
+        & [role='dialog'].fixed[data-state='closed'] {
+            animation: lg-sink 0.15s var(--lg-out) both;
+        }
+        & .fixed.inset-0[data-state='open']:not([role='dialog']) {
+            animation: lg-fade-in 0.2s ease-out both;
+        }
+        & .fixed.inset-0[data-state='closed']:not([role='dialog']) {
+            animation: lg-fade-out 0.15s ease-out both;
+        }
+        & [data-reka-popper-content-wrapper] > [data-state='open'] {
+            transform-origin: var(--reka-popper-transform-origin);
+            animation: lg-fade-in 0.15s ease-out both, lg-swell 0.5s var(--lg-spring-soft) both;
+        }
+        & [data-reka-popper-content-wrapper] > [data-state='closed'] {
+            transform-origin: var(--reka-popper-transform-origin);
+            animation: lg-shrink 0.12s var(--lg-out) both;
+        }
+        & :is([data-sonner-toast], li[role='status'][data-state='open']) {
+            animation: lg-arrive 0.6s var(--lg-spring) both;
+        }
+        /* The empty state arrives piece by piece out of a soft blur. */
+        & .chat-empty-state .chat-empty-hero {
+            animation: lg-in 0.6s var(--lg-reveal) both;
+        }
+        & .chat-empty-state .chat-empty-action {
+            animation: lg-in 0.5s var(--lg-reveal) both;
+        }
+        & .chat-empty-state .chat-empty-action:nth-child(2) { animation-delay: 0.06s; }
+        & .chat-empty-state .chat-empty-action:nth-child(3) { animation-delay: 0.12s; }
+        & .chat-scroll-to-bottom {
+            animation: lg-arrive 0.5s var(--lg-spring-soft) both;
+        }
+    }
+}
+html[data-theme='liquid-glass'][data-motion-resolved='reduced'] :is(button, a):is(:hover, :active) {
+    scale: none !important;
+}
+html[data-theme='liquid-glass'] .chat-input-attachment-image {
+    object-fit: contain;
+    background: var(--md-surface-container-low);
+    border-color: var(--md-border-color);
+}
+html[data-theme='liquid-glass'] .chat-message-list .attachment-type {
+    opacity: 1;
+    color: var(--md-on-surface-variant);
+}
+html[data-theme='liquid-glass'] .chat-message-list .or3-prose li::marker {
+    color: var(--md-on-surface-variant);
+}
+@media (max-width: 600px) {
+    html[data-theme='liquid-glass'] .chat-container--empty .liquid-glass2-chat-shell { padding-inline: 0; }
+}
+
+/* Nuxt UI's header divider is a layered !important; only a layered one outranks it. */
+@layer utilities {
+    html[data-theme='liquid-glass'] [role='dialog'].fixed [data-slot='header'] {
+        border-bottom-color: transparent !important;
+        border-bottom-width: 0 !important;
+        padding-bottom: 4px !important;
+    }
+}
+
+/* ── Sidebar details ───────────────────────────────────────────────────── */
+/* Search is a filled capsule, as in a macOS sidebar: no border, no shadow. */
+@layer utilities {
+    html[data-theme='liquid-glass'] #sidebar-search {
+        border-radius: 999px !important;
+        border-color: transparent !important;
+        background: var(--lg-ink-softer) !important;
+        box-shadow: inset 0 0 0 0.5px rgb(16 24 40 / 6%) !important;
+    }
+    html[data-theme='liquid-glass'] #sidebar-search:focus {
+        background: var(--lg-clear-hover) !important;
+        box-shadow: var(--lg-rim), 0 0 0 3px color-mix(in srgb, var(--md-primary) 18%, transparent) !important;
+    }
+    /* Section icons are tinted glyphs, not chips in circles. */
+    html[data-theme='liquid-glass'] #sidebar .page-link-icon-container {
+        background: transparent !important;
+        /* Glyph-wide, so labels line up with the list rows below. */
+        width: 16px !important;
+    }
+    html[data-theme='liquid-glass'] #sidebar .page-link-icon-container > .iconify {
+        width: 16px !important;
+        height: 16px !important;
+    }
+    html[data-theme='liquid-glass'] #sidebar .page-link-accent-projects .page-link-icon-container { color: var(--md-tertiary) !important; }
+    html[data-theme='liquid-glass'] #sidebar .page-link-btn {
+        border-radius: 12px !important;
+    }
+    html[data-theme='liquid-glass'] #sidebar .page-link-btn:hover {
+        background: var(--lg-ink-softer) !important;
+    }
+}
+
+/* The slab is the sidebar's only glass: no solid sheet behind it, no second frost inside it. */
+@media (min-width: 768px) {
+    html[data-theme='liquid-glass'] #sidebar::before {
+        display: none !important;
+    }
+}
+html[data-theme='liquid-glass'] #sidebar :is(#sidebar-content-collapsed, #nav-collapsed-container) {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+}
+
+/* The slab sits flush with the sidebar's edge; let its rim and shadow paint past it. */
+@media (min-width: 768px) {
+    html[data-theme='liquid-glass'] #sidebar {
+        overflow: visible !important;
+    }
+}
+
+/* Settings sections are glass cards on the dashboard pane: rounded, padded, no frost of their own. */
+html[data-theme='liquid-glass'] .dashboard-page-frame .section-card {
+    background: var(--lg-card) !important;
+    padding: 20px 22px !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+}
+html[data-theme='liquid-glass'] .dashboard-page-frame .section-card + .section-card {
+    margin-top: 12px;
+}
+@layer utilities {
+    html[data-theme='liquid-glass'] .dashboard-page-frame .section-card {
+        box-shadow: var(--lg-rim), var(--lg-hairline) !important;
+    }
+}
+
+/* ── Welcome card ──────────────────────────────────────────────────────── */
+/* The clear-glass rule makes controls position:relative; the dismiss button must stay pinned. */
+html[data-theme='liquid-glass'] .welcome-card-dismiss {
+    position: absolute !important;
+    top: 16px;
+    right: 16px;
+    width: 34px !important;
+    height: 34px !important;
+    border-radius: 999px !important;
+    justify-content: center;
+}
+html[data-theme='liquid-glass'] .welcome-card-provider {
+    align-items: center;
+    padding: 14px 16px !important;
+}
+html[data-theme='liquid-glass'] .welcome-card-provider-logo {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 48px !important;
+    height: 48px !important;
+    border-radius: 14px !important;
+    background: var(--lg-ink-softer);
+    color: var(--md-on-surface);
+}
+html[data-theme='liquid-glass'] .welcome-card-provider-logo .iconify {
+    width: 26px !important;
+    height: 26px !important;
+}
+html[data-theme='liquid-glass'] .welcome-card-provider-title {
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 1.25;
+}
+html[data-theme='liquid-glass'] .welcome-card-provider-copy {
+    margin-top: 2px;
+    font-size: 14px;
+    line-height: 1.4;
+    color: var(--md-on-surface-variant);
+}
+html[data-theme='liquid-glass'] .welcome-card-key-toggle {
+    border-radius: 999px !important;
+}
+
+/* Dashboard controls follow the capsule language of the rest of the glass. */
+html[data-theme='liquid-glass'] button[aria-label='Close dashboard'] {
+    border-radius: 999px !important;
+}
+html[data-theme='liquid-glass'] #dashboard-shell .dashboard-list button:not(.dashboard-list-row) {
+    border-radius: 999px !important;
+}
+
+/* Keyboard focus on sidebar rows shows the same ring as every other control. */
+html[data-theme='liquid-glass'] #sidebar :is(a, button, [role='treeitem'], [role='button']):focus-visible {
+    outline: 2px solid var(--md-focus-ring, #3291ff) !important;
+    outline-offset: -2px;
+    border-radius: 12px;
+}
+
+/* Editing a message: the draft sits in a clear glass field with a soft accent ring. */
+html[data-theme='liquid-glass'] :is(.cm-editor-user, .cm-editor-assistant) .message-editor-container {
+    border: 0 !important;
+    border-radius: 20px !important;
+    padding: 14px 16px !important;
+    background: var(--lg-clear) !important;
+    box-shadow: var(--lg-rim), var(--lg-hairline), 0 0 0 3px color-mix(in srgb, var(--md-primary) 22%, transparent) !important;
+    -webkit-backdrop-filter: var(--lg-frost-clear);
+    backdrop-filter: var(--lg-frost-clear);
+}
+html[data-theme='liquid-glass'] :is(.cm-editor-user, .cm-editor-assistant) :is(pre, code) {
+    background: var(--lg-ink-softer) !important;
+    border-radius: 10px;
+}
+
+/* Dashboard fields: hairline borders, not heavy outlines. */
+html[data-theme='liquid-glass'] #dashboard-shell :is(input:not([type='checkbox'], [type='radio'], [type='range']), select, button[role='combobox']) {
+    border-color: var(--lg-ink-soft) !important;
+    border-radius: 12px !important;
+}
+html[data-theme='liquid-glass'] :is(.cm-editor-user, .cm-editor-assistant) .message-editor-container {
+    outline: none !important;
+}
+/* Task lists: the checkbox is the marker, so no bullet beside it. */
+html[data-theme='liquid-glass'] .or3-prose .contains-task-list {
+    list-style: none;
+    padding-inline-start: 4px;
+}
+html[data-theme='liquid-glass'] .or3-prose .task-list-item > input[type='checkbox'] {
+    margin-inline-end: 8px;
+    vertical-align: -2px;
+    accent-color: var(--md-primary);
+}
+/* A disabled send button is a quiet well, not a faded blue one. */
+html[data-theme='liquid-glass'] .or3-palette-option:not([aria-selected='true']):hover {
+    background: var(--lg-ink-softer);
+}
+/* Segmented controls: a raised glass thumb, accent only on the glyph. */
+html[data-theme='liquid-glass'] :is(.theme-studio-tab.active, .theme-mode-option.active, .theme-studio-tab.active:hover, .theme-mode-option.active:hover) {
+    border-color: transparent !important;
+    background: var(--lg-clear-hover) !important;
+    color: var(--md-on-surface) !important;
+    box-shadow: var(--lg-rim), var(--lg-hairline), var(--lg-lift-sm) !important;
+}
+html.dark[data-theme='liquid-glass'] :is(.theme-studio-tab.active, .theme-mode-option.active, .theme-studio-tab.active:hover, .theme-mode-option.active:hover) {
+    background: rgb(255 255 255 / 14%) !important;
+}
+html[data-theme='liquid-glass'] :is(.theme-studio-tab.active, .theme-mode-option.active) .iconify {
+    color: var(--md-primary);
+}
+/* Switch thumbs stay white, as on iOS. */
+html.dark[data-theme='liquid-glass'] button[role='switch'] > span {
+    background: #fff !important;
+}
+html.dark[data-theme='liquid-glass'] .document-editor-toolbar .document-toolbar-button:not(:disabled, [aria-disabled='true'], [aria-pressed='true'], .active) {
+    color: rgb(255 255 255 / 72%);
+}
+/* Tables: row hairlines only, header set apart by tone. */
+html[data-theme='liquid-glass'] .or3-prose :is(table, th, td) {
+    border-inline: 0 !important;
+}
+html[data-theme='liquid-glass'] .or3-prose :is(th, td) {
+    border-top: 0 !important;
+    border-bottom: 0.5px solid color-mix(in srgb, var(--md-outline) 35%, transparent) !important;
+}
+html[data-theme='liquid-glass'] .or3-prose tr:last-child td {
+    border-bottom: 0 !important;
+}
+html[data-theme='liquid-glass'] .or3-prose thead th {
+    background: var(--lg-ink-softer);
+}
+/* Large-title placeholder at tertiary strength. */
+html[data-theme='liquid-glass'] .document-title-field textarea::placeholder {
+    color: color-mix(in srgb, var(--md-on-surface) 24%, transparent);
+}
+/* Grouped-list headings line up with the row content. */
+html[data-theme='liquid-glass'] .chat-settings-heading {
+    padding-inline: 20px;
+}
+/* Selected sidebar row: the timestamp stays secondary. */
+@layer utilities {
+    html[data-theme='liquid-glass'] #sidebar .sb-item-time-active {
+        opacity: 0.6 !important;
+    }
+}
+/* Dashboard labels in sentence case, like the rest of the app. */
+html[data-theme='liquid-glass'] #dashboard-shell .background-list-label {
+    text-transform: none;
+    letter-spacing: normal;
+    font-weight: var(--liquid-glass-weight-medium);
+}
+/* The selected background layer is a glass lens, like sidebar selection. */
+html[data-theme='liquid-glass'] #dashboard-shell .background-layer-item.active {
+    background: var(--lg-clear-hover) !important;
+    border-color: transparent !important;
+    color: var(--md-on-surface) !important;
+    box-shadow: var(--lg-rim), var(--lg-hairline) !important;
+}
+html.dark[data-theme='liquid-glass'] #dashboard-shell .background-layer-item.active {
+    background: rgb(255 255 255 / 10%) !important;
+}
+/* Custom toggles get the iOS white thumb in a visible well. */
+html.dark[data-theme='liquid-glass'] .background-toggle-thumb {
+    background: #fff !important;
+    box-shadow: 0 1px 3px rgb(0 0 0 / 35%), 0 0 0 0.5px rgb(0 0 0 / 10%);
+}
+html.dark[data-theme='liquid-glass'] .background-toggle input:not(:checked) + .background-toggle-track {
+    background: rgb(255 255 255 / 16%) !important;
+}
+/* Disabled send well. Layered: Nuxt UI's disabled opacity is a layered !important. */
+@layer utilities {
+html[data-theme='liquid-glass'] :is(.chat-input-send-btn, .document-ai-composer .send-button):is(:disabled, [aria-disabled='true']) {
+    background: var(--lg-ink-soft) !important;
+    color: color-mix(in srgb, var(--md-on-surface) 45%, transparent) !important;
+    box-shadow: none !important;
+    opacity: 1 !important;
+}
+html.dark[data-theme='liquid-glass'] :is(.chat-input-send-btn, .document-ai-composer .send-button):is(:disabled, [aria-disabled='true']) {
+    background: rgb(255 255 255 / 8%) !important;
+    color: rgb(255 255 255 / 38%) !important;
+    box-shadow: var(--lg-rim) !important;
+}
+}
+/* The first line number's glyph rose above the clipping pre. */
+html[data-theme='liquid-glass'] .or3-prose pre.shiki {
+    padding-block: 3px;
+}
+html[data-theme='liquid-glass'] .or3-prose .code-line-number {
+    line-height: inherit;
+}
+/* Popover title on the same line as its section headings. */
+html[data-theme='liquid-glass'] .chat-settings-header {
+    padding-inline-start: 18px;
+}
+/* Empty-state card copy at a readable body size. */
+html[data-theme='liquid-glass'] .chat-empty-action-description {
+    font-size: 12px;
+    line-height: 16px;
+}
+/* One caption voice across the dashboard: sentence case, no wide tracking. */
+html[data-theme='liquid-glass'] #dashboard-shell :is(.background-control-section h4, .field-label) {
+    text-transform: none;
+    letter-spacing: normal;
+    font-weight: var(--liquid-glass-weight-medium);
+}
+/* Empty states are a quiet fill, not a dashed box. */
+html[data-theme='liquid-glass'] .saved-theme-empty {
+    border: 0 !important;
+    background: var(--lg-ink-softer);
+}
+html.dark[data-theme='liquid-glass'] .saved-theme-empty {
+    box-shadow: inset 0 0.5px 0 rgb(255 255 255 / 6%);
+}
+/* The filled quote glyph is heavier than its line siblings. */
+html[data-theme='liquid-glass'] .document-editor-toolbar .document-toolbar-button[aria-label='Quote'] .iconify {
+    width: 14px;
+    height: 14px;
+}
+
+/* ── Layout alignment ── */
+@media (min-width: 768px) {
+    /* Tabs and chrome actions share the sidebar header's centreline (32px). */
+    html[data-theme='liquid-glass'] .workspace-chrome:not(.workspace-chrome--mobile) {
+        --or3-workspace-chrome-size: 54px;
+        padding-top: 14px;
+    }
+}
+/* The new-chat composer spans the same width as the cards above it. */
+html[data-theme='liquid-glass'] .chat-container--empty .liquid-glass2-chat-shell {
+    max-width: calc(780px + 2rem);
+}
+/* Sidebar trailing items (⌘K chip, + New, timestamps, chevrons) end on one line. */
+html[data-theme='liquid-glass'] #sidebar-search ~ span {
+    padding-right: 14.5px;
+}
+html[data-theme='liquid-glass'] #sidebar .sb-group-header-action {
+    padding-inline-end: 6px;
+}
+/* "Save current theme": a glass pill like the page's other actions. */
+@layer utilities {
+    html[data-theme='liquid-glass'] #dashboard-shell [aria-labelledby='saved-themes-heading'] > .flex > button {
+        border-radius: 999px !important;
+        border: 0 !important;
+        background: var(--lg-clear) !important;
+        box-shadow: var(--lg-rim), var(--lg-hairline) !important;
+    }
+    html[data-theme='liquid-glass'] #dashboard-shell [aria-labelledby='saved-themes-heading'] > .flex > button:hover {
+        background: var(--lg-clear-hover) !important;
+    }
+}
+
+/* Dashboard list rows: hover is a rounded lens inset in the card, concentric
+   with its 22px corners (6px gap, 16px radius). A press deepens the fill instead
+   of scaling, so the row's content never shifts. */
+html[data-theme='liquid-glass'] #dashboard-shell .dashboard-list {
+    padding: 6px;
+}
+html[data-theme='liquid-glass'] #dashboard-shell .dashboard-list-row {
+    padding-inline: 12px;
+    border-radius: 16px;
+    transition: background-color 0.18s ease;
+}
+html[data-theme='liquid-glass'] #dashboard-shell .dashboard-list-row:has(> .dashboard-list-icon) {
+    --dashboard-row-inset: 68px;
+}
+html[data-theme='liquid-glass'] #dashboard-shell .dashboard-list-row + .dashboard-list-row::before {
+    right: 12px;
+    transition: opacity 0.18s ease;
+}
+html[data-theme='liquid-glass'] #dashboard-shell button.dashboard-list-row:hover:not(:disabled) {
+    background: var(--lg-ink-softer);
+}
+html[data-theme='liquid-glass'] #dashboard-shell button.dashboard-list-row:active:not(:disabled) {
+    background: var(--lg-ink-soft);
+    scale: none;
+}
+/* The lens replaces the dividers on either side of it. */
+html[data-theme='liquid-glass'] #dashboard-shell button.dashboard-list-row:is(:hover, :focus-visible)::before,
+html[data-theme='liquid-glass'] #dashboard-shell button.dashboard-list-row:is(:hover, :focus-visible) + .dashboard-list-row::before {
+    opacity: 0;
+}
+html[data-theme='liquid-glass'] #dashboard-shell button.dashboard-list-row:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--md-primary) 55%, transparent);
+    outline-offset: -2px;
+}
+
+/* ── Document editor: toolbar sized to the writing column ──
+   The capsule is as wide as the 780px canvas and centred over it, also when
+   the inspector narrows the column (320px, or 300px in mid-width panes). */
+html[data-theme='liquid-glass'] .document-editor-root .document-editor-toolbar {
+    --lg-inspector: 0px;
+    --lg-toolbar-w: min(var(--editor-canvas), calc(100% - var(--lg-inspector) - 24px));
+    width: var(--lg-toolbar-w);
+    margin: 6px 0 0 calc((100% - var(--lg-inspector) - var(--lg-toolbar-w)) / 2);
+    padding-inline: 8px !important;
+}
+html[data-theme='liquid-glass'] .document-editor-root .document-editor-toolbar.editor-toolbar--with-inspector {
+    --lg-inspector: 332px; /* 320px pane + its 12px outer margin */
+}
+
+/* ── Document inspector: a floating glass pane, like the sidebar ── */
+@container (min-width: 720px) {
+    html[data-theme='liquid-glass'] .document-inspector {
+        margin: 10px 12px 12px 0;
+        /* Stretch inside the margins rather than filling 100% past them. */
+        height: auto !important;
+        align-self: stretch;
+        border: 0 !important;
+        border-radius: 24px;
+        overflow: hidden;
+        background: var(--lg-pane) !important;
+        -webkit-backdrop-filter: var(--lg-frost-pane);
+        backdrop-filter: var(--lg-frost-pane);
+    }
+}
+html[data-theme='liquid-glass'] .document-inspector > header {
+    padding: 10px 10px 2px 12px;
+}
+/* Tabs: a segmented capsule with a raised glass thumb. */
+html[data-theme='liquid-glass'] .document-inspector .inspector-tabs [role='tablist'] {
+    padding: 3px;
+    border-radius: 999px;
+    background: var(--lg-ink-softer);
+}
+html[data-theme='liquid-glass'] .document-inspector .inspector-tabs [role='tablist'] > div.absolute {
+    top: 3px !important;
+    bottom: 3px !important;
+    height: auto !important;
+    border-radius: 999px;
+    background: var(--lg-clear-hover) !important;
+    box-shadow: var(--lg-rim), var(--lg-hairline), var(--lg-lift-sm);
+}
+html.dark[data-theme='liquid-glass'] .document-inspector .inspector-tabs [role='tablist'] > div.absolute {
+    background: rgb(255 255 255 / 14%) !important;
+}
+html[data-theme='liquid-glass'] .document-inspector .inspector-tabs [role='tab'] {
+    z-index: 1;
+    border-radius: 999px;
+    padding: 5px 10px;
+}
+html[data-theme='liquid-glass'] .document-inspector .inspector-tabs [role='tab'][aria-selected='true'] {
+    color: var(--md-on-surface) !important;
+}
+html[data-theme='liquid-glass'] .document-inspector .inspector-tabs [role='tab'][aria-selected='true'] .iconify {
+    color: var(--md-primary);
+}
+/* Empty states: a quiet fill and a tinted glyph tile, not a dashed box and a solid blue chip. */
+html[data-theme='liquid-glass'] .document-inspector .empty-panel {
+    border: 0 !important;
+    border-radius: 18px;
+    background: var(--lg-ink-softer) !important;
+}
+html[data-theme='liquid-glass'] .document-inspector .empty-panel > span:first-child {
+    background: color-mix(in srgb, var(--md-primary) 12%, transparent) !important;
+    color: var(--md-primary);
+    border-radius: 12px;
+}
+/* Inside the glass toolbar, hover is a tint: white glass on white glass vanished. */
+html[data-theme='liquid-glass'] .document-editor-toolbar :is(.document-toolbar-button, .toolbar-primary-rail > button:first-child):not(:disabled, [aria-disabled='true']):hover {
+    background: var(--lg-ink-soft) !important;
+    box-shadow: none !important;
+}
+html[data-theme='liquid-glass'] .document-editor-toolbar .document-toolbar-button:not(:disabled, [aria-disabled='true']):active {
+    background: color-mix(in srgb, var(--md-on-surface) 10%, transparent) !important;
+}
+/* The active workspace tab reads as a raised chip against the light atmosphere. */
+html[data-theme='liquid-glass'] .workspace-tab-wrap.is-active .workspace-tab {
+    background: rgb(255 255 255 / 70%) !important;
+}
+/* The tab strip scrolls sideways, which cut the active tab's shadow top and
+   bottom; its edge-fade mask also made it a backdrop root, so the tab's blur had
+   nothing behind it to frost. Room inside the scroller, and no mask. */
+html[data-theme='liquid-glass'] .workspace-tab-bar {
+    /* The tab's lift reaches 12px below it. */
+    padding-block: 12px;
+    margin-block: -12px;
+    padding-inline-end: 8px;
+    margin-inline-end: -8px;
+    -webkit-mask-image: none !important;
+    mask-image: none !important;
+}
+/* The rail's first pill lost 1px to its own scroller. */
+html[data-theme='liquid-glass'] .document-editor-toolbar .toolbar-primary-rail {
+    padding-inline-start: 2px;
+}
+html[data-theme='liquid-glass'] .workspace-tab-wrap.is-active {
+    box-shadow: var(--lg-rim), 0 0 0 0.5px rgb(16 24 40 / 10%), 0 1px 3px rgb(16 24 40 / 8%),
+        0 4px 12px -4px rgb(16 24 40 / 14%);
+}
+html.dark[data-theme='liquid-glass'] .workspace-tab-wrap.is-active .workspace-tab {
+    background: rgb(255 255 255 / 14%) !important;
+}
+html.dark[data-theme='liquid-glass'] .workspace-tab-wrap.is-active {
+    box-shadow: var(--lg-rim), 0 0 0 0.5px rgb(255 255 255 / 10%), 0 4px 12px -4px rgb(0 0 0 / 50%);
+}
+html[data-theme='liquid-glass'] .workspace-tab-wrap:not(.is-active):hover .workspace-tab {
+    background: var(--lg-ink-soft) !important;
+}
+/* The inspector tab row scrolls horizontally, which clipped the capsule's
+   bottom edge and its thumb shadow; give it room inside the scroller. */
+html[data-theme='liquid-glass'] .document-inspector .inspector-tabs {
+    padding: 2px 2px 5px;
+    margin: -2px -2px -5px;
+}
+/* The tab's fill follows its pill: a 10px-radius fill showed its corners outside
+   the 999px rim, like a second shape. */
+html[data-theme='liquid-glass'] .workspace-tab-wrap .workspace-tab {
+    border-radius: 999px !important;
+}
+/* Tabs shown in another split pane but not focused: clear glass. An edge and
+   a faint fill say "on screen" without the active tab's frost and lift. */
+html[data-theme='liquid-glass'] .workspace-tab-wrap.is-visible:not(.is-active) {
+    border-radius: 999px;
+}
+html[data-theme='liquid-glass'] .workspace-tab-wrap.is-visible:not(.is-active):hover .workspace-tab {
+    background: rgb(255 255 255 / 30%) !important;
+}
+html.dark[data-theme='liquid-glass'] .workspace-tab-wrap.is-visible:not(.is-active):hover .workspace-tab {
+    background: rgb(255 255 255 / 8%) !important;
+}
+html[data-theme='liquid-glass'] .workspace-tab-wrap.is-visible:not(.is-active) .workspace-tab-title {
+    color: color-mix(in srgb, var(--md-on-surface) 78%, transparent);
+}
+
+/* ── Refraction on tabs, toolbar and thumbs (lens from behavior.ts) ── */
+html[data-theme='liquid-glass'] .workspace-tab-wrap.is-active {
+    -webkit-backdrop-filter: var(--lg-lens,) var(--lg-frost-clear);
+    backdrop-filter: var(--lg-lens,) var(--lg-frost-clear);
+}
+html[data-theme='liquid-glass'] .document-editor-root .document-editor-toolbar {
+    -webkit-backdrop-filter: var(--lg-lens,) var(--lg-frost-card);
+    backdrop-filter: var(--lg-lens,) var(--lg-frost-card);
+}
+html[data-theme='liquid-glass'] :is(.theme-studio-tab.active, .theme-mode-option.active),
+html[data-theme='liquid-glass'] .document-inspector .inspector-tabs [role='tablist'] > div.absolute {
+    -webkit-backdrop-filter: var(--lg-lens,) blur(2px) saturate(160%);
+    backdrop-filter: var(--lg-lens,) blur(2px) saturate(160%);
+}
+/* Clear glass for a split pane's visible tab: the lens bends what is behind it,
+   a lit top lip and a darker lower edge give it thickness, a small shadow seats it. */
+html[data-theme='liquid-glass'] .workspace-tab-wrap.is-visible:not(.is-active) {
+    -webkit-backdrop-filter: var(--lg-lens,) saturate(150%);
+    backdrop-filter: var(--lg-lens,) saturate(150%);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 90%), inset 0 -1px 0 rgb(16 24 40 / 6%),
+        0 0 0 1px rgb(16 24 40 / 11%) !important;
+}
+html.dark[data-theme='liquid-glass'] .workspace-tab-wrap.is-visible:not(.is-active) {
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 16%), inset 0 -1px 0 rgb(0 0 0 / 25%),
+        0 0 0 1px rgb(255 255 255 / 14%) !important;
+}
+
+/* Narrow desktop panes stack the composer's controls under the text
+   (components/ChatInput.vue); a pill radius on that taller shape made an oval
+   and pinched the placeholder into the curve. */
+@media (min-width: 768px) {
+    @container (max-width: 480px) {
+        html[data-theme='liquid-glass'] .liquid-glass2-chat-dropper.chat-input-main {
+            border-radius: 24px !important;
+        }
+        html[data-theme='liquid-glass'] .liquid-glass2-chat-dropper .chat-input-inner-container {
+            padding: 12px 12px 6px 16px !important;
+        }
+    }
+}
+/* The editor scroller clipped glyphs that overhang their box (the W of
+   "Write"); 2px of room inside it, pulled back so the text does not move. */
+html[data-theme='liquid-glass'] .liquid-glass2-chat-dropper.chat-input-main--multiline .chat-input-editor-container {
+    padding-inline-start: 2px !important;
+    margin-inline-start: -2px !important;
+}
+@media (min-width: 768px) {
+    @container (max-width: 480px) {
+        html[data-theme='liquid-glass'] .liquid-glass2-chat-dropper .chat-input-editor-container {
+            padding-inline-start: 2px !important;
+            margin-inline-start: -2px !important;
+        }
+    }
+}
+
+/* Desktop: the floated placeholder pushed the caret past its text. Lay it over
+   the line instead (phones keep the float and the drawn caret in ChatInput.vue,
+   which avoid an iOS WebKit baseline bug). */
+@media (min-width: 768px) and (pointer: fine) {
+    html[data-theme='liquid-glass'] .liquid-glass2-chat-dropper .ProseMirror p.is-editor-empty:first-child::before {
+        position: absolute;
+        margin: 0;
+    }
+}

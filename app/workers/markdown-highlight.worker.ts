@@ -12,7 +12,7 @@ context.onmessage = async (event: MessageEvent<HighlightWorkerMessage>) => {
     }
     const { id, blockId, code, language, theme } = event.data;
     const block = blocks.get(blockId) ?? {};
-    blocks.set(blockId, block);
+    if (blockId !== 0) blocks.set(blockId, block);
     try {
         const highlighter = await useShikiHighlighter();
         if (!highlighter.getLoadedLanguages().includes(language)) {
@@ -20,7 +20,7 @@ context.onmessage = async (event: MessageEvent<HighlightWorkerMessage>) => {
         }
         // A release can arrive while a lazy grammar is loading. Complete the
         // protocol reply without restoring state owned by an unmounted block.
-        if (blocks.get(blockId) !== block) {
+        if (blockId !== 0 && blocks.get(blockId) !== block) {
             context.postMessage({ id, failed: true } satisfies HighlightResponse);
             return;
         }

@@ -125,11 +125,20 @@ past filtered changes, and requires durable unavailable handling for records bey
 single-record ceiling when the matched recovery contract is enabled. Existing clients continue to follow the same cursors and tokens.
 The client stages each validated page in a local IndexedDB table, then installs
 the completed chain and cursor in one transaction before replaying strictly
-after the watermark. Interrupted staging leaves materialized data untouched;
-ordinary restarted attempts discard incomplete staging rows; a storage pause
-retains the current attempt for explicit retry. Pending local operations
-are read and merged in the install transaction, including writes made while
-pages were fetched. Cross-provider coverage verifies deterministic rows,
+after the watermark. In a supported authenticated workspace, each validated
+page and its resume point commit together. Going offline or reopening the
+browser can resume the same provider snapshot rather than redownloading
+committed pages. The client rechecks the current scope, access and history;
+an expired or missing snapshot can restart the download without discarding
+pending edits. Interrupted staging never changes the live records. The chat or
+document link stays in place while the initial snapshot is downloading and
+until replay of later changes finishes. Items already on the device open
+without waiting. A sync gateway that opts in to the read-through document
+preview can return a bounded plain-text excerpt for the linked document while
+its canonical copy is unavailable. This read-only display is neither staged
+nor saved to IndexedDB. Editing still waits for the normal install and replay.
+Providers without this capability keep the usual wait screen. Pending local operations are read and
+merged in the install transaction, including writes made while pages were fetched. Cross-provider coverage verifies deterministic rows,
 tombstones, intervening writes, duplicate boundaries, and fresh-device recovery
 after the original log entries have been pruned. Change-log and tombstone
 retention is enabled for adapters that declare the `snapshot-v1` retention
@@ -423,6 +432,8 @@ and replay strictly after its watermark.
 
 ### Outbox scheduling and retry fairness
 
+The outbox checks for due work once a second. With a gateway provider, a local write that commits while the outbox is idle moves that check forward: the first edit after a pause is sent about 40 ms after it commits, together with any other writes committed in that window. An early check never starts less than one second after the previous push started, so steady small writes keep the normal pace and stay within the `sync:push` rate limit. Offline periods, rate-limit deferrals and retry delays are unaffected, and the one-second check still finds writes made by other tabs and expired claims.
+
 Each outbox row carries a local-only `readyAt` projection (`nextAttemptAt ?? 0`; `0` means immediately eligible). `OutboxManager.flush()` captures one `now`, then reads each of `pending` and `retry_wait` through `[status+readyAt+createdAt+id]` with `readyAt <= now` (inclusive) already ordered by `(readyAt, createdAt, id)` before limiting. Each stream is bounded by `maxBatchSize * 10`; the two streams share that combined scan limit fairly.
 
 Selection interleaves the streams starting with the manager's turn (initially `retry_wait`), coalesces only the selected eligible set with the existing `compareSyncRevision` winner rule (deleting only selected losers; deferred and unselected rows stay intact), then re-interleaves the winners by original status before the existing count/byte packer. Restoring fair order after coalescing matters because the coalescer sorts by creation time. The turn flips to the opposite of the last packed operation's original status only when a batch actually starts a push, so empty or gated flushes preserve it and single-operation or byte-limited requests do not reserve unused slots. A lone ready group fills the full request capacity; deferred-only or terminal-only queues make no push request.
@@ -523,6 +534,10 @@ discard confirmation and any in-progress result.
   locally stored originals (`exportWorkspace({ localOnly: true })`) without
   waiting for the queue to drain. It does not include files kept only in the
   cloud.
+
+If a Cloud backup restore stops after creating a destination, check the
+workspace list for the restored name or a copy marked **incomplete** before
+trying again. Keep the original backup until you verify the restored data.
 
 The view uses these exports from `~/core/sync/outbox-manager`, which also back
 `OutboxManager.getFailedOps()`, `retryFailed()` and `discardFailed()`:

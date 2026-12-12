@@ -676,6 +676,12 @@
           "maximum": 9007199254740991,
           "description": "Maximum concurrent background jobs across the instance. Environment override: OR3_BACKGROUND_MAX_JOBS"
         },
+        "maxConcurrentJobsPerWorkspace": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "description": "Maximum concurrent background jobs for one workspace. Environment override: OR3_BACKGROUND_MAX_JOBS_PER_WORKSPACE"
+        },
         "maxConcurrentJobsPerUser": {
           "type": "integer",
           "minimum": 1,

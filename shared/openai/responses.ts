@@ -85,7 +85,7 @@ export function encodeOpenAiResponseRequest(body: Record<string, unknown>): Reco
 }
 
 /** Convert Responses SSE to OR3 events, distinguishing incomplete responses from interrupted transport. */
-export async function* decodeOpenAiResponseStream(stream: ReadableStream<Uint8Array>): AsyncGenerator<AiEvent> {
+export async function* decodeOpenAiResponseStream(stream: ReadableStream<Uint8Array>, onToolArgumentProgress?: () => void): AsyncGenerator<AiEvent> {
     const reader = stream.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
@@ -117,6 +117,8 @@ export async function* decodeOpenAiResponseStream(stream: ReadableStream<Uint8Ar
                 try { parsed = JSON.parse(data) as unknown; } catch { throw new OpenRouterProtocolError('Malformed OpenAI response event'); }
                 if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new OpenRouterProtocolError('Invalid OpenAI response event');
                 const event = parsed as ResponsesStreamEvent;
+                if (event.type === 'response.function_call_arguments.delta' && typeof event.delta === 'string' && event.delta.length)
+                    onToolArgumentProgress?.();
                 if (event.type === 'response.output_text.delta' && typeof event.delta === 'string') yield { type: 'text', text: event.delta };
                 if (event.type === 'response.refusal.delta' && typeof event.delta === 'string') {
                     refused = true;

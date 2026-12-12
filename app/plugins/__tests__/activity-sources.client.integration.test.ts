@@ -1,6 +1,6 @@
 import Dexie from 'dexie';
 import { afterEach, expect, it, vi } from 'vitest';
-import { nextTick, ref } from 'vue';
+import { computed, nextTick, ref } from 'vue';
 import { evictWorkspaceDb, setActiveWorkspaceDb } from '~/db/client';
 import { getActivityRegistry } from '~/core/activity/registry';
 import activityPlugin from '../activity-sources.client';
@@ -9,7 +9,7 @@ const session = ref<{ user: { id: string }; workspace: { id: string } } | null>(
 const track = vi.fn<(job: { jobId: string }) => void>();
 vi.mock('~/composables/auth/useSessionContext', () => ({
     getCachedSessionContext: () => session.value,
-    useSessionContext: () => ({ data: ref({ session: session.value }) }),
+    useSessionContext: () => ({ data: computed(() => ({ session: session.value })) }),
 }));
 vi.mock('~/utils/chat/openrouterStream', () => ({ abortBackgroundJob: vi.fn() }));
 vi.mock('~/utils/chat/useAi-internal/backgroundJobs', () => ({
@@ -49,5 +49,44 @@ it.each([false, true])('keeps history available and restores detached jobs only 
         setActiveWorkspaceDb(null);
         evictWorkspaceDb(workspace);
         await Dexie.delete(db.name);
+    }
+});
+
+it.each(['switch', 'failure'])('registers Activity after an initial scan interrupted by %s', async reason => {
+    const first = crypto.randomUUID(), second = crypto.randomUUID();
+    const db = setActiveWorkspaceDb(first);
+    session.value = { user: { id: 'owner' }, workspace: { id: first } };
+    vi.stubGlobal('useRuntimeConfig', () => ({ public: { ssrAuthEnabled: true } }));
+    const nextDb = setActiveWorkspaceDb(second);
+    await nextDb.messages.put({
+        id: 'new-message', thread_id: 'thread', index: 1, role: 'assistant', pending: true,
+        data: { background_job_id: 'new-job', background_job_status: 'streaming' },
+        created_at: 1, updated_at: 2, clock: 1, deleted: false,
+    });
+    setActiveWorkspaceDb(first);
+    const scan = vi.spyOn(db.Collection.prototype, 'toArray').mockImplementationOnce(() => {
+        if (reason === 'failure') return Dexie.Promise.reject(new Error('interrupted read'));
+        setActiveWorkspaceDb(second);
+        session.value = { user: { id: 'owner' }, workspace: { id: second } };
+        return Dexie.Promise.resolve([]);
+    });
+    let unmount: (() => void) | undefined;
+    try {
+        activityPlugin({ vueApp: { onUnmount(fn: () => void) { unmount = fn; } } } as never);
+        await vi.waitFor(() => expect(scan).toHaveBeenCalled());
+        if (reason === 'failure') {
+            setActiveWorkspaceDb(second);
+            session.value = { user: { id: 'owner' }, workspace: { id: second } };
+        }
+        await vi.waitFor(() => expect(track).toHaveBeenCalledWith(expect.objectContaining({ jobId: 'new-job' })));
+        expect((await getActivityRegistry().listRuns()).runs.map(run => run.id)).toContain('new-job');
+    } finally {
+        scan.mockRestore();
+        unmount?.();
+        setActiveWorkspaceDb(null);
+        for (const [id, database] of [[first, db], [second, nextDb]] as const) {
+            evictWorkspaceDb(id);
+            await Dexie.delete(database.name);
+        }
     }
 });

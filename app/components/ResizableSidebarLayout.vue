@@ -26,12 +26,18 @@
                 // The uncontrolled SSR/client state starts closed, so keeping the
                 // mobile drawer off-canvas is deterministic before hydration too.
                 !open
-                    ? side === 'right'
-                        ? 'max-md:translate-x-full'
-                        : 'max-md:-translate-x-full'
+                    ? [
+                          side === 'right'
+                              ? 'max-md:translate-x-full'
+                              : 'max-md:-translate-x-full',
+                          hydrated && !mobileDrawerTransitioning
+                              ? 'max-md:invisible max-md:pointer-events-none'
+                              : '',
+                      ]
                     : // Only cast a shadow while visible so the closed
                       // off-canvas drawer doesn't tint the screen edge.
                       'max-md:shadow-xl',
+                mobileDrawerTransitioning ? 'max-md:will-change-transform' : '',
                 // Pointer updates are already coalesced to frames. A width
                 // transition here would continually trail the user's hand.
                 isDragging || isResizeSettling
@@ -42,6 +48,7 @@
             ]"
             :style="sidebarStyle"
             @keydown="onSidebarKeydown"
+            @transitionend.self="onSidebarTransitionEnd"
         >
             <div
                 id="sidebar-container-outer"
@@ -178,6 +185,24 @@ import ResizeHandle from './sidebar/ResizeHandle.vue';
 import { useIcon } from '~/composables/useIcon';
 
 type Side = 'left' | 'right';
+
+// Mark <html> as hosting the app shell on SSR and client so CSS zoom applies
+// via `html[data-or3-shell]` without root-level `html:has(#page-container)`.
+if (typeof useHead === 'function') {
+    useHead({
+        htmlAttrs: {
+            'data-or3-shell': '',
+        },
+    });
+}
+onMounted(() => {
+    document.documentElement.setAttribute('data-or3-shell', '');
+});
+onBeforeUnmount(() => {
+    if (import.meta.client && !document.getElementById('page-container')) {
+        document.documentElement.removeAttribute('data-or3-shell');
+    }
+});
 
 // Only the software keyboard should replace the shell's normal dvh frame.
 const visualViewportStyle = ref<CSSProperties>({});
@@ -406,7 +431,17 @@ if (import.meta.server && props.storageKey === 'sidebar:width') {
 }
 
 const mobileDrawerOpen = computed(() => hydrated.value && !isDesktop.value && open.value);
+const mobileDrawerTransitioning = ref(false);
+let mobileDrawerTransitionTimer: ReturnType<typeof setTimeout> | undefined;
+let drawerFocusMoveFrame: number | undefined;
 let drawerTrigger: HTMLElement | null = null;
+
+function onSidebarTransitionEnd(event: TransitionEvent): void {
+    if (event.propertyName === 'translate' || event.propertyName === 'transform') {
+        clearTimeout(mobileDrawerTransitionTimer);
+        mobileDrawerTransitioning.value = false;
+    }
+}
 
 // Drawer focus moves keep keyboard users oriented. After a tap, Safari would
 // otherwise draw a focus ring on the control that receives scripted focus.
@@ -417,13 +452,30 @@ function moveDrawerFocus(element: HTMLElement | null | undefined): void {
     element?.focus({ preventScroll: true, focusVisible: !pointerInput } as FocusOptions);
 }
 
+const DRAWER_FOCUSABLE_SELECTOR = 'a[href], button, input, textarea, select, [tabindex]';
+
+function isDrawerFocusable(element: HTMLElement): boolean {
+    return (
+        element.tabIndex >= 0 &&
+        !element.matches(':disabled') &&
+        !element.closest('[inert]') &&
+        element.getClientRects().length > 0
+    );
+}
+
+function findFirstDrawerFocusable(): HTMLElement | null {
+    const root = sidebarElement.value;
+    if (!root) return null;
+    for (const element of root.querySelectorAll<HTMLElement>(DRAWER_FOCUSABLE_SELECTOR)) {
+        if (isDrawerFocusable(element)) return element;
+    }
+    return null;
+}
+
 function drawerFocusableElements(): HTMLElement[] {
     return Array.from(sidebarElement.value?.querySelectorAll<HTMLElement>(
-        'a[href], button, input, textarea, select, [tabindex]'
-    ) ?? []).filter((element) =>
-        element.tabIndex >= 0 && !element.matches(':disabled') &&
-        element.getClientRects().length > 0 && !element.closest('[inert]')
-    );
+        DRAWER_FOCUSABLE_SELECTOR
+    ) ?? []).filter(isDrawerFocusable);
 }
 
 let drawerFocusFrame: number | undefined;
@@ -446,6 +498,8 @@ function revealDrawerFocusAfterLayout(): void {
 useResizeObserver(sidebarElement, revealDrawerFocusAfterLayout);
 onBeforeUnmount(() => {
     if (drawerFocusFrame !== undefined) cancelAnimationFrame(drawerFocusFrame);
+    if (drawerFocusMoveFrame !== undefined) cancelAnimationFrame(drawerFocusMoveFrame);
+    clearTimeout(mobileDrawerTransitionTimer);
 });
 
 function onSidebarKeydown(event: KeyboardEvent): void {
@@ -471,6 +525,18 @@ function onSidebarKeydown(event: KeyboardEvent): void {
 }
 
 watch(mobileDrawerOpen, async (isOpen) => {
+    clearTimeout(mobileDrawerTransitionTimer);
+    if (drawerFocusMoveFrame !== undefined) {
+        cancelAnimationFrame(drawerFocusMoveFrame);
+        drawerFocusMoveFrame = undefined;
+    }
+    const duration = initialized.value ? disclosureMotionDuration() : 0;
+    mobileDrawerTransitioning.value = duration > 0;
+    if (duration > 0) {
+        mobileDrawerTransitionTimer = setTimeout(() => {
+            mobileDrawerTransitioning.value = false;
+        }, duration + 60);
+    }
     if (isOpen) {
         // Safari does not focus a button on pointer activation. Prefer the
         // navigation trigger so dismissal still returns to a usable control.
@@ -479,14 +545,20 @@ watch(mobileDrawerOpen, async (isOpen) => {
         ) ?? document.activeElement as HTMLElement | null;
     }
     await nextTick();
-    if (isOpen && mobileDrawerOpen.value) {
-        moveDrawerFocus(drawerFocusableElements()[0]);
-    } else if (!isOpen && !mobileDrawerOpen.value) {
-        if (drawerTrigger?.isConnected && drawerTrigger.getClientRects().length) {
-            moveDrawerFocus(drawerTrigger);
+    if (isOpen !== mobileDrawerOpen.value) return;
+    // Move focus after the drawer and main content have updated their inert
+    // state. Keep the visibility reads out of the open and close updates.
+    drawerFocusMoveFrame = requestAnimationFrame(() => {
+        drawerFocusMoveFrame = undefined;
+        if (isOpen) {
+            moveDrawerFocus(findFirstDrawerFocusable());
+        } else {
+            if (drawerTrigger?.isConnected && drawerTrigger.getClientRects().length) {
+                moveDrawerFocus(drawerTrigger);
+            }
+            drawerTrigger = null;
         }
-        drawerTrigger = null;
-    }
+    });
 });
 
 watch(isDesktop, async (desktop, wasDesktop) => {
@@ -758,6 +830,16 @@ const toggleAria = computed(() =>
     max-width: calc(100dvw / var(--app-ui-zoom, 1));
 }
 
+@media (width < 768px) {
+    #sidebar {
+        contain: layout style;
+    }
+
+    #sidebar :deep(:is(button, a[href], input, textarea, select, [role='button'])) {
+        touch-action: manipulation;
+    }
+}
+
 @media (min-width: 768px) {
     .resizable-sidebar {
         width: var(--sidebar-width);
@@ -853,7 +935,7 @@ const toggleAria = computed(() =>
     --content-overlay-opacity: 0.125; /* legacy component var (fallback) */
     background-size: var(--content-overlay-size);
     opacity: var(--app-content-bg-2-opacity, var(--content-overlay-opacity));
-    z-index: 0.5;
+    z-index: 0;
     background-color: var(--app-content-bg-2-color, transparent);
 }
 

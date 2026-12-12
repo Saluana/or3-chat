@@ -30,6 +30,7 @@ export type WorkspaceTabStatus =
     | 'loading'
     | 'streaming'
     | 'saving'
+    | 'unread'
     | 'attention'
     | 'error';
 

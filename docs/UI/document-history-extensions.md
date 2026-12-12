@@ -12,8 +12,10 @@ private host imports.
 | Document row | [useDocumentHistoryActions](../../app/composables/documents/useDocumentHistoryActions.ts) | `{ document: Post }` |
 | Thread row | [useThreadHistoryActions](../../app/composables/threads/useThreadHistoryActions.ts) | `{ document: Thread }` |
 
-Both use
-[createHistoryActionRegistry](../../app/composables/history/createHistoryActionRegistry.ts).
+Both use [createSelectedRegistry](../../app/utils/plugins/selected-registry.ts)
+to apply plugin selection and access rules. Register through the surface-specific
+functions above. The old `createHistoryActionRegistry` remains available for
+source compatibility.
 The thread payload's property is also named `document`; this is the current
 contract, confirmed by
 [SidebarUnifiedItem](../../app/components/sidebar/SidebarUnifiedItem.vue).

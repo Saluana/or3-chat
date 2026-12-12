@@ -665,7 +665,7 @@ html {
 
 .animate-sidebar-item-enter {
 	animation: sidebar-item-enter var(--app-motion-duration-medium, 200ms)
-		var(--app-motion-easing-standard, ease-out) both;
+		var(--app-motion-easing-entrance, var(--app-motion-easing-standard, ease-out)) both;
 }
 
 /* Virtual rows mount again as the window moves. They must already be visible
@@ -677,12 +677,12 @@ html {
 /* Explicit expansion can animate virtual rows. Overscan mounts stay quiet. */
 .or3-list-enter {
 	animation: sidebar-item-enter var(--app-motion-duration-medium, 200ms)
-		var(--app-motion-easing-standard, var(--ease-out)) both;
+		var(--app-motion-easing-entrance, var(--app-motion-easing-standard, var(--ease-out))) both;
 }
 
 .or3-list-leave {
 	animation: or3-row-away var(--app-motion-duration-medium, 200ms)
-		var(--app-motion-easing-standard, var(--ease-out)) both;
+		var(--app-motion-easing-exit, var(--app-motion-easing-standard, var(--ease-out))) both;
 	pointer-events: none;
 }
 
@@ -970,35 +970,35 @@ html[data-motion-resolved='reduced'] .or3-details::details-content {
    Each utility keeps its previous duration if a third-party theme omits the
    optional motion contract. Responsive/variant utilities are intentionally
    excluded because their media condition remains their own responsibility. */
-html [class~='duration-75'] {
+html .duration-75 {
 	transition-duration: var(--app-motion-duration-fast, 75ms);
 }
 
-html [class~='duration-100'] {
+html .duration-100 {
 	transition-duration: var(--app-motion-duration-fast, 100ms);
 }
 
-html [class~='duration-150'] {
+html .duration-150 {
 	transition-duration: var(--app-motion-duration-fast, 150ms);
 }
 
-html [class~='duration-200'] {
+html .duration-200 {
 	transition-duration: var(--app-motion-duration-medium, 200ms);
 }
 
-html [class~='duration-300'] {
+html .duration-300 {
 	transition-duration: var(--app-motion-duration-medium, 300ms);
 }
 
-html [class~='duration-500'] {
+html .duration-500 {
 	transition-duration: var(--app-motion-duration-slow, 500ms);
 }
 
-html [class~='duration-700'] {
+html .duration-700 {
 	transition-duration: var(--app-motion-duration-slow, 700ms);
 }
 
-html [class~='duration-1000'] {
+html .duration-1000 {
 	transition-duration: var(--app-motion-duration-slow, 1000ms);
 }
 
@@ -1084,20 +1084,38 @@ html {
 	--app-ui-zoom: 1;
 }
 
-html:has(#page-container) {
+html[data-or3-shell] {
 	--app-ui-zoom: var(--app-ui-scale, 1);
 }
 
-html:has(#page-container) body {
+html[data-or3-shell] body {
 	zoom: var(--app-ui-zoom);
+}
+
+/* Isolate layout and style recalculations to self-contained shell regions so
+   streaming, typing, and scrolling never reflow unrelated parts of the page. */
+#main-content {
+	contain: layout style;
+}
+
+#main-content-container {
+	contain: layout style paint;
+}
+
+.chat-container-root {
+	contain: layout style;
+}
+
+.chat-message-container,
+.chat-message-row {
+	contain: layout style;
 }
 
 #page-container {
 	height: calc(100dvh / var(--app-ui-zoom));
 }
 
-.or3-prose,
-.cm-text-user {
+html[data-or3-shell] :is(.or3-prose, .cm-text-user) {
 	zoom: calc(1 / var(--app-ui-zoom));
 }
 
@@ -1201,7 +1219,7 @@ html:has(#page-container) body {
     min-width: 17px;
     height: 17px;
     padding-inline: 5px;
-    border-radius: 999px;
+    border-radius: var(--app-radius-pill, 999px);
     background: var(--md-primary);
     color: var(--md-on-primary);
     font-size: 10.5px;

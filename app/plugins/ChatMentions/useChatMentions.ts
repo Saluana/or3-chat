@@ -81,6 +81,11 @@ export function resetIndex() {
     for (const listener of invalidationListeners) listener();
 }
 
+if (typeof window !== 'undefined') {
+    window.addEventListener('or3:invalidate-mention-index', resetIndex);
+    import.meta.hot?.dispose(() => window.removeEventListener('or3:invalidate-mention-index', resetIndex));
+}
+
 /** Share initial work; reset cancels publication by any superseded build. */
 export function initMentionsIndex(): Promise<void> {
     if (workspaceGeneration !== getWorkspaceGeneration()) {

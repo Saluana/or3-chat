@@ -26,6 +26,17 @@ export const GENERATED_THEME_METADATA: readonly GeneratedThemeMetadata[] = [
         "hasCssSelectorStyles": true
     },
     {
+        "name": "carbon",
+        "dirName": "carbon",
+        "displayName": "Carbon",
+        "description": "IBM Carbon Design System: Plex type, 2x grid, flat layers and productive motion",
+        "isDefault": false,
+        "stylesheets": [
+            "~/theme/carbon/styles.css"
+        ],
+        "hasCssSelectorStyles": true
+    },
+    {
         "name": "cyberpunk",
         "dirName": "cyberpunk",
         "displayName": "Cyberpunk",
@@ -33,6 +44,28 @@ export const GENERATED_THEME_METADATA: readonly GeneratedThemeMetadata[] = [
         "isDefault": false,
         "stylesheets": [
             "./styles.css"
+        ],
+        "hasCssSelectorStyles": true
+    },
+    {
+        "name": "liquid-glass",
+        "dirName": "liquid-glass",
+        "displayName": "Liquid Glass",
+        "description": "Frosted, light-bending glass over a soft blue atmosphere",
+        "isDefault": false,
+        "stylesheets": [
+            "~/theme/liquid-glass/styles.css"
+        ],
+        "hasCssSelectorStyles": true
+    },
+    {
+        "name": "material",
+        "dirName": "material",
+        "displayName": "Material",
+        "description": "Google Material Design 3: dynamic color roles, Roboto type scale, tonal surfaces, state layers and Material Symbols",
+        "isDefault": false,
+        "stylesheets": [
+            "~/theme/material/styles.css"
         ],
         "hasCssSelectorStyles": true
     },

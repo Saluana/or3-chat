@@ -27,6 +27,7 @@ export type ORStreamEvent = AiEvent;
 export type StreamedFieldMode = 'delta' | 'cumulative-snapshot';
 
 export interface ParseOpenRouterSSEOptions {
+    onToolArgumentProgress?: () => void;
     streamedFieldMode?: StreamedFieldMode;
 }
 
@@ -310,7 +311,9 @@ export async function* parseOpenRouterSSE(
                             });
                             accumulated.argumentsExceeded = true;
                         } else {
-                            accumulated.function.arguments = mergeStreamedField(accumulated.function.arguments, args, streamedFieldMode);
+                            const previous = accumulated.function.arguments;
+                            accumulated.function.arguments = mergeStreamedField(previous, args, streamedFieldMode);
+                            if (accumulated.function.arguments.length > previous.length) options.onToolArgumentProgress?.();
                         }
                     }
                 }

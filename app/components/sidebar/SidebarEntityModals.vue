@@ -1,5 +1,6 @@
 <template>
     <SidebarRenameEntityModal
+        v-if="renameModalMounted"
         :modal-props="renameModalProps"
         :open="showRenameModal"
         :title="isRenamingDoc ? 'Rename document' : 'Rename chat'"
@@ -11,111 +12,40 @@
         @submit="emit('saveRename')"
     />
 
-    <SidebarRenameProjectModal
+    <SidebarRenameEntityModal
+        v-if="renameProjectModalMounted"
         :modal-props="renameProjectModalProps"
         :open="showRenameProjectModal"
         :value="renameProjectName"
-        :icon-folder="iconFolder"
+        title="Rename project"
+        placeholder="Project name"
+        :icon="iconFolder"
         @update:open="emit('update:showRenameProjectModal', $event)"
         @update:value="emit('update:renameProjectName', $event)"
         @submit="emit('saveRenameProject')"
     />
 
     <AppModal
-        v-bind="deleteThreadModalProps"
-        :open="showDeleteModal"
-        title="Delete chat"
-        @update:open="emit('update:showDeleteModal', $event)"
+        v-if="deleteModalMounted"
+        v-bind="deleteDialog?.modalProps"
+        :open="deleteTarget !== null"
+        :title="deleteDialog?.title ?? ''"
+        @update:open="!$event && emit('cancelDelete')"
     >
-        <template #default>
-            <p class="text-sm opacity-70">
-                <template v-if="threadHasDescendants">
-                    {{ targetLabel('This chat') }} has branches. It will be removed from your chats, and its branches keep their link to the original conversation.
-                </template>
-                <template v-else>
-                    {{ targetLabel('This chat') }} and its messages will be permanently deleted.
-                </template>
-            </p>
-        </template>
+        <p class="text-sm opacity-70">{{ deleteDialog?.message }}</p>
         <template #footer>
-            <UButton
-                variant="ghost"
-                size="modal"
-                @click="emit('update:showDeleteModal', false)"
-            >
-                Cancel
-            </UButton>
-            <UButton v-if="threadHasDescendants" color="error" size="modal" @click="emit('softDeleteThread')">
-                Delete
-            </UButton>
-            <UButton v-else color="error" size="modal" @click="emit('deleteThread')">
-                Delete
-            </UButton>
-        </template>
-    </AppModal>
-
-    <AppModal
-        v-bind="deleteDocumentModalProps"
-        :open="showDeleteDocumentModal"
-        title="Delete document"
-        @update:open="emit('update:showDeleteDocumentModal', $event)"
-    >
-        <template #default>
-            <p class="text-sm opacity-70">
-                <template v-if="documentTrashEnabled">
-                    {{ targetLabel('This document') }} will move to Files Trash, where you can restore it. Its history and shared files are kept.
-                </template>
-                <template v-else>
-                    {{ targetLabel('This document') }} will be permanently deleted.
-                </template>
-            </p>
-        </template>
-        <template #footer>
-            <UButton
-                variant="ghost"
-                size="modal"
-                @click="emit('update:showDeleteDocumentModal', false)"
-            >
-                Cancel
-            </UButton>
-            <UButton color="error" size="modal" @click="emit('deleteDocument')">
-                Delete
-            </UButton>
-        </template>
-    </AppModal>
-
-    <AppModal
-        v-bind="deleteProjectModalProps"
-        :open="showDeleteProjectModal"
-        title="Delete project"
-        @update:open="emit('update:showDeleteProjectModal', $event)"
-    >
-        <template #default>
-            <p class="text-sm opacity-70">
-                {{ targetLabel('This project') }} cannot be restored from Trash. Its settings,
-                brief, memory, and knowledge links are removed; chats are detached,
-                and documents and files remain.
-            </p>
-        </template>
-        <template #footer>
-            <UButton
-                variant="ghost"
-                size="modal"
-                @click="emit('update:showDeleteProjectModal', false)"
-            >
-                Cancel
-            </UButton>
-            <UButton color="error" size="modal" @click="emit('deleteProject')">
-                Delete
-            </UButton>
+            <UButton variant="ghost" size="modal" @click="emit('cancelDelete')">Cancel</UButton>
+            <UButton color="error" size="modal" @click="emit('confirmDelete')">Delete</UButton>
         </template>
     </AppModal>
 </template>
 
 <script setup lang="ts">
+import { computed, ref, watch } from 'vue';
+import type { SidebarDeleteTarget } from '~/core/sidebar/sidebar-types';
+import { createSidebarModalProps } from './modalProps';
 import AppModal from '~/components/ui/AppModal.vue';
 import SidebarRenameEntityModal from './SidebarRenameEntityModal.vue';
-import SidebarRenameProjectModal from './SidebarRenameProjectModal.vue';
 
 const props = defineProps<{
     renameModalProps: Record<string, unknown>;
@@ -129,25 +59,53 @@ const props = defineProps<{
     renameProjectName: string;
     iconFolder: string;
 
-    deleteThreadModalProps: Record<string, unknown>;
-    showDeleteModal: boolean;
-    threadHasDescendants?: boolean;
-
-    deleteDocumentModalProps: Record<string, unknown>;
-    showDeleteDocumentModal: boolean;
-    documentTrashEnabled?: boolean;
-
-    deleteProjectModalProps: Record<string, unknown>;
-    showDeleteProjectModal: boolean;
-
-    deleteTargetTitle?: string;
+    deleteTarget: SidebarDeleteTarget | null;
+    documentTrashEnabled: boolean;
 }>();
 
-/** Quote the item's name when known, e.g. “Weekly notes”; otherwise use the fallback. */
-function targetLabel(fallback: string): string {
-    const title = props.deleteTargetTitle?.trim();
-    return title ? `“${title}”` : fallback;
+const renameModalMounted = ref(props.showRenameModal);
+const renameProjectModalMounted = ref(props.showRenameProjectModal);
+const deleteModalMounted = ref(props.deleteTarget !== null);
+watch(() => props.showRenameModal, (open) => { if (open) renameModalMounted.value = true; });
+watch(() => props.showRenameProjectModal, (open) => { if (open) renameProjectModalMounted.value = true; });
+watch(() => props.deleteTarget, (target) => { if (target !== null) deleteModalMounted.value = true; });
+
+const base = { ui: { footer: 'justify-end' }, class: 'border-[var(--md-border-width)]' };
+const deleteModalProps = {
+    chat: createSidebarModalProps('sidebar.delete-thread', base),
+    document: createSidebarModalProps('sidebar.delete-document', base),
+    project: createSidebarModalProps('sidebar.delete-project', base),
+};
+
+interface DeleteDialog {
+    title: string;
+    message: string;
+    modalProps: Record<string, unknown>;
 }
+
+// Retain the dialog content during its close transition.
+const deleteDialog = computed<DeleteDialog | undefined>(previous => {
+    const target = props.deleteTarget;
+    if (!target) return previous;
+    const label = target.title.trim() ? `“${target.title.trim()}”` : `This ${target.kind}`;
+    let message: string;
+    switch (target.kind) {
+        case 'chat':
+            message = target.hasDescendants
+                ? `${label} has branches. It will be removed from your chats, and its branches keep their link to the original conversation.`
+                : `${label} and its messages will be permanently deleted.`;
+            break;
+        case 'document':
+            message = props.documentTrashEnabled
+                ? `${label} will move to Files Trash, where you can restore it. Its history and shared files are kept.`
+                : `${label} will be permanently deleted.`;
+            break;
+        case 'project':
+            message = `${label} cannot be restored from Trash. Its settings, brief, memory, and knowledge links are removed; chats are detached, and documents and files remain.`;
+            break;
+    }
+    return { title: `Delete ${target.kind}`, message, modalProps: deleteModalProps[target.kind].value };
+});
 
 const emit = defineEmits<{
     (e: 'update:showRenameModal', value: boolean): void;
@@ -158,14 +116,7 @@ const emit = defineEmits<{
     (e: 'update:renameProjectName', value: string): void;
     (e: 'saveRenameProject'): void;
 
-    (e: 'update:showDeleteModal', value: boolean): void;
-    (e: 'deleteThread'): void;
-    (e: 'softDeleteThread'): void;
-
-    (e: 'update:showDeleteDocumentModal', value: boolean): void;
-    (e: 'deleteDocument'): void;
-
-    (e: 'update:showDeleteProjectModal', value: boolean): void;
-    (e: 'deleteProject'): void;
+    (e: 'confirmDelete'): void;
+    (e: 'cancelDelete'): void;
 }>();
 </script>

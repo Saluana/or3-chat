@@ -4,7 +4,7 @@ import { computed, defineAsyncComponent, nextTick, onScopeDispose, ref, watch } 
 import TemplateEditableText from './TemplateEditableText.vue';
 import TemplateParagraph from './TemplateParagraph.vue';
 import { contrastingTextColor } from '~/utils/theme-colors';
-import blankTheme from '~/theme/blank/theme';
+import { NEUTRAL_THEME } from '~/theme/_shared/neutral-theme';
 import { COLOR_TOKEN_REGISTRY } from '~/theme/_shared/design-token-registry';
 import TemplateIcon from './TemplateIcon.vue';
 import TemplatePluginNeeds from './TemplatePluginNeeds.vue';
@@ -90,7 +90,7 @@ function surfaceStyle(color?: string) {
     };
 }
 function modePalette(mode: 'light' | 'dark') {
-    const colors = { ...blankTheme.colors, ...(mode === 'dark' ? blankTheme.colors.dark : {}) };
+    const colors = { ...NEUTRAL_THEME.colors, ...(mode === 'dark' ? NEUTRAL_THEME.colors.dark : {}) };
     return Object.fromEntries(Object.entries(COLOR_TOKEN_REGISTRY).map(([key, token]) => [
         token, colors[key as keyof typeof colors],
     ]).filter(([, color]) => typeof color === 'string')) as Record<string, string>;

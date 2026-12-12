@@ -301,6 +301,35 @@ describe('open workspace views receiving synced rows', () => {
         expect(pane.panes.value[0]!.messages[0]!.content).toBe('Other workspace');
     }, 12000);
 
+    it.each([false, true])('preserves history on initial observation failure (fallback fails: %s)', async (fallbackFails) => {
+        const id = `observer-initial-${crypto.randomUUID()}`;
+        workspaces.push(id);
+        const db = setActiveWorkspaceDb(id);
+        const row = { role: 'assistant', index: 0, created_at: 1, updated_at: 1, clock: 1, deleted: false };
+        await db.messages.bulkPut([
+            { ...row, id: 'original', thread_id: 'original', data: { content: 'Original history' } },
+            { ...row, id: 'requested', thread_id: 'requested', data: { content: 'Requested history' } },
+        ]);
+        scope = effectScope();
+        const pane = scope.run(() => useMultiPane())!;
+        await pane.setPaneThread(0, 'original');
+
+        const collection = db.messages.toCollection();
+        const prototype: typeof collection = Object.getPrototypeOf(collection);
+        const reads = vi.spyOn(prototype, 'toArray').mockRejectedValueOnce(new Error('Observation failed'));
+        if (fallbackFails) reads.mockRejectedValueOnce(new Error('Fallback read failed'));
+
+        const selection = pane.setPaneThread(0, 'requested');
+        if (fallbackFails) {
+            await expect(selection).rejects.toThrow('Fallback read failed');
+            expect(pane.panes.value[0]?.threadId).toBe('original');
+            expect(pane.panes.value[0]?.messages[0]?.content).toBe('Original history');
+        } else {
+            await expect(selection).resolves.toBe(true);
+            expect(pane.panes.value[0]?.messages[0]?.content).toBe('Requested history');
+        }
+    });
+
     it('recovers the open history after a transient observer read failure without rebinding the pane', async () => {
         const id = `observer-recovery-${crypto.randomUUID()}`; workspaces.push(id);
         const db = setActiveWorkspaceDb(id);

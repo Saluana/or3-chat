@@ -15,6 +15,7 @@ import { readRequestUsage, type RequestUsage } from '../../../../shared/chat/com
 import { toolCallFingerprint } from '../../../../shared/chat/tool-ledger';
 import { shouldResetBackgroundContent } from '../../../utils/background-jobs/recovery';
 import { projectJobView, projectJobViewWithChildStatus } from '../../../utils/background-jobs/job-view';
+import { readViewerSnapshot } from '../../../utils/background-jobs/viewers';
 import { requireJobWorkspaceAccess } from '../../../utils/background-jobs/access';
 import { getJobProvider } from '../../../utils/background-jobs/store';
 import { resolveSessionContext } from '../../../auth/session';
@@ -179,7 +180,7 @@ export default defineEventHandler(async (event) => {
     }
 
     const provider = await getJobProvider();
-    const canonicalJob = await provider.getJob(jobId, userId);
+    const canonicalJob = await readViewerSnapshot(provider, jobId, userId);
 
     if (!canonicalJob) {
 
@@ -364,9 +365,8 @@ export default defineEventHandler(async (event) => {
             }
             lastContentLength = initialJob.content.length;
             lastReasoningLength = (initialJob.reasoning).length;
-            // The authorized live state may already have completed while the
-            // durable snapshot still says streaming. This snapshot is terminal.
-            if (canonicalJob.status === 'streaming' && initialJob.status !== 'streaming') {
+            // The authorized snapshot already contains the terminal answer.
+            if (initialJob.status !== 'streaming') {
                 closeStream();
                 return;
             }
@@ -643,6 +643,10 @@ export default defineEventHandler(async (event) => {
                             reasoning_reset: true,
                         }),
                     });
+                } else if (!hasNewContent && !hasNewReasoning && !workflowStateAdvanced &&
+                    (job.content.length < lastContentLength || jobReasoning.length < lastReasoningLength)) {
+                    // This poll predates an already delivered delta on the same attempt.
+                    return;
                 } else if (hasNewContent) {
                     const delta = job.content.slice(lastContentLength);
                     const reasoningDelta = hasNewReasoning
@@ -918,7 +922,7 @@ export default defineEventHandler(async (event) => {
 
             keepAlive = setInterval(() => {
                 if (isClosed()) return;
-                const ping = encoder.encode(': ping\n\n');
+                const ping = encoder.encode('event: heartbeat\ndata: {}\n\n');
                 const available = controller.desiredSize;
                 if (!hasSseQueueCapacity(available, ping.byteLength)) {
                     closeStream(
@@ -935,9 +939,10 @@ export default defineEventHandler(async (event) => {
             let refreshChildStatusAt = 0;
             disposeReconciler = registerJobReconciler(
                 jobId,
-                async () => {
+                async signal => {
                     const live = getJobLiveState(jobId);
-                    const control = provider.getJobControl ? await provider.getJobControl(jobId, userId) : undefined;
+                    const control = provider.getJobControl ? await provider.getJobControl(jobId, userId, signal) : undefined;
+                    signal.throwIfAborted();
                     let reuseParkedJob = false;
                     if (control?.status === 'streaming' && control.workspaceId === initialJob.execution?.workspaceId) {
                         if (live?.producing && live.status === 'streaming' &&
@@ -950,7 +955,8 @@ export default defineEventHandler(async (event) => {
                             else reuseParkedJob = true;
                         }
                     }
-                    const job = reuseParkedJob ? cachedParkedJob! : await provider.getJob(jobId, userId);
+                    const job = reuseParkedJob ? cachedParkedJob! : await provider.getJob(jobId, userId, signal);
+                    signal.throwIfAborted();
                     // Capture the revision read before the snapshot. A concurrent
                     // update can cause an extra refresh, never hide newer output.
                     observedControlRevision = control?.revision;
@@ -972,12 +978,22 @@ export default defineEventHandler(async (event) => {
                     cachedParkedJob = job;
                     const key = JSON.stringify([job.generationId, job.attempts,
                         getChatJobExecution(job)?.delegationWait?.revision, baseView!.tool_calls]);
-                    if (key !== cachedActivityKey || Date.now() >= refreshChildStatusAt) {
-                        cachedActivity = (await projectJobViewWithChildStatus(provider, job, userId)).tool_calls;
+                    if (key !== cachedActivityKey) {
                         cachedActivityKey = key;
-                        refreshChildStatusAt = Date.now() + 1000;
+                        cachedActivity = undefined;
+                        refreshChildStatusAt = 0;
                     }
-                    return { ...job, _delegationViewerToolCalls: cachedActivity };
+                    if (Date.now() >= refreshChildStatusAt) {
+                        const nextRefreshAt = Date.now() + 1_000;
+                        refreshChildStatusAt = nextRefreshAt;
+                        // Optional per-child labels must not delay a parent
+                        // snapshot or block the next shared parent poll.
+                        void projectJobViewWithChildStatus(provider, job, userId).then(view => {
+                            if (cachedActivityKey === key && refreshChildStatusAt === nextRefreshAt)
+                                cachedActivity = view.tool_calls;
+                        }).catch(() => {});
+                    }
+                    return cachedActivity ? { ...job, _delegationViewerToolCalls: cachedActivity } : job;
                 },
                 (job, pollError) => {
                     if (pollError || !job) {
@@ -995,7 +1011,8 @@ export default defineEventHandler(async (event) => {
                         kind: 'snapshot',
                         job: structuredClone(job),
                     });
-                }
+                },
+                true,
             );
         },
         cancel() {

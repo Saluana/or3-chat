@@ -70,6 +70,7 @@ import { useNuxtApp, useRuntimeConfig } from '#imports';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
 import { useUserThemeOverrides } from '~/core/theme/useUserThemeOverrides';
 import { readThemeSwatch } from '~/core/theme/theme-swatch';
+import { GENERATED_THEME_METADATA } from '~/theme/_shared/theme-manifest.generated';
 import type { ThemePlugin } from '~/plugins/90.theme.client';
 
 interface ThemeInfo {
@@ -120,10 +121,15 @@ onMounted(() => {
             description: entry.description,
         }));
     } else {
-        allThemes.value = [
-            { name: 'retro', displayName: 'Retro' },
-            { name: 'blank', displayName: 'Blank' },
-        ];
+        // The theme plugin is not ready yet: list the built-in themes from the
+        // generated manifest so no theme disappears in this state.
+        allThemes.value = GENERATED_THEME_METADATA.map((entry) => ({
+            name: entry.name,
+            displayName:
+                entry.displayName ||
+                entry.name.charAt(0).toUpperCase() + entry.name.slice(1),
+            description: entry.description,
+        }));
     }
     for (const { name } of allThemes.value) {
         void themePlugin

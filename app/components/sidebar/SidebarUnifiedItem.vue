@@ -10,7 +10,9 @@
                 !active,
         }"
     >
-        <button type="button" class="flex flex-1 min-w-0 -my-2.5 items-center gap-2.5 py-2.5 pr-7 sm:pr-0 text-left rounded-[var(--md-border-radius-small)] focus-visible:outline-2 focus-visible:outline-(--md-focus-ring)" :aria-label="`Open ${item.title || 'Untitled'}`" @click="emit('select', item.id)">
+        <button type="button" class="flex flex-1 min-w-0 -my-2.5 items-center gap-2.5 py-2.5 pr-7 sm:pr-0 text-left rounded-[var(--md-border-radius-small)] focus-visible:outline-2 focus-visible:outline-(--md-focus-ring)" :aria-label="`Open ${item.title || 'Untitled'}`"
+            @auxclick.middle="openModified" :aria-description="description || undefined"
+            @click="openModified($event) || emit('select', item.id)">
         <!-- Icon -->
         <slot name="icon"><UIcon
             :name="item.icon ?? (item.family?.kind === 'group-header' ? iconBranched : item.type === 'thread' ? iconChat : iconNote)"
@@ -38,9 +40,11 @@
         <slot name="subtitle" />
         </span>
 
+        <SidebarActivityMark v-if="status !== 'idle' && !(active && status === 'open')"
+            :status="status" :description="description" class="sm:me-7" />
         <!-- Time Label (desktop only - hide on hover, show action button instead) -->
         <span
-            class="hidden sm:inline-block min-w-7 shrink-0 text-end text-[10px] opacity-40 font-medium transition-[opacity,color] group-hover:opacity-0! group-focus-within:opacity-0! sb-item-time"
+            v-else class="hidden sm:inline-block min-w-7 shrink-0 text-end text-[10px] opacity-40 font-medium transition-[opacity,color] group-hover:opacity-0! group-focus-within:opacity-0! sb-item-time"
             :class="
                 active
                     ? 'text-[color:var(--md-primary)] opacity-80! sb-item-time-active'
@@ -53,7 +57,7 @@
         </button>
         <!-- Action Button (always visible on mobile, hover-reveal on desktop) -->
         <div
-            class="absolute right-1 top-1/2 -translate-y-1/2 opacity-100 transition-[opacity,translate] sm:translate-x-1 sm:opacity-0 sm:group-hover:translate-x-0 sm:group-hover:opacity-100 sm:group-focus-within:translate-x-0 sm:group-focus-within:opacity-100"
+            class="sb-item-action-anchor absolute right-1 top-1/2 -translate-y-1/2 opacity-100 transition-[opacity,translate] sm:translate-x-1 sm:opacity-0 sm:group-hover:translate-x-0 sm:group-hover:opacity-100 sm:group-focus-within:translate-x-0 sm:group-focus-within:opacity-100"
         >
             <UButton
                 v-if="!actionsMounted"
@@ -170,6 +174,7 @@ import { useThemeOverrides } from '~/composables/useThemeResolver';
 import { useIcon } from '~/composables/useIcon';
 import { useSidebarActionMenu } from '~/composables/sidebar/useSidebarActionMenu';
 import { usePopoverKeyboard } from '~/composables/usePopoverKeyboard';
+import SidebarActivityMark from './SidebarActivityMark.vue';
 import { useWorkspaceResourceActions } from '~/composables/core/useWorkspaceResourceActions';
 import { usePinnedItems } from '~/composables/sidebar/usePinnedItems';
 import { isMobile } from '~/state/global';
@@ -269,6 +274,7 @@ const workspaceResource = computed(() =>
         : { kind: 'document' as const, documentId: props.item.id }
 );
 const {
+    status, description, openModified,
     canOpenInNewTab,
     canOpenInNewPane,
     openInNewTab,

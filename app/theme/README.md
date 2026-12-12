@@ -41,26 +41,29 @@ example:
 import { defineTheme } from '../_shared/define-theme';
 
 export default defineTheme({
-  name: 'blank',
-  displayName: 'Blank',
-  description: 'Minimal theme',
-  isDefault: true,
+  name: 'harbor',
+  displayName: 'Harbor',
+  description: 'Calm blue accent on neutral surfaces',
+  isDefault: false,
 
   colors: {
-    primary: '#086DB8',
-    secondary: '#ff6b6b',
+    primary: '#1f5fa8',
+    onPrimary: '#ffffff',
+    secondary: '#4f6b8a',
     surface: '#ffffff',
-    onSurface: '#022344',
+    onSurface: '#1b1f24',
+    // Derived roles may reference other tokens.
+    surfaceHover: 'color-mix(in srgb, var(--md-on-surface) 6%, var(--md-surface))',
     dark: {
-      primary: '#2C638B',
-      surface: '#000000',
-      onSurface: '#e2e2e6',
+      primary: '#8fc0ff',
+      onPrimary: '#002e5c',
+      surface: '#121417',
+      onSurface: '#e3e6ea',
     },
   },
 
   fonts: {
-    sans: '"IBM Plex Sans", ui-sans-serif, system-ui, sans-serif',
-    heading: '"IBM Plex Sans", ui-sans-serif, system-ui, sans-serif',
+    sans: 'ui-sans-serif, system-ui, sans-serif',
     baseSize: '16px',
   },
 
@@ -78,7 +81,13 @@ Key fields you can use:
 - `borderWidthSubtle`, `borderWidth`, `borderWidthStrong`: define divider,
   component, and emphasis widths.
 - `borderRadiusSmall`, `borderRadius`, `borderRadiusLarge`: define control,
-  surface, and large-surface rounding.
+  surface, and large-surface rounding. `borderRadiusPill` sets pill-shaped
+  chips and badges (`--app-radius-pill`). Users can still change the width and
+  radius tiers in Dashboard → Theme → Shape & borders.
+- `typography`: an optional 5 × 3 type scale emitted as `--app-type-*`.
+- `layout`: rail width, create-button and phone nav geometry.
+- `behavior`: trusted client code for interaction feedback (source themes
+  only); see the theme reference.
 - `overrides`: selector-driven component overrides resolved at runtime.
 - `cssSelectors`: direct DOM targeting for third-party or legacy elements.
 - `stylesheets`: optional CSS files to load per theme.
@@ -120,7 +129,11 @@ elevation: {
 
 These generate `--app-control-height-*`, `--app-space-*`,
 `--md-focus-ring`, `--app-focus-ring-offset`, `--app-motion-*`, and
-`--app-elevation-*`. Use them with local fallbacks, for example:
+`--app-elevation-*`. `focus` also accepts `insetColor` and a negative
+`ringOffset` (down to -4px), `motion` accepts `easingEntrance`, `easingExit`
+and `easingEmphasized`, and `focus` and `elevation` accept a `dark` block. See
+the [theme reference](../../public/_documentation/themes/api-reference.md) for
+every generated variable. Use them with local fallbacks, for example:
 
 ```css
 .toolbar-button {
@@ -261,6 +274,12 @@ const overrides = useThemeOverrides({
 </template>
 ```
 
+When the element also has base utility classes, merge the override's `class`
+with `mergeOverrideClasses(base, overrides.value.class)` from
+`~/theme/_shared/merge-override-classes`. It uses tailwind-merge, like Nuxt UI
+recipes, so a theme's utility replaces the conflicting base utility without a
+`!` suffix.
+
 ### 3) `useThemeResolver` (one-off resolution)
 
 ```ts
@@ -371,6 +390,11 @@ Themes can override icon tokens via:
 
 - `icons` in `theme.ts`, or
 - `icons.config.ts` in the theme directory
+
+A theme can also ship `icon-collection.ts` (a custom Iconify collection). Both
+files are discovered when the Nuxt config loads and bundled for offline and
+static builds, so adding a theme never requires editing `nuxt.config.ts`. Use
+relative imports in them, not `~/`.
 
 Use `useIcon()` to resolve tokens for the current theme:
 

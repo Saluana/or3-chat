@@ -1826,7 +1826,9 @@ test('PageShell compaction families retain keyboard expansion and child-only sea
     await page.route('**openrouter.ai/**', (route) => route.abort());
     await page.goto(`${chatPage}?compaction=1&presentation=1&native=1`);
     await settledCompactionSummaryId(page, 60_000);
-    await expect(page.locator('[data-compaction-card]')).toBeVisible();
+    const messages = visibleMessageList(page);
+    const card = messages.locator('[data-compaction-card]');
+    await expect(card).toBeVisible();
     const root = await page.evaluate(() => localStorage.getItem('or3:e2e:compaction-source'));
     const header = page.locator(`[data-thread-family="${root}"][data-family-kind="group-header"]`);
     const members = page.locator(`[data-thread-family="${root}"][data-family-kind="thread-member"]`);
@@ -1865,7 +1867,7 @@ test('PageShell compaction families retain keyboard expansion and child-only sea
     const memory = page.getByRole('region', { name: 'Conversation memory', exact: true });
     const compact = memory.getByRole('button', { name: 'Summarize', exact: true });
     const progress = memory.getByRole('status').filter({ hasText: 'Summarizing…' });
-    const summaryRow = page.locator('[data-msg-id]').filter({ has: page.locator('[data-compaction-card]') });
+    const summaryRow = messages.locator('[data-msg-id]').filter({ has: page.locator('[data-compaction-card]') });
     const originalSummaryId = await settledCompactionSummaryId(page);
     const selectVariant = async (name: string) => {
         await page.getByRole('button', { name: 'Settings', exact: true }).click();
@@ -1909,7 +1911,7 @@ test('PageShell compaction families retain keyboard expansion and child-only sea
     await expect(historyCompact).toBeDisabled();
     await expect(historyCompact).toHaveAttribute('title', /at least two settled/);
     await page.keyboard.press('Escape');
-    await page.locator('[data-compaction-card]').getByRole('button', { name: /^View original/ }).click();
+    await card.getByRole('button', { name: /^View original/ }).click();
     await expect.poll(() => compactionSummaryId(page), { timeout: COMPACTION_NAVIGATION_TIMEOUT }).toBe(originalSummaryId);
     await expect(input).toHaveText('Preserve this unsent native compaction draft.');
     const originalMember = members.filter({ hasText: 'Original' });
@@ -1924,23 +1926,22 @@ test('PageShell compaction families retain keyboard expansion and child-only sea
     await expect(historyCompact).toBeEnabled(); await historyCompact.click();
     const historySummaryId = await settledCompactionSummaryId(page);
     await expect(summaryRow).toHaveCount(1);
-    await expect(page.locator('[data-compaction-card]')).toBeVisible();
+    await expect(card).toBeVisible();
     await page.keyboard.press('Escape');
-    await page.locator('[data-compaction-card]').getByRole('button', { name: /^View original/ }).click();
-    const reverseCompactions = page.locator(`[data-msg-id="${root}-anchor"]`).getByRole('button', { name: 'Compacted · Launch checklist — compacted', exact: true });
+    await card.getByRole('button', { name: /^View original/ }).click();
+    const reverseCompactions = messages.locator(`[data-msg-id="${root}-anchor"]`).getByRole('button', { name: 'Compacted · Launch checklist — compacted', exact: true });
     await expect(reverseCompactions).toHaveCount(2);
     await reverseCompactions.first().click();
     // The link resolves its target before navigating; keep its row mounted.
-    await expect(page.locator(`[data-msg-id="${root}-anchor"]`)).toHaveCount(0);
+    await expect(messages.locator(`[data-msg-id="${root}-anchor"]`)).toHaveCount(0);
     await expect.poll(() => compactionSummaryId(page), { timeout: COMPACTION_NAVIGATION_TIMEOUT }).toBe(historySummaryId);
     const requestsBeforeManualNavigation = await page.evaluate(() => localStorage.getItem('or3:e2e:compaction-requests'));
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await page.getByRole('button', { name: /^Model catalog/ }).click();
     await page.getByRole('dialog', { name: 'Model catalog', exact: true }).locator('[data-model-id="scripted-no-tools"]').getByRole('button', { name: 'Use model', exact: true }).click();
-    const noToolsCard = page.locator('[data-compaction-card]');
-    await noToolsCard.locator('summary').click();
-    await expect(noToolsCard.getByText(/The AI cannot look up earlier messages with the current settings/)).toBeVisible();
-    await noToolsCard.getByRole('button', { name: /^View original/ }).click();
+    await card.locator('summary').click();
+    await expect(card.getByText(/The AI cannot look up earlier messages with the current settings/)).toBeVisible();
+    await card.getByRole('button', { name: /^View original/ }).click();
     await expect(reverseCompactions).toHaveCount(2);
     await expect(input).toHaveText(originalRootDraft);
     expect(await page.evaluate(() => localStorage.getItem('or3:e2e:compaction-requests'))).toBe(requestsBeforeManualNavigation);
@@ -2354,6 +2355,8 @@ for (const kind of ['image', 'pdf'] as const) {
         await (await chooser).setFiles(upload);
         const removeAttachment = page.getByRole('button', { name: kind === 'image' ? 'Remove image' : 'Remove PDF', exact: true });
         await expect(removeAttachment).toBeVisible();
+        const badge = (await removeAttachment.boundingBox())!;
+        expect(badge.width).toBeCloseTo(badge.height, 1);
         // Chips appear during intake; wait for this original's committed catalog owner.
         expect(clientURL).toBeTruthy();
         await expect.poll(() => page.evaluate(async ({ url, filename }) => {
@@ -3947,7 +3950,7 @@ test('PageShell compaction summary reload and original landmark navigation', { t
     const originalNavigation = info.outputPath('compaction-original-navigation.png'); await page.screenshot({ path: originalNavigation, animations: 'disabled' }); await info.attach('original-navigation', { path: originalNavigation, contentType: 'image/png' });
     await page.getByRole('button', { name: 'New chat', exact: true }).first().click();
     await send(page, 'journey:new-after-compaction');
-    await expect(page.getByText('Hello from deterministic stream.', { exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText('Hello from deterministic stream.', { exact: true }).filter({ visible: true })).toBeVisible({ timeout: 30_000 });
     await expect(page.getByRole('tab', { selected: true })).not.toHaveText('Compaction original evidence — compacted');
     const afterNew = await readRows(); expect(afterNew.sourceRows).toEqual(saved.sourceRows); expect(afterNew.children).toEqual(saved.children); expect(afterNew.summaries).toEqual(saved.summaries);
     expect(componentErrors, 'Unexpected component/module errors during the compaction journey').toEqual([]);
@@ -4110,3 +4113,155 @@ test('catalog keeps platform identity, honest prices, recent choices and mobile 
     await expect(catalog.getByRole('listitem')).toHaveCount(3);
     await expect(catalog.getByRole('listitem').first()).toContainText('Catalog new');
 });
+
+for (const mobile of [false, true]) {
+    test.describe('Assistant passage quotes on ' + (mobile ? 'touch' : 'desktop'), () => {
+        test.use({ hasTouch: mobile, isMobile: mobile, viewport: mobile
+            ? { width: 390, height: 844 } : { width: 1360, height: 840 } });
+
+        test('collects selections into an existing draft before explicit Send', async ({ page }, info) => {
+            test.setTimeout(150_000);
+            if (mobile) await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
+            await openChat(page, '?workspace=1&turns=1');
+            const prompt = 'Plan a trip to Oaxaca with time for mountain towns and local markets.';
+            await send(page, prompt);
+            const answer = page.locator('.cm-markdown-assistant').last();
+            await expect(answer).toContainText('local markets');
+            await expect(page.getByRole('button', { name: 'Stop generation' })).toHaveCount(0);
+            const input = page.getByRole('textbox', { name: 'Message input' });
+            const draft = 'Could we fit both into five days?';
+            await input.fill(draft);
+            if (mobile) {
+                await input.blur();
+                await page.locator('.chat-composer-shell').last().screenshot({ path: info.outputPath('mobile-default.png'), animations: 'disabled' });
+            }
+            const queue = page.getByRole('region', { name: 'Queued passages' });
+            const passages = ['mountain towns', 'local markets', prompt];
+            if (mobile) passages.push('Oaxaca', 'Plan a trip', 'with time', 'markets');
+            for (const [index, text] of passages.entries()) {
+                await answer.evaluate((el, text) => {
+                    const nodes = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+                    while (nodes.nextNode()) {
+                        const node = nodes.currentNode;
+                        const start = node.textContent?.indexOf(text) ?? -1;
+                        if (start < 0) continue;
+                        const range = document.createRange();
+                        range.setStart(node, start);
+                        range.setEnd(node, start + text.length);
+                        const selection = window.getSelection()!;
+                        selection.removeAllRanges();
+                        selection.addRange(range);
+                        return;
+                    }
+                    throw new Error('Assistant passage missing');
+                }, text);
+                const quote = page.getByRole('button', { name: 'Quote', exact: true });
+                await expect(quote).toBeVisible();
+                if (mobile) {
+                    if (!index) await page.screenshot({ path: info.outputPath('mobile-selection.png'), animations: 'disabled' });
+                    if (!index) {
+                        await input.focus();
+                        await expect(input).toBeFocused();
+                        // iOS can collapse the DOM selection when the keyboard opens.
+                        await page.evaluate(() => document.getSelection()?.removeAllRanges());
+                        await expect(quote).toBeVisible();
+                        await quote.tap();
+                        await expect(input).toBeFocused();
+                        await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeEnabled();
+                        await expect(page.getByRole('button', { name: 'Stop generation' })).toHaveCount(0);
+                    } else {
+                        await quote.tap();
+                        await expect(page.getByRole('button', { name: 'Quoted', exact: true })).toBeVisible();
+                        expect(await page.evaluate(() => getSelection()?.toString())).toBe(text);
+                    }
+                } else {
+                    if (!index) {
+                        await quote.hover();
+                        const box = (await quote.boundingBox())!;
+                        await page.screenshot({ path: info.outputPath('quote-hover.png'),
+                            clip: { x: box.x - 20, y: box.y - 12, width: box.width + 160, height: box.height + 50 } });
+                    }
+                    await quote.click();
+                    if (!index) {
+                        await page.getByLabel('Optional quote reply').fill('Start here.');
+                        await page.screenshot({ path: info.outputPath('desktop-popover.png') });
+                        await page.locator('.passage-popover').screenshot({ path: info.outputPath('desktop-detail.png') });
+                    }
+                    await page.getByRole('button', { name: 'Add to draft' }).click();
+                }
+                await expect(queue).toContainText(text);
+                await expect(input).toHaveText(draft);
+            }
+            if (!mobile) await page.getByRole('button', { name: 'New split', exact: true }).click();
+            await page.setViewportSize(mobile ? { width: 320, height: 568 } : { width: 1024, height: 768 });
+            const assertQuoteRowsFit = async () => {
+                await expect.poll(() => queue.evaluate(el => {
+                    const bounds = el.getBoundingClientRect();
+                    return el.scrollWidth <= el.clientWidth + 1 && [...el.querySelectorAll('button')].every(button => {
+                        const rect = button.getBoundingClientRect();
+                        return rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1;
+                    });
+                })).toBe(true);
+            };
+            await assertQuoteRowsFit();
+            const longQuote = queue.getByRole('button', { name: prompt, exact: true });
+            await longQuote.click();
+            await assertQuoteRowsFit();
+            await queue.getByRole('button', { name: 'Done', exact: true }).click();
+            if (!mobile) {
+                await page.getByRole('tabpanel', { name: 'New chat' }).getByRole('textbox', { name: 'Message input' }).click();
+                await page.getByRole('button', { name: 'Close split', exact: true }).click();
+            }
+            await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1360, height: 840 });
+            if (mobile) {
+                await expect(queue.getByRole('button', { name: /^Remove quote/ })).toHaveCount(passages.length);
+                for (const fraction of [0, 0.5, 1]) {
+                    await queue.evaluate((el, position) => { el.scrollTop = position * (el.scrollHeight - el.clientHeight); }, fraction);
+                    await expect.poll(() => queue.evaluate(el => [el.hasAttribute('data-more-above'), el.hasAttribute('data-more-below')]))
+                        .toEqual([fraction > 0, fraction < 1]);
+                    await page.locator('.chat-composer-shell').last().screenshot({ path: info.outputPath('queue-scroll-' + fraction + '.png') });
+                }
+            }
+            if (!mobile) {
+                await queue.getByRole('button', { name: 'Edit reply' }).click();
+                const reply = queue.getByRole('textbox', { name: 'Comment on this passage' });
+                await expect(reply).toBeFocused();
+                expect(await reply.evaluate(el => (el as HTMLTextAreaElement).selectionStart)).toBe('Start here.'.length);
+                await reply.press('End');
+                await reply.press('Enter');
+                await reply.pressSequentially('Leave a morning for the markets.');
+                await expect(queue.getByText('mountain towns', { exact: true })).toHaveCount(1);
+                const remove = queue.getByRole('button', { name: 'Remove quote 1' });
+                await remove.hover();
+                const bounds = (await remove.boundingBox())!;
+                expect(bounds.width).toBeCloseTo(bounds.height, 1);
+                await page.locator('.chat-composer-shell').last().screenshot({ path: info.outputPath('expanded-reply.png'), animations: 'disabled' });
+                await queue.getByRole('button', { name: 'Done', exact: true }).click();
+                await expect(reply).toHaveCount(0);
+                await expect(queue.getByRole('button', { name: 'Edit reply' })).toHaveAttribute('aria-expanded', 'false');
+            }
+            await input.click();
+            await expect(page.getByRole('button', { name: 'Send message' })).toBeVisible();
+            await page.locator('.chat-composer-shell').last().screenshot({ path: info.outputPath('queued-passages.png'), animations: 'disabled' });
+            await input.evaluate(el => {
+                const selection = window.getSelection()!;
+                selection.selectAllChildren(el);
+                selection.collapseToEnd();
+            });
+            await input.press('Enter');
+            await expect(page.locator('.cm-text-user')).toHaveCount(1);
+            await page.reload();
+            await expect(queue).toContainText('mountain towns');
+            await expect(queue).toContainText('local markets');
+            await expect(input).toContainText(draft);
+            await page.getByRole('button', { name: 'Send message' }).click();
+            await expect(queue).toHaveCount(0);
+            const sent = page.locator('.cm-text-user').last();
+            await expect(sent).toContainText('> mountain towns');
+            await expect(sent).toContainText('> local markets');
+            await expect(sent).toContainText(draft);
+            if (!mobile) await expect(sent).toContainText('Start here. Leave a morning for the markets.');
+            await expect(page.locator('.cm-text-user')).toHaveCount(2);
+        });
+    });
+}

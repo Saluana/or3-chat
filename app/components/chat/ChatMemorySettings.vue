@@ -1,8 +1,8 @@
 <template>
-    <section aria-label="Conversation memory" class="chat-memory-card">
+    <section ref="card" aria-label="Conversation memory" class="chat-memory-card">
         <div class="chat-memory-header">
-            <button type="button" class="chat-memory-toggle" :aria-expanded="expanded" :aria-controls="detailsId" @click="expanded = !expanded">
-                <span class="chat-memory-icon" aria-hidden="true"><UIcon name="i-lucide-database" class="size-4" /></span>
+            <button type="button" class="chat-memory-toggle" :aria-expanded="expanded" :aria-controls="detailsId" @click="toggle">
+                <span class="chat-memory-icon" aria-hidden="true"><UIcon :name="memoryIcon" class="size-4" /></span>
                 <span class="min-w-0 flex-1">
                     <span class="chat-memory-title block truncate">Conversation memory</span>
                     <span v-if="!expanded" class="chat-memory-description block truncate">{{ usageLabel }}</span>
@@ -11,76 +11,81 @@
             <UButton v-if="inProgress" size="xs" color="neutral" variant="soft" class="chat-memory-compact shrink-0 w-auto! max-md:min-h-0! max-md:px-2! max-md:text-xs! max-md:leading-4!" @click="emit('cancel')">Cancel</UButton>
             <UButton v-else size="xs" color="neutral" variant="soft" class="chat-memory-compact shrink-0 w-auto! max-md:min-h-0! max-md:px-2! max-md:text-xs! max-md:leading-4!" :disabled="Boolean(blockedReason)" :title="blockedReason" @click="emit('compact')">Summarize</UButton>
         </div>
-        <div v-show="expanded" :id="detailsId" class="chat-memory-details">
-            <div data-context-indicator :aria-busy="state.pending">
-                <div class="mb-1.5 flex items-center justify-between gap-3 text-xs">
-                    <span>Context usage</span><span class="text-(--md-on-surface-variant)">{{ usageLabel }}</span>
-                </div>
-                <div role="meter" aria-label="Estimated context used" :aria-valuemin="0" :aria-valuemax="100" :aria-valuenow="percent" :aria-valuetext="meterDescription" class="h-1.5 overflow-hidden rounded-full bg-(--md-surface-container)">
-                    <div class="h-full rounded-full transition-[width]" :class="percent >= 90 ? 'bg-error' : percent >= 70 ? 'bg-warning' : 'bg-(--md-primary)'" :style="{ width: `${percent}%` }" />
-                </div>
-            </div>
-            <div class="mt-3 flex items-center justify-between gap-3">
-                <label :for="switchId" class="text-[0.8125rem]">Summarize automatically</label>
-                <USwitch :id="switchId" class="chat-settings-control" :model-value="settings.autoCompactContext" color="primary" size="sm" aria-label="Summarize automatically" :disabled="saving" @update:model-value="setAutomatic" />
-            </div>
-            <div v-if="settings.autoCompactContext" class="chat-memory-threshold">
-                <div class="mb-3 flex items-center justify-between gap-3">
-                    <span :id="thresholdLabelId" class="text-xs">Summarize when memory reaches</span>
-                    <span class="chat-memory-threshold-value">{{ thresholdPercent }}%</span>
-                </div>
-                <USlider
-                    v-model="thresholdPercent"
-                    :min="10"
-                    :max="100"
-                    :step="10"
-                    size="sm"
-                    color="primary"
-                    :ui="{ track: 'rounded-full! bg-(--md-surface-container)!', range: 'rounded-full!', thumb: 'rounded-full!' }"
-                    :aria-labelledby="thresholdLabelId"
-                    :aria-valuetext="`${thresholdPercent}% context usage`"
-                    :disabled="saving"
-                    @change="saveThreshold"
-                />
-                <div class="mt-2 flex justify-between text-[0.6875rem] text-(--md-on-surface-variant)" aria-hidden="true"><span>10%</span><span>100%</span></div>
-            </div>
-            <div class="chat-memory-history-section">
-                <UPopover v-model:open="historyOpen" :content="{ align: 'start', sideOffset: 8 }" @update:open="(open: boolean) => open && loadVersions()">
-                    <button type="button" class="chat-memory-history" :disabled="!threadId" aria-label="Version history">
-                        <span class="chat-memory-icon" aria-hidden="true"><UIcon name="i-lucide-history" class="size-4" /></span>
-                        <span class="min-w-0 flex-1 text-left">
-                            <span class="chat-memory-title block">Version history</span>
-                            <span class="chat-memory-description block">View earlier conversation summaries.</span>
-                        </span>
-                        <UIcon name="i-lucide-chevron-right" class="size-4 shrink-0" aria-hidden="true" />
-                    </button>
-                    <template #content>
-                        <div class="chat-memory-versions">
-                            <h4 class="chat-memory-versions-heading">Version history</h4>
-                            <p v-if="historyLoading" class="chat-memory-version-notice" role="status">Loading versions…</p>
-                            <p v-if="historyError" class="chat-memory-version-notice text-error" role="alert">{{ historyError }}</p>
-                            <div class="chat-memory-version-list">
-                                <button v-for="version in versions" :key="version.id" type="button" class="chat-memory-version" :aria-current="version.id === threadId ? 'page' : undefined" @click="openVersion(version.id)">
-                                    <UIcon :name="version.id === rootId ? 'i-lucide-message-circle' : 'i-lucide-fold-vertical'" class="chat-memory-version-icon" aria-hidden="true" />
-                                    <span class="min-w-0 flex-1">
-                                        <span class="chat-memory-version-title block truncate">{{ version.title || 'Untitled chat' }}</span>
-                                        <span class="chat-memory-version-description block">{{ version.id === rootId ? 'Original conversation' : version.branch_mode === 'compacted' ? version.id === latestId ? 'Latest summary' : 'Earlier summary' : 'Branch' }}</span>
-                                    </span>
-                                    <UIcon v-if="version.id === threadId" name="i-lucide-check" class="size-3.5 shrink-0 text-(--md-primary)" aria-hidden="true" />
-                                </button>
-                                <button v-if="historyHasMore" type="button" class="chat-memory-version-more" @click="loadVersions(historyLimit + 50)">Load more versions</button>
-                            </div>
+        <div ref="reveal" class="chat-memory-reveal" :data-expanded="expanded || undefined" :inert="!expanded" @transitionend.self="onRevealEnd">
+            <div class="chat-memory-clip">
+                <div :id="detailsId" class="chat-memory-details">
+                    <div data-context-indicator :aria-busy="state.pending">
+                        <div class="mb-1.5 flex items-center justify-between gap-3 text-xs">
+                            <span>Context usage</span><span class="text-(--md-on-surface-variant)">{{ usageLabel }}</span>
                         </div>
-                    </template>
-                </UPopover>
+                        <div role="meter" aria-label="Estimated context used" :aria-valuemin="0" :aria-valuemax="100" :aria-valuenow="percent" :aria-valuetext="meterDescription" class="h-1.5 overflow-hidden rounded-full bg-(--md-surface-container)">
+                            <div class="h-full rounded-full transition-[width]" :class="percent >= 90 ? 'bg-error' : percent >= 70 ? 'bg-warning' : 'bg-(--md-primary)'" :style="{ width: `${percent}%` }" />
+                        </div>
+                    </div>
+                    <div class="mt-3 flex items-center justify-between gap-3">
+                        <label :for="switchId" class="text-[0.8125rem]">Summarize automatically</label>
+                        <USwitch :id="switchId" class="chat-settings-control" :model-value="settings.autoCompactContext" color="primary" size="sm" aria-label="Summarize automatically" :disabled="saving" @update:model-value="setAutomatic" />
+                    </div>
+                    <div v-if="settings.autoCompactContext" class="chat-memory-threshold">
+                        <div class="mb-3 flex items-center justify-between gap-3">
+                            <span :id="thresholdLabelId" class="text-xs">Summarize when memory reaches</span>
+                            <span class="chat-memory-threshold-value">{{ thresholdPercent }}%</span>
+                        </div>
+                        <USlider
+                            v-model="thresholdPercent"
+                            :min="10"
+                            :max="100"
+                            :step="10"
+                            size="sm"
+                            color="primary"
+                            :ui="{ track: 'rounded-full! bg-(--md-surface-container)!', range: 'rounded-full!', thumb: 'rounded-full!' }"
+                            :aria-labelledby="thresholdLabelId"
+                            :aria-valuetext="`${thresholdPercent}% context usage`"
+                            :disabled="saving"
+                            @change="saveThreshold"
+                        />
+                        <div class="mt-2 flex justify-between text-[0.6875rem] text-(--md-on-surface-variant)" aria-hidden="true"><span>10%</span><span>100%</span></div>
+                    </div>
+                    <div class="chat-memory-history-section">
+                        <UPopover v-model:open="historyOpen" :content="{ align: 'start', sideOffset: 8 }" @update:open="(open: boolean) => open && loadVersions()">
+                            <button type="button" class="chat-memory-history" :disabled="!threadId" aria-label="Version history">
+                                <span class="chat-memory-icon" aria-hidden="true"><UIcon :name="historyIcon" class="size-4" /></span>
+                                <span class="min-w-0 flex-1 text-left">
+                                    <span class="chat-memory-title block">Version history</span>
+                                    <span class="chat-memory-description block">View earlier conversation summaries.</span>
+                                </span>
+                                <UIcon :name="chevronIcon" class="size-4 shrink-0" aria-hidden="true" />
+                            </button>
+                            <template #content>
+                                <div class="chat-memory-versions">
+                                    <h4 class="chat-memory-versions-heading">Version history</h4>
+                                    <p v-if="historyLoading" class="chat-memory-version-notice" role="status">Loading versions…</p>
+                                    <p v-if="historyError" class="chat-memory-version-notice text-error" role="alert">{{ historyError }}</p>
+                                    <div class="chat-memory-version-list">
+                                        <button v-for="version in versions" :key="version.id" type="button" class="chat-memory-version" :aria-current="version.id === threadId ? 'page' : undefined" @click="openVersion(version.id)">
+                                            <UIcon :name="version.id === rootId ? chatIcon : summaryIcon" class="chat-memory-version-icon" aria-hidden="true" />
+                                            <span class="min-w-0 flex-1">
+                                                <span class="chat-memory-version-title block truncate">{{ version.title || 'Untitled chat' }}</span>
+                                                <span class="chat-memory-version-description block">{{ version.id === rootId ? 'Original conversation' : version.branch_mode === 'compacted' ? version.id === latestId ? 'Latest summary' : 'Earlier summary' : 'Branch' }}</span>
+                                            </span>
+                                            <UIcon v-if="version.id === threadId" :name="checkIcon" class="size-3.5 shrink-0 text-(--md-primary)" aria-hidden="true" />
+                                        </button>
+                                        <button v-if="historyHasMore" type="button" class="chat-memory-version-more" @click="loadVersions(historyLimit + 50)">Load more versions</button>
+                                    </div>
+                                </div>
+                            </template>
+                        </UPopover>
+                    </div>
+                    <p v-if="saveError" role="alert" class="mt-2 text-xs text-error">{{ saveError }}</p>
+                </div>
             </div>
-            <p v-if="saveError" role="alert" class="mt-2 text-xs text-error">{{ saveError }}</p>
         </div>
         <p v-if="inProgress" role="status" aria-live="polite" class="chat-memory-progress">Summarizing…</p>
     </section>
 </template>
 
 <script setup lang="ts">
+import { useIcon } from '~/composables/useIcon';
 import { computed, ref, shallowRef, watch, useId, nextTick } from 'vue';
 import { getDb, getWorkspaceGeneration } from '~/db/client';
 import type { Thread } from '~/db/schema';
@@ -89,10 +94,35 @@ import type { useContextPreview } from '~/composables/chat/useContextPreview';
 import type { ThreadCompactionState } from '~/composables/chat/useThreadCompaction';
 import { readFamilyMembers, resolveSidebarFamilyId, latestFamilyCompaction } from '~/utils/sidebar/thread-families';
 import { getWorkspaceResourceNavigationApi } from '~/utils/workspaceResourceNavigation';
+
+const memoryIcon = useIcon('sidebar.project.memory');
+const historyIcon = useIcon('editor.history');
+const chevronIcon = useIcon('ui.chevron.right');
+const chatIcon = useIcon('ui.chat');
+const summaryIcon = useIcon('ui.notes');
+const checkIcon = useIcon('ui.check');
 const props = defineProps<{ state: ReturnType<typeof useContextPreview>['state']['value']; threadId?: string; blockedReason?: string; compactionState?: ThreadCompactionState }>();
-const emit = defineEmits<{ (e: 'compact' | 'cancel' | 'close'): void }>();
+const emit = defineEmits<{ (e: 'compact' | 'cancel' | 'close' | 'expand' | 'collapsed'): void }>();
 const { settings, set } = useAiSettings();
 const expanded = ref(false);
+const card = ref<HTMLElement | null>(null);
+const reveal = ref<HTMLElement | null>(null);
+
+// Opening asks the popover to hold its height so its body scrolls instead of
+// the popover growing; it lets go once the details have closed again.
+function toggle() {
+    expanded.value = !expanded.value;
+    if (expanded.value) emit('expand');
+    // Reduced motion zeroes the transition, so no transitionend will follow.
+    const el = reveal.value;
+    if (el && parseFloat(getComputedStyle(el).transitionDuration) === 0) onRevealEnd();
+}
+
+function onRevealEnd(event?: TransitionEvent) {
+    if (event && event.propertyName !== 'grid-template-rows') return;
+    if (expanded.value) card.value?.scrollIntoView({ block: 'nearest', behavior: event ? 'smooth' : 'auto' });
+    else emit('collapsed');
+}
 const detailsId = useId();
 const thresholdLabelId = useId();
 const thresholdPercent = ref(settings.value.autoCompactThresholdPercent);
@@ -161,6 +191,16 @@ async function openVersion(id: string) {
 .chat-memory-header:hover { background: var(--md-surface-hover); }
 .chat-memory-toggle { background: transparent; }
 .chat-memory-toggle:focus-visible { outline: 2px solid var(--md-focus-ring, var(--md-primary)); outline-offset: -2px; border-radius: var(--md-border-radius-small, var(--md-border-radius)); }
+.chat-memory-reveal {
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+    transition:
+        grid-template-rows var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, ease-in-out),
+        opacity var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, ease-in-out);
+}
+.chat-memory-reveal[data-expanded] { grid-template-rows: 1fr; opacity: 1; }
+.chat-memory-clip { min-height: 0; overflow: hidden; }
 .chat-memory-details { padding: 0.125rem 0.875rem 0.75rem; }
 .chat-memory-icon {
     display: grid; place-items: center; width: 2rem; height: 2rem; flex: none;

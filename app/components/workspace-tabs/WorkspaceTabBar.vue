@@ -22,32 +22,26 @@
             ref="strip"
             :class="['workspace-tab-bar', barProps?.class ?? '']"
             @keydown="onKeydown"
-            @scroll.passive="measureOverflow"
+            @scroll.passive="onStripScroll"
         >
             <TransitionGroup
                 name="or3-reveal"
                 move-class="workspace-tab-no-move"
                 @before-leave="beginTabLeave"
-                @after-enter="measureOverflow"
-                @after-leave="measureOverflow"
+                @after-enter="scheduleStripFrame"
+                @after-leave="scheduleStripFrame"
             >
             <div
-                v-for="(tab, index) in tabs"
+                v-for="tab in tabs"
                 :key="tab.id"
                 :ref="(element) => setTabElement(tab.id, element)"
                 class="workspace-tab-wrap"
                 :class="{
                     'is-active': tab.id === activeTabId,
                     'is-visible': visibleTabIds.has(tab.id),
-                    'is-dragging': dragState.phase === 'dragging' && dragState.tabId === tab.id,
-                    'is-drop-target': dragState.phase === 'dragging' && dragState.targetId === tab.id,
                 }"
-                :style="dragPreviewStyle(tab.id, index)"
                 :data-tab-id="tab.id"
                 @pointerdown="onPointerDown($event, tab.id)"
-                @pointermove="onPointerMove($event)"
-                @pointerup="onPointerUp($event)"
-                @pointercancel="cancelDrag($event)"
             >
                 <button
                     v-theme="tab.id === activeTabId ? 'shell.tab-active' : 'shell.tab'"
@@ -63,7 +57,7 @@
                     :aria-describedby="visibleDescriptionId(tab)"
                     :tabindex="tab.id === activeTabId ? 0 : -1"
                     class="workspace-tab"
-                    :title="workspaceTabTitle(tab, props.tabs)"
+                    :title="tabTitlesById.get(tab.id)"
                     @click="onTabClick($event, tab.id)"
                     @auxclick="onAuxClick($event, tab.id)"
                     @contextmenu.prevent="openContextMenu($event, tab.id)"
@@ -73,10 +67,11 @@
                         :icon="resourceIcon(tab)"
                         class="workspace-tab-icon"
                     />
-                    <span v-title-marquee class="workspace-tab-title">{{ workspaceTabTitle(tab, props.tabs) }}</span>
+                    <span v-title-marquee class="workspace-tab-title">{{ tabTitlesById.get(tab.id) }}</span>
                     <span
                         v-if="statusFor(tab.id) !== 'idle'"
                         class="workspace-tab-status"
+                        :title="statusDescription(tab.id)"
                         :class="`is-${statusFor(tab.id)}`"
                         aria-hidden="true"
                     />
@@ -94,8 +89,8 @@
                     type="button"
                     data-tab-close
                     class="workspace-tab-close"
-                    :aria-label="`Close ${workspaceTabTitle(tab, props.tabs)}`"
-                    :title="`Close ${workspaceTabTitle(tab, props.tabs)}`"
+                    :aria-label="`Close ${tabTitlesById.get(tab.id)}`"
+                    :title="`Close ${tabTitlesById.get(tab.id)}`"
                     @click.stop="requestClose(tab.id)"
                     @pointerdown.stop
                 >
@@ -103,6 +98,7 @@
                 </button>
             </div>
             </TransitionGroup>
+            <div ref="dropIndicator" class="workspace-tab-drop-indicator" aria-hidden="true" />
         </div>
         <UPopover
             v-if="hiddenStart || hiddenEnd"
@@ -139,7 +135,7 @@
                             :icon="resourceIcon(tab)"
                             class="size-4 shrink-0"
                         />
-                        <span class="truncate flex-1">{{ workspaceTabTitle(tab, props.tabs) }}</span>
+                        <span class="truncate flex-1">{{ tabTitlesById.get(tab.id) }}</span>
                     </button>
                 </div>
             </template>
@@ -190,11 +186,11 @@
 
 <script setup lang="ts">
 import { disclosureMotionDuration, makeLeavingInert, motionScrollBehavior } from '~/utils/motion';
-import { computed, nextTick, onBeforeUnmount, ref, watch, type ComponentPublicInstance } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onUpdated, ref, watch, type ComponentPublicInstance } from 'vue';
 import type { WorkspaceTab, WorkspaceTabStatus } from '~/core/workspace-tabs/types';
 import {
     workspaceTabStatusDescription,
-    workspaceTabTitle,
+    workspaceTabTitles,
 } from '~/core/workspace-tabs/display';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
 import { useIcon } from '~/composables/useIcon';
@@ -252,52 +248,57 @@ const emit = defineEmits<{
     'toggle-pin': [tabId: string];
 }>();
 
+const tabTitlesById = computed(() => workspaceTabTitles(props.tabs));
 const tabIcon = useWorkspaceTabIcon();
 const closeIcon = useIcon('shell.tab.close');
 const strip = ref<HTMLElement | null>(null);
+const dropIndicator = ref<HTMLElement | null>(null);
 const tabElements = new Map<string, HTMLElement>();
-type TabRect = { id: string; left: number; right: number; width: number };
-type DragGeometry = {
-    stripLeft: number;
-    tabs: TabRect[];
-    activeWidth: number;
-    gap: number;
+type TabRect = {
+    id: string;
+    index: number;
+    element: HTMLElement;
+    left: number;
+    right: number;
 };
-type DragState =
-    | { phase: 'idle' }
-    | {
-          phase: 'pending';
-          pointerId: number;
-          tabId: string;
-          startClientX: number;
-          startClientY: number;
-          startIndex: number;
-          owner: HTMLElement;
-          geometry: DragGeometry;
-      }
-    | {
-          phase: 'dragging';
-          pointerId: number;
-          tabId: string;
-          startClientX: number;
-          startIndex: number;
-          destinationIndex: number;
-          pointerClientX: number;
-          targetId: string | null;
-          owner: HTMLElement;
-          geometry: DragGeometry;
-      };
+type DragGeometry = {
+    stripRect: DOMRect;
+    tabs: TabRect[];
+    slot: number;
+    gap: number;
+    borderLeft: number;
+    minTranslateX: number;
+    maxTranslateX: number;
+    maxScrollLeft: number;
+};
+type DragState = {
+    dragging: boolean;
+    pointerId: number;
+    tabId: string;
+    startClientX: number;
+    startClientY: number;
+    startScrollLeft: number;
+    scrollLeft: number;
+    startIndex: number;
+    pointerClientX: number;
+    destinationIndex: number;
+    indicatorX: number | null;
+    translateX: number;
+    owner: HTMLElement;
+    geometry: DragGeometry;
+};
 
-const dragState = ref<DragState>({ phase: 'idle' });
-let autoScrollFrame: number | null = null;
-const suppressActivation = ref<string | null>(null);
+// Pointer input and preview state stay outside Vue's render cycle.
+let drag: DragState | null = null;
+let stripFrame: number | null = null;
+let stripResized = false;
+let suppressActivation: string | null = null;
 const contextMenu = ref<{ tabId: string; x: number; y: number } | null>(null);
 const contextMenuElement = ref<HTMLElement | null>(null);
 const pendingCloseFocus = ref<{ tabId: string; index: number } | null>(null);
 const contextMenuTitle = computed(() => {
     const tabId = contextMenu.value?.tabId;
-    const tab = tabId ? props.tabs.find((entry) => entry.id === tabId) : undefined;
-    return tab ? workspaceTabTitle(tab, props.tabs) : 'workspace tab';
+    return (tabId && tabTitlesById.value.get(tabId)) || 'workspace tab';
 });
 const contextMenuStyle = computed(() =>
     contextMenu.value
@@ -361,7 +362,7 @@ function onKeydown(event: KeyboardEvent): void {
     }
     if (event.key === 'Escape') {
         contextMenu.value = null;
-        cancelDrag();
+        finishDrag();
         return;
     }
     if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
@@ -395,17 +396,18 @@ function requestClose(tabId: string): void {
 }
 
 function onTabClick(event: MouseEvent, tabId: string): void {
-    if (suppressActivation.value !== tabId) {
+    if (suppressActivation !== tabId) {
         emit('activate', tabId, 'pointer');
         return;
     }
     event.preventDefault();
     event.stopPropagation();
-    suppressActivation.value = null;
+    suppressActivation = null;
 }
 
 function onPointerDown(event: PointerEvent, tabId: string): void {
     if (
+        drag ||
         props.mobile ||
         event.pointerType === 'touch' ||
         event.button !== 0 ||
@@ -415,19 +417,26 @@ function onPointerDown(event: PointerEvent, tabId: string): void {
     ) {
         return;
     }
-    for (const animation of settlingTabs) animation.cancel();
     const stripElement = strip.value;
-    const startIndex = props.tabs.findIndex((tab) => tab.id === tabId);
-    if (!stripElement || startIndex < 0) return;
-    const geometry = measureDragGeometry(stripElement, tabId);
-    if (!geometry) return;
-    dragState.value = {
-        phase: 'pending',
+    if (!stripElement) return;
+    for (const animation of settlingTabs) animation.cancel();
+    const startScrollLeft = stripElement.scrollLeft;
+    const geometry = measureDragGeometry(stripElement, tabId, startScrollLeft);
+    const startTab = geometry?.tabs.find((tab) => tab.id === tabId);
+    if (!geometry || !startTab) return;
+    drag = {
+        dragging: false,
         pointerId: event.pointerId,
         tabId,
         startClientX: event.clientX,
         startClientY: event.clientY,
-        startIndex,
+        startScrollLeft,
+        scrollLeft: startScrollLeft,
+        startIndex: startTab.index,
+        pointerClientX: event.clientX,
+        destinationIndex: startTab.index,
+        indicatorX: null,
+        translateX: 0,
         owner: event.currentTarget,
         geometry,
     };
@@ -437,88 +446,80 @@ function onPointerDown(event: PointerEvent, tabId: string): void {
     contextMenu.value = null;
 }
 
-function onPointerMove(event: PointerEvent): void {
-    onWindowPointerMove(event);
-}
-
-function onPointerUp(event: PointerEvent): void {
-    onWindowPointerUp(event);
-}
-
 function onWindowPointerMove(event: PointerEvent): void {
-    const current = dragState.value;
-    if (current.phase === 'idle' || current.pointerId !== event.pointerId) return;
-    if (current.phase === 'pending') {
+    const current = drag;
+    if (!current || current.pointerId !== event.pointerId) return;
+    if (!current.dragging) {
         if (
             Math.hypot(
                 event.clientX - current.startClientX,
                 event.clientY - current.startClientY
             ) < 7
-        ) {
-            return;
-        }
+        ) return;
         current.owner.setPointerCapture?.(event.pointerId);
-        dragState.value = {
-            ...current,
-            phase: 'dragging',
-            destinationIndex: current.startIndex,
-            pointerClientX: event.clientX,
-            targetId: null,
-        };
-        startAutoScroll();
+        current.dragging = true;
+        const stripElement = strip.value;
+        if (stripElement?.querySelector('.or3-reveal-enter-active, .or3-reveal-leave-active')) {
+            // Finish width transitions before remeasuring the drag slots.
+            stripResized = true;
+        }
+        stripElement?.classList.add('is-drag-active');
+        current.owner.classList.add('is-dragging');
     }
-    if (dragState.value.phase !== 'dragging') return;
     event.preventDefault();
-    dragState.value = {
-        ...dragState.value,
-        pointerClientX: event.clientX,
-        ...destinationAt(event.clientX, dragState.value),
-    };
+    current.pointerClientX = event.clientX;
+    scheduleStripFrame();
 }
 
 function onWindowPointerUp(event: PointerEvent): void {
-    const current = dragState.value;
-    if (current.phase === 'idle' || current.pointerId !== event.pointerId) return;
-    if (current.phase === 'dragging') {
-        emit('reorder', current.tabId, current.destinationIndex);
-        suppressActivation.value = current.tabId;
-        window.setTimeout(() => {
-            if (suppressActivation.value === current.tabId) suppressActivation.value = null;
-        }, 0);
+    const current = drag;
+    if (!current || current.pointerId !== event.pointerId) return;
+    if (!current.dragging) {
+        finishDrag();
+        return;
     }
-    finishDrag(event.pointerId);
+
+    // A pointerup can arrive before the frame scheduled by the last pointermove.
+    current.pointerClientX = event.clientX;
+    updateStrip(false);
+    suppressActivation = current.tabId;
+    window.setTimeout(() => {
+        if (suppressActivation === current.tabId) suppressActivation = null;
+    }, 0);
+    finishDrag('drop');
 }
 
 function onWindowPointerCancel(event: PointerEvent): void {
-    if (
-        dragState.value.phase !== 'idle' &&
-        dragState.value.pointerId === event.pointerId
-    ) {
-        finishDrag(event.pointerId);
-    }
+    if (drag?.pointerId === event.pointerId) finishDrag();
 }
 
-function cancelDrag(event?: PointerEvent): void {
-    if (dragState.value.phase === 'idle') return;
-    if (event && dragState.value.pointerId !== event.pointerId) return;
-    finishDrag(dragState.value.pointerId);
-}
-
-function finishDrag(pointerId?: number): void {
-    const current = dragState.value;
-    if (current.phase !== 'idle' && pointerId === current.pointerId) {
-        current.owner.releasePointerCapture?.(pointerId);
-    }
-    const settle = current.phase === 'dragging' && pointerId !== undefined
-        ? captureTabSettle()
-        : undefined;
-    dragState.value = { phase: 'idle' };
-    if (settle) void nextTick(settle);
-    if (autoScrollFrame !== null) cancelAnimationFrame(autoScrollFrame);
-    autoScrollFrame = null;
+function finishDrag(reason: 'drop' | 'cancel' | 'unmount' = 'cancel'): void {
+    const current = drag;
+    if (!current) return;
+    drag = null;
     window.removeEventListener('pointermove', onWindowPointerMove);
     window.removeEventListener('pointerup', onWindowPointerUp);
     window.removeEventListener('pointercancel', onWindowPointerCancel);
+    if (!current.dragging) return;
+
+    current.owner.releasePointerCapture?.(current.pointerId);
+    const settle = reason === 'unmount' ? undefined : captureTabSettle();
+    strip.value?.classList.remove('is-drag-active');
+    current.owner.classList.remove('is-dragging');
+    current.owner.style.transform = '';
+    const indicator = dropIndicator.value;
+    if (indicator && current.indicatorX !== null) {
+        indicator.style.opacity = '';
+        indicator.style.transform = '';
+    }
+    for (const { index, element } of current.geometry.tabs) {
+        if (neighborShift(index, current.startIndex, current.destinationIndex)) {
+            element.style.transform = '';
+        }
+    }
+    if (reason === 'drop') emit('reorder', current.tabId, current.destinationIndex);
+    if (settle) void nextTick(settle);
+    if (reason !== 'unmount') scheduleStripFrame();
 }
 
 /** A closing tab shrinks from its real width, so neighbours slide without overshooting. */
@@ -530,28 +531,30 @@ function beginTabLeave(element: Element) {
 const settlingTabs = new Set<Animation>();
 
 function captureTabSettle() {
+    const element = strip.value;
     const duration = disclosureMotionDuration();
-    if (!duration || !strip.value || typeof strip.value.animate !== 'function') return;
-    const easing = getComputedStyle(strip.value).getPropertyValue('--app-motion-easing-standard').trim() || 'cubic-bezier(0, 0, 0.2, 1)';
-    const tabs = [...tabElements].map(([id, element]) => ({
+    if (!duration || !element || typeof element.animate !== 'function') return;
+    const easing = getComputedStyle(element).getPropertyValue('--app-motion-easing-standard').trim() || 'cubic-bezier(0, 0, 0.2, 1)';
+    const tabs = [...tabElements].map(([id, tabElement]) => ({
         id,
-        element,
-        left: element.getBoundingClientRect().left,
-        transition: element.style.transition,
+        element: tabElement,
+        left: tabElement.getBoundingClientRect().left,
+        transition: tabElement.style.transition,
     }));
-    // The reorder and the drag-preview transform disappear in the same Vue patch.
     for (const tab of tabs) tab.element.style.transition = 'none';
     return () => {
         const offsets = tabs.map(tab => {
-            const element = tabElements.get(tab.id);
-            if (!element || element !== tab.element || !element.offsetWidth) return 0;
-            const rect = element.getBoundingClientRect();
-            return (tab.left - rect.left) / (rect.width / element.offsetWidth || 1);
+            if (tabElements.get(tab.id) !== tab.element) return 0;
+            const width = tab.element.offsetWidth;
+            if (!width) return 0;
+            const rect = tab.element.getBoundingClientRect();
+            return (tab.left - rect.left) / (rect.width / width || 1);
         });
+        for (const tab of tabs) tab.element.style.transition = tab.transition;
+        if (drag) return;
         tabs.forEach((tab, index) => {
-            tab.element.style.transition = tab.transition;
             const offset = offsets[index] ?? 0;
-            if (Math.abs(offset) < 0.5 || dragState.value.phase !== 'idle') return;
+            if (Math.abs(offset) < 0.5) return;
             const animation = tab.element.animate(
                 [{ translate: `${offset}px 0` }, { translate: '0 0' }],
                 { duration, easing }
@@ -567,132 +570,178 @@ function captureTabSettle() {
 
 function measureDragGeometry(
     stripElement: HTMLElement,
-    activeTabId: string
+    tabId: string,
+    scrollLeft: number,
+    hasPreview = false
 ): DragGeometry | null {
     const stripRect = stripElement.getBoundingClientRect();
-    const tabs = props.tabs.flatMap((tab) => {
-        const rect = tabElements.get(tab.id)?.getBoundingClientRect();
-        if (!rect) return [];
-        return [{
-            id: tab.id,
-            left: rect.left - stripRect.left + stripElement.scrollLeft,
-            right: rect.right - stripRect.left + stripElement.scrollLeft,
-            width: rect.width,
-        }];
+    const borderLeft = stripElement.clientLeft;
+    const tabs = props.tabs.flatMap((tab, index) => {
+        const element = tabElements.get(tab.id);
+        if (!element) return [];
+        const rect = element.getBoundingClientRect();
+        // On resize, offsetLeft gives the layout position even with a live transform.
+        const left = hasPreview
+            ? element.offsetLeft + borderLeft
+            : rect.left - stripRect.left + scrollLeft;
+        return [{ id: tab.id, index, element, left, right: left + rect.width }];
     });
-    const active = tabs.find((tab) => tab.id === activeTabId);
+    const active = tabs.find((tab) => tab.id === tabId);
     if (!active) return null;
-    const gap = Number.parseFloat(getComputedStyle(stripElement).gap) || 0;
-    return { stripLeft: stripRect.left, tabs, activeWidth: active.width, gap };
-}
-
-function destinationAt(
-    clientX: number,
-    state: Extract<DragState, { phase: 'dragging' }>
-): Pick<Extract<DragState, { phase: 'dragging' }>, 'destinationIndex' | 'targetId'> {
-    const stripElement = strip.value;
-    if (!stripElement) {
-        return { destinationIndex: state.startIndex, targetId: null };
-    }
-    const contentX =
-        clientX - stripElement.getBoundingClientRect().left + stripElement.scrollLeft;
-    let nearest:
-        | { id: string; edge: 'left' | 'right'; distance: number }
-        | undefined;
-    for (const tab of state.geometry.tabs) {
-        if (tab.id === state.tabId) continue;
-        const leftDistance = Math.abs(contentX - tab.left);
-        const rightDistance = Math.abs(contentX - tab.right);
-        const edge = leftDistance <= rightDistance ? 'left' : 'right';
-        const distance = Math.min(leftDistance, rightDistance);
-        if (!nearest || distance < nearest.distance) {
-            nearest = { id: tab.id, edge, distance };
-        }
-    }
-    if (!nearest) return { destinationIndex: state.startIndex, targetId: null };
-    const targetIndex = props.tabs.findIndex((tab) => tab.id === nearest.id);
-    const movingForward = state.startIndex < targetIndex;
-    const destinationIndex = Math.max(
-        0,
-        Math.min(
-            props.tabs.length - 1,
-            movingForward
-                ? nearest.edge === 'right'
-                    ? targetIndex
-                    : targetIndex - 1
-                : nearest.edge === 'right'
-                  ? targetIndex + 1
-                  : targetIndex
-        )
-    );
-    return { destinationIndex, targetId: nearest.id };
-}
-
-function dragPreviewStyle(tabId: string, index: number): Record<string, string> | undefined {
-    const state = dragState.value;
-    if (state.phase !== 'dragging') return undefined;
-    const slot = state.geometry.activeWidth + state.geometry.gap;
-    let translateX = 0;
-    if (tabId === state.tabId) {
-        translateX = state.pointerClientX - state.startClientX;
-        return {
-            width: `${state.geometry.activeWidth}px`,
-            transform: `translate3d(${translateX}px, 0, 0)`,
-            zIndex: '3',
-        };
-    }
-    if (state.startIndex < state.destinationIndex) {
-        if (index > state.startIndex && index <= state.destinationIndex) {
-            translateX = -slot;
-        }
-    } else if (state.startIndex > state.destinationIndex) {
-        if (index >= state.destinationIndex && index < state.startIndex) {
-            translateX = slot;
-        }
-    }
-    const width = state.geometry.tabs.find((tab) => tab.id === tabId)?.width;
+    const style = getComputedStyle(stripElement);
+    const gap = Number.parseFloat(style.gap) || 0;
+    const firstLeft = tabs[0]!.left;
+    const lastRight = tabs.at(-1)!.right;
+    const contentWidth = hasPreview
+        ? Math.round(lastRight - borderLeft + (Number.parseFloat(style.paddingRight) || 0))
+        : stripElement.scrollWidth;
     return {
-        ...(width ? { width: `${width}px` } : {}),
-        transform: `translate3d(${translateX}px, 0, 0)`,
+        stripRect,
+        tabs,
+        slot: active.right - active.left + gap,
+        gap,
+        borderLeft,
+        minTranslateX: firstLeft - active.left,
+        maxTranslateX: lastRight - active.right,
+        maxScrollLeft: Math.max(0, contentWidth - stripElement.clientWidth),
     };
 }
 
-function startAutoScroll(): void {
-    if (autoScrollFrame !== null) return;
-    const frame = () => {
-        const state = dragState.value;
-        const stripElement = strip.value;
-        if (state.phase !== 'dragging' || !stripElement) {
-            autoScrollFrame = null;
-            return;
+function neighborShift(index: number, start: number, destination: number): number {
+    if (index > start && index <= destination) return -1;
+    if (index < start && index >= destination) return 1;
+    return 0;
+}
+
+function updateDragPreview(current: DragState, previousSlot: number): void {
+    const { stripRect, tabs, slot, gap, borderLeft, minTranslateX, maxTranslateX } = current.geometry;
+    const { scrollLeft } = current;
+    const contentX = current.pointerClientX - stripRect.left + scrollLeft;
+    let target: TabRect | undefined;
+    let nearestDistance = Infinity;
+    let afterTarget = false;
+    for (const tab of tabs) {
+        if (tab.id === current.tabId) continue;
+        const left = Math.abs(contentX - tab.left);
+        const right = Math.abs(contentX - tab.right);
+        const distance = Math.min(left, right);
+        if (distance >= nearestDistance) continue;
+        target = tab;
+        nearestDistance = distance;
+        afterTarget = right < left;
+    }
+    const start = current.startIndex;
+    let destination = start;
+    if (target) {
+        destination = target.index + Number(afterTarget) - Number(target.index > start);
+    }
+
+    if (destination !== current.destinationIndex || slot !== previousSlot) {
+        for (const { index, element } of tabs) {
+            const previous = neighborShift(index, start, current.destinationIndex) * previousSlot;
+            const next = neighborShift(index, start, destination) * slot;
+            if (previous !== next) element.style.transform = next ? `translate3d(${next}px, 0, 0)` : '';
         }
-        const rect = stripElement.getBoundingClientRect();
+        current.destinationIndex = destination;
+    }
+    const indicator = dropIndicator.value;
+    if (target && indicator) {
+        const edge = afterTarget ? target.right + gap / 2 : target.left - gap / 2;
+        const shiftedEdge = edge + neighborShift(target.index, start, destination) * slot;
+        const x = Math.max(tabs[0]!.left, Math.min(tabs.at(-1)!.right, shiftedEdge)) - borderLeft;
+        if (x !== current.indicatorX) {
+            indicator.style.transform = `translate3d(${x}px, 0, 0)`;
+            if (current.indicatorX === null) indicator.style.opacity = '1';
+            current.indicatorX = x;
+        }
+    }
+
+    const pointerDelta = current.pointerClientX - current.startClientX;
+    const scrollDelta = scrollLeft - current.startScrollLeft;
+    const translateX = Math.max(minTranslateX, Math.min(maxTranslateX, pointerDelta + scrollDelta));
+    if (translateX !== current.translateX) {
+        current.translateX = translateX;
+        current.owner.style.transform = `translate3d(${translateX}px, 0, 0)`;
+    }
+}
+
+function updateOverflow(scrollLeft: number, maxScrollLeft: number): void {
+    hiddenStart.value = scrollLeft > 1;
+    hiddenEnd.value = scrollLeft < maxScrollLeft - 1;
+}
+
+function onStripScroll(): void {
+    const current = drag;
+    const element = strip.value;
+    if (!element) return;
+    if (current) {
+        if (current.geometry.maxScrollLeft === 0) return;
+        const scrollLeft = element.scrollLeft;
+        if (scrollLeft === current.scrollLeft) return;
+        current.scrollLeft = scrollLeft;
+        updateOverflow(scrollLeft, current.geometry.maxScrollLeft);
+    }
+    scheduleStripFrame();
+}
+
+function scheduleStripFrame(): void {
+    if (stripFrame !== null) return;
+    stripFrame = requestAnimationFrame(() => {
+        stripFrame = null;
+        updateStrip(true);
+    });
+}
+
+function updateStrip(autoScroll: boolean): void {
+    const element = strip.value;
+    if (!element) return;
+    const current = drag;
+    const resized = stripResized;
+    stripResized = false;
+    if (resized && !current?.dragging) {
+        // A narrower strip must not hide the tab the user is looking at.
+        tabElements.get(props.activeTabId)?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    }
+
+    if (!current) {
+        updateOverflow(element.scrollLeft, element.scrollWidth - element.clientWidth);
+        return;
+    }
+
+    const previousGeometry = current.geometry;
+    if (resized) {
+        current.geometry = measureDragGeometry(element, current.tabId, current.scrollLeft, current.dragging) ?? previousGeometry;
+    }
+    const { maxScrollLeft, stripRect } = current.geometry;
+    let scrollLeft = Math.max(0, Math.min(current.scrollLeft, maxScrollLeft));
+    if (autoScroll && current.dragging && maxScrollLeft > 0) {
         const edge = 40;
-        const leftDepth = rect.left + edge - state.pointerClientX;
-        const rightDepth = state.pointerClientX - (rect.right - edge);
+        const leftDepth = stripRect.left + edge - current.pointerClientX;
+        const rightDepth = current.pointerClientX - (stripRect.right - edge);
         const velocity =
             leftDepth > 0
                 ? -18 * Math.min(1, leftDepth / edge) ** 2
                 : rightDepth > 0
                   ? 18 * Math.min(1, rightDepth / edge) ** 2
                   : 0;
-        if (velocity) {
-            const before = stripElement.scrollLeft;
-            stripElement.scrollLeft += velocity;
-            if (stripElement.scrollLeft !== before) {
-                dragState.value = {
-                    ...state,
-                    ...destinationAt(state.pointerClientX, state),
-                };
-            }
+        const nextScroll = Math.max(0, Math.min(maxScrollLeft, scrollLeft + velocity));
+        if (nextScroll !== scrollLeft) {
+            element.scrollLeft = nextScroll;
+            const actualScroll = element.scrollLeft;
+            if (actualScroll !== scrollLeft) scheduleStripFrame();
+            scrollLeft = actualScroll;
         }
-        autoScrollFrame = requestAnimationFrame(frame);
-    };
-    autoScrollFrame = requestAnimationFrame(frame);
+    }
+
+    if (scrollLeft !== current.scrollLeft || maxScrollLeft !== previousGeometry.maxScrollLeft) {
+        current.scrollLeft = scrollLeft;
+        updateOverflow(scrollLeft, maxScrollLeft);
+    }
+    if (current.dragging) updateDragPreview(current, previousGeometry.slot);
 }
 
 function onWindowBlur(): void {
-    cancelDrag();
+    finishDrag();
 }
 
 function dismissContextMenuOnOutsidePointer(event: PointerEvent): void {
@@ -719,12 +768,6 @@ if (typeof window !== 'undefined') {
 const hiddenStart = ref(false);
 const hiddenEnd = ref(false);
 const overflowOpen = ref(false);
-function measureOverflow(): void {
-    const element = strip.value;
-    if (!element) return;
-    hiddenStart.value = element.scrollLeft > 1;
-    hiddenEnd.value = element.scrollLeft + element.clientWidth < element.scrollWidth - 1;
-}
 function selectOverflowTab(tabId: string): void {
     overflowOpen.value = false;
     emit('activate', tabId, 'pointer');
@@ -732,20 +775,29 @@ function selectOverflowTab(tabId: string): void {
 let overflowObserver: ResizeObserver | undefined;
 watch(strip, (element) => {
     overflowObserver?.disconnect();
-    if (!element || typeof ResizeObserver === 'undefined') return;
+    if (!element) return;
+    scheduleStripFrame();
+    if (typeof ResizeObserver === 'undefined') return;
     overflowObserver = new ResizeObserver(() => {
-        // A narrower strip must not hide the tab the user is looking at.
-        tabElements.get(props.activeTabId)?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
-        measureOverflow();
+        stripResized = true;
+        scheduleStripFrame();
     });
     overflowObserver.observe(element);
 }, { immediate: true });
-watch(() => props.tabs.length, () => nextTick(measureOverflow));
+watch(() => props.tabs.length, scheduleStripFrame, { flush: 'post' });
+
+onUpdated(() => {
+    if (!drag?.dragging) return;
+    // Reactive classes on either element can be patched during a drag.
+    strip.value?.classList.add('is-drag-active');
+    drag.owner.classList.add('is-dragging');
+});
 
 onBeforeUnmount(() => {
     overflowObserver?.disconnect();
     for (const animation of settlingTabs) animation.cancel();
-    finishDrag();
+    finishDrag('unmount');
+    if (stripFrame !== null) cancelAnimationFrame(stripFrame);
     if (typeof window !== 'undefined') {
         window.removeEventListener('blur', onWindowBlur);
         window.removeEventListener('pointerdown', dismissContextMenuOnOutsidePointer, true);
@@ -854,7 +906,10 @@ watch(
 
 watch(
     () => props.tabs.map((tab) => tab.id),
-    () => {
+    (tabIds, previousIds) => {
+        if (drag && (tabIds.length !== previousIds.length || tabIds.some((id, index) => id !== previousIds[index]))) {
+            finishDrag();
+        }
         const pending = pendingCloseFocus.value;
         if (!pending || props.tabs.some((tab) => tab.id === pending.tabId)) return;
         pendingCloseFocus.value = null;
@@ -901,12 +956,9 @@ watch(
     );
 }
 .workspace-tab-bar-shell.has-hidden-start::before { opacity: 1; }
-.workspace-tab-bar {
-    /* Fade the end edge only while tabs sit past it. */
-    --or3-tab-end-fade: 0px;
-    mask-image: linear-gradient(90deg, #000 calc(100% - var(--or3-tab-end-fade)), transparent);
+.workspace-tab-bar-shell.has-hidden-end .workspace-tab-bar {
+    mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent);
 }
-.workspace-tab-bar-shell.has-hidden-end .workspace-tab-bar { --or3-tab-end-fade: 28px; }
 .workspace-tab-overflow-button {
     display: inline-flex;
     align-items: center;
@@ -972,8 +1024,14 @@ watch(
     transition: transform var(--app-motion-duration-fast, 0.14s)
         var(--app-motion-easing-standard, ease);
 }
-.workspace-tab-bar > .workspace-tab-wrap.or3-reveal-enter-active,
-.workspace-tab-bar > .workspace-tab-wrap.or3-reveal-leave-active {
+.workspace-tab-wrap:not(.or3-reveal-enter-active):not(.or3-reveal-leave-active) {
+    contain: layout style;
+}
+.workspace-tab-bar.is-drag-active > .workspace-tab-wrap {
+    will-change: transform;
+}
+.workspace-tab-bar:not(.is-drag-active) > .workspace-tab-wrap.or3-reveal-enter-active,
+.workspace-tab-bar:not(.is-drag-active) > .workspace-tab-wrap.or3-reveal-leave-active {
     overflow: hidden;
     min-width: 0;
     transition-property: opacity, max-width, margin-inline-start;
@@ -1092,6 +1150,11 @@ watch(
         workspace-tab-pulse 1s
             ease-in-out 180ms infinite alternate;
 }
+.workspace-tab-status.is-attention {
+    background: var(--md-warning, #d97706);
+    border-radius: 1px;
+    transform: rotate(45deg);
+}
 .workspace-tab-status.is-error {
     background: var(--md-error, #ba1a1a);
 }
@@ -1122,21 +1185,27 @@ watch(
     height: 15px;
 }
 .workspace-tab-wrap.is-dragging {
+    z-index: 3;
+    will-change: transform;
     opacity: 0.82;
     user-select: none;
     cursor: grabbing;
     transition: none;
 }
-.workspace-tab-wrap.is-drop-target::before {
-    content: '';
+.workspace-tab-drop-indicator {
     position: absolute;
     z-index: 2;
     top: 5px;
     bottom: 5px;
-    left: -4px;
+    left: 0;
     width: var(--md-border-width, 2px);
     border-radius: var(--md-border-radius, 2px);
     background: var(--md-primary);
+    pointer-events: none;
+    opacity: 0;
+}
+.workspace-tab-bar.is-drag-active .workspace-tab-drop-indicator {
+    will-change: transform;
 }
 :deep(.workspace-tab-new-wrap) {
     flex: none;

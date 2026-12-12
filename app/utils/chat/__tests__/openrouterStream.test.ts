@@ -8,6 +8,7 @@ import {
     startBackgroundStream,
     isBackgroundStreamingEnabled,
     getBackgroundClientToolCapability,
+    clearBackgroundClientToolCapability,
     pollJobStatus,
     BackgroundJobPollError,
     abortBackgroundAdmission,
@@ -112,10 +113,10 @@ describe('openrouterStream', () => {
     it('retains omitted SSE state and clears it on explicit clear or a fresh snapshot', () => {
         let source!: { onmessage?: (event: { data: string }) => void; close: () => void };
         let url = '';
-        vi.stubGlobal('EventSource', class {
+        vi.stubGlobal('EventSource', class extends EventTarget {
             onmessage?: (event: { data: string }) => void;
             close = vi.fn();
-            constructor(value: string) { url = value; source = this; }
+            constructor(value: string) { super(); url = value; source = this; }
         });
         const received: BackgroundJobStatus[] = [];
         const stop = subscribeBackgroundJobStream({ jobId: 'job-1', onStatus: value => received.push(value) });
@@ -175,7 +176,7 @@ describe('openrouterStream', () => {
         const messages = [{ role: 'user', content: 'Question' }];
         const estimate = await estimateChatRequest({ model: 'vendor/model', messages,
             tools: [{ type: 'openrouter:web_search' }],
-            configuration: { model: 'vendor/model', stream: true, max_tokens: 1 }, countText: countTokensApprox });
+            configuration: { model: 'vendor/model', stream: true }, countText: countTokensApprox });
         await expect((async () => {
             for await (const _event of openRouterStream({ apiKey: 'synthetic', model: 'vendor/model:online',
                 orMessages: messages, maxCompletionTokens: 1,
@@ -273,10 +274,10 @@ describe('openrouterStream', () => {
             for (const _status of statuses) accepted.push(await pollJobStatus('job-1'));
         } else {
             let source!: { onmessage?: (event: { data: string }) => void; close: () => void };
-            class EventSourceMock {
+            class EventSourceMock extends EventTarget {
                 onmessage?: (event: { data: string }) => void;
                 close = vi.fn();
-                constructor() { source = this; }
+                constructor() { super(); source = this; }
             }
             vi.stubGlobal('EventSource', EventSourceMock);
             const onError = vi.fn();
@@ -780,6 +781,47 @@ describe('background streaming helpers', () => {
         },
     });
 
+    it('shares capability probes across sends while isolating cancellation and retrying failures', async () => {
+        clearBackgroundClientToolCapability();
+        const fetchMock = vi.fn().mockRejectedValueOnce(new Error('offline'))
+            .mockResolvedValueOnce(createJsonResponse({ available: true }));
+        vi.stubGlobal('fetch', fetchMock);
+        expect((await getBackgroundClientToolCapability()).available).toBe(false);
+        const controller = new AbortController();
+        const cancelled = getBackgroundClientToolCapability(controller.signal);
+        const other = getBackgroundClientToolCapability();
+        controller.abort();
+        await expect(cancelled).rejects.toMatchObject({ name: 'AbortError' });
+        expect((await other).available).toBe(true);
+        expect((await getBackgroundClientToolCapability()).available).toBe(true);
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+        clearBackgroundClientToolCapability();
+    });
+
+    it('expires capability data after five minutes and isolates replacement sessions', async () => {
+        clearBackgroundClientToolCapability();
+        const now = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
+        const fetchMock = vi.fn().mockImplementation(async () => createJsonResponse({ available: true }));
+        vi.stubGlobal('fetch', fetchMock);
+        try {
+            await getBackgroundClientToolCapability();
+            now.mockReturnValue(1_299_999);
+            await getBackgroundClientToolCapability();
+            expect(fetchMock).toHaveBeenCalledOnce();
+            now.mockReturnValue(1_300_000);
+            await getBackgroundClientToolCapability();
+            expect(fetchMock).toHaveBeenCalledTimes(2);
+            revalidatedSession = { authenticated: true, user: { id: 'new-user' }, authorizationRevision: 12,
+                workspace: { id: 'workspace-2', name: 'Shared' }, role: 'editor' };
+            await getBackgroundClientToolCapability();
+            expect(fetchMock).toHaveBeenCalledTimes(3);
+        } finally {
+            revalidatedSession = null;
+            clearBackgroundClientToolCapability();
+            now.mockRestore();
+        }
+    });
+
     it('negotiates durable delegation separately from defaults metadata and sends both in admission', async () => {
         const fetchMock = vi.fn()
             .mockResolvedValueOnce(createJsonResponse({ available: true }))
@@ -787,6 +829,7 @@ describe('background streaming helpers', () => {
             .mockResolvedValueOnce(createJsonResponse({ jobId: 'job-1', status: 'streaming', historyVersion: 1 }));
         vi.stubGlobal('fetch', fetchMock);
         expect(await getBackgroundClientToolCapability()).toEqual({ available: true, defaultsCapture: false, durableDelegation: false, serverModelSearch: false });
+        clearBackgroundClientToolCapability();
         expect(await getBackgroundClientToolCapability()).toEqual({ available: true, defaultsCapture: true, durableDelegation: true, serverModelSearch: true });
         const instruction = { role: 'system' as const, content: [{ type: 'text' as const, text: 'Selected prompt' }] };
         await startBackgroundStream({ model: 'model-1', orMessages: [instruction, { role: 'user', content: 'Task' }],
@@ -811,6 +854,17 @@ describe('background streaming helpers', () => {
         const body = JSON.parse(gunzipSync(Buffer.from(await init.body.arrayBuffer())).toString());
         expect(body._backgroundAdmissionId).toBe('admission-test');
         expect(body.messages[0].content).toBe(content);
+    });
+
+    it('stops after one definitive capacity rejection', async () => {
+        const fetchMock = vi.fn().mockResolvedValue(createJsonResponse({
+            code: 'background_capacity_exceeded', error: 'Background slots are occupied.',
+        }, 429));
+        vi.stubGlobal('fetch', fetchMock);
+        await expect(startBackgroundStream({ model: 'model-1', orMessages: [{ role: 'user', content: 'Hi' }],
+            modalities: ['text'], threadId: 't1', messageId: 'm1', history: testHistory() }))
+            .rejects.toMatchObject({ backgroundAdmissionRetryable: false });
+        expect(fetchMock).toHaveBeenCalledOnce();
     });
 
     it('does not retry or disable ordinary background streaming after durable delegation is refused', async () => {
@@ -849,7 +903,7 @@ describe('background streaming helpers', () => {
             streamedFieldMode: 'cumulative-snapshot',
         });
 
-        expect(result.jobId).toBe('job-1');
+        expect(result).toMatchObject({ status: 'streaming', jobId: 'job-1' });
         expect(localStorage.getItem('or3:background-streaming-available')).toBe(
             'true'
         );
@@ -1075,7 +1129,9 @@ describe('background streaming helpers', () => {
             expect(fetchMock.mock.calls.slice(0, 3).every(([, init]) =>
                 JSON.parse(String(init.body))._backgroundAdmissionId === 'lost-admission')).toBe(true);
             const [url, init] = fetchMock.mock.calls[3]!;
-            expect(url).toBe('/api/jobs/admission/lost-admission?workspaceId=workspace-1');
+            const lookup = new URL(String(url), 'http://localhost');
+            expect(lookup.pathname).toBe('/api/jobs/admission/lost-admission');
+            expect(Object.fromEntries(lookup.searchParams)).toMatchObject({ workspaceId: 'workspace-1', threadId: 't1', messageId: 'm1' });
             expect(init).toMatchObject({ credentials: 'include', cache: 'no-store' });
         }
     );

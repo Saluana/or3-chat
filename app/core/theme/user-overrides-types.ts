@@ -106,6 +106,11 @@ export interface UserThemeOverrides {
         info?: string;
         infoHover?: string;
         infoActive?: string;
+        // Advanced text roles
+        textMuted?: string;
+        textDimmed?: string;
+        textToned?: string;
+        textHighlighted?: string;
         // Chat
         assistantMessage?: string;
     };

@@ -28,6 +28,15 @@ your server and its data. Installation still requires the appropriate developmen
 restart or production build. Managed installations show their included themes
 and explain why custom uploads are unavailable.
 
+Choose **Liquid Glass** for a floating glass sidebar, frosted dialogs, menus and cards, and clear glass chat controls over a soft colour atmosphere. Its tints, springs and motion follow [Liquid Glass UI](https://github.com/bilalgursen/liquid-glass): dialogs rise and settle, menus swell out of their buttons, and controls swell under the pointer. The composer, workspace tabs, document toolbar, segmented controls, empty-state cards and scroll button also bend the page at their rim in browsers that support SVG backdrop filters (Chromium-based browsers); elsewhere they keep the frosted look. Icons are [Hugeicons](https://hugeicons.com). The theme supports light and dark appearance, uses solid surfaces when reduced transparency is enabled, and stills its motion when reduced motion is on.
+
+Choose **Material** for Roboto typography, tonal cards and Material Symbols.
+On phones, the theme keeps the default interface scale at 100%. The chat
+composer gives each 40px icon button a 48px tap area. The composer stays flat
+when focused. A primary-colored caret shows where you’re typing, and a focus
+ring appears when you Tab into the editor. Open **Settings → Current
+model** in the composer to see the model filters and search field in a bottom sheet.
+
 ## Choose an authoring path
 
 **Declarative themes** contain `or3.theme.json`, a manifest, and optional local
@@ -58,8 +67,15 @@ when the result differs from your expectation.
 
 ## Examples in the checkout
 
-`app/theme/blank`, `app/theme/retro`, and `app/theme/cyberpunk` are trusted source
-themes. Study their tokens and recipes; copying their TypeScript/Vue files into
+`app/theme/blank`, `app/theme/retro`, `app/theme/cyberpunk`, `app/theme/material`, and
+`app/theme/carbon` are trusted source themes. Material and Carbon show how a design
+system maps onto the host's typography, motion, focus, layout, and palette tokens. Study their tokens and recipes; copying their TypeScript/Vue files into
 a declarative ZIP will be refused. A packaged workspace profile is offered as a
 choice, not applied automatically when its theme is selected. See
 [Workspace profiles](/documentation/architecture/workspace-profiles).
+
+Material implements Google's Material Design 3. Its stylesheet publishes the M3
+system tokens (`--md-sys-color-*`, `--md-sys-typescale-*`, `--md-sys-shape-*`,
+`--md-sys-motion-*`, `--md-sys-elevation-*`), it ships Roboto (SIL OFL 1.1) as a
+local variable font, and every icon token maps to a bundled `m3-symbols` subset
+of [Material Symbols](https://github.com/google/material-design-icons) (Apache 2.0).

@@ -760,7 +760,9 @@ describe('memory background job admission and lifecycle', () => {
                 parameters: { type: 'object', properties: {} } } }], _toolRuntime: { delegate_chat: 'client' } } }))
             .rejects.toMatchObject({ name: 'BackgroundDurableDelegationUnsupportedError' });
         expect(fetchMock).not.toHaveBeenCalled();
-        const { jobId } = await startBackgroundStream(params);
+        const started = await startBackgroundStream(params);
+        if (started.status !== 'streaming') throw new Error('Expected a live admission');
+        const { jobId } = started;
         await vi.waitFor(async () => expect((await memoryJobProvider.getJob(jobId, 'user-1'))?.status).toBe('complete'));
         const job = (await memoryJobProvider.getJob(jobId, 'user-1'))!;
         expect(getChatJobExecution(job)?.delegationDefaults).toEqual(defaults);
@@ -841,6 +843,7 @@ describe('memory background job admission and lifecycle', () => {
             startBackgroundStream(params),
             startBackgroundStream(params),
         ]);
+        if (first.status !== 'streaming' || second.status !== 'streaming') throw new Error('Expected a live admission');
         expect(second.jobId).toBe(first.jobId);
         await vi.waitFor(async () => {
             expect(
@@ -858,13 +861,28 @@ describe('memory background job admission and lifecycle', () => {
             await memoryJobProvider.claimJob!(id, 'dead', now, now + 10);
             await memoryJobProvider.updateJob(id, { contentChunk: 'durable checkpoint', reasoningChunk: 'durable reason', leaseOwner: 'dead' });
             await memoryJobProvider.abortJob(id, 'user-1');
+            await createJob({ kind: 'workflow', messageId: 'busy-workflow' });
+            config.maxConcurrentJobs = 1;
             clock.mockReturnValue(now + 11);
             const recovered = await memoryJobProvider.claimJob!(id, 'recovery', now + 11, now + 60_000);
+            expect(recovered).not.toBeNull();
             const execute = vi.fn();
             await runClaimedBackgroundJob(recovered!, { provider: memoryJobProvider, encryptionKey: secret, execute });
             expect(execute).not.toHaveBeenCalled();
             expect(await memoryJobProvider.getJob(id, 'user-1')).toMatchObject({ status: 'aborted', content: 'durable checkpoint', reasoning: 'durable reason' });
         } finally { clock.mockRestore(); }
+    });
+
+    it('retains a dispatched ordinary round for explicit Continue when its worker disappears', async () => {
+        const now = Date.now();
+        const id = await createJob({ execution: { ...execution(), modelDispatch: 'started' } });
+        await memoryJobProvider.claimJob!(id, 'old', now, now + 1000);
+        await memoryJobProvider.updateJob(id, { contentChunk: 'saved words', leaseOwner: 'old' });
+        const recovered = await memoryJobProvider.claimJob!(id, 'new', now + 1001, now + 60_000);
+        const execute = vi.fn();
+        await runClaimedBackgroundJob(recovered!, { provider: memoryJobProvider, encryptionKey: secret, execute });
+        expect(execute).not.toHaveBeenCalled();
+        expect(await memoryJobProvider.getJob(id, 'user-1')).toMatchObject({ status: 'error', content: 'saved words' });
     });
 
     it('refuses to dispatch a recovered request with outstanding model-dispatch evidence', async () => {
@@ -1000,6 +1018,41 @@ describe('memory background job admission and lifecycle', () => {
             ).toBe('complete');
         });
         expect(execute).toHaveBeenCalledOnce();
+    });
+
+    it('cancels the running request at its last confirmed lease expiry when renewal hangs', async () => {
+        vi.useFakeTimers();
+        try {
+            const jobId = await createJob({ execution: execution() });
+            const now = Date.now();
+            const claimed = await memoryJobProvider.claimJob!(jobId, 'worker', now, now + 3_000);
+            let releaseRenewal!: (renewed: boolean) => void;
+            const renewJobLease = vi.fn(() => new Promise<boolean>(resolve => { releaseRenewal = resolve; }));
+            const closed = vi.fn();
+            const running = runClaimedBackgroundJob(claimed!, {
+                provider: { ...memoryJobProvider, renewJobLease },
+                encryptionKey: secret, leaseMs: 3_000,
+                execute: async (_id, _context, _provider, signal) => {
+                    await new Promise<void>(resolve => signal!.addEventListener('abort', () => {
+                        closed();
+                        resolve();
+                    }, { once: true }));
+                },
+            });
+            try {
+                await vi.advanceTimersByTimeAsync(2_999);
+                expect(renewJobLease).toHaveBeenCalledOnce();
+                expect(closed).not.toHaveBeenCalled();
+                await vi.advanceTimersByTimeAsync(1);
+                expect(closed).toHaveBeenCalledOnce();
+                await running;
+            } finally {
+                releaseRenewal(false);
+                await running;
+            }
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it('fails safely instead of replaying an uncheckpointed tool side effect', async () => {

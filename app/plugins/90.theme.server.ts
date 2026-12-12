@@ -65,7 +65,9 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         if (!patch) return;
         const payload = (nuxtApp.payload ||= { data: {} } as any);
         payload.data = payload.data || {};
-        payload.data.__or3ThemeAppConfigPatch = cloneDeep(patch);
+        // The client derives its icon aliases from the icon registry payload.
+        const { icon: _icon, ...payloadPatch } = patch;
+        payload.data.__or3ThemeAppConfigPatch = cloneDeep(payloadPatch);
     };
 
     const applyEffectiveAppConfig = (
@@ -188,21 +190,20 @@ export default defineNuxtPlugin(async (nuxtApp) => {
                 : { ...CORE_APP_COMPONENT_DEFAULTS };
     };
 
-    // Ensure the default theme is available for initial SSR render
-    try {
-        await ensureThemeLoaded(DEFAULT_THEME);
-    } catch (error) {
-        if (import.meta.dev) {
-            console.warn('[theme] Failed to load default theme on SSR.', error);
-        }
-    }
-
-    const cookieTheme = sanitize(
-        readCookie(
-            nuxtApp.ssrContext?.event.node.req.headers.cookie,
-            ACTIVE_THEME_COOKIE
-        )
+    const requestedTheme = readCookie(
+        nuxtApp.ssrContext?.event.node.req.headers.cookie,
+        ACTIVE_THEME_COOKIE
     );
+    const cookieTheme = sanitize(requestedTheme);
+    if (import.meta.dev && requestedTheme && !cookieTheme) {
+        // Usually a theme folder added while the dev server was running
+        // before it was compiled, or a typo in a theme name.
+        console.warn(
+            `[theme] Requested theme "${requestedTheme}" is not registered; rendering "${DEFAULT_THEME}". ` +
+                `Registered themes: ${[...availableThemes].join(', ') || '(none)'}. ` +
+                'Run `bun run theme:validate` or restart the dev server after adding a theme.'
+        );
+    }
 
     // If previous default changed and the cookie theme equals the previous default,
     // prefer the new DEFAULT_THEME (treat as a default migration rather than an explicit user choice).
@@ -211,23 +212,37 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         previousDefault !== DEFAULT_THEME &&
         cookieTheme === previousDefault;
 
-    if (!shouldMigrateDefault && cookieTheme && cookieTheme !== DEFAULT_THEME) {
+    const initialTheme = !shouldMigrateDefault && cookieTheme ? cookieTheme : DEFAULT_THEME;
+    if (initialTheme !== DEFAULT_THEME) {
         try {
-            const available = await ensureThemeLoaded(cookieTheme);
-
+            const available = await ensureThemeLoaded(initialTheme);
             if (available) {
-                activeTheme.value = cookieTheme;
-            } else if (import.meta.dev) {
-                console.warn(
-                    `[theme] Cookie theme "${cookieTheme}" unavailable on SSR. Using "${DEFAULT_THEME}".`
-                );
+                activeTheme.value = initialTheme;
+            } else {
+                if (import.meta.dev) {
+                    console.warn(
+                        `[theme] Cookie theme "${initialTheme}" unavailable on SSR. Using "${DEFAULT_THEME}".`
+                    );
+                }
+                await ensureThemeLoaded(DEFAULT_THEME);
             }
         } catch (error) {
             if (import.meta.dev) {
                 console.warn(
-                    `[theme] Failed to initialize cookie theme "${cookieTheme}" on SSR. Using "${DEFAULT_THEME}".`,
+                    `[theme] Failed to initialize cookie theme "${initialTheme}" on SSR. Using "${DEFAULT_THEME}".`,
                     error
                 );
+            }
+            try {
+                await ensureThemeLoaded(DEFAULT_THEME);
+            } catch {}
+        }
+    } else {
+        try {
+            await ensureThemeLoaded(DEFAULT_THEME);
+        } catch (error) {
+            if (import.meta.dev) {
+                console.warn('[theme] Failed to load default theme on SSR.', error);
             }
         }
     }

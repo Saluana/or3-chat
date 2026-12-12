@@ -52,7 +52,6 @@ import {
 import { getWorkspaceDb } from '~/db/client'
 import { createThreadInDb } from '~/db/threads'
 import { createMessageInDb } from '~/db/messages'
-import { markdownToTipTapDoc } from '~/utils/chat/markdownToTipTapDoc'
 
 export interface HostActionOutcome {
     readonly status: 'created-document' | 'replaced-document' | 'continued-in-chat'
@@ -229,6 +228,7 @@ export function usePortableHostActions() {
                 // land before the write. The row just verified is exactly the one the
                 // user approved; pass it so the guarded update re-verifies it as it
                 // reads the row and writes against that same snapshot.
+                const { markdownToTipTapDoc } = await import('~/utils/chat/markdownToTipTapDoc')
                 const updated = await updateDocumentInDb(db, prepared.plan.documentId, {
                     // Content-only: an approved replace never renames the document.
                     content: markdownToTipTapDoc(prepared.plan.content) as CreateDocumentInput['content'],
@@ -259,6 +259,7 @@ export function usePortableHostActions() {
                 }
             }
 
+            const { markdownToTipTapDoc } = await import('~/utils/chat/markdownToTipTapDoc')
             const document = await createDocumentInDb(db, {
                 title: prepared.plan.title,
                 content: markdownToTipTapDoc(prepared.plan.content) as CreateDocumentInput['content'],

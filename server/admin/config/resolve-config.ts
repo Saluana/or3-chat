@@ -455,6 +455,7 @@ export function buildOr3CloudConfigFromEnv(
                     env.OR3_BACKGROUND_MAX_JOBS,
                     DEFAULT_BACKGROUND_MAX_JOBS,
                 ) ?? DEFAULT_BACKGROUND_MAX_JOBS,
+            maxConcurrentJobsPerWorkspace: envNum(env.OR3_BACKGROUND_MAX_JOBS_PER_WORKSPACE, 10) ?? 10,
             maxConcurrentJobsPerUser:
                 envNum(
                     env.OR3_BACKGROUND_MAX_JOBS_PER_USER,

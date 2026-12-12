@@ -90,6 +90,7 @@ import type { Notification, NotificationAction } from '~/db/schema';
 import { NOTIFICATION_POPOVER_CLOSE_KEY } from './notification-popover';
 import { getActiveWorkspaceId } from '~/db/client';
 import { getGlobalMultiPaneApi } from '~/utils/multiPaneApi';
+import { getWorkspaceResourceNavigationApi } from '~/utils/workspaceResourceNavigation';
 
 const props = withDefaults(
     defineProps<{
@@ -219,6 +220,17 @@ async function handleActionClick(action: NotificationAction) {
         };
         const threadId = target.threadId ?? target.thread_id;
         const documentId = target.documentId ?? target.document_id;
+        // Directly rebinding the pane would carry the current tab's draft
+        // into the notification target. Let the workspace own the switch.
+        const navigation = getWorkspaceResourceNavigationApi();
+        if (navigation?.canOpenInNewTab() && (threadId || documentId)) {
+            await navigation.openResource(
+                threadId ? { kind: 'chat', threadId } : { kind: 'document', documentId: documentId! },
+                'new-tab',
+                { reuseExisting: true }
+            );
+            return;
+        }
         const multiPane = getGlobalMultiPaneApi();
         if (threadId && multiPane) {
             const idx = multiPane.activePaneIndex.value ?? 0;

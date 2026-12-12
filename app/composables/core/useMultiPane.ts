@@ -359,27 +359,59 @@ export function useMultiPane(
     });
 
     const loadMessagesFor = options.loadMessagesFor || defaultLoadMessagesFor;
+    let readObservedHistory: ((id: string) => MultiPaneMessage[] | Promise<MultiPaneMessage[]>) | undefined;
 
     if (getCurrentScope() && typeof (globalThis as { window?: unknown }).window !== 'undefined' && !options.loadMessagesFor) {
-        // Observe only open conversations in the captured local workspace. Sync
-        // already delivers rows to Dexie; refreshing views needs no HTTP polling.
+        // Use the first observed read to seed a cold pane. A recently viewed
+        // history keeps its observation ranges so writes can invalidate it
+        // while hidden, without reading that thread again until it is opened.
         const workspaceRevision = ref(0);
-        // A combined liveQuery reruns every open history when any one thread
-        // changes. Keep one owned observer per distinct open conversation so
-        // an idle pane retains its history objects during neighboring writes.
+        const HISTORY_CACHE_SIZE = 20;
         const HISTORY_RESAMPLE_INTERVAL_MS = 2000;
-        type HistoryObserver = { subscription?: Subscription; retry?: ReturnType<typeof setTimeout>; timer?: ReturnType<typeof setTimeout>; cancelWait?: () => void; lastStart?: number; allowImmediate?: boolean; failures: number; active?: Promise<MultiPaneMessage[]>; generation: number };
+        type HistoryObserver = {
+            subscription?: Subscription;
+            retry?: ReturnType<typeof setTimeout>;
+            timer?: ReturnType<typeof setTimeout>;
+            cancelWait?: () => void;
+            lastStart?: number;
+            allowImmediate?: boolean;
+            failures: number;
+            active?: Promise<MultiPaneMessage[]>;
+            generation: number;
+            messages?: MultiPaneMessage[];
+            initial?: Promise<MultiPaneMessage[]>;
+            resolveInitial?: (messages: MultiPaneMessage[]) => void;
+            rejectInitial?: (error: unknown) => void;
+        };
         const histories = new Map<string, HistoryObserver>();
-        const releaseObserver = (observer: HistoryObserver) => {
+        const isShown = (id: string) => panes.value.some(pane => pane.mode === 'chat' && pane.threadId === id);
+        const clearInitial = (observer: HistoryObserver) => {
+            observer.resolveInitial = undefined;
+            observer.rejectInitial = undefined;
+            observer.initial = undefined;
+        };
+        const settleInitial = (observer: HistoryObserver, messages: MultiPaneMessage[]) => {
+            observer.resolveInitial?.(messages);
+            clearInitial(observer);
+        };
+        const releaseObserver = (id: string, observer: HistoryObserver) => {
+            histories.delete(id);
             observer.generation++;
             observer.subscription?.unsubscribe();
             if (observer.retry) clearTimeout(observer.retry);
-            if (observer.timer) clearTimeout(observer.timer);
             observer.cancelWait?.();
+            settleInitial(observer, []);
         };
         const releaseHistories = () => {
-            for (const observer of histories.values()) releaseObserver(observer);
-            histories.clear();
+            for (const [id, observer] of histories) releaseObserver(id, observer);
+        };
+        const trimHistories = (keepId?: string) => {
+            for (const [id, observer] of histories) {
+                if (id === keepId || observer.initial || isShown(id)) continue;
+                if (!observer.messages || observer.timer || observer.active || histories.size > HISTORY_CACHE_SIZE) {
+                    releaseObserver(id, observer);
+                }
+            }
         };
         const stopWorkspace = subscribeActiveWorkspaceDb(() => {
             workspaceReadGeneration++;
@@ -387,76 +419,97 @@ export function useMultiPane(
             for (const pane of panes.value) pane.messages = [];
             workspaceRevision.value++;
         });
+        function observeHistory(id: string): HistoryObserver {
+            const existing = histories.get(id);
+            if (existing) return existing;
+
+            const db = getDb();
+            const observer: HistoryObserver = { failures: 0, generation: 0 };
+            histories.set(id, observer);
+            const isCurrent = () => histories.get(id) === observer && getDb() === db;
+            const subscribe = () => {
+                if (!isCurrent()) return;
+                observer.retry = undefined;
+                observer.subscription = liveQuery(async () => {
+                    if (!isCurrent()) return [];
+                    // Dexie retained the exact ranges read by this thread.
+                    // Invalidation of a hidden snapshot needs no database scan.
+                    if (!observer.initial && !isShown(id)) {
+                        releaseObserver(id, observer);
+                        return [];
+                    }
+                    observer.cancelWait?.();
+                    const generation = ++observer.generation;
+                    // A superseded read can still be using IndexedDB. Keep
+                    // actual reads serial and let only the latest waiter run.
+                    if (observer.active) await Dexie.Promise.resolve(observer.active).catch(() => {});
+                    if (generation !== observer.generation || !isCurrent()) return [];
+                    const elapsed = observer.lastStart === undefined ? Infinity : Math.max(0, performance.now() - observer.lastStart);
+                    const delay = observer.allowImmediate ? 0 : Math.max(0, HISTORY_RESAMPLE_INTERVAL_MS - elapsed);
+                    observer.allowImmediate = !delay && observer.lastStart !== undefined && elapsed >= HISTORY_RESAMPLE_INTERVAL_MS;
+                    if (delay) {
+                        const proceed = await new Promise<boolean>(resolve => {
+                            observer.cancelWait = () => { clearTimeout(observer.timer); observer.timer = undefined; observer.cancelWait = undefined; resolve(false); };
+                            observer.timer = setTimeout(() => { observer.timer = undefined; observer.cancelWait = undefined; resolve(true); }, delay);
+                        });
+                        if (!proceed) return [];
+                    }
+                    if (generation !== observer.generation || !isCurrent()) return [];
+                    if (observer.lastStart !== undefined) observer.lastStart = performance.now();
+                    const active = loadMessagesInDb(id, db);
+                    observer.active = active;
+                    try { return await active; }
+                    finally { if (observer.active === active) observer.active = undefined; }
+                }).subscribe({
+                    next: messages => {
+                        if (!isCurrent()) return;
+                        // Allow one prompt refresh after the first snapshot.
+                        if (observer.lastStart === undefined) {
+                            observer.lastStart = performance.now();
+                            observer.allowImmediate = true;
+                        }
+                        observer.failures = 0;
+                        observer.messages = markRaw(messages);
+                        settleInitial(observer, messages);
+                        for (const pane of panes.value) {
+                            if (pane.mode === 'chat' && pane.threadId === id) pane.messages = messages;
+                        }
+                        if (histories.size > HISTORY_CACHE_SIZE) trimHistories(id);
+                    },
+                    error: error => {
+                        if (!isCurrent()) return;
+                        observer.generation++;
+                        observer.cancelWait?.();
+                        observer.subscription?.unsubscribe();
+                        observer.messages = undefined;
+                        observer.rejectInitial?.(error);
+                        clearInitial(observer);
+                        observer.lastStart = undefined;
+                        observer.allowImmediate = false;
+                        const delay = Math.min(30_000, 1000 * 2 ** Math.min(observer.failures++, 5));
+                        observer.retry = setTimeout(subscribe, delay);
+                        if (import.meta.dev) console.warn('[useMultiPane] History observation failed:', error);
+                    },
+                });
+            };
+            subscribe();
+            return observer;
+        }
+        readObservedHistory = id => {
+            const observer = observeHistory(id);
+            histories.delete(id);
+            histories.set(id, observer);
+            return observer.messages ?? (observer.initial ??= new Promise((resolve, reject) => {
+                observer.resolveInitial = resolve;
+                observer.rejectInitial = reject;
+            }));
+        };
         const stopWatching = watch(
             () => [workspaceRevision.value, ...panes.value.map(pane => `${pane.id}\0${pane.mode}\0${pane.threadId}`)],
             () => {
-                const db = getDb();
                 const ids = new Set(panes.value.filter(pane => pane.mode === 'chat' && pane.threadId).map(pane => pane.threadId));
-                for (const [id, observer] of histories) {
-                    if (ids.has(id)) continue;
-                    releaseObserver(observer);
-                    histories.delete(id);
-                }
-                for (const id of ids) {
-                    if (histories.has(id)) continue;
-                    const observer: HistoryObserver = { failures: 0, generation: 0 };
-                    histories.set(id, observer);
-                    const subscribe = () => {
-                        if (histories.get(id) !== observer || getDb() !== db) return;
-                        observer.retry = undefined;
-                        observer.subscription = liveQuery(async () => {
-                            // Dexie may restart a query while an earlier read is still running.
-                            // Retain only the latest waiter and let each actual read finish before starting another.
-                            observer.cancelWait?.();
-                            const generation = ++observer.generation;
-                            if (observer.active) await Dexie.Promise.resolve(observer.active).catch(() => {});
-                            if (generation !== observer.generation || histories.get(id) !== observer || getDb() !== db) return [];
-                            const now = performance.now();
-                            const elapsed = observer.lastStart === undefined ? Infinity : Math.max(0, now - observer.lastStart);
-                            const delay = observer.allowImmediate ? 0 : Math.max(0, HISTORY_RESAMPLE_INTERVAL_MS - elapsed);
-                            observer.allowImmediate = !delay && observer.lastStart !== undefined && elapsed >= HISTORY_RESAMPLE_INTERVAL_MS;
-                            if (delay) {
-                                const proceed = await new Promise<boolean>(resolve => {
-                                    observer.cancelWait = () => { clearTimeout(observer.timer); observer.timer = undefined; observer.cancelWait = undefined; resolve(false); };
-                                    observer.timer = setTimeout(() => { observer.timer = undefined; observer.cancelWait = undefined; resolve(true); }, delay);
-                                });
-                                if (!proceed) return [];
-                            }
-                            if (generation !== observer.generation || histories.get(id) !== observer || getDb() !== db) return [];
-                            if (observer.lastStart !== undefined) observer.lastStart = performance.now();
-                            const active = loadMessagesInDb(id, db);
-                            observer.active = active;
-                            try { return await active; }
-                            finally { if (observer.active === active) observer.active = undefined; }
-                        }).subscribe({
-                        next: messages => {
-                            if (histories.get(id) !== observer || getDb() !== db) return;
-                            // Initial scans can be invalidated before Dexie publishes any history.
-                            // Start the burst window only once the pane has a snapshot to display.
-                            if (observer.lastStart === undefined) {
-                                observer.lastStart = performance.now();
-                                observer.allowImmediate = true;
-                            }
-                            observer.failures = 0;
-                            for (const pane of panes.value) {
-                                if (pane.mode === 'chat' && pane.threadId === id) pane.messages = markRaw(messages);
-                            }
-                        },
-                        error: error => {
-                            if (histories.get(id) !== observer || getDb() !== db) return;
-                            observer.generation++;
-                            observer.cancelWait?.();
-                            observer.subscription?.unsubscribe();
-                            observer.lastStart = undefined;
-                            observer.allowImmediate = false;
-                            const delay = Math.min(30_000, 1000 * 2 ** Math.min(observer.failures++, 5));
-                            observer.retry = setTimeout(subscribe, delay);
-                            if (import.meta.dev) console.warn('[useMultiPane] History observation failed:', error);
-                        },
-                        });
-                    };
-                    subscribe();
-                }
+                for (const id of ids) observeHistory(id);
+                trimHistories();
             },
             { immediate: true }
         );
@@ -791,8 +844,18 @@ export function useMultiPane(
             }
             return true;
         }
-        const loadedMessages = await loadMessagesFor(requested);
+        let loadedMessages: MultiPaneMessage[];
+        if (readObservedHistory) {
+            const db = getDb();
+            const history = readObservedHistory(requested);
+            loadedMessages = Array.isArray(history)
+                ? history
+                : await history.catch(() => loadMessagesInDb(requested, db));
+        } else {
+            loadedMessages = await loadMessagesFor(requested);
+        }
         if (
+            disposed ||
             paneLoadGenerations.get(pane.id) !== loadGeneration ||
             workspaceGeneration !== workspaceReadGeneration ||
             pane.threadId !== oldId || options.isCurrent?.() === false ||

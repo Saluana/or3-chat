@@ -110,16 +110,18 @@ describe('clearWorkspaceDbsOnLogout', () => {
 
     it('falls back to cached workspace list when getDatabaseNames fails', async () => {
         getDatabaseNames.mockRejectedValue(new Error('blocked'));
+        const guestEdit = `or3:message-edit:v1:${JSON.stringify([null, 'or3-db-ws-3', 'thread', 'message'])}`;
+        localStorage.setItem(guestEdit, 'pending');
         getKvByName.mockImplementation(async (name: string) => {
             if (name === 'workspace.manager.cache') {
                 return {
                     value: JSON.stringify({
-                        workspaces: [{ _id: 'ws-3' }, { _id: 'ws-4' }],
+                        workspaces: [{ id: 'ws-3' }, { _id: 'ws-4' }, {}],
                     }),
                 };
             }
             if (name.endsWith('ws-3')) return { value: 'clear' };
-            if (name.endsWith('ws-4')) return { value: 'keep' };
+            if (name.endsWith('ws-4')) return { value: 'clear' };
             return null;
         });
 
@@ -128,7 +130,46 @@ describe('clearWorkspaceDbsOnLogout', () => {
         );
         await clearWorkspaceDbsOnLogout();
 
-        expect(deleteDb).toHaveBeenCalledTimes(1);
-        expect(deleteDb).toHaveBeenCalledWith('or3-db-ws-3');
+        expect(deleteDb.mock.calls.map(([name]) => name).sort()).toEqual(['or3-db-ws-3', 'or3-db-ws-4']);
+        expect(localStorage.getItem(guestEdit)).toBeNull();
+        expect(getKvByName).not.toHaveBeenCalledWith('workspace.logout.policy.undefined', expect.anything());
+    });
+
+    it('purges account-scoped recovery storage namespaces on clear-on-logout while preserving other accounts and keep workspaces', async () => {
+        const { clearWorkspaceDbsOnLogout, rememberWorkspaceCacheAccount } =
+            await import('~/utils/workspace-db-logout');
+        rememberWorkspaceCacheAccount('shared', 'user-a');
+        rememberWorkspaceCacheAccount('shared', 'user-b');
+        rememberWorkspaceCacheAccount('keep', 'user-a');
+
+        const userASharedKeys = [
+            `or3:document:v1:${JSON.stringify(['user-a', 'or3-db-shared'])}:doc-1`,
+            `or3:document-ai:v1:${JSON.stringify(['user-a', 'or3-db-shared'])}:doc-1`,
+            `or3:message-edit:v1:${JSON.stringify(['user-a', 'or3-db-shared', 'thread-1', 'msg-1'])}`,
+            `or3:stream:${JSON.stringify(['user-a', 'or3-db-shared', 'msg-2', 'gen-1'])}`,
+        ];
+        const preservedKeys = [
+            `or3:document:v1:${JSON.stringify(['user-b', 'or3-db-shared'])}:doc-1`,
+            `or3:stream:${JSON.stringify(['user-b', 'or3-db-shared', 'msg-2', 'gen-1'])}`,
+            `or3:document:v1:${JSON.stringify(['user-a', 'or3-db-keep'])}:doc-2`,
+        ];
+        for (const key of [...userASharedKeys, ...preservedKeys]) {
+            localStorage.setItem(key, '{"saved":true}');
+        }
+
+        getKvByName.mockImplementation(async (name: string) => {
+            if (name.endsWith('.keep')) return { value: 'keep' };
+            return null;
+        });
+
+        await clearWorkspaceDbsOnLogout(() => true, 'clear', 'user-a');
+
+        expect(deleteDb).not.toHaveBeenCalled();
+        for (const key of userASharedKeys) {
+            expect(localStorage.getItem(key)).toBeNull();
+        }
+        for (const key of preservedKeys) {
+            expect(localStorage.getItem(key)).toBe('{"saved":true}');
+        }
     });
 });

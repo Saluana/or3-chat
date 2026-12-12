@@ -346,6 +346,7 @@ for (const theme of ['blank', 'retro', 'cyberpunk']) for (const mode of ['light'
             await page.waitForFunction(() => (window as typeof window & { __OR3_APP_INIT_FIRED__?: boolean }).__OR3_APP_INIT_FIRED__ === true);
             await expect(page.getByRole('textbox', { name: 'Message input' })).toBeVisible();
             const dismiss = page.getByRole('button', { name: 'Dismiss welcome' });
+            await dismiss.waitFor({ state: 'visible', timeout: 2000 }).catch(() => {});
             if (await dismiss.isVisible()) await dismiss.click();
             const ready = await geometry();
             await testInfo.attach('after-hydration', { body: await page.screenshot({ path: testInfo.outputPath('after-hydration.png') }), contentType: 'image/png' });

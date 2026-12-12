@@ -21,7 +21,7 @@
             <template #default>
                 <span class="flex flex-col items-center gap-1 w-full">
                     <span class="relative inline-flex">
-                        <UIcon name="i-lucide-plug" class="w-5 h-5" />
+                        <UIcon :name="iconConnections" class="w-5 h-5" />
                         <span
                             v-if="hydrated && needsConnection"
                             class="absolute -top-0.5 -right-1 size-2 rounded-full bg-[var(--md-error)] ring-2 ring-[var(--md-surface)]"
@@ -80,8 +80,8 @@
                     >Disconnect</button>
                 </section>
                 <div v-if="isConnected" class="flex gap-1 pl-[46px] pr-2 pb-1.5">
-                    <a class="connection-link" href="https://openrouter.ai/activity" target="_blank" rel="noopener">Usage <UIcon name="i-lucide-arrow-up-right" class="size-3" /></a>
-                    <a class="connection-link" href="https://openrouter.ai/settings/credits" target="_blank" rel="noopener">Credits <UIcon name="i-lucide-arrow-up-right" class="size-3" /></a>
+                    <a class="connection-link" href="https://openrouter.ai/activity" target="_blank" rel="noopener">Usage <UIcon :name="iconExternal" class="size-3" /></a>
+                    <a class="connection-link" href="https://openrouter.ai/settings/credits" target="_blank" rel="noopener">Credits <UIcon :name="iconExternal" class="size-3" /></a>
                 </div>
 
                 <!-- OpenAI -->
@@ -165,6 +165,7 @@ import { state } from '~/state/global';
 import { useUserApiKey } from '~/core/auth/useUserApiKey';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
 import SidebarAuthButtonFallback from './SidebarAuthButtonFallback.client.vue';
+import { useIcon } from '~/composables/useIcon';
 import { resolveAuthUiAdapter } from '~/core/auth-ui/registry';
 import { useOpenRouterAuth } from '~/core/auth/useOpenrouter';
 import ConfirmDialog from '~/components/admin/ConfirmDialog.vue';
@@ -329,6 +330,8 @@ function checkOpenAi(maxAgeMs: number): void {
     openAiCheck = check;
 }
 
+const iconConnections = useIcon('connectors.connector');
+const iconExternal = useIcon('ui.open-external');
 const confirmDisconnectOpen = ref(false);
 function disconnectOpenRouter() {
     state.value.openrouterKey = null;

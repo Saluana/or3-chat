@@ -3,7 +3,7 @@ import type { ShopPlugin } from '~~/shared/shop/view';
 import { useState } from '#imports';
 
 import { getOpenWorkspaceTabs } from '~/core/search/command-palette/sources/workspace-tab-source';
-import { getPaletteHostContext } from '~/composables/search/useCommandPalette';
+import { ensurePaletteHostContext, getPaletteHostContext } from '~/composables/search/useCommandPalette';
 
 export const SHOP_PANE_ID = 'or3-shop';
 export const MY_PLUGINS_PANE_ID = 'or3-my-plugins';
@@ -26,10 +26,12 @@ export function findOpenShopTab(appId: typeof SHOP_PANE_ID | typeof MY_PLUGINS_P
 }
 
 export async function openShopPane(appId: typeof SHOP_PANE_ID | typeof MY_PLUGINS_PANE_ID, focus = false) {
-    const host = getPaletteHostContext();
-    if (!host) return;
     const views = useShopTabViews();
     const intent = useShopViewIntent();
+    const sessionVersion = useShopSessionVersion();
+    const version = sessionVersion.value;
+    const host = await ensurePaletteHostContext();
+    if (!host || sessionVersion.value !== version) return;
     const existing = findOpenShopTab(appId);
     const otherAppId = appId === SHOP_PANE_ID ? MY_PLUGINS_PANE_ID : SHOP_PANE_ID;
     const targetView: ShopView = appId === SHOP_PANE_ID ? 'home' : 'library';
@@ -38,8 +40,6 @@ export async function openShopPane(appId: typeof SHOP_PANE_ID | typeof MY_PLUGIN
         views.value.get(open.id)?.view === targetView);
     if (!tab || !host.openWorkspaceTab) return host.openPaneApp(appId, undefined, 'active');
 
-    const sessionVersion = useShopSessionVersion();
-    const version = sessionVersion.value;
     const result = await host.openWorkspaceTab(tab.id);
     if (result.ok && sessionVersion.value === version && getPaletteHostContext() === host &&
         getOpenWorkspaceTabs().some((open) => open.id === tab.id)) {

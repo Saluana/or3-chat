@@ -282,6 +282,8 @@ Returns quick-reference
 | `ui.chat.editor:filter:extensions`        | filter | `[extensions: unknown[]]`                               | `unknown[]` |
 | `ui.chat.editor:action:before_send`       | action | `[json: Record<string, unknown>]`                       | —           |
 
+The composer supplies a document snapshot even when the rich editor is still loading. In that case, each line of plain text becomes a paragraph.
+
 Notes
 
 -   These are gathered from call sites across `app/**` and may evolve; prefer wildcard listeners for families like `error:*`.

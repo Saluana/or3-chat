@@ -21,13 +21,15 @@ import { resolveDevProviderModule } from './shared/dev/local-providers';
 import { resolveLocalPackageAliases } from './shared/dev/local-packages';
 import { hostEsmFacadeImportMapScript, HOST_ESM_FACADE_IMPORTS } from './shared/plugins/host-esm-facade';
 import { renderOfflineShell } from './shared/config/offline-shell';
-import blankSolarIcons from './app/theme/blank/icon-collection';
 import materialIcons from './app/theme/_shared/material-icon-collection';
 import { DEFAULT_ICONS } from './app/config/icon-tokens';
-import cyberpunkIcons from './app/theme/cyberpunk/icons.config';
-import blankIcons from './app/theme/blank/icons.config';
+import { clientBundleIconNames, loadThemeIconSources } from './shared/config/theme-icon-sources';
 
 const env = operator.environment;
+// Source themes register their icon collections and token maps by convention
+// (see shared/config/theme-icon-sources.ts); no per-theme edits are needed here.
+const themeIconSources = await loadThemeIconSources(resolve(__dirname, 'app/theme'));
+const customIconCollections = [materialIcons, ...themeIconSources.collections];
 const runtimeCredentials = resolve(__dirname, 'server/secrets/runtime-environment.mjs');
 
 // The build user may lack search access to custody. Resolve the closest
@@ -318,6 +320,7 @@ export default defineNuxtConfig({
             ...applicationPlan.runtimeConfig.public,
             clearWorkspaceOnLogout: false,
             gzipRequests: true,
+            syncFairLimits: false,
             errorDiagnosticsEnabled: process.env.NUXT_PUBLIC_ERROR_DIAGNOSTICS_ENABLED === 'true',
             errorReportingEnabled: process.env.NUXT_PUBLIC_ERROR_REPORTING_ENABLED === 'true',
             operatorPolicy: operator.publicPolicy,
@@ -382,7 +385,8 @@ export default defineNuxtConfig({
             // Only bundle the iconify collections we actually use
             // (pixelarticons and pixel = retro theme tokens, tabler/lucide/carbon = inline
             // prefixes, heroicons = admin controls, simple-icons = provider brand logos).
-            // Blank's Solar subset is registered as a custom collection below.
+            // Theme-shipped subsets (e.g. Blank's Solar, Material's Symbols)
+            // are discovered from app/theme/*/icon-collection.ts below.
             collections: [
                 'pixelarticons',
                 'pixel',
@@ -393,32 +397,38 @@ export default defineNuxtConfig({
                 'simple-icons',
             ],
         },
-        customCollections: [blankSolarIcons, materialIcons],
+        customCollections: customIconCollections,
         clientBundle: {
-            // Custom icons must also work in static builds without an icon API.
-            includeCustomCollections: true,
+            // Theme custom icon collections (blank-solar, glass, m3-symbols)
+            // and theme token icon sets load lazily per active theme from
+            // modules/theme-assets.ts so inactive themes never bloat startup.
+            includeCustomCollections: false,
             // Bundle literal icon names from app templates and registries so
             // menus, dialogs and pickers render their icons in the first frame
-            // instead of waiting on /api/_nuxt_icon (~22 KB gzip for ~400 icons).
+            // instead of waiting on /api/_nuxt_icon.
             scan: {
                 globInclude: ['app/**/*.{vue,ts}', 'shared/workspace-templates/schema.ts'],
-                globExclude: ['node_modules', 'dist', '**/__tests__/**', '**/*.test.ts', '**/*.spec.ts', '.*'],
+                globExclude: [
+                    'node_modules',
+                    'dist',
+                    '**/__tests__/**',
+                    '**/*.test.ts',
+                    '**/*.spec.ts',
+                    '.*',
+                    'app/theme/*/icons.config.ts',
+                    'app/theme/*/icon-collection.ts',
+                    'app/theme/*/theme.ts',
+                ],
+                // Lucide names render as theme icons; theme-owned icon sets
+                // load lazily with their active theme chunk.
+                ignoreCollections: ['lucide', 'blank-solar', 'glass', 'm3-symbols'],
             },
-            // The scan brings the bundle to ~205 KB uncompressed (default
-            // limit 256 KB, which fails the build). Leave room for new icons.
-            sizeLimitKb: 384,
-            // Theme tokens are resolved at runtime and cannot be discovered by
-            // Nuxt Icon's source scan. Bundle the selected glyphs for static and
-            // offline use; custom collections are already included above.
-            icons: [...new Set([
-                // Provider UI lives outside the app source scanned above.
-                ...(isSsrAuthEnabled ? ['lucide:log-in'] : []),
+            sizeLimitKb: 640,
+            // Keep DEFAULT_ICONS available globally as the fallback set; each
+            // theme's own icons bundle inside its lazy theme-<name> chunk.
+            icons: clientBundleIconNames([
                 ...Object.values(DEFAULT_ICONS),
-                ...Object.values(cyberpunkIcons),
-                ...Object.values(blankIcons),
-            ].filter((icon): icon is string => typeof icon === 'string').map((icon) => icon.startsWith('i-')
-                ? icon.slice(2).replace(/^([^:-]+)-/, '$1:')
-                : icon).filter((icon) => !icon.startsWith('blank-solar:') && !icon.startsWith('or3-material:')))],
+            ], customIconCollections),
         },
     },
     // Nuxt UI registers this module as a dependency. Keep its resolver local so
@@ -992,12 +1002,22 @@ export default defineNuxtConfig({
                                     // components or stylesheet/font assets into it.
                                     debugName: 'theme-assets',
                                     name: (id: string) => {
-                                        const match = id.replaceAll('\\', '/').match(
+                                        let decoded = id;
+                                        try { decoded = decodeURIComponent(id); } catch {}
+                                        const normalized = decoded.replaceAll('\\', '/');
+                                        const match = normalized.match(
                                             /\/app\/theme\/([^/]+)\/(?:theme\.ts|icons\.config\.ts|app\.config\.ts)$/,
                                         );
-                                        return match && match[1] !== '_shared'
-                                            ? `theme-${match[1]}`
-                                            : null;
+                                        if (match && match[1] !== '_shared') {
+                                            return `theme-${match[1]}`;
+                                        }
+                                        const iconBundleMatch = normalized.match(
+                                            /\/or3\/theme-icons\/([^/]+)\.mjs$/,
+                                        );
+                                        if (iconBundleMatch && iconBundleMatch[1] !== 'index' && iconBundleMatch[1] !== 'shared') {
+                                            return `theme-${iconBundleMatch[1]}`;
+                                        }
+                                        return null;
                                     },
                                     maxSize: 500_000,
                                 },

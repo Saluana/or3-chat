@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createStreamWriteCoalescer } from '../streamWriteCoalescer';
+import { createStreamWriteCoalescer, streamRecovery } from '../streamWriteCoalescer';
 
 const coalescers: ReturnType<typeof createStreamWriteCoalescer>[] = [];
 function create() { const coalescer = createStreamWriteCoalescer(); coalescers.push(coalescer); return coalescer; }
@@ -11,6 +11,46 @@ function deferred() { let resolve!: () => void; let reject!: (error: Error) => v
 describe('failed streamed progress durability', () => {
     beforeEach(() => vi.useFakeTimers());
     afterEach(async () => { for (const coalescer of coalescers.splice(0)) await coalescer.dispose(); vi.useRealTimers(); });
+
+    it('snapshots a dirty suffix during an in-flight pagehide save until the latest commit', async () => {
+        const scope = { dbName: 'workspace', messageId: 'assistant', generationId: 'generation' };
+        let text = 'first';
+        const gate = deferred();
+        const writeProgress = vi.fn(async () => {}).mockReturnValueOnce(gate.promise);
+        const writer = createStreamWriteCoalescer({ writeProgress,
+            recovery: { ...scope, snapshot: () => ({ text, reasoning: 'thinking' }) } });
+        coalescers.push(writer);
+        writer.markDirty();
+        window.dispatchEvent(new Event('pagehide'));
+        await Promise.resolve();
+        expect(writeProgress).toHaveBeenCalledTimes(1);
+        expect(streamRecovery(scope).read()?.text).toBe('first');
+        expect(streamRecovery({ ...scope, dbName: 'other' }).read()).toBeUndefined();
+        text += ' suffix';
+        writer.markDirty();
+        expect(unloadBlocked()).toBe(true);
+        expect(streamRecovery(scope).read()).toMatchObject({ text, reasoning: 'thinking', updatedAt: Date.now() });
+        gate.resolve();
+        await writer.flush();
+        expect(writeProgress).toHaveBeenCalledTimes(2);
+        expect(streamRecovery(scope).read()).toBeUndefined();
+        expect(unloadBlocked()).toBe(false);
+    });
+
+    it('flushes immediately when the document becomes hidden, even before the first idle save', async () => {
+        const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+        const writeProgress = vi.fn(async () => {});
+        const writer = createStreamWriteCoalescer({ writeProgress });
+        coalescers.push(writer);
+        try {
+            writer.markDirty();
+            document.dispatchEvent(new Event('visibilitychange'));
+            await Promise.resolve();
+            expect(writeProgress).toHaveBeenCalledTimes(1);
+            await writer.flush();
+            expect(unloadBlocked()).toBe(false);
+        } finally { hidden.mockRestore(); }
+    });
 
     it('reports a missing progress writer when scheduling a save', () => {
         const coalescer = create();

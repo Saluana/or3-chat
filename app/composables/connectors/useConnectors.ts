@@ -1,4 +1,5 @@
 import { computed, ref, shallowReactive } from 'vue';
+import { registerChatConnectorsImpl } from './connector-bridge';
 import { z } from 'zod';
 import { cloudConnectors, cloudGrantUnconfirmed, cloudMode } from '~/utils/connectors/cloud-client';
 import { CONNECTOR_APPROVAL_WAIT_MS, connectorApproval, connectorModelDescription, connectorPermission, connectorPermissionSchema,
@@ -866,3 +867,5 @@ export function useChatConnectors(options: Parameters<typeof useChatToolPreferen
         },
     };
 }
+
+registerChatConnectorsImpl(useChatConnectors);

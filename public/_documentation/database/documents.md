@@ -133,6 +133,16 @@ Document storage built on the shared `posts` table (`postType: 'doc'`) with TipT
 
 ## Live editor content and autosave
 
+If a save fails, keep the editor open and retry. An unresolved conflict or
+pending edit can block a workspace switch or a return to the documents list.
+The browser also tries to keep a local recovery copy for that document and
+account. If storage is full or unavailable, keep the page open and copy
+your edits somewhere safe before leaving.
+
+Document AI saves instruction text locally. After reopening a submitted
+request, check the current selection and reattach any files before sending
+again. Restoring the text never starts a new request.
+
 Selecting an outline heading moves the caret there and aligns the heading near
 the top of that document pane, with space below the toolbar. Compact layouts
 close the inspector before navigating; reduced-motion preferences disable the

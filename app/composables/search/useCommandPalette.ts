@@ -13,6 +13,7 @@ import {
     type ComputedRef,
     type Ref,
 } from 'vue';
+import { ensureDeferredBootGroup } from '~/utils/deferred-boot';
 import { getWorkspaceGeneration } from '~/db/client';
 import { executePaletteAction } from '~/core/search/command-palette/action-executor';
 import type {
@@ -141,6 +142,13 @@ export function getPaletteHostContext(): PaletteHostContext | null {
     return hostContext;
 }
 
+export async function ensurePaletteHostContext(): Promise<PaletteHostContext | null> {
+    if (!hostContext) {
+        await ensureDeferredBootGroup('palette');
+    }
+    return hostContext;
+}
+
 function cancelCoordinatorIdleDispose(): void {
     if (!coordinatorIdleTimer) return;
     clearTimeout(coordinatorIdleTimer);
@@ -154,6 +162,8 @@ function scheduleCoordinatorIdleDispose(): void {
         if (!isOpen.value) disposeCommandPalette();
     }, COORDINATOR_IDLE_DISPOSE_MS);
 }
+
+let settledQuery = '';
 
 function applySnapshot(snapshot: PaletteCoordinatorSnapshot): void {
     const previousActive = activeResult.value;
@@ -170,7 +180,9 @@ function applySnapshot(snapshot: PaletteCoordinatorSnapshot): void {
         pointerArmedKey.value = null;
         if (hoverLock.value === 'pointer') hoverLock.value = 'keyboard';
     }
-    reconcileActiveKey();
+    const queryChanged = !snapshot.loading && settledQuery !== snapshot.query;
+    if (!snapshot.loading) settledQuery = snapshot.query;
+    reconcileActiveKey(queryChanged);
     if (isOpen.value && previousActive?.key === activeResult.value?.key
         && previousActive !== activeResult.value) {
         void hydrateActivePreview();
@@ -338,13 +350,13 @@ function isSelectable(result: PaletteResult): boolean {
     return !result.primaryAction.disabled;
 }
 
-function reconcileActiveKey(): void {
+function reconcileActiveKey(queryChanged: boolean): void {
     const list = flatResults.value;
     if (!list.length) {
         if (activeKey.value !== null) setActiveKey(null);
         return;
     }
-    if (activeKey.value && list.some((r) => r.key === activeKey.value)) return;
+    if (!queryChanged && activeKey.value && list.some((r) => r.key === activeKey.value)) return;
     const first = list.find(isSelectable) ?? list[0];
     setActiveKey(first ? first.key : null);
 }

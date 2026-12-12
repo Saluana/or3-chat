@@ -2,6 +2,7 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import { ref } from 'vue';
 import ChatSettingsModelsPage from '../ChatSettingsModelsPage.vue';
+import { useModelStore } from '~/composables/chat/useModelStore';
 import type { OpenRouterModel } from '~/core/auth/models-service';
 
 const store = vi.hoisted(() => ({
@@ -15,18 +16,20 @@ const store = vi.hoisted(() => ({
     hidden: [] as string[],
 }));
 
-vi.mock('~/composables/chat/useModelStore', () => ({
-    useModelStore: () => ({
-        catalog: store.catalog,
-        favoriteModels: store.favorites,
-        recentModelIds: store.recent,
-        loadRecentModels: vi.fn(async () => {}),
-        getFavoriteModels: vi.fn(async () => store.favorites.value),
-        fetchModels: store.fetchModels,
-        addFavoriteModel: store.addFavorite,
-        removeFavoriteModel: store.removeFavorite,
-    }),
-}));
+vi.mock('~/composables/chat/useModelStore', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('~/composables/chat/useModelStore')>();
+    return {
+        useModelStore: () => ({
+            ...actual.useModelStore(),
+            recentModelIds: store.recent,
+            loadRecentModels: vi.fn(async () => {}),
+            getFavoriteModels: vi.fn(async () => store.favorites.value),
+            fetchModels: store.fetchModels,
+            addFavoriteModel: store.addFavorite,
+            removeFavoriteModel: store.removeFavorite,
+        }),
+    };
+});
 
 vi.mock('~/composables/chat/useWorkspaceModels', () => ({
     useWorkspaceModels: () => ({
@@ -110,7 +113,10 @@ function menuItem(wrapper: ReturnType<typeof mountPage>, label: string) {
 describe('ChatSettingsModelsPage', () => {
     beforeEach(() => {
         vi.clearAllMocks();
-        store.catalog = ref([
+        const models = useModelStore();
+        store.catalog = models.catalog;
+        store.favorites = models.favoriteModels;
+        store.catalog.value = [
             model('openai/gpt-4o', {
                 architecture: { input_modalities: ['text', 'image'], output_modalities: ['text'] },
                 supported_parameters: ['tools'],
@@ -124,8 +130,8 @@ describe('ChatSettingsModelsPage', () => {
             model('openai/text-embedding-3', {
                 architecture: { input_modalities: ['text'], output_modalities: ['embeddings'] },
             } as Partial<OpenRouterModel>),
-        ]);
-        store.favorites = ref([store.catalog.value[1]!]);
+        ];
+        store.favorites.value = [store.catalog.value[1]!];
         store.recent = ref(['google/gemini-pro', 'anthropic/claude-sonnet']);
         store.hidden = ['hidden/model'];
         store.fetchModels.mockImplementation(async () => store.catalog.value);
@@ -147,6 +153,16 @@ describe('ChatSettingsModelsPage', () => {
         expect(current.attributes('aria-current')).toBe('true');
         // The platform names the credential that will be billed.
         expect(current.find('.settings-page-row-description').text()).toBe('OpenRouter · Vision · Tools');
+    });
+
+    it('marks only the exact favorite as current when a catalog alias has the same slug', async () => {
+        store.catalog.value = [model('other/alias', { canonical_slug: 'route/model' })];
+        store.favorites.value = [model('route/model')];
+        const wrapper = mountPage({ selectedModel: 'route/model:nitro:thinking' });
+        await flushPromises();
+        expect(wrapper.findAll('[aria-current="true"]')).toHaveLength(1);
+        expect(wrapper.get('[data-model-id="route/model"] .settings-page-row-main').attributes('aria-current')).toBe('true');
+        wrapper.unmount();
     });
 
     it('shows the billing platform for direct OpenAI models', async () => {

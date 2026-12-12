@@ -1,8 +1,10 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { h } from 'vue';
 import { CodeBlock } from 'streamdown-vue';
 import { StreamMarkdown, useShikiHighlighter } from '~/utils/stream-markdown';
+
+vi.mock('@nuxt/ui/components/Icon.vue', () => ({ default: { template: '<span />' } }));
 
 // NOTE: Current observed behavior: StreamMarkdown (and underlying parser) STRIPS unknown
 // custom elements written inline in raw HTML within markdown content (they do not appear

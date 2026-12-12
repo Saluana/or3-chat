@@ -42,9 +42,7 @@ export async function startVoiceCapture(options: {
     onEnd(clip: CapturedVoice | null, reason: CaptureEnd): void;
 }): Promise<VoiceCapture> {
     options.signal.throwIfAborted();
-    const browser: { isSecureContext?: boolean; navigator: { mediaDevices?: Partial<MediaDevices> } } = window;
-    const mediaDevices = browser.navigator.mediaDevices;
-    if (!browser.isSecureContext || !mediaDevices?.getUserMedia) {
+    if (!window.isSecureContext || typeof navigator.mediaDevices === 'undefined' || typeof navigator.mediaDevices.getUserMedia !== 'function') {
         throw new Error('Open OR3 over HTTPS or localhost to use the microphone.');
     }
     if (typeof AudioContext === 'undefined' || typeof AudioWorkletNode === 'undefined') {
@@ -91,7 +89,7 @@ export async function startVoiceCapture(options: {
         await Promise.all([
             context.resume(),
             context.audioWorklet.addModule(options.processorUrl),
-            mediaDevices.getUserMedia({ audio: { channelCount: 1 } }).then(acquired => {
+            navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1 } }).then(acquired => {
                 if (closed) {
                     acquired.getTracks().forEach(track => track.stop());
                     throw new DOMException('Recording cancelled.', 'AbortError');

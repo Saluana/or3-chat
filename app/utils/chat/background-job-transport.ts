@@ -1,3 +1,4 @@
+import { getWorkspaceGeneration } from '~/db/client';
 import { CLOUD_MUTATION_INTENT } from '~~/shared/sync/types';
 /** Host job admission, status and browser-tool transport. */
 import { shallowRef, watch } from 'vue';
@@ -183,7 +184,7 @@ export interface BackgroundJobStatus {
  * Purpose:
  * Return type for starting a background streaming job.
  */
-export interface BackgroundStreamResult {
+export type BackgroundStreamResult = { status: 'settled'; historyVersion: 1 } | {
     jobId: string;
     status: 'streaming';
     /** Present for canonical chat admission; workflow jobs use another contract. */
@@ -201,6 +202,10 @@ export type BackgroundJobStreamEvent = {
     status: BackgroundJobStatus;
     stateDeltas?: 1;
 };
+
+function isJobStatus(value: unknown): value is BackgroundJobStatus['status'] {
+    return value === 'streaming' || value === 'complete' || value === 'error' || value === 'aborted';
+}
 
 function normalizeBackgroundJobUsage(status: BackgroundJobStatus): BackgroundJobStatus {
     const { usage: candidate, ...rest } = status;
@@ -412,7 +417,7 @@ export async function startBackgroundStream(params: {
                 const payload = await readErrorPayload(resp);
                 const message =
                     payload.error ?? `Background stream failed: ${resp.status}`;
-                if (payload.code === 'background_delegation_unsupported') {
+                if (payload.code === 'background_capacity_exceeded' || payload.code === 'background_delegation_unsupported') {
                     throw makeBackgroundAdmissionError(message, { retryable: false });
                 }
                 if (
@@ -477,6 +482,10 @@ export async function startBackgroundStream(params: {
                     decoded && typeof decoded === 'object'
                         ? (decoded as { jobId?: unknown; status?: unknown; historyVersion?: unknown })
                         : null;
+                if (candidate?.status === 'settled' && candidate.historyVersion === 1) {
+                    result = { status: 'settled', historyVersion: 1 };
+                    break;
+                }
                 if (
                     !candidate ||
                     typeof candidate.jobId !== 'string' ||
@@ -515,6 +524,7 @@ export async function startBackgroundStream(params: {
             await assertDispatchOwner(params);
             const recovered = await recoverBackgroundJob(
                 body._backgroundAdmissionId, params.history.workspaceId, {
+                    identity: { generationId: params.history.generationId, threadId: params.threadId, messageId: params.messageId },
                     signal: params.signal,
                     responseTimeoutMs: params.responseTimeoutMs,
                     idleTimeoutMs: params.idleTimeoutMs,
@@ -525,6 +535,7 @@ export async function startBackgroundStream(params: {
                 await assertDispatchOwner(params);
                 if (params.signal?.aborted) throw new DOMException('Admission cancelled', 'AbortError');
                 setBackgroundStreamingAvailable(true);
+                if (recovered.status === 'settled') return { status: 'settled', historyVersion: 1 };
                 return { jobId: recovered.jobId, status: 'streaming', historyVersion: 1 };
             }
         } catch (error) {
@@ -549,11 +560,13 @@ export async function startBackgroundStream(params: {
 export async function recoverBackgroundJob(
     admissionId: string,
     workspaceId: string,
-    options: { signal?: AbortSignal; responseTimeoutMs?: number; idleTimeoutMs?: number } = {}
-): Promise<{ jobId: string; status: BackgroundJobStatus['status']; threadId: string; messageId: string; historyVersion: 1 } | null> {
+    options: { signal?: AbortSignal; responseTimeoutMs?: number; idleTimeoutMs?: number;
+        identity?: { generationId: string; threadId: string; messageId: string } } = {}
+): Promise<(({ jobId: string; status: BackgroundJobStatus['status'] } | { status: 'settled' }) &
+    { threadId: string; messageId: string; historyVersion: 1 }) | null> {
     if (!admissionId || !workspaceId) return null;
     const signal = options.signal;
-    const query = new URLSearchParams({ workspaceId });
+    const query = new URLSearchParams({ workspaceId, ...options.identity });
     const response = await fetchWithResponseDeadline(
         `/api/jobs/admission/${encodeURIComponent(admissionId)}?${query}`,
         { credentials: 'include', cache: 'no-store' },
@@ -564,13 +577,15 @@ export async function recoverBackgroundJob(
     const result = await readResponseJsonWithIdleDeadline<{
         jobId?: unknown; status?: unknown; threadId?: unknown; messageId?: unknown; historyVersion?: unknown;
     } | null>(response, { signal, timeoutMs: options.idleTimeoutMs ?? 3_000 });
+    if (result?.status === 'settled' && result.historyVersion === 1 && typeof result.threadId === 'string' && typeof result.messageId === 'string')
+        return { status: 'settled', threadId: result.threadId, messageId: result.messageId, historyVersion: 1 };
     if (!result || typeof result.jobId !== 'string' || !result.jobId ||
         typeof result.threadId !== 'string' || typeof result.messageId !== 'string' ||
         result.historyVersion !== 1 ||
-        !['streaming', 'complete', 'error', 'aborted'].includes(String(result.status))) {
+        !isJobStatus(result.status)) {
         throw new Error('Malformed admission recovery response');
     }
-    return { jobId: result.jobId, status: result.status as BackgroundJobStatus['status'],
+    return { jobId: result.jobId, status: result.status,
         threadId: result.threadId, messageId: result.messageId, historyVersion: 1 };
 }
 
@@ -674,7 +689,7 @@ export async function pollJobStatus(
     if (
         !decoded ||
         typeof decoded !== 'object' ||
-        typeof (decoded as { status?: unknown }).status !== 'string'
+        !isJobStatus((decoded as { status?: unknown }).status)
     ) {
         throw new BackgroundJobPollError(
             'Malformed job status response',
@@ -757,22 +772,52 @@ export async function claimBackgroundClientTool(
 }
 
 /** Defaults capture and durable delegation are independently versioned. */
-export async function getBackgroundClientToolCapability(signal?: AbortSignal): Promise<{ available: boolean; defaultsCapture: boolean; durableDelegation: boolean; serverModelSearch: boolean }> {
-    try {
-        const response = await fetchWithResponseDeadline(
-            '/api/jobs/client-tool/capability',
-            { credentials: 'include', cache: 'no-store' },
-            { signal, timeoutMs: 3_000 }
-        );
-        if (!response.ok) return { available: false, defaultsCapture: false, durableDelegation: false, serverModelSearch: false };
-        const body = await readResponseJsonWithIdleDeadline<{ available?: unknown; delegationDefaultsCaptureVersion?: unknown; durableDelegationVersion?: unknown; serverModelSearchVersion?: unknown } | null>(response,
-            { signal, timeoutMs: 3_000 });
-        return { available: body?.available === true, defaultsCapture: body?.delegationDefaultsCaptureVersion === 1,
-            durableDelegation: body?.durableDelegationVersion === 1, serverModelSearch: body?.serverModelSearchVersion === 1 };
-    } catch (error) {
-        if (signal?.aborted) throw error;
-        return { available: false, defaultsCapture: false, durableDelegation: false, serverModelSearch: false };
+type Capability = { available: boolean; defaultsCapture: boolean; durableDelegation: boolean; serverModelSearch: boolean };
+const unavailable: Capability = { available: false, defaultsCapture: false, durableDelegation: false, serverModelSearch: false };
+let capabilityCache: { session: NonNullable<ReturnType<typeof getCachedSessionPayload>>['session'] | null; generation: number;
+    expires: number; result: Promise<Capability> } | undefined;
+
+export function clearBackgroundClientToolCapability() {
+    capabilityCache = undefined;
+}
+
+async function fetchCapability(): Promise<Capability | undefined> {
+    const response = await fetchWithResponseDeadline('/api/jobs/client-tool/capability',
+        { credentials: 'include', cache: 'no-store' }, { timeoutMs: 3_000 });
+    if (!response.ok) return;
+    const body = await readResponseJsonWithIdleDeadline<{ available?: unknown; delegationDefaultsCaptureVersion?: unknown;
+        durableDelegationVersion?: unknown; serverModelSearchVersion?: unknown } | null>(response, { timeoutMs: 3_000 });
+    if (typeof body?.available !== 'boolean') return;
+    return { available: body.available, defaultsCapture: body.delegationDefaultsCaptureVersion === 1,
+        durableDelegation: body.durableDelegationVersion === 1, serverModelSearch: body.serverModelSearchVersion === 1 };
+}
+
+export async function getBackgroundClientToolCapability(signal?: AbortSignal, options: { force?: boolean; onNetwork?: () => void } = {}): Promise<Capability> {
+    signal?.throwIfAborted();
+    const session = getCachedSessionPayload()?.session ?? null;
+    const generation = getWorkspaceGeneration();
+    if (options.force || !capabilityCache || capabilityCache.session !== session || capabilityCache.generation !== generation ||
+        Date.now() >= capabilityCache.expires) {
+        const result = fetchCapability().catch(() => undefined).then(value => {
+            if (capabilityCache?.result === result) {
+                if (value) capabilityCache.expires = Date.now() + 300_000;
+                else clearBackgroundClientToolCapability();
+            }
+            return value ?? unavailable;
+        });
+        capabilityCache = { session, generation, expires: Infinity, result };
     }
+    if (capabilityCache.expires === Infinity) options.onNetwork?.();
+    const { result } = capabilityCache;
+    // A cancelled send must not cancel a probe shared with another pane.
+    if (!signal) return { ...await result };
+    let abort!: () => void;
+    const cancelled = new Promise<never>((_, reject) => {
+        abort = () => reject(signal.reason);
+        signal.addEventListener('abort', abort, { once: true });
+    });
+    try { return { ...await Promise.race([result, cancelled]) }; }
+    finally { signal.removeEventListener('abort', abort); }
 }
 
 export async function isBackgroundClientToolBridgeAvailable(): Promise<boolean> {
@@ -871,6 +916,7 @@ export async function abortBackgroundAdmission(
  */
 export function subscribeBackgroundJobStream(params: {
     jobId: string;
+    inactivityTimeoutMs?: number;
     offset?: number;
     attempt?: number;
     onStatus: (status: BackgroundJobStatus) => void;
@@ -897,15 +943,39 @@ export function subscribeBackgroundJobStream(params: {
     const url = `/api/jobs/${params.jobId}/stream${suffix}`;
 
     const es = new EventSource(url);
-    let receivedTerminal = false;
+    let closed = false;
+    let watchdog: ReturnType<typeof setTimeout>;
+    function close() {
+        if (closed) return;
+        closed = true;
+        clearTimeout(watchdog);
+        es.removeEventListener('heartbeat', resetWatchdog);
+        es.close();
+    }
+    function fail(error: Error) {
+        if (closed) return;
+        close();
+        params.onError?.(error);
+    }
+    function resetWatchdog() {
+        if (closed) return;
+        clearTimeout(watchdog);
+        watchdog = setTimeout(() => fail(new Error('Background SSE connection stalled')),
+            params.inactivityTimeoutMs ?? 45_000);
+    }
+    es.addEventListener('heartbeat', resetWatchdog);
+    resetWatchdog();
     let lastTools: BackgroundJobStatus['tool_calls'];
     let lastWorkflow: BackgroundJobStatus['workflow_state'];
     let lastAttempt: number | undefined;
 
     es.onmessage = (event) => {
+        if (closed) return;
+        resetWatchdog();
         try {
             const parsed = JSON.parse(event.data) as BackgroundJobStreamEvent;
-            const raw = parsed.status as BackgroundJobStatus & { tool_calls?: BackgroundJobStatus['tool_calls'] | null; workflow_state?: BackgroundJobStatus['workflow_state'] | null };
+            const raw = parsed.status as undefined | BackgroundJobStatus & { tool_calls?: BackgroundJobStatus['tool_calls'] | null; workflow_state?: BackgroundJobStatus['workflow_state'] | null };
+            if (!raw || !isJobStatus(raw.status)) throw new Error('Malformed SSE job status');
             const compact = parsed.stateDeltas === 1 && parsed.event === 'delta' && raw.attempt === lastAttempt && !raw.content_reset;
             const toolCalls = compact && !('tool_calls' in raw) ? lastTools : raw.tool_calls ?? undefined;
             const workflowState = compact && !('workflow_state' in raw) ? lastWorkflow : raw.workflow_state ?? undefined;
@@ -913,31 +983,13 @@ export function subscribeBackgroundJobStream(params: {
             lastTools = toolCalls;
             lastWorkflow = workflowState;
             lastAttempt = status.attempt;
-            if (status.status !== 'streaming') {
-                receivedTerminal = true;
-                es.close();
-            }
+            if (status.status !== 'streaming') close();
             params.onStatus(status);
         } catch (err) {
-            if (params.onError) {
-                params.onError(
-                    err instanceof Error ? err : new Error('Invalid SSE payload')
-                );
-            }
+            fail(err instanceof Error ? err : new Error('Invalid SSE payload'));
         }
     };
 
-    es.onerror = () => {
-        if (!receivedTerminal && params.onError) {
-            params.onError(new Error('Background SSE connection failed'));
-        }
-    };
-
-    return () => {
-        try {
-            es.close();
-        } catch {
-            /* intentionally empty */
-        }
-    };
+    es.onerror = () => fail(new Error('Background SSE connection failed'));
+    return close;
 }

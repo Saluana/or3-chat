@@ -359,6 +359,7 @@ export function buildApplicationPlan(input: {
                 or3CloudConfig.backgroundStreaming?.storageProvider ?? 'memory',
             maxConcurrentJobs:
                 or3CloudConfig.backgroundStreaming?.maxConcurrentJobs ?? 20,
+            maxConcurrentJobsPerWorkspace: or3CloudConfig.backgroundStreaming?.maxConcurrentJobsPerWorkspace ?? 10,
             maxConcurrentJobsPerUser:
                 or3CloudConfig.backgroundStreaming?.maxConcurrentJobsPerUser ??
                 5,

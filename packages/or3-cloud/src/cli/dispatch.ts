@@ -13,24 +13,35 @@ import { logsCommand, statusCommand } from '../commands/status';
 import { updateCommand, updatePreviewCommand } from '../commands/update';
 import { verifyCommand, verifyReadOnlyCommand } from '../commands/verify';
 import { vaultKeyCommand } from '../commands/vault-key';
-import { type Flags, type ParsedArgs, boolFlag, requireStringFlag, verifyIsReadOnly } from './args';
+import { type CloudCommand, type Flags, type ParsedArgs, boolFlag, isCloudCommand, requireStringFlag, verifyIsReadOnly } from './args';
 
-export const MUTATING_COMMANDS = new Set([
-  'init',
-  'update',
-  'backup',
-  'vault-key',
-  'verify',
-  'restore',
-  'rollback',
-  'credentials',
-  'recover',
-  'adopt',
-  'start',
-  'stop',
-  'restart',
-  'remove',
-]);
+type Handler = (directory: string, args: ParsedArgs) => Promise<void>;
+
+const mutations = {
+  init: (_, { positionals, flags }) => initCommand(positionals, flags),
+  adopt: (_, { positionals, flags }) => adoptCommand(positionals, flags),
+  update: (dir, { flags }) => boolFlag(flags, 'dry-run') ? updatePreviewCommand(dir, flags) : updateCommand(dir, flags),
+  backup: (dir, { positionals, flags }) => backupCommand(dir, positionals, flags),
+  'vault-key': (dir, { positionals, flags }) => vaultKeyCommand(dir, positionals, flags),
+  restore: (dir, { flags, positionals }) => restoreCommand(dir, flags, positionals),
+  rollback: (dir, { flags }) => rollbackCommand(dir, flags),
+  credentials: (dir, { positionals, flags }) => credentialsCommand(dir, positionals, flags),
+  verify: (dir, { flags, positionals }) => verifyIsReadOnly(flags) ? verifyReadOnlyCommand(dir, flags) : verifyCommand(dir, flags, positionals),
+  recover: (dir, { flags }) => recoverCommand(dir, flags),
+  start: dir => startCommand(dir),
+  stop: dir => stopCommand(dir),
+  restart: dir => restartCommand(dir),
+  remove: (dir, { flags }) => removeCommand(dir, flags),
+} satisfies Partial<Record<CloudCommand, Handler>>;
+
+export const MUTATING_COMMANDS = new Set(Object.keys(mutations));
+
+const handlers = {
+  ...mutations,
+  doctor: dir => doctorCommand(dir),
+  status: (dir, { flags }) => statusCommand(dir, flags),
+  logs: (dir, { flags, positionals }) => logsCommand(dir, flags, positionals),
+} satisfies Record<CloudCommand, Handler>;
 
 export function mutationDirectory(command: string, positionals: string[], flags: Flags) {
   if (command === 'init') return resolve(process.cwd(), positionals[0] ?? 'or3-cloud');
@@ -56,28 +67,6 @@ export function requiresMutationLease(command: string, parsed: ParsedArgs) {
 }
 
 export async function dispatchCommand(command: string, parsed: ParsedArgs) {
-  if (command === 'init') return await initCommand(parsed.positionals, parsed.flags);
-  if (command === 'update') {
-    if (boolFlag(parsed.flags, 'dry-run')) return await updatePreviewCommand(process.cwd(), parsed.flags);
-    return await updateCommand(process.cwd(), parsed.flags);
-  }
-  if (command === 'backup') return await backupCommand(process.cwd(), parsed.positionals, parsed.flags);
-  if (command === 'vault-key') return await vaultKeyCommand(process.cwd(), parsed.positionals, parsed.flags);
-  if (command === 'restore') return await restoreCommand(process.cwd(), parsed.flags, parsed.positionals);
-  if (command === 'rollback') return await rollbackCommand(process.cwd(), parsed.flags);
-  if (command === 'credentials') return await credentialsCommand(process.cwd(), parsed.positionals, parsed.flags);
-  if (command === 'doctor') return await doctorCommand(process.cwd());
-  if (command === 'verify') {
-    if (verifyIsReadOnly(parsed.flags)) return await verifyReadOnlyCommand(process.cwd(), parsed.flags);
-    return await verifyCommand(process.cwd(), parsed.flags, parsed.positionals);
-  }
-  if (command === 'recover') return await recoverCommand(process.cwd(), parsed.flags);
-  if (command === 'adopt') return await adoptCommand(parsed.positionals, parsed.flags);
-  if (command === 'status') return await statusCommand(process.cwd(), parsed.flags);
-  if (command === 'logs') return await logsCommand(process.cwd(), parsed.flags, parsed.positionals);
-  if (command === 'start') return await startCommand(process.cwd());
-  if (command === 'stop') return await stopCommand(process.cwd());
-  if (command === 'restart') return await restartCommand(process.cwd());
-  if (command === 'remove') return await removeCommand(process.cwd(), parsed.flags);
-  throw new Error(`Unknown command "${command}". Run npx @or3/cloud --help.`);
+  if (!isCloudCommand(command)) throw new Error(`Unknown command "${command}". Run npx @or3/cloud --help.`);
+  return handlers[command](process.cwd(), parsed);
 }

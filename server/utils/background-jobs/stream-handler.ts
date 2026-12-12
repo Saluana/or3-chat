@@ -57,7 +57,7 @@ import { supportsClientToolHandoff, supportsDelegationCoordination, supportsDele
 import { DelegationPreparationError, prepareDelegationWait } from './delegation-prepare';
 import { getSyncGatewayAdapter } from '../../sync/gateway/registry';
 import { getShutdownRuntime } from '../shutdown/runtime';
-import type { StreamedFieldMode } from '~~/shared/openrouter/parseOpenRouterSSE';
+import { parseOpenRouterSSE, type StreamedFieldMode } from '~~/shared/openrouter/parseOpenRouterSSE';
 import { getNotificationEmitter } from '../notifications/registry';
 import {
     emitJobDelta,
@@ -72,7 +72,6 @@ import type { ToolCall, ToolDefinition } from '~/utils/chat/types';
 import { CONNECTOR_TOOLS_UNAVAILABLE, executeServerTool, getServerTool, hasReservedConnectorTools } from '../chat/tool-registry';
 import { createOpenRouterClient, fetchOpenRouterCatalog } from '~~/shared/openrouter';
 import { DEFAULT_CHAT_LIMITS } from '~~/shared/chat/chat-limits';
-import { decodeOpenRouterStream } from '~~/shared/openrouter/adapter';
 import { decodeOpenAiResponseStream } from '~~/shared/openai/responses';
 import { openChatUpstream } from '../ai/chat-router';
 import { isOpenAiModel } from '~~/shared/openai/models';
@@ -105,7 +104,7 @@ import {
 import { canonicalToolResult } from '~~/shared/chat/canonical-tool-transcript';
 import {
     readResponseTextWithIdleDeadline,
-    withIdleWatchdog,
+    withIdleWatchdog, DEFAULT_UPSTREAM_IDLE_TIMEOUT_MS, OpenRouterTimeoutError,
 } from '~~/shared/openrouter/deadlines';
 import { sendWithAffordableReply } from '~~/shared/openrouter/credit-retry';
 import { classifyDelegationDispatchFailure } from './model-dispatch';
@@ -172,10 +171,23 @@ async function assertJobNotAborted(params: {
 }
 
 /** Persist evidence after authorization and immediately before the paid request. */
-async function beginDelegationDispatch(jobId: string, context: BackgroundStreamParams, provider: BackgroundJobProvider) {
+async function beginModelDispatch(jobId: string, context: BackgroundStreamParams, provider: BackgroundJobProvider) {
     const execution = context.execution;
     const recoveryPolicy: unknown = execution?.delegationRecoveryPolicy;
-    if (!execution || recoveryPolicy === undefined) return;
+    if (!execution) return;
+    if (!context.leaseOwner) {
+        if (recoveryPolicy !== undefined) throw new Error('Durable model dispatch is unavailable.');
+        return;
+    }
+    if (recoveryPolicy === undefined) {
+        if (execution.modelDispatch === 'started')
+            throw Object.assign(new Error('Model request outcome is unknown.'), { code: 'ERR_MODEL_OUTCOME_UNKNOWN', retryable: false });
+        const started = { ...execution, modelDispatch: 'started' as const };
+        if (!await provider.updateJobExecution?.(jobId, started, context.leaseOwner))
+            throw createBackgroundJobLeaseLostError();
+        context.execution = started;
+        return;
+    }
     if (recoveryPolicy !== 'v1' || !context.leaseOwner || !provider.beginDelegationDispatch)
         throw new Error('Durable model dispatch is unavailable.');
     if (execution.delegationDispatch !== undefined)
@@ -188,18 +200,28 @@ async function beginDelegationDispatch(jobId: string, context: BackgroundStreamP
     if (!DelegationDispatchSchema.safeParse(marker).success || marker.sequence !== previousSequence + 1)
         throw new Error('Invalid durable model dispatch marker.');
     context.execution = { ...execution, delegationDispatchSequence: marker.sequence, delegationDispatch: marker };
-    // Stop or another worker can win while the marker write is in flight.
-    // Re-read the fence before sending; a marker alone does not grant a lease.
+}
+
+/** The marker records an attempt. Every POST, including a confirmed refusal retry, still needs a live lease. */
+async function assertModelDispatchLease(jobId: string, context: BackgroundStreamParams,
+    provider: BackgroundJobProvider, signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    if (!context.leaseOwner || !context.execution) return;
     const current = await provider.getJob(jobId, context.userId);
-    if (!current) throw createBackgroundJobLeaseLostError();
+    signal?.throwIfAborted();
+    if (!current || current.leaseOwner !== context.leaseOwner ||
+        (current.leaseExpiresAt ?? 0) <= Date.now()) throw createBackgroundJobLeaseLostError();
     const currentExecution = getChatJobExecution(current);
     if (current.status !== 'streaming' || currentExecution?.cancellationRequestedAt !== undefined)
         throw createAbortError();
+    if (context.execution.delegationRecoveryPolicy !== 'v1') {
+        if (currentExecution?.modelDispatch !== 'started') throw createBackgroundJobLeaseLostError();
+        return;
+    }
     const currentMarker = DelegationDispatchSchema.safeParse(currentExecution?.delegationDispatch);
-    if (!currentExecution || current.leaseOwner !== context.leaseOwner ||
-        (current.leaseExpiresAt ?? 0) <= Date.now() || current.historyPhase !== 'ready' ||
-        currentExecution.delegationRecoveryPolicy !== 'v1' || !currentMarker.success ||
-        currentMarker.data.sequence !== marker.sequence) throw createBackgroundJobLeaseLostError();
+    if (current.historyPhase !== 'ready' || currentExecution?.delegationRecoveryPolicy !== 'v1' ||
+        !currentMarker.success || currentMarker.data.sequence !== context.execution.delegationDispatch?.sequence)
+        throw createBackgroundJobLeaseLostError();
 }
 
 /**
@@ -239,11 +261,8 @@ function normalizeStreamedFieldMode(value: unknown): StreamedFieldMode {
  * Purpose:
  * Result returned when a background job is started.
  */
-export interface BackgroundStreamResult {
-    jobId: string;
-    status: 'streaming';
-    historyVersion: 1;
-}
+export type BackgroundStreamResult = { jobId: string; status: 'streaming'; historyVersion: 1 } |
+    { status: 'settled'; historyVersion: 1 };
 
 /**
  * Purpose:
@@ -448,13 +467,13 @@ async function captureBackgroundUsagePrefix(body: Record<string, unknown>): Prom
 }
 
 export async function startBackgroundStream(
-    params: BackgroundStreamParams
+    params: BackgroundStreamParams & { bodyAdmitted?: boolean }
 ): Promise<BackgroundStreamResult> {
     // Preserve captured choices and bytes before provider/auth/history awaits.
     params = { ...params, body: JSON.parse(JSON.stringify(params.body)) as Record<string, unknown> };
     if (hasReservedConnectorTools(params.body.tools)) throw new Error(CONNECTOR_TOOLS_UNAVAILABLE);
     const contextPolicy = params.contextPolicy ?? await resolveServerContextPolicy(params.body, params.apiKey, useRuntimeConfig().openrouterBaseUrl);
-    params.body = await admitBackgroundProviderBody(params.body, contextPolicy);
+    if (!params.bodyAdmitted) params.body = await admitBackgroundProviderBody(params.body, contextPolicy);
     if (contextPolicy) params.body._context = captureContextEnvelope(contextPolicy);
     let delegationDefaults: BackgroundJobExecution['delegationDefaults'];
     if (params.body._delegationDefaults !== undefined) {
@@ -567,7 +586,7 @@ export async function startBackgroundStream(
         ),
         history,
         ...(delegationDefaults ? { delegationDefaults } : {}),
-        ...(durableDelegationRequested ? { delegationRecoveryPolicy: 'v1' as const } : {}),
+        ...(durableDelegationRequested ? { delegationRecoveryPolicy: 'v1' as const } : { modelDispatch: 'ready' as const }),
         contentBase:
             history.kind === 'continuation'
                 ? String(
@@ -593,7 +612,6 @@ export async function startBackgroundStream(
     // Bind admission and cancellation atomically through the provider's existing key.
     const admissionKey = getScopedAdmissionKey(params.userId, params.workspaceId, admissionId);
     if (hasAdmissionCancelled(admissionKey)) throw new AdmissionCancelledError(admissionId);
-
     // Create job
     const jobId = await provider.createJob({
         userId: params.userId,
@@ -608,7 +626,13 @@ export async function startBackgroundStream(
         initialContent: execution.contentBase,
         initialReasoning: execution.reasoningBase,
         execution,
+    }).catch(async (error: unknown) => {
+        if (!(error instanceof Error) || error.name !== 'BackgroundCapacityError') throw error;
+        const sync = getSyncGatewayAdapter(syncProviderId);
+        if (!await sync?.hasSettledChatGeneration?.({ userId: params.userId, workspaceId: params.workspaceId }, history, history)) throw error;
+        return null;
     });
+    if (!jobId) return { status: 'settled', historyVersion: 1 };
     if (hasAdmissionCancelled(admissionKey)) {
         await provider.abortJob(jobId, params.userId);
         throw new AdmissionCancelledError(admissionId);
@@ -621,6 +645,9 @@ export async function startBackgroundStream(
         throw error;
     }
     const historyResult = await reconcileBackgroundJobHistory(provider, created);
+    if (historyResult === 'settled' || (created.historyPhase === 'superseded' &&
+        await getSyncGatewayAdapter(syncProviderId)?.hasSettledChatGeneration?.({ userId: params.userId,
+            workspaceId: params.workspaceId }, history, history))) return { status: 'settled', historyVersion: 1 };
     if (
         historyResult !== 'ready' &&
         historyResult !== 'committed' &&
@@ -666,24 +693,49 @@ export async function startBackgroundStream(
     return { jobId, status: 'streaming', historyVersion: 1 };
 }
 
-/**
- * Purpose:
- * Consume a background stream and persist incremental updates.
- *
- * Behavior:
- * - Parses OpenRouter SSE events and accumulates content.
- * - Periodically flushes updates to the provider.
- * - Emits live deltas and status updates for viewers.
- * - Sends notifications only when no viewers remain.
- *
- * Constraints:
- * - Flush cadence is tuned for SSE throughput, not durable delivery guarantees.
- * - Convex providers require polling for abort status.
- */
+/** Bound time spent waiting for decoded model progress, excluding consumer work. */
+async function* readBackgroundModelEvents(stream: ReadableStream<Uint8Array>, model: unknown,
+    mode?: StreamedFieldMode, signal?: AbortSignal) {
+    const deadline = new AbortController();
+    const guarded = withIdleWatchdog(stream, { signal: signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal });
+    const timeout = DEFAULT_UPSTREAM_IDLE_TIMEOUT_MS;
+    let remaining = timeout;
+    let started = Date.now();
+    let timer: ReturnType<typeof setTimeout>;
+    const arm = () => {
+        started = Date.now();
+        timer = setTimeout(() => deadline.abort(new OpenRouterTimeoutError('idle', timeout)), remaining);
+        timer.unref();
+    };
+    const progress = () => {
+        clearTimeout(timer);
+        remaining = timeout;
+        arm();
+    };
+    const events = isOpenAiModel(model) ? decodeOpenAiResponseStream(guarded, progress)
+        : parseOpenRouterSSE(guarded, { streamedFieldMode: mode, onToolArgumentProgress: progress });
+    arm();
+    try {
+        for await (const event of events) {
+            clearTimeout(timer!);
+            const advanced = ((event.type === 'text' || event.type === 'reasoning') && event.text.length > 0) || event.type === 'tool_call';
+            remaining = advanced ? timeout : remaining - (Date.now() - started);
+            if (remaining <= 0) throw new OpenRouterTimeoutError('idle', timeout);
+            yield event;
+            arm();
+        }
+    } finally {
+        clearTimeout(timer!);
+        deadline.abort();
+    }
+}
+
 export async function consumeBackgroundStream(params: {
+    abortSignal?: AbortSignal;
     jobId: string;
     stream: ReadableStream<Uint8Array>;
     context: BackgroundStreamParams;
+    initialJob?: BackgroundJob | null;
     provider: DurableBackgroundJobProvider;
     shouldNotify?: () => boolean;
     streamedFieldMode?: StreamedFieldMode;
@@ -691,7 +743,8 @@ export async function consumeBackgroundStream(params: {
 }): Promise<void> {
     const usagePrefix = params.usagePrefix ?? await captureBackgroundUsagePrefix(params.context.body);
     const usageRequestId = crypto.randomUUID();
-    const initialJob = await params.provider.getJob(params.jobId, params.context.userId);
+    const initialJob = params.initialJob === undefined
+        ? await params.provider.getJob(params.jobId, params.context.userId) : params.initialJob;
     const attempt = params.context.attempt ?? initialJob?.attempts;
     let requestUsage = readRequestUsage(initialJob?.usage);
     const contentBase = params.context.execution?.contentBase ?? '';
@@ -721,6 +774,8 @@ export async function consumeBackgroundStream(params: {
     const terminal = createStreamTerminal(params, 'chat', () => ({
         content: fullContent, reasoning: fullReasoning, usage: requestUsage, attempt, chunksReceived: chunks,
     }));
+    let firstText = true;
+    let firstReasoning = true;
     let pendingChunk = '';
     let pendingReasoning = '';
     let lastUpdateAt = Date.now();
@@ -748,12 +803,13 @@ export async function consumeBackgroundStream(params: {
         }, Math.max(0, delayMs));
     };
 
-    const maybeScheduleProgressFlush = () => {
+    const maybeScheduleProgressFlush = (firstDelta: boolean) => {
         const now = Date.now();
         const shouldFlushBySize = pendingChunk.length + pendingReasoning.length >= UPDATE_BUFFER_CHARS;
         const shouldFlushByTime = now - lastUpdateAt >= UPDATE_INTERVAL_MS;
         if (!pendingChunk && !pendingReasoning) return;
-        if (shouldFlushBySize || shouldFlushByTime) {
+        if (firstDelta || shouldFlushBySize || shouldFlushByTime) {
+            clearFlushTimer();
             void flushPending();
         } else {
             const remaining = UPDATE_INTERVAL_MS - (now - lastUpdateAt);
@@ -763,9 +819,10 @@ export async function consumeBackgroundStream(params: {
 
     const flushPending = async () => {
         flushInFlight = flushInFlight.then(async () => {
-            if (!pendingChunk && !pendingReasoning) return;
+            if (flushError || (!pendingChunk && !pendingReasoning)) return;
             const chunk = pendingChunk;
             const reasoningChunk = pendingReasoning;
+            const committed = { attempt, contentLength: fullContent.length, reasoningLength: fullReasoning.length, chunksReceived: chunks };
             pendingChunk = '';
             pendingReasoning = '';
             await params.provider.updateJob(params.jobId, {
@@ -774,6 +831,8 @@ export async function consumeBackgroundStream(params: {
                 chunksReceived: chunks,
                 leaseOwner: params.context.leaseOwner,
             });
+            if (chunk) emitJobDelta(params.jobId, chunk, { ...committed, reasoningLength: committed.reasoningLength - reasoningChunk.length });
+            if (reasoningChunk) emitJobReasoningDelta(params.jobId, reasoningChunk, committed);
             lastUpdateAt = Date.now();
 
             if (!params.provider.progressWritesCheckAbort && params.provider.checkJobAborted) {
@@ -786,14 +845,13 @@ export async function consumeBackgroundStream(params: {
             }
         }).catch((err) => {
             flushError = err;
-
         });
 
         return flushInFlight;
     };
 
     try {
-        for await (const evt of isOpenAiModel(params.context.body.model) ? decodeOpenAiResponseStream(params.stream) : decodeOpenRouterStream(params.stream, params.streamedFieldMode)) {
+        for await (const evt of readBackgroundModelEvents(params.stream, params.context.body.model, params.streamedFieldMode, params.abortSignal)) {
             const usage = evt.type === 'usage' ? normalizeOpenAiUsage(evt.usage, usagePrefix?.model ?? '') : undefined;
             const measuredEvent = evt.type === 'usage' && usage
                 ? { ...evt, usage, requestUsage: attachRequestUsage(usagePrefix, usage, {
@@ -817,14 +875,9 @@ export async function consumeBackgroundStream(params: {
                 fullContent = contentBase + normalizedState.cumulativeText;
                 chunks = normalizedState.chunks;
                 pendingChunk += normalizedEvent.type === 'text' ? normalizedEvent.text : '';
-                emitJobDelta(params.jobId, normalizedEvent.type === 'text' ? normalizedEvent.text : '', {
-                    attempt,
-                    contentLength: fullContent.length,
-                    chunksReceived: chunks,
-                    reasoningLength: fullReasoning.length,
-                });
 
-                maybeScheduleProgressFlush();
+                maybeScheduleProgressFlush(firstText);
+                if (evt.text) firstText = false;
                 if (flushError) {
                     throw flushError;
                 }
@@ -833,12 +886,8 @@ export async function consumeBackgroundStream(params: {
                 // when no visible answer text exists.
                 fullReasoning = reasoningBase + normalizedState.reasoningText;
                 pendingReasoning += evt.text;
-                emitJobReasoningDelta(params.jobId, evt.text, {
-                    attempt,
-                    reasoningLength: fullReasoning.length,
-                    chunksReceived: chunks,
-                });
-                maybeScheduleProgressFlush();
+                maybeScheduleProgressFlush(firstReasoning);
+                if (evt.text) firstReasoning = false;
                 if (flushError) {
                     throw flushError;
                 }
@@ -854,12 +903,6 @@ export async function consumeBackgroundStream(params: {
             fullContent = contentBase + normalizedState.cumulativeText;
             chunks = normalizedState.chunks;
             pendingChunk += continuationTail;
-            emitJobDelta(params.jobId, continuationTail, {
-                attempt,
-                contentLength: fullContent.length,
-                chunksReceived: chunks,
-                reasoningLength: fullReasoning.length,
-            });
         }
 
         clearFlushTimer();
@@ -910,6 +953,7 @@ export async function consumeBackgroundStreamWithTools(params: {
     referer: string;
     provider: DurableBackgroundJobProvider;
     context: BackgroundStreamParams;
+    initialJob?: BackgroundJob | null;
     toolRuntime?: Record<string, string>;
     toolRouting?: ToolRoutingAdmission;
     shouldNotify?: () => boolean;
@@ -919,7 +963,9 @@ export async function consumeBackgroundStreamWithTools(params: {
 }): Promise<void> {
     const toolIterationLimit = params.context.execution?.chatLimits?.toolIterations ?? DEFAULT_CHAT_LIMITS.toolIterations;
     const historyAdmission = params.context.execution?.history;
-    const historyJob = historyAdmission ? await params.provider.getJob(params.jobId, params.context.userId) : null;
+    const persistedJob = params.initialJob === undefined
+        ? await params.provider.getJob(params.jobId, params.context.userId) : params.initialJob;
+    const historyJob = historyAdmission ? persistedJob : null;
     const contentBase = params.context.execution?.contentBase ?? '';
     const reasoningBase = params.context.execution?.reasoningBase ?? '';
     let fullContent = contentBase;
@@ -969,11 +1015,12 @@ export async function consumeBackgroundStreamWithTools(params: {
         toolStates.set(id, { ...state, ...toolReplay.get(id) });
     };
     const toolLedger = new Map<string, ToolLedgerEntry>();
+    let firstText = true;
+    let firstReasoning = true;
     let pendingProviderContent = '';
     let pendingProviderReasoning = '';
     let providerDirtyEvents = 0;
     let lastProviderFlushAt = Date.now();
-    const persistedJob = await params.provider.getJob(params.jobId, params.context.userId);
     const attempt = params.context.attempt ?? persistedJob?.attempts;
     let requestUsage = readRequestUsage(persistedJob?.usage) ?? readRequestUsage(normalizedState.requestUsage);
     for (const call of persistedJob?.tool_calls ?? []) {
@@ -996,44 +1043,48 @@ export async function consumeBackgroundStreamWithTools(params: {
         });
     }
 
-    const flushProviderProgress = async (force = false) => {
-        if (providerDirtyEvents === 0) return;
-        if (
-            !force &&
-            pendingProviderContent.length + pendingProviderReasoning.length < 16 * 1024 &&
-            Date.now() - lastProviderFlushAt < 500
-        ) return;
+    let flushTimer: ReturnType<typeof setTimeout> | undefined;
+    let progressWrite = Promise.resolve();
+    const flushProviderProgress = (force = false) => {
+        if (!providerDirtyEvents) return progressWrite;
+        const remaining = lastProviderFlushAt + 500 - Date.now();
+        if (!force && remaining > 0 && pendingProviderContent.length + pendingProviderReasoning.length < 16 * 1024) {
+            flushTimer ??= setTimeout(() => { void flushProviderProgress(true).catch(() => {}); }, remaining);
+            return progressWrite;
+        }
+        clearTimeout(flushTimer);
+        flushTimer = undefined;
         const contentChunk = pendingProviderContent;
-        pendingProviderContent = '';
         const reasoningChunk = pendingProviderReasoning;
+        const committed = { attempt, contentLength: fullContent.length, reasoningLength: fullReasoning.length, chunksReceived: chunks };
+        const tool_calls = Array.from(toolStates.values());
+        pendingProviderContent = '';
         pendingProviderReasoning = '';
         providerDirtyEvents = 0;
-        await params.provider.updateJob(params.jobId, {
-            contentChunk: contentChunk || undefined,
-            reasoningChunk: reasoningChunk || undefined,
-            chunksReceived: chunks,
-            tool_calls: Array.from(toolStates.values()),
-            leaseOwner: params.context.leaseOwner,
-        });
         lastProviderFlushAt = Date.now();
+        progressWrite = progressWrite.then(async () => {
+            await params.provider.updateJob(params.jobId, {
+                contentChunk: contentChunk || undefined, reasoningChunk: reasoningChunk || undefined,
+                chunksReceived: committed.chunksReceived, tool_calls, leaseOwner: params.context.leaseOwner,
+            });
+            if (contentChunk) emitJobDelta(params.jobId, contentChunk, { ...committed, reasoningLength: committed.reasoningLength - reasoningChunk.length });
+            if (reasoningChunk) emitJobReasoningDelta(params.jobId, reasoningChunk, committed);
+        });
+        return progressWrite;
     };
 
-    const emitToolState = async (force = false) => {
+    const emitToolState = async () => {
         const tool_calls = Array.from(toolStates.values());
         providerDirtyEvents += 1;
-        await flushProviderProgress(force);
+        await flushProviderProgress(true);
         const publicToolCalls = tool_calls.map((call) => ({
             ...call,
             result: call.result === undefined ? undefined : projectToolResult(call.result).ui,
         }));
-
         emitJobStatus(params.jobId, 'streaming', {
-            attempt,
-            content: fullContent,
-            usage: requestUsage,
-            contentLength: fullContent.length,
-            chunksReceived: chunks,
-            tool_calls: publicToolCalls,
+            attempt, content: fullContent, reasoning: fullReasoning, usage: requestUsage,
+            contentLength: fullContent.length, reasoningLength: fullReasoning.length,
+            chunksReceived: chunks, tool_calls: publicToolCalls,
         });
     };
 
@@ -1064,6 +1115,7 @@ export async function consumeBackgroundStreamWithTools(params: {
                 tool_choice: nextToolChoice,
                 ...(routing ? { _toolRouting: { ...routing, known: [...known].slice(0, 384) } } : {}),
             },
+            ...(params.context.execution.modelDispatch ? { modelDispatch: 'ready' as const } : {}),
             contentBase: fullContent,
             reasoningBase: fullReasoning,
             normalizedToolState: normalizedState,
@@ -1160,7 +1212,7 @@ export async function consumeBackgroundStreamWithTools(params: {
                         throw new DelegationPreparationError('Durable delegation uses OpenRouter and is unavailable for OpenAI models.');
                     setToolState(toolCall.id, { id: toolCall.id, name: toolCall.function.name, status: 'pending',
                         runtime: 'server', args: toolCall.function.arguments, argument_fingerprint: decision.fingerprint });
-                    await emitToolState(true);
+                    await emitToolState();
                     await persistToolCheckpoint(calls.slice(index));
                     const parent = await params.provider.getJob(params.jobId, params.context.userId);
                     if (!parent || parent.leaseOwner !== leaseOwner || (parent.leaseExpiresAt ?? 0) <= Date.now())
@@ -1214,7 +1266,7 @@ export async function consumeBackgroundStreamWithTools(params: {
                     args: toolCall.function.arguments,
                     argument_fingerprint: decision.fingerprint,
                 });
-                await emitToolState(true);
+                await emitToolState();
                 await persistToolCheckpoint(calls.slice(index), {
                     callId: toolCall.id,
                     name: toolCall.function.name,
@@ -1294,7 +1346,7 @@ export async function consumeBackgroundStreamWithTools(params: {
                     args: toolCall.function.arguments,
                     argument_fingerprint: decision.fingerprint,
                 });
-                await emitToolState(true);
+                await emitToolState();
                 const execution = await executeServerTool(
                     target,
                     route?.action === 'call' ? JSON.stringify(route.arguments) : toolCall.function.arguments,
@@ -1447,12 +1499,15 @@ export async function consumeBackgroundStreamWithTools(params: {
             const usageRequestId = crypto.randomUUID();
             const { assertServerProjectExecutionSupported } = await import('../chat/project-policy');
 
+            let dispatchRecorded = false;
             const openUpstream = async (body: Record<string, unknown>) => {
                 await assertServerProjectExecutionSupported({ subject: params.context.userId,
                     workspaceId: params.context.workspaceId, threadId: params.context.threadId,
                     abortSignal: params.abortSignal ?? AbortSignal.timeout(10_000) }, 'workspace.write');
                 await assertJobNotAborted({ provider: params.provider, jobId: params.jobId, abortSignal: params.abortSignal });
-                await beginDelegationDispatch(params.jobId, params.context, params.provider);
+                if (!dispatchRecorded) await beginModelDispatch(params.jobId, params.context, params.provider);
+                await assertModelDispatchLease(params.jobId, params.context, params.provider, params.abortSignal);
+                dispatchRecorded = true;
                 return openChatUpstream(body, params.apiKey, { referer: params.referer, signal: params.abortSignal });
             };
             const { response: upstream, errorText: refusedText } = await sendWithAffordableReply(openUpstream, providerBody, {
@@ -1481,11 +1536,8 @@ export async function consumeBackgroundStreamWithTools(params: {
 
             const pendingToolCalls: ToolCall[] = [];
             let loopContent = '';
-            const guardedBody = withIdleWatchdog(upstream.body, {
-                signal: params.abortSignal,
-            });
             let providerState: Record<string, unknown>[] = [];
-            for await (const evt of isOpenAiModel(params.body.model) ? decodeOpenAiResponseStream(guardedBody) : decodeOpenRouterStream(guardedBody, params.streamedFieldMode)) {
+            for await (const evt of readBackgroundModelEvents(upstream.body, params.body.model, params.streamedFieldMode, params.abortSignal)) {
                 if (evt.type === 'provider_state') { providerState = evt.items; continue; }
                 await assertJobNotAborted({
                     provider: params.provider,
@@ -1510,13 +1562,8 @@ export async function consumeBackgroundStreamWithTools(params: {
                     chunks = normalizedState.chunks;
                     pendingProviderContent += evt.text;
                     providerDirtyEvents += 1;
-                    emitJobDelta(params.jobId, evt.text, {
-                        attempt,
-                        contentLength: fullContent.length,
-                        chunksReceived: chunks,
-                        reasoningLength: fullReasoning.length,
-                    });
-                    await flushProviderProgress();
+                    await flushProviderProgress(firstText);
+                    if (evt.text) firstText = false;
                 }
                 if (evt.type === 'reasoning') {
                     // Reasoning-only progress must persist and broadcast even
@@ -1525,12 +1572,8 @@ export async function consumeBackgroundStreamWithTools(params: {
                         reasoningBase + normalizedState.reasoningText;
                     pendingProviderReasoning += evt.text;
                     providerDirtyEvents += 1;
-                    emitJobReasoningDelta(params.jobId, evt.text, {
-                        attempt,
-                        reasoningLength: fullReasoning.length,
-                        chunksReceived: chunks,
-                    });
-                    await flushProviderProgress();
+                    await flushProviderProgress(firstReasoning);
+                    if (evt.text) firstReasoning = false;
                 }
                 if (evt.type === 'tool_call') {
                     const toolCall = evt.tool_call;
@@ -1600,8 +1643,8 @@ export async function consumeBackgroundStreamWithTools(params: {
                 if (state) setToolState(toolCall.id, state);
             }
             nextToolRound += 1;
-            if (params.context.execution?.delegationRecoveryPolicy === 'v1')
-                await persistToolCheckpoint(iterationCalls, undefined, true);
+            if (params.context.execution?.modelDispatch === 'started' || params.context.execution?.delegationRecoveryPolicy === 'v1')
+                await persistToolCheckpoint(iterationCalls, undefined, params.context.execution.delegationRecoveryPolicy === 'v1');
             const parked = await processToolQueue(iterationCalls);
             if (parked) return;
             await flushProviderProgress(true);
@@ -1628,6 +1671,7 @@ export async function consumeBackgroundStreamWithTools(params: {
         }
         await terminal.fail(err, normalizedState.iteration);
     } finally {
+        clearTimeout(flushTimer);
         pauseJobLiveState(params.jobId, attempt);
     }
 }
@@ -1684,7 +1728,7 @@ export async function executeBackgroundJob(
     if (hasTools) {
 
         await consumeBackgroundStreamWithTools({
-            jobId,
+            jobId, initialJob: admittedJob,
             body: cleanBody,
             apiKey: params.apiKey,
             referer: params.referer,
@@ -1704,11 +1748,14 @@ export async function executeBackgroundJob(
     const { providerBody } = await admitServerProviderBody(cleanBody, contextPolicy, signal);
     const usagePrefix = await captureBackgroundUsagePrefix(providerBody);
     const { assertServerProjectExecutionSupported } = await import('../chat/project-policy');
+    let dispatchRecorded = false;
     const openUpstream = async (body: Record<string, unknown>) => {
         await assertServerProjectExecutionSupported({ subject: params.userId, workspaceId: params.workspaceId,
             threadId: params.threadId, abortSignal: signal }, 'workspace.write');
         await assertJobNotAborted({ provider, jobId, abortSignal: signal });
-        await beginDelegationDispatch(jobId, params, provider);
+        if (!dispatchRecorded) await beginModelDispatch(jobId, params, provider);
+        await assertModelDispatchLease(jobId, params, provider, signal);
+        dispatchRecorded = true;
         return openChatUpstream(body, params.apiKey, { referer: params.referer, signal });
     };
     const { response: upstream, errorText: refusedText } = await sendWithAffordableReply(openUpstream, providerBody, {
@@ -1731,8 +1778,9 @@ export async function executeBackgroundJob(
     }
 
     await consumeBackgroundStream({
-        jobId,
-        stream: withIdleWatchdog(upstream.body, { signal }),
+        jobId, initialJob: admittedJob,
+        stream: upstream.body,
+        abortSignal: signal,
         context: params,
         provider,
         shouldNotify: () => !hasJobViewers(jobId),

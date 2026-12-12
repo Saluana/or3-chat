@@ -261,4 +261,20 @@ describe('GET /api/auth/session', () => {
         const response = await handler(makeEvent()) as { workspaceItemCapability?: string };
         expect(response.workspaceItemCapability).toBe(expected);
     });
+    it.each([
+        [true, true, true, 'v1'],
+        [false, true, true, undefined],
+        [true, false, true, undefined],
+        [true, true, false, undefined],
+    ])('only advertises document previews when authorized, supported and sync-enabled', async (allowed, supported, syncEnabled, expected) => {
+        resolveSessionContextMock.mockResolvedValue({ authenticated: true, user: { id: 'user-1' }, workspace: { id: 'workspace-1' }, role: 'viewer' });
+        canMock.mockReturnValue({ allowed });
+        getActiveSyncGatewayAdapterMock.mockReturnValue(supported ? { readDocumentPreview: vi.fn() } : {});
+        const enabled = testRuntimeConfig.value.sync.enabled;
+        testRuntimeConfig.value.sync.enabled = syncEnabled;
+        try {
+            const response = await handler(makeEvent()) as { documentPreviewCapability?: string };
+            expect(response.documentPreviewCapability).toBe(expected);
+        } finally { testRuntimeConfig.value.sync.enabled = enabled; }
+    });
 });

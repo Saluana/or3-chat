@@ -8,7 +8,6 @@ import { useAppConfig, useHooks } from '#imports';
 import { useOr3Config, isMentionSourceEnabled } from '~/composables/useOr3Config';
 import type { OpenRouterMessage } from '~/core/hooks/hook-types';
 import type * as MentionIndexApi from './ChatMentions/useChatMentions';
-import mentionsIndex, { resetIndex, setMentionsConfig } from './ChatMentions/useChatMentions';
 import type { createMentionSuggestion } from './ChatMentions/suggestions';
 import type MentionExtension from '@tiptap/extension-mention';
 import { getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
@@ -27,7 +26,6 @@ type MentionsModule = {
     searchMentions: typeof MentionIndexApi.searchMentions;
     collectMentions: typeof MentionIndexApi.collectMentions;
     resolveMention: typeof MentionIndexApi.resolveMention;
-    resetIndex: typeof MentionIndexApi.resetIndex;
     createMentionSuggestion: typeof createMentionSuggestion;
 };
 
@@ -79,15 +77,14 @@ export default defineNuxtPlugin((nuxtApp) => {
         ((appConfig as Record<string, unknown>)?.mentions as MentionsConfig) ||
         {};
 
-    // Apply application defaults once.
-    setMentionsConfig({
+    const mentionsRuntimeConfig = {
         maxPerGroup: policyNumber('workspaceDefaults.search.mentionResultsPerGroup', mentionsConfig?.maxPerGroup || 5),
         maxContextBytes: policyNumber('workspaceDefaults.search.mentionContextBytes', mentionsConfig?.maxContextBytes || 50_000),
         enabledSources: {
             documents: documentsEnabled,
             conversations: conversationsEnabled,
         },
-    });
+    };
 
     const hooks = useHooks();
     let indexRequested = false;
@@ -98,8 +95,9 @@ export default defineNuxtPlugin((nuxtApp) => {
     const refreshDisposers: Array<() => void> = [];
     let disposed = false;
     // Workspace switches and sync batches keep an already-used index warm.
+    const invalidateMentions = () => { window.dispatchEvent(new Event('or3:invalidate-mention-index')); };
     const refreshMentions = () => {
-        resetIndex();
+        invalidateMentions();
         if (!indexRequested) return;
         clearTimeout(refreshTimer);
         const generation = getWorkspaceGeneration();
@@ -110,11 +108,10 @@ export default defineNuxtPlugin((nuxtApp) => {
     // Local item writes (document autosaves, chat and file updates) only
     // invalidate. The next search, including an open picker, which subscribes
     // to invalidation, rebuilds instead of rescanning after every edit.
-    const invalidateMentions = () => { resetIndex(); };
     const stopWorkspace = subscribeActiveWorkspaceDb(refreshMentions);
     const disposeRefresh = () => {
         disposed = true;
-        resetIndex();
+        invalidateMentions();
         clearTimeout(refreshTimer); stopWorkspace(); stopMentionFilter?.(); stopMentionFilter = undefined;
         for (const off of refreshDisposers.splice(0)) off();
     };
@@ -144,18 +141,20 @@ export default defineNuxtPlugin((nuxtApp) => {
             const [
                 MentionModule,
                 { createMentionSuggestion },
+                mentionsIndexModule,
             ] = await Promise.all([
                 import('@tiptap/extension-mention'),
                 import('./ChatMentions/suggestions'),
+                import('./ChatMentions/useChatMentions'),
             ]);
 
+            mentionsIndexModule.setMentionsConfig(mentionsRuntimeConfig);
             const {
                 initMentionsIndex,
                 searchMentions,
                 collectMentions,
                 resolveMention,
-                resetIndex,
-            } = mentionsIndex;
+            } = mentionsIndexModule.default;
 
             if (disposed) return null;
 
@@ -171,7 +170,6 @@ export default defineNuxtPlugin((nuxtApp) => {
                 },
                 collectMentions,
                 resolveMention,
-                resetIndex,
                 createMentionSuggestion,
             };
 

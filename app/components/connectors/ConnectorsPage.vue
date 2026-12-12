@@ -6,6 +6,7 @@ import ConnectorDefaultSetting from '~/components/dashboard/ConnectorDefaultSett
 import SidebarEmptyState from '~/components/sidebar/SidebarEmptyState.vue';
 import { DASHBOARD_SUBPAGE_KEY } from '~/core/dashboard/dashboard-navigation-types';
 import { useConnectors, type ConnectorTestStatus } from '~/composables/connectors/useConnectors';
+import { ensureDeferredBootGroup } from '~/utils/deferred-boot';
 import { cloudConnectorUnavailableReasons, connectorPermissionSchema, type CloudConnectorInput, type CloudConnectorRegistration, type ConnectorPermission } from '~~/shared/chat/cloud-connectors';
 import { addCloudConnectorRegistration, cloudCalendarOwner } from '~/utils/connectors/cloud-client';
 import { containsConnectorKey } from '~/utils/connectors/credential-echo';
@@ -44,7 +45,9 @@ const connectorIcon = useIcon('connectors.connector');
 const displayConnectors = computed(() => savedSignInsFirst<Connector>(connectors.value));
 const offerPreset = computed(() => canManage.value && !cloudMode.value && !connectors.value.some(isMicrosoftLearn));
 onMounted(() => {
-    if (cloudMode.value) void connectorsApi.reloadCloudConnectors();
+    void ensureDeferredBootGroup('tools').then(() => {
+        if (cloudMode.value) void connectorsApi.reloadCloudConnectors();
+    });
 });
 const backIcon = useIcon('ui.chevron.left');
 const chevronUpIcon = useIcon('ui.chevron.up');
@@ -1436,6 +1439,7 @@ async function submitDraft() {
 }
 
 .connectors-offer .connectors-logo {
+    grid-row: auto;
     color: var(--md-primary);
 }
 

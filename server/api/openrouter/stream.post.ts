@@ -324,16 +324,25 @@ export default defineEventHandler(async (event) => {
         ) ?? (normalizeHost(host) === 'localhost' ? 'http' : 'https');
 
         try {
-            const contextPolicy = await resolveServerContextPolicy(body, apiKey, config.openrouterBaseUrl);
-            body = await admitBackgroundProviderBody(body, contextPolicy);
-            if (contextPolicy) body._context = captureContextEnvelope(contextPolicy);
-
-            const chatLimits = (await readChatLimits(event, workspaceId)).effective;
+            // Only overlap reads after authorization and rate accounting. Report failures in admission order.
+            const [admission, limitsResult, modelsResult] = await Promise.allSettled([
+                (async () => {
+                    const contextPolicy = await resolveServerContextPolicy(body, apiKey, config.openrouterBaseUrl);
+                    const admitted: Record<string, unknown> = await admitBackgroundProviderBody(body, contextPolicy);
+                    if (contextPolicy) admitted._context = captureContextEnvelope(contextPolicy);
+                    return { body: admitted, contextPolicy };
+                })(),
+                readChatLimits(event, workspaceId),
+                readWorkspaceModels(event, workspaceId),
+            ]);
+            if (admission.status === 'rejected') throw admission.reason;
+            if (limitsResult.status === 'rejected') throw limitsResult.reason;
+            if (modelsResult.status === 'rejected') throw modelsResult.reason;
+            const chatLimits = limitsResult.value.effective;
             const result = await startBackgroundStream({
-                body,
-                contextPolicy,
+                ...admission.value, bodyAdmitted: true,
                 chatLimits: { ...chatLimits, toolIterations: effectiveToolRoundLimit(chatLimits.toolIterations, toolRoundLimit.data) },
-                workspaceModels: await readWorkspaceModels(event, workspaceId),
+                workspaceModels: modelsResult.value,
                 apiKey,
                 credentialSource: selected.source,
                 userId,
@@ -383,7 +392,7 @@ export default defineEventHandler(async (event) => {
             }
             if (
                 err instanceof Error &&
-                err.name === 'BackgroundHistoryAdmissionError'
+                (err.name === 'BackgroundHistoryAdmissionError' || ('code' in err && err.code === 'CONFLICT'))
             ) {
                 setResponseStatus(event, 409);
                 return {
@@ -391,9 +400,9 @@ export default defineEventHandler(async (event) => {
                     code: 'background_history_conflict',
                 };
             }
-            if (err instanceof Error && err.message.includes('Max concurrent')) {
-                setResponseStatus(event, 503);
-                return { error: 'Server busy, try again later' };
+            if (err instanceof Error && err.name === 'BackgroundCapacityError') {
+                setResponseStatus(event, 429);
+                return { code: 'background_capacity_exceeded', error: err.message };
             }
             setResponseStatus(event, 500);
             return { error: err instanceof Error ? err.message : 'Background stream failed' };

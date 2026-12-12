@@ -1,8 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import {
-    createStreamAccumulator,
-    useStreamAccumulator,
-} from '../chat/useStreamAccumulator';
+import { createStreamAccumulator } from '../chat/useStreamAccumulator';
 
 // Helper to flush queued microtasks / rAF fallback
 async function nextFrame() {
@@ -239,12 +236,6 @@ describe('createStreamAccumulator', () => {
         clearTimeoutSpy.mockRestore();
     });
 
-    it('provides the convenience accumulator factory', () => {
-        const acc = useStreamAccumulator();
-
-        expect(acc.state.isActive).toBe(true);
-        expect(acc.state.text).toBe('');
-    });
 });
 
 describe('long stream scheduling', () => {
@@ -259,14 +250,24 @@ describe('long stream scheduling', () => {
         vi.unstubAllGlobals();
     });
 
-    it('flushes every frame below the threshold', () => {
+    it('flushes on the first frame and then at 48 ms intervals for short replies', () => {
         const acc = createStreamAccumulator();
-        for (let i = 0; i < 10; i++) {
+        acc.append('a', { kind: 'text' });
+        vi.advanceTimersByTime(16);
+        expect(acc.state.text).toBe('a');
+        expect(acc.state.version).toBe(1);
+
+        for (let i = 0; i < 4; i++) {
             acc.append('x', { kind: 'text' });
             vi.advanceTimersByTime(16);
+            expect(acc.state.version).toBe(i + 1);
+            acc.append('y', { kind: 'text' });
+            vi.advanceTimersByTime(16);
+            expect(acc.state.version).toBe(i + 1);
+            vi.advanceTimersByTime(16);
+            expect(acc.state.version).toBe(i + 2);
         }
-        expect(acc.state.text).toBe('x'.repeat(10));
-        expect(acc.state.version).toBe(10);
+        expect(acc.state.text).toBe('a' + 'xy'.repeat(4));
     });
 
     it.each([
@@ -312,7 +313,7 @@ describe('long stream scheduling', () => {
         expect(acc.state.reasoningText).toBe('b'.repeat(1_000));
     });
 
-    it.each([[11_000, 16], [35_000, 96]])('counts a %i-character reasoning replacement once', (size, delay) => {
+    it.each([[11_000, 48], [35_000, 96]])('counts a %i-character reasoning replacement once', (size, delay) => {
         const acc = createStreamAccumulator();
         const reasoning = 'r'.repeat(size);
         acc.append(reasoning, { kind: 'reasoning' });

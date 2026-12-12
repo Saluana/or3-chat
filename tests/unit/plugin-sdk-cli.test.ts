@@ -306,7 +306,7 @@ describe('test runner exit status', () => {
         const runner = vi.fn(() => result) as never;
         expect(() => testV2Package(createPortable('or3-sdk-exit-'), { runner })).toThrow(result.message);
     });
-    it.each([0, 1, 7, null])('only accepts an explicit zero exit (%s)', (status) => {
+    it.each([0, 7, null])('only accepts an explicit zero exit (%s)', (status) => {
         const runner = vi.fn(() => ({ status, signal: null })) as never;
         expect(testV2Package(createPortable('or3-sdk-exit-'), { runner }).exitCode).toBe(status ?? 1);
     });

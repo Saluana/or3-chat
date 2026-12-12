@@ -20,10 +20,10 @@
             class="flex-1 min-w-0 min-h-0"
             :active-thread="props.activeThread"
             :items="items"
+            :observe-search-rows="observeSearchRows"
             :projects="projects"
             :expanded-projects="expandedProjects"
             :docs="docs"
-            :list-height="listHeight"
             :active-sections="activeSections"
             :display-threads="displayThreads"
             :display-projects="displayProjects"
@@ -39,10 +39,8 @@
             @new-chat="onNewChat"
             @new-document="createDocument"
             @new-project="openCreateProject"
-            @open-rename="openRename"
-            @open-rename-project="openRenameProject"
-            @add-to-project="openAddToProject"
-            @add-document-to-project="openAddDocumentToProject"
+            @add-to-project="openAddToProject({ kind: 'chat', threadId: $event.id })"
+            @add-document-to-project="openAddToProject({ kind: 'doc', documentId: $event.id })"
             @add-chat-to-project="handleAddChatToProject"
             @add-document-to-project-root="handleAddDocumentToProject"
             @create-in-project-folder="handleCreateInProjectFolder"
@@ -50,21 +48,21 @@
             @delete-project="confirmDeleteProject"
             @rename-entry="handleRenameEntry"
             @remove-from-project="handleRemoveFromProject"
-            @chat-selected-from-project="onProjectChatSelected"
-            @document-selected-from-project="onProjectDocumentSelected"
+            @chat-selected-from-project="selectChat"
+            @document-selected-from-project="selectDocument"
             @select-thread="selectChat"
             @rename-thread="openRename"
             @delete-thread="confirmDelete"
-            @add-thread-to-project="openAddToProject"
+            @add-thread-to-project="openAddToProject({ kind: 'chat', threadId: $event.id })"
             @select-document="selectDocument"
             @rename-document="openRename"
             @delete-document="confirmDeleteDocument"
-            @add-document-to-project-from-list="openAddDocumentToProject"
+            @add-document-to-project-from-list="openAddToProject({ kind: 'doc', documentId: $event.id })"
             @sidebar-footer-action="handleSidebarFooterAction"
         />
         <!-- Mobile-only bottom navigation bar (replaces the icon rail) -->
-        <SidebarSideMobileBottomNav
-            v-if="isMobile"
+        <SideMobileBottomNavAsync
+            v-if="isMobile && mobileNavActivated"
             @new-chat="onNewChat"
             @new-document="createDocument"
             @new-project="openCreateProject"
@@ -83,28 +81,16 @@
         :show-rename-project-modal="showRenameProjectModal"
         :rename-project-name="renameProjectName"
         :icon-folder="iconFolder"
-        :delete-thread-modal-props="deleteThreadModalProps"
-        :show-delete-modal="showDeleteModal"
-        :thread-has-descendants="threadHasDescendants"
-        :delete-document-modal-props="deleteDocumentModalProps"
-        :show-delete-document-modal="showDeleteDocumentModal"
+        :delete-target="deleteTarget"
         :document-trash-enabled="documentTrashEnabled"
-        :delete-project-modal-props="deleteProjectModalProps"
-        :show-delete-project-modal="showDeleteProjectModal"
-        :delete-target-title="deleteTargetTitle"
         @update:show-rename-modal="showRenameModal = $event"
         @update:rename-title="renameTitle = $event"
         @save-rename="saveRename"
         @update:show-rename-project-modal="showRenameProjectModal = $event"
         @update:rename-project-name="renameProjectName = $event"
         @save-rename-project="saveRenameProject"
-        @update:show-delete-modal="showDeleteModal = $event"
-        @delete-thread="deleteThread"
-        @soft-delete-thread="softDeleteThread"
-        @update:show-delete-document-modal="showDeleteDocumentModal = $event"
-        @delete-document="deleteDocument"
-        @update:show-delete-project-modal="showDeleteProjectModal = $event"
-        @delete-project="deleteProject"
+        @cancel-delete="deleteTarget = null"
+        @confirm-delete="deleteSelected"
     />
 
     <SidebarCreateProjectModal
@@ -129,7 +115,7 @@
     <SidebarAddToProjectModal
         v-if="addToProjectModalActivated"
         :modal-props="addToProjectModalProps"
-        :open="showAddToProjectModal"
+        :open="addTarget !== null"
         title="Add to project"
         :mode="addMode"
         :selected-project-id="selectedProjectId"
@@ -142,7 +128,7 @@
         :loading="addingToProject"
         :form-field-props="sidebarFormFieldProps"
         :select-props="sidebarProjectSelectProps"
-        @update:open="showAddToProjectModal = $event"
+        @update:open="!$event && closeAddToProject()"
         @update:mode="addMode = $event"
         @update:selected-project-id="selectedProjectId = $event"
         @update:new-project-name="newProjectName = $event"
@@ -157,6 +143,9 @@ import { policyNumber } from '~~/shared/config/operator-policy';
 import { useLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
 import { useSignInGate } from '~/composables/auth/useSignInGate';
 import {
+    inject,
+    getCurrentScope,
+    onScopeDispose,
     onMounted,
     onUnmounted,
     ref,
@@ -165,13 +154,13 @@ import {
     computed,
     nextTick,
     defineAsyncComponent,
+    type Ref,
 } from 'vue';
 import { useHooks } from '~/core/hooks/useHooks';
 import { liveQuery } from 'dexie';
 import { getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
 import { ThreadHasDescendantsError } from '~/db/threads';
 import { isVisibleWorkspaceItem } from '~~/shared/posts/workspace-item';
-import { parseFileHashes } from '~/db/files-util';
 import { useRuntimeConfig, useToast } from '#imports';
 import { captureWorkspaceOperation } from '~/utils/chat/workspace-access';
 import { captureProjectOperation } from '~/utils/projects/operation';
@@ -205,11 +194,14 @@ import { relatedChatsNotice } from '~/utils/projects/related-chats';
 import { createSidebarModalProps } from '~/components/sidebar/modalProps';
 import type { ThreadItem, DocumentItem } from '~/types/sidebar';
 import { getOpenDocumentIds, getOpenThreadIds } from '~/utils/multiPaneHelpers';
+import SidebarEntityModals from './SidebarEntityModals.vue';
 const SidebarAddToProjectModal = defineAsyncComponent(() => import('./SidebarAddToProjectModal.vue'));
 const SidebarCreateProjectModal = defineAsyncComponent(() => import('./SidebarCreateProjectModal.vue'));
+const SideMobileBottomNavAsync = defineAsyncComponent(() => import('./SideMobileBottomNav.vue'));
 import {
     isDocumentPost,
     type SidebarRenamePayload,
+    type SidebarDeleteTarget,
 } from '~/core/sidebar/sidebar-types';
 import { useResolvedSidebarSections } from '~/core/sidebar/sidebar-section-components';
 import { useSidebarThemeProps } from '~/composables/sidebar/useSidebarThemeProps';
@@ -233,7 +225,6 @@ const documentTrashEnabled = computed(() => !useRuntimeConfig().public.ssrAuthEn
 const iconFolder = useIcon('sidebar.folder');
 const iconLoading = useIcon('ui.loading');
 
-// (Temporarily removed virtualization for chats — use simple list for now)
 
 const {
     createProject: createProjectCrud,
@@ -264,20 +255,17 @@ const props = defineProps<{
  */
 interface SideNavContentInstance extends ComponentPublicInstance {
     focusSearchInput?: () => boolean;
-    headerElement?: HTMLElement | null;
 }
 
 const sideNavContentRef = ref<SideNavContentInstance | null>(null);
 const items = shallowRef<Thread[]>([]);
 const projects = shallowRef<Array<Project & { pinned: boolean }>>([]);
 const expandedProjects = ref<string[]>([]);
-const listHeight = ref(400);
-import { useSidebarSearch } from '~/composables/sidebar/useSidebarSearch';
+import { matchesSidebarTitle } from '~/utils/sidebar/title-match';
 import { useSidebarProjectDisplay } from '~/composables/sidebar/useSidebarProjectDisplay';
 import {
     useSidebarSections,
     useSidebarFooterActions,
-    type SidebarSection,
     type SidebarFooterActionEntry,
 } from '~/composables/sidebar/useSidebarSections';
 import { useActiveSidebarPage } from '~/composables/sidebar/useActiveSidebarPage';
@@ -286,7 +274,6 @@ import {
     consumePaletteProjectReveal,
     subscribePaletteProjectReveal,
 } from '~/core/search/command-palette/project-reveal';
-import { getGlobalMultiPaneApi } from '~/utils/multiPaneApi';
 import type { ComponentPublicInstance } from 'vue';
 // Documents live query (docs only) to feed search
 const docs = shallowRef<Post[]>([]);
@@ -345,27 +332,26 @@ async function handleSidebarFooterAction(entry: SidebarFooterActionEntry) {
     }
 }
 
-const {
-    query: sidebarQuery,
-    threadResults,
-    projectResults,
-    documentResults,
-} = useSidebarSearch(items, projects, docs);
+const sidebarQuery = ref('');
+const { displayProjects } = useSidebarProjectDisplay({ sidebarQuery, projects, documentsEnabled });
 
-const { displayThreads, displayProjects, displayDocuments } =
-    useSidebarProjectDisplay({
-        sidebarQuery,
-        items,
-        projects,
-        docs,
-        threadResults,
-        projectResults,
-        documentResults: documentResults as Ref<Post[]>,
-        documentsEnabled,
-    });
-function onEscapeClear() {
-    if (sidebarQuery.value) sidebarQuery.value = '';
+// Only extension pages and sections request the legacy entity collections.
+// Built-in activity and project shortcuts already read their own bounded pages.
+const readers = { threads: ref(0), documents: ref(0) };
+const scopes = { threads: new WeakSet(), documents: new WeakSet() };
+function observeSearchRows(kind: keyof typeof readers) {
+    const scope = getCurrentScope() ?? readers;
+    if (scopes[kind].has(scope)) return;
+    scopes[kind].add(scope);
+    const count = readers[kind];
+    count.value++;
+    if (getCurrentScope()) onScopeDispose(() => { count.value--; });
 }
+const displayThreads = computed(() => items.value.filter(row =>
+    matchesSidebarTitle(row.title, sidebarQuery.value, 'Untitled Chat')));
+const displayDocuments = computed(() => documentsEnabled.value && sidebarQuery.value.trim()
+    ? docs.value.filter(row => matchesSidebarTitle(row.title, sidebarQuery.value, 'Untitled Document'))
+    : undefined);
 let sub: { unsubscribe: () => void } | null = null;
 let subProjects: { unsubscribe: () => void } | null = null;
 let stopWorkspaceSubscription: (() => void) | null = null;
@@ -373,61 +359,10 @@ let searchBinding = 0;
 let workspaceQueriesMounted = false;
 let sidebarDisposed = false;
 
-// Virtualization removed — always render the simple list for chats.
-
-// Calculate list height using specific element IDs for accuracy
-import { inject, type Ref } from 'vue';
-import {
-    useResizeObserver,
-    useEventListener,
-    useDebounceFn,
-} from '@vueuse/core';
-
-// Inject header height at setup level
-const topHeaderHeightInjected = inject<Ref<number> | undefined>('topHeaderHeight', undefined);
-
-// Debounce resize recomputation
-const recomputeListHeight = useDebounceFn(() => {
-    // Get the viewport height
-    const viewportHeight = window.innerHeight;
-
-    // Get specific element heights
-    const topHeaderHeight = topHeaderHeightInjected?.value || 48;
-
-    const sideNavHeaderElement = sideNavContentRef.value?.headerElement;
-    const sideNavHeaderHeight = sideNavHeaderElement?.offsetHeight || 67.3;
-
-    // Calculate available space for the list
-    // Add extra padding to account for borders, margins, and visual gaps (20px total)
-    const available = viewportHeight - topHeaderHeight - sideNavHeaderHeight;
-
-    listHeight.value = available > 100 ? available : 100;
-}, 50);
-
-// Ref for observed header element
-const sideNavHeaderElementRef = computed(
-    () => sideNavContentRef.value?.headerElement ?? null
-);
-
-// Setup resize observer on sidebar header element (VueUse handles cleanup)
-if (import.meta.client) {
-    useResizeObserver(sideNavHeaderElementRef, () => {
-        recomputeListHeight();
-    });
-}
-
-// Listen to window resize (VueUse handles cleanup)
-useEventListener(window, 'resize', recomputeListHeight);
-
-// Watch injected height changes
-if (topHeaderHeightInjected) {
-    watch(topHeaderHeightInjected, recomputeListHeight);
-}
-
 function bindProjectQuery() {
     subProjects?.unsubscribe();
     const workspaceDb = getDb(); const generation = getWorkspaceGeneration();
-    const fullCatalog = Boolean(sidebarQuery.value.trim() || showAddToProjectModal.value);
+    const fullCatalog = Boolean(sidebarQuery.value.trim() || addTarget.value);
     subProjects = liveQuery(async () => {
         const recent = workspaceDb.projects.orderBy('updated_at').reverse().filter(project => !project.deleted);
         const [settings, projects] = await Promise.all([
@@ -462,7 +397,7 @@ function bindSearchQueries() {
     const workspaceDb = getDb();
     const generation = getWorkspaceGeneration();
     // Threads subscription (sorted by last opened, excluding deleted)
-    sub = liveQuery(() =>
+    if (readers.threads.value) sub = liveQuery(() =>
         workspaceDb.threads
             .orderBy('updated_at')
             .reverse()
@@ -474,7 +409,7 @@ function bindSearchQueries() {
         },
         error: (err) => console.error('liveQuery error', err),
     });
-    if (documentsEnabled.value) {
+    if (readers.documents.value && documentsEnabled.value) {
         // Documents subscription (docs only, excluding deleted)
         subDocs = liveQuery(() =>
             workspaceDb.posts
@@ -485,7 +420,7 @@ function bindSearchQueries() {
         ).subscribe({
             next: (res) => {
                 if (binding !== searchBinding || generation !== getWorkspaceGeneration()) return;
-                docs.value = res.map((d: any) => ({ ...d }));
+                docs.value = res;
             },
             error: (err) => console.error('documents liveQuery error', err),
         });
@@ -500,27 +435,56 @@ function bindWorkspaceQueries() {
     bindProjectQuery();
 }
 
-watch(() => Boolean(sidebarQuery.value.trim()), () => {
+watch([() => Boolean(sidebarQuery.value.trim()), () => readers.threads.value > 0,
+    () => readers.documents.value > 0, documentsEnabled], () => {
     if (workspaceQueriesMounted) bindSearchQueries();
 }, { flush: 'sync' });
+
+const sidebarOpen = inject<Ref<boolean> | null>('or3:sidebar-open', null);
+const mobileNavActivated = ref(false);
+let mobileQueryWarmTimer: ReturnType<typeof setTimeout> | undefined;
+
+function startWorkspaceQueries() {
+    mobileNavActivated.value = true;
+    if (workspaceQueriesMounted || sidebarDisposed) return;
+    if (mobileQueryWarmTimer !== undefined) {
+        clearTimeout(mobileQueryWarmTimer);
+        mobileQueryWarmTimer = undefined;
+    }
+    workspaceQueriesMounted = true;
+    bindWorkspaceQueries();
+    stopWorkspaceSubscription = subscribeActiveWorkspaceDb(() => {
+        closeAddToProject();
+        deleteTarget.value = null;
+        bindWorkspaceQueries();
+    });
+}
+
+if (sidebarOpen) {
+    watch(sidebarOpen, (open) => {
+        if (open) startWorkspaceQueries();
+    });
+}
 
 onMounted(async () => {
     await nextTick();
     if (sidebarDisposed) return;
-    recomputeListHeight();
-    workspaceQueriesMounted = true;
-    bindWorkspaceQueries();
-    stopWorkspaceSubscription = subscribeActiveWorkspaceDb(bindWorkspaceQueries);
+    if (isMobile.value && sidebarOpen && !sidebarOpen.value) {
+        mobileQueryWarmTimer = setTimeout(() => {
+            mobileQueryWarmTimer = undefined;
+            startWorkspaceQueries();
+        }, 700);
+        return;
+    }
+    startWorkspaceQueries();
 });
 
-// Re-measure bottom pad when data that can change nav size or list height updates (debounced by nextTick)
-watch([projects, expandedProjects, sidebarFooterActions], () => {
-    nextTick(() => {
-        recomputeListHeight();
-    });
+onUnmounted(() => {
+    if (mobileQueryWarmTimer !== undefined) {
+        clearTimeout(mobileQueryWarmTimer);
+        mobileQueryWarmTimer = undefined;
+    }
 });
-
-// (Removed verbose debug watcher)
 
 // --------------- Command palette project reveal ---------------
 const { open: openCommandPalette } = useCommandPalette();
@@ -596,40 +560,7 @@ const renameProjectModalProps = createSidebarModalProps(
     }
 );
 
-const showDeleteModal = ref(false);
-const deleteId = ref<string | null>(null);
-const threadHasDescendants = ref(false);
-let deleteWorkspaceGeneration = getWorkspaceGeneration();
-const deleteThreadModalProps = createSidebarModalProps(
-    'sidebar.delete-thread',
-    {
-        ui: { footer: 'justify-end' },
-        class: 'border-[var(--md-border-width)]',
-    }
-);
-// Document delete state
-const showDeleteDocumentModal = ref(false);
-const deleteDocumentId = ref<string | null>(null);
-// Name shown in the delete confirmations so the user knows what they're removing.
-const deleteTargetTitle = ref('');
-const deleteDocumentModalProps = createSidebarModalProps(
-    'sidebar.delete-document',
-    {
-        ui: { footer: 'justify-end' },
-        class: 'border-[var(--md-border-width)]',
-    }
-);
-
-// Project delete state
-const showDeleteProjectModal = ref(false);
-const deleteProjectId = ref<string | null>(null);
-const deleteProjectModalProps = createSidebarModalProps(
-    'sidebar.delete-project',
-    {
-        ui: { footer: 'justify-end' },
-        class: 'border-[var(--md-border-width)]',
-    }
-);
+const deleteTarget = shallowRef<SidebarDeleteTarget | null>(null);
 
 async function openRename(target: SidebarRenamePayload) {
     // Case 1: payload from project tree: { projectId, entryId, kind }
@@ -737,105 +668,65 @@ async function saveRename() {
 }
 
 function confirmDelete(thread: ThreadItem) {
-    threadHasDescendants.value = false;
-    deleteWorkspaceGeneration = getWorkspaceGeneration();
-    deleteId.value = thread.id;
-    deleteTargetTitle.value = thread.title?.trim() || 'Untitled';
-    showDeleteModal.value = true;
+    deleteTarget.value = {
+        kind: 'chat', id: thread.id, title: thread.title?.trim() || 'Untitled',
+        generation: getWorkspaceGeneration(), hasDescendants: false,
+    };
 }
 
-// Confirm deletion of a project (opens modal)
-function confirmDeleteProject(projectOrId: string | Project) {
-    const id =
-        typeof projectOrId === 'string'
-            ? projectOrId
-            : projectOrId && typeof projectOrId === 'object'
-              ? projectOrId.id
-              : null;
-    if (!id) return;
-    deleteProjectId.value = id as string;
-    deleteTargetTitle.value =
-        (typeof projectOrId === 'object' ? projectOrId.name : null) ||
-        projects.value.find((project) => project.id === id)?.name ||
-        '';
-    showDeleteProjectModal.value = true;
-}
-
-async function deleteThread() {
-    if (!deleteId.value || deleteWorkspaceGeneration !== getWorkspaceGeneration()) return;
-    const id = deleteId.value;
-    try { await dbDel.hard.thread(id); }
-    catch (error) {
-        if (error instanceof ThreadHasDescendantsError && deleteId.value === id && deleteWorkspaceGeneration === getWorkspaceGeneration()) {
-            threadHasDescendants.value = true; return;
-        }
-        toast.add({
-            title: 'Could not delete chat',
-            description: 'The delete operation could not be completed. Please try again.',
-            color: 'error',
-        });
-        return;
-    }
-    if (deleteId.value !== id || deleteWorkspaceGeneration !== getWorkspaceGeneration()) return;
-    showDeleteModal.value = false;
-    deleteId.value = null;
-}
-
-async function softDeleteThread() {
-    if (!deleteId.value || !threadHasDescendants.value || deleteWorkspaceGeneration !== getWorkspaceGeneration()) return;
-    const id = deleteId.value;
-    try { await dbDel.soft.thread(id); }
-    catch {
-        toast.add({
-            title: 'Could not move chat to Trash',
-            description: 'The operation could not be completed. Please try again.',
-            color: 'error',
-        });
-        return;
-    }
-    if (deleteId.value !== id || deleteWorkspaceGeneration !== getWorkspaceGeneration()) return;
-    showDeleteModal.value = false; deleteId.value = null; threadHasDescendants.value = false;
-}
-
-async function deleteProject() {
-    if (!deleteProjectId.value) return;
-    try {
-        await deleteProjectCrud(deleteProjectId.value);
-    } catch (e) {
-        console.error('delete project failed', e);
-        toast.add({
-            title: 'Could not delete project',
-            description: 'The delete operation could not be completed. Please try again.',
-            color: 'error',
-        });
-    } finally {
-        showDeleteProjectModal.value = false;
-        deleteProjectId.value = null;
-    }
-}
-
-// Document delete handling
 function confirmDeleteDocument(doc: DocumentItem) {
-    deleteDocumentId.value = doc.id;
-    deleteTargetTitle.value = doc.title?.trim() || 'Untitled';
-    showDeleteDocumentModal.value = true;
+    deleteTarget.value = {
+        kind: 'document', id: doc.id, title: doc.title?.trim() || 'Untitled', generation: getWorkspaceGeneration(),
+    };
 }
-async function deleteDocument() {
-    if (!deleteDocumentId.value) return;
+
+function confirmDeleteProject(project: string | Project) {
+    const id = typeof project === 'string' ? project : project.id;
+    if (!id) return;
+    const name = typeof project === 'string' ? undefined : project.name;
+    const title = name || projects.value.find(row => row.id === id)?.name || '';
+    deleteTarget.value = { kind: 'project', id, title, generation: getWorkspaceGeneration() };
+}
+
+async function deleteSelected() {
+    const target = deleteTarget.value;
+    if (!target || target.generation !== getWorkspaceGeneration()) return;
     try {
-        await removeDocument(deleteDocumentId.value);
+        switch (target.kind) {
+            case 'chat':
+                if (target.hasDescendants) await dbDel.soft.thread(target.id);
+                else await dbDel.hard.thread(target.id);
+                break;
+            case 'document':
+                await removeDocument(target.id);
+                break;
+            case 'project':
+                await deleteProjectCrud(target.id);
+                break;
+        }
     } catch (error) {
-        // Keep the dialog open so the user can retry or cancel.
-        toast.add({
-            title: documentTrashEnabled.value ? 'Could not move document to Trash' : 'Could not delete document',
-            description: presentError(error).message,
-            color: 'error',
-        });
-        return;
+        if (deleteTarget.value !== target) return;
+        if (target.kind === 'chat' && !target.hasDescendants && error instanceof ThreadHasDescendantsError) {
+            deleteTarget.value = { ...target, hasDescendants: true };
+            return;
+        }
+        let title = `Could not delete ${target.kind}`;
+        let description = 'The delete operation could not be completed. Please try again.';
+        if (target.kind === 'chat' && target.hasDescendants) {
+            title = 'Could not move chat to Trash';
+            description = 'The operation could not be completed. Please try again.';
+        }
+        if (target.kind === 'document') {
+            if (documentTrashEnabled.value) title = 'Could not move document to Trash';
+            description = presentError(error).message;
+        }
+        toast.add({ title, description, color: 'error' });
+        if (target.kind !== 'project') return;
+        console.error('delete project failed', error);
     }
-    showDeleteDocumentModal.value = false;
-    deleteDocumentId.value = null;
+    if (deleteTarget.value === target) deleteTarget.value = null;
 }
+
 async function removeDocument(documentId: string) {
     if (documentTrashEnabled.value) {
         const scope = captureWorkspaceOperation({ subject: null, workspaceId: getActiveWorkspaceId() ?? 'local',
@@ -876,13 +767,6 @@ async function selectDocument(id: string) {
     emit('documentSelected', id);
     await hooks.doAction('ui.sidebar.select:action:after', { kind: 'doc', id });
 }
-async function onProjectChatSelected(id: string) {
-    await selectChat(id);
-}
-async function onProjectDocumentSelected(id: string) {
-    await selectDocument(id);
-}
-
 // ---- Project Tree Handlers ----
 async function handleAddChatToProject(projectId: string, folder?: string) {
     try {
@@ -1076,12 +960,12 @@ async function submitCreateProject() {
 
 
 // ---- Add To Project Flow ----
-const showAddToProjectModal = ref(false);
+type AddTarget =
+    | { kind: 'chat'; threadId: string }
+    | { kind: 'doc'; documentId: string };
+
+const addTarget = shallowRef<AddTarget | null>(null);
 const addToProjectModalActivated = ref(false);
-watch(showAddToProjectModal, open => { if (open) addToProjectModalActivated.value = true; });
-const addToProjectThreadId = ref<string | null>(null);
-// Support documents
-const addToProjectDocumentId = ref<string | null>(null);
 const addMode = ref<'select' | 'create'>('select');
 const selectedProjectId = ref<string | undefined>(undefined);
 const newProjectName = ref('');
@@ -1095,55 +979,48 @@ const addToProjectModalProps = createSidebarModalProps(
     }
 );
 
-watch(() => Boolean(sidebarQuery.value.trim() || showAddToProjectModal.value), bindProjectQuery);
+watch(() => Boolean(sidebarQuery.value.trim() || addTarget.value), bindProjectQuery);
 
 const projectSelectOptions = computed(() =>
     projects.value.map((p) => ({ label: p.name, value: p.id }))
 );
 
-function openAddToProject(thread: any) {
-    addToProjectThreadId.value = thread.id;
-    addToProjectDocumentId.value = null;
+function openAddToProject(target: AddTarget) {
+    addTarget.value = target;
+    addToProjectModalActivated.value = true;
     addMode.value = 'select';
     selectedProjectId.value = undefined;
     newProjectName.value = '';
     newProjectDescription.value = '';
     addToProjectError.value = null;
-    showAddToProjectModal.value = true;
 }
-function openAddDocumentToProject(doc: any) {
-    addToProjectDocumentId.value = doc.id;
-    addToProjectThreadId.value = null;
-    addMode.value = 'select';
-    selectedProjectId.value = undefined;
-    newProjectName.value = '';
-    newProjectDescription.value = '';
-    addToProjectError.value = null;
-    showAddToProjectModal.value = true;
-}
+
 function closeAddToProject() {
-    showAddToProjectModal.value = false;
-    addToProjectThreadId.value = null;
-    addToProjectDocumentId.value = null;
+    addTarget.value = null;
 }
 
 async function submitAddToProject() {
-    if (!showAddToProjectModal.value || addingToProject.value) return;
-    if (!addToProjectThreadId.value && !addToProjectDocumentId.value) return;
+    const target = addTarget.value;
+    if (!target || addingToProject.value) return;
     addToProjectError.value = null;
     addingToProject.value = true;
     try {
-        let entry: ProjectEntry | null = null;
-        if (addToProjectThreadId.value) {
-            const thread = await db.threads.get(addToProjectThreadId.value);
+        const scope = captureProjectOperation();
+        const mode = addMode.value;
+        const selectedId = selectedProjectId.value;
+        const name = newProjectName.value.trim();
+        const description = newProjectDescription.value.trim() || undefined;
+        let entry: ProjectEntry;
+        if (target.kind === 'chat') {
+            const thread = await scope.db.threads.get(target.threadId);
             if (!thread) throw new Error('Thread not found');
             entry = {
                 id: thread.id,
                 name: thread.title || 'New Thread',
                 kind: 'chat',
             };
-        } else if (addToProjectDocumentId.value) {
-            const doc = await db.posts.get(addToProjectDocumentId.value);
+        } else {
+            const doc = await scope.db.posts.get(target.documentId);
             if (!doc || doc.postType !== 'doc')
                 throw new Error('Document not found');
             entry = {
@@ -1152,51 +1029,47 @@ async function submitAddToProject() {
                 kind: 'doc',
             };
         }
-        if (!entry) throw new Error('Nothing to add');
-        let projectId: string | null = null;
-        if (addMode.value === 'create') {
-            const projectName = newProjectName.value.trim();
-            if (!projectName) {
+        scope.assertCurrent('write');
+        let projectId: string;
+        if (mode === 'create') {
+            if (!name) {
                 addToProjectError.value = 'Project name required';
                 return;
             }
-            const pid = await createProjectCrud({
-                name: projectName,
-                description: newProjectDescription.value.trim() || undefined,
-            });
-            notifyRelatedChats(await updateProjectEntries(pid, [entry]));
-            projectId = pid;
-            if (!expandedProjects.value.includes(pid))
-                expandedProjects.value.push(pid);
+            projectId = await createProjectCrud({ name, description });
         } else {
-            const targetProjectId = selectedProjectId.value;
-            if (!targetProjectId) {
+            if (!selectedId) {
                 addToProjectError.value = 'Select a project';
                 return;
             }
-            projectId = targetProjectId;
-            const project = await db.projects.get(targetProjectId);
-            if (!project) throw new Error('Project not found');
-            const entries = normalizeProjectData(project.data);
-            const existing = entries.find(
-                (d) => d.id === entry.id && d.kind === entry.kind
-            );
-            if (!existing) entries.push(entry);
-            else existing.name = entry.name;
-            notifyRelatedChats(await updateProjectEntries(project.id, entries));
+            projectId = selectedId;
+        }
+        scope.assertCurrent('write');
+        const related = await updateProjectEntries(projectId, entries => {
+            const index = entries.findIndex(item => item.id === entry.id && item.kind === entry.kind);
+            const next = entries.slice();
+            if (index < 0) next.push(entry);
+            else next[index] = entry;
+            return next;
+        });
+        scope.assertCurrent('write');
+        notifyRelatedChats(related);
+        if (mode === 'create' && !expandedProjects.value.includes(projectId)) {
+            expandedProjects.value.push(projectId);
         }
         // Project chats read a document through its Knowledge binding; without
         // one every read is refused. Idempotent, so re-adding repairs a
         // document that was added before this binding existed.
-        if (entry.kind === 'doc' && projectId) {
-            const { captureProjectOperation } = await import('~/utils/projects/operation');
+        if (entry.kind === 'doc') {
             const { addProjectDocument } = await import('~/utils/projects/source-intake');
-            await addProjectDocument(captureProjectOperation(), projectId, entry.id);
+            await addProjectDocument(scope, projectId, entry.id);
         }
-        closeAddToProject();
-    } catch (e: any) {
-        console.error('add to project failed', e);
-        addToProjectError.value = e?.message || 'Failed to add';
+        if (addTarget.value === target) closeAddToProject();
+    } catch (error) {
+        console.error('add to project failed', error);
+        if (addTarget.value === target) {
+            addToProjectError.value = error instanceof Error && error.message ? error.message : 'Failed to add';
+        }
     } finally {
         addingToProject.value = false;
     }

@@ -12,6 +12,12 @@ const policy = ref(emptyWorkspaceModels());
 let generation = -1;
 let pending: Promise<void> | null = null;
 let loadedAt = 0;
+
+/** Read the current picker policy during a send without installing another subscription. */
+export function getCachedWorkspaceModels() {
+    return import.meta.client && generation === getWorkspaceGeneration() ? policy.value : emptyWorkspaceModels();
+}
+
 export function useWorkspaceModels() {
     // Server renders have no browser credentials or shared client workspace state.
     if (import.meta.server) return { policy: ref(emptyWorkspaceModels()), load: async () => {} };

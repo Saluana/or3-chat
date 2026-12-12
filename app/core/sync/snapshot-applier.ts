@@ -1,4 +1,6 @@
-import { readHistory, assertHistory, invalidateFirstBindEligibility, type HistoryGuard } from './history-incarnation';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex } from '@noble/hashes/utils.js';
+import { readHistory, assertHistory, sameHistory, invalidateFirstBindEligibility, type HistoryGuard } from './history-incarnation';
 import { holdHistoryInTx } from './sync-quarantine';
 import { clearRecentOpIds } from './recent-op-cache';
 import { MAX_SYNC_PAYLOAD_BYTES } from '~~/shared/sync/sanitize';
@@ -11,13 +13,106 @@ import { createRuntimeUuid } from '~~/shared/runtime-id';
 import type { Transaction } from 'dexie';
 import type { Or3DB, SnapshotStageRow, StagedUnavailableRecord } from '~/db/client';
 import type { Message } from '~/db/schema';
-import type { PendingOp, SnapshotItem, SnapshotResponse, SyncScope } from '~~/shared/sync/types';
+import type { PendingOp, SnapshotItem, SnapshotResponse, SyncScope, SyncState } from '~~/shared/sync/types';
 import { compareSyncRevision } from '~~/shared/sync/revision';
 import { SYNCED_TABLES, getHookBridge, getLocalOnlyKvNames } from './hook-bridge';
 import { normalizeSyncPayload, retainedExplorerPost } from './sync-payload-normalizer';
 import { QUARANTINE_SUPPORT_TABLES, collectReplayableOps, pruneResolvedQuarantineBestEffort } from './sync-quarantine';
 
 const STAGE_BATCH_SIZE = 300;
+
+const ACTIVE_STAGE = '__active__';
+interface SnapshotReceipt {
+    version: 1;
+    binding: string;
+    scopeId: string;
+    owner: string;
+    history: HistoryGuard;
+    initialCursor: number;
+    startedAt: number;
+    expiresAt: number;
+    pages: number;
+    totalPulled: number;
+    totalRecords?: number;
+    snapshotId: string;
+    highWatermark: number;
+    historyIncarnation: string | undefined;
+    previousKey: string[] | null;
+    previousLogicalKey: string | null;
+    sequence: number;
+    tableNames: string[];
+    unavailableKeys: string[];
+    lastPageToken: string | undefined;
+    nextPageToken: string | null;
+    seenTokenDigests: string[];
+}
+
+type StageSentinel = SnapshotStageRow & { receipt?: SnapshotReceipt };
+type SnapshotTailRow = SyncState & { snapshotGeneration: string; snapshotBinding: string; downloadedRecords: number; totalRecords?: number };
+const snapshotTailId = (scope: SyncScope) => JSON.stringify(['snapshot-tail-v1', getSyncStateId(scope)]);
+
+export function readSnapshotTail(db: Or3DB, scope: SyncScope): Promise<SnapshotTailRow | undefined> {
+    return db.sync_state.get(snapshotTailId(scope)) as Promise<SnapshotTailRow | undefined>;
+}
+
+export async function clearSnapshotTail(db: Or3DB, scope: SyncScope, expected: SnapshotTailRow,
+    isCurrent: () => boolean): Promise<void> {
+    await db.transaction('rw', db.sync_state, async () => {
+        const tail = await readSnapshotTail(db, scope);
+        if (isCurrent() && tail?.snapshotGeneration === expected.snapshotGeneration &&
+            tail.historyIncarnation === expected.historyIncarnation) {
+            await db.sync_state.delete(snapshotTailId(scope));
+        }
+    });
+}
+
+export async function readSnapshotBootstrapProgress(db: Or3DB, scope: SyncScope): Promise<{
+    phase: 'downloading' | 'catching-up'; downloadedRecords: number; totalRecords?: number;
+} | null> {
+    if (!scope.principalId) return null;
+    return db.transaction('r', [db.snapshot_staging, db.sync_state], async () => {
+        const active = await db.snapshot_staging.get(ACTIVE_STAGE) as StageSentinel | undefined;
+        if (active?.receipt?.version === 1 && active.receipt.scopeId === getSyncStateId(scope)) {
+            const { totalPulled, totalRecords, nextPageToken } = active.receipt;
+            const total = validateSnapshotTotal(totalRecords, totalPulled, nextPageToken);
+            return { phase: 'downloading', downloadedRecords: totalPulled, ...(total === undefined ? {} : { totalRecords: total }) };
+        }
+        const tail = await readSnapshotTail(db, scope);
+        const total = tail ? validateSnapshotTotal(tail.totalRecords, tail.downloadedRecords, null) : undefined;
+        return tail ? { phase: 'catching-up', downloadedRecords: tail.downloadedRecords,
+            ...(total === undefined ? {} : { totalRecords: total }) } : null;
+    });
+}
+
+function validateSnapshotTotal(total: number | undefined, received: number, nextToken: string | null): number | undefined {
+    if (total === undefined || !Number.isSafeInteger(total)) return undefined;
+    // An unfinished page cannot exhaust the count. A final page must match it exactly.
+    return (nextToken === null ? total === received : total > received) ? total : undefined;
+}
+
+function validReceipt(receipt: SnapshotReceipt | undefined, scopeId: string, binding: string,
+    history: HistoryGuard, initialCursor: number, now: number): receipt is SnapshotReceipt {
+    return receipt?.version === 1 && receipt.binding === binding && receipt.scopeId === scopeId &&
+        typeof receipt.owner === 'string' && receipt.initialCursor === initialCursor && Boolean(receipt.history) && sameHistory(receipt.history, history) &&
+        Number.isSafeInteger(receipt.startedAt) && Number.isSafeInteger(receipt.expiresAt) &&
+        receipt.startedAt <= now && receipt.expiresAt > now && receipt.expiresAt > receipt.startedAt &&
+        Number.isSafeInteger(receipt.pages) && receipt.pages > 0 &&
+        Number.isSafeInteger(receipt.totalPulled) && receipt.totalPulled >= 0 &&
+        Number.isSafeInteger(receipt.sequence) && receipt.sequence >= 0 && receipt.sequence <= receipt.totalPulled &&
+        Number.isSafeInteger(receipt.highWatermark) && receipt.highWatermark >= 0 &&
+        typeof receipt.snapshotId === 'string' && receipt.snapshotId.length > 0 &&
+        typeof receipt.historyIncarnation === 'string' &&
+        (receipt.previousKey === null || (Array.isArray(receipt.previousKey) && receipt.previousKey.length === 3 &&
+            receipt.previousKey.every(key => typeof key === 'string'))) &&
+        (receipt.previousLogicalKey === null || typeof receipt.previousLogicalKey === 'string') &&
+        (receipt.lastPageToken === undefined || typeof receipt.lastPageToken === 'string') &&
+        (receipt.nextPageToken === null || typeof receipt.nextPageToken === 'string') &&
+        Array.isArray(receipt.tableNames) && receipt.tableNames.every(isSyncTable) &&
+        Array.isArray(receipt.unavailableKeys) && receipt.unavailableKeys.every(key => typeof key === 'string') &&
+        Array.isArray(receipt.seenTokenDigests) && receipt.seenTokenDigests.every(key => typeof key === 'string' && key.length === 64) &&
+        // A one-page chain has no provider token with which to reauthorize its completed copy.
+        (receipt.nextPageToken !== null || Boolean(receipt.lastPageToken));
+}
 
 function abortSnapshotApply(): never {
     const error = new Error('Snapshot apply was cancelled');
@@ -110,7 +205,11 @@ export async function applyPendingOp(
 
 /** Persists bounded pages before an atomic install. No target row changes during staging. */
 export class SnapshotStager {
-    private readonly generation = createRuntimeUuid();
+    private generation = createRuntimeUuid();
+    private readonly owner = createRuntimeUuid();
+    private receipt?: SnapshotReceipt;
+    private initialCursor = 0;
+    private durable?: { binding: string; startedAt: number; expiresAt: number };
     private readonly tableNames = new Set<string>();
     private readonly localOnlyKv = getLocalOnlyKvNames();
     private snapshotId: string | null = null;
@@ -129,23 +228,59 @@ export class SnapshotStager {
         private readonly requestedTables: string[] = []
     ) {}
 
-    async start(): Promise<void> {
-        // An interrupted attempt leaves only expendable staging rows. A workspace
-        // database has one active snapshot generation. The sentinel prevents an
-        // invalidated older lifecycle from clearing a newer attempt on dispose.
+    async start(options?: { binding: string; startedAt: number; expiresAt: number; isCurrent: () => boolean }): Promise<void> {
+        this.durable = options;
+        // Claims change the owner, not the generation referenced by the rows.
+        // Every subsequent append, install and discard compares with this claim.
         await this.db.transaction('rw', [this.db.snapshot_staging, this.db.sync_state], async () => {
+            if (options && !options.isCurrent()) abortSnapshotApply();
             this.expectedHistory = await readHistory(this.db);
+            const scopeId = getSyncStateId(this.scope);
+            this.initialCursor = (await this.db.sync_state.get(scopeId))?.cursor ?? 0;
+            const active = await this.db.snapshot_staging.get(ACTIVE_STAGE) as StageSentinel | undefined;
+            const previous = active?.receipt;
+            if (options && active && validReceipt(previous, scopeId, options.binding, this.expectedHistory, this.initialCursor, Date.now())) {
+                // Read index keys, not payloads. A durable receipt cannot cover
+                // a missing middle row or an extra row from a corrupt prefix.
+                const keys = await this.db.snapshot_staging.where('[generation+sequence]')
+                    .between([active.generation, 0], [active.generation, Number.MAX_SAFE_INTEGER]).primaryKeys();
+                if (keys.length === previous.sequence && keys.every((id, index) => id === `${active.generation}:${index}`)) {
+                    if (!options.isCurrent()) abortSnapshotApply();
+                    const receipt = { ...previous, owner: this.owner };
+                    const sentinel: StageSentinel = { ...active, receipt };
+                    await this.db.snapshot_staging.put(sentinel);
+                    this.generation = active.generation;
+                    this.receipt = receipt;
+                    this.snapshotId = receipt.snapshotId;
+                    this.highWatermark = receipt.highWatermark;
+                    this.historyIncarnation = receipt.historyIncarnation;
+                    this.previousKey = receipt.previousKey;
+                    this.previousLogicalKey = receipt.previousLogicalKey;
+                    this.sequence = receipt.sequence;
+                    this.complete = receipt.nextPageToken === null;
+                    for (const table of receipt.tableNames) this.tableNames.add(table);
+                    for (const key of receipt.unavailableKeys) this.unavailableKeys.add(key);
+                    return;
+                }
+            }
+            if (options && !options.isCurrent()) abortSnapshotApply();
             await this.db.snapshot_staging.clear();
-            await this.db.snapshot_staging.put({
-                id: '__active__',
-                generation: this.generation,
-                sequence: -1,
-                item: null,
-            });
+            await this.db.snapshot_staging.put({ id: ACTIVE_STAGE, generation: this.generation, sequence: -1, item: null });
         });
     }
 
-    async appendPage(page: SnapshotResponse): Promise<void> {
+    getReceipt(): Readonly<SnapshotReceipt> | undefined { return this.receipt; }
+    getGeneration(): string { return this.generation; }
+
+    private owns(active: StageSentinel | undefined): boolean {
+        return active?.generation === this.generation &&
+            (this.receipt
+                ? active.receipt?.owner === this.owner && active.receipt.pages === this.receipt.pages &&
+                    active.receipt.sequence === this.receipt.sequence && active.receipt.nextPageToken === this.receipt.nextPageToken
+                : active.receipt === undefined);
+    }
+
+    async appendPage(page: SnapshotResponse, requestToken?: string, shouldContinue = () => true): Promise<void> {
         if (this.complete) throw new Error('Snapshot chain ended before the supplied final page');
         if (page.workspaceId !== this.scope.workspaceId) {
             throw new Error('Snapshot workspace does not match the requested scope');
@@ -206,15 +341,58 @@ export class SnapshotStager {
             if (isLocalOnlyKv(item, this.localOnlyKv)) continue;
             rows.push({ id: `${this.generation}:${sequence}`, generation: this.generation, sequence: sequence++, item });
         }
-        if (rows.length) await this.db.snapshot_staging.bulkPut(rows);
-        // Commit in-memory continuation only after the page is durable (quota can retry it).
+        const tableNames = new Set(this.tableNames);
+        const unavailableKeys = new Set(this.unavailableKeys);
+        for (const item of entries) {
+            if (isSyncTable(item.tableName)) tableNames.add(item.tableName);
+            if (item.kind === 'unavailable') unavailableKeys.add(JSON.stringify([item.tableName, item.pk]));
+        }
+        const previous = this.receipt;
+        let receipt: SnapshotReceipt | undefined;
+        if (this.durable && this.expectedHistory) {
+            if ((previous?.nextPageToken ?? undefined) !== requestToken) throw new Error('Unexpected snapshot page token');
+            const seenTokenDigests = previous?.seenTokenDigests ?? [];
+            const tokenDigest = page.nextPageToken === null ? null : bytesToHex(sha256(new TextEncoder().encode(page.nextPageToken)));
+            if (tokenDigest !== null && seenTokenDigests.includes(tokenDigest)) {
+                throw new Error('Snapshot pagination token repeated before completion');
+            }
+            const totalPulled = (previous?.totalPulled ?? 0) + entries.length;
+            // Negotiate the hint on page one. A changed hint drops determinate
+            // progress for the rest of this capture, without changing sync itself.
+            const advertised = previous
+                ? (page.totalRecords === undefined || page.totalRecords === previous.totalRecords ? previous.totalRecords : undefined)
+                : page.totalRecords;
+            const totalRecords = validateSnapshotTotal(advertised, totalPulled, page.nextPageToken);
+            receipt = {
+                version: 1, owner: this.owner, binding: this.durable.binding, scopeId: getSyncStateId(this.scope),
+                history: this.expectedHistory, initialCursor: this.initialCursor,
+                startedAt: previous?.startedAt ?? this.durable.startedAt,
+                expiresAt: previous?.expiresAt ?? this.durable.expiresAt,
+                pages: (previous?.pages ?? 0) + 1, totalPulled, ...(totalRecords === undefined ? {} : { totalRecords }),
+                snapshotId: page.snapshotId, highWatermark: page.highWatermark, historyIncarnation: page.historyIncarnation,
+                previousKey, previousLogicalKey, sequence,
+                tableNames: [...tableNames], unavailableKeys: [...unavailableKeys],
+                lastPageToken: requestToken, nextPageToken: page.nextPageToken,
+                seenTokenDigests: tokenDigest === null ? seenTokenDigests : [...seenTokenDigests, tokenDigest],
+            };
+        }
+        await this.db.transaction('rw', [this.db.snapshot_staging, this.db.sync_state], async () => {
+            if (!shouldContinue() || !this.owns(await this.db.snapshot_staging.get(ACTIVE_STAGE))) abortSnapshotApply();
+            if (receipt) await assertHistory(this.db, receipt.history);
+            if (rows.length) await this.db.snapshot_staging.bulkPut(rows);
+            if (receipt) {
+                const sentinel: StageSentinel = { id: ACTIVE_STAGE, generation: this.generation, sequence: -1, item: null, receipt };
+                await this.db.snapshot_staging.put(sentinel);
+            }
+            if (!shouldContinue()) abortSnapshotApply();
+        });
+        // Update local state only after the rows and receipt commit together.
+        this.receipt = receipt;
         this.previousKey = previousKey;
         this.previousLogicalKey = previousLogicalKey;
         this.sequence = sequence;
-        for (const item of entries) {
-            if (isSyncTable(item.tableName)) this.tableNames.add(item.tableName);
-            if (item.kind === 'unavailable') this.unavailableKeys.add(JSON.stringify([item.tableName, item.pk]));
-        }
+        for (const table of tableNames) this.tableNames.add(table);
+        for (const key of unavailableKeys) this.unavailableKeys.add(key);
         this.complete = page.nextPageToken === null;
     }
 
@@ -251,9 +429,15 @@ export class SnapshotStager {
         await this.db.transaction('rw', transactionTables, async (tx) => {
             getHookBridge(this.db).markSyncTransaction(tx);
             if (!shouldContinue()) abortSnapshotApply();
-            const active: SnapshotStageRow | undefined =
-                await tx.table('snapshot_staging').get('__active__') as SnapshotStageRow | undefined;
-            if (active?.generation !== this.generation) abortSnapshotApply();
+            const active = await tx.table('snapshot_staging').get(ACTIVE_STAGE) as StageSentinel | undefined;
+            if (!this.owns(active)) abortSnapshotApply();
+            if (this.receipt) {
+                const current = await tx.table('sync_state').get(getSyncStateId(this.scope)) as SyncState | undefined;
+                if ((current?.cursor ?? 0) !== this.receipt.initialCursor) abortSnapshotApply();
+                const stagedCount = await tx.table('snapshot_staging').where('[generation+sequence]')
+                    .between([this.generation, 0], [this.generation, Number.MAX_SAFE_INTEGER]).count();
+                if (stagedCount !== this.sequence) throw new Error('Snapshot staging rows are incomplete');
+            }
 
             if (this.historyIncarnation !== undefined) {
                 if (!this.expectedHistory) abortSnapshotApply();
@@ -459,7 +643,7 @@ export class SnapshotStager {
                 if (tombstone) await tx.table('tombstones').delete(`messages:${row.id}`);
             }
             if (!shouldContinue()) abortSnapshotApply();
-            await tx.table('snapshot_staging').delete('__active__');
+            await tx.table('snapshot_staging').delete(ACTIVE_STAGE);
             if (crossHistory) await tx.table('sync_state').clear();
             if (this.historyIncarnation !== undefined) await tx.table('sync_state').put({
                 id: 'sync_history', historyIncarnation: this.historyIncarnation, phase: 'ready', resetTarget: null, firstBindEligible: false,
@@ -473,6 +657,15 @@ export class SnapshotStager {
                 lastSyncAt: Date.now(),
                 deviceId,
             });
+            if (this.receipt) {
+                const pendingTail: SnapshotTailRow = {
+                    id: snapshotTailId(this.scope), snapshotGeneration: this.generation, snapshotBinding: this.receipt.binding,
+                    historyIncarnation: this.historyIncarnation, cursor: this.highWatermark, lastSyncAt: 0,
+                    deviceId, downloadedRecords: this.receipt.totalPulled,
+                    ...(this.receipt.totalRecords === undefined ? {} : { totalRecords: this.receipt.totalRecords }),
+                };
+                await tx.table('sync_state').put(pendingTail);
+            }
         });
 
         if (crossHistory) clearRecentOpIds();
@@ -486,8 +679,8 @@ export class SnapshotStager {
     async dispose(): Promise<void> {
         try {
             await this.db.transaction('rw', this.db.snapshot_staging, async () => {
-                const active = await this.db.snapshot_staging.get('__active__');
-                if (active?.generation === this.generation) {
+                const active = await this.db.snapshot_staging.get(ACTIVE_STAGE);
+                if (this.owns(active)) {
                     await this.db.snapshot_staging.clear();
                 }
             });

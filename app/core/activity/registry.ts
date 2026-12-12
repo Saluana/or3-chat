@@ -19,6 +19,7 @@ import {
     createRegistrationHandle,
     type RegistrationHandle,
 } from '~~/shared/plugins/registration-handle';
+import { ensureDeferredBootGroup, hasPendingDeferredBootGroup } from '~/utils/deferred-boot';
 
 type OwnedActivitySource = {
     readonly source: ActivitySource;
@@ -245,6 +246,9 @@ export class ActivityRegistry {
     async listRuns(
         input: ActivityListInput = {}
     ): Promise<ActivityListResult> {
+        if (hasPendingDeferredBootGroup('activity')) {
+            await ensureDeferredBootGroup('activity');
+        }
         const settled = await Promise.all(
             this.listSources().map(async (source) => {
                 try {
@@ -293,6 +297,9 @@ export class ActivityRegistry {
         sourceId: string,
         runId: string
     ): Promise<ActivityResult<ActivityRunDetail>> {
+        if (hasPendingDeferredBootGroup('activity')) {
+            await ensureDeferredBootGroup('activity');
+        }
         const source = this.get(sourceId);
         if (!source) {
             return activityErr({
@@ -324,6 +331,9 @@ export class ActivityRegistry {
         sourceId: string,
         input: ActivityActionInput
     ): Promise<ActivityResult<void>> {
+        if (hasPendingDeferredBootGroup('activity')) {
+            await ensureDeferredBootGroup('activity');
+        }
         const source = this.get(sourceId);
         if (!source) {
             return activityErr({

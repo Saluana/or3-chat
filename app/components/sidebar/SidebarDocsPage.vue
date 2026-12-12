@@ -7,6 +7,7 @@
                 size="sm"
                 :icon="iconBack"
                 class="whitespace-nowrap hover:bg-[var(--md-surface-hover)] theme-btn"
+                v-bind="homeButtonOverrides"
                 @click="goBack"
             >
                 Home
@@ -18,6 +19,7 @@
                     size="sm"
                     :icon="iconNewDoc"
                     class="bg-[color:var(--md-primary)]/5 text-[color:var(--md-primary)] hover:bg-[color:var(--md-primary)]/10 theme-btn"
+                    v-bind="newDocumentButtonOverrides"
                     @click="emit('new-document')"
                 >
                     New document
@@ -31,7 +33,7 @@
             type="document"
             empty-message="No documents yet"
             :empty-description="viewOnly ? 'This workspace is view-only.' : 'Create a document to keep your work organized.'"
-            empty-icon="lucide:file-text"
+            :empty-icon="iconEmpty"
             :cta-label="viewOnly ? undefined : 'Create a document'"
             @select="onSelect"
             @rename="onRename"
@@ -48,6 +50,7 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { useIcon } from '~/composables/useIcon';
+import { useThemeOverrides } from '~/composables/useThemeResolver';
 import { useActiveSidebarPage } from '~/composables/sidebar/useActiveSidebarPage';
 import type { UnifiedSidebarItem } from '~/types/sidebar';
 import SidebarTimeGroupedList from './SidebarTimeGroupedList.vue';
@@ -73,6 +76,9 @@ const emit = defineEmits<{
 
 const iconBack = useIcon('ui.chevron.left');
 const iconNewDoc = useIcon('sidebar.new_note');
+const iconEmpty = useIcon('sidebar.category.documents');
+const homeButtonOverrides = useThemeOverrides({ component: 'button', context: 'sidebar', identifier: 'sidebar.documents-home', isNuxtUI: true });
+const newDocumentButtonOverrides = useThemeOverrides({ component: 'button', context: 'sidebar', identifier: 'sidebar.documents-new-document', isNuxtUI: true });
 const { setActivePage } = useActiveSidebarPage();
 const or3Config = useOr3Config();
 const viewOnly = useViewOnlyAccess();

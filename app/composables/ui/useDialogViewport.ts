@@ -21,7 +21,7 @@ export const useVisibleDialogFrame = createSharedComposable(() => {
     };
     useEventListener(() => import.meta.client ? window.visualViewport : undefined, ['resize', 'scroll'], queue, { passive: true });
     useEventListener(() => import.meta.client ? window : undefined, 'resize', queue, { passive: true });
-    onMounted(update);
+    onMounted(queue);
     onScopeDispose(() => { if (pending !== undefined) cancelAnimationFrame(pending); });
     return frame;
 });

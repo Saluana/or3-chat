@@ -117,7 +117,7 @@ test('mobile previews preserve search, reopen safely, and open the selected docu
     // Create the record through the real command and document editor.
     await openPalette(page);
     await query(page).fill('cmd: new document');
-    await expect(page.getByRole('option', { name: 'New document Create a new document', exact: true })).toBeVisible();
+    await expect(page.locator('[aria-busy="false"]').getByRole('option', { name: 'New document Create a new document', exact: true, selected: true })).toBeVisible();
     await query(page).press('Enter');
     const title = page.getByRole('textbox', { name: 'Document title', exact: true });
     await expect(title).toBeVisible();
@@ -157,10 +157,10 @@ test('mobile previews preserve search, reopen safely, and open the selected docu
         });
     };
     // A real touch stream must move the sheet without the scroll guard
-    // swallowing it. A cancelled drag must snap back instead of dismissing.
+    // swallowing it. A cancelled drag below the dismissal threshold snaps back.
     await touch('touchStart');
-    await touch('touchMove', 140);
-    await expect.poll(async () => (await sheet.boundingBox())!.y).toBeGreaterThan(sheetTop + 100);
+    await touch('touchMove', 70);
+    await expect.poll(async () => (await sheet.boundingBox())!.y).toBeGreaterThan(sheetTop + 50);
     await touch('touchCancel');
     await expect(sheet).toBeVisible();
     await expect.poll(async () => (await sheet.boundingBox())!.y).toBeCloseTo(sheetTop, 0);
@@ -247,8 +247,8 @@ test.describe('iOS keyboard scrolling', () => {
         const swipe = async (selector: string, ending: 'flick' | 'stationary' | 'tiny-move' | 'held' = 'flick') => page.locator(selector).evaluate(async (element, ending) => {
             const target = element.querySelector('[role="option"]') ?? element;
             const send = (type: string, y: number) => {
-                const touch = { identifier: 1, target, clientX: 180, clientY: y };
-                const event = Object.assign(new Event(type, { bubbles: true, cancelable: true }), {
+                const touch = new Touch({ identifier: 1, target, clientX: 180, clientY: y });
+                const event = new TouchEvent(type, { bubbles: true, cancelable: true,
                     touches: type === 'touchend' ? [] : [touch], changedTouches: [touch],
                 });
                 target.dispatchEvent(event);
@@ -279,12 +279,12 @@ test.describe('iOS keyboard scrolling', () => {
         // user touches it again, while keeping the keyboard and page in place.
         await expect.poll(() => results.evaluate(el => el.scrollTop)).toBeGreaterThan(released.releaseScroll + 30);
         const interrupted = await results.evaluate(async element => {
-            const touch = { identifier: 2, target: element, clientX: 180, clientY: 200 };
-            element.dispatchEvent(Object.assign(new Event('touchstart', { bubbles: true }), { touches: [touch], changedTouches: [touch] }));
+            const touch = new Touch({ identifier: 2, target: element, clientX: 180, clientY: 200 });
+            element.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, touches: [touch], changedTouches: [touch] }));
             const stopped = element.scrollTop;
             await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
             const afterFrames = element.scrollTop;
-            element.dispatchEvent(Object.assign(new Event('touchcancel', { bubbles: true }), { touches: [], changedTouches: [touch] }));
+            element.dispatchEvent(new TouchEvent('touchcancel', { bubbles: true, touches: [], changedTouches: [touch] }));
             return { stopped, afterFrames };
         });
         expect(interrupted.afterFrames).toBe(interrupted.stopped);
@@ -305,8 +305,8 @@ test.describe('iOS keyboard scrolling', () => {
 
         await page.locator('.or3-palette-filters').evaluate(element => {
             for (const [type, x] of [['touchstart', 280], ['touchmove', 100], ['touchend', 100]] as const) {
-                const touch = { identifier: 1, target: element, clientX: x, clientY: 80 };
-                element.dispatchEvent(Object.assign(new Event(type, { bubbles: true, cancelable: true }), {
+                const touch = new Touch({ identifier: 1, target: element, clientX: x, clientY: 80 });
+                element.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true,
                     touches: type === 'touchend' ? [] : [touch], changedTouches: [touch],
                 }));
             }
@@ -341,15 +341,18 @@ test('opens only one palette after a missing document returns to documents', asy
     const tabsBefore = await page.getByRole('tab').count();
     await openPalette(page);
     await query(page).fill('new chat');
-    await expect(page.getByRole('option', { name: 'New chat Start a new chat thread', exact: true })).toBeVisible();
+    await expect(page.locator('[aria-busy="false"]').getByRole('option', { name: 'New chat Start a new chat thread', exact: true, selected: true })).toBeVisible();
     await query(page).press('Enter');
     await expect(page.getByRole('tab')).toHaveCount(tabsBefore + 1);
 });
 
 test('a palette-selected prompt applies to and survives reload of a blank chat', async ({ page }) => {
+    // A blank chat can remount the forced welcome preview while restoring its tab.
+    const welcomeDismiss = page.getByRole('button', { name: 'Dismiss welcome', exact: true });
+    await page.addLocatorHandler(welcomeDismiss, button => button.click());
     await openPalette(page);
     await query(page).fill('new system prompt');
-    await expect(page.getByRole('option', { name: 'New system prompt Create and edit a new system prompt', exact: true })).toBeVisible();
+    await expect(page.locator('[aria-busy="false"]').getByRole('option', { name: 'New system prompt Create and edit a new system prompt', exact: true, selected: true })).toBeVisible();
     await query(page).press('Enter');
     const promptDialog = page.getByRole('dialog', { name: 'System Prompts' });
     await promptDialog.getByRole('textbox', { name: 'Prompt title' }).fill('Palette prompt QA');
@@ -360,9 +363,7 @@ test('a palette-selected prompt applies to and survives reload of a blank chat',
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await expect(page.getByRole('button', { name: 'System prompt for this chat' })).toContainText('Palette prompt QA');
     await page.reload();
-    const welcomeDismiss = page.getByRole('button', { name: 'Dismiss welcome', exact: true });
     await expect(page.getByRole('textbox', { name: 'Message input', exact: true })).toBeVisible();
-    while (await welcomeDismiss.count()) await welcomeDismiss.last().click();
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await expect(page.getByRole('button', { name: 'System prompt for this chat' })).toContainText('Palette prompt QA');
 });

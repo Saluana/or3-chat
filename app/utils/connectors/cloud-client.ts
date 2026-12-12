@@ -2,6 +2,8 @@ import { tryGetHooks } from '~/core/hooks/useHooks';
 import { abortableDelay } from '~~/shared/openrouter/deadlines';
 import type { ToolExecutionContext } from '~/utils/chat/types';
 import { liveQuery } from 'dexie';
+import { cloudMode } from './cloud-mode';
+export { cloudMode };
 import { computed, ref, shallowReactive, shallowRef, watch, type Ref } from 'vue';
 import { getActiveWorkspaceId, getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
 import { useToolRegistry, type RegisteredTool } from '~/utils/chat/tool-registry';
@@ -36,7 +38,6 @@ const supported = ref(false);
 const error = ref('');
 const cloudPlanRequired = ref(false);
 const canManage = ref(false);
-export const cloudMode = ref(false);
 export const cloudCalendarOwner = shallowRef<string>();
 
 export class CloudConnectorError extends Error {
@@ -125,15 +126,15 @@ async function observeAcceptedJob(result: string, current: Owner, context: ToolE
 
 export async function pollCloudConnectorJob(target: ConnectorJobTarget, card: ConnectorRequestCard, signal: AbortSignal) {
     let failures = 0;
-    const isAborted = () => signal.aborted;
-    while (!isAborted()) {
+    for (;;) {
         try {
+            signal.throwIfAborted();
             const status = await readCloudConnectorJob(target, card, signal);
             if (status.state !== 'working') return status;
             failures = 0;
             await abortableDelay(Math.max(1000, status.retryIn ?? 4000), signal);
         } catch {
-            if (isAborted() || ++failures >= 3) break;
+            if (signal.aborted || ++failures >= 3) break;
             await abortableDelay(5000 * failures, signal);
         }
     }

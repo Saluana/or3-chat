@@ -97,7 +97,7 @@
       "chat": "~openai/gpt-luna-latest",
       "document": "openai/gpt-5.6-luna",
       "fast": "deepseek/deepseek-v4.1-flash:nitro",
-      "openRouterDecision": "~perplexity/pplx-decider-latest"
+      "openRouterDecision": "~typesafe/jev-latest"
     },
     "providers": {
       "openRouter": {
@@ -143,6 +143,7 @@
     "enabled": false,
     "maxConcurrentJobs": 20,
     "maxConcurrentJobsPerUser": 5,
+    "maxConcurrentJobsPerWorkspace": 10,
     "jobTimeoutSeconds": 300,
     "admissionTimeoutMs": 15000
   },

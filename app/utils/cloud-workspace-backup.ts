@@ -1,4 +1,4 @@
-import { getActiveWorkspaceId, getDb } from '~/db/client';
+import { getActiveWorkspaceId, getDb, getWorkspaceGeneration } from '~/db/client';
 import { getCachedSessionContext, getCachedSessionPayload } from '~/composables/auth/useSessionContext';
 import type { useSessionContext } from '~/composables/auth/useSessionContext';
 import { createGatewayWorkspaceApi } from '~/core/workspace/gateway-workspace-api';
@@ -32,15 +32,15 @@ async function retryRateLimit<T>(operation: () => Promise<T>, assertCurrent: () 
     }
 }
 
-function captureOrigin() {
+function captureOrigin(generation = getWorkspaceGeneration()) {
     const session = getCachedSessionContext();
     const workspaceId = session?.workspace?.id;
     const subject = session?.user?.id;
     const db = getDb();
     if (!session?.authenticated || !workspaceId || !subject || getActiveWorkspaceId() !== workspaceId) throw new CloudBackupError('Cloud workspace is not ready.');
-    return { workspaceId, subject, db, assertCurrent() {
+    return { workspaceId, subject, db, generation, assertCurrent() {
         const current = getCachedSessionContext();
-        if (!current?.authenticated || current.user?.id !== subject || current.workspace?.id !== workspaceId || getDb() !== db || getActiveWorkspaceId() !== workspaceId) {
+        if (getWorkspaceGeneration() !== generation || !current?.authenticated || current.user?.id !== subject || current.workspace?.id !== workspaceId || getDb() !== db || getActiveWorkspaceId() !== workspaceId) {
             throw new CloudBackupError('Account or workspace changed during backup. Please retry.');
         }
     } };
@@ -53,8 +53,9 @@ function writeFailed(cause: unknown): never {
 }
 
 /** Only canonical, fully uploaded data can be represented by a Cloud snapshot. */
-export async function exportCloudWorkspace(createWriter: () => Promise<BackupWriter>): Promise<void> {
-    const origin = captureOrigin();
+export async function exportCloudWorkspace(createWriter: () => Promise<BackupWriter>, generation?: number): Promise<void> {
+    const origin = captureOrigin(generation);
+    origin.assertCurrent();
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
     let writer: BackupWriter | undefined;
     const check = createCloudBackupStreamCheck();
@@ -72,6 +73,7 @@ export async function exportCloudWorkspace(createWriter: () => Promise<BackupWri
         }
         origin.assertCurrent();
         const response = await fetch(`/api/workspaces/backup?workspaceId=${encodeURIComponent(origin.workspaceId)}`, { cache: 'no-store' });
+        origin.assertCurrent();
         if (response.status === 409) throw new CloudBackupError('A workspace file, including possibly a file in Trash, has incomplete or incompatible Cloud storage metadata. Contact your administrator to inspect the file and its original.');
         if (!response.ok || !response.body) throw new CloudBackupError('Cloud backup could not start. Check sync and storage availability.');
         reader = response.body.getReader();
@@ -87,13 +89,15 @@ export async function exportCloudWorkspace(createWriter: () => Promise<BackupWri
         }
         check.finish();
         await writer.close().catch(writeFailed);
+        origin.assertCurrent();
     } catch (error) { await writer?.abort(error).catch(() => {}); throw error; }
     finally { await reader?.cancel().catch(() => {}); }
 }
 
 /** Validate first, then restore through existing authorized upload and sync contracts. */
-export async function restoreCloudWorkspace(file: Blob, session: ReturnType<typeof useSessionContext>, onProgress: (value: number) => void): Promise<void> {
-    const origin = captureOrigin();
+export async function restoreCloudWorkspace(file: Blob, session: ReturnType<typeof useSessionContext>, onProgress: (value: number) => void, generation?: number): Promise<void> {
+    const origin = captureOrigin(generation);
+    origin.assertCurrent();
     const originals: Array<{ hash: string; body: Blob }> = [];
     const metadata = new Map<string, FileMeta>();
     let rowCount = 0;
@@ -117,10 +121,13 @@ export async function restoreCloudWorkspace(file: Blob, session: ReturnType<type
     if (largestFile > 1024 * 1024 * 1024) throw new CloudBackupError('A backup original exceeds the supported 1 GiB Cloud upload limit. No workspace was created.');
     const api = createGatewayWorkspaceApi();
     const name = `${meta.workspaceName.replace(/(?: \(restored\))+$/, '').slice(0, 75)} (restored)`;
-    const target = await api.create({ name: `${name} — incomplete`, description: 'Restoring a Cloud workspace backup.' });
-    origin.assertCurrent();
+    let targetId: string | undefined;
     let switched = false;
+    let destinationGeneration: number | undefined;
     try {
+        const target = await api.create({ name: `${name} — incomplete`, description: 'Restoring a Cloud workspace backup.' });
+        targetId = target.id;
+        origin.assertCurrent();
         await api.setActive({ id: target.id });
         switched = true;
         await session.refresh();
@@ -141,6 +148,7 @@ export async function restoreCloudWorkspace(file: Blob, session: ReturnType<type
             await new Promise(resolve => setTimeout(resolve, 50));
         }
         const destination = captureOrigin();
+        destinationGeneration = destination.generation;
         if (destination.subject !== origin.subject || destination.workspaceId !== target.id) throw new CloudBackupError('Account changed during restore.');
         const queue = getStorageTransferQueue();
         const provider = getActiveStorageProvider();
@@ -161,6 +169,7 @@ export async function restoreCloudWorkspace(file: Blob, session: ReturnType<type
             // The backup File is the durable source. Never stage its originals in IndexedDB.
             rebound.set(row.hash, await retryRateLimit(() => queue!.uploadDirect(row, original.body,
                 { db: destination.db, workspaceId: target.id }, destination.assertCurrent), destination.assertCurrent));
+            destination.assertCurrent();
             onProgress(Math.round(++completed / (originals.length + rowCount || 1) * 100));
         }
         const sync = createGatewaySyncProvider();
@@ -223,15 +232,21 @@ export async function restoreCloudWorkspace(file: Blob, session: ReturnType<type
         await flush();
         destination.assertCurrent();
         await api.update({ id: target.id, name, description: 'Restored from a verified Cloud backup.' });
+        destination.assertCurrent();
         await session.refresh();
+        destination.assertCurrent();
         onProgress(100);
     } catch (error) {
         // Preserve both workspaces. Do not redirect a user who deliberately switched accounts/workspaces.
         const current = getCachedSessionContext();
-        if (switched && current?.user?.id === origin.subject && current.workspace?.id === target.id) {
+        if (switched && current?.user?.id === origin.subject && current.workspace?.id === targetId &&
+            (destinationGeneration === undefined || destinationGeneration === getWorkspaceGeneration())) {
             await api.setActive({ id: origin.workspaceId }).then(() => session.refresh()).catch(() => {});
         }
         const reason = changedHistoryFromError(error) ? ` ${HISTORY_CHANGED}` : error instanceof CloudBackupError ? ` ${error.message}` : '';
-        throw new CloudBackupError(`Restore did not finish. Your source and backup are safe; workspace "${name} — incomplete" was kept.${reason}`, { cause: error });
+        const recovery = targetId
+            ? `Check your workspace list for "${name}" or its incomplete copy before retrying.`
+            : 'Check your workspace list for an incomplete copy before retrying.';
+        throw new CloudBackupError(`Restore did not finish. Your source and backup are safe. ${recovery}${reason}`, { cause: error });
     }
 }

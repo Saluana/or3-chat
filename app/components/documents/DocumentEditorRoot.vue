@@ -1,7 +1,8 @@
 <template>
-    <div ref="rootElement" v-theme="'document.editor'" class="document-editor-root" data-context="document" :inert="externalWrite">
+    <div ref="rootElement" v-theme="'document.editor'" class="document-editor-root" data-context="document" :inert="externalWrite || switchingDocument || undefined">
         <div v-if="documentLoaded && (paneConflict || state.status === 'error' && (state.pendingTitle !== undefined || state.pendingContent !== undefined))" class="document-status-banner" role="alert">
             <p>{{ paneConflict ? 'This document changed in another pane. Save a local copy to preserve your edits and reload the saved version.' : 'Your changes have not been saved locally.' }}</p>
+            <UButton color="neutral" variant="soft" label="Discard local edits" :disabled="restoring || !!state.flushPromise" @click="discardLocalEdits" />
             <UButton color="neutral" variant="soft" label="Retry document save" :disabled="restoring" @click="retryLocalSave" />
             <UButton color="neutral" variant="soft" label="Save local copy and reload" :loading="restoring" @click="recoverLocalCopy" />
         </div>
@@ -17,7 +18,7 @@
         <div v-if="documentLoaded && imageIntakeFailed" class="document-status-banner" role="alert">
             Image could not be added. Try attaching it again.
         </div>
-        <div v-if="documentLoaded && itemReadOnly" class="document-status-banner" role="status">
+        <div v-if="documentLoaded && !switchingDocument && availability !== 'loading' && itemReadOnly" class="document-status-banner" role="status">
             <UIcon :name="icons.inspector" class="document-status-icon" aria-hidden="true" />
             <p>{{ availabilityMessage }}</p>
         </div>
@@ -246,8 +247,9 @@
                     </div>
                     <Suspense>
                         <DocumentAiPanel
+                            :key="JSON.stringify([editorDb.name, displayedDocumentId])"
                             v-bind="aiPanelState"
-                            :document-id="documentId"
+                            :document-id="displayedDocumentId"
                             :selection-available="selectionAvailable"
                             :selected-text="selectedText"
                             :plugin-actions="documentAiActions"
@@ -284,7 +286,7 @@
                 :css="inspectorTransitionsReady"
                 @after-leave="onInspectorClosed"
             >
-                <DocumentInspector v-if="inspectorOpen" :editor="editor" :document-id="documentId" :create-checkpoint="createManualCheckpoint" :read-only="editorLocked" :restore-revision="onInspectorRestore" :outline="outline" :active-outline-id="activeOutlineId" :stats="stats" :saved-at="state.record?.updated_at" :plugin-panels="inspectorPanels" :initial-tab="inspectorTab" @update:active-tab="inspectorTab = $event" @close="inspectorOpen = false" @outline-select="onOutlineSelect" @restore="(revision) => void onInspectorRestore(revision).catch(() => {})" />
+                <DocumentInspector v-if="inspectorOpen" :editor="editor" :document-id="displayedDocumentId" :create-checkpoint="createManualCheckpoint" :read-only="editorLocked" :restore-revision="onInspectorRestore" :outline="outline" :active-outline-id="activeOutlineId" :stats="stats" :saved-at="state.record?.updated_at" :plugin-panels="inspectorPanels" :initial-tab="inspectorTab" @update:active-tab="inspectorTab = $event" @close="inspectorOpen = false" @outline-select="onOutlineSelect" @restore="(revision) => void onInspectorRestore(revision).catch(() => {})" />
             </Transition>
         </div>
 
@@ -346,7 +348,7 @@ import { downloadBlob } from '~/utils/download-blob';
 import { MAX_SYNC_PAYLOAD_BYTES, sanitizePayloadForSync } from '~~/shared/sync/sanitize';
 import { isSyncPayloadTooLarge } from '~/core/sync/sync-payload-size';
 import { Editor, EditorContent } from '@tiptap/vue-3';
-import { Selection } from '@tiptap/pm/state';
+import { EditorState, Selection } from '@tiptap/pm/state';
 import { BubbleMenu } from '@tiptap/vue-3/menus';
 import { VIEW_ONLY_NOTICE, useViewOnlyAccess } from '~/composables/auth/useViewOnlyAccess';
 import ToolbarButton from './ToolbarButton.vue';
@@ -355,7 +357,7 @@ import DocumentTableToolbar from './DocumentTableToolbar.vue';
 import { useIcon } from '~/composables/useIcon';
 import { useResponsiveState } from '~/composables/core/useResponsiveState';
 import AutocompleteState from '~/plugins/EditorAutocomplete/state';
-import { acceptCommittedDocument, flush, loadDocument, refreshDocument, retainDocumentEditor, saveDocumentRecoveryCopy, setDocumentContent, setDocumentEditorConflict, setDocumentTitle, useDocumentState } from '~/composables/documents/useDocumentsStore';
+import { acceptCommittedDocument, discardDocumentDraft, flush, loadDocument, refreshDocument, retainDocumentEditor, saveDocumentRecoveryCopy, setDocumentContent, setDocumentEditorConflict, setDocumentTitle, useDocumentState } from '~/composables/documents/useDocumentsStore';
 import { getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
 import { getLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
 import { liveQuery } from 'dexie';
@@ -412,6 +414,7 @@ const icons = reactive({
     outline: useIcon('editor.outline'),
     more: useIcon('editor.more'),
     close: useIcon('editor.close'),
+    download: useIcon('ui.download'),
     previous: useIcon('editor.previous'),
     next: useIcon('editor.next'),
     ai: useIcon('editor.ai'),
@@ -516,7 +519,14 @@ const checkpointError = ref(false);
 const checkpointBusy = ref(false);
 let revisionGeneration = 0;
 let automaticRetryCount = 0;
-let pendingAutomaticRevision: { origin: ReturnType<typeof revisionOrigin>; document: Editor['state']['doc']; title: string } | undefined;
+let localEditVersion = 0;
+let pendingAutomaticRevision: {
+    origin: ReturnType<typeof revisionOrigin>;
+    document: Editor['state']['doc'];
+    title: string;
+    version: number;
+    write?: ReturnType<typeof createDocumentRevision>;
+} | undefined;
 let didUnmount = false;
 const captureSave = useDebounceFn((origin: ReturnType<typeof revisionOrigin>) => {
     if (!origin.isCurrent()) return;
@@ -534,6 +544,8 @@ let loadedDocumentId: string | undefined;
 let loadGeneration = 0;
 const documentLoaded = ref(false);
 const loadingDocument = ref(true);
+const switchingDocument = ref(false);
+const displayedDocumentId = computed(() => switchingDocument.value && loadedDocumentId ? loadedDocumentId : documentId.value);
 const availability = ref<'loading' | 'active' | 'trashed' | 'unavailable'>('loading');
 const viewOnly = useViewOnlyAccess();
 const itemReadOnly = computed(() => viewOnly.value || availability.value !== 'active' || !!loadError.value);
@@ -557,7 +569,7 @@ watch([documentId, editorDb], ([id, db]) => {
         if (availability.value === 'active' && (previous === 'trashed' || previous === 'unavailable')
             && !documentLoaded.value && state.value.status !== 'loading') {
             void loadActiveDocument(id);
-        } else if (availability.value === 'active' && documentLoaded.value) {
+        } else if (availability.value === 'active' && documentLoaded.value && !loadingDocument.value) {
             // Sync writes bypass document CRUD hooks. Refresh the shared record;
             // the store and syncCleanBuffers retain dirty buffers and baselines.
             void refreshDocument(id, db);
@@ -575,7 +587,7 @@ const { outline, activeOutlineId, stats, scrollTo, setSerializedSize, refresh, f
 function captureContent(id = props.documentId, db = editorDb.value): void {
     // Capture edits made before the item became read-only; storage still refuses
     // writes to Trash, and the pending buffer must keep navigation blocked.
-    if (db !== editorDb.value || loadedDocumentId !== id) return;
+    if (switchingDocument.value || db !== editorDb.value || loadedDocumentId !== id) return;
     const current = editor.value;
     if (!current || current.isDestroyed) return;
     captureSave.cancel();
@@ -623,7 +635,9 @@ function captureContent(id = props.documentId, db = editorDb.value): void {
 
 async function ensureLocalDurability(id = props.documentId, db = editorDb.value): Promise<void> {
     captureContent(id, db);
-    if (paneConflict.value) throw new Error('This document changed in another pane. Your draft is retained; reconcile it before saving.');
+    if (db === editorDb.value && loadedDocumentId === id && paneConflict.value) {
+        throw new Error('This document changed in another pane. Your draft is retained; reconcile it before saving.');
+    }
     await flush(id, db);
     const currentState = useDocumentState(id, db);
     // A failed read is not a failed save. Only staged edits can block navigation.
@@ -668,6 +682,17 @@ async function recoverLocalCopy() {
     }
 }
 
+function discardLocalEdits() {
+    if (restoring.value || externalWrite.value || state.value.flushPromise) return;
+    if (!window.confirm('Discard your unsaved edits and reload the saved document?')) return;
+    if (revisionTimer) clearTimeout(revisionTimer);
+    revisionTimer = undefined;
+    revisionGeneration++;
+    pendingAutomaticRevision = undefined;
+    discardDocumentDraft(props.documentId, paneConflict.value ? conflictKey() : undefined, editorDb.value);
+    void loadActiveDocument(props.documentId);
+}
+
 function retryLocalSave(): void {
     void ensureLocalDurability().catch((caught) => {
         console.error('[DocumentEditor] Local save failed', caught);
@@ -689,6 +714,7 @@ function onDocumentVisibilityChange(): void {
     if (document.visibilityState === 'hidden') retryLocalSave();
 }
 
+const documentReadOnly = computed(() => itemReadOnly.value || externalWrite.value || switchingDocument.value);
 const ai = useDocumentAiAgent({
     editor,
     documentId,
@@ -696,20 +722,21 @@ const ai = useDocumentAiAgent({
     contentVersion,
     persistCurrent: () => ensureLocalDurability(),
     revealHunk: revealAiHunk,
-    readOnly: computed(() => itemReadOnly.value || externalWrite.value || restoring.value),
+    readOnly: computed(() => documentReadOnly.value || restoring.value),
 });
 
 const editorLocked = computed(() => shouldLockDocumentAiEditor({
-    readOnly: itemReadOnly.value || externalWrite.value || restoring.value, status: ai.status.value, accepting: ai.accepting.value,
+    readOnly: documentReadOnly.value || restoring.value, status: ai.status.value, accepting: ai.accepting.value,
 }));
 watch([editor, editorLocked], () => editor.value?.setEditable(!editorLocked.value, false), { flush: 'sync' });
 const aiWorking = computed(() => ai.status.value === 'preparing' || ai.status.value === 'streaming');
 const aiPanelState = computed(() => ({
     status: ai.status.value,
-    readOnly: itemReadOnly.value || externalWrite.value || restoring.value,
+    readOnly: documentReadOnly.value || restoring.value,
     error: ai.error.value,
     tokenEstimate: ai.tokenEstimate.value,
     proposal: ai.proposal.value,
+    resolvedReview: ai.resolvedReview?.value,
     stale: ai.stale.value,
     accepting: ai.accepting.value,
     pendingHunkCount: ai.pendingHunkCount.value,
@@ -733,8 +760,10 @@ function revisionOrigin() {
     const current = editor.value;
     const generation = getWorkspaceGeneration();
     const account = getLocalWorkspaceSession()?.user?.id;
+    const load = loadGeneration;
     return { db, id, current, isCurrent: () => !didUnmount && editorDb.value === db && getDb() === db
-        && props.documentId === id && editor.value === current && !current?.isDestroyed
+        && props.documentId === id && editor.value === current && !current?.isDestroyed && load === loadGeneration
+        && !switchingDocument.value
         && getWorkspaceGeneration() === generation && getLocalWorkspaceSession()?.user?.id === account };
 }
 
@@ -743,8 +772,9 @@ async function saveAutomaticRevision(token: number) {
     const origin = retained?.origin ?? revisionOrigin();
     const { current, db, id } = origin;
     if (!current || !origin.isCurrent() || token !== revisionGeneration || itemReadOnly.value || externalWrite.value) return;
-    const candidate = retained ?? { origin, document: current.state.doc, title: titleDraft.value };
-    pendingAutomaticRevision = candidate;
+    const candidate = pendingAutomaticRevision = retained ?? {
+        origin, document: current.state.doc, title: titleDraft.value, version: localEditVersion, write: undefined,
+    };
     checkpointBusy.value = true;
     try {
         await ensureLocalDurability(id, db);
@@ -754,15 +784,17 @@ async function saveAutomaticRevision(token: number) {
             scheduleAutomaticRevision();
             return;
         }
-        await createDocumentRevision({ documentId: id, title: candidate.title, content: candidate.document.toJSON(), source: 'auto' }, db);
+        candidate.write = createDocumentRevision({ documentId: id, title: candidate.title, content: candidate.document.toJSON(), source: 'auto' }, db);
+        await candidate.write;
         if (!origin.isCurrent() || token !== revisionGeneration) return;
         pendingAutomaticRevision = undefined;
         checkpointError.value = false;
         automaticRetryCount = 0;
         lastAutomaticRevisionAt = Date.now();
-        if (current.state.doc !== candidate.document || titleDraft.value !== candidate.title) scheduleAutomaticRevision();
+        if (localEditVersion !== candidate.version) scheduleAutomaticRevision();
     } catch {
         if (!origin.isCurrent() || token !== revisionGeneration) return;
+        candidate.write = undefined;
         checkpointError.value = true;
         const delay = [5_000, 30_000, 60_000][automaticRetryCount++];
         if (delay !== undefined) revisionTimer = setTimeout(() => { revisionTimer = undefined; void saveAutomaticRevision(token); }, delay);
@@ -778,6 +810,7 @@ function retryAutomaticRevision() {
 }
 
 function scheduleAutomaticRevision() {
+    localEditVersion++;
     // Keep the failed immutable snapshot and its existing retry deadline while
     // typing continues. Only one owned recovery snapshot is retained.
     if (pendingAutomaticRevision && (checkpointBusy.value || revisionTimer !== undefined)) return;
@@ -859,7 +892,7 @@ function updateSelectionContext() {
 }
 
 function onEditorUpdate(payload?: { transaction?: { docChanged?: boolean } }) {
-    if (itemReadOnly.value) return;
+    if (switchingDocument.value || itemReadOnly.value) return;
     // Ignore soft updates (e.g. TipTap setEditable) that do not change the doc.
     if (payload?.transaction && payload.transaction.docChanged === false) return;
     contentVersion.value += 1;
@@ -877,8 +910,9 @@ async function insertFiles(files: File[]) {
     const id = props.documentId;
     const generation = getWorkspaceGeneration();
     const account = getLocalWorkspaceSession()?.user?.id ?? null;
+    const load = loadGeneration;
     const isCurrent = () => !didUnmount && current === editor.value && !!current &&
-        !current.isDestroyed && current.isEditable && !itemReadOnly.value &&
+        !current.isDestroyed && current.isEditable && !documentReadOnly.value && load === loadGeneration &&
         documentLoaded.value && loadedDocumentId === id && props.documentId === id &&
         editorDb.value === db && getDb() === db && getWorkspaceGeneration() === generation &&
         (getLocalWorkspaceSession()?.user?.id ?? null) === account;
@@ -903,10 +937,10 @@ async function insertFiles(files: File[]) {
     }
 }
 
-async function makeEditor(isCurrent: () => boolean) {
+async function makeEditor(content: TipTapDocument, isCurrent: () => boolean) {
     const extensions = await loadDocumentEditorExtensions();
     if (!isCurrent()) return;
-    const native = parseNativeDocumentContent(getSchema(extensions), capturedContent.value);
+    const native = parseNativeDocumentContent(getSchema(extensions), content);
     editor.value?.destroy();
     editor.value = new Editor({
         extensions,
@@ -1073,6 +1107,8 @@ async function restoreDocumentViewState(
 function registerActiveSession(id: string): void {
     unregisterSession?.();
     const db = editorDb.value;
+    const generation = loadGeneration;
+    const isCurrent = () => !didUnmount && editorDb.value === db && props.documentId === id && loadGeneration === generation;
     unregisterSession = registerDocumentEditorSession({
         documentId: id,
         originDb: db,
@@ -1086,7 +1122,7 @@ function registerActiveSession(id: string): void {
         getChatContext: (requestId) => ai.getChatContext(requestId),
         getDocumentSnapshot: () => ({ title: titleDraft.value, content: normalizedContent(editor.value?.getJSON() ?? capturedContent.value) }),
         beginExternalWrite: (expected) => {
-            if (didUnmount || editorDb.value !== db || props.documentId !== id || externalWrite.value
+            if (!isCurrent() || externalWrite.value
                 || JSON.stringify({ title: titleDraft.value, content: normalizedContent(editor.value?.getJSON() ?? capturedContent.value) }) !== JSON.stringify(expected)) {
                 throw new Error('This document changed. Update the proposal from a new read.');
             }
@@ -1094,12 +1130,11 @@ function registerActiveSession(id: string): void {
             editor.value?.setEditable(false, false);
             captureSave.cancel();
             return () => {
-                externalWrite.value = false;
-                if (!didUnmount && editorDb.value === db && props.documentId === id) editor.value?.setEditable(!editorLocked.value, false);
+                if (isCurrent()) externalWrite.value = false;
             };
         },
         acceptExternalWrite: (row) => {
-            if (didUnmount || editorDb.value !== db || props.documentId !== id) return;
+            if (!isCurrent()) return;
             const content = normalizedContent(JSON.parse(row.content) as TipTapDocument);
             acceptCommittedDocument({ id: row.id, title: row.title, content, created_at: row.created_at,
                 updated_at: row.updated_at, deleted: row.deleted, file_hashes: row.file_hashes }, db);
@@ -1128,72 +1163,101 @@ async function loadActiveDocument(id: string) {
         documentOwnership = { id, db, release: retainDocumentEditor(id, db) };
         void previous?.release();
     }
-    capturedEditorDocument = undefined;
     const generation = ++loadGeneration;
-    imageIntakeFailed.value = false;
-    documentLoaded.value = false;
+    const current = editor.value;
+    const warm = documentLoaded.value && !!current && !current.isDestroyed;
+    switchingDocument.value = warm;
+    if (!warm) documentLoaded.value = false;
     loadingDocument.value = true;
-    loadError.value = '';
-    exportError.value = '';
-    recoveryMessage.value = '';
+    unregisterSession?.();
+    unregisterSession = undefined;
+    externalWrite.value = false;
     const isCurrent = () => !didUnmount && props.documentId === id &&
         editorDb.value === db && loadGeneration === generation;
-    const record = await loadDocument(id, db);
-    if (!isCurrent()) return;
-    if (!record) {
-        loadingDocument.value = false;
-        editor.value?.destroy();
-        editor.value = null;
-        loadedDocumentId = id;
-        registerActiveSession(id);
-        emit('ready', id);
-        return;
-    }
-    titleDraft.value = state.value.pendingTitle ?? state.value.record?.title ?? '';
-    capturedTitle = titleDraft.value;
-    paneConflict.value = false;
-    capturedContent.value = normalizedContent(state.value.pendingContent !== undefined
-        ? state.value.pendingContent : state.value.record?.content);
-    contentVersion.value = 0;
     try {
-        await makeEditor(isCurrent);
-        editor.value?.setEditable(!editorLocked.value, false);
+        const record = await loadDocument(id, db);
         if (!isCurrent()) return;
-        // Lazy extension loading can cross a committed Apply. Use the current origin buffer
-        // before registering, then the session lease covers writes still in progress.
+        const initialBuffer = state.value.pendingContent !== undefined ? state.value.pendingContent : state.value.record?.content;
+        let initialContent: TipTapDocument | undefined;
+        if (record && !warm) {
+            initialContent = normalizedContent(initialBuffer);
+            await makeEditor(initialContent, isCurrent);
+        }
+        if (!isCurrent()) return;
+
+        imageIntakeFailed.value = false;
+        loadError.value = '';
+        exportError.value = '';
+        recoveryMessage.value = '';
+        // Read the latest buffer after lazy extension loading, which can cross a committed Apply.
         titleDraft.value = state.value.pendingTitle ?? state.value.record?.title ?? '';
         capturedTitle = titleDraft.value;
-        capturedContent.value = normalizedContent(state.value.pendingContent !== undefined
-            ? state.value.pendingContent : state.value.record?.content);
-        const conflict = state.value.editorConflicts?.get(conflictKey());
-        if (editor.value) {
-            const native = parseNativeDocumentContent(editor.value.schema, conflict?.content ?? capturedContent.value);
-            editor.value.commands.setContent(native, { emitUpdate: false, errorOnInvalidContent: true });
-        }
-        if (conflict) {
-            titleDraft.value = conflict.title;
-            capturedTitle = conflict.baselineTitle;
-            capturedContent.value = conflict.baselineContent;
-            paneConflict.value = true;
-        } else {
-            capturedContent.value = normalizedContent(editor.value?.getJSON() ?? capturedContent.value);
-            capturedEditorDocument = editor.value?.state.doc;
-        }
+        const latestBuffer = state.value.pendingContent !== undefined ? state.value.pendingContent : state.value.record?.content;
+        const content = initialContent && latestBuffer === initialBuffer ? initialContent : normalizedContent(latestBuffer);
+        capturedContent.value = content;
+        capturedEditorDocument = undefined;
+        paneConflict.value = false;
+        contentVersion.value = 0;
         loadedDocumentId = id;
-        if (inspectorDefaultApplied.value) inspectorOpen.value = inspectorOpensByDefault();
-        flushInsights();
-        documentLoaded.value = true;
-        loadingDocument.value = false;
+        inspectorTab.value = 'outline';
+
+        const active = editor.value;
+        if (!record || !active) {
+            documentLoaded.value = false;
+            inspectorOpen.value = false;
+            active?.destroy();
+            editor.value = null;
+        } else {
+            const conflicts = state.value.editorConflicts;
+            // A newly opened tab may have a different id after a reload.
+            const previousOwner = state.value.editorOwners === 1 && !conflicts?.has(conflictKey())
+                ? conflicts?.keys().next().value : undefined;
+            if (previousOwner && conflicts) {
+                setDocumentEditorConflict(id, conflictKey(), conflicts.get(previousOwner), db);
+                setDocumentEditorConflict(id, previousOwner, undefined, db);
+            }
+            const conflict = conflicts?.get(conflictKey());
+            if (warm || conflict || content !== initialContent) {
+                const native = parseNativeDocumentContent(active.schema, conflict?.content ?? content);
+                if (warm) {
+                    // Keep the view mounted while resetting selection, undo history, and decorations.
+                    active.view.updateState(EditorState.create({
+                        doc: active.schema.nodeFromJSON(native),
+                        plugins: active.state.plugins,
+                    }));
+                    editorScroll.value?.scrollTo?.({ top: 0, behavior: 'instant' });
+                    editorStateVersion.value += 1;
+                    updateSelectionContext();
+                } else {
+                    active.commands.setContent(native, { emitUpdate: false, errorOnInvalidContent: true });
+                }
+            }
+            if (conflict) {
+                titleDraft.value = conflict.title;
+                capturedTitle = conflict.baselineTitle;
+                capturedContent.value = conflict.baselineContent;
+                paneConflict.value = true;
+            } else {
+                capturedContent.value = normalizedContent(active.getJSON());
+                capturedEditorDocument = active.state.doc;
+            }
+            inspectorOpen.value = inspectorDefaultApplied.value && inspectorOpensByDefault();
+            flushInsights();
+            documentLoaded.value = true;
+        }
         registerActiveSession(id);
-        void focusIfJustCreated();
     } catch {
         if (!isCurrent()) return;
         editor.value?.destroy();
         editor.value = null;
         documentLoaded.value = false;
-        loadingDocument.value = false;
-        loadError.value = 'The document schema is unavailable. Original content was preserved.';
+        inspectorOpen.value = false;
+        paneConflict.value = false;
+        loadError.value = 'The document could not be loaded. Original content was preserved.';
     }
+    loadingDocument.value = false;
+    switchingDocument.value = false;
+    if (documentLoaded.value) void focusIfJustCreated();
     emit('ready', id);
 }
 
@@ -1216,7 +1280,8 @@ function inspectorOpensByDefault(): boolean {
 // the caret in the empty title; a named one puts the caret in the body.
 async function focusIfJustCreated(): Promise<void> {
     const record = state.value.record;
-    const current = editor.value;
+    const origin = revisionOrigin();
+    const current = origin.current;
     if (!record || !current || itemReadOnly.value || !current.isEmpty) return;
     if (Date.now() / 1000 - record.created_at > 10) return;
     const active = document.activeElement as HTMLElement | null;
@@ -1226,6 +1291,7 @@ async function focusIfJustCreated(): Promise<void> {
         return;
     }
     await nextTick();
+    if (!origin.isCurrent()) return;
     const title = rootElement.value?.querySelector<HTMLTextAreaElement>('.document-title-field textarea');
     title?.focus();
     title?.setSelectionRange(0, 0);
@@ -1237,9 +1303,27 @@ function onTitleEnter(event: KeyboardEvent) {
     editor.value?.commands.focus('start');
 }
 
+// Snapshot before the editor is destroyed or reused. The history writer
+// checks the latest complete revision's title/content hash before inserting.
+async function flushClosingEditor(id: string, db = editorDb.value) {
+    const current = editor.value;
+    const retained = pendingAutomaticRevision;
+    const latest = current && loadedDocumentId === id && !switchingDocument.value
+        && (retained ? retained.version !== localEditVersion : revisionTimer !== undefined)
+        ? { title: titleDraft.value, document: current.state.doc } : undefined;
+    await ensureLocalDurability(id, db);
+    for (const snapshot of [retained, latest]) {
+        if (!snapshot) continue;
+        if (snapshot === retained && retained.write) await retained.write;
+        else await createDocumentRevision({
+            documentId: id, title: snapshot.title, content: snapshot.document.toJSON(), source: 'auto',
+        }, db);
+    }
+}
+
 watch(documentId, async (id, previous) => {
     if (previous && editor.value) {
-        void ensureLocalDurability(previous).catch((caught) => {
+        void flushClosingEditor(previous).catch((caught) => {
             console.error('[DocumentEditor] Failed to save before switch', caught);
         });
     }
@@ -1250,14 +1334,14 @@ watch(documentId, async (id, previous) => {
     pendingAutomaticRevision = undefined;
     checkpointError.value = false;
     checkpointBusy.value = false;
-    inspectorOpen.value = false;
-    inspectorTab.value = 'outline';
     findOpen.value = false;
     findQuery.value = '';
     replaceQuery.value = '';
     findIndex.value = -1;
     slashOpen.value = false;
     overflowOpen.value = false;
+    linkDialogOpen.value = false;
+    tableDialogOpen.value = false;
     ai.reset();
     await loadActiveDocument(id);
 });
@@ -1265,7 +1349,7 @@ watch(documentId, async (id, previous) => {
 const stopWorkspaceSubscription = subscribeActiveWorkspaceDb(() => {
     // The active DB has already changed. Capture the old editor against its
     // own DB before clearing it, including when PageShell unmounts next tick.
-    void ensureLocalDurability(props.documentId, editorDb.value).catch((caught) => {
+    void flushClosingEditor(props.documentId, editorDb.value).catch((caught) => {
         console.error('[DocumentEditor] Failed to save before workspace switch', caught);
     });
     unregisterSession?.();
@@ -1276,6 +1360,7 @@ const stopWorkspaceSubscription = subscribeActiveWorkspaceDb(() => {
     editor.value?.destroy();
     editor.value = null;
     documentLoaded.value = false;
+    switchingDocument.value = false;
     loadedDocumentId = undefined;
     const generation = ++loadGeneration;
     lastAutomaticRevisionAt = 0;
@@ -1309,7 +1394,7 @@ watch(
     [() => props.paneId, () => props.tabId],
     () => {
         if (
-            loadedDocumentId === props.documentId &&
+            !loadingDocument.value && loadedDocumentId === props.documentId &&
             editor.value &&
             !editor.value.isDestroyed
         ) {
@@ -1337,20 +1422,30 @@ watch(isCompactToolbar, (compact) => {
     if (compact) inspectorOpen.value = false;
 });
 
+function retainDisplacedRevision(current: Editor) {
+    if (revisionTimer === undefined || pendingAutomaticRevision) return false;
+    clearTimeout(revisionTimer);
+    revisionTimer = undefined;
+    pendingAutomaticRevision = { origin: revisionOrigin(), document: current.state.doc, title: titleDraft.value, version: localEditVersion };
+    return true;
+}
+
 function syncCleanTitle(): void {
     const record = state.value.record;
-    if (!documentLoaded.value || loadedDocumentId !== props.documentId || !record) return;
+    if (!documentLoaded.value || switchingDocument.value || loadedDocumentId !== props.documentId || !record) return;
     const title = state.value.pendingTitle ?? record.title;
     if (titleDraft.value === capturedTitle || titleDraft.value === title) {
+        const displaced = titleDraft.value !== title && editor.value && retainDisplacedRevision(editor.value);
         titleDraft.value = title;
         capturedTitle = title;
+        if (displaced) void saveAutomaticRevision(revisionGeneration);
     }
 }
 
 function syncCleanBuffers(): void {
     const current = editor.value;
     const record = state.value.record;
-    if (!documentLoaded.value || loadedDocumentId !== props.documentId || !current || current.isDestroyed || !record) return;
+    if (!documentLoaded.value || switchingDocument.value || loadedDocumentId !== props.documentId || !current || current.isDestroyed || !record) return;
     const title = state.value.pendingTitle ?? record.title;
     syncCleanTitle();
     let content: TipTapDocument;
@@ -1369,13 +1464,7 @@ function syncCleanBuffers(): void {
         // Local durability is not a Cloud acknowledgement. A newer remote row
         // can replace an offline edit before its periodic checkpoint runs.
         // Retain that immutable editor snapshot in the existing History flow.
-        const checkpointDisplacedEdit = buffer !== serialized && revisionTimer !== undefined
-            && !pendingAutomaticRevision;
-        if (checkpointDisplacedEdit) {
-            clearTimeout(revisionTimer);
-            revisionTimer = undefined;
-            pendingAutomaticRevision = { origin: revisionOrigin(), document: current.state.doc, title: titleDraft.value };
-        }
+        const checkpointDisplacedEdit = buffer !== serialized && retainDisplacedRevision(current);
         capturedContent.value = content;
         if (buffer !== serialized) {
             const view = captureDocumentViewState(props.documentId);
@@ -1497,6 +1586,9 @@ onMounted(() => {
 onBeforeUnmount(() => {
     window.removeEventListener('beforeunload', onBeforePageUnload);
     document.removeEventListener('visibilitychange', onDocumentVisibilityChange);
+    const pending = flushClosingEditor(props.documentId).catch((caught) => {
+        console.error('[DocumentEditor] Failed to save during teardown', caught);
+    });
     didUnmount = true;
     revisionGeneration++;
     pendingAutomaticRevision = undefined;
@@ -1509,9 +1601,6 @@ onBeforeUnmount(() => {
     unregisterSession?.();
     captureSave.cancel();
     if (revisionTimer) clearTimeout(revisionTimer);
-    const pending = ensureLocalDurability().catch((caught) => {
-        console.error('[DocumentEditor] Failed to save during teardown', caught);
-    });
     editor.value?.destroy();
     const ownership = documentOwnership;
     documentOwnership = undefined;
@@ -1520,11 +1609,15 @@ onBeforeUnmount(() => {
 
 function onTitleInput(value: string | number | null) {
     if (editorLocked.value) return;
-    titleDraft.value = String(value ?? '');
+    const title = String(value ?? '');
+    if (title === titleDraft.value) return;
+    titleDraft.value = title;
+    scheduleAutomaticRevision();
     captureContent();
 }
 
 const activeBlock = computed(() => {
+    void editorStateVersion.value;
     if (editor.value?.isActive('heading', { level: 1 })) return 'heading-1';
     if (editor.value?.isActive('heading', { level: 2 })) return 'heading-2';
     if (editor.value?.isActive('heading', { level: 3 })) return 'heading-3';
@@ -1715,7 +1808,7 @@ const toolbarOverflowItems = computed(() => {
                   }),
               ]
             : []),
-        [{ label: 'Download Markdown', icon: 'i-lucide-download', onSelect: () => void downloadMarkdown() }],
+        [{ label: 'Download Markdown', icon: icons.download, onSelect: () => void downloadMarkdown() }],
     ];
 });
 
@@ -1969,7 +2062,7 @@ function revealAiHunk(node: HTMLElement) {
 }
 
 async function runAi(payload: DocumentAiSubmission) {
-    if (itemReadOnly.value || externalWrite.value) return;
+    if (documentReadOnly.value) return;
     const pane = editorScroll.value;
     const prompt = document.activeElement;
     const scrollTop = touchPhone.value && pane && prompt instanceof HTMLElement &&
@@ -1992,11 +2085,11 @@ async function runAi(payload: DocumentAiSubmission) {
     }
 }
 async function estimateAi(payload: DocumentAiEstimateRequest) {
-    if (itemReadOnly.value || externalWrite.value) return;
+    if (documentReadOnly.value) return;
     await ai.estimate(payload).catch(() => 0);
 }
 async function acceptAi() {
-    if (itemReadOnly.value || externalWrite.value) return;
+    if (documentReadOnly.value) return;
     try {
         await ai.accept();
     } catch (caught) {
@@ -2004,7 +2097,7 @@ async function acceptAi() {
     }
 }
 async function acceptAiHunk(id: string) {
-    if (itemReadOnly.value || externalWrite.value) return;
+    if (documentReadOnly.value) return;
     try {
         await ai.acceptHunk(id);
     } catch (caught) {
@@ -2013,20 +2106,14 @@ async function acceptAiHunk(id: string) {
 }
 
 async function restoreRevision(revision: CompleteDocumentRevision) {
-    const current = editor.value;
-    const db = editorDb.value;
-    const id = props.documentId;
+    const origin = revisionOrigin();
+    const { current, db, id } = origin;
     if (!current || editorLocked.value || revision.manifest.documentId !== id) throw new Error('This document is not available for restore.');
     const before = current.state.doc;
     const version = contentVersion.value;
     const title = titleDraft.value;
-    const generation = getWorkspaceGeneration();
-    const account = getLocalWorkspaceSession()?.user?.id ?? null;
     const assertCurrent = () => {
-        if (didUnmount || current.isDestroyed || editor.value !== current || editorDb.value !== db
-            || getDb() !== db || props.documentId !== id || getWorkspaceGeneration() !== generation
-            || (getLocalWorkspaceSession()?.user?.id ?? null) !== account
-            || itemReadOnly.value || externalWrite.value || current.state.doc !== before
+        if (!origin.isCurrent() || documentReadOnly.value || current.state.doc !== before
             || contentVersion.value !== version || titleDraft.value !== title) {
             throw new Error('The document changed while preparing the restore.');
         }
@@ -2050,7 +2137,7 @@ async function restoreRevision(revision: CompleteDocumentRevision) {
 
 async function createManualCheckpoint() {
     const current = editor.value;
-    if (!current) return;
+    if (!current || switchingDocument.value) return;
     await createDocumentRevision({
         documentId: props.documentId,
         title: titleDraft.value,

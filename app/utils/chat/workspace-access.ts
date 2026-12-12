@@ -72,3 +72,9 @@ export function workspaceToolsAvailable(context: { workspaceId: string | null; t
     return Boolean(context.threadId && context.workspaceId
         && context.workspaceId === (getActiveWorkspaceId() ?? 'local'));
 }
+
+export function assertChatWorkspace(context: ToolExecutionContext): void {
+    if (context.abortSignal.aborted || !workspaceToolsAvailable(context)) {
+        throw new Error('This chat no longer belongs to the active workspace.');
+    }
+}

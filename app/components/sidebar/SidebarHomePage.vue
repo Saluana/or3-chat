@@ -1,5 +1,5 @@
 <template>
-    <div class="sidebar-home-page flex flex-col h-full min-h-0">
+    <div @mouseenter="hovering = true" @mouseleave="hovering = false" class="sidebar-home-page flex flex-col h-full min-h-0">
         <!-- Single scroll container for all content -->
         <ClientOnly>
             <Or3Scroll
@@ -201,7 +201,7 @@
                                     variant="ghost"
                                     :icon="iconNewProject"
                                     :trailing-icon="iconChevronRight"
-                                    class="sb-welcome-primary theme-btn group w-full h-11 justify-start! gap-2.5 px-3.5 rounded-[var(--md-border-radius,12px)] border-0 whitespace-nowrap text-[14px] font-semibold bg-[var(--sb-welcome-primary-bg)]! text-[var(--sb-welcome-primary-fg)]! hover:bg-[var(--sb-welcome-primary-hover)]!"
+                                    class="sb-welcome-primary theme-btn group w-full h-11 justify-start! gap-2.5 px-3.5 rounded-[var(--sb-welcome-radius)] border-0 whitespace-nowrap text-[14px] font-semibold bg-[var(--sb-welcome-primary-bg)]! text-[var(--sb-welcome-primary-fg)]! hover:bg-[var(--sb-welcome-primary-hover)]!"
                                     :ui="welcomeButtonUi"
                                     @click="emit('new-project')"
                                 >
@@ -211,7 +211,7 @@
                                     color="neutral"
                                     variant="ghost"
                                     :icon="iconNewChat"
-                                    class="sb-welcome-secondary theme-btn w-full h-11 justify-start! gap-2.5 px-3.5 rounded-[var(--md-border-radius,12px)] border-0 whitespace-nowrap text-[14px] font-medium bg-[color-mix(in_srgb,var(--sb-welcome-accent)_6%,var(--md-surface))]! text-[var(--md-on-surface)]! hover:bg-[color-mix(in_srgb,var(--sb-welcome-accent)_11%,var(--md-surface))]!"
+                                    class="sb-welcome-secondary theme-btn w-full h-11 justify-start! gap-2.5 px-3.5 rounded-[var(--sb-welcome-radius)] border-0 whitespace-nowrap text-[14px] font-medium bg-[var(--sb-welcome-secondary-bg)]! text-[var(--sb-welcome-secondary-fg)]! hover:bg-[var(--sb-welcome-secondary-hover)]!"
                                     :ui="{ ...welcomeButtonUi, leadingIcon: `${welcomeButtonUi.leadingIcon} text-[var(--sb-welcome-accent)]` }"
                                     @click="emit('new-chat')"
                                 >
@@ -222,7 +222,7 @@
                                     color="neutral"
                                     variant="ghost"
                                     :icon="iconNewDocument"
-                                    class="sb-welcome-secondary theme-btn w-full h-11 justify-start! gap-2.5 px-3.5 rounded-[var(--md-border-radius,12px)] border-0 whitespace-nowrap text-[14px] font-medium bg-[color-mix(in_srgb,var(--sb-welcome-accent)_6%,var(--md-surface))]! text-[var(--md-on-surface)]! hover:bg-[color-mix(in_srgb,var(--sb-welcome-accent)_11%,var(--md-surface))]!"
+                                    class="sb-welcome-secondary theme-btn w-full h-11 justify-start! gap-2.5 px-3.5 rounded-[var(--sb-welcome-radius)] border-0 whitespace-nowrap text-[14px] font-medium bg-[var(--sb-welcome-secondary-bg)]! text-[var(--sb-welcome-secondary-fg)]! hover:bg-[var(--sb-welcome-secondary-hover)]!"
                                     :ui="{ ...welcomeButtonUi, leadingIcon: `${welcomeButtonUi.leadingIcon} text-[var(--md-success)]` }"
                                     @click="emit('new-document')"
                                 >
@@ -357,6 +357,7 @@ import {
     getTimeGroupLabel,
     formatTimeDisplay,
 } from '~/utils/sidebar/sidebarTimeUtils';
+import { matchesSidebarTitle } from '~/utils/sidebar/title-match';
 import type { TimeGroup } from '~/utils/sidebar/sidebarTimeUtils';
 import SidebarProjectsSection from './SidebarProjectsSection.vue';
 import SidebarPageLink from './SidebarPageLink.vue';
@@ -484,9 +485,9 @@ const pinnedIds = computed(() => {
     return ids;
 });
 const visiblePinnedItems = computed(() => {
-    const query = sidebarQuery.value.toLowerCase();
+    const query = sidebarQuery.value;
     return pinnedItems.value.filter(item => (documentsEnabled.value || item.type === 'thread')
-        && item.title.toLowerCase().includes(query));
+        && matchesSidebarTitle(item.title, query, item.type === 'thread' ? 'Untitled Chat' : 'Untitled Document'));
 });
 const commandPalette = useCommandPalette();
 /** The sidebar filters titles; the command palette also searches message text. */
@@ -674,7 +675,7 @@ const combinedItems = computed(() => {
     return result;
 });
 
-const { visibleRows, entering, leaving } = useSidebarRowMotion(
+const { visibleRows, entering, leaving, hovering } = useSidebarRowMotion(
     combinedItems,
     () => !loading.value && `${getWorkspaceGeneration()}:${sidebarQuery.value}`,
     row => row.type === 'pinned-item' ? 'pinned' : row.type === 'time-group-item' ? row.groupKey : undefined,
@@ -722,6 +723,10 @@ defineExpose({
     --sb-welcome-primary-bg: var(--sb-welcome-accent);
     --sb-welcome-primary-fg: var(--sb-welcome-on-accent);
     --sb-welcome-primary-hover: color-mix(in srgb, var(--sb-welcome-accent) 88%, black);
+    --sb-welcome-secondary-bg: color-mix(in srgb, var(--sb-welcome-accent) 6%, var(--md-surface));
+    --sb-welcome-secondary-fg: var(--md-on-surface);
+    --sb-welcome-secondary-hover: color-mix(in srgb, var(--sb-welcome-accent) 11%, var(--md-surface));
+    --sb-welcome-radius: var(--md-border-radius, 12px);
 }
 
 .sb-welcome-halo {

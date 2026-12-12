@@ -20,7 +20,7 @@ export { registerHeaderAction, unregisterHeaderAction, useHeaderActions, listReg
 export { registerMessageAction, unregisterMessageAction, useMessageActions, listRegisteredMessageActionIds, ChatMessageAction, MessageActionContext } from '../app/composables/chat/useMessageActions';
 export { registerProjectTreeAction, unregisterProjectTreeAction, useProjectTreeActions, listRegisteredProjectTreeActionIds, ProjectTreeKind, ShowOnKind, ProjectTreeChild, ProjectTreeRoot, ProjectTreeRow, ProjectTreeHandlerCtx, ProjectTreeAction } from '../app/composables/projects/useProjectTreeActions';
 export { registerSidebarPage, registerSidebarPageWithPosts, RegisterSidebarPageOptions, RegisterSidebarPageWithPostsOptions } from '../app/composables/sidebar/registerSidebarPage';
-export { registerSidebarSection, unregisterSidebarSection, registerSidebarFooterAction, unregisterSidebarFooterAction, useSidebarSections, useSidebarFooterActions, listRegisteredSidebarSectionIds, listRegisteredSidebarFooterActionIds, SidebarSectionPlacement, SidebarSection, SidebarSectionGroups, SidebarFooterActionContext, ChromeActionColor, SidebarFooterAction, SidebarFooterActionEntry } from '../app/composables/sidebar/useSidebarSections';
+export { registerSidebarSection, unregisterSidebarSection, registerSidebarFooterAction, unregisterSidebarFooterAction, useSidebarSections, useSidebarFooterActions, listRegisteredSidebarSectionIds, listRegisteredSidebarFooterActionIds, SidebarSectionPlacement, SidebarSection, SidebarSectionGroups, SidebarFooterActionContext, SidebarFooterAction, SidebarFooterActionEntry, ChromeActionColor } from '../app/composables/sidebar/useSidebarSections';
 export { registerThreadHistoryAction, unregisterThreadHistoryAction, useThreadHistoryActions, listRegisteredThreadHistoryActionIds, ThreadHistoryAction } from '../app/composables/threads/useThreadHistoryActions';
 export { setHookEngine, tryGetHooks, useHooks } from '../app/core/hooks/useHooks';
 export { state, registerAdminPage, registerOwnedAdminPage, registerAdminWidget, useAdminPages, useAdminWidgets, resolveAdminComponent, createAdminPluginApi, loadAdminPlugins, AdminPageDef, AdminWidgetDef, AdminComponent, AdminPlugin, AdminPluginApi } from '../app/composables/admin/useAdminPlugins';
@@ -308,7 +308,7 @@ export { useSidebarPages, SidebarPageDef, SidebarPageContext, SidebarActivateCon
   export type { RegistryItem, RegistryApi, RegistrationHandle } from '../../app/composables/_registry'
   export type { SidebarPageControls, SidebarMultiPaneApi, SidebarEnvironment } from '../../app/composables/sidebar/useSidebarEnvironment'
   export type { SidebarPageDef, SidebarPageContext, SidebarActivateContext, RegisteredSidebarPage } from '../../app/composables/sidebar/useSidebarPages'
-  export type { SidebarSectionPlacement, SidebarSection, SidebarSectionGroups, SidebarFooterActionContext, ChromeActionColor, SidebarFooterAction, SidebarFooterActionEntry } from '../../app/composables/sidebar/useSidebarSections'
+  export type { SidebarSectionPlacement, SidebarSection, SidebarSectionGroups, SidebarFooterActionContext, SidebarFooterAction, SidebarFooterActionEntry, ChromeActionColor } from '../../app/composables/sidebar/useSidebarSections'
   export type { ThreadHistoryAction } from '../../app/composables/threads/useThreadHistoryActions'
   export type { TrustedPluginToolsClient, TrustedPluginEditorClient, CreateTrustedHostContextInput, TrustedHostContext } from '../../app/composables/plugins/trusted-host-context'
   export type { TypedHookEngine } from '../../app/core/hooks/typed-hooks'

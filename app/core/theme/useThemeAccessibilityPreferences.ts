@@ -4,6 +4,12 @@ import { isBrowser } from '~/utils/env';
 
 const STORAGE_KEY = 'or3:user-theme-accessibility';
 const STORAGE_VERSION = 1;
+/** Theme-authored curves that the reduced-motion tier also flattens. */
+const REDUCED_MOTION_CURVES = [
+    '--app-motion-easing-entrance',
+    '--app-motion-easing-exit',
+    '--app-motion-easing-emphasized',
+] as const;
 
 export type MotionPreference = 'system' | 'reduced';
 
@@ -90,11 +96,17 @@ export function applyAccessibilityPreferences(
         root.style.setProperty('--app-motion-duration-medium', '100ms');
         root.style.setProperty('--app-motion-duration-slow', '100ms');
         root.style.setProperty('--app-motion-easing-standard', 'linear');
+        for (const curve of REDUCED_MOTION_CURVES) {
+            root.style.setProperty(curve, 'linear');
+        }
     } else {
         root.style.removeProperty('--app-motion-duration-fast');
         root.style.removeProperty('--app-motion-duration-medium');
         root.style.removeProperty('--app-motion-duration-slow');
         root.style.removeProperty('--app-motion-easing-standard');
+        for (const curve of REDUCED_MOTION_CURVES) {
+            root.style.removeProperty(curve);
+        }
     }
 }
 

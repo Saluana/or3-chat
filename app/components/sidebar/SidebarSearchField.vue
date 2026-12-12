@@ -18,8 +18,8 @@
             />
             <button
                 v-else-if="!isMobile"
+                v-bind="shortcutButtonProps"
                 type="button"
-                class="inline-flex items-center justify-center h-5 px-1.5 rounded-[var(--md-border-radius-small,0.375rem)] border-[length:var(--md-border-width)] border-[color:var(--md-border-color)] bg-[color:var(--md-surface-variant)] text-[10px] leading-none font-medium text-[color:var(--md-on-surface-variant)] select-none font-[system-ui,ui-sans-serif,sans-serif] transition-colors hover:border-[color:var(--md-primary)] hover:text-[color:var(--md-primary)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--md-primary)]/40"
                 :title="`Search everything (${shortcutLabel})`"
                 aria-label="Open command palette"
                 @click="commandPalette.open()"
@@ -39,6 +39,7 @@
  */
 import { computed, ref } from 'vue';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
+import { mergeOverrideClasses } from '~/theme/_shared/merge-override-classes';
 import { useIcon } from '~/composables/useIcon';
 import { isMobile } from '~/state/global';
 import { useCommandPalette } from '~/composables/search/useCommandPalette';
@@ -57,6 +58,14 @@ const iconSearch = useIcon('sidebar.search');
 const iconClose = useIcon('ui.close');
 const inputOverrides = useThemeOverrides({ component: 'input', context: 'sidebar', identifier: 'sidebar.search', isNuxtUI: true });
 const clearOverrides = useThemeOverrides({ component: 'button', context: 'sidebar', identifier: 'sidebar.search-clear', isNuxtUI: true });
+// The shortcut hint is a plain element so it stays compact inside the input's
+// trailing slot. Themes restyle it through `button#sidebar.search-shortcut`.
+const shortcutOverrides = useThemeOverrides({ component: 'button', context: 'sidebar', identifier: 'sidebar.search-shortcut', isNuxtUI: false });
+const SHORTCUT_BUTTON_CLASS = 'inline-flex items-center justify-center h-5 px-1.5 rounded-[var(--md-border-radius-small,0.375rem)] border-[length:var(--md-border-width)] border-[color:var(--md-border-color)] bg-[color:var(--md-surface-variant)] text-[10px] leading-none font-medium text-[color:var(--md-on-surface-variant)] select-none font-[system-ui,ui-sans-serif,sans-serif] transition-colors hover:border-[color:var(--md-primary)] hover:text-[color:var(--md-primary)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--md-primary)]/40';
+const shortcutButtonProps = computed(() => {
+    const { class: overrideClass, ...rest } = (shortcutOverrides.value as Record<string, unknown>) || {};
+    return { ...rest, class: mergeOverrideClasses(SHORTCUT_BUTTON_CLASS, overrideClass) };
+});
 
 const inputProps = computed(() => {
     const themeUi = (inputOverrides.value as any)?.ui || {};

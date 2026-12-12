@@ -1,111 +1,14 @@
 <template>
     <div class="blank2-chat-shell">
-        <ChatInputDropper
-            class="blank2-chat-dropper"
-            v-bind="attrs"
-            :loading="props.loading"
-            :container-width="1"
-            :thread-id="props.threadId"
-            :streaming="props.streaming"
-            :pane-id="props.paneId"
-            @send="forwardSend"
-            @prompt-change="forwardPromptChange"
-            @image-add="forwardImageAdd"
-            @image-remove="forwardImageRemove"
-            @model-change="forwardModelChange"
-            @settings-change="forwardSettingsChange"
-            @trigger-file-input="emit('trigger-file-input')"
-            @pending-prompt-selected="forwardPendingPromptSelected"
-            @stop-stream="emit('stop-stream')"
-            @resize="forwardResize"
-        />
+        <!-- Forward the complete composer contract, including future events. -->
+        <ChatInputDropper class="blank2-chat-dropper" v-bind="$attrs" :container-width="1" />
     </div>
 </template>
 
 <script setup lang="ts">
-import { useAttrs } from 'vue';
 import ChatInputDropper from '~/components/chat/ChatInputDropper.vue';
-import type {
-    ImageSettings,
-    LargeTextBlock,
-    UploadedImage,
-} from '~/components/chat/chat-input/types';
-import type { RegisterSendResult } from '~/utils/chat/types';
-import type { OpenRouterModelVariant } from '~~/shared/openrouter/model-variants';
 
 defineOptions({ inheritAttrs: false });
-
-type ChatInputSendPayload = {
-    text: string;
-    images: UploadedImage[];
-    attachments: UploadedImage[];
-    largeTexts: LargeTextBlock[];
-    model: string;
-    settings: ImageSettings;
-    modelVariant: OpenRouterModelVariant;
-    thinkingEnabled: boolean;
-    reasoningEffort: string | null;
-    registerResult: RegisterSendResult;
-};
-
-type ResizePayload = {
-    height: number;
-};
-
-const props = defineProps<{
-    loading?: boolean;
-    containerWidth?: number;
-    threadId?: string;
-    streaming?: boolean;
-    paneId?: string;
-}>();
-
-const emit = defineEmits<{
-    (e: 'send', payload: ChatInputSendPayload): void;
-    (e: 'prompt-change', value: string): void;
-    (e: 'image-add', image: UploadedImage): void;
-    (e: 'image-remove', index: number): void;
-    (e: 'model-change', model: string): void;
-    (e: 'settings-change', settings: ImageSettings): void;
-    (e: 'trigger-file-input'): void;
-    (e: 'pending-prompt-selected', promptId: string | null): void;
-    (e: 'stop-stream'): void;
-    (e: 'resize', payload: ResizePayload): void;
-}>();
-
-const attrs = useAttrs();
-
-function forwardSend(payload: ChatInputSendPayload) {
-    emit('send', payload);
-}
-
-function forwardPromptChange(value: string) {
-    emit('prompt-change', value);
-}
-
-function forwardImageAdd(image: UploadedImage) {
-    emit('image-add', image);
-}
-
-function forwardImageRemove(index: number) {
-    emit('image-remove', index);
-}
-
-function forwardModelChange(model: string) {
-    emit('model-change', model);
-}
-
-function forwardSettingsChange(settings: ImageSettings) {
-    emit('settings-change', settings);
-}
-
-function forwardPendingPromptSelected(promptId: string | null) {
-    emit('pending-prompt-selected', promptId);
-}
-
-function forwardResize(payload: ResizePayload) {
-    emit('resize', payload);
-}
 </script>
 
 <style scoped>
@@ -206,12 +109,12 @@ function forwardResize(payload: ResizePayload) {
     scrollbar-color: color-mix(in srgb, var(--md-outline) 25%, transparent) transparent;
 }
 
-:deep(.blank2-chat-dropper:has(.chat-input-attachments) .chat-input-editor-container) {
+:deep(.blank2-chat-dropper.chat-input-main--has-attachments .chat-input-editor-container) {
     max-height: var(--chat-input-mobile-max-height, min(10rem, 20cqh)) !important;
 }
 
 @container chat-pane (height <= 500px) {
-    :deep(.blank2-chat-dropper:has(.chat-input-attachments) .chat-input-editor-container) {
+    :deep(.blank2-chat-dropper.chat-input-main--has-attachments .chat-input-editor-container) {
         max-height: var(--chat-input-mobile-max-height, 12cqh) !important;
     }
 }
@@ -362,7 +265,6 @@ function forwardResize(payload: ResizePayload) {
     margin: 0.75rem 0.75rem 0;
     padding: 0;
     gap: 0.5rem;
-    grid-template-columns: repeat(auto-fill, minmax(5rem, 1fr));
 }
 
 /* ── Responsive ── */
@@ -545,7 +447,7 @@ function forwardResize(payload: ResizePayload) {
     }
 }
 
-:deep(.blank2-chat-dropper:has(.chat-input-compatibility-btn) .chat-input-editor-container) {
+:deep(.blank2-chat-dropper.chat-input-main--has-compat .chat-input-editor-container) {
     padding-right: 6rem !important;
 }
 
@@ -586,5 +488,9 @@ function forwardResize(payload: ResizePayload) {
     100% {
         opacity: 0;
     }
+}
+/* The labeled selection action occupies more space than the send arrow. */
+:deep(.blank2-chat-dropper.chat-input-main--has-quote:not(.chat-input-main--multiline) .chat-input-editor-container) {
+    padding-inline-end: 6rem !important;
 }
 </style>

@@ -4,14 +4,7 @@ import { watch } from 'vue';
 import { useRuntimeConfig } from '#imports';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
 import { useHooks } from '~/core/hooks/useHooks';
-import { applyTrustedEditorExtensions } from '~/composables/plugins/trusted-editor';
-import {
-    TrustedV2ClientManager,
-    installTrustedV2ClientManager,
-} from '~/composables/plugins/trusted-v2-manager';
 import { getWorkspacePluginCoordinator } from '~/composables/plugins/workspace-plugin-coordinator';
-import { createProductionModuleV2Loader, TRUSTED_HOST_FEATURES } from '~~/shared/plugins/host-esm-facade-runtime';
-import { buildPluginPackageAssetUrl } from '~~/shared/plugins/module-v2-loader';
 import type { PackageV2PluginDescriptor } from '~~/shared/plugins/runtime-descriptor';
 
 function pluginDefinition(module: unknown, descriptor: PackageV2PluginDescriptor): Or3PluginDefinition {
@@ -31,7 +24,8 @@ function pluginDefinition(module: unknown, descriptor: PackageV2PluginDescriptor
 async function attachStylesheet(
     module: unknown,
     descriptor: PackageV2PluginDescriptor,
-    signal: AbortSignal
+    signal: AbortSignal,
+    buildAssetUrl: typeof import('~~/shared/plugins/module-v2-loader').buildPluginPackageAssetUrl
 ): Promise<() => void> {
     const stylesheet = (module as { __or3PluginStylesheet?: unknown })?.__or3PluginStylesheet;
     if (stylesheet === undefined) return () => {};
@@ -39,7 +33,7 @@ async function attachStylesheet(
     const expected = `./${entry.split('/').at(-1)?.replace(/\.[^.]+$/, '.css')}`;
     if (stylesheet !== expected) throw new Error('Invalid plugin stylesheet path');
     const directory = entry.includes('/') ? entry.slice(0, entry.lastIndexOf('/') + 1) : '';
-    const href = buildPluginPackageAssetUrl({
+    const href = buildAssetUrl({
         pluginId: descriptor.id,
         packageDigest: descriptor.artifact.packageDigest,
         entryPath: `${directory}${stylesheet.slice(2)}`,
@@ -76,7 +70,19 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         config.public.admin?.pluginRuntimeV2Enabled !== true
     ) return;
 
-    const Sdk = await import('@or3/plugin-sdk');
+    const [
+        Sdk,
+        { applyTrustedEditorExtensions },
+        { TrustedV2ClientManager, installTrustedV2ClientManager },
+        { createProductionModuleV2Loader, TRUSTED_HOST_FEATURES },
+        { buildPluginPackageAssetUrl },
+    ] = await Promise.all([
+        import('@or3/plugin-sdk'),
+        import('~/composables/plugins/trusted-editor'),
+        import('~/composables/plugins/trusted-v2-manager'),
+        import('~~/shared/plugins/host-esm-facade-runtime'),
+        import('~~/shared/plugins/module-v2-loader'),
+    ]);
     const loader = createProductionModuleV2Loader({
         assetUrl: buildPluginPackageAssetUrl,
         hostExternals: { vue: Vue, '@or3/plugin-sdk': Sdk },
@@ -175,7 +181,7 @@ export default defineNuxtPlugin(async (nuxtApp) => {
             try {
                 for (const feature of definition.manifest.features.required) trusted.context.features.require(feature);
                 if (!isCurrent()) throw new Error('Plugin activation cancelled');
-                removeStyles = await attachStylesheet(loaded.module, descriptor, signal);
+                removeStyles = await attachStylesheet(loaded.module, descriptor, signal, buildPluginPackageAssetUrl);
                 if (!isCurrent()) throw new Error('Plugin activation cancelled');
                 await definition.setup(trusted.context);
                 if (!isCurrent()) throw new Error('Plugin activation cancelled');

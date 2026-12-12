@@ -21,6 +21,7 @@ export type SessionPayload = {
     appAccessAllowed: boolean;
     offlineWorkspaceAccess?: boolean;
     workspaceItemCapability?: 'v1';
+    documentPreviewCapability?: 'v1';
     explorerCapability?: 'v1';
     secretStoreEnabled?: boolean;
     cloudAccess?: CloudAccess;

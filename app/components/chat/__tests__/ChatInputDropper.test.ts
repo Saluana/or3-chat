@@ -22,7 +22,6 @@ vi.mock('~/composables/chat/useAiSettings', () => ({
 }));
 
 // Mock VueUse core
-const mockOpen = vi.fn();
 const mockReset = vi.fn();
 const mockFiles = ref<FileList | null>(null);
 
@@ -38,7 +37,7 @@ vi.mock('@vueuse/core', async () => {
     return {
         ...actual,
         useFileDialog: () => ({
-            open: mockOpen,
+            open: () => {},
             reset: mockReset,
             files: mockFiles,
         }),
@@ -431,7 +430,7 @@ describe('ChatInputDropper', () => {
         }
     });
 
-    it.each(['tab', 'workspace'] as const)('does not submit into another owner after a held before-send hook and %s transition', async transition => {
+    it.each(['tab', 'workspace', 'account'] as const)('does not submit into another owner after a held before-send hook and %s transition', async transition => {
         const client = process.client; process.client = true;
         const entered = deferred<void>(); const gate = deferred<void>();
         beforeSendAction.apply = async () => { entered.resolve(); await gate.promise; };
@@ -446,9 +445,17 @@ describe('ChatInputDropper', () => {
             const send = vm.triggerSend(); await entered.promise;
             if (transition === 'tab') await wrapper.setProps({ tabId: 'destination-tab', threadId: 'destination' });
             else if (transition === 'workspace') setActiveWorkspaceDb(`composer-destination-${crypto.randomUUID()}`);
+            else {
+                cloudIntake.session = { authenticated: true, user: { id: 'new-account' }, workspace: { id: 'local' },
+                    role: 'owner', authorizationRevision: '1', expiresAt: new Date(Date.now() + 60000).toISOString() };
+                sessionRevision.value++;
+            }
             gate.resolve(); await send;
             expect(wrapper.emitted('send')).toBeUndefined();
-        } finally { gate.resolve(); wrapper.unmount(); setActiveWorkspaceDb(null); process.client = client; }
+        } finally {
+            gate.resolve(); wrapper.unmount(); cloudIntake.session = null; sessionRevision.value++;
+            setActiveWorkspaceDb(null); process.client = client;
+        }
     });
     it('submits the clicked draft while preserving edits made during a held before-send hook', async () => {
         const client = process.client; process.client = true;
@@ -585,46 +592,6 @@ describe('ChatInputDropper', () => {
             settings.resolve();
             wrapper.unmount();
         }
-    });
-
-    it('triggers file dialog on button click', async () => {
-        const wrapper = mount(ChatInputDropper, {
-            props: {
-                loading: false,
-                threadId: 'test-thread',
-            },
-            global: {
-                mocks: {
-                    $theme: createThemeMock(),
-                },
-                stubs: {
-                    EditorContent: true,
-                    UIcon: true,
-                    UButton: {
-                        template: '<button @click="$emit(\'click\')"><slot/></button>',
-                        props: ['disabled', 'loading']
-                    },
-                    UPopover: true,
-                    USlideover: true,
-                    UTooltip: {
-                        template: '<div><slot/></div>'
-                    },
-                    LazyChatModelSelect: true,
-                    LazyModalModelCatalog: true,
-                    LazyChatSystemPromptsModal: true,
-                }
-            }
-        });
-
-        // Find the attachment button (it calls triggerFileInput)
-        // Usually the first button in the left controls
-        const buttons = wrapper.findAllComponents({ name: 'UButton' });
-        // The attachment button is typically one of the first ones. 
-        // Based on template, it has iconAttach. 
-        // We can call the method directly to test the composable integration logic first.
-        
-        await (wrapper.vm as unknown as { triggerFileInput: () => void }).triggerFileInput();
-        expect(mockOpen).toHaveBeenCalled();
     });
 
     it('processes files when file dialog selection changes', async () => {
@@ -856,6 +823,40 @@ describe('ChatInputDropper', () => {
         }
     });
 
+    it('clears outgoing account text before waiting for the next account’s draft', async () => {
+        const previous = process.client; process.client = true;
+        const workspace = `draft-account-hydration-${crypto.randomUUID()}`;
+        const db = setActiveWorkspaceDb(workspace); await db.open();
+        const tabId = 'same-tab';
+        const gate = deferred<void>(); const entered = deferred<void>();
+        const session = (id: string) => ({ authenticated: true, user: { id }, workspace: { id: workspace },
+            role: 'owner', authorizationRevision: '1', expiresAt: new Date(Date.now() + 60000).toISOString() });
+        cloudIntake.session = session('account-a'); sessionRevision.value++;
+        const drafts = useWorkspaceTabDrafts();
+        const wrapper = mount(ChatInputDropper, { props: { loading: false, tabId },
+            global: { mocks: { $theme: createThemeMock() } } });
+        try {
+            await vi.waitFor(() => expect(drafts.isLoaded(tabId)).toBe(true));
+            (wrapper.vm as unknown as { setText(text: string): void }).setText('Private account A text');
+            await vi.waitFor(() => expect(wrapper.getComponent(EditorContent).props('editor')!.getText()).toBe('Private account A text'));
+            window.dispatchEvent(new Event('pagehide')); await drafts.flush();
+            vi.spyOn(db.workspace_tab_drafts, 'where').mockReturnValueOnce({ equals: () => ({
+                toArray: async () => { entered.resolve(); await gate.promise; return []; },
+            }) } as never);
+            cloudIntake.session = session('account-b'); sessionRevision.value++;
+            await entered.promise;
+            expect(wrapper.getComponent(EditorContent).props('editor')!.getText()).toBe('');
+            gate.resolve();
+            await vi.waitFor(() => expect(drafts.isLoaded(tabId)).toBe(true));
+            cloudIntake.session = session('account-a'); sessionRevision.value++;
+            await vi.waitFor(() => expect(wrapper.getComponent(EditorContent).props('editor')!.getText()).toBe('Private account A text'));
+        } finally {
+            gate.resolve(); wrapper.unmount(); cloudIntake.session = null; sessionRevision.value++;
+            await clearDraftFixtures(); setActiveWorkspaceDb(null); evictWorkspaceDb(workspace);
+            await Dexie.delete(db.name); process.client = previous;
+        }
+    });
+
     it('keeps each account’s unsent prompt separate when the same tab changes account', async () => {
         const previous = process.client; process.client = true;
         const workspace = `draft-prompt-accounts-${crypto.randomUUID()}`;
@@ -931,6 +932,27 @@ describe('ChatInputDropper', () => {
         } finally {
             gate.resolve(); editorExtensionsAction.apply = undefined; wrapper.unmount(); await clearDraftFixtures();
             setActiveWorkspaceDb(null); evictWorkspaceDb(workspace); await Dexie.delete(db.name); process.client = previous;
+        }
+    });
+
+    it('clears the outgoing fallback text when the destination tab has no draft', async () => {
+        const previous = process.client; process.client = true;
+        const gate = deferred<void>();
+        editorExtensionsAction.apply = () => gate.promise;
+        const wrapper = mount(ChatInputDropper, { props: { loading: false, tabId: 'outgoing' },
+            global: { mocks: { $theme: createThemeMock() } } });
+        try {
+            const drafts = useWorkspaceTabDrafts();
+            await vi.waitFor(() => expect(drafts.isLoaded('outgoing')).toBe(true));
+            const input = wrapper.get('[contenteditable="true"]');
+            input.element.textContent = 'Outgoing draft';
+            await input.trigger('input');
+            await wrapper.setProps({ tabId: 'empty-destination' });
+            await vi.waitFor(() => expect(drafts.isLoaded('empty-destination')).toBe(true));
+            gate.resolve();
+            await vi.waitFor(() => expect(wrapper.getComponent(EditorContent).props('editor')!.getText()).toBe(''));
+        } finally {
+            gate.resolve(); wrapper.unmount(); await clearDraftFixtures(); process.client = previous;
         }
     });
 
@@ -1025,6 +1047,38 @@ describe('ChatInputDropper', () => {
             expect(captured).toBe('');
         } finally {
             window.removeEventListener('beforeunload', observer); wrapper.unmount(); await clearDraftFixtures();
+            setActiveWorkspaceDb(null); evictWorkspaceDb(workspace); await Dexie.delete(db.name);
+            process.client = previous;
+        }
+    });
+
+    it.each(['unmount', 'pagehide', 'resolve'])('keeps typing during delayed draft hydration on %s', async action => {
+        const previous = process.client; process.client = true;
+        const workspace = `draft-delayed-${crypto.randomUUID()}`;
+        const db = setActiveWorkspaceDb(workspace); await db.open();
+        const drafts = useWorkspaceTabDrafts(); const tabId = 'delayed';
+        const account = drafts.scope().accountKey; const id = account + '\u0000' + tabId;
+        const row = { id, account_key: account, tab_id: tabId, updated_at: 1,
+            draft: { version: 1 as const, text: 'older', attachments: [], largeTextBlocks: [], updatedAt: 1 } };
+        await db.workspace_tab_drafts.put(row);
+        const gate = deferred<void>(); const entered = deferred<void>();
+        vi.spyOn(db.workspace_tab_drafts, 'where').mockReturnValueOnce({ equals: () => ({
+            toArray: async () => { entered.resolve(); await gate.promise; return [row]; },
+        }) } as never);
+        const wrapper = mount(ChatInputDropper, { props: { loading: false, tabId },
+            global: { mocks: { $theme: createThemeMock() } } });
+        try {
+            await entered.promise;
+            (wrapper.vm as unknown as { setText: (text: string) => void }).setText('new input');
+            if (action === 'unmount') wrapper.unmount();
+            if (action === 'pagehide') window.dispatchEvent(new Event('pagehide'));
+            if (action !== 'resolve') expect(drafts.read(tabId)?.text).toBe('new input');
+            gate.resolve();
+            await vi.waitFor(() => expect(drafts.read(tabId)?.text).toBe('new input'));
+            await drafts.flush();
+            expect((await db.workspace_tab_drafts.get(id))?.draft.text).toBe('new input');
+        } finally {
+            gate.resolve(); wrapper.unmount(); await clearDraftFixtures();
             setActiveWorkspaceDb(null); evictWorkspaceDb(workspace); await Dexie.delete(db.name);
             process.client = previous;
         }

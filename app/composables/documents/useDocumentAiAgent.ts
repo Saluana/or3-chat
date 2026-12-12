@@ -317,6 +317,13 @@ export function useDocumentAiAgent(options: {
     const error = ref('');
     const tokenEstimate = ref(0);
     const proposal = ref<DocumentAiProposal | null>(null);
+    // Only a completed review resolves the composer instruction. Navigation
+    // also drops the live proposal, but its editor snapshot cannot be replayed.
+    const resolvedReview = ref(0);
+    function finishReview() {
+        if (proposal.value && !chatPreviewRequestId) resolvedReview.value++;
+        proposal.value = null;
+    }
     function ownsProposal(documentId: string): boolean { return proposal.value?.documentId === documentId; }
     const chatToolRuns = new Map<string, {
         snapshotId: string;
@@ -1086,7 +1093,7 @@ export function useDocumentAiAgent(options: {
             if (!proposalStillOwned(applied)) return;
             savedReview = { snapshot: current.snapshot, count: operations.length };
             reportReview(current, operations.length);
-            proposal.value = null;
+            finishReview();
             retireChatRuns();
             chatPreviewRequestId = null;
             focusedHunkId.value = null;
@@ -1145,7 +1152,7 @@ export function useDocumentAiAgent(options: {
 
             if (!pending.length) {
                 reportReview(current, accepted.length);
-                proposal.value = null;
+                finishReview();
                 retireChatRuns();
                 chatPreviewRequestId = null;
                 focusedHunkId.value = null;
@@ -1196,7 +1203,7 @@ export function useDocumentAiAgent(options: {
         if (!pendingOps.length) {
             reportReview(next, acceptedOps.length);
             // All remaining were discarded; live doc already reflects accepted hunks.
-            proposal.value = null;
+            finishReview();
             retireChatRuns();
             chatPreviewRequestId = null;
             focusedHunkId.value = null;
@@ -1219,9 +1226,10 @@ export function useDocumentAiAgent(options: {
         if (nextActiveId) focusHunk(nextActiveId);
     }
 
-    function reject() {
+    function reject(resolved = true) {
         const editor = options.editor.value;
-        proposal.value = null;
+        if (resolved) finishReview();
+        else proposal.value = null;
         retireChatRuns();
         chatPreviewRequestId = null;
         focusedHunkId.value = null;
@@ -1252,7 +1260,7 @@ export function useDocumentAiAgent(options: {
     /** Abort in-flight work and clear any preview when switching documents. */
     function reset() {
         abort();
-        reject();
+        reject(false);
         invalidateEstimateCache();
         lastScope.value = 'section';
         clearScopeHighlight();
@@ -1295,6 +1303,7 @@ export function useDocumentAiAgent(options: {
         error: readonly(error),
         tokenEstimate: readonly(tokenEstimate),
         proposal: readonly(proposal),
+        resolvedReview: readonly(resolvedReview),
         agentStatus: readonly(agentStatus),
         pendingHunkCount,
         focusedHunkId: readonly(focusedHunkId),

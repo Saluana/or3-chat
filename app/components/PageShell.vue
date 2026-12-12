@@ -1,5 +1,5 @@
 <template>
-    <resizable-sidebar-layout :collapsed-width="64" :initial-collapsed="or3Config.ui.sidebarCollapsedByDefault" ref="layoutRef">
+    <resizable-sidebar-layout :collapsed-width="railWidth" :initial-collapsed="or3Config.ui.sidebarCollapsedByDefault" ref="layoutRef">
         <template #sidebar-expanded>
             <component
                 :is="sidebarExpandedComponent"
@@ -16,7 +16,7 @@
             <component
                 :is="sidebarCollapsedComponent"
                 :active-thread="activeChatThreadId"
-                class="w-[64px]"
+                class="w-[var(--app-rail-width,64px)]"
                 @new-chat="onNewChat"
                 @new-document="createCollapsedDocument"
                 @new-project="openCollapsedCreateProjectModal"
@@ -42,7 +42,7 @@
                 :tabs="workspaceTabs.tabs.value"
                 :active-tab-id="workspaceTabs.activeTabId.value"
                 :visible-tab-ids="workspaceTabs.visibleTabIds.value"
-                :status-by-tab-id="workspaceTabs.statusByTabId.value"
+                :status-by-tab-id="activity.statusByTabId.value"
                 :icon-by-tab-id="workspaceTabIcons"
                 :image-by-tab-id="workspaceTabImages"
                 :can-open-split="canAddPane"
@@ -129,7 +129,7 @@
                             @click="toggleTheme"
                         />
                     </UTooltip>
-                    <NotificationsNotificationBell
+                    <LazyNotificationsNotificationBell
                         v-if="showNotificationBell"
                         :button-props="notificationButtonProps"
                         button-class="workspace-chrome-action"
@@ -150,7 +150,7 @@
                                 :square="true"
                                 aria-label="More actions"
                                 title="More actions"
-                                icon="i-lucide-ellipsis"
+                                :icon="moreIcon"
                             />
                         </UTooltip>
                     </UDropdownMenu>
@@ -194,7 +194,7 @@
                             class="workspace-chrome-action"
                             :square="true"
                             aria-label="More actions"
-                            icon="i-lucide-ellipsis"
+                            :icon="moreIcon"
                         />
                     </template>
                 </WorkspaceChrome>
@@ -319,25 +319,35 @@
                     </div>
                 </div>
             </div>
+            <WorkspaceBootstrapStatus
+                :key="deepLinkScopeKey"
+                ref="workspaceBootstrapStatusRef"
+                :status="workspaceBootstrapStatus?.status ?? null"
+                :record-progress="workspaceBootstrapStatus?.progress"
+                :finishing="workspaceBootstrapStatus?.finishing"
+                :workspace-name="bootstrapWorkspaceName"
+                :offset="showTopOffset && !workspaceTabsLayoutReserved"
+            />
             <div
                 ref="paneContainerRef"
                 :class="[
-                    workspaceTabsLayoutReserved
+                    workspaceTabsLayoutReserved || workspaceBootstrapStatusRef?.shown
                         ? 'pt-0 flex-1 min-h-0'
                         : showTopOffset
                           ? 'pt-[46px] h-full'
                           : 'pt-0 h-full',
-                    'flex flex-row gap-0 items-stretch w-full pane-container',
+                    'relative flex flex-row gap-0 items-stretch w-full pane-container',
                     { 'pane-container--multiple': panes.length > 1 && !isMobile },
                 ]"
             >
                 <div
                     v-for="(pane, i) in panes"
                     :key="pane.id"
-                    v-show="!isMobile || i === activePaneIndex"
                     class="workspace-pane relative flex flex-col border-l-[var(--md-border-width)] first:border-l-0 outline-none focus-visible:ring-0 overflow-visible"
                     :style="{ width: isMobile ? '100%' : getPaneWidth(i) }"
+                    :inert="isMobile && i !== activePaneIndex"
                     :class="[
+                        { 'workspace-pane-cached-hidden': isMobile && i !== activePaneIndex },
                         ...(i === activePaneIndex && panes.length > 1
                             ? [
                                   'pane-active border-(--md-primary) bg-(--md-surface-variant)/10',
@@ -374,31 +384,74 @@
                         </UTooltip>
                     </div>
 
-                    <div v-if="pane.mode === 'doc' && !pane.documentId" class="flex flex-1 items-center justify-center p-8 text-center text-[var(--md-on-surface-variant)]" role="status">
-                        Select a document or create one from the sidebar.
-                    </div>
-                    <KeepAlive :include="CACHED_PANE_VIEWS" :max="PANE_VIEW_CACHE_SIZE">
-                        <component
-                            v-if="pane.mode !== 'doc' || pane.documentId"
-                            :key="paneViewKey(pane)"
-                            :ref="(instance: any) => setPaneComponentRef(pane.id, instance)"
-                            :is="resolvePaneComponent(pane)"
-                            v-bind="buildPaneProps(pane, i)"
+                    <CachedChatPane
+                        v-for="entry in chatPanePools.get(pane.id)?.entries"
+                        :key="entry.key"
+                        :active="chatPanePools.get(pane.id)?.active === entry && (!isMobile || i === activePaneIndex)"
+                        :covered="Boolean(deepLinkProgress) && i === activePaneIndex"
+                    >
+                        <ChatContainer
+                            :ref="instance => { entry.instance = (instance as MountedPaneView | null) ?? undefined; }"
+                            v-bind="entry.props"
                             class="flex-1 min-h-0"
-                            @thread-selected="(id: string, originTabId?: string) => {
-                                if (pane.mode === 'chat') onInternalThreadCreated(id, i, originTabId);
-                            }"
+                            @thread-selected="(id, originTabId) => onInternalThreadCreated(id, i, originTabId)"
                             @compaction-committed="onCompactionCommitted($event, i)"
                             @view-compaction-source="onCompactionSourceSelected($event, i)"
                             @view-related-thread="onCompactionSourceSelected({ ...$event, messageId: '' }, i)"
-                            @tab-status="
-                                (status: WorkspaceTabStatus, tabId?: string) => onPaneTabStatus(pane.id, status, tabId)
-                            "
-                            @tab-title="
-                                (title: string, tabId?: string) => onPaneTabTitle(pane.id, title, tabId)
-                            "
+                            @tab-status="status => onPaneTabStatus(pane.id, status, entry.tabId)"
                         />
+                    </CachedChatPane>
+
+                    <div v-if="pane.mode === 'doc' && !pane.documentId" class="flex flex-1 items-center justify-center p-8 text-center text-[var(--md-on-surface-variant)]" role="status">
+                        Select a document or create one from the sidebar.
+                    </div>
+                    <KeepAlive :key="`${chatPoolWorkspaceGeneration}:${resolvedProfile.id}`" :include="CACHED_PANE_VIEWS" :max="CACHED_PANE_VIEWS.length">
+                    <component
+                        v-if="!isCoreChatPane(pane) && (pane.mode !== 'doc' || pane.documentId)"
+                        :key="paneViewKey(pane)"
+                        :ref="(instance: any) => setPaneComponentRef(pane.id, instance)"
+                        :is="resolvePaneComponent(pane)"
+                        v-bind="buildPaneProps(pane, i)"
+                        class="flex-1 min-h-0"
+                        v-show="!deepLinkProgress || i !== activePaneIndex"
+                        @thread-selected="(id: string, originTabId?: string) => {
+                            if (pane.mode === 'chat') onInternalThreadCreated(id, i, originTabId);
+                        }"
+                        @compaction-committed="onCompactionCommitted($event, i)"
+                        @view-compaction-source="onCompactionSourceSelected($event, i)"
+                        @view-related-thread="onCompactionSourceSelected({ ...$event, messageId: '' }, i)"
+                        @tab-status="
+                            (status: WorkspaceTabStatus, tabId?: string) => onPaneTabStatus(pane.id, status, tabId)
+                        "
+                        @tab-title="
+                            (title: string, tabId?: string) => onPaneTabTitle(pane.id, title, tabId)
+                        "
+                    />
                     </KeepAlive>
+
+                    <div
+                        v-if="deepLinkProgress && i === activePaneIndex"
+                        class="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-[var(--md-surface)] p-8 text-center text-sm text-[var(--md-on-surface-variant)]"
+                    >
+                        <article
+                            v-if="deepLinkDocumentPreview"
+                            class="w-full max-w-xl min-h-0 overflow-auto text-start text-[var(--md-on-surface)]"
+                            aria-label="Read-only document preview"
+                        >
+                            <h2 class="mb-2 text-base font-semibold break-words">{{ deepLinkDocumentPreview.title || 'Document preview' }}</h2>
+                            <p class="whitespace-pre-wrap break-words">{{ deepLinkDocumentPreview.excerpt }}</p>
+                        </article>
+                        <div role="status" class="flex flex-col gap-1">
+                            <span v-if="deepLinkDocumentPreview">Read-only preview. Full document available after sync finishes.</span>
+                            <span v-else>{{ !deepLinkOnline ? 'Waiting for a connection' : deepLinkProgress.phase === 'catching-up' ? 'Catching up on changes…' : 'Syncing this workspace…' }}</span>
+                            <span v-if="deepLinkProgress.downloadedRecords && deepLinkProgress.phase === 'downloading'">
+                                {{ deepLinkProgress.downloadedRecords.toLocaleString() }} records downloaded
+                            </span>
+                        </div>
+                        <NuxtLink :to="deepLinkProgress.target.kind === 'doc' ? '/docs' : '/chat'" class="mt-1 underline">
+                            {{ deepLinkProgress.target.kind === 'doc' ? 'Back to documents' : 'Back to chat' }}
+                        </NuxtLink>
+                    </div>
 
                     <!-- Resize handle (only between panes, not after the last one) -->
                     <PaneResizeHandle
@@ -447,13 +500,18 @@ const hoistedShellPaneCloseIcon = useIcon('shell.pane.close');
 import {
     MY_PLUGINS_PANE_ID, openShopPane, SHOP_PANE_ID, useShopListingIntent, useShopSessionVersion, useShopTabViews, useShopViewIntent,
 } from '~/composables/shop/useShopNavigation';
+import { resolveNotificationUserId } from '~/core/notifications/notification-user';
+import { resourceStatusKey, useWorkspaceActivity } from '~/composables/core/useWorkspaceActivity';
+import { ACTIVITY_DASHBOARD_APP_ID } from '~/core/activity/run-ref';
 import { presentError } from '~~/shared/errors';
 import { isVisibleWorkspaceItem } from '~~/shared/posts/workspace-item';
 // Generic PageShell merging chat + docs functionality.
 // Props allow initializing with a thread OR a document and choosing default mode.
 import ResizableSidebarLayout from '~/components/ResizableSidebarLayout.vue';
+import { useThemeLayout } from '~/composables/useThemeLayout';
 import ChatContainer from '~/components/chat/ChatContainer.vue';
 import { useMultiPane, type PaneState } from '~/composables/core/useMultiPane';
+import { provideCachedViewActivity } from '~/composables/core/useCachedViewActivity';
 import { useWorkspaceTabHost } from '~/composables/core/useWorkspaceTabHost';
 import { useDocumentSaveHooks } from '~/composables/core/useDocumentSaveHooks';
 import type { WorkspaceTabScrollState } from '~/core/workspace-tabs/types';
@@ -463,8 +521,15 @@ import { useEmptyChatActions } from '~/composables/chat/useEmptyChatActions';
 import { useProjectSidebar } from '~/composables/sidebar/useProjectSidebar';
 import type { EmptyChatActionId } from '~/theme/_shared/chat-empty-state';
 import { useLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
+import { useSessionContext } from '~/composables/auth/useSessionContext';
+import { useOfflineWorkspace } from '~/composables/auth/offline-workspace';
+import { useCloudAccess } from '~/core/cloud/access';
+import { useDeepLinkDocumentPreview } from '~/composables/core/useDeepLinkDocumentPreview';
+import { useDeepLinkSyncGate } from '~/composables/core/useDeepLinkSyncGate';
 import { isViewOnlyMember, VIEW_ONLY_NOTICE } from '~/composables/auth/useViewOnlyAccess';
 import { useWorkspaceTabMetadata } from '~/composables/core/useWorkspaceTabMetadata';
+import { useWorkspaceBootstrapStatus } from '~/composables/core/useWorkspaceBootstrapStatus';
+import WorkspaceBootstrapStatus from '~/components/workspace-tabs/WorkspaceBootstrapStatus.vue';
 import WorkspaceChrome from '~/components/workspace-tabs/WorkspaceChrome.vue';
 import type { WorkspaceNewTabCreateKind } from '~/components/workspace-tabs/WorkspaceNewTabControl.vue';
 import { usePaneApps } from '~/composables/core/usePaneApps';
@@ -490,6 +555,7 @@ import {
     clearPanePendingPromptAfter,
     getPanePendingPrompt,
 } from '~/composables/core/usePanePrompt';
+import { documentSaveWarning, registerWorkspaceDraftCapture, saveBeforeLeavingDocument, useWorkspaceTabTransition } from '~/composables/workspace/useWorkspaceManager';
 import { useWorkspaceTabDrafts } from '~/composables/core/useWorkspaceTabDrafts';
 import { usePaneDocuments } from '~/composables/documents/usePaneDocuments';
 import { useHeaderActions, type HeaderActionEntry } from '#imports';
@@ -502,6 +568,8 @@ import { useMagicKeys, whenever, useEventListener } from '@vueuse/core';
 import {
     type Component,
     computed,
+    defineComponent,
+    h,
     shallowReactive,
     shallowRef,
     markRaw,
@@ -509,6 +577,7 @@ import {
     onActivated,
     onDeactivated,
     provide,
+    toRef,
     watch,
     watchEffect,
 } from 'vue';
@@ -518,7 +587,7 @@ import type { ThemePlugin } from '~/plugins/90.theme.client';
 import type { PanePluginApi } from '~/plugins/pane-plugin-api.client';
 import { usePageShellTheme } from '~/composables/core/usePageShellTheme';
 import { CORE_APP_COMPONENT_DEFAULTS } from '~/theme/_shared/theme-components-registry';
-import { loadAsyncComponent, prefetchWhenIdle } from '~/utils/prefetch-when-idle';
+import { loadAsyncComponent } from '~/utils/prefetch-when-idle';
 import {
     validateDbRecordWithRetry,
     type ValidationStatus,
@@ -541,21 +610,12 @@ import {
     useDashboardNavigation,
 } from '~/composables/dashboard/useDashboardPlugins';
 import {
-    coreSettingsPageLoaders,
-    createCoreDashboardItems,
-    registerCoreDashboardPages,
-} from '~/core/dashboard/core-items';
-import {
     setPaletteHostContext,
     useCommandPalette,
 } from '~/composables/search/useCommandPalette';
 import { useCommandPaletteShortcut } from '~/composables/search/useCommandPaletteShortcut';
 import { useRailLayout } from '~/composables/sidebar/useRailLayout';
 import { sidebarPluginPages } from '~/composables/sidebar/useActiveSidebarPage';
-import { createPaletteHostContext } from '~/core/search/command-palette/host-context';
-import { registerCorePaletteSources } from '~/core/search/command-palette/sources/register-core';
-import { SIDEBAR_PLUGIN_SOURCE_ID } from '~/core/search/command-palette/sources/sidebar-plugin-source';
-import { setWorkspaceTabPaletteProvider } from '~/core/search/command-palette/sources/workspace-tab-source';
 import {
     useSystemPromptsModal,
     type SystemPromptsModalMode,
@@ -569,6 +629,9 @@ import type {
 } from '~/core/workspace-tabs/types';
 import { usePinnedItems } from '~/composables/sidebar/usePinnedItems';
 import type { PinKind } from '~/utils/sidebar/pins';
+import { ensureDeferredBootGroup, registerDeferredBootTask } from '~/utils/deferred-boot';
+
+const moreIcon = useIcon('ui.more');
 
 const legacyCompatClasses = {
     height: 'h-full',
@@ -596,13 +659,16 @@ const route = useRoute();
 const runtimeConfig = useRuntimeConfig();
 const notificationBellIcon = useIcon('notification.bell');
 const layoutRef = ref<InstanceType<typeof ResizableSidebarLayout> | null>(null);
+const { railWidth } = useThemeLayout();
 const sideNavExpandedRef = ref<any | null>(null);
 const showDashboardModal = ref(false);
 provide('or3:dashboard-modal-open', showDashboardModal);
 const dashboardModalActivated = ref(false);
 watch(showDashboardModal, (open) => {
-    if (open) dashboardModalActivated.value = true;
-    else if (route.query.dashboard) {
+    if (open) {
+        void ensureCoreDashboardRegistered();
+        dashboardModalActivated.value = true;
+    } else if (route.query.dashboard) {
         const query = { ...route.query };
         const keys = query.dashboard === 'marketplace'
             ? ['dashboard', 'page', 'plugin', 'workspace', 'version', 'installRequest', 'setup', 'from', 'acquisition', 'rollout']
@@ -698,6 +764,7 @@ interface MountedPaneView {
     compactThread?: () => Promise<void>;
 }
 const paneComponentRefs = shallowReactive(new Map<string, MountedPaneView>());
+const chatPoolWorkspaceGeneration = ref(getWorkspaceGeneration());
 useDocumentSaveHooks(multiPane);
 const workspaceTabDrafts = useWorkspaceTabDrafts();
 const workspaceTabHost = useWorkspaceTabHost(multiPane);
@@ -711,13 +778,13 @@ const workspaceTabs = useWorkspaceTabs({
         const paneId = [...workspaceTabs.state.value.paneBindings.entries()]
             .find(([, boundTabId]) => boundTabId === tabId)?.[0];
         // Capture before checking: typing may still be inside the draft debounce.
-        if (paneId) paneComponentRefs.get(paneId)?.captureDraft?.();
+        if (paneId) getPaneComponentRef(paneId)?.captureDraft?.();
         if (typeof getPanePendingPrompt(tabId) === 'string') return false;
         if (!workspaceTabDrafts.isLoaded(tabId)) return false;
         const draft = workspaceTabDrafts.read(tabId);
         return !draft || (!draft.text.trim() && !draft.attachments.length &&
             !draft.attachmentRefs?.length && !draft.missingAttachments?.length &&
-            !draft.largeTextBlocks.length && !draft.composer?.pendingPromptId);
+            !draft.largeTextBlocks.length && !draft.quotes?.length && !draft.composer?.pendingPromptId);
     },
     async captureOutgoing(tabId, paneId) {
         const tab = workspaceTabs.state.value.tabs.find((entry) => entry.id === tabId);
@@ -746,7 +813,7 @@ const workspaceTabs = useWorkspaceTabs({
             }
             return;
         }
-        const view = paneComponentRefs.get(paneId)?.captureViewState?.();
+        const view = getPaneComponentRef(paneId)?.captureViewState?.();
         if (view) {
             workspaceTabs.updateRuntime(tabId, {
                 viewState: {
@@ -765,7 +832,7 @@ const workspaceTabs = useWorkspaceTabs({
             await session?.restoreViewState(viewState.document);
             return;
         }
-        await paneComponentRefs.get(paneId)?.restoreViewState?.({
+        await getPaneComponentRef(paneId)?.restoreViewState?.({
             scroll: viewState.chatScroll,
         });
     },
@@ -889,10 +956,78 @@ function downloadCorruptLayoutBackup(layoutKey: string): void {
 const workspaceScopeId = ref<string | null>(
     process.client ? getActiveWorkspaceId() : null
 );
+const { data: deepLinkSession } = useSessionContext({ autoLoad: false });
+const deepLinkCloudAccess = useCloudAccess();
+const deepLinkOfflineWorkspace = useOfflineWorkspace();
+const deepLinkOnline = ref(!import.meta.client || navigator.onLine);
+const deepLinkGate = useDeepLinkSyncGate();
+const deepLinkProgress = deepLinkGate.progress;
+const deepLinkScope = computed(() => {
+    if (!import.meta.client || runtimeConfig.public.sync?.enabled !== true) return null;
+    const workspaceId = workspaceScopeId.value;
+    if (!workspaceId) return null;
+    const { session, appAccessAllowed } = deepLinkSession.value ?? {};
+    if (deepLinkCloudAccess.value && appAccessAllowed !== false && session?.authenticated === true &&
+        session.user?.id && session.workspace?.id === workspaceId) {
+        return { workspaceId, principalId: session.user.id, role: session.role, allowColdWait: true };
+    }
+    // The offline workspace plugin binds only a previously verified account.
+    // Retain an existing download there, but don't invent a cold sync for an
+    // arbitrary missing local link while the user can't contact Cloud.
+    const offline = deepLinkOfflineWorkspace.value;
+    if (offline?.workspaceId === workspaceId && appAccessAllowed !== false) {
+        return { workspaceId, principalId: offline.userId, role: offline.role, allowColdWait: false };
+    }
+    return null;
+});
+const workspaceBootstrapStatusRef = ref<InstanceType<typeof WorkspaceBootstrapStatus> | null>(null);
+const bootstrapDatabase = shallowRef(getDb());
+const workspaceBootstrapStatus = useWorkspaceBootstrapStatus(deepLinkScope, () => deepLinkOnline.value, () => bootstrapDatabase.value);
+const bootstrapWorkspaceName = computed(() => {
+    const workspace = deepLinkSession.value?.session?.workspace;
+    return workspace?.id === deepLinkScope.value?.workspaceId ? workspace?.name : undefined;
+});
+const deepLinkScopeKey = computed(() => {
+    const scope = deepLinkScope.value;
+    return scope ? JSON.stringify([scope.workspaceId, scope.principalId, scope.role]) : '';
+});
+watch([() => route.path, deepLinkScopeKey], deepLinkGate.cancel, { flush: 'sync' });
+const deepLinkDocumentPreview = useDeepLinkDocumentPreview(() => {
+    const progress = deepLinkProgress.value;
+    const scope = deepLinkScope.value;
+    const auth = deepLinkSession.value;
+    if (!deepLinkOnline.value || progress?.target.kind !== 'doc' || !scope?.allowColdWait ||
+        !scope.role || auth?.documentPreviewCapability !== 'v1' ||
+        getActiveWorkspaceId() !== scope.workspaceId) return null;
+    return { workspaceId: scope.workspaceId, principalId: scope.principalId, documentId: progress.target.id,
+        authorizationRevision: auth.session?.authorizationRevision, role: scope.role, path: route.path };
+});
+const deepLinkMountPending = ref(false);
+if (import.meta.client) {
+    const updateOnline = () => { deepLinkOnline.value = navigator.onLine; };
+    useEventListener(window, 'online', updateOnline);
+    useEventListener(window, 'offline', updateOnline);
+}
+
+async function waitForLinkedRecord(kind: 'doc' | 'chat', id: string) {
+    const scope = deepLinkScope.value;
+    const binding = deepLinkScopeKey.value;
+    const path = route.path;
+    return scope ? deepLinkGate.waitForCoverage(getDb, scope, { kind, id }, scope.allowColdWait,
+        () => route.path === path && deepLinkScopeKey.value === binding &&
+            getActiveWorkspaceId() === scope.workspaceId) : 'ready';
+}
+
 let activeWorkspaceTabsScope = '';
-const workspaceTabsTransitioning = ref(false);
+const { transitioning: workspaceTabsTransitioning, run: runTabTransition } = useWorkspaceTabTransition();
+registerWorkspaceDraftCapture(() => {
+    for (const pane of panes.value) getPaneComponentRef(pane.id)?.captureDraft?.();
+});
 const disposeWorkspaceScopeSubscription = process.client
-    ? subscribeActiveWorkspaceDb(({ newWorkspaceId }) => {
+    ? subscribeActiveWorkspaceDb(({ newWorkspaceId, generation }) => {
+          settledChatViewTabs.clear();
+          chatPoolWorkspaceGeneration.value = generation;
+          bootstrapDatabase.value = getDb();
           workspaceScopeId.value = newWorkspaceId;
           if (workspaceTabsReady.value && workspaceTabsEnabled.value) {
               requestWorkspaceTabsScope(
@@ -910,26 +1045,21 @@ function requestWorkspaceTabsScope(
     const scope = `${workspaceId ?? 'local'}\0${profileId}`;
     if (scope === activeWorkspaceTabsScope) return;
     activeWorkspaceTabsScope = scope;
-    workspaceTabsTransitioning.value = true;
-    void workspaceTabs
-        .switchScope(workspaceId, profileId)
-        .then((switched) => {
-            if (!switched || scope !== activeWorkspaceTabsScope) return;
-            workspaceTabsTransitioning.value = false;
+    void runTabTransition(
+        () => workspaceTabs.switchScope(workspaceId, profileId),
+        () => {
             hasSyncedInitial.value = true;
             updateUrl(true);
-        })
-        .catch((error) => {
-            if (scope === activeWorkspaceTabsScope) {
-                activeWorkspaceTabsScope = '';
-            }
-            console.error('[workspace-tabs] Scope switch failed', error);
+        },
+        () => {
+            activeWorkspaceTabsScope = '';
             toast.add({
                 title: 'Workspace tabs could not be restored',
-                description: 'Reload the workspace before continuing.',
+                description: 'Reload the workspace to try again.',
                 color: 'warning',
             });
-        });
+        }
+    );
 }
 
 watch(
@@ -945,11 +1075,10 @@ watch(
         requestWorkspaceTabsScope(workspaceId, profileId);
     }
 );
-const workspaceTabMetadata = useWorkspaceTabMetadata();
-watch(() => [...workspaceTabMetadata.metadata], () => {
-    for (const tab of workspaceTabs.tabs.value) {
-        workspaceTabs.updateCachedTitle(tab.id, workspaceTabMetadata.titleFor(tab).title);
-    }
+const workspaceTabMetadata = useWorkspaceTabMetadata({
+    tabs: () => workspaceTabsEnabled.value && !workspaceTabsTransitioning.value
+        ? workspaceTabs.tabs.value : [],
+    updateCachedTitle: workspaceTabs.updateCachedTitle,
 });
 const workspaceTabIcons = computed(
     () =>
@@ -970,42 +1099,6 @@ const workspaceTabImages = computed(
         )
 );
 
-async function refreshWorkspaceTabMetadata(): Promise<void> {
-    if (!workspaceTabsEnabled.value) return;
-    try {
-        await workspaceTabMetadata.refresh(workspaceTabs.tabs.value);
-        for (const tab of workspaceTabs.tabs.value) {
-            workspaceTabs.updateCachedTitle(
-                tab.id,
-                workspaceTabMetadata.titleFor(tab).title
-            );
-        }
-    } catch (error) {
-        console.warn('[workspace-tabs] Failed to refresh tab titles', error);
-    }
-}
-
-watch(
-    () => workspaceTabs.tabs.value.map((tab) => `${tab.id}:${tab.cachedTitle}`),
-    () => void refreshWorkspaceTabMetadata(),
-    { immediate: true }
-);
-useHookEffect('db.threads.create:action:after', () =>
-    void refreshWorkspaceTabMetadata()
-);
-useHookEffect('db.threads.upsert:action:after', () =>
-    void refreshWorkspaceTabMetadata()
-);
-useHookEffect('db.threads.delete:action:soft:after', () =>
-    void refreshWorkspaceTabMetadata()
-);
-useHookEffect('db.threads.delete:action:hard:after', () =>
-    void refreshWorkspaceTabMetadata()
-);
-useHookEffect('db.documents.update:action:after', () =>
-    void refreshWorkspaceTabMetadata()
-);
-
 const themePlugin = useNuxtApp().$theme as ThemePlugin | undefined;
 const {
     sidebarExpandedComponent,
@@ -1020,23 +1113,8 @@ const {
     paneCloseButtonProps,
 } = usePageShellTheme(themePlugin);
 
-// Warm frequently opened surfaces once the workspace is restored.
-if (import.meta.client && props.routeSync) {
-    const stopPrefetchWatch = watch(hasSyncedInitial, (ready) => {
-        if (!ready) return;
-        stopPrefetchWatch();
-        prefetchWhenIdle([
-            () => import('~/components/search/CommandPalette.vue'),
-            ...(dashboardEnabled.value
-                ? [
-                    () => loadAsyncComponent(dashboardModalComponent.value),
-                    coreSettingsPageLoaders.appearance,
-                    coreSettingsPageLoaders.ai,
-                ]
-                : []),
-        ]);
-    });
-}
+// Dashboard, settings pages, and command palette load on demand when opened
+// instead of injecting their scripts and stylesheets during initial boot.
 
 const {
     paneContainerRef,
@@ -1104,7 +1182,7 @@ whenever(shiftRight, () => {
 // Cache the core views that support deactivation.
 // Nuxt names components by folder: documents/DocumentEditor.vue is
 // DocumentsDocumentEditor.
-const CACHED_PANE_VIEWS = ['ChatContainer', 'DocumentsDocumentEditor', 'ShopPane', 'ShopMyPluginsPane'];
+const CACHED_PANE_VIEWS = ['DocumentsDocumentEditor', 'ShopPane', 'ShopMyPluginsPane'];
 
 function resolvePaneComponent(pane: PaneState): Component {
     // Built-in: chat
@@ -1231,7 +1309,53 @@ function tabIdForPane(paneId: string): string {
 // loaded. The chat view (and the tab id it saves drafts and status under)
 // follows only once the pane shows the bound tab's thread, so the outgoing
 // view never adopts the incoming tab. Reconciled bindings settle the same way.
-const PANE_VIEW_CACHE_SIZE = 8;
+const PANE_VIEW_CACHE_SIZE = 6;
+const MOBILE_PANE_VIEW_CACHE_SIZE = 4;
+const CachedChatPane = defineComponent({
+    props: { active: Boolean, covered: Boolean },
+    setup(props, { slots }) {
+        provideCachedViewActivity(toRef(props, 'active'));
+        return () => {
+            const hidden = !props.active || props.covered;
+            return h('div', {
+                class: ['workspace-pane-cached-view', { 'workspace-pane-cached-hidden': hidden }],
+                inert: hidden,
+            }, slots.default?.());
+        };
+    },
+});
+function isCoreChatPane(pane: PaneState): boolean {
+    return pane.mode === 'chat' && resolvePaneComponent(pane) === ChatContainer;
+}
+
+const activity = useWorkspaceActivity(
+    workspaceTabs,
+    () => workspaceScopeId.value,
+    () => deepLinkOfflineWorkspace.value?.userId ?? resolveNotificationUserId(deepLinkSession.value?.session),
+    () => {
+        const pane = panes.value[activePaneIndex.value];
+        if (!showDashboardModal.value && pane?.mode === 'chat') return pane.threadId || undefined;
+    },
+    () => workspaceTabsEnabled.value
+);
+provide(resourceStatusKey, activity.resourceStatus);
+provide('or3:open-activity', computed(() => dashboardEnabled.value
+    ? () => openDashboardPage(ACTIVITY_DASHBOARD_APP_ID, 'overview') : undefined));
+
+interface ChatPaneEntry {
+    key: number;
+    tabId: string;
+    lastUsed: number;
+    props: { paneId: string; tabId: string; threadId: string; messageHistory: PaneState['messages'] };
+    instance?: MountedPaneView;
+}
+interface ChatPanePool {
+    entries: ChatPaneEntry[];
+    active?: ChatPaneEntry;
+}
+const chatPanePools = shallowRef(new Map<string, ChatPanePool>());
+let chatViewKey = 0;
+let chatViewUse = 0;
 const settledChatViewTabs = new Map<string, string>();
 function chatViewTabId(pane: PaneState): string {
     const tabId = tabIdForPane(pane.id);
@@ -1244,6 +1368,56 @@ function chatViewTabId(pane: PaneState): string {
     }
     return settledChatViewTabs.get(pane.id) ?? tabId;
 }
+
+watch(() => ({
+    scope: `${chatPoolWorkspaceGeneration.value}:${resolvedProfile.value.id}`,
+    starting: activity.startingThreads.value,
+    size: isMobile.value ? MOBILE_PANE_VIEW_CACHE_SIZE : PANE_VIEW_CACHE_SIZE,
+    tabs: workspaceTabsEnabled.value ? workspaceTabs.tabs.value : undefined,
+    panes: panes.value.map(pane => ({
+        id: pane.id,
+        chat: isCoreChatPane(pane) ? {
+            paneId: pane.id,
+            tabId: chatViewTabId(pane),
+            threadId: pane.threadId,
+            messageHistory: pane.messages,
+        } : undefined,
+    })),
+}), ({ scope, size, tabs, starting, panes: views }, previous) => {
+    const openChats = tabs && new Set(tabs.filter(tab => tab.resource.kind === 'chat').map(tab => tab.id));
+    const next = new Map<string, ChatPanePool>();
+    for (const { id, chat } of views) {
+        const old = scope === previous?.scope ? chatPanePools.value.get(id) : undefined;
+        const isOpen = (tabId: string) => openChats?.has(tabId) || tabId === id && chat?.tabId === id;
+        // A saved turn can still be preparing its provider request. Keep its
+        // hidden owner until the stream can safely detach, even on a fast close.
+        const entries = old?.entries.filter(entry =>
+            isOpen(entry.tabId) || starting.has(entry.props.threadId)) ?? [];
+        let active: ChatPaneEntry | undefined;
+        if (chat && isOpen(chat.tabId)) {
+            active = entries.find(entry => entry.tabId === chat.tabId);
+            if (!active) {
+                active = shallowReactive<ChatPaneEntry>({ key: ++chatViewKey, tabId: chat.tabId, lastUsed: 0, props: chat });
+                entries.push(active);
+            }
+            if (active !== old?.active) active.lastUsed = ++chatViewUse;
+            active.props = chat;
+        }
+        while (entries.length > size) {
+            const candidates = entries.filter(entry => entry !== active && !starting.has(entry.props.threadId));
+            if (!candidates.length) break;
+            const oldest = candidates.reduce((left, right) => left.lastUsed < right.lastUsed ? left : right);
+            entries.splice(entries.indexOf(oldest), 1);
+        }
+        // Render order stays fixed even when recency changes. Moving a cached
+        // node in the DOM would disturb the virtual scroller's live position.
+        if (entries.length) next.set(id, { entries, active });
+    }
+    for (const id of settledChatViewTabs.keys()) {
+        if (!views.some(view => view.id === id)) settledChatViewTabs.delete(id);
+    }
+    chatPanePools.value = next;
+}, { immediate: true });
 
 function isShopPane(mode: string): boolean {
     return mode === SHOP_PANE_ID || mode === MY_PLUGINS_PANE_ID;
@@ -1289,7 +1463,7 @@ function shopPaneTab(pane: PaneState) {
 
 function paneViewKey(pane: PaneState): string {
     // Theme chat components are not cached: keep one instance that rebinds.
-    if (pane.mode === 'chat') return resolvePaneComponent(pane) === ChatContainer ? `chat:${chatViewTabId(pane)}` : 'chat';
+    if (pane.mode === 'chat') return 'chat';
     if (isShopPane(pane.mode)) {
         const tab = shopPaneTab(pane);
         return `app:${pane.mode}:${tab.id}:${tab.version}:${shopSessionVersion.value}`;
@@ -1300,6 +1474,11 @@ function paneViewKey(pane: PaneState): string {
 function setPaneComponentRef(paneId: string, instance: unknown): void {
     if (instance) paneComponentRefs.set(paneId, instance as MountedPaneView);
     else paneComponentRefs.delete(paneId);
+}
+
+function getPaneComponentRef(paneId: string): MountedPaneView | undefined {
+    const activeChat = chatPanePools.value.get(paneId)?.active;
+    return activeChat ? activeChat.instance : paneComponentRefs.get(paneId);
 }
 
 function onPaneFocused(index: number): void {
@@ -1323,6 +1502,7 @@ function onWorkspaceTabActivate(
     // The /docs landing view has no resource of its own. Its restored tab
     // remains selected, so clicking that tab must rebind its actual resource.
     const showingDocumentsLanding = pane?.mode === 'doc' && !pane.documentId;
+    deepLinkGate.cancel();
     void workspaceTabs.activateTab(tabId, reason, showingDocumentsLanding);
 }
 
@@ -1603,18 +1783,26 @@ async function initInitial(preserveWorkspaceRestore = false) {
         hasSyncedInitial.value = true;
         return;
     }
+    const initialPath = route.path;
+    const initialBinding = deepLinkScopeKey.value;
+    const initialGeneration = getWorkspaceGeneration();
+    const linkIsCurrent = () => !props.routeSync ||
+        (route.path === initialPath && deepLinkScopeKey.value === initialBinding &&
+         getWorkspaceGeneration() === initialGeneration);
+    const initialThreadId = props.initialThreadId;
+    const initialDocumentId = props.initialDocumentId;
     if (props.routeSync && workspaceTabsEnabled.value && resumeReloadedTab(preserveWorkspaceRestore)) {
         hasSyncedInitial.value = true;
         updateUrl();
         return;
     }
-    if (props.initialThreadId) {
+    if (initialThreadId) {
         if (props.validateInitial) {
             pane.validating = true;
             const token = ++validateToken;
             try {
-                const result = await validateThread(props.initialThreadId);
-                if (token !== validateToken) {
+                const result = await validateThread(initialThreadId);
+                if (token !== validateToken || !linkIsCurrent()) {
                     return; // Newer validation in flight
                 }
                 if (result !== 'found') {
@@ -1627,24 +1815,26 @@ async function initInitial(preserveWorkspaceRestore = false) {
                 }
             }
         }
+        if (!linkIsCurrent()) return;
         if (workspaceTabsEnabled.value) {
             await workspaceTabs.openResource({
                 kind: 'chat',
-                threadId: props.initialThreadId,
+                threadId: initialThreadId,
             });
         } else {
             try {
-                await setPaneThread(0, props.initialThreadId);
+                await setPaneThread(0, initialThreadId);
             } finally {
                 pane.validating = false;
             }
             pane.mode = 'chat';
         }
+        if (!linkIsCurrent()) return;
         hasSyncedInitial.value = true;
         updateUrl(true);
         return;
     }
-    if (props.initialDocumentId) {
+    if (initialDocumentId) {
         if (!documentsEnabled.value) {
             await navigateTo('/chat', { replace: true });
             hasSyncedInitial.value = true;
@@ -1654,8 +1844,8 @@ async function initInitial(preserveWorkspaceRestore = false) {
             pane.validating = true;
             const token = ++validateToken;
             try {
-                const result = await validateDocument(props.initialDocumentId);
-                if (token !== validateToken) {
+                const result = await validateDocument(initialDocumentId);
+                if (token !== validateToken || !linkIsCurrent()) {
                     return; // Newer validation in flight
                 }
                 if (result !== 'found') {
@@ -1668,17 +1858,19 @@ async function initInitial(preserveWorkspaceRestore = false) {
                 }
             }
         }
+        if (!linkIsCurrent()) return;
         if (workspaceTabsEnabled.value) {
             await workspaceTabs.openResource({
                 kind: 'document',
-                documentId: props.initialDocumentId,
+                documentId: initialDocumentId,
             });
         } else {
             pane.mode = 'doc';
-            pane.documentId = props.initialDocumentId;
+            pane.documentId = initialDocumentId;
             pane.threadId = '';
             pane.validating = false;
         }
+        if (!linkIsCurrent()) return;
         hasSyncedInitial.value = true;
         updateUrl(true);
         return;
@@ -1902,7 +2094,7 @@ function resumeReloadedTab(restored: boolean): boolean {
 /** `replace` keeps focus moves between visible split panes out of history. */
 function updateUrl(force = false, replace = false) {
     if (!process.client || !props.routeSync) return;
-    if (routeTargetsInFlight) return;
+    if (routeTargetsInFlight || deepLinkMountPending.value || deepLinkProgress.value) return;
     if (!force && !hasSyncedInitial.value) return;
     // Prevent route sync from clobbering the OAuth callback path while the
     // OpenRouter token exchange page is mounting. The callback component
@@ -1980,6 +2172,17 @@ async function onRouteTarget() {
         : kind === 'chat' && (resource.threadId ?? '') === id);
     routeTargetsInFlight++;
     try {
+        if (id && (kind !== 'doc' || documentsEnabled.value)) {
+            const path = route.path;
+            const binding = deepLinkScopeKey.value;
+            const readiness = await waitForLinkedRecord(kind, id);
+            if (readiness === 'cancelled' || path !== route.path || binding !== deepLinkScopeKey.value) return;
+            if (readiness === 'waited') {
+                const result = await (kind === 'doc' ? validateDocument(id) : validateThread(id));
+                if (path !== route.path || binding !== deepLinkScopeKey.value) return;
+                if (result !== 'found') { redirectNotFound(kind); return; }
+            }
+        }
         if (tab && holdsEntry) {
             if (tab.id !== workspaceTabs.activeTabId.value || pane?.mode !== kind ||
                 (kind === 'doc' ? pane.documentId ?? '' : pane.threadId || '') !== id)
@@ -1995,8 +2198,17 @@ async function onRouteTarget() {
             else await setPaneThread(activePaneIndex.value, '');
         } else if (documentsEnabled.value && pane) {
             if (pane.mode === 'doc' && pane.documentId) {
-                await captureDocumentEditor(pane.documentId);
-                await flushDocument(pane.documentId);
+                const id = pane.documentId;
+                const binding = deepLinkScopeKey.value;
+                try {
+                    await saveBeforeLeavingDocument(id);
+                } catch {
+                    if (route.path === '/docs' && binding === deepLinkScopeKey.value) {
+                        toast.add({ title: 'Document still open', description: documentSaveWarning, color: 'warning' });
+                    }
+                    return;
+                }
+                if (pane.documentId !== id || binding !== deepLinkScopeKey.value) return;
             }
             if (route.path !== '/docs' || panes.value[activePaneIndex.value] !== pane) return;
             pane.mode = 'doc';
@@ -2134,6 +2346,7 @@ const { newDocumentInActive, selectDocumentInActive } = usePaneDocuments({
 
 async function onNewDocument(initial?: { title?: string }) {
     if (isViewOnlyMember()) return;
+    deepLinkGate.cancel();
     if (!documentsEnabled.value) {
         toast.add({
             title: 'Documents disabled',
@@ -2165,6 +2378,7 @@ async function onNewDocument(initial?: { title?: string }) {
 }
 async function onDocumentSelected(id: string) {
     if (!documentsEnabled.value) return;
+    deepLinkGate.cancel();
     if (workspaceTabsEnabled.value) {
         await workspaceTabs.openResource({ kind: 'document', documentId: id });
     } else {
@@ -2195,13 +2409,14 @@ watchEffect(() => {
     // Wait for the core renderer and any cached scroll restoration. Theme
     // panes keep their existing contract and close after Vue patches the pane.
     if (resolvePaneComponent(pane) === ChatContainer
-        && paneComponentRefs.get(pane.id)?.visibleThreadId !== target.threadId) return;
+        && getPaneComponentRef(pane.id)?.visibleThreadId !== target.threadId) return;
     sidebarChatToReveal.value = undefined;
     closeSidebarIfMobile();
 }, { flush: 'post' });
 
 async function onSidebarSelected(id: string, title?: string) {
     if (!id) return;
+    deepLinkGate.cancel();
     sidebarChatToReveal.value = undefined;
     const selection = ++sidebarChatSelection;
     const drawerSession = sidebarDrawerSession;
@@ -2252,7 +2467,7 @@ async function onCompactionSourceSelected(target: { threadId: string; messageId:
     const destination = panes.value[activePaneIndex.value];
     if (getWorkspaceGeneration() !== target.generation || destination?.mode !== 'chat' || destination.threadId !== target.threadId
         || destinationTabId && workspaceTabs.state.value.paneBindings.get(destination.id) !== destinationTabId) return;
-    if (target.messageId) paneComponentRefs.get(destination.id)?.scrollToMessage?.({ threadId: target.threadId,
+    if (target.messageId) getPaneComponentRef(destination.id)?.scrollToMessage?.({ threadId: target.threadId,
         messageId: target.scrollMessageId ?? target.messageId, generation: target.generation });
     closeSidebarIfMobile();
 }
@@ -2274,6 +2489,7 @@ async function onCompactionCommitted(target: { threadId: string; messageId: stri
                 workspaceTabDrafts.write(childTab.tabId, { ...draft,
                     editorJson: draft.editorJson ? structuredClone(draft.editorJson) : undefined,
                     attachments: draft.attachments.map(file => ({ ...file, url: file.url.startsWith('blob:') ? URL.createObjectURL(file.file) : file.url })),
+                    quotes: draft.quotes?.map(quote => ({ ...quote })),
                     largeTextBlocks: draft.largeTextBlocks.map(block => ({ ...block })),
                     composer: draft.composer ? { ...draft.composer, imageSettings: { ...draft.composer.imageSettings } } : undefined,
                 }, draftScope);
@@ -2312,6 +2528,7 @@ function onInternalThreadCreated(id: string, paneIndex?: number, originTabId?: s
     closeSidebarIfMobile();
 }
 function onNewChat() {
+    deepLinkGate.cancel();
     if (workspaceTabsEnabled.value) {
         void workspaceTabs.newTab();
         closeSidebarIfMobile();
@@ -2427,13 +2644,27 @@ const themeToggleIcon = computed(() =>
 
 // --------------- Command palette ---------------
 // PageShell is the single host: it owns the navigation context the palette
-// actions dispatch through, and registers the core sources once per session.
-// Deep links and palette actions need core pages before the modal first opens.
-const coreDashboardItems = dashboardEnabled.value
-    ? createCoreDashboardItems(runtimeConfig.public.ssrAuthEnabled === true)
-    : [];
-registerCoreDashboardPages(coreDashboardItems);
-const dashboardNavigation = useDashboardNavigation({ baseItems: coreDashboardItems });
+// actions dispatch through, and registers core dashboard pages and palette
+// sources lazily on first open or after initial hydration.
+const dashboardNavigation = useDashboardNavigation();
+let coreDashboardRegistered = false;
+let coreDashboardPromise: Promise<void> | null = null;
+function ensureCoreDashboardRegistered(): Promise<void> {
+    if (!dashboardEnabled.value || coreDashboardRegistered) return Promise.resolve();
+    if (!coreDashboardPromise) {
+        coreDashboardPromise = import('~/core/dashboard/core-items')
+            .then(({ createCoreDashboardItems, registerCoreDashboardPages }) => {
+                const items = createCoreDashboardItems(runtimeConfig.public.ssrAuthEnabled === true);
+                registerCoreDashboardPages(items);
+                useDashboardNavigation({ baseItems: items });
+                coreDashboardRegistered = true;
+            })
+            .catch(() => {
+                coreDashboardPromise = null;
+            });
+    }
+    return coreDashboardPromise;
+}
 const {
     isOpen: commandPaletteOpen,
     close: closeCommandPalette,
@@ -2448,7 +2679,10 @@ onActivated(() => { shellActive.value = true; });
 onDeactivated(() => { shellActive.value = false; });
 const commandPaletteActivated = ref(commandPaletteOpen.value);
 watch(commandPaletteOpen, (open) => {
-    if (open) commandPaletteActivated.value = true;
+    if (open) {
+        commandPaletteActivated.value = true;
+        void ensureDeferredBootGroup('palette');
+    }
 });
 const {
     isOpen: systemPromptsModalOpen,
@@ -2465,12 +2699,15 @@ let disposeWorkspaceTabPaletteProvider: (() => void) | null = null;
 let disposeWorkspaceResourceNavigation: (() => void) | null = null;
 let disposeSidebarLayout: (() => void) | null = null;
 let disposeCorePaletteCommands: (() => void) | null = null;
+let disposeDeferredPaletteTask: (() => void) | null = null;
 let paletteHostActive = false;
 let openingShopLink = false;
+let paletteSourcesEpoch = 0;
+let paletteSourcesLoaded = false;
 
 watch(sidebarPluginPages, () => {
-    if (paletteHostActive) {
-        void getPaletteCoordinator()?.refreshSources([SIDEBAR_PLUGIN_SOURCE_ID]);
+    if (paletteHostActive && paletteSourcesLoaded) {
+        void getPaletteCoordinator()?.refreshSources(['sidebar-plugin']);
     }
 });
 
@@ -2546,6 +2783,7 @@ async function consumeDashboardDeepLink(): Promise<void> {
         return;
     }
     if (!dashboardEnabled.value) return;
+    await ensureCoreDashboardRegistered();
     const pageId = dashboardDeepLinkPageId(
         link,
         listDashboardPluginPages(link.pluginId).map((page) => page.id)
@@ -2556,6 +2794,7 @@ async function consumeDashboardDeepLink(): Promise<void> {
 
 async function openDashboardPage(pluginId: string, pageId: string) {
     if (!dashboardEnabled.value) return;
+    await ensureCoreDashboardRegistered();
     const opening = dashboardNavigation.openPage(pluginId, pageId);
     setDashboardOpen(true);
     await opening;
@@ -2571,25 +2810,21 @@ async function openNewProjectModal() {
     sideNavExpandedRef.value?.openCreateProject?.();
 }
 
-function activatePaletteHost(consumeDeepLink = true) {
-    if (paletteHostActive) return;
-    paletteHostActive = true;
-    disposeSidebarLayout = setGlobalSidebarLayoutApi({
-        close: () => layoutRef.value?.close(),
-        open: () => layoutRef.value?.expand(),
-        toggleCollapse: () => layoutRef.value?.toggle(),
-        expand: () => layoutRef.value?.expand(),
-        isMobile: () => isMobile.value,
-        closeSidebarIfMobile: () => {
-            if (isMobile.value) layoutRef.value?.close();
-        },
-    });
-    disposeWorkspaceResourceNavigation?.();
-    disposeWorkspaceResourceNavigation = setWorkspaceResourceNavigationApi({
-        canOpenInNewTab: () => workspaceTabsEnabled.value,
-        canOpenInNewPane: () => canAddPane.value,
-        openResource: openWorkspaceResource,
-    });
+async function ensurePaletteSourcesRegistered(): Promise<void> {
+    if (!paletteHostActive || paletteSourcesLoaded) return;
+    const epoch = paletteSourcesEpoch;
+    const [
+        { createPaletteHostContext },
+        { registerCorePaletteSources },
+        { setWorkspaceTabPaletteProvider },
+    ] = await Promise.all([
+        import('~/core/search/command-palette/host-context'),
+        import('~/core/search/command-palette/sources/register-core'),
+        import('~/core/search/command-palette/sources/workspace-tab-source'),
+        ensureCoreDashboardRegistered(),
+    ]);
+    if (!paletteHostActive || epoch !== paletteSourcesEpoch) return;
+    paletteSourcesLoaded = true;
     disposeWorkspaceTabPaletteProvider?.();
     disposeWorkspaceTabPaletteProvider = setWorkspaceTabPaletteProvider(
         () => workspaceTabsReady.value && !workspaceTabsTransitioning.value
@@ -2629,6 +2864,7 @@ function activatePaletteHost(consumeDeepLink = true) {
         })
     );
 
+    disposeCorePaletteCommands?.();
     disposeCorePaletteCommands = registerCorePaletteSources({
         commandDeps: {
             isFeatureEnabled: (feature) => {
@@ -2667,6 +2903,39 @@ function activatePaletteHost(consumeDeepLink = true) {
                 openSystemPromptsFromPalette({ mode: 'new' }),
         },
     });
+}
+
+function activatePaletteHost(consumeDeepLink = true) {
+    if (paletteHostActive) return;
+    paletteHostActive = true;
+    paletteSourcesEpoch++;
+    paletteSourcesLoaded = false;
+    disposeSidebarLayout = setGlobalSidebarLayoutApi({
+        close: () => layoutRef.value?.close(),
+        open: () => layoutRef.value?.expand(),
+        toggleCollapse: () => layoutRef.value?.toggle(),
+        expand: () => layoutRef.value?.expand(),
+        isMobile: () => isMobile.value,
+        closeSidebarIfMobile: () => {
+            if (isMobile.value) layoutRef.value?.close();
+        },
+    });
+    disposeWorkspaceResourceNavigation?.();
+    disposeWorkspaceResourceNavigation = setWorkspaceResourceNavigationApi({
+        canOpenInNewTab: () => workspaceTabsEnabled.value,
+        canOpenInNewPane: () => canAddPane.value,
+        openResource: openWorkspaceResource,
+    });
+    if (import.meta.client) {
+        const epoch = paletteSourcesEpoch;
+        disposeDeferredPaletteTask?.();
+        disposeDeferredPaletteTask = registerDeferredBootTask('palette', () => {
+            if (paletteHostActive && epoch === paletteSourcesEpoch) {
+                return ensurePaletteSourcesRegistered();
+            }
+        });
+        if (commandPaletteOpen.value) void ensureDeferredBootGroup('palette');
+    }
 
     // A deep link opens its dashboard app once the shell is ready; a later
     // navigation to another link is handled by the watcher below.
@@ -2676,6 +2945,10 @@ function activatePaletteHost(consumeDeepLink = true) {
 function deactivatePaletteHost() {
     if (!paletteHostActive) return;
     paletteHostActive = false;
+    paletteSourcesEpoch++;
+    paletteSourcesLoaded = false;
+    disposeDeferredPaletteTask?.();
+    disposeDeferredPaletteTask = null;
     disposeSidebarLayout?.();
     disposeSidebarLayout = null;
     disposeCorePaletteCommands?.();
@@ -2953,11 +3226,28 @@ useHookEffect('db.documents.delete:action:hard:after', handleDocumentDeletion, {
 // --------------- Mount ---------------
 onMounted(async () => {
     try {
+        let applyInitialRoute = true;
+        const initialLink = props.initialThreadId || props.initialDocumentId;
+        const startPath = route.path;
+        const startBinding = deepLinkScopeKey.value;
+        // Wait before restoring saved tabs; restoration might otherwise
+        // mount the requested resource before its snapshot has caught up.
+        if (props.routeSync && props.validateInitial && initialLink && startBinding &&
+            (props.initialThreadId || documentsEnabled.value)) {
+            deepLinkMountPending.value = true;
+            const result = await waitForLinkedRecord(props.initialThreadId ? 'chat' : 'doc', initialLink);
+            applyInitialRoute = result !== 'cancelled' && startPath === route.path && startBinding === deepLinkScopeKey.value;
+        }
         let restoredWorkspaceTabs = false;
         if (workspaceTabsEnabled.value) {
             restoredWorkspaceTabs = await workspaceTabs.restore();
         }
-        await initInitial(restoredWorkspaceTabs);
+        deepLinkMountPending.value = false;
+        // Only a linked item depends on the account and workspace it was checked in.
+        const linkGeneration = getWorkspaceGeneration();
+        if (applyInitialRoute && startPath === route.path && (!initialLink || startBinding === deepLinkScopeKey.value))
+            await initInitial(restoredWorkspaceTabs);
+        hasSyncedInitial.value = true;
         syncTheme();
         ensureAtLeastOne();
         shellMounted.value = true;
@@ -2970,7 +3260,11 @@ onMounted(async () => {
             workspaceTabsReady.value = true;
         }
         workspaceTabsHydrated.value = true;
+        // Reapply a link that a database rebind or account change interrupted.
+        if (startPath !== route.path || (initialLink && (startBinding !== deepLinkScopeKey.value ||
+            linkGeneration !== getWorkspaceGeneration()))) await onRouteTarget();
     } finally {
+        deepLinkMountPending.value = false;
         // Never leave the blank chat hidden if restoring the saved tabs fails.
         document.documentElement.removeAttribute('data-or3-tab-restore');
     }
@@ -3021,7 +3315,7 @@ useEventListener(window, 'or3:compact-thread', async (event: Event) => {
         const destination = panes.value[activePaneIndex.value];
         if (request !== compactionRequestRevision || getWorkspaceGeneration() !== target.generation
             || destination?.mode !== 'chat' || destination.threadId !== target.threadId) return;
-        const instance = paneComponentRefs.get(destination.id);
+        const instance = getPaneComponentRef(destination.id);
         if (!instance?.compactThread) throw new Error('Conversation is still opening. Use Compact when it is ready.');
         await instance.compactThread();
         closeSidebarIfMobile();
@@ -3033,3 +3327,23 @@ useEventListener(window, 'or3:compact-thread', async (event: Event) => {
 });
 </script>
 <style scoped src="./PageShell.css"></style>
+<style scoped>
+.workspace-pane-cached-view {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    min-width: 0;
+}
+
+.workspace-pane-cached-hidden {
+    position: absolute;
+    inset: 0;
+    visibility: hidden;
+    pointer-events: none;
+    z-index: -1;
+    contain: strict;
+    overflow: hidden;
+}
+</style>

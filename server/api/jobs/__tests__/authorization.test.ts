@@ -47,7 +47,7 @@ const identity = vi.hoisted(() => ({ session: {
 } }));
 vi.mock('../../../auth/session', () => ({ resolveSessionContext: async () => identity.session }));
 vi.mock('#imports', () => ({ useRuntimeConfig: () => (globalThis as unknown as { useRuntimeConfig: () => unknown }).useRuntimeConfig() }));
-vi.mock('../../../utils/background-jobs/lifecycle', () => ({ claimAndRunBackgroundJob: vi.fn(async () => true) }));
+vi.mock('../../../utils/background-jobs/lifecycle', () => ({ claimAndRunBackgroundJob: vi.fn(async () => true), signalBackgroundStop: vi.fn() }));
 const membership = vi.hoisted(() => ({ role: null as 'owner' | 'editor' | 'viewer' | null,
     active: false, onLookup: null as (() => Promise<void>) | null, captureNextLookup: false }));
 vi.mock('../../../auth/store/registry', () => ({
@@ -567,6 +567,25 @@ describe('background job workspace authorization at the HTTP boundary', () => {
         expect((await send(request('remaining-workspace'))).status).toBe(404);
     });
 
+    it('returns the durable receipt while a cleanup replay is still being admitted', async () => {
+        membership.role = 'viewer';
+        vi.stubGlobal('useRuntimeConfig', () => ({ auth: { enabled: true }, public: { sync: { provider: 'receipt-test' } },
+            backgroundJobs: { storageProvider: 'memory' } }));
+        const generation = { admissionId, generationId: 'g', threadId: 't', messageId: 'm' };
+        const lookup = vi.fn(async () => true);
+        registerSyncGatewayAdapter({ id: 'receipt-test', create: () => ({ hasSettledChatGeneration: lookup } as unknown as SyncGatewayAdapter) });
+        await memoryJobProvider.createJob({ userId: 'former-member', threadId: 't', messageId: 'm', model: 'test',
+            idempotencyKey: getScopedAdmissionKey('former-member', 'revoked-workspace', admissionId),
+            historyPhase: 'admission_pending', execution: { workspaceId: 'revoked-workspace',
+                history: { version: 1, ...generation } } as BackgroundJobExecution });
+        const handler = (await import('../admission/[admissionId].get')).default;
+        const send = h3.toWebHandler(h3.createApp().use(h3.createRouter().get('/api/jobs/admission/:admissionId', handler)));
+        const query = new URLSearchParams({ workspaceId: 'revoked-workspace', ...generation });
+        const response = await send(new Request(`http://chat.example.test/api/jobs/admission/${admissionId}?${query}`));
+        expect(await response.json()).toEqual({ status: 'settled', historyVersion: 1, threadId: 't', messageId: 'm' });
+        expect(lookup).toHaveBeenCalledWith({ userId: 'former-member', workspaceId: 'revoked-workspace' }, generation);
+    });
+
     it('does not report provider lookup failure as an absent admission', async () => {
         membership.role = 'viewer';
         vi.spyOn(memoryJobProvider, 'findJobByIdempotencyKey').mockRejectedValue(new Error('Provider offline'));
@@ -603,6 +622,22 @@ describe('background job workspace authorization at the HTTP boundary', () => {
             ...(outcome === 'aborted' ? { workflow_state: { executionState: 'stopped' } } : {}) });
         if (outcome !== 'aborted') expect((await memoryJobProvider.getJob(jobId, 'former-member'))?.workflow_state?.executionState).toBe('running');
         if (outcome.startsWith('terminal-')) expect(abort).not.toHaveBeenCalled();
+    });
+
+    it('reports completion when it wins after an accepted admission Stop', async () => {
+        membership.role = 'editor';
+        const jobId = await createRevokedWorkspaceJob();
+        vi.spyOn(memoryJobProvider, 'cancelAdmission').mockImplementation(async () => {
+            await memoryJobProvider.completeJob(jobId, 'finished');
+            return { jobId, aborted: true, pending: false };
+        });
+        const handler = (await import('../admission-abort.post')).default;
+        const send = h3.toWebHandler(h3.createApp().use(h3.createRouter().post('/api/jobs/admission-abort', handler)));
+        const response = await send(new Request('http://chat.example.test/api/jobs/admission-abort', {
+            method: 'POST', headers: { host: 'chat.example.test', origin: 'http://chat.example.test',
+                'content-type': 'application/json', 'x-or3-cloud-intent': 'mutation' },
+            body: JSON.stringify({ admissionId, workspaceId: 'revoked-workspace' }) }));
+        expect(await response.json()).toMatchObject({ aborted: false, pending: false, state: 'already_terminal' });
     });
 
     it.each([true, false])('reports durable and legacy admission stop failures explicitly (durable=%s)', async (durable) => {
@@ -908,6 +943,7 @@ describe('background job workspace authorization at the HTTP boundary', () => {
             expect((await postTool(jobId, 'result', { callId: 'call', claimToken: claimed.body.claimToken, result: 'verified-result' })).status).toBe(200);
             const settled = (await provider.getJob(jobId, 'former-member'))!.execution as BackgroundJobExecution;
             expect(settled.clientToolCall).toBeUndefined();
+            expect(settled.modelDispatch).toBe('ready');
             expect(settled.body.messages).toContainEqual(expect.objectContaining({ role: 'tool', tool_call_id: 'call' }));
             expect((await postTool(jobId, 'result', { callId: 'call', claimToken: claimed.body.claimToken, result: 'duplicate' })).status).toBe(409);
         } finally {

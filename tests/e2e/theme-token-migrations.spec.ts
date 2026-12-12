@@ -4,6 +4,44 @@ import { expect, test, webkit, type Page, type TestInfo } from '@playwright/test
 type ThemeName = 'blank' | 'retro' | 'cyberpunk';
 const phoneKeyboardTest = test.extend({ hasTouch: true });
 const themes: ThemeName[] = ['blank', 'retro', 'cyberpunk'];
+const chatThemes = [...themes, 'material'] as const;
+
+test('material keeps the composer flat and shows a ring for Tab navigation', async ({ page }) => {
+    await openResponsiveChat(page, 'material', 'light');
+    const composer = page.locator('.m3-chat-dropper');
+    const editor = page.getByRole('textbox', { name: 'Message input' });
+    const attach = page.getByRole('button', { name: 'Add attachments' });
+    await editor.click();
+    await expect(editor).toBeFocused();
+    await expect(editor).toHaveCSS('caret-color', 'rgb(8, 117, 188)');
+    await expect(composer).toHaveCSS('background-color', 'rgb(228, 237, 244)');
+    await expect(composer).toHaveCSS('box-shadow', 'none');
+    await expect(composer).toHaveCSS('outline-style', 'none');
+
+    await attach.focus();
+    await page.keyboard.press('Shift+Tab');
+    await expect(editor).toBeFocused();
+    await expect(composer).toHaveCSS('outline-style', 'solid');
+    await expect(composer).toHaveCSS('box-shadow', 'none');
+    await page.keyboard.type('Draft');
+    await expect(composer).toHaveCSS('outline-style', 'none');
+    await expect(composer).toHaveCSS('box-shadow', 'none');
+});
+
+test('material elevates the secondary action and applies one Send hover layer', async ({ page }) => {
+    await openResponsiveChat(page, 'material', 'light', false);
+    const secondary = page.getByRole('button', { name: 'Use an existing API key' });
+    await expect(secondary).toHaveCSS('background-color', 'rgb(241, 245, 249)');
+    await expect(secondary).toHaveCSS('box-shadow', /0px 1px 3px 1px/);
+    await expect(page.getByRole('button', { name: 'Dismiss welcome' })).toHaveCSS('box-shadow', 'none');
+    await page.getByRole('button', { name: 'Dismiss welcome' }).click();
+    await page.getByRole('textbox', { name: 'Message input' }).fill('Unsent draft');
+    const send = page.getByRole('button', { name: 'Send message' });
+    await send.hover();
+    await expect.poll(() => send.evaluate(element =>
+        getComputedStyle(element, '::after').backgroundColor)).toContain('0.08');
+    await expect(send).toHaveCSS('background-color', 'rgb(8, 117, 188)');
+});
 
 test('light composer styling remains consistent across OS color preferences', async ({ page }) => {
     await openResponsiveChat(page, 'cyberpunk', 'light');
@@ -22,7 +60,7 @@ test('light composer styling remains consistent across OS color preferences', as
     await expect(page.locator('html')).toHaveClass(/\blight\b/);
 });
 
-for (const theme of themes) test(`UI audit: ${theme} phone model selection works through Settings without a toast`, async ({ page }, info) => {
+for (const theme of chatThemes) test(`UI audit: ${theme} phone model selection works through Settings without a toast`, async ({ page }, info) => {
     await page.setViewportSize({ width: 320, height: 640 });
     await page.route(/\/models(?:\?|$)/, route => route.fulfill({ json: { data: [{
         id: 'openai/gpt-4o-mini', canonical_slug: 'openai/gpt-4o-mini', name: 'GPT-4o mini', context_length: 128000,
@@ -55,6 +93,67 @@ for (const theme of themes) test(`UI audit: ${theme} phone model selection works
 
 test.describe('mobile overlay touch targets', () => {
     test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+    test('material keeps the dark composer flat on touch and uses the primary caret', async ({ page }) => {
+        await openResponsiveChat(page, 'material', 'dark');
+        const composer = page.locator('.m3-chat-dropper');
+        const editor = page.getByRole('textbox', { name: 'Message input' });
+        await editor.tap();
+        await expect(editor).toBeFocused();
+        await expect(composer).toHaveCSS('background-color', 'rgb(39, 42, 46)');
+        await expect(composer).toHaveCSS('box-shadow', 'none');
+        await expect(composer).toHaveCSS('outline-style', 'none');
+        await expect.poll(() => editor.locator('p').first().evaluate(p =>
+            getComputedStyle(p, '::after').backgroundColor)).toBe('rgb(156, 203, 255)');
+        await editor.fill('Draft');
+        await expect(editor).toHaveCSS('caret-color', 'rgb(156, 203, 255)');
+    });
+
+    test('material keeps compact shapes inside 48px touch targets', async ({ page }) => {
+        await openResponsiveChat(page, 'material', 'light');
+        const button = (name: string) => page.getByRole('button', { name, exact: true });
+        const checkTarget = async (control: ReturnType<typeof button>) => {
+            await expect.poll(() => control.evaluate(element => {
+                const { x, y, width, height } = element.getBoundingClientRect();
+                return [[-23, 0], [23, 0], [0, -23], [0, 23]].every(([dx, dy]) =>
+                    element.contains(document.elementFromPoint(x + width / 2 + dx!, y + height / 2 + dy!)));
+            })).toBe(true);
+        };
+        for (const control of await page.locator('.workspace-chrome-mobile-row button:visible').all()) {
+            await checkTarget(control);
+        }
+        for (const action of ['Add attachments', 'Settings', 'Send message']) {
+            await checkTarget(button(action));
+        }
+        await expect(page.locator('.chat-empty-action').first()).toHaveCSS('border-radius', '12px');
+        await button('Settings').tap();
+        const sheet = page.getByRole('dialog', { name: 'Chat settings' });
+        await expect(sheet).toHaveCSS('border-radius', '28px 28px 0px 0px');
+        await expect(sheet.locator('.chat-settings-sheet-handle > span')).toHaveCSS('width', '32px');
+        const toggle = sheet.getByRole('switch', { name: 'Use plugins and connectors in this chat' });
+        await checkTarget(toggle);
+        await expect(toggle).toHaveCSS('width', '52px');
+        await expect(toggle).toHaveCSS('height', '32px');
+        const thumb = toggle.locator('[data-slot="thumb"]');
+        await expect(thumb).toHaveCSS('width', '24px');
+        await toggle.hover();
+        await page.mouse.down();
+        try {
+            await expect(thumb).toHaveCSS('width', '28px');
+        } finally {
+            await page.mouse.up();
+        }
+        await expect(thumb).toHaveCSS('width', '16px');
+        await button('Current model').tap();
+        const search = sheet.getByRole('textbox', { name: 'Search models' });
+        await expect(search).toHaveCSS('height', '56px');
+        await expect(search).toHaveCSS('font-size', '16px');
+        const chip = button('All');
+        await checkTarget(chip);
+        await expect(chip).toHaveCSS('border-radius', '8px');
+        await expect(chip).toHaveCSS('color', 'rgb(36, 79, 115)');
+        await expect(chip).toHaveCSS('background-color', 'rgb(225, 239, 249)');
+    });
 
     test('Chat Settings ignores off-page root pointer events but still dismisses normally', async ({ page }) => {
         await openResponsiveChat(page, 'blank', 'dark');
@@ -287,7 +386,7 @@ const chatViewports = [
 
 async function openResponsiveChat(
     page: Page,
-    theme: ThemeName,
+    theme: ThemeName | 'material',
     mode: ColorMode,
     dismissWelcome = true,
     mockCatalog = true,
@@ -320,7 +419,10 @@ async function openResponsiveChat(
     await expect(page.getByRole('textbox', { name: 'Message input' }).first())
         .toBeVisible({ timeout: 30_000 });
     const dismiss = page.getByRole('button', { name: 'Dismiss welcome' });
-    if (dismissWelcome && await dismiss.isVisible()) await dismiss.click();
+    if (dismissWelcome) {
+        await dismiss.waitFor({ state: 'visible', timeout: 2000 }).catch(() => {});
+        if (await dismiss.isVisible()) await dismiss.click();
+    }
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
 }
 
@@ -1254,7 +1356,7 @@ test.describe('chat responsive layout', () => {
         await expect.poll(() => page.locator('#page-container').evaluate(el => el.getBoundingClientRect().height)).toBeCloseTo(844, 0);
     });
 
-    for (const theme of themes) {
+    for (const theme of chatThemes) {
         for (const mode of modes) {
             test(`${theme} ${mode} keeps drafts and split-pane controls usable at every size`, async ({ page }, info) => {
                 await openResponsiveChat(page, theme, mode);

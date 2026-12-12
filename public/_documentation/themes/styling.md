@@ -14,11 +14,62 @@ visual fields as `theme.ts`, but cannot contain imports, functions, or Vue code.
 | `cssSelectors` | Third-party or other DOM that needs scoped rules |
 | Local stylesheet | CSS effects, media/container queries, and complex selectors |
 | `customComponents` | Structural Vue replacement; trusted-code only |
+| `behavior` | Client interaction feedback CSS cannot express; trusted-code only |
 
 Theme fields and token names are listed in
 [Theme reference](/documentation/themes/api-reference). Custom camelCase color
 keys become `--md-kebab-case` variables. Tokens contain full CSS values; use
-`var(--md-primary)`, not `rgb(var(--md-primary))`.
+`var(--md-primary)`, not `rgb(var(--md-primary))`. A palette entry may also
+reference other tokens, for example
+`color-mix(in srgb, var(--md-on-surface) 8%, var(--md-surface))`.
+
+## Cascade layers and `!important`
+
+Tailwind 4 places utilities, including arbitrary ones such as `bg-[…]!`, in
+`@layer utilities`. Theme stylesheets are unlayered. For normal declarations an
+unlayered rule beats a layered one, but for `!important` declarations the order
+reverses: a layered `!important` beats an unlayered `!important`. So a
+stylesheet rule like `.x { border-radius: 0 !important; }` silently loses to a
+core `rounded-full!` utility.
+
+When a stylesheet must beat an `!important` utility, put the override in the
+same layer, after Tailwind:
+
+```css
+@layer utilities {
+  html[data-theme='my-theme'] .x {
+    border-radius: 0 !important;
+  }
+}
+```
+
+Prefer the hooks below, which avoid the fight entirely. Also avoid sharing one
+override object between unrelated identifiers: an `…!` utility in a shared
+recipe applies to every control that spreads it, and no stylesheet rule can
+undo it.
+
+## Core component hooks
+
+Core components expose these hooks so a theme does not need name checks or
+`!important` overrides:
+
+| Hook | Default | Use |
+| --- | --- | --- |
+| `--app-chat-list-mask` | Message-list fade above the composer (enabled on phones by default) | Set on `.chat-message-list` to `var(--or3-composer-fade)` for all widths, or `none` to disable |
+| `--app-welcome-provider-surface` | `--md-surface-variant` | Provider surface in the chat welcome card |
+| `--app-welcome-separator-width` | `--md-border-width-subtle` | Divider width in the chat welcome card |
+| `--sb-welcome-secondary-bg`, `-fg`, `-hover`, `--sb-welcome-radius` | Accent tint over the surface | Secondary buttons in the sidebar welcome card |
+| `--app-radius-pill` | `9999px` | Pill-shaped chips, badges and buttons (`borderRadiusPill`) |
+| `--app-rail-width`, `--app-fab-*`, `--app-nav-*` | Current geometry | Rail, create button and phone navigation bar (`layout`) |
+| `button#sidebar.search-shortcut` | Compact key hint | The `Ctrl K` hint inside the sidebar search field |
+| `button#sidebar.chats-home`, `button#sidebar.chats-new-chat` | Ghost buttons | Home and New chat on the sidebar Chats page |
+| `button#sidebar.documents-home`, `button#sidebar.documents-new-document` | Ghost buttons | Home and New document on the sidebar Documents page |
+| `button#sidebar.projects-new-project` | Ghost button | New project on the sidebar Projects page |
+
+Override classes for plain elements (`useThemeOverrides({ isNuxtUI: false })`,
+such as the phone navigation bar) are merged with tailwind-merge, like Nuxt UI
+recipes: a theme's `rounded-full` replaces the base `rounded-[…]` without a
+`!` suffix.
 
 ## Action menus
 
@@ -133,7 +184,7 @@ the Pixelarticons collection. The Pixel Icon collection is bundled locally, with
 the Retro glyphs included in the client bundle, so its existing controls can
 render without the external Iconify API or a local icon server. The client bundle
 also includes the dynamically selected built-in theme token glyphs, so Retro,
-Cyberpunk, and Blank controls can render when icon services are unavailable.
+Cyberpunk, Blank, and Material controls can render when icon services are unavailable.
 
 ## Generic control recipes
 
@@ -212,7 +263,22 @@ fallbacks because Solar lacks equivalent glyphs.
 
 The host installs `@iconify-json/solar` and registers the subset with Nuxt Icon's
 `customCollections`, including it in both the local server and client bundles so
-it also works in static builds. Solar is by
+it also works in static builds.
+
+Theme icons are discovered by convention, so a theme never edits
+`nuxt.config.ts`. When the Nuxt config is evaluated,
+`shared/config/theme-icon-sources.ts` scans each `app/theme/<name>/` directory:
+
+- `icon-collection.ts` default-exports a custom Iconify collection
+  (`{ prefix, icons, width?, height? }`). It is registered with Nuxt Icon and
+  bundled for the client.
+- `icons.config.ts` default-exports the theme's token map. Its icon names are
+  added to the client bundle; names from custom collections are already
+  bundled.
+
+Both files are imported at config time, outside Nuxt's alias resolution, so use
+relative imports rather than `~/`. A new theme's icons are bundled on the next
+dev-server start; until then the dev icon API serves them. Solar is by
 [480 Design](https://www.figma.com/community/file/1166831539721848736), licensed
 under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); Blank modifies
 the Linear stroke widths. Main rail icons render at 22px in `onSurfaceVariant` inside 40px
@@ -316,7 +382,9 @@ Declare semantic tokens in your definition:
 export an `IconMap` from `icons.config.ts`; keep overrides in one place to avoid
 ambiguous maintenance. Adding a new semantic token requires a host source change.
 The default fullscreen controls use a locally bundled subset of [Material Symbols by Google](https://github.com/google/material-design-icons), licensed under [Apache 2.0](https://github.com/google/material-design-icons/blob/master/LICENSE). The `or3-material` subset is available to both server and static clients without replacing the wider Material Symbols collection.
-The collapsed sidebar Files button and Files tabs use `sidebar.page.files`; the retro theme overrides it with `pixelarticons:files`, Blank uses `blank-solar:documents-linear`, and the default is `i-lucide-files`.
+The collapsed sidebar Files button and Files tabs use `sidebar.page.files`; the retro theme overrides it with `pixelarticons:files`, Blank uses `blank-solar:documents-linear`, and the default is `pixelarticons:files`.
+
+Lucide names (`i-lucide-trash-2`, `lucide:trash-2`) are translated to the active theme's icon wherever they render, including plugin, workspace template and Nuxt UI icons. `app/theme/_shared/lucide-aliases.ts` maps each name to an icon token, so a theme restyles them through its normal token map; `glyph.*` tokens cover shapes without a more specific token. A Lucide name missing from the table renders as Lucide. A theme can override single names with `icon.aliases` in its `app.config.ts`.
 
 Project pin indicators and controls use `ui.pin`. Blank supplies a Solar Linear pin, Retro uses the default pixel pin, and Cyberpunk supplies a Carbon pin.
 

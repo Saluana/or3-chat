@@ -107,6 +107,49 @@ describe('useDocumentsStore - memory leaks', () => {
         expect(documentsDb.updateDocumentInDb).toHaveBeenCalledTimes(1);
     });
 
+    it('leaves another tab’s newer draft untouched on a late failure and oversized edit', async () => {
+        const id = 'late-save-failure';
+        const db = { name: 'shared-recovery' } as import('~/db/client').Or3DB;
+        const base = { id, title: 'Base', content: null, created_at: 1, updated_at: 1, deleted: false };
+        vi.mocked(documentsDb.getDocumentInDb).mockResolvedValue(base);
+        vi.mocked(documentsDb.updateDocumentInDb).mockRejectedValueOnce(new Error('Save failed'));
+        await loadDocument(id, db);
+        const key = `or3:document:v1:${useDocumentState(id, db).scope}:${id}`;
+        setDocumentTitle(id, 'Earlier edit', db);
+        const saving = flush(id, db);
+        const newer = JSON.stringify({ writer: 'another-tab', title: 'Newer edit' });
+        localStorage.setItem(key, newer);
+        await saving;
+        expect(localStorage.getItem(key)).toBe(newer);
+        setDocumentTitle(id, 'x'.repeat(1_000_001), db);
+        expect(localStorage.getItem(key)).toBe(newer);
+        setDocumentTitle(id, 'My current text', db);
+        setDocumentTitle(id, 'x'.repeat(1_000_001), db);
+        expect(localStorage.getItem(key)).toBeNull();
+        const { discardDocumentDraft } = await import('../useDocumentsStore');
+        discardDocumentDraft(id, undefined, db);
+    });
+
+    it('does not republish a partial save over a newer draft from another tab', async () => {
+        const id = 'partial-save';
+        const db = { name: 'shared-recovery' } as import('~/db/client').Or3DB;
+        const base = { id, title: 'Original', content: null, created_at: 1, updated_at: 1, deleted: false };
+        vi.mocked(documentsDb.getDocumentInDb).mockResolvedValue(base);
+        vi.mocked(documentsDb.updateDocumentInDb)
+            .mockResolvedValueOnce({ ...base, title: 'First' })
+            .mockResolvedValueOnce({ ...base, title: 'Second' });
+        await loadDocument(id, db);
+        const key = `or3:document:v1:${useDocumentState(id, db).scope}:${id}`;
+        setDocumentTitle(id, 'First', db);
+        const saving = flush(id, db);
+        setDocumentTitle(id, 'Second', db);
+        const newer = JSON.stringify({ writer: 'another-tab', title: 'Newer edit' });
+        localStorage.setItem(key, newer);
+        await saving;
+        expect(localStorage.getItem(key)).toBe(newer);
+        localStorage.removeItem(key);
+    });
+
     it('does not clear edits staged while a save is in flight', async () => {
         const mockDoc = {
             id: 'doc-generation-race',
@@ -264,4 +307,46 @@ describe('useDocumentsStore - type safety', () => {
         expect(state.status).toBe('error');
         expect(state.lastError).toBeDefined();
     });
+});
+
+it('journals failed saves and pane conflicts across close and reload without rebasing a stale write', async () => {
+    const id = 'journal-reload';
+    const db = { name: 'journal-workspace' } as import('~/db/client').Or3DB;
+    const content = { type: 'doc' as const, content: [{ type: 'paragraph' }] };
+    const base = { id, title: 'Base', content, created_at: 1, updated_at: 1, deleted: false };
+    const conflict = { title: 'Other pane', content, baselineTitle: 'Base', baselineContent: content };
+    const initial = await import('../useDocumentsStore');
+    vi.mocked(documentsDb.getDocumentInDb).mockResolvedValue(base);
+    vi.mocked(documentsDb.updateDocumentInDb).mockRejectedValue(new Error('Full'));
+    const close = initial.retainDocumentEditor(id, db);
+    await initial.loadDocument(id, db);
+    initial.setDocumentTitle(id, ' Unsaved title ', db);
+    initial.setDocumentContent(id, { type: 'doc', content: [] }, db);
+    initial.setDocumentEditorConflict(id, 'old-tab', conflict, db);
+    await close();
+    const unload = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(unload);
+    expect(unload.defaultPrevented).toBe(true);
+
+    vi.resetModules();
+    const reloaded = await import('../useDocumentsStore');
+    const storage = await import('~/db/documents');
+    vi.mocked(storage.getDocumentInDb).mockResolvedValue({ ...base, title: 'Remote' });
+    await reloaded.loadDocument(id, db);
+    const state = reloaded.useDocumentState(id, db);
+    expect(state.status).toBe('error');
+    expect(state.pendingTitle).toBe(' Unsaved title ');
+    expect(state.pendingContent).toEqual({ type: 'doc', content: [] });
+    expect(state.editorConflicts?.get('old-tab')).toEqual(conflict);
+    vi.mocked(storage.updateDocumentInDb).mockResolvedValue({ ...base, title: 'Saved' });
+    await reloaded.flush(id, db);
+    expect(storage.updateDocumentInDb).toHaveBeenLastCalledWith(db, id, expect.anything(), { title: 'Base', content });
+    vi.resetModules();
+    const conflictOnly = await import('../useDocumentsStore');
+    const recovered = conflictOnly.useDocumentState(id, db);
+    expect(recovered.pendingTitle).toBeUndefined();
+    expect(recovered.editorConflicts?.get('old-tab')).toEqual(conflict);
+    conflictOnly.discardDocumentDraft(id, 'old-tab', db);
+    vi.resetModules();
+    expect((await import('../useDocumentsStore')).useDocumentState(id, db).editorConflicts).toBeUndefined();
 });

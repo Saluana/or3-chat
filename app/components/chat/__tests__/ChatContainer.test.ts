@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from 'vitest';
 import { flushPromises, mount as mountComponent } from '@vue/test-utils';
 import * as nuxtImports from '#imports';
 import * as nuxtApp from '#app';
@@ -65,6 +65,11 @@ vi.mock('~/utils/chat/uiMessages', () => ({
     ensureUiMessage: (m: any) => m,
 }));
 
+vi.mock('../ChatMessage.vue', () => ({
+    default: { name: 'ChatMessage', template: '<div />' },
+    prefetchChatMessageMarkdown: vi.fn().mockResolvedValue(undefined),
+}));
+
 const chatInstances: Array<ReturnType<typeof makeChatInstance>> = [];
 
 const makeChatInstance = vi.hoisted(
@@ -93,6 +98,7 @@ const makeChatInstance = vi.hoisted(
             tailAssistant,
             backgroundJobId: ref<string | null>(null),
             backgroundJobMode: ref('none'),
+            prewarmSendPipeline: vi.fn(),
             sendMessage: vi.fn().mockResolvedValue(undefined),
             retryMessage: vi.fn(),
             continueMessage: vi.fn(),
@@ -181,6 +187,32 @@ beforeEach(() => {
 afterEach(() => { vi.mocked(nuxtApp.useNuxtApp).mockRestore(); });
 
 describe('ChatContainer', () => {
+    it.each(['rejected', 'exception'])('suppresses late retry %s notifications after workspace changes', async mode => {
+        const add = vi.fn();
+        const spy = vi.spyOn(nuxtImports, 'useToast').mockReturnValue({ ...nuxtImports.useToast(), add });
+        const previous = getActiveWorkspaceId();
+        const instance = makeChatInstance();
+        const retry = Promise.withResolvers<unknown>();
+        instance.retryMessage.mockReturnValueOnce(retry.promise);
+        try {
+            instance.messages.value = [{ id: 'reply', role: 'assistant', text: 'Answer' }];
+            const wrapper = mountChatInstance(instance);
+            await flushPromises();
+            wrapper.getComponent(LazyChatMessage).vm.$emit('retry', 'reply');
+            await nextTick();
+            expect(instance.retryMessage).toHaveBeenCalled();
+            setActiveWorkspaceDb('late-retry-test');
+            setActiveWorkspaceDb(previous);
+            if (mode === 'exception') retry.reject(new Error('offline'));
+            else retry.resolve({ status: 'rejected' });
+            await flushPromises();
+            expect(add).not.toHaveBeenCalledWith(expect.objectContaining({ title: expect.stringMatching(/^Retry/) }));
+        } finally {
+            spy.mockRestore();
+            setActiveWorkspaceDb(previous);
+        }
+    });
+
     it('accepts synced completion for a reloaded pending turn without a local request', async () => {
         const replace = vi.fn();
         const instance = makeChatInstance({ replaceCanonicalHistory: replace });
@@ -287,6 +319,21 @@ describe('ChatContainer', () => {
         };
     }
 
+    it('warms a blank composer and its renderer only on user intent', async () => {
+        const instance = makeChatInstance();
+        instance.threadId.value = undefined;
+        const load = vi.fn(async () => LazyChatMessage);
+        const wrapper = mountChatInstance(instance, { threadId: undefined }, defineAsyncComponent(load));
+        await nextTick();
+        expect(load).not.toHaveBeenCalled();
+        expect(instance.prewarmSendPipeline).not.toHaveBeenCalled();
+        await wrapper.get('.chat-inner-input-container').trigger('beforeinput');
+        expect(instance.prewarmSendPipeline).toHaveBeenCalledOnce();
+        expect(load).toHaveBeenCalledOnce();
+        expect(instance.sendMessage).not.toHaveBeenCalled();
+        wrapper.unmount();
+    });
+
     it('keeps the loading placeholder until the themed message renderer is ready', async () => {
         const instance = makeChatInstance();
         instance.messages.value = [{ id: 'saved', role: 'user', text: 'Saved message' }];
@@ -330,6 +377,21 @@ describe('ChatContainer', () => {
 
         expect(restoredBeforeMount).toBe(false);
         expect(wrapper.findComponent({ name: 'Or3Scroll' }).exists()).toBe(true);
+    });
+
+    it.each(['absent', 'empty'] as const)('uses legacy images only when attachments are absent (attachments %s)', async mode => {
+        const send = vi.fn().mockResolvedValue({ status: 'complete' });
+        const wrapper = mountChatInstance(makeChatInstance({ send }));
+        await flushPromises();
+        const oldFile = { hash: 'legacy-hash', name: 'old.pdf', status: 'ready', mime: 'application/pdf', kind: 'pdf' };
+        wrapper.findComponent(LazyChatInputDropper).vm.$emit('send', {
+            text: 'Send', images: [oldFile], ...(mode === 'empty' ? { attachments: [] } : {}),
+            largeTexts: [], model: 'model', settings: {}, registerResult: vi.fn(),
+        });
+        expect(send).toHaveBeenCalledWith(expect.objectContaining({
+            files: mode === 'empty' ? [] : [{ type: 'application/pdf', url: 'legacy-hash', name: 'old.pdf' }],
+            file_hashes: mode === 'empty' ? [] : ['legacy-hash'],
+        }));
     });
 
     it('sends the names of both composer selections even when their bytes match', async () => {
@@ -880,6 +942,98 @@ describe('ChatContainer', () => {
     });
 
     describe('streaming rows through the real scroller', () => {
+        beforeEach(() => {
+            // The real virtualizer reads its viewport from the DOM. jsdom's
+            // default zero height would leave only the bottom overscan mounted.
+            const clientHeight = Object.getOwnPropertyDescriptor(Element.prototype, 'clientHeight')!.get!;
+            const viewport = vi.spyOn(Element.prototype, 'clientHeight', 'get').mockImplementation(function (this: Element) {
+                return this.classList.contains('or3-scroll') ? 800 : clientHeight.call(this);
+            });
+            onTestFinished(() => { viewport.mockRestore(); });
+        });
+
+        it('warms the current history during idle slices and waits for scrolling, dialogs, and loading', async () => {
+            const { prefetchChatMessageMarkdown } = await import('../ChatMessage.vue');
+            const prefetch = vi.mocked(prefetchChatMessageMarkdown);
+            prefetch.mockClear();
+            vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'] });
+            let idle: IdleRequestCallback | undefined;
+            const requestIdle = vi.fn((callback: IdleRequestCallback) => { idle = callback; return 1; });
+            const cancelIdle = vi.fn(() => { idle = undefined; });
+            vi.stubGlobal('requestIdleCallback', requestIdle);
+            vi.stubGlobal('cancelIdleCallback', cancelIdle);
+            const dialog = document.createElement('div');
+            dialog.setAttribute('role', 'dialog');
+            onTestFinished(() => {
+                dialog.remove();
+                vi.unstubAllGlobals();
+                vi.useRealTimers();
+            });
+            const runIdle = async (budget: number, didTimeout = false) => {
+                const callback = idle;
+                expect(callback).toBeDefined();
+                idle = undefined;
+                callback?.({ didTimeout, timeRemaining: () => budget });
+                await vi.dynamicImportSettled();
+                await flushPromises();
+            };
+
+            const instance = makeChatInstance();
+            const reply = { id: 'offscreen-reply', role: 'assistant', text: '```js\nlet x = 1\n```' };
+            instance.messages.value = Array.from({ length: 60 }, (_, index) => index === 25
+                ? reply
+                : index >= 52
+                    ? { id: `reply-${index}`, role: 'assistant', text: `Reply ${index}` }
+                    : { id: `user-${index}`, role: 'user', text: 'Question' });
+            useChatMock.mockImplementationOnce(() => instance);
+            const wrapper = mount(ChatContainer, {
+                ...chatMountOptions({}, CORE_APP_COMPONENT_DEFAULTS['chat-message']),
+                attachTo: document.body,
+            });
+            await vi.dynamicImportSettled();
+            await flushPromises();
+            await vi.advanceTimersByTimeAsync(500);
+
+            const scroller = wrapper.findComponent({ name: 'Or3Scroll' });
+            const mountedRows = wrapper.findAll('[data-msg-id]').map(row => row.attributes('data-msg-id'));
+            expect(mountedRows.length).toBeGreaterThan(0);
+            expect(mountedRows).not.toContain(reply.id);
+            expect(requestIdle).toHaveBeenCalledWith(expect.any(Function), { timeout: 1200 });
+            await runIdle(8);
+            expect(prefetch).not.toHaveBeenCalled();
+            await runIdle(12); // Load the renderer before starting a prefetch slice.
+            await runIdle(12);
+            expect(prefetch).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'reply-59' }), expect.any(String));
+            prefetch.mockClear();
+
+            scroller.vm.$emit('scroll', { scrollTop: 4000, scrollHeight: 9600, clientHeight: 800, isAtBottom: false });
+            scroller.vm.$emit('prefetchRange', { startIndex: 25, endIndex: 25 });
+            await runIdle(12);
+            await vi.advanceTimersByTimeAsync(399);
+            expect(idle).toBeUndefined();
+            expect(prefetch).not.toHaveBeenCalled();
+            document.body.append(dialog);
+            await vi.advanceTimersByTimeAsync(1);
+            expect(idle).toBeUndefined();
+            expect(prefetch).not.toHaveBeenCalled();
+
+            dialog.remove();
+            await vi.advanceTimersByTimeAsync(150);
+            instance.loading.value = true;
+            await runIdle(12);
+            expect(idle).toBeUndefined();
+            expect(prefetch).not.toHaveBeenCalled();
+
+            instance.loading.value = false;
+            await nextTick();
+            await runIdle(0, true);
+
+            expect(prefetch).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(reply), expect.stringMatching(/^github-(dark|light)$/));
+            expect(wrapper.findAll('[data-msg-id]').map(row => row.attributes('data-msg-id'))).toEqual(mountedRows);
+            wrapper.unmount();
+            expect(cancelIdle).toHaveBeenCalledExactlyOnceWith(1);
+        });
+
         it('renders repeated text updates through the same array and row', async () => {
             const instance = makeStreamingInstance();
             const wrapper = mountChatInstance(instance, {}, AsyncThemeMessage);

@@ -171,3 +171,13 @@ describe('active workspace cross-tab revisions', () => {
         expect(tabB.current()?.workspaceId).toBe('workspace-b');
     });
 });
+
+it('settles a pending revision when the server switched but session refresh throws', async () => {
+    const { storage } = createSharedStorage();
+    const revisionCoordinator = createActiveWorkspaceRevisionCoordinator({ actorId: 'switch', storage });
+    const session = createSessionContext({ workspaceId: 'old', authorizationRevision: 1 });
+    session.refresh.mockRejectedValueOnce(new Error('offline'));
+    const manager = useWorkspaceManagerSession(session, { revisionCoordinator, delaysMs: [0] });
+    await expect(manager.changeActiveWorkspace('new', async () => {})).rejects.toThrow(/changed on the server.*reload/i);
+    expect(revisionCoordinator.current()?.phase).toBe('rejected');
+});

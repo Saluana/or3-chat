@@ -89,6 +89,7 @@ export function getJobConfig(): BackgroundJobConfig {
         maxConcurrentJobsPerUser:
             bgConfig?.maxConcurrentJobsPerUser ??
             DEFAULT_CONFIG.maxConcurrentJobsPerUser,
+        maxConcurrentJobsPerWorkspace: bgConfig?.maxConcurrentJobsPerWorkspace ?? DEFAULT_CONFIG.maxConcurrentJobsPerWorkspace,
         jobTimeoutMs: bgConfig?.jobTimeoutMs ?? DEFAULT_CONFIG.jobTimeoutMs,
         completedJobRetentionMs:
             bgConfig?.completedJobRetentionMs ?? DEFAULT_CONFIG.completedJobRetentionMs,

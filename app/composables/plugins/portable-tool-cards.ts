@@ -3,7 +3,7 @@ import {
     TOOL_CARD_FRAME_FEATURE
 } from '~~/shared/plugins/isolation/portable-bootstrap';
 import { getPortableClientSource } from './portable-client-runtime';
-import { useToolRegistry } from '~/utils/chat/tool-registry';
+import { useToolRegistryRead } from '~/utils/chat/tool-registry-store';
 import { registerToolCardBinding } from '~/composables/chat/tool-cards';
 export function registerPortableToolCards(pluginId: string): () => void {
     const source = getPortableClientSource(pluginId);
@@ -11,7 +11,7 @@ export function registerPortableToolCards(pluginId: string): () => void {
     const handles: { dispose(): unknown }[] = [];
     try {
         for (const card of source.descriptor.toolCards ?? []) {
-            if (useToolRegistry().ownerOf(card.tool) !== pluginId) continue;
+            if (useToolRegistryRead().ownerOf(card.tool) !== pluginId) continue;
             if (
                 card.embeds &&
                 !source.descriptor.effectiveGrants.includes('chat.tool.card.embed')

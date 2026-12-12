@@ -30,6 +30,7 @@ import {
 } from '../../shared/cloud/wizard/deploy-rollback';
 import { createCleanWizardDeployEnv } from '../../shared/cloud/wizard/runtime-env';
 import { buildRedactedSummary, validateAnswers } from '../../shared/cloud/wizard/validation';
+import { QUALIFIED_PROVIDER_VERSIONS } from '../../shared/cloud/wizard/provider-versions';
 import type { WizardAnswers, WizardStep } from '../../shared/cloud/wizard/types';
 import { writeEnvFileDetailed } from '../../server/admin/config/env-file';
 
@@ -721,12 +722,15 @@ describe('or3 cloud wizard apply', () => {
         const instanceDir = await mkdtemp(resolve(tmpdir(), 'or3-wizard-plugin-'));
         const packageDir = resolve(instanceDir, 'node_modules/or3-provider-fs');
         const pluginDir = resolve(packageDir, 'dist/runtime/server/plugins');
+        // Track the qualified version: an outdated one makes the wizard run a
+        // real registry install instead of keeping the installed package.
+        const version = QUALIFIED_PROVIDER_VERSIONS['or3-provider-fs'];
         await mkdir(pluginDir, { recursive: true });
         await writeFile(resolve(instanceDir, 'package.json'), JSON.stringify({
-            dependencies: { 'or3-provider-fs': '0.0.15' },
+            dependencies: { 'or3-provider-fs': version },
         }));
         await writeFile(resolve(packageDir, 'package.json'), JSON.stringify({
-            name: 'or3-provider-fs', version: '0.0.15',
+            name: 'or3-provider-fs', version,
         }));
         const plugin = await readFile(
             resolve(process.cwd(), 'node_modules/or3-provider-fs/dist/runtime/server/plugins/register.js'),

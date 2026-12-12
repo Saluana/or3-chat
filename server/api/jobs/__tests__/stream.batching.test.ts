@@ -101,6 +101,8 @@ describe('fresh authorization of bounded, ordered SSE batches', () => {
             ],
         });
         vi.setSystemTime(0);
+        // These fake-clock scenarios schedule revocation and live updates relative to the first poll.
+        vi.spyOn(Math, 'random').mockReturnValue(0.5);
         for (const name of [
             'defineEventHandler',
             'getRouterParam',
@@ -172,6 +174,7 @@ describe('fresh authorization of bounded, ordered SSE batches', () => {
             content: string;
             reasoning: string;
         }[] = [];
+        const heartbeats: string[] = [];
         let content = previousContent;
         let reasoning = '';
         let done = false;
@@ -182,9 +185,12 @@ describe('fresh authorization of bounded, ordered SSE batches', () => {
                     done = true;
                     return;
                 }
-                for (const line of new TextDecoder()
-                    .decode(next.value)
-                    .split('\n')) {
+                const frame = new TextDecoder().decode(next.value);
+                if (frame.startsWith('event: heartbeat')) {
+                    heartbeats.push(frame);
+                    continue;
+                }
+                for (const line of frame.split('\n')) {
                     if (!line.startsWith('data: ')) continue;
                     const status = (
                         JSON.parse(line.slice(6)) as { status: Status }
@@ -205,6 +211,7 @@ describe('fresh authorization of bounded, ordered SSE batches', () => {
         return {
             jobId,
             frames,
+            heartbeats,
             send,
             reader,
             consumed,
@@ -220,7 +227,16 @@ describe('fresh authorization of bounded, ordered SSE batches', () => {
         };
     }
 
+    it('emits a named heartbeat on a quiet stream', async () => {
+        const stream = await attach();
+        await vi.advanceTimersByTimeAsync(15_000);
+        expect(stream.heartbeats).toEqual(['event: heartbeat\ndata: {}\n\n']);
+        await stream.reader.cancel();
+    });
+
     it.each([false, true])('sends unchanged tool state according to negotiated delta mode: %s', async stateDeltas => {
+        // Deliver the first reconciliation after the first live delta.
+        vi.spyOn(Math, 'random').mockReturnValue(0.12);
         const stream = await attach(undefined, undefined, '', undefined, stateDeltas);
         const tool_calls: NonNullable<BackgroundJob['tool_calls']> = [{ id: 'tool', name: 'tool', status: 'complete', result: 'x'.repeat(20000) }];
         emitJobDelta(stream.jobId, 'a', { contentLength: 1, chunksReceived: 1, attempt: 0, tool_calls });

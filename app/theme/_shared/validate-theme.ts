@@ -20,8 +20,9 @@ import type {
     ThemeBackgroundLayer,
     ValidationError,
 } from './types';
-import { THEME_COMPONENT_CONTRACT_VERSION } from './types';
+import { THEME_BEHAVIOR_PATH, THEME_COMPONENT_CONTRACT_VERSION, THEME_TYPE_ROLES } from './types';
 import { ThemeChatEmptyStateSchema } from './chat-empty-state';
+import { colorTokenVariable } from './design-token-registry';
 import { WorkspaceProfileV1Schema } from '../../core/workspace-profiles/schema';
 
 /**
@@ -105,13 +106,32 @@ export function validateThemeDefinition(
             if (!palette) continue;
             for (const [key, value] of Object.entries(palette)) {
                 if (code === 'THEME_005' && key === 'dark') continue;
-                if (typeof value === 'string' && !isValidColor(value)) {
+                if (
+                    typeof value === 'string' &&
+                    !isValidColor(value) &&
+                    !isTokenReferencingColor(value)
+                ) {
                     error(
                         code,
                         `${label} "${key}" has invalid format: "${value}"`,
-                        'Use hex format (#rgb, #rrggbb, #rrggbbaa), rgb(), rgba(), hsl(), or hsla()'
+                        'Use a CSS color (hex, rgb(), hsl(), oklch(), ...), a token reference such as var(--md-primary), or color-mix() over colors and token references'
                     );
                 }
+            }
+        }
+
+        const light = colorEntries(config.colors);
+        for (const [mode, palette] of [
+            ['colors', light],
+            ['colors.dark', { ...light, ...colorEntries(config.colors.dark) }],
+        ] as const) {
+            const cycle = findColorReferenceCycle(palette);
+            if (cycle) {
+                error(
+                    'THEME_031',
+                    `${mode} tokens reference each other in a cycle: ${cycle.join(' -> ')}`,
+                    'Make at least one token in the cycle a literal color'
+                );
             }
         }
     }
@@ -166,6 +186,7 @@ export function validateThemeDefinition(
         ['borderRadiusSmall', config.borderRadiusSmall],
         ['borderRadius', config.borderRadius],
         ['borderRadiusLarge', config.borderRadiusLarge],
+        ['borderRadiusPill', config.borderRadiusPill],
     ] as const) {
         if (value !== undefined && !isSafeLength(value)) {
             error('THEME_018', `${field} must be a safe CSS length`);
@@ -333,6 +354,13 @@ export function validateThemeDefinition(
         }
     }
 
+    if (config.behavior !== undefined && !THEME_BEHAVIOR_PATH.test(config.behavior)) {
+        error(
+            'THEME_032',
+            `behavior must be "./behavior.ts" or "./behavior/<name>.ts" (got "${config.behavior}")`
+        );
+    }
+
     return {
         valid: errors.length === 0,
         errors,
@@ -350,20 +378,40 @@ function validateAppearanceTokens(
         ['density.controlHeightLarge', config.density?.controlHeightLarge],
         ['density.spaceControl', config.density?.spaceControl],
         ['density.spaceSection', config.density?.spaceSection],
-        ['focus.ringOffset', config.focus?.ringOffset],
+        ['layout.fabSize', config.layout?.fabSize],
+        ['layout.fabRadius', config.layout?.fabRadius],
+        ['layout.navItemHeight', config.layout?.navItemHeight],
     ] as const) {
         if (value !== undefined && !isSafeLength(value)) {
             error('THEME_025', `${field} must be a safe CSS length`);
         }
     }
 
-    const focusColor = config.focus?.ringColor;
+    const railWidth = config.layout?.railWidth;
     if (
-        focusColor !== undefined &&
-        !isValidColor(focusColor) &&
-        !isSafeCssReference(focusColor)
+        railWidth !== undefined &&
+        (!Number.isInteger(railWidth) || railWidth < 48 || railWidth > 120)
     ) {
-        error('THEME_026', 'focus.ringColor must be a safe CSS color or token reference');
+        error('THEME_025', 'layout.railWidth must be a whole number of pixels from 48 to 120');
+    }
+
+    for (const [mode, focus] of [
+        ['focus', config.focus],
+        ['focus.dark', config.focus?.dark],
+    ] as const) {
+        const offset = focus?.ringOffset;
+        if (offset !== undefined && !isFocusOffset(offset)) {
+            error(
+                'THEME_025',
+                `${mode}.ringOffset must be a length from -4px to 8px (negative values draw the ring inside the control)`
+            );
+        }
+        for (const key of ['ringColor', 'insetColor'] as const) {
+            const color = focus?.[key];
+            if (color !== undefined && !isValidColor(color) && !isSafeCssReference(color)) {
+                error('THEME_026', `${mode}.${key} must be a safe CSS color or token reference`);
+            }
+        }
     }
 
     for (const [field, value] of [
@@ -376,24 +424,142 @@ function validateAppearanceTokens(
         }
     }
 
-    const easing = config.motion?.easingStandard;
-    if (easing !== undefined && !isSafeCssValue(easing)) {
-        error('THEME_028', 'motion.easingStandard must be a safe CSS timing function');
+    for (const key of [
+        'easingStandard',
+        'easingEntrance',
+        'easingExit',
+        'easingEmphasized',
+    ] as const) {
+        const easing = config.motion?.[key];
+        if (easing !== undefined && !isSafeCssValue(easing)) {
+            error('THEME_028', `motion.${key} must be a safe CSS timing function`);
+        }
     }
 
-    for (const [field, value] of [
-        ['elevation.low', config.elevation?.low],
-        ['elevation.medium', config.elevation?.medium],
-        ['elevation.high', config.elevation?.high],
+    for (const [mode, elevation] of [
+        ['elevation', config.elevation],
+        ['elevation.dark', config.elevation?.dark],
     ] as const) {
-        if (value !== undefined && !isSafeCssValue(value)) {
-            error('THEME_029', `${field} must be a safe CSS shadow stack`);
+        for (const level of ['low', 'medium', 'high'] as const) {
+            const value = elevation?.[level];
+            if (value !== undefined && !isSafeCssValue(value)) {
+                error('THEME_029', `${mode}.${level} must be a safe CSS shadow stack`);
+            }
+        }
+    }
+
+    for (const [role, style] of Object.entries(config.typography ?? {})) {
+        if (!(THEME_TYPE_ROLES as readonly string[]).includes(role)) {
+            error('THEME_030', `typography.${role} is not a known type role (${THEME_TYPE_ROLES.join(', ')})`);
+            continue;
+        }
+        if (!style) continue;
+        for (const key of ['fontSize', 'letterSpacing'] as const) {
+            const value = style[key];
+            if (value !== undefined && !isSafeLength(value, { allowNegative: key === 'letterSpacing' })) {
+                error('THEME_030', `typography.${role}.${key} must be a safe CSS length`);
+            }
+        }
+        if (style.lineHeight !== undefined && !/^(?:\d*\.?\d+(?:px|rem|em|%)?|normal)$/.test(style.lineHeight.trim())) {
+            error('THEME_030', `typography.${role}.lineHeight must be a number, length or "normal"`);
+        }
+        if (style.fontWeight !== undefined && !/^(?:[1-9]00|normal|bold)$/.test(String(style.fontWeight).trim())) {
+            error('THEME_030', `typography.${role}.fontWeight must be 100-900, normal or bold`);
+        }
+        if (style.fontFamily !== undefined && !isSafeCssValue(style.fontFamily)) {
+            error('THEME_030', `typography.${role}.fontFamily must be a safe font stack`);
         }
     }
 }
 
-function isSafeLength(value: string): boolean {
-    return /^(?:0|\d*\.?\d+(?:px|rem|em|%))$/.test(value.trim());
+/**
+ * A palette value derived from other tokens: `var(--token[, fallback])` or
+ * `color-mix(in <space>, <color> [p%], <color> [p%])`, where each color is a
+ * literal or a token reference. Resolved by the browser, so user edits to the
+ * referenced tokens flow through.
+ */
+function isTokenReferencingColor(value: string): boolean {
+    const trimmed = value.trim();
+    if (!isSafeCssValue(trimmed)) return false;
+    if (isSafeCssReference(trimmed)) return true;
+    const mix = /^color-mix\(\s*in\s+[a-z-]+(?:\s+(?:shorter|longer|increasing|decreasing)\s+hue)?\s*,(.*)\)$/is.exec(trimmed);
+    if (!mix) return false;
+    const args = splitTopLevel(mix[1] ?? '', ',');
+    if (args.length !== 2) return false;
+    return args.every((arg) => {
+        const color = arg.trim().replace(/\s+\d*\.?\d+%$/, '').replace(/^\d*\.?\d+%\s+/, '').trim();
+        return isValidColor(color) || isTokenReferencingColor(color);
+    });
+}
+
+function splitTopLevel(value: string, separator: string): string[] {
+    const parts: string[] = [];
+    let depth = 0;
+    let current = '';
+    for (const char of value) {
+        if (char === '(') depth += 1;
+        if (char === ')') depth -= 1;
+        if (char === separator && depth === 0) {
+            parts.push(current);
+            current = '';
+        } else {
+            current += char;
+        }
+    }
+    parts.push(current);
+    return parts;
+}
+
+function colorEntries(palette: object | undefined): Record<string, string> {
+    const entries: Record<string, string> = {};
+    for (const [key, value] of Object.entries(palette ?? {})) {
+        if (key !== 'dark' && typeof value === 'string') entries[key] = value;
+    }
+    return entries;
+}
+
+/** Returns a cycle of CSS variables if palette tokens reference each other circularly. */
+function findColorReferenceCycle(palette: Record<string, string>): string[] | null {
+    const graph = new Map<string, string[]>();
+    for (const [key, value] of Object.entries(palette)) {
+        graph.set(
+            colorTokenVariable(key),
+            [...value.matchAll(/var\(\s*(--[a-z0-9-]+)/gi)].map((match) => match[1]!)
+        );
+    }
+    const state = new Map<string, 'visiting' | 'done'>();
+    const stack: string[] = [];
+    const visit = (node: string): string[] | null => {
+        if (state.get(node) === 'done' || !graph.has(node)) return null;
+        if (state.get(node) === 'visiting') return [...stack.slice(stack.indexOf(node)), node];
+        state.set(node, 'visiting');
+        stack.push(node);
+        for (const next of graph.get(node) ?? []) {
+            const cycle = visit(next);
+            if (cycle) return cycle;
+        }
+        stack.pop();
+        state.set(node, 'done');
+        return null;
+    };
+    for (const node of graph.keys()) {
+        const cycle = visit(node);
+        if (cycle) return cycle;
+    }
+    return null;
+}
+
+/** Focus offsets may be negative (inside the control), within a small range. */
+function isFocusOffset(value: string): boolean {
+    const match = /^(-?)(\d*\.?\d+)px$/.exec(value.trim());
+    if (!match) return isSafeLength(value);
+    const px = Number(match[2]) * (match[1] ? -1 : 1);
+    return px >= -4 && px <= 8;
+}
+
+function isSafeLength(value: string, options: { allowNegative?: boolean } = {}): boolean {
+    const sign = options.allowNegative ? '-?' : '';
+    return new RegExp(`^(?:0|${sign}\\d*\\.?\\d+(?:px|rem|em|%))$`).test(value.trim());
 }
 
 function isSafeCssReference(value: string): boolean {
@@ -437,8 +603,11 @@ function isValidColor(color: string): boolean {
         CSS?: { supports?: (property: string, value: string) => boolean };
     }).CSS;
 
+    // CSS.supports() accepts any value containing var(), so token references
+    // are checked structurally by isTokenReferencingColor() instead.
     if (
         typeof css?.supports === 'function' &&
+        !/\bvar\(/i.test(trimmed) &&
         css.supports('color', trimmed)
     ) {
         return true;

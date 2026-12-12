@@ -162,7 +162,11 @@ export async function estimateChatRequest(input: {
         }
     }
     if (input.tools?.length) total += await input.countText(JSON.stringify(input.tools));
-    if (input.configuration) total += await input.countText(JSON.stringify(input.configuration));
+    if (input.configuration) {
+        // Output allowance never changes the input, including measured-prefix estimates.
+        const { max_tokens: _reply, ...configuration } = input.configuration;
+        total += await input.countText(JSON.stringify(configuration));
+    }
     return { input_tokens: total, basis: 'estimated', media_cost: media };
 }
 
@@ -208,24 +212,24 @@ export async function admitProviderRequest<T extends {
     max_tokens?: number;
 }>(body: T, policy: ContextRequestPolicy, countText: (text: string) => Promise<number>, signal?: AbortSignal,
     estimateRequest?: (body: T) => Promise<ContextEstimate>): Promise<T> {
-    for (;;) {
-        const { messages, tools, ...configuration } = body;
-        const estimate = estimateRequest ? await estimateRequest(body)
-            : await estimateChatRequest({ messages, tools, configuration, countText });
-        if (signal?.aborted) throw new DOMException('Chat preparation canceled.', 'AbortError');
-        if (body.max_tokens !== undefined && (!Number.isSafeInteger(body.max_tokens) || body.max_tokens <= 0)) {
-            const invalid = admitChatContext({ ...policy, inputTokens: estimate.input_tokens, estimate,
-                requestedCompletionTokens: body.max_tokens });
-            if (!invalid.ok) throw new ChatContextAdmissionError(invalid);
-        }
-        const requested = policy.requestedCompletionTokens ?? undefined;
-        const admission = admitChatContext({ ...policy, inputTokens: estimate.input_tokens, estimate,
-            requestedCompletionTokens: requested });
-        if (!admission.ok) throw new ChatContextAdmissionError(admission);
-        const replyMaximum = requested ?? admission.budget.available_completion_tokens;
-        if (body.max_tokens !== undefined && body.max_tokens <= replyMaximum) return body;
-        body.max_tokens = replyMaximum;
+    // Reply allowance is output-only. Both estimators count the same input before and after capping it.
+    const { messages, tools, ...configuration } = body;
+    const estimate = estimateRequest ? await estimateRequest(body)
+        : await estimateChatRequest({ messages, tools, configuration, countText });
+    if (signal?.aborted) throw new DOMException('Chat preparation canceled.', 'AbortError');
+    if (body.max_tokens !== undefined && (!Number.isSafeInteger(body.max_tokens) || body.max_tokens <= 0)) {
+        const invalid = admitChatContext({ ...policy, inputTokens: estimate.input_tokens, estimate,
+            requestedCompletionTokens: body.max_tokens });
+        if (!invalid.ok) throw new ChatContextAdmissionError(invalid);
     }
+    const requested = policy.requestedCompletionTokens ?? undefined;
+    const admission = admitChatContext({ ...policy, inputTokens: estimate.input_tokens, estimate,
+        requestedCompletionTokens: requested });
+    if (!admission.ok) throw new ChatContextAdmissionError(admission);
+    const replyMaximum = requested ?? admission.budget.available_completion_tokens;
+    if (body.max_tokens !== undefined && body.max_tokens <= replyMaximum) return body;
+    body.max_tokens = replyMaximum;
+    return body;
 }
 
 /** Read-only inspection contract; browser execution owns confirmation. */

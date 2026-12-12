@@ -233,9 +233,9 @@ receipts and cannot replay the accepted tool. OR3 internal fields never enter
 OpenRouter parameters or request-usage fingerprints. Legacy admissions without
 the native envelope retain their existing compatibility boundary.
 
-Admission is one provider transaction: an existing job with the same
-user/admission id is returned, otherwise both the global and per-user concurrency
-limits are checked before the row is inserted. Concurrent requests therefore
+Admission uses one provider transaction. An existing job with the same scoped
+admission ID is returned. For a new job the provider checks global, per-user and
+per-workspace limits before inserting the row. Concurrent requests therefore
 cannot oversubscribe the configured caps or launch the same paid generation twice.
 Transport retries reuse the admission id even after a terminal result; an
 explicit user retry creates a fresh id.
@@ -250,16 +250,14 @@ with `background_history_unsupported` before model execution.
 
 ### Persistence and idle maintenance costs
 
-Live SSE deltas still reach attached viewers immediately. Durable content and
-reasoning checkpoints coalesce tiny chunks until 16,384 buffered characters or
-the existing 500 ms checkpoint interval; tool state transitions and terminal results
-force their required writes. This removes the extra write every 50
-small chunks without extending the time checkpoint interval.
+Text and reasoning accumulate until 16,384 buffered characters or the 500 ms
+checkpoint interval. The server publishes those deltas once the provider confirms
+the write. Tool transitions and terminal results flush outstanding output.
 
 Convex progress mutations atomically check abort/lease state and avoid a second
 full job read after each checkpoint. Viewers reconcile a small owner-scoped
 control record (status, attempt, lease identity and monotonic progress revision).
-Same-process producers deliver live deltas immediately. Remote viewers keep the
+Same-process producers broadcast each committed checkpoint. Remote viewers keep the
 existing polling cadence but fetch growing response bodies only when their
 revision changes; a revision is captured before reading the snapshot so
 concurrent progress cannot be hidden. Terminal and changed output still use the
@@ -267,11 +265,13 @@ full snapshot recovery path. Deploy the updated `background_job_controls` schema
 `backgroundJobs:getControl` together; legacy jobs use the existing full-row
 fallback.
 
-Recovery scans back off from 5 to 60 seconds while idle. Useful work resets the
-interval; successful cleanup runs at most once per minute per process. Newly admitted jobs
-still start immediately through their admission path. This changes idle recovery
-cost, not token delivery; an abandoned job on another process can take up to the
-recovery interval to be discovered. Shutdown cancels scheduled work.
+Each healthy server checks for expired worker leases every five seconds, about
+12 empty claim queries per minute when idle. A worker closes its upstream request
+if its last confirmed lease expires before its renewal is acknowledged.
+History and delegation maintenance
+back off to 60 seconds while idle. Cleanup runs at most once per minute per
+process. Newly admitted jobs start through their admission path. Shutdown
+cancels the timers.
 Recovery phases run independently: a transient cleanup, history-delivery, or
 delegation error does not prevent other phases from making progress. A failed
 delegation attempt is retried; any lease it still holds expires normally, and the
@@ -285,8 +285,9 @@ captures the originating workspace when admission begins. Current write membersh
 in that workspace is required. The server binds the provider's idempotency key to
 the authenticated user, workspace, and opaque admission ID, so cancellation and
 duplicate admission cannot collide across users or workspaces. Providers implement
-the durable `cancelAdmission` contract: a committed streaming job is aborted
-immediately; otherwise a cancellation marker is recorded in the job store
+the durable `cancelAdmission` contract. A leased chat records cancellation intent
+for the worker to settle. If admission has yet to commit, the provider records
+a cancellation marker in the job store
 (memory, SQLite `background_admission_cancels`, Convex
 `background_admission_cancels`) and `createJob` observes the same record inside
 its admission transaction, rejecting creation with `AdmissionCancelledError`.
@@ -309,6 +310,22 @@ another paid generation. If recovery cannot establish the result (including a
 malformed successful start response), an explicit uncertain-admission error retains
 the original admission ID. Send and Continue leave canonical rows pending and
 warn against resubmission instead of turning uncertainty into a failed generation.
+
+After reload the browser retries the admission lookup a limited number of
+times and can try again when connectivity returns. A connection or sign-in
+failure leaves the result pending. Reconnecting uses the original admission
+and does not submit another generation.
+
+The event stream sends named `heartbeat` events during quiet periods. If the
+browser receives neither job data nor a heartbeat for 45 seconds, it closes
+that connection and falls back to status checks and reconnection. This
+timeout does not cancel the server job.
+
+A matching finalization receipt still acknowledges the original request after its
+thread is deleted. A workspace member with read access can look up their own
+receipt. Deploy the matching SQLite or Convex sync adapter with the host. If an
+older adapter reports a replay without identifying whether it already finalized,
+the job stays pending until the upgraded adapter can resolve it.
 
 Cancellation responses distinguish `aborted`, `cancel_requested`,
 `already_terminal`, `abort_rejected`, and `abort_error` (known-job abort also
@@ -377,7 +394,8 @@ so a completed generation whose canonical write is still pending is never lost
 to retention. The recovery scan delivers both pending phases without rerunning
 model work. Admission and finalization each use a
 `(workspace, generation, stage)` receipt, so a process crash can replay either
-transaction safely. Finalization commits only while the assistant row still has
+transaction safely. After job cleanup, a matching settled admission returns
+`status: "settled"` and the client uses canonical history. Finalization commits only while the assistant row still has
 the admitted generation and clock; deletion, editing, or a newer generation
 records `superseded` instead of overwriting newer history.
 
@@ -390,11 +408,13 @@ server claims unowned or expired jobs and resumes them. Provider writes carry th
 lease owner, so a stalled process cannot append or complete after another process
 has taken over.
 
-OpenRouter streams cannot resume from a byte offset. A recovered model iteration
-therefore restarts from its last durable checkpoint. Partial text after that
-checkpoint is reset before the retry, and clients reconcile from the shorter
-durable offset. Tool results are checkpointed into the next request before another
-model call begins. If a process dies while a tool may be executing, the job fails
+OR3 records each model dispatch before opening the upstream connection and publishes
+text and reasoning after their checkpoint is saved. If a worker dies after recording a
+dispatch, recovery keeps the saved answer and marks the generation interrupted. Use
+**Continue** on that answer to request more text. A job that was still waiting for its
+first dispatch can start on the surviving server. Tool results are checkpointed before
+the next model call. A model that sends only keepalives times out on the upstream
+idle deadline. Growing tool arguments and reasoning count as model progress. If a process dies while a tool may be executing, the job fails
 with an explicit retry message instead of risking a repeated side effect.
 
 The credential envelope uses the dedicated runtime-only
@@ -526,7 +546,12 @@ Client tracking is handled by `app/utils/chat/useAi-internal/backgroundJobs.ts`:
 After the first status snapshot, the browser sends the text and reasoning offsets it has already received. The status endpoint returns the new portions. A new generation attempt restores the full snapshot.
 
 Each job has one process-local tracker and one adaptive reconciliation transport,
-regardless of viewer count. Healthy SSE delivery suppresses hot polling. Polling
+regardless of viewer count. An attach sends its authorized snapshot immediately.
+Servers spread the first follow-up read across the polling interval. A disconnected
+viewer releases its role as the polling source. Reads time out after five seconds,
+and a driver call that ignores cancellation still counts toward the two outstanding
+reads allowed for that job. Optional child status reads wait up to one second and
+leave room for a viewer to recover. Healthy SSE delivery suppresses hot polling. Polling
 uses typed retryable transport/rate-limit/server errors with bounded jitter,
 limited not-found reconciliation, and one bounded auth refresh. A transient poll
 or Dexie failure does not fabricate model completion, cancel a valid server job,
@@ -598,7 +623,7 @@ the next model request, so reload cannot repeat an already completed side effect
   before asynchronous work, including when the admitted operation later fails.
 - Workflow endpoints enforce `can('workspace.write')`.
 - Background provider enforces concurrency/timeouts/retention.
-- Durable providers enforce atomic idempotent admission, per-user/global caps,
+- Durable providers enforce atomic idempotent admission, global, per-user and per-workspace caps,
   renewable worker leases, and fenced progress/terminal writes.
 - With the Convex provider, every job persistence function is an internal
   Convex function reached by an admin-authenticated SSR adapter. Direct Convex
@@ -677,12 +702,15 @@ private execution checkpoint. The worker saves its buffered text, reasoning and
 tool state as one aborted terminal snapshot before canonical finalization. If it
 dies, recovery claims the expired lease and settles the last durable checkpoint
 without dispatching another model request. Unclaimed, parked and workflow jobs
-can stop immediately. A cancellation acknowledgement confirms the intent;
-terminal viewer events wait for the saved snapshot.
+can stop immediately. An active chat can return HTTP 202 with `cancel_requested`.
+Its owning server signals the reader locally or checks remote Stop intent once a
+second. The viewer shows “Stopping” until the worker saves the terminal snapshot.
 
 Settling a browser tool result saves its outcome before trying to resume. Worker
-claims enforce the configured global and per-user limits atomically, including
-resumed jobs. A full worker pool leaves the settled job ready for recovery to
+claims enforce the configured global, per-user, and per-workspace limits atomically,
+including resumed jobs. `OR3_BACKGROUND_MAX_JOBS_PER_WORKSPACE` defaults to 10.
+A full pool returns HTTP 429 with `background_capacity_exceeded`. The browser
+shows the rejection after one definitive start response. A full worker pool leaves the settled job ready for recovery to
 claim later; it never asks the browser to repeat the effect.
 
 Trusted plugins can observe a tracked job after its terminal state has been persisted. See [workspace lifecycle hooks](/documentation/hooks/reference#workspace-lifecycle-hooks).

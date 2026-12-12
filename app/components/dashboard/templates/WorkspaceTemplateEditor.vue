@@ -25,7 +25,7 @@ import {
     templateSwatchesKey, unavailableTemplateSelections, useWorkspaceTemplateInventory,
 } from './template-inventory';
 import type { ThemePlugin } from '~/theme/_shared/types';
-import blankTheme from '~/theme/blank/theme';
+import { NEUTRAL_SURFACES } from '~/theme/_shared/neutral-theme';
 import TemplateShareDialog from './TemplateShareDialog.vue';
 import WorkspaceModelPicker from '../workspace/WorkspaceModelPicker.vue';
 import type { WorkspaceModelChoices } from '~~/shared/ai/workspace-models';
@@ -530,7 +530,7 @@ const thumb = ref<HTMLElement>();
 const { width: thumbWidth } = useElementSize(thumb);
 const previewSurface = computed(() => {
     const { pageColor, theme } = previewPage.value;
-    return pageColor ?? (theme === 'light' ? blankTheme.colors.surface : theme === 'dark' ? blankTheme.colors.dark?.surface : undefined);
+    return pageColor ?? (theme === 'light' ? NEUTRAL_SURFACES.light : theme === 'dark' ? NEUTRAL_SURFACES.dark : undefined);
 });
 const [DefineLink, LinkField] = createReusableTemplate();
 const [DefineIssues, PublishIssues] = createReusableTemplate<{ where: 'page' | 'editor' }>();
@@ -1555,16 +1555,6 @@ button.template-notice:focus-visible,
     background: var(--ui-bg-muted);
     color: var(--ui-text-dimmed);
     opacity: 1;
-}
-
-html[data-theme="blank"] .template-publish-ready {
-    box-shadow: inset 0 1px 0 rgb(255 255 255 / 14%);
-    background: color-mix(in srgb, var(--blank-brand-accent) 75%, black);
-    color: white;
-}
-
-html[data-theme="blank"] .template-publish-ready:enabled:hover {
-    background: color-mix(in srgb, var(--blank-brand-accent) 65%, black);
 }
 
 .template-preview-stage {

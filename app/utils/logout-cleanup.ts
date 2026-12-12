@@ -114,7 +114,7 @@ export async function logoutCleanup(
     const pending = nuxtApp && !options ? pendingConfirmedLogouts.get(nuxtApp) : undefined;
     if (pending) return pending;
     options ??= {};
-    const config = nuxtApp?.$config?.public ?? useRuntimeConfig().public;
+    const config = (nuxtApp?.$config ?? useRuntimeConfig()).public;
     const defaultLogoutPolicy = config.ssrAuthEnabled && config.clearWorkspaceOnLogout === true ? 'clear' : 'keep';
     if (!options.preservePluginSecrets) clearDevicePluginSecrets();
     // Clear memory and invalidate pending reads before the first await. Start

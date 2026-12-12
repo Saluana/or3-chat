@@ -122,6 +122,7 @@ The raw query above includes soft-deleted rows; use entity query helpers or appl
 
 -   Prefer the higher-level modules (`threads.ts`, `messages.ts`, etc.) for business logic and hook coverage.
 -   Use `getDb()` instead of importing `db` directly; the bare `db` reference goes stale when the active workspace changes.
+-   Read `useWorkspaceManager().activeWorkspaceId` without installing a watcher. The workspace bootstrap plugin calls `bindWorkspaceDb()` once. When SSR auth is disabled, direct sync owns that binding after provider registration. Both owners stop their watcher on teardown.
 -   Only change the schema via `this.version(<next>).stores({...})` and bump the version number; ensure you migrate existing data when necessary.
 
 ---

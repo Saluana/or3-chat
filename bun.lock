@@ -54,6 +54,7 @@
         "spark-md5": "^3.0.2",
         "streamdown-vue": "2.0.0",
         "streamsaver": "^2.0.6",
+        "tailwind-merge": "^3.7.0",
         "tiptap-markdown": "^0.9.0",
         "vue": "3.5.46",
         "vue-router": "^5.5.1",
@@ -62,6 +63,7 @@
       "devDependencies": {
         "@iconify-json/carbon": "^1.2.30",
         "@iconify-json/heroicons": "^1.2.3",
+        "@iconify-json/hugeicons": "^1.2.36",
         "@iconify-json/lucide": "^1.2.157",
         "@iconify-json/material-symbols": "^1.2.101",
         "@iconify-json/pixel": "^1.2.2",
@@ -494,6 +496,8 @@
     "@iconify-json/carbon": ["@iconify-json/carbon@1.2.30", "", { "dependencies": { "@iconify/types": "*" } }, "sha512-54GoLfi17qzhbdwOAbYvzpRBz2QNYAekghLyEHv1GpQN/Jmd3c/la8T71109n8lfmyWknPcLi/+OTAIT1VL0IA=="],
 
     "@iconify-json/heroicons": ["@iconify-json/heroicons@1.2.3", "", { "dependencies": { "@iconify/types": "*" } }, "sha512-n+vmCEgTesRsOpp5AB5ILB6srsgsYK+bieoQBNlafvoEhjVXLq8nIGN4B0v/s4DUfa0dOrjwE/cKJgIKdJXOEg=="],
+
+    "@iconify-json/hugeicons": ["@iconify-json/hugeicons@1.2.36", "", { "dependencies": { "@iconify/types": "*" } }, "sha512-AN5LVEmU7X/ynnA+HItRZq+YtFLtbjeFezRI3cPwpAuHerzi5WhwaH7ChoXakJqVLL/CvorDWl9rUFJBSG4nEA=="],
 
     "@iconify-json/lucide": ["@iconify-json/lucide@1.2.157", "", { "dependencies": { "@iconify/types": "*" } }, "sha512-hFOoLrhzbDkDfWdLhrEWHTyUXUkBxV5jrY00XgtI6zDKrwh5jANu0BLXb6xfCS/FeQ6A/9XDvEk4aJovNbOslg=="],
 

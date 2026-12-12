@@ -118,6 +118,10 @@ export function createTrustedPluginServerServices(requestEvent: H3Event, grants:
                         // Workflows have no pending canonical chat write. A settled
                         // phase fences chat recovery while allowing terminal retention.
                         historyPhase: 'committed',
+                    }).catch((error: unknown) => {
+                        if (error instanceof Error && error.name === 'BackgroundCapacityError')
+                            throw createError({ statusCode: 429, statusMessage: error.message, data: { code: 'background_capacity_exceeded' } });
+                        throw error;
                     });
                     authorized.add(id);
                     return id;

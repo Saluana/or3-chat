@@ -33,7 +33,9 @@ async function fingerprint(value: unknown): Promise<string> {
     return (Dexie.currentTransaction as typeof Dexie.currentTransaction | undefined) ? Dexie.waitFor(pending) : pending;
 }
 export function recoveryProjectFingerprint(context: import('~/utils/projects/types').ProjectContextSnapshot): Promise<string> {
-    return fingerprint(context);
+    // Checkpoints hash the captured evidence and replay their saved wire order.
+    const { promptPrefixIndexes: _promptPrefixIndexes, ...capturedContext } = context;
+    return fingerprint(capturedContext);
 }
 export function recoveryInputFingerprint(content: string, params: SendMessageParams): Promise<string> {
     return fingerprint({ content, files: params.files ?? [], hashes: params.file_hashes ?? [],
@@ -74,6 +76,11 @@ export function recoveryUserEditId(user: { data?: unknown }): string | undefined
     return typeof value === 'string' ? value : undefined;
 }
 
+export async function prepareRecoveryInput(input: NativeRecoveryCheckpoint['input']) {
+    const savedInput = structuredClone(input);
+    return { savedInput, inputFingerprint: await recoveryInputFingerprint(savedInput.content, savedInput) };
+}
+
 /** Capture the existing checkpoint before a native request can reach a provider. */
 export async function saveNativeRecoveryCheckpoint(input: {
     db: Or3DB;
@@ -81,7 +88,7 @@ export async function saveNativeRecoveryCheckpoint(input: {
     threadId: string;
     user: { id: string; data?: unknown };
     assistantMessageId: string;
-    savedInput: NativeSendMessageParams & { content: string };
+    preparedInput: Awaited<ReturnType<typeof prepareRecoveryInput>>;
     messages: NativeRecoveryCheckpoint['messages'];
     tools: ToolDefinition[];
     delegationDefaults?: DelegationDefaults;
@@ -92,22 +99,25 @@ export async function saveNativeRecoveryCheckpoint(input: {
     cancelled: () => boolean;
 }): Promise<NativeRecoveryCheckpoint> {
     const editId = recoveryUserEditId(input.user);
+    const { savedInput, inputFingerprint } = input.preparedInput;
+    const sourceFingerprint = await recoverySourceFingerprint(input.db, input.threadId, input.assistantMessageId,
+        input.masterPrompt(), input.taskPrompt());
     const checkpoint: NativeRecoveryCheckpoint = {
         version: 1, request_id: input.requestId, thread_id: input.threadId,
         user_message_id: input.user.id, assistant_message_id: input.assistantMessageId,
         ...(editId ? { user_edit_id: editId } : {}),
-        input: structuredClone(input.savedInput),
-        input_fingerprint: await recoveryInputFingerprint(input.savedInput.content, input.savedInput),
-        source_fingerprint: await recoverySourceFingerprint(input.db, input.threadId, input.assistantMessageId,
-            input.masterPrompt(), input.taskPrompt()),
+        input: savedInput,
+        input_fingerprint: inputFingerprint,
+        source_fingerprint: sourceFingerprint,
         messages: structuredClone(input.messages), tools: structuredClone(input.tools),
         ...(input.delegationDefaults ? { delegation_defaults: structuredClone(input.delegationDefaults) } : {}),
         ...(input.projectContext() ? { project_fingerprint: await recoveryProjectFingerprint(input.projectContext()!),
             project_query: input.projectQuery } : {}),
     };
     await input.db.transaction('rw', input.db.threads, input.db.messages, input.db.chat_request_recoveries, async () => {
-        const thread = await input.db.threads.get(input.threadId);
-        const assistant = await input.db.messages.get(input.assistantMessageId);
+        const [thread, assistant] = await Promise.all([
+            input.db.threads.get(input.threadId), input.db.messages.get(input.assistantMessageId),
+        ]);
         if (!thread || thread.deleted || !assistant || assistant.deleted || !assistant.pending
             || (assistant.data as Record<string, unknown> | null)?.generation_lease_id !== input.requestId
             || input.cancelled()) throw new Error('The saved attempt changed before native recovery could be recorded.');

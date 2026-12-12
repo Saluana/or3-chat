@@ -7,6 +7,7 @@
                 size="sm"
                 :icon="iconBack"
                 class="whitespace-nowrap hover:bg-[var(--md-surface-hover)] theme-btn"
+                v-bind="homeButtonOverrides"
                 @click="goBack"
             >
                 Home
@@ -18,6 +19,7 @@
                     size="sm"
                     :icon="iconNewChat"
                     class="bg-[color:var(--md-primary)]/5 text-[color:var(--md-primary)] hover:bg-[color:var(--md-primary)]/10 theme-btn"
+                    v-bind="newChatButtonOverrides"
                     @click="emit('new-chat')"
                 >
                     New chat
@@ -31,7 +33,7 @@
             type="thread"
             empty-message="No chats yet"
             empty-description="Kick things off by starting a new chat."
-            empty-icon="lucide:message-square"
+            :empty-icon="iconEmpty"
             cta-label="Start a new chat"
             @select="onSelect"
             @rename="onRename"
@@ -45,6 +47,7 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { useIcon } from '~/composables/useIcon';
+import { useThemeOverrides } from '~/composables/useThemeResolver';
 import { useActiveSidebarPage } from '~/composables/sidebar/useActiveSidebarPage';
 import type { UnifiedSidebarItem } from '~/types/sidebar';
 import SidebarTimeGroupedList from './SidebarTimeGroupedList.vue';
@@ -68,6 +71,10 @@ const emit = defineEmits<{
 
 const iconBack = useIcon('ui.chevron.left');
 const iconNewChat = useIcon('sidebar.new_chat');
+const iconEmpty = useIcon('sidebar.category.chats');
+// Themes restyle these through button#sidebar.chats-home / button#sidebar.chats-new-chat.
+const homeButtonOverrides = useThemeOverrides({ component: 'button', context: 'sidebar', identifier: 'sidebar.chats-home', isNuxtUI: true });
+const newChatButtonOverrides = useThemeOverrides({ component: 'button', context: 'sidebar', identifier: 'sidebar.chats-new-chat', isNuxtUI: true });
 const { setActivePage } = useActiveSidebarPage();
 
 function goBack() {

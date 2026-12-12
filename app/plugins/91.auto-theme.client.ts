@@ -37,7 +37,7 @@
  */
 
 import type { VNode, ComponentInternalInstance, ObjectDirective } from 'vue';
-import { watch, type WatchStopHandle } from 'vue';
+import { watch } from 'vue';
 import type { ResolveParams } from '~/theme/_shared/runtime-resolver';
 import type { ThemePlugin } from './90.theme.client';
 import { findThemeTarget } from '~/theme/_shared/theme-target-registry';
@@ -342,8 +342,60 @@ export default defineNuxtPlugin((nuxtApp) => {
         );
         return;
     }
-    const stops = new WeakMap<HTMLElement, WatchStopHandle>();
-    const latest = new WeakMap<HTMLElement, { binding: any; vnode: VNode }>();
+    const mountedElements = new Set<HTMLElement>();
+    const latest = new WeakMap<
+        HTMLElement,
+        {
+            binding: any;
+            vnode: VNode;
+            valueKey: string;
+            themeKey: string;
+            context?: string;
+            props?: Record<string, unknown>;
+            identifier?: string;
+        }
+    >();
+    const cachedContext = new WeakMap<HTMLElement, string>();
+
+    const serializeBindingValue = (value: unknown): string => {
+        if (!value) return '';
+        if (typeof value === 'string') return value;
+        if (typeof value === 'object') {
+            const v = value as { identifier?: string; theme?: string; context?: string };
+            return `${v.identifier ?? ''}|${v.theme ?? ''}|${v.context ?? ''}`;
+        }
+        return String(value);
+    };
+
+    const currentThemeKey = () =>
+        `${themePlugin.activeTheme.value}:${themePlugin.resolversVersion.value}`;
+
+    const stopSharedWatch = watch(
+        [
+            () => themePlugin.activeTheme.value,
+            () => themePlugin.resolversVersion.value,
+        ],
+        () => {
+            const themeKey = currentThemeKey();
+            for (const el of mountedElements) {
+                const entry = latest.get(el);
+                if (!entry) continue;
+                entry.themeKey = themeKey;
+                entry.props = undefined;
+                applyThemeDirective(el, entry.binding, entry.vnode, false);
+            }
+        }
+    );
+    nuxtApp.vueApp.onUnmount(() => {
+        stopSharedWatch();
+        mountedElements.clear();
+    });
+    if (import.meta.hot) {
+        import.meta.hot.dispose(() => {
+            stopSharedWatch();
+            mountedElements.clear();
+        });
+    }
 
     /**
      * Apply theme directive logic
@@ -352,7 +404,8 @@ export default defineNuxtPlugin((nuxtApp) => {
     const applyThemeDirective = (
         el: HTMLElement,
         binding: any,
-        vnode: VNode
+        vnode: VNode,
+        isUpdate = false
     ) => {
         try {
             // For components, try to get the actual rendered root element
@@ -371,25 +424,9 @@ export default defineNuxtPlugin((nuxtApp) => {
                     binding.value as ThemeDirectiveValue | undefined
                 );
 
-            // Detect or use explicit context (use target element for better detection)
-            const context = contextOverride || detectContext(targetEl);
-
-            // Check if this is a Nuxt UI component
-            const isNuxtUI = isNuxtUIComponent(componentName);
-
             // Get current theme name
             const currentTheme =
                 themeOverride || themePlugin.activeTheme?.value || 'default';
-
-            // Build resolve parameters
-            const params: ResolveParams = {
-                component: componentName,
-                context,
-                identifier,
-                state: 'default', // TODO: Detect state from element
-                element: targetEl,
-                isNuxtUI,
-            };
 
             // Get resolver for current theme
             const resolver = themePlugin.getResolver?.(currentTheme);
@@ -404,7 +441,65 @@ export default defineNuxtPlugin((nuxtApp) => {
                 return;
             }
 
-            const props = resolver.resolve(params).props;
+            const hasElementDeps = resolver.hasElementDependencies?.(componentName) ?? false;
+
+            // Detect or use explicit context. Re-detect on updates when the
+            // resolver depends on live element/ancestry state.
+            let context = contextOverride;
+            if (!context) {
+                if (!isUpdate || hasElementDeps) {
+                    context = detectContext(targetEl);
+                    cachedContext.set(targetEl, context);
+                } else {
+                    context = cachedContext.get(targetEl);
+                    if (!context) {
+                        context = detectContext(targetEl);
+                        cachedContext.set(targetEl, context);
+                    }
+                }
+            }
+
+            const valueKey = serializeBindingValue(binding.value);
+            const themeKey = currentThemeKey();
+            const previous = latest.get(el);
+
+            let props: Record<string, unknown>;
+            if (
+                isUpdate &&
+                !hasElementDeps &&
+                previous &&
+                previous.props &&
+                previous.valueKey === valueKey &&
+                previous.themeKey === themeKey &&
+                previous.context === context
+            ) {
+                props = previous.props;
+            } else {
+                // Check if this is a Nuxt UI component
+                const isNuxtUI = isNuxtUIComponent(componentName);
+
+                // Build resolve parameters
+                const params: ResolveParams = {
+                    component: componentName,
+                    context,
+                    identifier,
+                    state: 'default', // TODO: Detect state from element
+                    element: targetEl,
+                    isNuxtUI,
+                };
+
+                props = resolver.resolve(params).props;
+            }
+
+            latest.set(el, {
+                binding,
+                vnode,
+                valueKey,
+                themeKey,
+                context,
+                props,
+                identifier,
+            });
 
             applyOverrides(targetEl, vnode, props, identifier);
 
@@ -427,33 +522,23 @@ export default defineNuxtPlugin((nuxtApp) => {
         },
 
         mounted(el, binding, vnode) {
-            latest.set(el, { binding, vnode });
-            applyThemeDirective(el, binding, vnode);
-            stops.set(
-                el,
-                watch(
-                    [
-                        () => themePlugin.activeTheme.value,
-                        () => themePlugin.resolversVersion.value,
-                    ],
-                    () => {
-                        const current = latest.get(el);
-                        if (current) applyThemeDirective(el, current.binding, current.vnode);
-                    }
-                )
-            );
+            const valueKey = serializeBindingValue(binding.value);
+            const themeKey = currentThemeKey();
+            latest.set(el, { binding, vnode, valueKey, themeKey });
+            mountedElements.add(el);
+            applyThemeDirective(el, binding, vnode, false);
         },
 
-        // Update when binding value changes
+        // Reuse cached resolution when binding/theme are unchanged and resolver has
+        // no live element dependencies, while still preserving classes if Vue patched them.
         updated(el, binding, vnode) {
-            latest.set(el, { binding, vnode });
-            applyThemeDirective(el, binding, vnode);
+            applyThemeDirective(el, binding, vnode, true);
         },
 
         beforeUnmount(el) {
-            stops.get(el)?.();
-            stops.delete(el);
+            mountedElements.delete(el);
             latest.delete(el);
+            cachedContext.delete(el);
             lastAppliedResolution.delete(el);
             restoreDomTheme(el);
             // Clean up data attributes

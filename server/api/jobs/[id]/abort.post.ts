@@ -5,6 +5,7 @@
  * Cancels a running background streaming job.
  */
 import { requireCloudMutation } from '../../../utils/security/cloud-mutation';
+import { signalBackgroundStop } from '../../../utils/background-jobs/lifecycle';
 import { requireJobWorkspaceAccess } from '../../../utils/background-jobs/access';
 import { getJobProvider } from '../../../utils/background-jobs/store';
 import { resolveSessionContext } from '../../../auth/session';
@@ -36,7 +37,7 @@ function resolveAbortOutcome(
     job: Pick<BackgroundJob, 'status'> | null,
     providerResult: 'aborted' | 'rejected' | 'threw'
 ): { state: AbortOutcomeState; httpStatus: number } {
-    if (providerResult === 'aborted') return { state: 'aborted', httpStatus: 200 };
+    if (providerResult === 'aborted' && job?.status === 'aborted') return { state: 'aborted', httpStatus: 200 };
     if (!job) return { state: 'not_found', httpStatus: 200 };
     if (job.status !== 'streaming') {
         return { state: 'already_terminal', httpStatus: 200 };
@@ -114,8 +115,13 @@ export default defineEventHandler(async (event) => {
         });
     }
 
+    if (providerResult === 'aborted') signalBackgroundStop(jobId);
     // Completion may win between the initial read and the stop transaction.
     const latest = await provider.getJob(jobId, userId).catch(() => job);
+    if (providerResult === 'aborted' && latest?.status === 'streaming') {
+        setResponseStatus(event, 202);
+        return { aborted: false, state: 'cancel_requested' as const, status: 'streaming' as const };
+    }
     const outcome = resolveAbortOutcome(latest, providerResult);
     if (outcome.state !== 'aborted') {
         setResponseStatus(event, outcome.httpStatus);

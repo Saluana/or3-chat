@@ -17,6 +17,7 @@
 import { resolve as dnsResolve } from 'node:dns/promises';
 import { request as httpsRequest } from 'node:https';
 import { Readable } from 'node:stream';
+import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 
 /** Configuration for URL fetch operations. */
 export interface UrlFetchOptions {
@@ -233,7 +234,9 @@ function fetchPinnedToAddress(
     rawUrl: string,
     address: string,
     signal: AbortSignal
-): Promise<Pick<Response, 'status' | 'statusText' | 'headers' | 'ok' | 'body'>> {
+): Promise<Pick<Response, 'status' | 'statusText' | 'headers' | 'ok'> & {
+    body: NodeReadableStream<Uint8Array>;
+}> {
     const url = new URL(rawUrl);
     return new Promise((resolve, reject) => {
         const request = httpsRequest(
@@ -268,7 +271,7 @@ function fetchPinnedToAddress(
                     statusText: incoming.statusMessage ?? '',
                     headers,
                     ok: status >= 200 && status < 300,
-                    body: Readable.toWeb(incoming) as NonNullable<Response['body']>,
+                    body: Readable.toWeb(incoming) as NodeReadableStream<Uint8Array>,
                 });
             }
         );

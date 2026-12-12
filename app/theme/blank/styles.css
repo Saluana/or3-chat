@@ -117,17 +117,12 @@ html[data-theme="blank"] {
         box-shadow: none;
         border-bottom: 1px solid
             color-mix(in srgb, var(--md-border-color) 72%, transparent) !important;
-        -webkit-backdrop-filter: blur(14px) saturate(1.08);
-        backdrop-filter: blur(14px) saturate(1.08);
-    }
-
-    /* On desktop nothing scrolls under the tab bar: the blur only covers the
-       static content background, so it looks the same without it. A backdrop
-       blur also samples past the bar's edge, so the browser recomputed it for
-       every scroll frame of the content below and the tabs flashed. */
-    .workspace-chrome:not(.workspace-chrome--mobile) {
         -webkit-backdrop-filter: none;
         backdrop-filter: none;
+    }
+
+    .workspace-chrome--mobile {
+        --or3-workspace-chrome-bg: var(--md-surface);
     }
 
     .workspace-tab-wrap.is-active .workspace-tab,
@@ -214,7 +209,7 @@ html[data-theme="blank"] {
     /* Mobile: blank softens chrome chips into pills. */
     .workspace-chrome.workspace-chrome--mobile .workspace-chrome-active-title {
         border: 0;
-        border-radius: 999px;
+        border-radius: var(--app-radius-pill, 999px);
         background: color-mix(
             in srgb,
             var(--md-surface-variant) 34%,
@@ -241,7 +236,7 @@ html[data-theme="blank"] {
     .workspace-tab-switcher-search-input,
     .workspace-tab-switcher-sort [data-slot='base'],
     .workspace-tab-switcher-action {
-        border-radius: 999px;
+        border-radius: var(--app-radius-pill, 999px);
     }
 
     .workspace-tab-switcher-card {
@@ -342,6 +337,11 @@ html[data-theme="blank"] {
         margin-inline: 0;
         padding-inline: var(--blank-sb-inset);
         border-width: 0;
+    }
+
+    /* The popover follows this anchor as the row's action button fades. */
+    .sb-item-action-anchor {
+        translate: 0 -50% !important;
     }
 
     .unified-sb-item .sb-btn-title {
@@ -1587,7 +1587,7 @@ html[data-theme='blank']
 
     html[data-theme="blank"] .workspace-tab-switcher-action {
         min-height: var(--blank-mobile-control-min) !important;
-        border-radius: 999px !important;
+        border-radius: var(--app-radius-pill, 999px) !important;
     }
 
     html[data-theme="blank"] .workspace-tab-switcher-search-input {
@@ -2964,4 +2964,29 @@ html.dark[data-theme='blank'] .sb-welcome {
  * (Appearance → Backgrounds), let the image layer behind it show through. */
 html[data-theme='blank'][data-custom-sidebar-background] #sidebar-container-outer {
     background-color: transparent !important;
+}
+
+/* ── Core component hooks ─────────────────────────────────────────────────
+ * Custom properties and classes that core components expose to themes
+ * (see themes/styling.md, "Component hooks"). Blank previously received
+ * these through hard-coded `data-theme="blank"` checks in core. */
+html[data-theme='blank'] {
+    /* Blank fades messages on its floating composer, not the message list. */
+    --app-chat-list-mask: none;
+    /* Blank removes subtle borders; the welcome separator still needs a visible rule. */
+    --app-welcome-separator-width: var(--md-border-width);
+}
+
+html[data-theme='blank']:not(.dark) {
+    --app-welcome-provider-surface: var(--md-surface-active);
+}
+
+html[data-theme='blank'] .template-publish-ready {
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 14%);
+    background: color-mix(in srgb, var(--blank-brand-accent) 75%, black);
+    color: white;
+}
+
+html[data-theme='blank'] .template-publish-ready:enabled:hover {
+    background: color-mix(in srgb, var(--blank-brand-accent) 65%, black);
 }

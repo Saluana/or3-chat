@@ -1,7 +1,6 @@
 <template>
     <div
         id="nav-content-container"
-        ref="containerRef"
         class="flex flex-col w-full h-full relative overflow-hidden"
     >
         <!-- Header only shown for pages that use default header -->
@@ -11,21 +10,7 @@
                 v-if="activePageDef?.usesDefaultHeader && pageActivated"
                 ref="sideNavHeaderRef"
                 :sidebar-query="sidebarQuery"
-                :active-sections="activeSections"
-                :projects="projects"
                 @update:sidebar-query="emit('update:sidebar-query', $event)"
-                @update:active-sections="emit('update:active-sections', $event)"
-                @new-chat="emit('new-chat')"
-                @new-document="emit('new-document', $event)"
-                @open-rename="emit('open-rename', $event)"
-                @open-rename-project="emit('open-rename-project', $event)"
-                @add-to-project="emit('add-to-project', $event)"
-                @add-document-to-project="
-                    emit('add-document-to-project', $event)
-                "
-                @add-document-to-project-root="
-                    emit('add-document-to-project-root', $event)
-                "
             />
             <template #fallback>
                 <div class="h-14 px-2 py-2" aria-hidden="true">
@@ -39,7 +24,6 @@
             <div
                 v-if="pageActivated"
                 id="nav-scroll-area"
-                ref="scrollAreaRef"
                 class="flex-1 min-h-0 flex flex-col overflow-hidden"
             >
                 <!-- Dynamic page renderer -->
@@ -69,7 +53,6 @@
 
         <div
             id="nav-bottom-section"
-            ref="bottomNavRef"
             class="shrink-0 flex flex-col gap-2"
         >
             <div
@@ -86,7 +69,7 @@
                     <UButton
                         :id="`btn-footer-${entry.action.id}`"
                         v-bind="footerActionButtonProps"
-                        :color="(entry.action.color || 'neutral') as any"
+                        :color="entry.action.color || 'neutral'"
                         :square="!entry.action.label"
                         :disabled="entry.disabled"
                         @click="emit('sidebar-footer-action', entry)"
@@ -108,8 +91,39 @@
     </div>
 </template>
 
+<script lang="ts">
+const pageEvents = [
+    'update:sidebar-query',
+    'new-chat',
+    'new-document',
+    'new-project',
+    'update:expandedProjects',
+    'add-to-project',
+    'add-chat-to-project',
+    'create-in-project-folder',
+    'add-document-to-project',
+    'rename-project',
+    'delete-project',
+    'rename-entry',
+    'remove-from-project',
+    'chat-selected-from-project',
+    'document-selected-from-project',
+    'select-thread',
+    'rename-thread',
+    'delete-thread',
+    'add-thread-to-project',
+    'select-document',
+    'rename-document',
+    'delete-document',
+    'add-document-to-project-from-list',
+    'add-document-to-project-root',
+    'sidebar-footer-action',
+] as const;
+</script>
+
 <script setup lang="ts">
-import { ref, computed, inject, watch, type Component, type ComputedRef } from 'vue';
+import { ref, computed, inject, onBeforeUnmount, onMounted, watch, type Component, type ComputedRef } from 'vue';
+import { getGlobalMultiPaneApi } from '~/utils/multiPaneApi';
 import { useActiveSidebarPage } from '~/composables/sidebar/useActiveSidebarPage';
 import { useSidebarPages } from '~/composables/sidebar/useSidebarPages';
 import {
@@ -134,10 +148,10 @@ type SidebarProject = Omit<Project, 'data'> & { data: ProjectEntry[] };
 const props = defineProps<{
     activeThread?: string;
     items: Thread[];
+    observeSearchRows?: (kind: 'threads' | 'documents') => void;
     projects: Project[];
     expandedProjects: string[];
     docs: Post[];
-    listHeight: number;
     activeSections: {
         projects: boolean;
         chats: boolean;
@@ -158,45 +172,12 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits([
-    'update:sidebar-query',
+    ...pageEvents,
     'update:active-sections',
-    'update:expandedProjects',
     'update:active-thread-ids',
     'update:active-document-ids',
-    'new-chat',
-    'new-document',
-    'new-project',
-    'open-rename',
-    'open-rename-project',
-    'add-to-project',
-    'add-document-to-project',
-    'add-chat-to-project',
-    'create-in-project-folder',
-    'rename-project',
-    'delete-project',
-    'rename-entry',
-    'remove-from-project',
-    'chat-selected-from-project',
-    'document-selected-from-project',
-    'select-thread',
-    'rename-thread',
-    'delete-thread',
-    'add-thread-to-project',
-    'select-document',
-    'rename-document',
-    'delete-document',
-    'add-document-to-project-from-list',
-    'add-document-to-project-root',
-    'sidebar-footer-action',
 ]);
-// Get multi-pane API from the instance initialised in PageShell
-type MultiPaneGlobals = typeof globalThis & {
-    __or3MultiPaneApi?: ReturnType<typeof useMultiPane> | null;
-};
-
-const multiPaneApi = import.meta.client
-    ? (globalThis as MultiPaneGlobals).__or3MultiPaneApi ?? null
-    : null;
+const multiPaneApi = import.meta.client ? getGlobalMultiPaneApi() : undefined;
 
 const sidebarMultiPaneApi = multiPaneApi
     ? createSidebarMultiPaneApi(multiPaneApi)
@@ -213,6 +194,40 @@ const pageActivated = ref(false);
 watch(sidebarVisible, (visible) => {
     if (visible) pageActivated.value = true;
 }, { immediate: true });
+
+// On mobile, pre-mount the off-canvas sidebar body during post-boot idle time
+// so the first drawer open slides cleanly at 60fps instead of mounting the full
+// navigation tree on frame 0 of the transform animation.
+if (import.meta.client) {
+    let warmTimer: ReturnType<typeof setTimeout> | undefined;
+    let idleHandle: number | undefined;
+    const cancelWarm = () => {
+        if (warmTimer !== undefined) {
+            clearTimeout(warmTimer);
+            warmTimer = undefined;
+        }
+        if (idleHandle !== undefined && typeof cancelIdleCallback === 'function') {
+            cancelIdleCallback(idleHandle);
+            idleHandle = undefined;
+        }
+    };
+    onMounted(() => {
+        if (pageActivated.value) return;
+        warmTimer = setTimeout(() => {
+            warmTimer = undefined;
+            if (pageActivated.value) return;
+            if (typeof requestIdleCallback === 'function') {
+                idleHandle = requestIdleCallback(() => {
+                    idleHandle = undefined;
+                    pageActivated.value = true;
+                }, { timeout: 1500 });
+            } else {
+                pageActivated.value = true;
+            }
+        }, 900);
+    });
+    onBeforeUnmount(cancelWarm);
+}
 
 const projectsRef = computed(() => props.projects);
 const threadsRef = computed(() => props.displayThreads);
@@ -237,7 +252,7 @@ const footerActionButtonProps = computed(() => ({
     size: 'xs' as const,
     variant: 'ghost' as const,
     class: 'pointer-events-auto',
-    ...(footerActionOverrides.value as any),
+    ...footerActionOverrides.value,
 }));
 
 // Create environment for child components
@@ -255,8 +270,14 @@ const environment: SidebarEnvironment = {
             }
         ).__or3PanePluginApi || null,
     getProjects: () => projectsRef,
-    getThreads: () => threadsRef,
-    getDocuments: () => documentsRef,
+    getThreads: () => {
+        props.observeSearchRows?.('threads');
+        return threadsRef;
+    },
+    getDocuments: () => {
+        props.observeSearchRows?.('documents');
+        return documentsRef;
+    },
     getSections: () => sectionsRef,
     getSidebarQuery: () => sidebarQueryRef,
     setSidebarQuery: (value: string) => emit('update:sidebar-query', value),
@@ -338,45 +359,9 @@ const activePageProps = computed(() => {
 });
 
 // Forward events from active page to parent
-const forwardedEvents = computed(() => {
-    const forwardedEventNames = [
-        'update:sidebar-query',
-        'new-chat',
-        'new-document',
-        'new-project',
-        'update:expandedProjects',
-        'add-to-project',
-        'add-chat-to-project',
-        'create-in-project-folder',
-        'add-document-to-project',
-        'rename-project',
-        'delete-project',
-        'rename-entry',
-        'remove-from-project',
-        'chat-selected-from-project',
-        'document-selected-from-project',
-        'select-thread',
-        'rename-thread',
-        'delete-thread',
-        'add-thread-to-project',
-        'select-document',
-        'rename-document',
-        'delete-document',
-        'add-document-to-project-from-list',
-        'add-document-to-project-root',
-        'sidebar-footer-action',
-    ] as const;
-
-    type ForwardedEventName = (typeof forwardedEventNames)[number];
-    const events: Record<ForwardedEventName, (payload?: unknown) => void> =
-        {} as Record<ForwardedEventName, (payload?: unknown) => void>;
-
-    forwardedEventNames.forEach((eventName) => {
-        events[eventName] = (payload?: unknown) => emit(eventName, payload);
-    });
-
-    return events;
-});
+const forwardedEvents = Object.fromEntries(
+    pageEvents.map(name => [name, (payload?: unknown) => emit(name, payload)])
+);
 
 // Refs for parent component access
 const sideNavHeaderRef = ref<InstanceType<typeof SideNavHeader> | null>(null);
@@ -390,8 +375,5 @@ defineExpose({
     focusSearchInput,
     setActivePage,
     resetToDefault,
-    headerElement: computed(
-        () => sideNavHeaderRef.value?.$el as HTMLElement | null
-    ),
 });
 </script>

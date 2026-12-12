@@ -276,7 +276,8 @@ export function createTurnDispatch(ports: TurnLifecyclePorts & {
                 JSON.stringify(orMessages.findLast(message => message.role === 'user')) ? routingSource.excerpt : undefined;
             const withoutUnavailableConnectors = (tools: typeof advertisedToolDefs) => automaticGrantsUnavailable
                 ? tools.filter(tool => !isConnectorToolName(tool.function.name)) : tools;
-            return await runPreparedNative({ decisionRequest, requestScope, userDbMsg, assistantDbMsg, newStreamId, modelId, orMessages,
+            return await runPreparedNative({ decisionRequest, routingSnapshot: preparation.model.routingSnapshot,
+                pendingDecision: preparation.model.pendingDecision, requestScope, userDbMsg, assistantDbMsg, newStreamId, modelId, orMessages,
                 modalities, reasoning, contextPolicy, enabledToolDefs: withoutUnavailableConnectors(enabledToolDefs),
                 foregroundToolDefs: withoutUnavailableConnectors(foregroundToolDefs), allowBackgroundStreaming, startedAt,
                 reviewedLossyMessages, delegationDefaults, durableDelegation, recoveryInput: { ...sendMessagesParams, content },
@@ -292,6 +293,7 @@ export function createTurnDispatch(ports: TurnLifecyclePorts & {
                 } : undefined,
             });
         } finally {
+            preparation.model.pendingDecision?.abort();
             releaseTurnView(ports.view, requestScope);
         }
     };

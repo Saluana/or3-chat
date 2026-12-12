@@ -1,5 +1,5 @@
 {
-  "sha256": "34fef33c91d1f62231fcb4c8b9675c27e21e63cd0a8dd316d0b188582d5b7ff1",
+  "sha256": "f774379fc06f8905e2230a04f23a10ca52df219084e309bb0ee6ba0141664d14",
   "remove": [
     "node_modules/or3-provider-basic-auth",
     "node_modules/or3-provider-fs"
@@ -57,6 +57,7 @@
         "spark-md5": "^3.0.2",
         "streamdown-vue": "2.0.0",
         "streamsaver": "^2.0.6",
+        "tailwind-merge": "^3.7.0",
         "tiptap-markdown": "^0.9.0",
         "vue": "3.5.46",
         "vue-router": "^5.5.1",
@@ -69,6 +70,7 @@
       "devDependencies": {
         "@iconify-json/carbon": "^1.2.30",
         "@iconify-json/heroicons": "^1.2.3",
+        "@iconify-json/hugeicons": "^1.2.36",
         "@iconify-json/lucide": "^1.2.157",
         "@iconify-json/material-symbols": "^1.2.101",
         "@iconify-json/pixel": "^1.2.2",

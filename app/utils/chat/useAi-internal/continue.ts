@@ -419,15 +419,25 @@ export async function continueMessageImpl(
         if (!ownsThread()) return;
         const resolvedPolicy = await ctx.resolveContextPolicy?.(modelId, continuationAbortController.signal);
         if (!resolvedPolicy) throw new ChatContextAdmissionError({ ok: false, code: 'model_metadata_unavailable' });
-        const { buildProjectContext, captureProjectOperation } = await import('~/utils/projects/context');
+        const { buildProjectContext, captureProjectOperation, splitProjectPromptContext } = await import('~/utils/projects/context');
         const prompt = [...all].sort(compareMessageOrder).filter(message =>
             message.role === 'user' && compareMessageOrder(message, target) < 0).at(-1);
         const retrievalQuery = prompt ? normalizeStreamingMessage(prompt).text : existingText;
         const projectContext = initialProjectId ? await buildProjectContext(captureProjectOperation(continuationAbortController.signal, originThreadId), originThreadId,
             retrievalQuery, resolvedPolicy.model.architecture?.input_modalities?.includes('image') === true, initialProjectId) : null;
         if (projectContext) {
-            const projectMessages = await buildOpenRouterMessagesForSend({ signal: continuationAbortController.signal, effectiveMessages: projectContext.messages, assistantHashes: [], contextHashes: [], fileHashes: [], maxImageInputs: maxChatModelImages, imageInclusionPolicy: 'all' });
-            orMessages = [...orMessages.slice(0, -1), ...projectMessages, ...orMessages.slice(-1)];
+            const { prefix, current } = splitProjectPromptContext(projectContext);
+            const buildContextMessages = (effectiveMessages: ChatMessage[]) => buildOpenRouterMessagesForSend({
+                signal: continuationAbortController.signal, effectiveMessages, assistantHashes: [],
+                contextHashes: [], fileHashes: [], maxImageInputs: maxChatModelImages, imageInclusionPolicy: 'all',
+            });
+            const prefixMessages = prefix.length ? await buildContextMessages(prefix) : [];
+            const currentMessages = current.length ? await buildContextMessages(current) : [];
+            const history = orMessages.slice(0, -1);
+            const firstTurn = history.findIndex(message => message.role !== 'system');
+            const start = firstTurn === -1 ? history.length : firstTurn;
+            orMessages = [...history.slice(0, start), ...prefixMessages, ...history.slice(start),
+                ...currentMessages, ...orMessages.slice(-1)];
         }
         const contextPolicy = { ...resolvedPolicy, measuredUsage: target.data && typeof target.data === 'object'
             ? (target.data as Record<string, unknown>).usage : undefined };
@@ -598,6 +608,10 @@ export async function continueMessageImpl(
                 },
                 signal: continuationAbortController.signal,
             });
+            if (result.status === 'settled') {
+                await finalizeRequest(request, { outcome: 'completed', persistence: 'tracker', canonicalFinalized: true });
+                return;
+            }
             request.jobId = result.jobId;
             if (isCancelled() && request.stopConfirmation) {
                 throw new DOMException('Admission cancelled', 'AbortError');
@@ -708,6 +722,12 @@ export async function continueMessageImpl(
         // A continuation extends the reply, so its request adds to what was already spent.
         const priorUsageTotals = readRequestUsage((target.data as Record<string, unknown> | null | undefined)?.usage)?.totals;
         const writeCoalescer = createStreamWriteCoalescer({
+            recovery: originDb.name ? {
+                dbName: originDb.name,
+                messageId,
+                generationId: newStreamId,
+                snapshot: () => ({ text: current.text, reasoning: current.reasoning_text ?? null }),
+            } : undefined,
             writeProgress: async () => {
                 await persistAssistant({
                     content: current.text,

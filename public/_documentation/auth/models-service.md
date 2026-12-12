@@ -89,6 +89,14 @@ Filtering metadata does not guarantee that a particular account can use a model,
 
 The `modelsService` namespace/default export groups fetch and filter functions. Import `resolveDefaultModel` separately. Model typing is defined in `shared/openrouter/types.ts` and re-exported by this module.
 
+## How chat chooses a model
+
+Chat controls and request preparation look for an exact model ID in the catalog
+and favorites before matching a canonical slug. Routing variants use the base
+model for capability checks. An explicit chat or project choice takes precedence.
+When there is no explicit choice, the picker and send action use the same default
+rules, including the workspace's model restrictions.
+
 ## Cache and errors
 
 The chat composer loads saved preferences and cached models immediately. An empty disconnected chat waits until a connection is available or chat settings/model selection opens before fetching a live catalog. Returning conversations keep their catalog preparation, and sending still resolves the model metadata required for admission.

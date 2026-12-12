@@ -47,6 +47,7 @@ let authTokenBroker: AuthTokenBroker | null = null;
 let desiredScope: SyncScope | null = null;
 // Role/membership changes keep the scope but must restart authorized transport.
 let desiredAuthorizationRevision: number | undefined;
+let desiredSnapshotAuthorization: string | undefined;
 let lifecycleGeneration = 0;
 let lifecycleQueue: Promise<void> = Promise.resolve();
 let reconcilePending = false;
@@ -62,7 +63,7 @@ function scheduleAuthRetry(scope: SyncScope, generation: number, attempt = 1): v
     authRetryTimeout = setTimeout(() => {
         authRetryTimeout = null;
         if (generation !== lifecycleGeneration) return;
-        void requestEngine(scope, true, desiredAuthorizationRevision).catch(error => {
+        void requestEngine(scope, true, desiredAuthorizationRevision, desiredSnapshotAuthorization).catch(error => {
             console.error('[sync-engine] Auth retry failed:', error);
             if (generation === lifecycleGeneration) scheduleAuthRetry(scope, generation, attempt + 1);
         });
@@ -112,15 +113,17 @@ async function disposeEngine(state: SyncEngineState): Promise<void> {
 }
 
 /** Serialize all ownership changes; only the newest desired scope may publish. */
-function requestEngine(scope: SyncScope | null, force = false, authorizationRevision?: number): Promise<void> {
+function requestEngine(scope: SyncScope | null, force = false, authorizationRevision?: number,
+    snapshotAuthorization?: string): Promise<void> {
     const same = (scope ? getScopeKey(scope) : null) ===
         (desiredScope ? getScopeKey(desiredScope) : null)
-        && authorizationRevision === desiredAuthorizationRevision;
+        && authorizationRevision === desiredAuthorizationRevision && snapshotAuthorization === desiredSnapshotAuthorization;
     if (!force && same && (reconcilePending || (scope ? engineState !== null : engineState === null))) {
         return lifecycleQueue;
     }
     desiredScope = scope;
     desiredAuthorizationRevision = authorizationRevision;
+    desiredSnapshotAuthorization = snapshotAuthorization;
     const generation = ++lifecycleGeneration;
     clearAuthRetry();
     // Abort network/bootstrap immediately, before waiting for the serialized
@@ -158,11 +161,11 @@ function requestEngine(scope: SyncScope | null, force = false, authorizationRevi
         const refreshHistory = liveQuery(() => db.sync_state.get('sync_history')).subscribe(guard => {
             if (generation !== lifecycleGeneration || guard?.phase !== 'ready' || guard.historyIncarnation === db.syncHistoryAtOpen) return;
             refreshHistory.unsubscribe();
-            void requestEngine(scope, true, authorizationRevision).catch(error => {
+            void requestEngine(scope, true, authorizationRevision, snapshotAuthorization).catch(error => {
                 console.error('[sync-engine] History rebind failed:', error);
             });
         });
-        const subscriptionManager = createSubscriptionManager(db, provider, scope);
+        const subscriptionManager = createSubscriptionManager(db, provider, scope, { snapshotAuthorization });
         const cancel = () => subscriptionManager.stop();
         cancelStartup = cancel;
         let stopSubscription: (() => Promise<void>) | undefined;
@@ -213,6 +216,7 @@ async function startSyncEngine(
     workspaceId: string,
     principalId = getCachedSessionContext()?.user?.id,
     authorizationRevision = getCachedSessionContext()?.authorizationRevision,
+    snapshotAuthorization: string | undefined = getCachedSessionContext()?.role,
 ): Promise<void> {
     if (getOfflineWorkspace() || !hasCloudAccess()) return stopSyncEngine();
     const generation = lifecycleGeneration;
@@ -220,11 +224,11 @@ async function startSyncEngine(
     // A healthy same-scope start remains idempotent; auth changes still reconcile.
     const retry = !reconcilePending && desiredScope?.workspaceId === workspaceId && desiredScope.principalId === principalId &&
         engineState?.scope.workspaceId === workspaceId && engineState.scope.principalId === principalId &&
-        desiredAuthorizationRevision === authorizationRevision && (engineState.subscriptionManager.getStatus() === 'error' ||
+        desiredAuthorizationRevision === authorizationRevision && desiredSnapshotAuthorization === snapshotAuthorization && (engineState.subscriptionManager.getStatus() === 'error' ||
             !!(await engineState.db.sync_state.get(protocolPauseId(engineState.provider.id, engineState.scope)))?.protocolPause);
     // A newer workspace/account/stop request owns the lifecycle after this read.
     if (generation !== lifecycleGeneration) return lifecycleQueue;
-    return requestEngine({ workspaceId, ...(principalId ? { principalId } : {}) }, retry, authorizationRevision);
+    return requestEngine({ workspaceId, ...(principalId ? { principalId } : {}) }, retry, authorizationRevision, snapshotAuthorization);
 }
 
 function stopSyncEngine(): Promise<void> {
@@ -240,6 +244,7 @@ export async function setupSyncEngine(): Promise<void> {
         admin?: { basePath?: string };
         sync?: { enabled?: boolean; provider?: string };
         gzipRequests?: boolean;
+        syncFairLimits?: boolean;
     };
     // Admin pages are currently mounted at `/admin/*` (canonical).
     // `admin.basePath` is treated as an alias that redirects to `/admin/*`.
@@ -273,7 +278,7 @@ export async function setupSyncEngine(): Promise<void> {
     if (ssrAuthEnabled) {
         try {
             if (!getActiveSyncProvider()) {
-                const gatewayProvider = createGatewaySyncProvider({ id: providerId, gzipRequests: publicConfig.gzipRequests === true });
+                const gatewayProvider = createGatewaySyncProvider({ id: providerId, gzipRequests: publicConfig.gzipRequests === true, fairLimits: publicConfig.syncFairLimits === true });
                 registerSyncProvider(gatewayProvider);
             }
             setActiveSyncProvider(providerId);
@@ -298,7 +303,10 @@ export async function setupSyncEngine(): Promise<void> {
 
     // Watch for session changes
     const { data: sessionData } = useSessionContext();
-    const { activeWorkspaceId } = useWorkspaceManager();
+    const { activeWorkspaceId, bindWorkspaceDb } = useWorkspaceManager();
+    // SSR bootstrap owns DB selection even when transport is paused. Only a
+    // registered direct provider reaches this point without that bootstrap.
+    const stopDirectBinding = ssrAuthEnabled ? undefined : bindWorkspaceDb();
     const nuxtApp = useNuxtApp();
     const router = useRouter();
     const accessScope = effectScope();
@@ -317,6 +325,7 @@ export async function setupSyncEngine(): Promise<void> {
         authenticated: boolean,
         principalId?: string,
         authorizationRevision?: number,
+        snapshotAuthorization?: string,
         cloudEnabled = true
     ): void {
         const isAdmin = isAdminPath(path);
@@ -340,11 +349,8 @@ export async function setupSyncEngine(): Promise<void> {
             return;
         }
 
-        // Manage sync engine based on workspace ID AND authentication status
-        // Note: Workspace DB switching is handled separately by useWorkspaceManager
-        // in 00-workspace-db.client.ts. This function only starts/stops the sync engine.
         if (workspaceId && authenticated && cloudEnabled) {
-            void startSyncEngine(workspaceId, principalId, authorizationRevision).catch((error) => {
+            void startSyncEngine(workspaceId, principalId, authorizationRevision, snapshotAuthorization).catch((error) => {
                 console.error('[sync-engine] Failed to start sync engine:', error);
             });
         } else {
@@ -367,15 +373,16 @@ export async function setupSyncEngine(): Promise<void> {
                 && (!ssrAuthEnabled || sessionData.value.session.workspace?.id === activeWorkspaceId.value),
             principalId: sessionData.value?.session?.user?.id,
             authorizationRevision: sessionData.value?.session?.authorizationRevision,
+            snapshotAuthorization: sessionData.value?.session?.workspace?.id === activeWorkspaceId.value
+                ? sessionData.value.session.role : undefined,
             cloudEnabled: cloudEnabled.value,
         }),
-        ({ workspaceId, path, authenticated, principalId, authorizationRevision, cloudEnabled }) =>
-            updateSyncForRouteAndSession(workspaceId, path, authenticated, principalId, authorizationRevision, cloudEnabled),
+        ({ workspaceId, path, authenticated, principalId, authorizationRevision, snapshotAuthorization, cloudEnabled }) =>
+            updateSyncForRouteAndSession(workspaceId, path, authenticated, principalId, authorizationRevision, snapshotAuthorization, cloudEnabled),
         { immediate: true }
     );
 
     // Expose sync control functions for advanced callers
-    // Expose sync control functions
     nuxtApp.provide('syncEngine', {
         start: startSyncEngine,
         stop: stopSyncEngine,
@@ -400,7 +407,12 @@ export async function setupSyncEngine(): Promise<void> {
         discardQuarantined: async (id: string) => engineState?.outboxManager?.discardQuarantined(id) ?? false,
     });
 
-    const dispose = () => { stopWatch(); accessScope.stop(); void stopSyncEngine(); };
+    const dispose = () => {
+        stopWatch();
+        stopDirectBinding?.();
+        accessScope.stop();
+        void stopSyncEngine();
+    };
     nuxtApp.vueApp.onUnmount(dispose);
 
     // Handle HMR cleanup

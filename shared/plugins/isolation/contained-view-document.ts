@@ -1,65 +1,9 @@
+import { PORTABLE_WIRE_GUARD_SOURCE } from './portable-frame-document';
+
 /** Host-owned relay. Update the hash and rerun containment qualification after changing it. */
 export const CONTAINED_VIEW_RELAY_SOURCE = String.raw`(function () {
 'use strict';
-
-function or3WireGuard(value, limits) {
-  var maxBytes = limits.bytes, maxDepth = limits.depth, maxNodes = limits.nodes;
-  var bytes = 0, nodes = 0, seen = [];
-  function over() { return { ok: false, code: 'oversized', message: 'RPC message exceeds ' + maxBytes + ' bytes' }; }
-  function walk(node, depth, inArray) {
-    nodes += 1;
-    if (nodes > maxNodes) return { ok: false, code: 'too-many-nodes', message: 'RPC message exceeds ' + maxNodes + ' values' };
-    if (depth > maxDepth) return { ok: false, code: 'too-deep', message: 'RPC message nests deeper than ' + maxDepth + ' levels' };
-    if (node === null) { bytes += 4; return bytes > maxBytes ? over() : null; }
-    var type = typeof node;
-    if (type === 'boolean') { bytes += node ? 4 : 5; return bytes > maxBytes ? over() : null; }
-    if (type === 'number') {
-      if (!isFinite(node)) return { ok: false, code: 'invalid-envelope', message: 'RPC wire values must use finite numbers' };
-      bytes += String(node).length;
-      return bytes > maxBytes ? over() : null;
-    }
-    if (type === 'string') { bytes += 2 + node.length * 3; return bytes > maxBytes ? over() : null; }
-    if (type === 'undefined') { if (inArray) bytes += 4; return bytes > maxBytes ? over() : null; }
-    if (type === 'function' || type === 'symbol' || type === 'bigint') {
-      return { ok: false, code: 'invalid-envelope', message: 'RPC wire values cannot contain ' + type };
-    }
-    if (seen.indexOf(node) !== -1) {
-      return { ok: false, code: 'invalid-envelope', message: 'RPC wire values cannot contain circular references' };
-    }
-    seen.push(node);
-    try {
-      if (Object.prototype.toString.call(node) === '[object Array]') {
-        bytes += 2 + (node.length > 0 ? node.length - 1 : 0);
-        if (bytes > maxBytes) return over();
-        for (var i = 0; i < node.length; i += 1) {
-          var arrayFailure = walk(node[i], depth + 1, true);
-          if (arrayFailure) return arrayFailure;
-        }
-        return null;
-      }
-      var prototype = Object.getPrototypeOf(node);
-      if (prototype !== Object.prototype && prototype !== null) {
-        return { ok: false, code: 'invalid-envelope', message: 'RPC wire values must be plain objects' };
-      }
-      bytes += 2;
-      if (bytes > maxBytes) return over();
-      var keys = Object.keys(node);
-      for (var index = 0; index < keys.length; index += 1) {
-        bytes += 2 + keys[index].length * 3 + 1;
-        if (bytes > maxBytes) return over();
-        var failure = walk(node[keys[index]], depth + 1, false);
-        if (failure) return failure;
-      }
-      return null;
-    } finally {
-      seen.pop();
-    }
-  }
-  var failure = walk(value, 1, false);
-  if (failure) return failure;
-  return { ok: true, bytes: bytes, nodes: nodes };
-}
-
+${PORTABLE_WIRE_GUARD_SOURCE}
 const Parent = parent;
 const createBlob = Blob;
 const createUrl = URL.createObjectURL.bind(URL);

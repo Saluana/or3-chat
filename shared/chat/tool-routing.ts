@@ -94,7 +94,11 @@ export function routingDescription(description: string): string {
 }
 
 const conversationalWords = new Set(
-    'a an and are about can could do for from have hello hey hi how i in is it me my of on or please thank thanks that the this to was what when where which who will with would you your'.split(' '),
+    ('a an and are about can could do for from have hello hey hi how i in is it me my of on or please thank thanks that the this to was what when where which who will with would you your '
+        + 'one two three four five word sentence answer explain tell give just only very really also then than into onto '
+        + 'some more most much many such like well good best need want know think help write short simple terms '
+        + 'work works working does did has had been being there their they them these those any all each other another '
+        + 'over under after before while why way ways thing things different difference between example examples mean means').split(' '),
 );
 
 function searchWords(text: string) {
@@ -276,7 +280,7 @@ export async function decideToolActions(state: z.infer<typeof toolDecisionInput>
     const signal = AbortSignal.any([options.signal, AbortSignal.timeout(TOOL_DECIDER_TIMEOUT_MS)]);
     const openAi = isOpenAiModel(options.fastModel);
     const model = decisionModelFor(options.fastModel, options.decisionModel);
-    const decide = openAi ? createOpenAiDecisions({ ...options, signal }) : await createOpenRouterDecisions({
+    const decide = openAi ? createOpenAiDecisions({ ...options, signal }) : createOpenRouterDecisions({
         ...options, signal, origin: new URL(normalizeOpenRouterBaseUrl(options.baseUrl)).origin,
     });
     const criteria = {
@@ -306,7 +310,7 @@ export async function decideToolActions(state: z.infer<typeof toolDecisionInput>
     if (!first) return null;
     if (first[0] === 'none') return { selected: [], noTool: first[1] >= 0.85 };
     return {
-        selected: ranked.filter(([key, score]) => key !== 'none' && score >= first[1] * 0.2).slice(0, 3)
+        selected: ranked.filter(([key, score]) => key !== 'none' && score >= Math.min(first[1] * 0.2, 0.04)).slice(0, 3)
             .map(([key]) => Number(key.slice('action_'.length))),
         noTool: false,
     };

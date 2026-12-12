@@ -6,7 +6,7 @@
         :description="admin ? 'Register an admin or custom server-side webhook.' : 'Register a webhook for curated workspace events.'"
         :ui="{
             overlay: 'z-[60]',
-            content: 'z-[70]',
+            content: 'webhook-dialog z-[70]',
         }"
     >
         <template #default>
@@ -109,7 +109,7 @@
                     </div>
 
                     <div
-                        class="max-h-64 space-y-1.5 overflow-y-auto rounded-[var(--md-border-radius)] border-[length:var(--md-border-width)] border-[color:var(--md-outline-variant)] bg-[var(--md-surface-container-low)] p-2"
+                        class="webhook-event-list max-h-64 space-y-1.5 overflow-y-auto rounded-[var(--md-border-radius)] border-[length:var(--md-border-width)] border-[color:var(--md-outline-variant)] bg-[var(--md-surface-container-low)] p-2"
                     >
                         <label
                             v-for="item in eventOptions"

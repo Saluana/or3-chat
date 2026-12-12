@@ -267,28 +267,50 @@ function inspectHeld(entry: SyncQuarantineRow) {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 async function reviewHeld(entry: SyncQuarantineRow) {
-    if (protocolPause.value) return;
-    const current = scope.value; if (!current) return;
-    heldError.value = '';
-    const history = (await current.db.sync_state.get('sync_history'))?.historyIncarnation;
-    if (!history) return;
-    if (reviewed.get(entry.id) !== history) {
-        reviewed.set(entry.id, history);
-        heldReview.value = `Review the exported content and current ${entry.tableName} record. Select Recover again to create a new put; deletes and unsupported items stay saved.`;
-        return;
-    }
+    const current = scope.value;
+    const token = revision;
+    if (!current || protocolPause.value || !isCurrent(token, current.db)) return;
+    heldError.value = heldReview.value = '';
     try {
+        const history = (await current.db.sync_state.get('sync_history'))?.historyIncarnation;
+        if (!isCurrent(token, current.db)) return;
+        if (!history) throw new Error('Sync history is unavailable. Reconnect and try again.');
+        if (reviewed.get(entry.id) !== history) {
+            reviewed.set(entry.id, history);
+            heldReview.value = `Review the exported content and current ${entry.tableName} record. Select Recover again to create a new put; deletes and unsupported items stay saved.`;
+            return;
+        }
         const provider = getActiveSyncProvider();
         const sessionContext = session.data.value?.session;
         if (!provider || !sessionContext?.role || !['owner', 'admin', 'editor'].includes(sessionContext.role)) throw new Error('Current workspace write permission is required.');
-        await recoverHistoryPut(current.db, provider, { workspaceId: getActiveWorkspaceId()!, principalId: sessionContext.user?.id }, entry.id, history);
-        heldReview.value = 'Created a new current-history change. The original evidence remains saved.';
-    } catch (error) { heldError.value = error instanceof Error ? error.message : String(error); }
+        const recovered = await recoverHistoryPut(current.db, provider, { workspaceId: getActiveWorkspaceId()!, principalId: sessionContext.user?.id }, entry.id, history);
+        if (!isCurrent(token, current.db)) return;
+        reviewed.delete(entry.id);
+        heldReview.value = recovered
+            ? 'Created a new current-history change. The original evidence remains saved.'
+            : 'This item is no longer recoverable or was already resolved.';
+    } catch (error) {
+        if (isCurrent(token, current.db)) heldError.value = error instanceof Error ? error.message : String(error);
+    }
 }
 async function discardHeld(entry: SyncQuarantineRow) {
-    const current = scope.value; if (!current) return;
-    if (reviewed.get(entry.id) !== 'discard') { reviewed.set(entry.id, 'discard'); heldReview.value = 'Select Discard again to resolve this saved item deliberately.'; return; }
-    await discardQuarantined(current.db, entry.id, session.data.value?.session?.user?.id);
+    const current = scope.value;
+    const token = revision;
+    if (!current || !isCurrent(token, current.db)) return;
+    heldError.value = heldReview.value = '';
+    if (reviewed.get(entry.id) !== 'discard') {
+        reviewed.set(entry.id, 'discard');
+        heldReview.value = 'Select Discard again to resolve this saved item deliberately.';
+        return;
+    }
+    try {
+        const discarded = await discardQuarantined(current.db, entry.id, session.data.value?.session?.user?.id);
+        if (!isCurrent(token, current.db)) return;
+        reviewed.delete(entry.id);
+        heldReview.value = discarded ? 'Saved item discarded.' : 'This item was already resolved or is no longer available.';
+    } catch {
+        if (isCurrent(token, current.db)) heldError.value = 'Could not discard this item. Try again or reload to check its status.';
+    }
 }
 const reconnecting = ref(false);
 async function reconnect() {

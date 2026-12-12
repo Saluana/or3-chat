@@ -439,6 +439,12 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
         // Provider context is iteration-local. `current.text` remains cumulative
         // for the UI and durable assistant row across the whole tool loop.
         const writeCoalescer = createStreamWriteCoalescer({
+            recovery: ctx.originDb?.name ? {
+                dbName: ctx.originDb.name,
+                messageId: ctx.assistantId,
+                generationId: ctx.streamId,
+                snapshot: () => ({ text: current.text, reasoning: current.reasoning_text ?? null }),
+            } : undefined,
             writeProgress: async () => {
                 await ctx.persistAssistant({
                     content: current.text,

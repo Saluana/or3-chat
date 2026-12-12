@@ -39,7 +39,7 @@ devices. OR3 is free software; model providers may charge for AI use.
   restore deleted items from Trash. Model support varies by file type.
 - **Find your work.** Press **Cmd+K** or **Ctrl+K** to search saved work and run
   commands. Use tabs and split panes to keep it in view.
-- **Make it feel like home.** Choose Blank, Retro, or Cyberpunk, switch between
+- **Make it feel like home.** Choose Blank, Retro, Cyberpunk, Material, or Carbon, switch between
   light and dark mode, and adjust colors, fonts, and backgrounds.
 
 ![OR3 document editor with sample project notes](public/screenshots/document-workspace-2026-10.png)

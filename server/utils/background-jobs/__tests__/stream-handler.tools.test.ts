@@ -142,7 +142,12 @@ function createProvider(
     const completeJob = vi.fn(async (_id?: string, _content?: string, _leaseOwner?: string) => {
         statusRef.status = 'complete';
     });
-    const updateJobExecution = vi.fn(async (_id: string, _execution: BackgroundJobExecution, _leaseOwner: string) => true);
+    let checkpoint: BackgroundJobExecution | undefined, owner: string | undefined;
+    const updateJobExecution = vi.fn(async (_id: string, execution: BackgroundJobExecution, leaseOwner: string) => {
+        checkpoint = execution;
+        owner = leaseOwner;
+        return true;
+    });
     const failJob = vi.fn(async (_id?: string, _error?: string, _leaseOwner?: string) => {});
 
     const provider: DurableBackgroundJobProvider = {
@@ -162,6 +167,7 @@ function createProvider(
                 reasoning: '',
                 chunksReceived: 0,
                 startedAt: Date.now(),
+                execution: checkpoint, leaseOwner: owner, leaseExpiresAt: Date.now() + 30_000,
                 tool_calls: initialToolCalls,
             };
         },
@@ -296,6 +302,28 @@ describe('consumeBackgroundStreamWithTools', () => {
         expect(result.content[0].text).toContain('Model catalog is unavailable');
         expect(result.content[0].text).not.toContain('fixture credential');
     });
+
+    it.each([['plain', consumeBackgroundStream], ['tools', consumeBackgroundStreamWithTools]] as const)(
+        'persists and emits first reasoning and text before the %s batching timer', async (_kind, consume) => {
+            const { provider, updateJob } = createProvider();
+            let controller!: ReadableStreamDefaultController<Uint8Array>;
+            const stream = new ReadableStream<Uint8Array>({ start(value) { controller = value; } });
+            vi.stubGlobal('fetch', vi.fn(async () => new Response(stream)));
+            vi.useFakeTimers();
+            try {
+                const running = consume({ jobId: 'job-1', stream, body: { model: 'test-model', messages: [], tools: [] },
+                    apiKey: 'key', referer: 'http://localhost:3000', provider, context: streamContext() });
+                for (const field of ['reasoning', 'content'] as const) {
+                    controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ choices: [{ delta: { [field]: 'first' } }] })}\n\n`));
+                    await vi.waitFor(() => expect(getJobLiveState('job-1')?.[field]).toBe('first'), { interval: 5, timeout: 150 });
+                    expect(updateJob).toHaveBeenCalledWith('job-1', expect.objectContaining({ [field + 'Chunk']: 'first' }));
+                }
+                controller.enqueue(new TextEncoder().encode('data: [DONE]\n\n'));
+                controller.close();
+                await running;
+            } finally { vi.useRealTimers(); }
+        },
+    );
 
     it.each([['plain', consumeBackgroundStream], ['tools', consumeBackgroundStreamWithTools]] as const)('coalesces 500 tiny %s updates without losing terminal content', async (_kind, consume) => {
         const { provider, updateJob, completeJob } = createProvider();
@@ -639,6 +667,7 @@ describe('consumeBackgroundStreamWithTools', () => {
 
         expect(completeJob).not.toHaveBeenCalled();
         expect(failJob).not.toHaveBeenCalled();
+        expect(events).not.toContainEqual(expect.objectContaining({ type: 'delta' }));
         expect(events).not.toContainEqual(
             expect.objectContaining({ type: 'status', status: 'error' })
         );
@@ -667,6 +696,7 @@ describe('consumeBackgroundStreamWithTools', () => {
 
         expect(completeJob).not.toHaveBeenCalled();
         expect(failJob).not.toHaveBeenCalled();
+        expect(events).not.toContainEqual(expect.objectContaining({ type: 'delta' }));
         expect(events).not.toContainEqual(
             expect.objectContaining({ type: 'status', status: 'error' })
         );
@@ -1090,6 +1120,18 @@ describe('background usage through terminal history', () => {
         expect(sent.map((body) => body.max_tokens)).toEqual([4_096, 2_048]);
         const { snapshot } = await terminal(jobId);
         expect(snapshot.status).toBe('complete'); expect(snapshot.content).toBe('answer');
+    });
+    it.each([false, true])('does not retry a credit refusal after losing the lease (tools: %s)', async (withTools) => {
+        const { jobId, context } = await admitted(withTools, { version: 1, user_max_context_tokens: null, requested_completion_tokens: null });
+        const fetchUpstream = vi.fn(async () => response(100)).mockImplementationOnce(async () => {
+            const expiredAt = Date.now() + 60_001;
+            const newClaim = await memoryJobProvider.claimJob!(jobId, 'survivor', expiredAt, expiredAt + 60_000);
+            expect(newClaim?.leaseOwner).toBe('survivor');
+            return creditRefusal(2_048);
+        });
+        vi.stubGlobal('fetch', fetchUpstream);
+        await expect(executeBackgroundJob(jobId, context, memoryJobProvider)).rejects.toMatchObject({ name: 'BackgroundJobLeaseLostError' });
+        expect(fetchUpstream).toHaveBeenCalledOnce();
     });
     it.each([false, true])('does not replay a credit-refused guarded request (tools: %s)', async (withTools) => {
         const { jobId, context } = await admitted(withTools, { version: 1, user_max_context_tokens: null, requested_completion_tokens: null });
@@ -1570,7 +1612,7 @@ describe('background usage through terminal history', () => {
             .rejects.toMatchObject({ name: 'BackgroundJobLeaseLostError' });
         expect(await memoryJobProvider.getJob(jobId, 'owner')).toMatchObject({ status: 'streaming', attempts: 2, leaseOwner: 'new-worker' });
         expect(getJobLiveState(jobId)?.producing).toBe(false);
-        expect((await memoryJobProvider.getJob(jobId, 'owner'))?.usage).toBeUndefined();
+        expect((await memoryJobProvider.getJob(jobId, 'owner'))?.usage).toMatchObject({ prompt_tokens: 150 });
         expect(statuses).not.toContain('complete');
         expect(finalize).not.toHaveBeenCalled();
     });
